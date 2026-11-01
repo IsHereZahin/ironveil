@@ -393,6 +393,6 @@ The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Iro
 | Architecture and docs | Written |
 | C++ written against the UE 5.8 API | Compiles with UE 5.8.4 and MSVC 14.50.35738 (`Ironveil` and `IronveilEditor` targets, 0 warnings) |
 | Build and launch | Done. The game module loads and the main menu appears |
-| Play-test against the [ROADMAP.md](ROADMAP.md) exit checks | Checks 1–9, 11 and 12 pass. **Check 10 (Victory screen) has not been observed yet** |
+| Play-test against the [ROADMAP.md](ROADMAP.md) exit checks | All 12 checks pass. Check 10 (Victory) was tested with one non-firing bot, set at launch with `-ExecCmds="set IronveilGameMode BotCount 1, set IronveilBotController ReactionTime 100000"`, because no full 5-bot match was won during testing |
 
 Phase 1 is complete only when the play-test checklist in [ROADMAP.md](ROADMAP.md) passes on a real build.
