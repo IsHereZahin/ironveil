@@ -21,7 +21,7 @@ namespace
 {
 	constexpr float IntroDuration = 0.55f;
 	constexpr float MenuLeftMargin = 140.f;
-	constexpr float ButtonWidth = 380.f;
+	constexpr float MenuButtonWidth = 380.f;
 }
 
 void UMainMenuWidget::NativeOnInitialized()
@@ -92,11 +92,11 @@ void UMainMenuWidget::BuildDefaultLayout()
 	AddRow(Tagline, 22.f);
 	AddIntro(Tagline, 0.24f);
 
-	StartMatchButton = MakeButton(WidgetTree, LOCTEXT("Play", "Play"), EButtonStyle::Primary, IronveilIcons::Play, ButtonWidth);
+	StartMatchButton = MakeButton(WidgetTree, LOCTEXT("Play", "Play"), EButtonStyle::Primary, IronveilIcons::Play, MenuButtonWidth);
 	AddRow(StartMatchButton, 56.f);
 	AddIntro(StartMatchButton, 0.34f);
 
-	QuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit"), EButtonStyle::Secondary, IronveilIcons::Power, ButtonWidth);
+	QuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit"), EButtonStyle::Secondary, IronveilIcons::Power, MenuButtonWidth);
 	AddRow(QuitButton, 14.f);
 	AddIntro(QuitButton, 0.42f);
 
