@@ -1,0 +1,26 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
+#include "UObject/Object.h"
+#include "ItemDefinition.generated.h"
+
+/**
+ * Static data describing a kind of item. Definitions are identified by class (TSubclassOf), so new items are
+ * data-only Blueprint subclasses; per-instance state (stack count, later attachments) lives in the inventory.
+ */
+UCLASS(Abstract, Blueprintable, Const)
+class IRONVEIL_API UItemDefinition : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
+	FText DisplayName;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item", meta = (Categories = "Item.Type"))
+	FGameplayTag ItemType;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item", meta = (ClampMin = "1"))
+	int32 MaxStackSize = 1;
+};

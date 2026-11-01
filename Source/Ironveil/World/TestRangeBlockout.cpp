@@ -1,0 +1,188 @@
+#include "World/TestRangeBlockout.h"
+
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Core/IronveilPlaceholderArt.h"
+#include "Engine/CollisionProfile.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerStart.h"
+#include "World/TrainingTarget.h"
+
+namespace
+{
+	/** Engine basic shapes are 100 units across. */
+	constexpr float BasicShapeSize = 100.f;
+
+	/** PlayerStart capsules are centred about this far above the floor. */
+	constexpr float SpawnHeight = 100.f;
+
+	const FName PlayerSpawnTag(TEXT("Player"));
+	const FName BotSpawnTag(TEXT("Bot"));
+}
+
+ATestRangeBlockout::ATestRangeBlockout()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	bReplicates = false;
+
+	Geometry = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Geometry"));
+	SetRootComponent(Geometry);
+	Geometry->SetStaticMesh(IronveilPlaceholderArt::Cube());
+	Geometry->SetMaterial(0, IronveilPlaceholderArt::GridMaterial());
+	// Spawned at runtime with no baked lighting, so it must be movable to light correctly.
+	Geometry->SetMobility(EComponentMobility::Movable);
+	Geometry->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+
+	TrainingTargetClass = ATrainingTarget::StaticClass();
+	BuildDefaultLayout();
+}
+
+void ATestRangeBlockout::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+
+	Geometry->ClearInstances();
+	for (const FBlockoutBox& Box : Boxes)
+	{
+		Geometry->AddInstance(FTransform(Box.Rotation, Box.Center, Box.Size / BasicShapeSize));
+	}
+}
+
+void ATestRangeBlockout::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Every machine builds the geometry locally, but markers and targets are server-owned gameplay objects.
+	if (GetNetMode() != NM_Client)
+	{
+		SpawnGameplayMarkers();
+	}
+}
+
+void ATestRangeBlockout::SpawnGameplayMarkers()
+{
+	UWorld* World = GetWorld();
+	const FTransform& ActorTransform = GetActorTransform();
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	SpawnParameters.ObjectFlags |= RF_Transient;
+
+	auto SpawnStarts = [&](const TArray<FTransform>& Spawns, FName Tag)
+	{
+		for (const FTransform& Spawn : Spawns)
+		{
+			if (APlayerStart* Start = World->SpawnActor<APlayerStart>(APlayerStart::StaticClass(), Spawn * ActorTransform, SpawnParameters))
+			{
+				Start->PlayerStartTag = Tag;
+			}
+		}
+	};
+	SpawnStarts(PlayerSpawns, PlayerSpawnTag);
+	SpawnStarts(BotSpawns, BotSpawnTag);
+
+	if (TrainingTargetClass)
+	{
+		for (const FTransform& Spawn : TrainingTargetSpawns)
+		{
+			World->SpawnActor<ATrainingTarget>(TrainingTargetClass, Spawn * ActorTransform, SpawnParameters);
+		}
+	}
+}
+
+void ATestRangeBlockout::AddBox(const FVector& Center, const FVector& Size, const FRotator& Rotation)
+{
+	FBlockoutBox& Box = Boxes.AddDefaulted_GetRef();
+	Box.Center = Center;
+	Box.Size = Size;
+	Box.Rotation = Rotation;
+}
+
+void ATestRangeBlockout::BuildDefaultLayout()
+{
+	// +X points from the player spawn (south) toward the enemy compound (north). Floor top is at Z = -5 so the
+	// range sits just under any floor the host map already has at Z = 0.
+
+	// Ground and perimeter.
+	AddBox(FVector(0.f, 0.f, -55.f), FVector(9000.f, 7000.f, 100.f));
+	AddBox(FVector(4550.f, 0.f, 295.f), FVector(100.f, 7000.f, 600.f));
+	AddBox(FVector(-4550.f, 0.f, 295.f), FVector(100.f, 7000.f, 600.f));
+	AddBox(FVector(0.f, 3550.f, 295.f), FVector(9200.f, 100.f, 600.f));
+	AddBox(FVector(0.f, -3550.f, 295.f), FVector(9200.f, 100.f, 600.f));
+
+	// Spawn area cover.
+	AddBox(FVector(-3300.f, -600.f, 45.f), FVector(100.f, 400.f, 100.f));
+	AddBox(FVector(-3300.f, 600.f, 45.f), FVector(100.f, 400.f, 100.f));
+
+	// Training lane backstop (targets stand in front of it).
+	AddBox(FVector(-2150.f, -2000.f, 145.f), FVector(50.f, 1400.f, 300.f));
+
+	// Central cover field.
+	AddBox(FVector(-1500.f, 300.f, 70.f), FVector(150.f));
+	AddBox(FVector(-1200.f, -500.f, 70.f), FVector(150.f));
+	AddBox(FVector(-900.f, 900.f, 45.f), FVector(200.f, 100.f, 100.f));
+	AddBox(FVector(-600.f, 0.f, 95.f), FVector(100.f, 300.f, 200.f));
+	AddBox(FVector(-300.f, -1100.f, 70.f), FVector(150.f));
+	AddBox(FVector(0.f, 600.f, 120.f), FVector(400.f, 50.f, 250.f));
+	AddBox(FVector(200.f, -300.f, 70.f), FVector(150.f));
+	AddBox(FVector(900.f, -700.f, 70.f), FVector(150.f));
+	AddBox(FVector(1100.f, 1300.f, 120.f), FVector(50.f, 400.f, 250.f));
+	AddBox(FVector(1300.f, -1800.f, 70.f), FVector(300.f, 100.f, 150.f));
+
+	// Raised platform (top at Z = 320) on pillars, reached by a 25 degree ramp from the south.
+	AddBox(FVector(-200.f, 2200.f, 295.f), FVector(800.f, 800.f, 50.f));
+	AddBox(FVector(-500.f, 1900.f, 130.f), FVector(100.f, 100.f, 270.f));
+	AddBox(FVector(100.f, 1900.f, 130.f), FVector(100.f, 100.f, 270.f));
+	AddBox(FVector(-500.f, 2500.f, 130.f), FVector(100.f, 100.f, 270.f));
+	AddBox(FVector(100.f, 2500.f, 130.f), FVector(100.f, 100.f, 270.f));
+	AddBox(FVector(-943.f, 2200.f, 145.f), FVector(757.f, 300.f, 30.f), FRotator(25.f, 0.f, 0.f));
+	AddBox(FVector(150.f, 2200.f, 370.f), FVector(50.f, 600.f, 100.f));
+
+	// Two-storey building (footprint X -800..400, Y -2600..-1600). Doorways on the south and north walls.
+	AddBox(FVector(-800.f, -2425.f, 220.f), FVector(40.f, 350.f, 450.f));
+	AddBox(FVector(-800.f, -1775.f, 220.f), FVector(40.f, 350.f, 450.f));
+	AddBox(FVector(-800.f, -2100.f, 350.f), FVector(40.f, 300.f, 190.f));
+	AddBox(FVector(400.f, -2425.f, 220.f), FVector(40.f, 350.f, 450.f));
+	AddBox(FVector(400.f, -1775.f, 220.f), FVector(40.f, 350.f, 450.f));
+	AddBox(FVector(400.f, -2100.f, 350.f), FVector(40.f, 300.f, 190.f));
+	AddBox(FVector(-200.f, -1600.f, 220.f), FVector(1240.f, 40.f, 450.f));
+	AddBox(FVector(-200.f, -2600.f, 220.f), FVector(1240.f, 40.f, 450.f));
+	// Upper floor over the north half (top at Z = 315); the walls above it act as a shoulder-high parapet.
+	AddBox(FVector(100.f, -2100.f, 300.f), FVector(600.f, 960.f, 30.f));
+	AddBox(FVector(300.f, -1900.f, 360.f), FVector(100.f, 100.f, 90.f));
+	// Stairs along the west wall: ten 31.5 cm steps rising toward the upper floor.
+	for (int32 Step = 0; Step < 10; ++Step)
+	{
+		const float StepTop = 31.5f * (Step + 1);
+		AddBox(FVector(-675.f + 50.f * Step, -2450.f, (StepTop - 5.f) * 0.5f), FVector(50.f, 200.f, StepTop + 5.f));
+	}
+
+	// Enemy compound: low walls with a central gap, interior cover and a tower reached by a 30 degree ramp.
+	AddBox(FVector(1800.f, -800.f, 70.f), FVector(50.f, 800.f, 150.f));
+	AddBox(FVector(1800.f, 800.f, 70.f), FVector(50.f, 800.f, 150.f));
+	AddBox(FVector(2400.f, -1200.f, 70.f), FVector(150.f));
+	AddBox(FVector(2500.f, 1100.f, 70.f), FVector(150.f));
+	AddBox(FVector(2900.f, 0.f, 95.f), FVector(150.f, 400.f, 200.f));
+	AddBox(FVector(3300.f, -1800.f, 400.f), FVector(500.f, 500.f, 40.f));
+	AddBox(FVector(3100.f, -2000.f, 185.f), FVector(80.f, 80.f, 380.f));
+	AddBox(FVector(3500.f, -2000.f, 185.f), FVector(80.f, 80.f, 380.f));
+	AddBox(FVector(3100.f, -1600.f, 185.f), FVector(80.f, 80.f, 380.f));
+	AddBox(FVector(3500.f, -1600.f, 185.f), FVector(80.f, 80.f, 380.f));
+	AddBox(FVector(2687.f, -1800.f, 197.f), FVector(840.f, 250.f, 30.f), FRotator(30.f, 0.f, 0.f));
+
+	const FRotator FaceNorth(0.f, 0.f, 0.f);
+	const FRotator FaceSouth(0.f, 180.f, 0.f);
+
+	PlayerSpawns.Add(FTransform(FaceNorth, FVector(-3800.f, -200.f, SpawnHeight)));
+	PlayerSpawns.Add(FTransform(FaceNorth, FVector(-3800.f, 200.f, SpawnHeight)));
+
+	BotSpawns.Add(FTransform(FaceSouth, FVector(2300.f, -300.f, SpawnHeight)));
+	BotSpawns.Add(FTransform(FaceSouth, FVector(2300.f, 300.f, SpawnHeight)));
+	BotSpawns.Add(FTransform(FaceSouth, FVector(2700.f, -800.f, SpawnHeight)));
+	BotSpawns.Add(FTransform(FaceSouth, FVector(2700.f, 900.f, SpawnHeight)));
+	BotSpawns.Add(FTransform(FaceSouth, FVector(3200.f, 400.f, SpawnHeight)));
+	BotSpawns.Add(FTransform(FaceSouth, FVector(3300.f, -1800.f, 420.f + SpawnHeight)));
+
+	TrainingTargetSpawns.Add(FTransform(FaceNorth, FVector(-2350.f, -2500.f, -5.f)));
+	TrainingTargetSpawns.Add(FTransform(FaceNorth, FVector(-2350.f, -2000.f, -5.f)));
+	TrainingTargetSpawns.Add(FTransform(FaceNorth, FVector(-2350.f, -1500.f, -5.f)));
+}

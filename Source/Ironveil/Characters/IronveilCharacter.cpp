@@ -1,0 +1,321 @@
+#include "Characters/IronveilCharacter.h"
+
+#include "Camera/CameraComponent.h"
+#include "Characters/IronveilCharacterMovementComponent.h"
+#include "Combat/DamagePipeline.h"
+#include "Combat/HealthComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Core/IronveilCollision.h"
+#include "Core/IronveilGameplayTags.h"
+#include "Core/IronveilPlaceholderArt.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Net/UnrealNetwork.h"
+#include "Player/IronveilPlayerState.h"
+#include "Weapons/EquipmentComponent.h"
+
+namespace
+{
+	constexpr float DeathFallDuration = 0.4f;
+
+	FLinearColor GetTeamColor(int32 TeamId)
+	{
+		switch (TeamId)
+		{
+		case 0: return FLinearColor(0.10f, 0.35f, 0.90f);
+		case 1: return FLinearColor(0.85f, 0.15f, 0.10f);
+		default: return FLinearColor(0.50f, 0.50f, 0.50f);
+		}
+	}
+
+	UStaticMeshComponent* CreateVisualPart(AActor* Owner, FName Name, USceneComponent* Parent, UStaticMesh* Mesh, const FVector& Location, const FVector& Scale)
+	{
+		UStaticMeshComponent* Part = Owner->CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Part->SetupAttachment(Parent);
+		Part->SetStaticMesh(Mesh);
+		Part->SetRelativeLocation(Location);
+		Part->SetRelativeScale3D(Scale);
+		// The local player views the world from inside the head.
+		Part->SetOwnerNoSee(true);
+		IronveilPlaceholderArt::MakeCosmetic(Part);
+		return Part;
+	}
+
+	void ConfigureHitbox(UPrimitiveComponent* Hitbox, const FGameplayTag& Zone)
+	{
+		Hitbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		Hitbox->SetCollisionObjectType(ECC_Pawn);
+		Hitbox->SetCollisionResponseToAllChannels(ECR_Ignore);
+		Hitbox->SetCollisionResponseToChannel(IronveilCollision::Weapon, ECR_Block);
+		Hitbox->SetGenerateOverlapEvents(false);
+		Hitbox->SetCanEverAffectNavigation(false);
+		Hitbox->ComponentTags.Add(Zone.GetTagName());
+	}
+}
+
+AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UIronveilCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	GetCapsuleComponent()->InitCapsuleSize(34.f, 88.f);
+	// Weapon traces resolve against hitboxes, never the movement capsule.
+	GetCapsuleComponent()->SetCollisionResponseToChannel(IronveilCollision::Weapon, ECR_Ignore);
+
+	// Unused until real character art exists.
+	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	bUseControllerRotationYaw = true;
+	bUseControllerRotationPitch = false;
+	bUseControllerRotationRoll = false;
+	BaseEyeHeight = 64.f;
+
+	FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
+	FirstPersonCamera->SetupAttachment(GetCapsuleComponent());
+	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight));
+	FirstPersonCamera->bUsePawnControlRotation = true;
+	FirstPersonCamera->SetFieldOfView(HipFieldOfView);
+
+	VisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualRoot"));
+	VisualRoot->SetupAttachment(GetCapsuleComponent());
+
+	BodyMesh = CreateVisualPart(this, TEXT("BodyMesh"), VisualRoot, IronveilPlaceholderArt::Cylinder(), FVector(0.f, 0.f, -18.f), FVector(0.64f, 0.64f, 1.4f));
+	HeadMesh = CreateVisualPart(this, TEXT("HeadMesh"), VisualRoot, IronveilPlaceholderArt::Sphere(), FVector(0.f, 0.f, 68.f), FVector(0.34f));
+	VisorMesh = CreateVisualPart(this, TEXT("VisorMesh"), VisualRoot, IronveilPlaceholderArt::Cube(), FVector(14.f, 0.f, 71.f), FVector(0.08f, 0.26f, 0.08f));
+
+	BodyHitbox = CreateDefaultSubobject<UCapsuleComponent>(TEXT("BodyHitbox"));
+	BodyHitbox->SetupAttachment(GetCapsuleComponent());
+	BodyHitbox->InitCapsuleSize(32.f, 70.f);
+	BodyHitbox->SetRelativeLocation(FVector(0.f, 0.f, -18.f));
+	ConfigureHitbox(BodyHitbox, IronveilTags::HitZone_Body);
+
+	HeadHitbox = CreateDefaultSubobject<USphereComponent>(TEXT("HeadHitbox"));
+	HeadHitbox->SetupAttachment(GetCapsuleComponent());
+	HeadHitbox->InitSphereRadius(17.f);
+	HeadHitbox->SetRelativeLocation(FVector(0.f, 0.f, 68.f));
+	ConfigureHitbox(HeadHitbox, IronveilTags::HitZone_Head);
+
+	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
+	Equipment = CreateDefaultSubobject<UEquipmentComponent>(TEXT("Equipment"));
+}
+
+void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsAiming, COND_SkipOwner);
+}
+
+void AIronveilCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	DefaultCameraHeight = FirstPersonCamera->GetRelativeLocation().Z;
+	Health->OnDeath.AddUObject(this, &ThisClass::HandleDeath);
+	ApplyTeamColor();
+}
+
+void AIronveilCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+
+	ApplyTeamColor();
+	Equipment->InitializeForController(NewController);
+}
+
+void AIronveilCharacter::UnPossessed()
+{
+	Equipment->StopFire();
+	Super::UnPossessed();
+}
+
+void AIronveilCharacter::OnRep_PlayerState()
+{
+	Super::OnRep_PlayerState();
+	ApplyTeamColor();
+}
+
+void AIronveilCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (IsLocallyControlled())
+	{
+		const float TargetFieldOfView = bIsAiming ? AimFieldOfView : HipFieldOfView;
+		FirstPersonCamera->SetFieldOfView(FMath::FInterpTo(FirstPersonCamera->FieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed));
+	}
+
+	if (bPlayingDeath)
+	{
+		UpdateDeathPresentation();
+	}
+}
+
+UIronveilCharacterMovementComponent* AIronveilCharacter::GetIronveilMovement() const
+{
+	return Cast<UIronveilCharacterMovementComponent>(GetCharacterMovement());
+}
+
+bool AIronveilCharacter::IsAlive() const
+{
+	return Health && Health->IsAlive();
+}
+
+bool AIronveilCharacter::IsSprinting() const
+{
+	const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	return Movement && Movement->IsSprinting();
+}
+
+void AIronveilCharacter::MoveInput(const FVector2D& Input)
+{
+	if (!IsAlive() || !Controller)
+	{
+		return;
+	}
+
+	const FRotator YawRotation(0.f, Controller->GetControlRotation().Yaw, 0.f);
+	const FRotationMatrix YawMatrix(YawRotation);
+	AddMovementInput(YawMatrix.GetUnitAxis(EAxis::X), Input.Y);
+	AddMovementInput(YawMatrix.GetUnitAxis(EAxis::Y), Input.X);
+}
+
+void AIronveilCharacter::StartSprint()
+{
+	if (!IsAlive())
+	{
+		return;
+	}
+	// Sprinting lowers the weapon: it cancels aiming and firing.
+	StopAim();
+	Equipment->StopFire();
+	if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
+	{
+		Movement->SetWantsToSprint(true);
+	}
+}
+
+void AIronveilCharacter::StopSprint()
+{
+	if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
+	{
+		Movement->SetWantsToSprint(false);
+	}
+}
+
+void AIronveilCharacter::StartAim()
+{
+	if (!IsAlive())
+	{
+		return;
+	}
+	StopSprint();
+	SetAiming(true);
+}
+
+void AIronveilCharacter::StopAim()
+{
+	SetAiming(false);
+}
+
+void AIronveilCharacter::StartFire()
+{
+	if (!IsAlive())
+	{
+		return;
+	}
+	StopSprint();
+	Equipment->StartFire();
+}
+
+void AIronveilCharacter::StopFire()
+{
+	Equipment->StopFire();
+}
+
+void AIronveilCharacter::Reload()
+{
+	if (IsAlive())
+	{
+		Equipment->Reload();
+	}
+}
+
+void AIronveilCharacter::SetAiming(bool bNewAiming)
+{
+	bIsAiming = bNewAiming;
+	if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
+	{
+		Movement->SetAiming(bNewAiming);
+	}
+}
+
+void AIronveilCharacter::FellOutOfWorld(const UDamageType& DamageType)
+{
+	// Route through the damage pipeline so falling out counts as an elimination instead of silently destroying the pawn.
+	if (HasAuthority() && IsAlive())
+	{
+		FDamageSpec Spec;
+		Spec.Amount = Health->GetMaxHealth() * 10.f;
+		Spec.DamageType = IronveilTags::Damage_Type_World;
+		Spec.HitZone = IronveilTags::HitZone_Body;
+		UDamagePipeline::ApplyDamage(this, Spec);
+	}
+	Super::FellOutOfWorld(DamageType);
+}
+
+void AIronveilCharacter::HandleDeath(const FDamageResult& KillingBlow)
+{
+	// Phase 2: drive this from the replicated dead state so every client plays it, not just the server.
+	StopSprint();
+	SetAiming(false);
+	Equipment->HandleOwnerDeath();
+
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->StopMovementImmediately();
+	Movement->DisableMovement();
+
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	BodyHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HeadHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	bPlayingDeath = true;
+	DeathStartTime = GetWorld()->GetTimeSeconds();
+
+	if (!Cast<APlayerController>(Controller))
+	{
+		SetLifeSpan(BotCorpseLifeSpan);
+	}
+}
+
+void AIronveilCharacter::UpdateDeathPresentation()
+{
+	const float Alpha = FMath::Clamp(static_cast<float>((GetWorld()->GetTimeSeconds() - DeathStartTime) / DeathFallDuration), 0.f, 1.f);
+	const float Eased = FMath::InterpEaseIn(0.f, 1.f, Alpha, 2.f);
+
+	VisualRoot->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -60.f * Eased), FRotator(80.f * Eased, 0.f, 0.f));
+	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, FMath::Lerp(DefaultCameraHeight, 10.f, Eased)));
+
+	if (Alpha >= 1.f)
+	{
+		bPlayingDeath = false;
+	}
+}
+
+void AIronveilCharacter::ApplyTeamColor()
+{
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+
+	const AIronveilPlayerState* IronveilPlayerState = GetPlayerState<AIronveilPlayerState>();
+	const FLinearColor TeamColor = GetTeamColor(IronveilPlayerState ? IronveilPlayerState->GetTeamId() : INDEX_NONE);
+
+	IronveilPlaceholderArt::Tint(BodyMesh, TeamColor);
+	IronveilPlaceholderArt::Tint(HeadMesh, TeamColor * 0.8f);
+	IronveilPlaceholderArt::Tint(VisorMesh, FLinearColor(0.02f, 0.02f, 0.02f));
+}

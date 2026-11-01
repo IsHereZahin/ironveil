@@ -1,0 +1,27 @@
+using UnrealBuildTool;
+
+public class Ironveil : ModuleRules
+{
+	public Ironveil(ReadOnlyTargetRules Target) : base(Target)
+	{
+		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+
+		// Lets includes be written relative to the module root, e.g. "Combat/HealthComponent.h".
+		PublicIncludePaths.Add(ModuleDirectory);
+
+		PublicDependencyModuleNames.AddRange(new string[]
+		{
+			"Core",
+			"CoreUObject",
+			"Engine",
+			"InputCore",
+			"EnhancedInput",
+			"GameplayTags",
+			"AIModule",
+			"UMG",
+			"Slate",
+			"SlateCore",
+			"DeveloperSettings"
+		});
+	}
+}

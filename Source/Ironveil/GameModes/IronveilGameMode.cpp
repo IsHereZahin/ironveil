@@ -1,0 +1,346 @@
+#include "GameModes/IronveilGameMode.h"
+
+#include "AI/IronveilBotController.h"
+#include "Characters/IronveilCharacter.h"
+#include "Combat/DamageTypes.h"
+#include "Combat/HealthComponent.h"
+#include "Core/IronveilLog.h"
+#include "Definitions/IronveilStarterDefinitions.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerStart.h"
+#include "GameModes/IronveilGameState.h"
+#include "Player/IronveilPlayerController.h"
+#include "Player/IronveilPlayerState.h"
+#include "TimerManager.h"
+#include "UI/IronveilHUD.h"
+
+namespace
+{
+	FItemGrant MakeGrant(TSubclassOf<UItemDefinition> Item, int32 Count)
+	{
+		FItemGrant Grant;
+		Grant.Item = Item;
+		Grant.Count = Count;
+		return Grant;
+	}
+}
+
+AIronveilGameMode::AIronveilGameMode()
+{
+	GameStateClass = AIronveilGameState::StaticClass();
+	PlayerStateClass = AIronveilPlayerState::StaticClass();
+	PlayerControllerClass = AIronveilPlayerController::StaticClass();
+	DefaultPawnClass = AIronveilCharacter::StaticClass();
+	HUDClass = AIronveilHUD::StaticClass();
+	BotControllerClass = AIronveilBotController::StaticClass();
+
+	// The match starts when the pre-match countdown ends (HandlePreMatchFinished), not as soon as a player joins.
+	bDelayedStart = true;
+
+	HumanLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
+	HumanLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 120));
+
+	BotLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
+	BotLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 600));
+}
+
+AIronveilGameState* AIronveilGameMode::GetIronveilGameState() const
+{
+	return GetGameState<AIronveilGameState>();
+}
+
+void AIronveilGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	// Registered before Super so the participant already has a team when HandleStartingNewPlayer runs.
+	RegisterParticipant(NewPlayer, HumanTeamId);
+	Super::PostLogin(NewPlayer);
+}
+
+void AIronveilGameMode::HandleMatchIsWaitingToStart()
+{
+	Super::HandleMatchIsWaitingToStart();
+
+	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
+	{
+		IronveilGameState->SetPreMatchEndTime(IronveilGameState->GetServerWorldTimeSeconds() + PreMatchDuration);
+	}
+	GetWorldTimerManager().SetTimer(PreMatchTimer, this, &ThisClass::HandlePreMatchFinished, FMath::Max(PreMatchDuration, 0.01f), false);
+}
+
+void AIronveilGameMode::HandlePreMatchFinished()
+{
+	StartMatch();
+}
+
+void AIronveilGameMode::HandleMatchHasStarted()
+{
+	UsedSpawnPoints.Reset();
+
+	// Super restarts every human player that PlayerCanRestart allows.
+	Super::HandleMatchHasStarted();
+	SpawnBots();
+}
+
+bool AIronveilGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
+{
+	if (!Super::PlayerCanRestart_Implementation(Player))
+	{
+		return false;
+	}
+
+	// One life per match.
+	const AIronveilPlayerState* Participant = Player->GetPlayerState<AIronveilPlayerState>();
+	return Participant && Participant->GetStatus() == EParticipantStatus::Waiting;
+}
+
+bool AIronveilGameMode::ShouldSpawnAtStartSpot_Implementation(AController* Player)
+{
+	// The start spot cached at login predates spawn points created during BeginPlay; always choose fresh.
+	return false;
+}
+
+AActor* AIronveilGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	const FName Tag = Cast<APlayerController>(Player) ? HumanSpawnTag : BotSpawnTag;
+
+	TArray<APlayerStart*> Candidates;
+	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
+	{
+		APlayerStart* Start = *It;
+		if (Start->PlayerStartTag == Tag && !UsedSpawnPoints.Contains(Start))
+		{
+			Candidates.Add(Start);
+		}
+	}
+
+	if (Candidates.Num() > 0)
+	{
+		APlayerStart* Chosen = Candidates[FMath::RandRange(0, Candidates.Num() - 1)];
+		UsedSpawnPoints.Add(Chosen);
+		return Chosen;
+	}
+	return Super::ChoosePlayerStart_Implementation(Player);
+}
+
+int32 AIronveilGameMode::CountSpawnPoints(FName Tag) const
+{
+	int32 Count = 0;
+	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
+	{
+		if (It->PlayerStartTag == Tag)
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+void AIronveilGameMode::RestartPlayer(AController* NewPlayer)
+{
+	if (!NewPlayer)
+	{
+		return;
+	}
+
+	// Each life starts from the mode's loadout.
+	if (UInventoryComponent* Inventory = NewPlayer->FindComponentByClass<UInventoryComponent>())
+	{
+		Inventory->Clear();
+		Inventory->GrantItems(Cast<APlayerController>(NewPlayer) ? HumanLoadout : BotLoadout);
+	}
+
+	Super::RestartPlayer(NewPlayer);
+
+	AIronveilCharacter* Character = NewPlayer->GetPawn<AIronveilCharacter>();
+	AIronveilPlayerState* Participant = NewPlayer->GetPlayerState<AIronveilPlayerState>();
+	if (!Character || !Participant)
+	{
+		UE_LOG(LogIronveil, Warning, TEXT("RestartPlayer: %s did not get an Ironveil character and player state."), *GetNameSafe(NewPlayer));
+		return;
+	}
+
+	Participant->SetStatus(EParticipantStatus::Alive);
+	Character->GetHealth()->OnDeath.AddUObject(this, &ThisClass::HandleParticipantDeath, TWeakObjectPtr<AController>(NewPlayer));
+}
+
+void AIronveilGameMode::SpawnBots()
+{
+	if (!BotControllerClass)
+	{
+		return;
+	}
+
+	const int32 AvailableSpawns = CountSpawnPoints(BotSpawnTag);
+	const int32 BotsToSpawn = AvailableSpawns > 0 ? FMath::Min(BotCount, AvailableSpawns) : BotCount;
+
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	SpawnParameters.ObjectFlags |= RF_Transient;
+
+	for (int32 Index = 0; Index < BotsToSpawn; ++Index)
+	{
+		AIronveilBotController* Bot = GetWorld()->SpawnActor<AIronveilBotController>(BotControllerClass, SpawnParameters);
+		if (!Bot)
+		{
+			continue;
+		}
+
+		if (APlayerState* BotPlayerState = Bot->PlayerState)
+		{
+			BotPlayerState->SetPlayerName(FString::Printf(TEXT("Bot %d"), Index + 1));
+		}
+		RegisterParticipant(Bot, BotTeamId);
+		RestartPlayer(Bot);
+	}
+}
+
+void AIronveilGameMode::RegisterParticipant(AController* Participant, int32 TeamId)
+{
+	if (!Participant)
+	{
+		return;
+	}
+
+	Participants.AddUnique(Participant);
+	if (AIronveilPlayerState* ParticipantState = Participant->GetPlayerState<AIronveilPlayerState>())
+	{
+		ParticipantState->ResetForMatch();
+		ParticipantState->SetTeamId(TeamId);
+	}
+}
+
+bool AIronveilGameMode::CanDamage(const FDamageSpec& Spec, const AActor* Target) const
+{
+	if (!IsMatchInProgress())
+	{
+		return false;
+	}
+	if (bFriendlyFire)
+	{
+		return true;
+	}
+
+	const AController* Instigator = Spec.Instigator.Get();
+	const APawn* TargetPawn = Cast<APawn>(Target);
+	// World damage, self damage and damage to non-participants (training targets) always apply.
+	if (!Instigator || !TargetPawn || TargetPawn->GetController() == Instigator)
+	{
+		return true;
+	}
+
+	const int32 InstigatorTeam = AIronveilPlayerState::GetTeamIdOf(Instigator);
+	return InstigatorTeam == INDEX_NONE || InstigatorTeam != AIronveilPlayerState::GetTeamIdOf(TargetPawn);
+}
+
+void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim)
+{
+	AController* VictimController = Victim.Get();
+	AIronveilPlayerState* VictimState = VictimController ? VictimController->GetPlayerState<AIronveilPlayerState>() : nullptr;
+	if (!VictimState || !VictimState->IsAlive())
+	{
+		return;
+	}
+
+	AIronveilGameState* IronveilGameState = GetIronveilGameState();
+	const int32 AliveBeforeElimination = IronveilGameState ? IronveilGameState->CountAliveParticipants() : 1;
+	VictimState->SetStatus(EParticipantStatus::Eliminated);
+	VictimState->SetPlacement(AliveBeforeElimination);
+
+	const AController* EliminatorController = KillingBlow.Spec.Instigator.Get();
+	AIronveilPlayerState* EliminatorState = EliminatorController ? EliminatorController->GetPlayerState<AIronveilPlayerState>() : nullptr;
+	if (EliminatorState == VictimState)
+	{
+		EliminatorState = nullptr;
+	}
+	if (EliminatorState)
+	{
+		EliminatorState->AddKill();
+	}
+
+	if (IronveilGameState)
+	{
+		FEliminationReport Report;
+		Report.Victim = VictimState;
+		Report.Eliminator = EliminatorState;
+		Report.bHeadshot = KillingBlow.IsHeadshot();
+		IronveilGameState->ReportElimination(Report);
+	}
+
+	EvaluateMatchEnd();
+}
+
+void AIronveilGameMode::EvaluateMatchEnd()
+{
+	if (!IsMatchInProgress() || bMatchEndPending)
+	{
+		return;
+	}
+
+	TSet<int32> AliveTeams;
+	bool bAnyHumanAlive = false;
+	for (const TWeakObjectPtr<AController>& Participant : Participants)
+	{
+		const AController* Controller = Participant.Get();
+		const AIronveilPlayerState* ParticipantState = Controller ? Controller->GetPlayerState<AIronveilPlayerState>() : nullptr;
+		if (ParticipantState && ParticipantState->IsAlive())
+		{
+			AliveTeams.Add(ParticipantState->GetTeamId());
+			bAnyHumanAlive |= Controller->IsPlayerController();
+		}
+	}
+
+	const bool bOneTeamLeft = AliveTeams.Num() <= 1;
+	const bool bNoHumansLeft = bEndMatchWhenAllHumansEliminated && !bAnyHumanAlive;
+	if (!bOneTeamLeft && !bNoHumansLeft)
+	{
+		return;
+	}
+
+	PendingWinningTeam = INDEX_NONE;
+	if (AliveTeams.Num() == 1)
+	{
+		for (const int32 TeamId : AliveTeams)
+		{
+			PendingWinningTeam = TeamId;
+		}
+	}
+
+	bMatchEndPending = true;
+	GetWorldTimerManager().SetTimer(ResultsTimer, this, &ThisClass::FinishMatch, FMath::Max(ResultsDelay, 0.01f), false);
+}
+
+void AIronveilGameMode::FinishMatch()
+{
+	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
+	{
+		IronveilGameState->SetWinningTeam(PendingWinningTeam);
+	}
+
+	for (const TWeakObjectPtr<AController>& Participant : Participants)
+	{
+		const AController* Controller = Participant.Get();
+		AIronveilPlayerState* ParticipantState = Controller ? Controller->GetPlayerState<AIronveilPlayerState>() : nullptr;
+		if (ParticipantState && ParticipantState->IsAlive() && ParticipantState->GetTeamId() == PendingWinningTeam)
+		{
+			ParticipantState->SetPlacement(1);
+		}
+	}
+
+	EndMatch();
+}
+
+void AIronveilGameMode::RequestRestart(AController* Requester)
+{
+	// Standalone restarts through the local client travel the engine uses for its "RestartLevel" command, which
+	// also works in Play-in-Editor. Networked games use the server travel every connected client follows.
+	if (GetNetMode() == NM_Standalone)
+	{
+		if (APlayerController* PlayerController = Cast<APlayerController>(Requester))
+		{
+			PlayerController->RestartLevel();
+			return;
+		}
+	}
+	RestartGame();
+}

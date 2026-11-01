@@ -1,0 +1,15 @@
+#include "Core/IronveilGameplayTags.h"
+
+namespace IronveilTags
+{
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage_Type_Ballistic, "Damage.Type.Ballistic", "Bullets and pellets.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage_Type_World, "Damage.Type.World", "Environment, e.g. falling out of the world.");
+
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(HitZone, "HitZone", "Parent of all hit zones. Put a HitZone.* name in a component's ComponentTags to mark it.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(HitZone_Head, "HitZone.Head", "Head hits.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(HitZone_Body, "HitZone.Body", "Torso hits; the default when no zone is tagged.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(HitZone_Limb, "HitZone.Limb", "Arm and leg hits.");
+
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Weapon, "Item.Type.Weapon", "Equippable weapons.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Ammo, "Item.Type.Ammo", "Stackable ammunition.");
+}

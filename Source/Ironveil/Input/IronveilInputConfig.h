@@ -1,0 +1,51 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "IronveilInputConfig.generated.h"
+
+class UInputAction;
+class UInputMappingContext;
+
+/**
+ * The input actions the player controller binds, plus the mapping context that maps devices to them.
+ * Author as a data asset (DA_InputConfig) for remapping support; until then CreateDefault builds the same set in code.
+ */
+UCLASS()
+class IRONVEIL_API UIronveilInputConfig : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+	/** Builds a transient config with keyboard/mouse and gamepad bindings, so the game runs without input assets. */
+	static UIronveilInputConfig* CreateDefault(UObject* Outer);
+
+	bool IsComplete() const;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputMappingContext> GameplayContext;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Move;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Look;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Jump;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Sprint;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Aim;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Fire;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Reload;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Menu;
+};

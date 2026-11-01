@@ -1,0 +1,133 @@
+# Ironveil Roadmap
+
+Each phase builds on the same codebase. A phase is done only when its exit checks pass on a real build. Do not start a phase before the previous one is done.
+
+## Phase 1: Foundation and Single-Player Playable Prototype
+
+**Goal:** Build the core gameplay architecture, plus one small playable loop against bots.
+
+**Scope:**
+
+- Project setup and module layout
+- Input, controller and pawn split
+- Movement: walk, sprint, jump, look, aim
+- One data-driven hitscan rifle
+- Health and damage pipeline
+- Inventory foundation and equipment
+- Match flow: main menu, pre-match, playing, eliminated, results, restart
+- Blockout test range
+- Simple bots
+- HUD
+
+**Exit checks (play-test on a real build):**
+
+1. Launch the game. The main menu appears.
+2. Start a match. The pre-match countdown runs and the player spawns.
+3. Move, sprint, jump and look. Aim narrows the field of view and tightens spread.
+4. Fire. Ammo counts down, recoil and bloom are visible, and fire rate matches the definition.
+5. Reload. Reserve ammo decreases, and you cannot reload with a full magazine or no reserve.
+6. Hit a training target. A hit marker appears, a headshot does more damage, and the target falls and resets.
+7. Eliminate the bots. The kill feed updates and the alive count drops.
+8. Take damage from bots. The health bar drops and a damage flash appears.
+9. Die. Your body falls and the "Eliminated by …" message appears, then the Defeat results screen.
+10. Win by eliminating every bot. The Victory results screen appears.
+11. Restart the match from results and from the menu. The state resets fully.
+12. The output log shows no errors or ensures during the full loop.
+
+## Phase 2: Two-Client Multiplayer Prototype
+
+**Goal:** The same game with two humans on a listen server or Play-in-Editor multi-client.
+
+**Scope:**
+
+- **Movement:** Saved-move flags for sprint and aim.
+- **Weapon fire:** A server RPC for fire with a timestamp, aim and shot seed. The server validates fire rate, ammo and origin. Cosmetics are multicast unreliably.
+- **Reload:** A server RPC for reload.
+- **Restart and menu:** Server RPCs for restart and menu requests.
+- **Feedback:** Client RPCs for combat feedback.
+- **State updates:** OnRep paths for health, equipment and match UI.
+- **Late join:** Handling for clients that join after the match has started.
+
+**Exit checks:**
+
+- Both clients see each other move, shoot, take damage and die correctly.
+- Damage is only ever applied on the server.
+- At 150 ms simulated latency with 2% packet loss, movement, shooting and the match loop still work.
+
+## Phase 3: Dedicated Server
+
+**Goal:** A headless server that clients connect to.
+
+**Scope:**
+
+- A source-built engine.
+- An `IronveilServer.Target.cs` server target.
+- Server-only code paths, with no cosmetics on the server.
+- Command-line map and mode selection.
+- Basic server logging and metrics.
+- Lag compensation (rewinding hitboxes) for hitscan.
+
+**Exit check:** A packaged server and two packaged clients play a full match on a LAN or VPS.
+
+## Phase 4: Small Multiplayer Match
+
+**Goal:** 8–16 players with a real match lifecycle.
+
+**Scope:**
+
+- Lobby and pre-match.
+- Team or free-for-all rules.
+- Spectating after death.
+- A scoreboard.
+- Weapon pickups and switching.
+- Armour and healing items.
+- StateTree bots with a navmesh to fill empty slots.
+- An authored map.
+
+## Phase 5: Battle-Royale Systems
+
+**Goal:** A playable battle-royale loop.
+
+**Scope:**
+
+- A `ABattleRoyaleGameMode` with drop and deploy, a shrinking zone, the final circle and placement results.
+- Loot spawning and death boxes.
+- A World Partition map.
+- Multiple weapon classes: SMG, shotgun, sniper, pistol, melee and throwables.
+
+## Phase 6: Scaling and Optimisation
+
+**Goal:** 50–100 players per server within the bandwidth and CPU budget.
+
+**Scope:**
+
+- Tuning Iris, relevancy, dormancy and net priority.
+- Animation budgeting and significance.
+- Server tick profiling.
+- Memory and streaming budgets.
+- Mobile profiling, if mobile is a target.
+
+## Phase 7: Closed Testing
+
+**Goal:** External testers on hosted servers.
+
+**Scope:**
+
+- Server hosting and orchestration.
+- Matchmaking and a backend.
+- Accounts.
+- Crash reporting and telemetry.
+- Anti-cheat integration.
+- Build pipeline and CI.
+
+## Phase 8: Production
+
+**Goal:** Launch readiness.
+
+**Scope:**
+
+- Live operations.
+- Content pipeline.
+- Platform certification.
+- Scaling the infrastructure.
+- Monetisation, if planned at that point.

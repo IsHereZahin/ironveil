@@ -1,0 +1,104 @@
+#include "Input/IronveilInputConfig.h"
+
+#include "InputAction.h"
+#include "InputCoreTypes.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+
+namespace
+{
+	/** Degrees per second at full stick deflection, before the controller's look sensitivity (default 2.5). */
+	constexpr float GamepadLookRate = 72.f;
+
+	UInputAction* MakeAction(UObject* Outer, const TCHAR* Name, EInputActionValueType ValueType)
+	{
+		UInputAction* Action = NewObject<UInputAction>(Outer, MakeUniqueObjectName(Outer, UInputAction::StaticClass(), Name), RF_Transient);
+		Action->ValueType = ValueType;
+		return Action;
+	}
+
+	template <typename ModifierT>
+	ModifierT* AddModifier(UInputMappingContext* Context, FEnhancedActionKeyMapping& Mapping)
+	{
+		ModifierT* Modifier = NewObject<ModifierT>(Context);
+		Mapping.Modifiers.Add(Modifier);
+		return Modifier;
+	}
+
+	/** Maps a digital key onto one direction of a 2D axis (X = right, Y = forward). */
+	void MapDirectionalKey(UInputMappingContext* Context, const UInputAction* Action, const FKey& Key, bool bOntoForwardAxis, bool bNegative)
+	{
+		FEnhancedActionKeyMapping& Mapping = Context->MapKey(Action, Key);
+		if (bOntoForwardAxis)
+		{
+			// The default YXZ order moves the key's X value into Y.
+			AddModifier<UInputModifierSwizzleAxis>(Context, Mapping);
+		}
+		if (bNegative)
+		{
+			AddModifier<UInputModifierNegate>(Context, Mapping);
+		}
+	}
+}
+
+UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
+{
+	UIronveilInputConfig* Config = NewObject<UIronveilInputConfig>(Outer, MakeUniqueObjectName(Outer, StaticClass(), TEXT("DefaultInputConfig")), RF_Transient);
+
+	Config->Move = MakeAction(Config, TEXT("IA_Move"), EInputActionValueType::Axis2D);
+	Config->Look = MakeAction(Config, TEXT("IA_Look"), EInputActionValueType::Axis2D);
+	Config->Jump = MakeAction(Config, TEXT("IA_Jump"), EInputActionValueType::Boolean);
+	Config->Sprint = MakeAction(Config, TEXT("IA_Sprint"), EInputActionValueType::Boolean);
+	Config->Aim = MakeAction(Config, TEXT("IA_Aim"), EInputActionValueType::Boolean);
+	Config->Fire = MakeAction(Config, TEXT("IA_Fire"), EInputActionValueType::Boolean);
+	Config->Reload = MakeAction(Config, TEXT("IA_Reload"), EInputActionValueType::Boolean);
+	Config->Menu = MakeAction(Config, TEXT("IA_Menu"), EInputActionValueType::Boolean);
+
+	UInputMappingContext* Context = NewObject<UInputMappingContext>(Config, MakeUniqueObjectName(Config, UInputMappingContext::StaticClass(), TEXT("IMC_Gameplay")), RF_Transient);
+	Config->GameplayContext = Context;
+
+	MapDirectionalKey(Context, Config->Move, EKeys::W, /*bOntoForwardAxis*/ true, /*bNegative*/ false);
+	MapDirectionalKey(Context, Config->Move, EKeys::S, true, true);
+	MapDirectionalKey(Context, Config->Move, EKeys::D, false, false);
+	MapDirectionalKey(Context, Config->Move, EKeys::A, false, true);
+	{
+		FEnhancedActionKeyMapping& Stick = Context->MapKey(Config->Move, EKeys::Gamepad_Left2D);
+		AddModifier<UInputModifierDeadZone>(Context, Stick);
+	}
+
+	// Mouse deltas are already per-frame; the stick is a rate, so it is scaled by frame time.
+	Context->MapKey(Config->Look, EKeys::Mouse2D);
+	{
+		FEnhancedActionKeyMapping& Stick = Context->MapKey(Config->Look, EKeys::Gamepad_Right2D);
+		AddModifier<UInputModifierDeadZone>(Context, Stick);
+		AddModifier<UInputModifierScaleByDeltaTime>(Context, Stick);
+		AddModifier<UInputModifierScalar>(Context, Stick)->Scalar = FVector(GamepadLookRate, GamepadLookRate, 1.0);
+	}
+
+	Context->MapKey(Config->Jump, EKeys::SpaceBar);
+	Context->MapKey(Config->Jump, EKeys::Gamepad_FaceButton_Bottom);
+
+	Context->MapKey(Config->Sprint, EKeys::LeftShift);
+	Context->MapKey(Config->Sprint, EKeys::Gamepad_LeftThumbstick);
+
+	Context->MapKey(Config->Aim, EKeys::RightMouseButton);
+	Context->MapKey(Config->Aim, EKeys::Gamepad_LeftTrigger);
+
+	Context->MapKey(Config->Fire, EKeys::LeftMouseButton);
+	Context->MapKey(Config->Fire, EKeys::Gamepad_RightTrigger);
+
+	Context->MapKey(Config->Reload, EKeys::R);
+	Context->MapKey(Config->Reload, EKeys::Gamepad_FaceButton_Left);
+
+	// Escape ends Play-in-Editor sessions, so M is the editor-friendly alternative.
+	Context->MapKey(Config->Menu, EKeys::Escape);
+	Context->MapKey(Config->Menu, EKeys::M);
+	Context->MapKey(Config->Menu, EKeys::Gamepad_Special_Right);
+
+	return Config;
+}
+
+bool UIronveilInputConfig::IsComplete() const
+{
+	return GameplayContext && Move && Look && Jump && Sprint && Aim && Fire && Reload && Menu;
+}
