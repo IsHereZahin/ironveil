@@ -26,12 +26,21 @@ void UBlockoutWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		return;
 	}
 
+	// Every machine spawns its own copy under the same name. Marking it net-addressable lets the server refer to it,
+	// which character movement needs: players stand on it, and corrections are sent relative to what they stand on.
 	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.Name = TEXT("IronveilTestRangeBlockout");
+	SpawnParameters.NameMode = FActorSpawnParameters::ESpawnActorNameMode::Required_ReturnNull;
+	SpawnParameters.bDeferConstruction = true;
 	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	SpawnParameters.ObjectFlags |= RF_Transient;
 
-	if (!InWorld.SpawnActor<ATestRangeBlockout>(ATestRangeBlockout::StaticClass(), FTransform::Identity, SpawnParameters))
+	ATestRangeBlockout* Blockout = InWorld.SpawnActor<ATestRangeBlockout>(ATestRangeBlockout::StaticClass(), FTransform::Identity, SpawnParameters);
+	if (!Blockout)
 	{
 		UE_LOG(LogIronveil, Error, TEXT("Failed to spawn the test range blockout in %s."), *InWorld.GetMapName());
+		return;
 	}
+	Blockout->SetNetAddressable();
+	Blockout->FinishSpawning(FTransform::Identity);
 }

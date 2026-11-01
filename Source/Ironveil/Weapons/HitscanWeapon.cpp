@@ -30,7 +30,7 @@ void AHitscanWeapon::ExecuteShot(const FWeaponFireContext& Context)
 		FHitResult Hit;
 		const bool bHit = World->LineTraceSingleByChannel(Hit, Context.ViewOrigin, TraceEnd, IronveilCollision::Weapon, QueryParams);
 
-		// Phase 2/3: the server re-traces against rewound hitboxes instead of trusting the shooter's result.
+		// Only the server's trace counts; clients trace for cosmetics. Phase 3 rewinds hitboxes for lag compensation.
 		if (bHit && HasAuthority())
 		{
 			ApplyHit(Hit, *Definition);

@@ -189,9 +189,17 @@ void UEquipmentComponent::DestroyActiveWeapon()
 
 void UEquipmentComponent::OnRep_ActiveWeapon()
 {
+	// OnEquipped attaches the weapon here too and, on the owning client, starts the predicted equip time.
+	AIronveilCharacter* Character = GetOwningCharacter();
 	if (ActiveWeapon)
 	{
-		ActiveWeapon->OnEquipped(GetOwningCharacter());
+		ActiveWeapon->OnEquipped(Character);
+
+		// A weapon that arrives after its owner died (late join, slow packets) must stay hidden.
+		if (Character && !Character->IsAlive())
+		{
+			ActiveWeapon->OnUnequipped();
+		}
 	}
 	OnActiveWeaponChanged.Broadcast(ActiveWeapon);
 }

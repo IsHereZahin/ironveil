@@ -53,6 +53,7 @@ FDamageResult UHealthComponent::ApplyResolvedDamage(const FDamageSpec& Spec, flo
 	if (Result.bKilled)
 	{
 		OnDeath.Broadcast(Result);
+		OnDeathStateChanged.Broadcast(this, true);
 	}
 	return Result;
 }
@@ -76,8 +77,13 @@ void UHealthComponent::ResetHealth()
 		return;
 	}
 
+	const bool bWasDead = bIsDead;
 	bIsDead = false;
 	SetHealth(MaxHealth);
+	if (bWasDead)
+	{
+		OnDeathStateChanged.Broadcast(this, false);
+	}
 }
 
 bool UHealthComponent::HasOwnerAuthority() const
@@ -99,4 +105,9 @@ void UHealthComponent::SetHealth(float NewHealth)
 void UHealthComponent::OnRep_Health(float OldHealth)
 {
 	OnHealthChanged.Broadcast(this, OldHealth, Health);
+}
+
+void UHealthComponent::OnRep_IsDead()
+{
+	OnDeathStateChanged.Broadcast(this, bIsDead);
 }

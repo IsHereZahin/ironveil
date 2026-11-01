@@ -2,9 +2,9 @@
 
 Ironveil is the codename for an original online multiplayer shooter that is meant to grow into a battle royale. This document records the engine decision, how the code is organised, and how each system is expected to evolve from today's single-player build into an authoritative-server game.
 
-**Current phase:** Phase 1, which covers the foundation and a single-player playable prototype (see [ROADMAP.md](ROADMAP.md)).
+**Current phase:** Phase 2, the two-client multiplayer prototype on a listen server. Phase 1 (foundation and single-player prototype) is complete. See [ROADMAP.md](ROADMAP.md).
 
-**Verification status:** The code has been written but **not yet compiled**. When this phase was authored, the development PC had no engine installed and its Windows SDK was broken. See [Build and Run](#build-and-run) and [Verification Status](#verification-status).
+**Verification status:** Both phases compile and were tested on real builds. See [Verification Status](#verification-status) for exactly what was tested and how.
 
 ---
 
@@ -106,7 +106,7 @@ ironveil/
 | `APlayerController` | `AIronveilPlayerController` | Local input binding, look sensitivity, combat feedback to UI, requests such as restart, owner-only inventory | Server and owning client |
 | `AAIController` | `AIronveilBotController` | Bot perception and combat decisions, plus its own inventory | Server only |
 | `ACharacter` | `AIronveilCharacter` | Physical body, camera, hitboxes, and the intent API (move, sprint, aim, fire, reload) | Server and relevant clients |
-| `UCharacterMovementComponent` | `UIronveilCharacterMovementComponent` | Walk, sprint and aim speeds, ready for saved-move flags | Server and relevant clients |
+| `UCharacterMovementComponent` | `UIronveilCharacterMovementComponent` | Walk, sprint and aim speeds, with sprint and aim carried in saved moves | Server and relevant clients |
 | `AHUD` | `AIronveilHUD`, `AFrontendHUD` | Builds UI and switches input mode | Local client only |
 
 **Where state lives, and why it differs from a "put everything in PlayerState" approach:**
@@ -134,7 +134,7 @@ Input never contains gameplay logic. The controller translates input into *inten
 
 The controller binds input, applies look sensitivity, and forwards intents to the possessed `AIronveilCharacter`. It also implements `ICombatFeedbackReceiver`, which receives "your shot hit" and "you were hit" events and re-broadcasts them to the HUD. Restart and quit requests go through the controller.
 
-**Phase 2:** Feedback calls become Client RPCs and requests become Server RPCs. Code that calls them does not change.
+**Networking:** The server calls the feedback functions, and the controller forwards a small `FCombatFeedback` to its own client with unreliable Client RPCs. Restart is a reliable Server RPC. Restart and Main menu are also console commands (`RequestRestartMatch`, `ReturnToMainMenu`). On the listen-server host, Main menu sends every client back to the menu ("Host has left the game") and leaves one second later, so the clients disconnect cleanly. A client that leaves just disconnects; the server sees it as a `Logout`.
 
 ### Character and Movement
 
@@ -150,7 +150,11 @@ On death, the character disables movement and collision, topples its body and hi
 
 `UIronveilCharacterMovementComponent` computes the maximum speed from sprint and aim state.
 
-**Phase 2:** Sprint and aim become compressed flags in a custom `FSavedMove_Character`, so they are predicted and replayed correctly. This is an addition inside the same class.
+**Networking:**
+
+- Sprint and aim are compressed flags (`FLAG_Custom_0` and `FLAG_Custom_1`) in `FSavedMove_Ironveil`, so the server simulates each move at the same speed as the client and corrections stay rare.
+- On the server, the aim flag also sets the replicated `bIsAiming`, which server-side spread and other clients use.
+- Death is shown from the replicated dead state (`UHealthComponent::OnDeathStateChanged`), so every machine plays it. That includes a client that joins after the body has already fallen.
 
 ### Health and Damage
 
@@ -189,6 +193,16 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 
 **Phase 1 weapon:** One weapon, the native definition `UWeaponDef_AssaultRifle`. It is the first instance of the system, not a special case.
 
+**Networked fire:** The machine that controls the weapon runs the fire loop: the server for bots and the host, and the owning client for a remote player.
+
+- **The remote client predicts.** Recoil, bloom, tracers and the magazine count respond immediately. Each shot goes to the server as `ServerFireShot`, a reliable RPC carrying a timestamp on the synced server clock, the view origin, the aim direction and a shot number. The shot number derives the spread seed.
+- **The server validates, then resolves the shot itself.** It checks that the owner is alive and the weapon is ready, that the magazine has ammo, that the shot numbers increase, and that the origin is within `MaxShotOriginError` of the shooter's eyes. Timestamps must be spaced by the fire interval, and must sit between `MaxClientLatency` behind and `MaxClientTimeLead` ahead of the server clock. The server then traces with its own spread and the shot's seed through the unchanged damage pipeline. Rejected shots are logged at Verbose.
+- **Other clients** draw the shot from `MulticastShotCosmetics`, which is unreliable.
+- **Ammo:** The magazine replicates to its owner together with the last processed shot number. The owner shows the server's magazine minus its unconfirmed shots, so the counter never jumps back.
+- **Weapon state** skips the owner, who predicts its own equip and reload timers.
+- **Reload** is a reliable `ServerReload`, timed from the client's timestamp so both machines finish together. Ammo leaves the inventory only on the server.
+- **No lag compensation yet.** The server traces against current positions, so at high latency a moving target has to be led. Rewinding hitboxes is Phase 3.
+
 ### Inventory and Items
 
 - **`UItemDefinition`** is an abstract base class for item definitions. A definition is identified by its class, the way Lyra does it: designers create data-only Blueprint subclasses to add items. Subclasses are `UWeaponDefinition` and `UAmmoDefinition`.
@@ -214,7 +228,10 @@ How the rules work:
 - Humans and bots are registered as participants with a team.
 - Nobody respawns. An elimination sets the victim's placement and credits the killer.
 - The match ends when one team or fewer is still alive. With the single-player rule `bEndMatchWhenAllHumansEliminated`, it also ends when the last human is eliminated.
-- Restart uses the engine's `RestartGame()` server travel, which is the same call a dedicated server would use.
+- Restart uses the engine's `RestartGame()` server travel, which is the same call a dedicated server would use. Any participant may request it through the controller's Server RPC.
+- **Late join:** A player who joins during the countdown spawns at the start. A player who joins mid-match spawns straight in with a fresh loadout, unless the match is already ending. A player who joins during results waits for the restart. A spawn point is claimed only when someone actually spawns there, because the engine also asks for one at login. A rejoining player reuses a player spawn rather than falling back to a bot spawn.
+- **Leaving:** A participant who logs out is removed, and the match end is re-checked.
+- **Kill feed:** Eliminations reach every machine through a reliable NetMulticast on the GameState. The results screen is rebuilt if the winner, placement or kills arrive after the match-state change.
 
 **Battle-royale path:** A `ABattleRoyaleGameMode` subclass will add custom match states (lobby, drop, storm phases, final circle) as additional `MatchState` names. The engine allows this. UI already reacts to replicated match state rather than calling the game mode.
 
@@ -234,7 +251,7 @@ Bots possess the same `AIronveilCharacter` and use the same intent API as player
 ### World
 
 - The **test range** is generated by `ATestRangeBlockout`, which places instanced boxes from an editable layout. The layout includes a spawn area, a field with cover, a two-storey building with stairs, a ramped platform, and an enemy compound with a tower. The actor also spawns tagged `PlayerStart`s (tag `Player` or `Bot`) and training targets.
-- **`UBlockoutWorldSubsystem`** spawns the blockout only in maps listed in **Project Settings › Game › Ironveil › Blockout Maps**. Each machine generates the geometry locally, and the geometry is not replicated.
+- **`UBlockoutWorldSubsystem`** spawns the blockout only in maps listed in **Project Settings › Game › Ironveil › Blockout Maps**. Each machine generates the geometry locally, and the geometry is not replicated. Every copy has the same fixed name and is marked net-addressable. Character movement needs that: corrections for a player standing on the geometry are sent relative to it, and without a shared name the client could not resolve them and ignored them.
 - **Replacing it:** Author a real map with `PlayerStart`s tagged `Player` and `Bot`, set it as `MatchMap`, and remove it from `BlockoutMaps`. The game mode works the same way, because it only knows about tagged spawn points. A large battle-royale map would use World Partition with the same spawn contract.
 - **`ATrainingTarget`** is a static dummy that reuses `UHealthComponent` and supports headshots. It is not a match participant.
 
@@ -254,13 +271,17 @@ UI only reads gameplay state, through getters, the GameState and the controller'
 
 ### Networking
 
-There is no multiplayer yet. What already exists:
+Two humans can play on a listen server: one game hosts and plays, the other joins. Bots and all rules run on the host.
 
-- Replicated properties are declared for state that is clearly server-owned: health, match data, participant data, inventory, equipped weapon, magazine and aim state.
-- Every outcome-changing code path is gated on authority.
-- Comments tagged `Phase 2:` mark the places where RPCs will go.
+- **Server-owned state replicates:** health and the dead state, match data, participant data, the inventory and magazine (owner only), the equipped weapon, and aim.
+- **Every outcome-changing path is gated on authority.** Damage is applied only on the server; clients only receive its results.
+- **RPCs:**
+  - Server: fire, reload, restart.
+  - Client: combat feedback.
+  - Multicast: shot cosmetics (unreliable) and eliminations (reliable).
 
-None of this has been exercised over a network yet, so it is unverified until Phase 2.
+  Each one is described with its system above.
+- **Unattended network tests (Development builds only):** the `ironveil.TestCommands` console variable takes `Seconds:Command;...`. After each spawn, the local player runs those console commands at those times. Together with the engine's `Input.+key` / `Input.-key` and `-RenderOffScreen`, this let both games be played and screenshotted with no window and no person at the keyboard. It is compiled out of Shipping builds.
 
 ### Persistence
 
@@ -273,13 +294,13 @@ Persistence is deferred. Nothing is saved in Phase 1. Account data, progression 
 | System | Client | Server | Replicated | Predicted | Server-validated |
 |---|---|---|---|---|---|
 | Input | Reads devices, binds actions | — | No | — | — |
-| Movement | Simulates locally | Authoritative simulation | Yes (movement) | **Yes**, via saved moves; sprint and aim flags are added in Phase 2 | Yes (CMC corrections) |
-| Aim / ADS | Sets locally | Uses it for spread | Yes (`bIsAiming`) | Yes | Phase 2 |
-| Shooting | Sends fire intent and plays cosmetics | Traces or confirms hits | Cosmetic events | Cosmetics only | **Yes**: rate, ammo, origin, rewind |
+| Movement | Simulates locally | Authoritative simulation | Yes (movement) | **Yes**, via saved moves with sprint and aim flags | Yes (CMC corrections) |
+| Aim / ADS | Sets locally | Uses it for spread | Yes (`bIsAiming`) | Yes | Yes (travels with each move) |
+| Shooting | Runs the fire loop, sends each shot, plays cosmetics | Validates the shot and traces it itself | Cosmetic events | Recoil, bloom, tracers and ammo | **Yes**: rate, ammo, origin, timestamp window. Rewind comes in Phase 3 |
 | Damage | Shows feedback | Authoritative pipeline | Results via health and RPCs | No | — |
 | Health | Displays it | Authoritative | Yes (pawn relevancy) | No | — |
 | Inventory | Displays it | Authoritative | Yes (owner only) | No | Yes (all changes are server-side) |
-| Reload | Requests it and shows a prediction | Authoritative ammo transfer | Magazine (owner only) | Optional | Yes |
+| Reload | Requests it and shows a prediction | Authoritative ammo transfer | Magazine (owner only) | Yes | Yes |
 | Match state | Displays it | Authoritative state machine | Yes (`MatchState`, GameState data) | No | — |
 | PlayerState (team, kills, status) | Displays it | Authoritative | Yes (all clients) | No | — |
 | AI | — | Runs only on the server | Through pawn replication | No | — |
@@ -302,7 +323,7 @@ Persistence is deferred. Nothing is saved in Phase 1. Account data, progression 
 
 The following are intentionally deferred:
 
-- Multiplayer RPCs and testing
+- Host and Join buttons in the main menu (Phase 2 hosts and joins from the command line)
 - Lag compensation
 - Dedicated server target
 - Matchmaking and backend services
@@ -372,6 +393,26 @@ The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Iro
    - In Play-in-Editor, `Esc` stops the session, so use `M` to open the match menu.
    - To start from the main menu, open `/Engine/Maps/Entry` first.
 
+### Play Two Players (Listen Server)
+
+There are no Host or Join buttons yet, so both games start from the command line.
+
+1. Start the host, which also plays:
+   ```
+   "<UE>\Engine\Binaries\Win64\UnrealEditor.exe" "D:\learning purposes\ironveil\Ironveil.uproject" "/Engine/Maps/Templates/Template_Default?game=Elimination?listen" -game -log -windowed -ResX=1280 -ResY=720
+   ```
+2. Start the client on the same PC. On another PC, use the host's IP address instead of `127.0.0.1`:
+   ```
+   "<UE>\Engine\Binaries\Win64\UnrealEditor.exe" "D:\learning purposes\ironveil\Ironveil.uproject" 127.0.0.1 -game -log -windowed -ResX=1280 -ResY=720
+   ```
+
+Notes:
+
+- The countdown is three seconds, so the client usually joins mid-match and spawns straight in.
+- Humans are one team against the bots. To let the two humans damage each other, add `-ExecCmds="set IronveilGameMode bFriendlyFire true"` to the host.
+- To simulate a 150 ms ping with 2% packet loss, add `-PktLag=75 -PktLoss=2` to both games. Each machine delays its own outgoing packets by 75 ms.
+- Play-in-Editor with two players and *Play As Listen Server* should also work, but it has not been tested.
+
 ### Controls
 
 | Action | Keyboard and mouse | Gamepad |
@@ -393,6 +434,13 @@ The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Iro
 | Architecture and docs | Written |
 | C++ written against the UE 5.8 API | Compiles with UE 5.8.4 and MSVC 14.50.35738 (`Ironveil` and `IronveilEditor` targets, 0 warnings) |
 | Build and launch | Done. The game module loads and the main menu appears |
-| Play-test against the [ROADMAP.md](ROADMAP.md) exit checks | All 12 checks pass. Check 10 (Victory) was tested with one non-firing bot, set at launch with `-ExecCmds="set IronveilGameMode BotCount 1, set IronveilBotController ReactionTime 100000"`, because no full 5-bot match was won during testing |
+| Phase 1 play-test against the [ROADMAP.md](ROADMAP.md) exit checks | All 12 checks pass. Check 10 (Victory) was tested with one non-firing bot, set at launch with `-ExecCmds="set IronveilGameMode BotCount 1, set IronveilBotController ReactionTime 100000"`, because no full 5-bot match was won during testing |
+| Phase 2 build | Both targets compile with no compiler warnings |
+| Phase 2 exit check 1: each player sees the other move, shoot, take damage and die | Pass. The client walked, sprinted, jumped, aim-walked and fired, and its shots killed the host (friendly fire on). Bots damaged and killed both players. Each screen showed the other player moving and its tracers. The victim's health bar dropped, both screens showed the kill feed, and both showed the results screen |
+| Phase 2 exit check 2: damage is applied only on the server | Pass. Every damage log line in every session came from the listen server, or from "Standalone" in single player. The clients logged none. All health changes are behind authority checks |
+| Phase 2 exit check 3: 150 ms ping and 2% packet loss | Pass. 149 of 150 client shots were accepted; the one rejected shot arrived 0.77 s late, so `MaxClientLatency` was raised to 1 s. Movement produced only small isolated corrections. Results and a restart started by the client worked |
+| Phase 2 late join and leaving | Pass. Mid-match joins and rejoins spawn at player spawns. A client that quits leaves the host's match running. When the host goes to the main menu, the client gets "Host has left the game" and returns to the menu with no errors |
+| Phase 1 regression after Phase 2 | Pass, in single player. Firing, ammo, death, Defeat results, restart and return to the main menu work |
+| How Phase 2 was tested | Unattended, on this PC: a listen-server host and a client, both windowless (`-RenderOffScreen`), driven by `ironveil.TestCommands` scripts and in-game screenshots. For the hit checks the client's recoil was set to zero (`set WeaponDef_AssaultRifle Recoil (...)`), so its aim stayed level. For the tracer screenshots, beams were lengthened with `set WeaponTracer BeamDuration 1.5`. No person played these sessions |
 
-Phase 1 is complete only when the play-test checklist in [ROADMAP.md](ROADMAP.md) passes on a real build.
+A phase is complete only when its exit checks in [ROADMAP.md](ROADMAP.md) pass on a real build.

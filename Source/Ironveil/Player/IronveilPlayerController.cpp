@@ -1,18 +1,46 @@
 #include "Player/IronveilPlayerController.h"
 
 #include "Characters/IronveilCharacter.h"
+#include "Combat/DamageTypes.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilTravel.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "GameFramework/PawnMovementComponent.h"
 #include "GameModes/IronveilGameMode.h"
+#include "HAL/IConsoleManager.h"
 #include "Input/IronveilInputConfig.h"
 #include "InputActionValue.h"
 #include "Inventory/InventoryComponent.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "TimerManager.h"
 #include "UI/IronveilHUD.h"
+
+namespace
+{
+	/** Time a listen-server host gives its clients to leave before closing the match. */
+	constexpr float HostLeaveDelay = 1.f;
+
+#if !UE_BUILD_SHIPPING
+	TAutoConsoleVariable<FString> CVarTestCommands(
+		TEXT("ironveil.TestCommands"),
+		TEXT(""),
+		TEXT("Development builds only. 'Seconds:Command;...' console commands the local player runs after each spawn, ")
+		TEXT("so network play can be tested unattended. Example: 1:Input.+key W;4:Input.-key W"));
+#endif
+
+	FCombatFeedback MakeCombatFeedback(const FDamageResult& Result)
+	{
+		FCombatFeedback Feedback;
+		Feedback.Amount = Result.AppliedAmount;
+		Feedback.HealthRemaining = Result.HealthRemaining;
+		Feedback.bKilled = Result.bKilled;
+		Feedback.bHeadshot = Result.IsHeadshot();
+		return Feedback;
+	}
+}
 
 AIronveilPlayerController::AIronveilPlayerController()
 {
@@ -61,6 +89,45 @@ void AIronveilPlayerController::SetupInputComponent()
 	EnhancedInput->BindAction(Config->Fire, ETriggerEvent::Completed, this, &ThisClass::HandleFireCompleted);
 	EnhancedInput->BindAction(Config->Reload, ETriggerEvent::Started, this, &ThisClass::HandleReload);
 	EnhancedInput->BindAction(Config->Menu, ETriggerEvent::Started, this, &ThisClass::HandleMenu);
+}
+
+void AIronveilPlayerController::AcknowledgePossession(APawn* P)
+{
+	Super::AcknowledgePossession(P);
+	ScheduleTestCommands();
+}
+
+void AIronveilPlayerController::ScheduleTestCommands()
+{
+#if !UE_BUILD_SHIPPING
+	APawn* CurrentPawn = GetPawn();
+	const FString Script = CVarTestCommands.GetValueOnGameThread();
+	if (!CurrentPawn || Script.IsEmpty() || TestCommandsPawn.Get() == CurrentPawn)
+	{
+		return;
+	}
+	TestCommandsPawn = CurrentPawn;
+
+	TArray<FString> Steps;
+	Script.ParseIntoArray(Steps, TEXT(";"));
+	for (const FString& Step : Steps)
+	{
+		FString Delay;
+		FString Command;
+		if (!Step.Split(TEXT(":"), &Delay, &Command) || Command.TrimStartAndEnd().IsEmpty())
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.TestCommands: ignoring malformed step '%s'."), *Step);
+			continue;
+		}
+
+		FTimerHandle Handle;
+		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, TrimmedCommand = Command.TrimStartAndEnd()]()
+		{
+			UE_LOG(LogIronveil, Log, TEXT("Test command: %s"), *TrimmedCommand);
+			ConsoleCommand(TrimmedCommand);
+		}), FMath::Max(FCString::Atof(*Delay), 0.01f), false);
+	}
+#endif
 }
 
 AIronveilHUD* AIronveilPlayerController::GetIronveilHUD() const
@@ -192,17 +259,33 @@ void AIronveilPlayerController::ReleaseCharacterInputs()
 	}
 }
 
+// Client RPCs called for a local controller (standalone, listen-server host) run immediately, so one path serves all.
 void AIronveilPlayerController::ReceiveHitConfirmed(const FDamageResult& Result)
 {
-	OnHitConfirmed.Broadcast(Result);
+	ClientHitConfirmed(MakeCombatFeedback(Result));
 }
 
 void AIronveilPlayerController::ReceiveDamageTaken(const FDamageResult& Result)
 {
-	OnDamageTaken.Broadcast(Result);
+	ClientDamageTaken(MakeCombatFeedback(Result));
+}
+
+void AIronveilPlayerController::ClientHitConfirmed_Implementation(const FCombatFeedback& Feedback)
+{
+	OnHitConfirmed.Broadcast(Feedback);
+}
+
+void AIronveilPlayerController::ClientDamageTaken_Implementation(const FCombatFeedback& Feedback)
+{
+	OnDamageTaken.Broadcast(Feedback);
 }
 
 void AIronveilPlayerController::RequestRestartMatch()
+{
+	ServerRequestRestart();
+}
+
+void AIronveilPlayerController::ServerRequestRestart_Implementation()
 {
 	if (AIronveilGameMode* GameMode = GetWorld()->GetAuthGameMode<AIronveilGameMode>())
 	{
@@ -212,6 +295,49 @@ void AIronveilPlayerController::RequestRestartMatch()
 
 void AIronveilPlayerController::ReturnToMainMenu()
 {
+	if (GetNetMode() == NM_ListenServer)
+	{
+		if (AGameModeBase* GameMode = GetWorld()->GetAuthGameMode())
+		{
+			// Tells each client "Host has left the game", then sends the host itself.
+			GameMode->ReturnToMainMenuHost();
+			return;
+		}
+	}
+	// A client's departure reaches the server as a Logout.
+	IronveilTravel::OpenFrontend(this);
+}
+
+void AIronveilPlayerController::PreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bIsSeamlessTravel)
+{
+	Super::PreClientTravel(PendingURL, TravelType, bIsSeamlessTravel);
+
+	// The old world keeps ticking until the server has loaded the next map, with nobody to acknowledge movement;
+	// stop the pawn queuing moves meanwhile (the engine warns once its saved-move buffer fills).
+	if (APawn* ControlledPawn = GetPawn())
+	{
+		if (UPawnMovementComponent* Movement = ControlledPawn->GetMovementComponent())
+		{
+			Movement->SetComponentTickEnabled(false);
+		}
+	}
+}
+
+void AIronveilPlayerController::ClientReturnToMainMenuWithTextReason_Implementation(const FText& ReturnReason)
+{
+	UE_LOG(LogIronveil, Log, TEXT("Returning to the main menu: %s"), ReturnReason.IsEmpty() ? TEXT("left the match") : *ReturnReason.ToString());
+
+	// The host waits so its clients receive this and leave first; closing their connections from this end in the
+	// same frame makes them report a network failure.
+	if (GetNetMode() == NM_ListenServer)
+	{
+		FTimerHandle Handle;
+		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			IronveilTravel::OpenFrontend(this);
+		}), HostLeaveDelay, false);
+		return;
+	}
 	IronveilTravel::OpenFrontend(this);
 }
 

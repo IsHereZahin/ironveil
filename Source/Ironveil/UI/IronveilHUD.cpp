@@ -1,7 +1,7 @@
 #include "UI/IronveilHUD.h"
 
 #include "Characters/IronveilCharacter.h"
-#include "Combat/DamageTypes.h"
+#include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/GameMode.h"
@@ -168,7 +168,7 @@ void AIronveilHUD::UpdateOverlay()
 			OverlayWidget->Hide();
 		}
 	}
-	else if (OverlayWidget->GetMode() != EMatchOverlayMode::Results)
+	else
 	{
 		bMenuRequested = false;
 		ShowResults();
@@ -197,6 +197,15 @@ void AIronveilHUD::ShowResults()
 	const FText Eliminations = Participant
 		? FText::Format(LOCTEXT("EliminationsFormat", "Eliminations: {0}"), Participant->GetKills())
 		: FText::GetEmpty();
+
+	// The winner (GameState) and placement and kills (PlayerState) can replicate after the match state, so this runs
+	// every tick of the results phase and rebuilds the screen only when something it shows has changed.
+	const FString Signature = FString::Printf(TEXT("%d|%s|%s"), bVictory ? 1 : 0, *Placement.ToString(), *Eliminations.ToString());
+	if (OverlayWidget->GetMode() == EMatchOverlayMode::Results && Signature == ShownResultsSignature)
+	{
+		return;
+	}
+	ShownResultsSignature = Signature;
 
 	OverlayWidget->ShowResults(
 		bVictory ? LOCTEXT("Victory", "Victory") : LOCTEXT("Defeat", "Defeat"),
@@ -257,15 +266,15 @@ void AIronveilHUD::ToggleMatchMenu()
 	UpdateOverlay();
 }
 
-void AIronveilHUD::HandleHitConfirmed(const FDamageResult& Result)
+void AIronveilHUD::HandleHitConfirmed(const FCombatFeedback& Feedback)
 {
 	if (HUDWidget)
 	{
-		HUDWidget->ShowHitMarker(Result.bKilled, Result.IsHeadshot());
+		HUDWidget->ShowHitMarker(Feedback.bKilled, Feedback.bHeadshot);
 	}
 }
 
-void AIronveilHUD::HandleDamageTaken(const FDamageResult& Result)
+void AIronveilHUD::HandleDamageTaken(const FCombatFeedback& Feedback)
 {
 	if (HUDWidget)
 	{

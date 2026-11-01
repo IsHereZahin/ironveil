@@ -10,6 +10,7 @@ class UHealthComponent;
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FHealthChangedEvent, UHealthComponent* /*HealthComponent*/, float /*OldHealth*/, float /*NewHealth*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FHealthDamagedEvent, const FDamageResult& /*Result*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FHealthDeathEvent, const FDamageResult& /*KillingBlow*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FHealthDeathStateChangedEvent, UHealthComponent* /*HealthComponent*/, bool /*bIsDead*/);
 
 /**
  * Health for anything that can be damaged: characters, bots, training targets, later vehicles or doors.
@@ -46,6 +47,9 @@ public:
 	/** Server only. Fires once per death. */
 	FHealthDeathEvent OnDeath;
 
+	/** Fires on the server and, via replication, on clients, so every machine can present death and recovery. */
+	FHealthDeathStateChangedEvent OnDeathStateChanged;
+
 protected:
 	virtual void InitializeComponent() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -57,12 +61,15 @@ private:
 	UFUNCTION()
 	void OnRep_Health(float OldHealth);
 
+	UFUNCTION()
+	void OnRep_IsDead();
+
 	UPROPERTY(EditDefaultsOnly, Category = "Health", meta = (ClampMin = "1.0"))
 	float MaxHealth = 100.f;
 
 	UPROPERTY(ReplicatedUsing = OnRep_Health)
 	float Health = 0.f;
 
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_IsDead)
 	bool bIsDead = false;
 };

@@ -41,6 +41,9 @@ public:
 	bool IsAiming() const { return bIsAiming; }
 	bool IsSprinting() const;
 
+	/** Server: mirrors the aim flag a remote player's saved moves carry (see UIronveilCharacterMovementComponent). */
+	void SetAimingFromMovement(bool bNewAiming) { bIsAiming = bNewAiming; }
+
 	UHealthComponent* GetHealth() const { return Health; }
 	UEquipmentComponent* GetEquipment() const { return Equipment; }
 	UCameraComponent* GetFirstPersonCamera() const { return FirstPersonCamera; }
@@ -58,6 +61,8 @@ protected:
 
 private:
 	void HandleDeath(const FDamageResult& KillingBlow);
+	void HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead);
+	void PlayDeath();
 	void UpdateDeathPresentation();
 	void ApplyTeamColor();
 	void SetAiming(bool bNewAiming);
@@ -104,10 +109,11 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Death", meta = (ClampMin = "0.0", Units = "s"))
 	float BotCorpseLifeSpan = 8.f;
 
-	/** Phase 2: set on the server from a predicted input and replicated so others see the aim pose and spread. */
+	/** Set locally by the controlling machine; the server also learns it from saved moves and replicates it to others. */
 	UPROPERTY(Replicated)
 	bool bIsAiming = false;
 
+	bool bDeathPlayed = false;
 	bool bPlayingDeath = false;
 	double DeathStartTime = 0.0;
 	float DefaultCameraHeight = 0.f;

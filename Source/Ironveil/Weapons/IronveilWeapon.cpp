@@ -3,9 +3,11 @@
 #include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacter.h"
 #include "Components/StaticMeshComponent.h"
+#include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
@@ -28,6 +30,12 @@ namespace
 		Mesh->SetStaticMesh(IronveilPlaceholderArt::Cube());
 		Mesh->SetRelativeScale3D(FVector(0.5f, 0.06f, 0.1f));
 		IronveilPlaceholderArt::MakeCosmetic(Mesh);
+	}
+
+	/** Knuth multiplicative hash: well-spread seeds from a simple counter both sides can track. */
+	int32 MakeShotSeed(int32 ShotId)
+	{
+		return static_cast<int32>(static_cast<uint32>(ShotId) * 2654435761u);
 	}
 }
 
@@ -59,8 +67,8 @@ void AIronveilWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AIronveilWeapon, DefinitionClass);
-	DOREPLIFETIME(AIronveilWeapon, WeaponState);
-	DOREPLIFETIME_CONDITION(AIronveilWeapon, MagazineAmmo, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AIronveilWeapon, WeaponState, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(AIronveilWeapon, ServerAmmo, COND_OwnerOnly);
 }
 
 void AIronveilWeapon::InitializeFromDefinition(TSubclassOf<UWeaponDefinition> InDefinition)
@@ -68,7 +76,7 @@ void AIronveilWeapon::InitializeFromDefinition(TSubclassOf<UWeaponDefinition> In
 	DefinitionClass = InDefinition;
 	if (const UWeaponDefinition* Definition = GetDefinition())
 	{
-		MagazineAmmo = Definition->Firing.MagazineSize;
+		SetMagazineAmmo(Definition->Firing.MagazineSize);
 	}
 }
 
@@ -112,7 +120,7 @@ void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
 	}
 	SetActorHiddenInGame(false);
 
-	if (HasAuthority())
+	if (RunsWeaponStateLocally())
 	{
 		WeaponState = EWeaponState::Equipping;
 		const UWeaponDefinition* Definition = GetDefinition();
@@ -236,7 +244,6 @@ void AIronveilWeapon::HandleRefireTimer()
 void AIronveilWeapon::FireShot()
 {
 	const UWeaponDefinition* Definition = GetDefinition();
-	++ShotCounter;
 
 	FWeaponFireContext Context;
 	if (!Definition || !BuildFireContext(Context))
@@ -244,13 +251,31 @@ void AIronveilWeapon::FireShot()
 		return;
 	}
 
-	MagazineAmmo = FMath::Max(MagazineAmmo - Definition->Firing.AmmoPerShot, 0);
+	++ShotCounter;
+	Context.Seed = MakeShotSeed(ShotCounter);
+	SetMagazineAmmo(MagazineAmmo - Definition->Firing.AmmoPerShot);
 	LastShotTime = GetWorld()->GetTimeSeconds();
 
-	ExecuteShot(Context);
+	if (HasAuthority())
+	{
+		ServerAmmo.LastProcessedShotId = ShotCounter;
+		ResolveShot(Context);
+	}
+	else
+	{
+		// Predicted: draw the shot now and let the server decide what it hit.
+		ExecuteShot(Context);
+
+		FWeaponShotRequest Request;
+		Request.Timestamp = GetServerTime();
+		Request.ViewOrigin = Context.ViewOrigin;
+		Request.AimDirection = Context.AimDirection;
+		Request.ShotId = ShotCounter;
+		ServerFireShot(Request);
+	}
 
 	// Bloom is added after the shot so the first round of a burst always uses the base spread.
-	CurrentBloom = FMath::Min(CurrentBloom + Definition->Accuracy.BloomPerShot, Definition->Accuracy.MaxBloom);
+	AddBloom();
 	ApplyRecoil();
 	PlaySound(Definition->Presentation.FireSound);
 }
@@ -273,9 +298,133 @@ bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
 	OutContext.AimDirection = ViewRotation.Vector();
 	OutContext.MuzzleLocation = GetMuzzleLocation();
 	OutContext.SpreadDegrees = GetCurrentSpread();
-	// Knuth multiplicative hash: well-spread seeds from a simple counter both sides can track.
-	OutContext.Seed = static_cast<int32>(static_cast<uint32>(ShotCounter) * 2654435761u);
 	return true;
+}
+
+void AIronveilWeapon::ResolveShot(const FWeaponFireContext& Context)
+{
+	ExecuteShot(Context);
+	MulticastShotCosmetics(Context.ViewOrigin, Context.AimDirection, Context.SpreadDegrees, Context.Seed);
+}
+
+bool AIronveilWeapon::ServerFireShot_Validate(const FWeaponShotRequest& Request)
+{
+	return FMath::IsFinite(Request.Timestamp) && !Request.ViewOrigin.ContainsNaN() && !Request.AimDirection.ContainsNaN();
+}
+
+void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Request)
+{
+	// A shot stamped after the reload's end may arrive just before the server's own reload timer fires.
+	if (WeaponState == EWeaponState::Reloading && Request.Timestamp >= ReloadEndServerTime - ShotTimingTolerance)
+	{
+		GetWorldTimerManager().ClearTimer(ReloadTimer);
+		FinishReload();
+	}
+
+	const TCHAR* Rejection = ValidateShotRequest(Request);
+
+	// Every request is acknowledged, accepted or not, so the owner's predicted magazine converges on the server's.
+	ServerAmmo.LastProcessedShotId = FMath::Max(ServerAmmo.LastProcessedShotId, Request.ShotId);
+
+	if (Rejection)
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("%s rejected shot %d: %s (stamped %.3f, server time %.3f, last accepted %.3f)."),
+			*GetName(), Request.ShotId, Rejection, Request.Timestamp, GetServerTime(), LastAcceptedShotTimestamp);
+		return;
+	}
+	UE_LOG(LogIronveil, VeryVerbose, TEXT("%s accepted shot %d (stamped %.3f, server time %.3f)."), *GetName(), Request.ShotId, Request.Timestamp, GetServerTime());
+
+	const UWeaponDefinition* Definition = GetDefinition();
+	LastAcceptedShotTimestamp = Request.Timestamp;
+	SetMagazineAmmo(MagazineAmmo - Definition->Firing.AmmoPerShot);
+	LastShotTime = GetWorld()->GetTimeSeconds();
+
+	// The server's own spread is used; the client only chooses where it looked and when it fired.
+	FWeaponFireContext Context;
+	Context.ViewOrigin = Request.ViewOrigin;
+	Context.AimDirection = Request.AimDirection.GetSafeNormal();
+	Context.MuzzleLocation = GetMuzzleLocation();
+	Context.SpreadDegrees = GetCurrentSpread();
+	Context.Seed = MakeShotSeed(Request.ShotId);
+	ResolveShot(Context);
+
+	AddBloom();
+	PlaySound(Definition->Presentation.FireSound);
+}
+
+const TCHAR* AIronveilWeapon::ValidateShotRequest(const FWeaponShotRequest& Request) const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	if (!Definition || !Character || !Character->IsAlive())
+	{
+		return TEXT("the shooter is not alive");
+	}
+	if (Request.ShotId <= ServerAmmo.LastProcessedShotId)
+	{
+		return TEXT("the shot was already processed");
+	}
+	if (Request.AimDirection.IsNearlyZero())
+	{
+		return TEXT("the aim direction is empty");
+	}
+	if (WeaponState != EWeaponState::Idle)
+	{
+		return TEXT("the weapon is not ready");
+	}
+	if (MagazineAmmo < Definition->Firing.AmmoPerShot)
+	{
+		return TEXT("the magazine is empty");
+	}
+
+	// Bounds only absurd stamps; the fire-rate check below compares stamps with each other, so clock offset cancels out.
+	const double Now = GetServerTime();
+	if (Request.Timestamp > Now + MaxClientTimeLead || Request.Timestamp < Now - MaxClientLatency)
+	{
+		return TEXT("the timestamp is outside the latency window");
+	}
+	if (Request.Timestamp < LastAcceptedShotTimestamp + Definition->Firing.GetShotInterval() - ShotTimingTolerance)
+	{
+		return TEXT("it is faster than the fire rate");
+	}
+	if (FVector::DistSquared(Request.ViewOrigin, Character->GetPawnViewLocation()) > FMath::Square(MaxShotOriginError))
+	{
+		return TEXT("the origin is too far from the shooter");
+	}
+	return nullptr;
+}
+
+void AIronveilWeapon::MulticastShotCosmetics_Implementation(FVector_NetQuantize10 ViewOrigin, FVector_NetQuantizeNormal AimDirection, float SpreadDegrees, int32 Seed)
+{
+	// The server and the shooter have already drawn this shot.
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	if (HasAuthority() || !Character || Character->IsLocallyControlled())
+	{
+		return;
+	}
+
+	FWeaponFireContext Context;
+	Context.ViewOrigin = ViewOrigin;
+	Context.AimDirection = AimDirection;
+	Context.MuzzleLocation = GetMuzzleLocation();
+	Context.SpreadDegrees = SpreadDegrees;
+	Context.Seed = Seed;
+	// Without authority this only traces for cosmetics; no damage is applied.
+	ExecuteShot(Context);
+
+	if (const UWeaponDefinition* Definition = GetDefinition())
+	{
+		PlaySound(Definition->Presentation.FireSound);
+	}
+}
+
+void AIronveilWeapon::OnRep_ServerAmmo()
+{
+	// Re-apply the shots the server has not processed yet, so the counter never jumps back up.
+	const UWeaponDefinition* Definition = GetDefinition();
+	const int32 AmmoPerShot = Definition ? Definition->Firing.AmmoPerShot : 1;
+	const int32 UnconfirmedShots = FMath::Max(ShotCounter - ServerAmmo.LastProcessedShotId, 0);
+	MagazineAmmo = FMath::Max(ServerAmmo.MagazineAmmo - UnconfirmedShots * AmmoPerShot, 0);
 }
 
 float AIronveilWeapon::GetCurrentSpread() const
@@ -303,6 +452,14 @@ float AIronveilWeapon::GetCurrentSpread() const
 		}
 	}
 	return Spread + CurrentBloom;
+}
+
+void AIronveilWeapon::AddBloom()
+{
+	if (const UWeaponDefinition* Definition = GetDefinition())
+	{
+		CurrentBloom = FMath::Min(CurrentBloom + Definition->Accuracy.BloomPerShot, Definition->Accuracy.MaxBloom);
+	}
 }
 
 void AIronveilWeapon::ApplyRecoil()
@@ -342,12 +499,43 @@ void AIronveilWeapon::StartReload()
 		return;
 	}
 
+	BeginReload(/*AlreadyElapsed*/ 0.f);
+	if (!HasAuthority())
+	{
+		ServerReload(GetServerTime());
+	}
+}
+
+bool AIronveilWeapon::ServerReload_Validate(double ClientTimestamp)
+{
+	return FMath::IsFinite(ClientTimestamp);
+}
+
+void AIronveilWeapon::ServerReload_Implementation(double ClientTimestamp)
+{
+	if (!CanReload())
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("%s rejected a reload: it cannot reload now."), *GetName());
+		return;
+	}
+
+	// Time the reload from when the client started it, so both machines finish it together.
+	const double Elapsed = FMath::Clamp(GetServerTime() - ClientTimestamp, 0.0, static_cast<double>(MaxClientLatency));
+	BeginReload(static_cast<float>(Elapsed));
+}
+
+void AIronveilWeapon::BeginReload(float AlreadyElapsed)
+{
 	const UWeaponDefinition* Definition = GetDefinition();
 	GetWorldTimerManager().ClearTimer(RefireTimer);
 
+	const float Duration = FMath::Max(Definition->Firing.ReloadDuration, 0.01f);
+	const float Remaining = FMath::Max(Duration - AlreadyElapsed, 0.01f);
+
 	WeaponState = EWeaponState::Reloading;
-	ReloadStartTime = GetWorld()->GetTimeSeconds();
-	GetWorldTimerManager().SetTimer(ReloadTimer, this, &ThisClass::FinishReload, FMath::Max(Definition->Firing.ReloadDuration, 0.01f), false);
+	ReloadStartTime = GetWorld()->GetTimeSeconds() - (Duration - Remaining);
+	ReloadEndServerTime = GetServerTime() + Remaining;
+	GetWorldTimerManager().SetTimer(ReloadTimer, this, &ThisClass::FinishReload, Remaining, false);
 	PlaySound(Definition->Presentation.ReloadSound);
 }
 
@@ -362,10 +550,18 @@ void AIronveilWeapon::FinishReload()
 	WeaponState = EWeaponState::Idle;
 
 	// Ammo moves out of the inventory only when the reload completes, so interrupted reloads cost nothing.
-	if (UEquipmentComponent* Equipment = GetEquipment())
+	// The owning client predicts the refill; the server's ammo state corrects it if it differs.
+	const int32 Needed = Definition->Firing.MagazineSize - MagazineAmmo;
+	if (HasAuthority())
 	{
-		const int32 Needed = Definition->Firing.MagazineSize - MagazineAmmo;
-		MagazineAmmo += Equipment->ConsumeReserveAmmo(Definition->AmmoType, Needed);
+		if (UEquipmentComponent* Equipment = GetEquipment())
+		{
+			SetMagazineAmmo(MagazineAmmo + Equipment->ConsumeReserveAmmo(Definition->AmmoType, Needed));
+		}
+	}
+	else
+	{
+		SetMagazineAmmo(MagazineAmmo + FMath::Min(Needed, GetReserveAmmo()));
 	}
 
 	if (bTriggerHeld && Definition->Firing.FireMode == EWeaponFireMode::FullAuto)
@@ -391,6 +587,15 @@ int32 AIronveilWeapon::GetReserveAmmo() const
 	const UWeaponDefinition* Definition = GetDefinition();
 	const UEquipmentComponent* Equipment = GetEquipment();
 	return (Definition && Equipment) ? Equipment->GetReserveAmmo(Definition->AmmoType) : 0;
+}
+
+void AIronveilWeapon::SetMagazineAmmo(int32 NewAmmo)
+{
+	MagazineAmmo = FMath::Max(NewAmmo, 0);
+	if (HasAuthority())
+	{
+		ServerAmmo.MagazineAmmo = MagazineAmmo;
+	}
 }
 
 void AIronveilWeapon::Tick(float DeltaSeconds)
@@ -449,6 +654,24 @@ void AIronveilWeapon::PlaySound(const TSoftObjectPtr<USoundBase>& Sound) const
 bool AIronveilWeapon::ShouldPlayCosmetics() const
 {
 	return GetNetMode() != NM_DedicatedServer;
+}
+
+bool AIronveilWeapon::RunsWeaponStateLocally() const
+{
+	// The owner never receives WeaponState (COND_SkipOwner), so its client must run the timers itself.
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	return HasAuthority() || (Character && Character->GetLocalRole() == ROLE_AutonomousProxy);
+}
+
+double AIronveilWeapon::GetServerTime() const
+{
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (GameState)
+	{
+		return GameState->GetServerWorldTimeSeconds();
+	}
+	return World ? World->GetTimeSeconds() : 0.0;
 }
 
 FVector AIronveilWeapon::GetMuzzleLocation() const

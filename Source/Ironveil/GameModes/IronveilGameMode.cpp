@@ -57,6 +57,15 @@ void AIronveilGameMode::PostLogin(APlayerController* NewPlayer)
 	Super::PostLogin(NewPlayer);
 }
 
+void AIronveilGameMode::Logout(AController* Exiting)
+{
+	Super::Logout(Exiting);
+
+	// Someone leaving mid-match no longer counts as alive, which can decide the match.
+	Participants.Remove(TWeakObjectPtr<AController>(Exiting));
+	EvaluateMatchEnd();
+}
+
 void AIronveilGameMode::HandleMatchIsWaitingToStart()
 {
 	Super::HandleMatchIsWaitingToStart();
@@ -89,9 +98,9 @@ bool AIronveilGameMode::PlayerCanRestart_Implementation(APlayerController* Playe
 		return false;
 	}
 
-	// One life per match.
+	// One life per match. A player who joins mid-match gets theirs then, unless the match is already ending.
 	const AIronveilPlayerState* Participant = Player->GetPlayerState<AIronveilPlayerState>();
-	return Participant && Participant->GetStatus() == EParticipantStatus::Waiting;
+	return Participant && Participant->GetStatus() == EParticipantStatus::Waiting && !bMatchEndPending;
 }
 
 bool AIronveilGameMode::ShouldSpawnAtStartSpot(AController* Player)
@@ -104,23 +113,39 @@ AActor* AIronveilGameMode::ChoosePlayerStart_Implementation(AController* Player)
 {
 	const FName Tag = Cast<APlayerController>(Player) ? HumanSpawnTag : BotSpawnTag;
 
-	TArray<APlayerStart*> Candidates;
+	TArray<APlayerStart*> TaggedStarts;
+	TArray<APlayerStart*> FreeStarts;
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It)
 	{
 		APlayerStart* Start = *It;
-		if (Start->PlayerStartTag == Tag && !UsedSpawnPoints.Contains(Start))
+		if (Start->PlayerStartTag == Tag)
 		{
-			Candidates.Add(Start);
+			TaggedStarts.Add(Start);
+			if (!UsedSpawnPoints.Contains(Start))
+			{
+				FreeStarts.Add(Start);
+			}
 		}
 	}
 
+	// Reuse a spawn of the right kind (a player rejoining mid-match) before falling back to any spawn in the map.
+	const TArray<APlayerStart*>& Candidates = FreeStarts.Num() > 0 ? FreeStarts : TaggedStarts;
 	if (Candidates.Num() > 0)
 	{
-		APlayerStart* Chosen = Candidates[FMath::RandRange(0, Candidates.Num() - 1)];
-		UsedSpawnPoints.Add(Chosen);
-		return Chosen;
+		return Candidates[FMath::RandRange(0, Candidates.Num() - 1)];
 	}
 	return Super::ChoosePlayerStart_Implementation(Player);
+}
+
+void AIronveilGameMode::RestartPlayerAtPlayerStart(AController* NewPlayer, AActor* StartSpot)
+{
+	// Claimed only on an actual spawn: the engine also asks ChoosePlayerStart at login, which would otherwise use
+	// up a mid-match joiner's spawn point before they spawn.
+	if (StartSpot)
+	{
+		UsedSpawnPoints.AddUnique(StartSpot);
+	}
+	Super::RestartPlayerAtPlayerStart(NewPlayer, StartSpot);
 }
 
 int32 AIronveilGameMode::CountSpawnPoints(FName Tag) const

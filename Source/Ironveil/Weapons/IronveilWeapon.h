@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/NetSerialization.h"
 #include "GameFramework/Actor.h"
 #include "IronveilWeapon.generated.h"
 
@@ -31,14 +32,52 @@ struct FWeaponFireContext
 	/** Spread cone half-angle in degrees. */
 	float SpreadDegrees = 0.f;
 
-	/** Seeds the spread so the server can reproduce the exact pellet directions (Phase 2 validation). */
+	/** Seeds the spread so every machine that simulates this shot gets the same pellet directions. */
 	int32 Seed = 0;
+};
+
+/** One shot as a remote client fired it. The server validates it and resolves the hit itself. */
+USTRUCT()
+struct IRONVEIL_API FWeaponShotRequest
+{
+	GENERATED_BODY()
+
+	/** When the shot was fired, on the server clock as the client sees it (AGameStateBase::GetServerWorldTimeSeconds). */
+	UPROPERTY()
+	double Timestamp = 0.0;
+
+	UPROPERTY()
+	FVector_NetQuantize10 ViewOrigin = FVector::ZeroVector;
+
+	UPROPERTY()
+	FVector_NetQuantizeNormal AimDirection = FVector::ForwardVector;
+
+	/** Counts up with every shot of this weapon; the spread seed is derived from it. */
+	UPROPERTY()
+	int32 ShotId = 0;
+};
+
+/** The magazine as the server knows it, sent with the last shot it processed so the owner can keep its prediction. */
+USTRUCT()
+struct IRONVEIL_API FWeaponAmmoState
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 MagazineAmmo = 0;
+
+	UPROPERTY()
+	int32 LastProcessedShotId = 0;
 };
 
 /**
  * Base weapon behaviour shared by every delivery type: fire modes, fire rate, magazine and reload, equip time,
  * spread and bloom, recoil, and cosmetics. Numbers come from a UWeaponDefinition; subclasses implement ExecuteShot
  * (hitscan now; projectile, melee and throwables later).
+ *
+ * Networking: the machine that controls the weapon runs the fire loop. The server does so for bots and the host;
+ * a remote player's client predicts it and sends each shot and reload to the server, which re-checks it and alone
+ * applies damage. Other clients draw shots from an unreliable multicast.
  */
 UCLASS(Abstract)
 class IRONVEIL_API AIronveilWeapon : public AActor
@@ -54,7 +93,7 @@ public:
 	void OnEquipped(AIronveilCharacter* InOwner);
 	void OnUnequipped();
 
-	// Phase 2: StartFire/StartReload predict locally and send a Server RPC; the server re-runs the same checks.
+	/** Called on the controlling machine. A remote client predicts locally and sends Server RPCs. */
 	void StartFire();
 	void StopFire();
 	void StartReload();
@@ -105,25 +144,67 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "0.0"))
 	float AimOffsetInterpSpeed = 18.f;
 
+	/** How far behind the server clock a client's shot or reload may be stamped (latency plus resends). */
+	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "s"))
+	float MaxClientLatency = 1.f;
+
+	/**
+	 * How far ahead of the server clock a client's shot may be stamped. The client's estimate of the server clock is
+	 * an average, so it runs slightly ahead for a while after the server has had a long frame.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "s"))
+	float MaxClientTimeLead = 0.25f;
+
+	/** Slack for clock and frame timing when checking fire rate and reload completion. */
+	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "s"))
+	float ShotTimingTolerance = 0.02f;
+
+	/** How far a client's shot origin may be from where the server has the shooter's eyes. */
+	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "cm"))
+	float MaxShotOriginError = 200.f;
+
 private:
 	void HandleRefireTimer();
 	void FireShot();
 	bool BuildFireContext(FWeaponFireContext& OutContext) const;
+	/** Server: traces and applies the shot, then shows it to every other client. */
+	void ResolveShot(const FWeaponFireContext& Context);
+	const TCHAR* ValidateShotRequest(const FWeaponShotRequest& Request) const;
+	void AddBloom();
 	void ApplyRecoil();
+	void BeginReload(float AlreadyElapsed);
 	void FinishReload();
 	void FinishEquip();
 	void ClearTimers();
+	void SetMagazineAmmo(int32 NewAmmo);
 	void PlaySound(const TSoftObjectPtr<USoundBase>& Sound) const;
 	bool ShouldPlayCosmetics() const;
+	/** True where the equip and reload timers run: the server, and the owning client, which predicts them. */
+	bool RunsWeaponStateLocally() const;
+	double GetServerTime() const;
 	FVector GetMuzzleLocation() const;
 	UEquipmentComponent* GetEquipment() const;
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void ServerFireShot(const FWeaponShotRequest& Request);
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void ServerReload(double ClientTimestamp);
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastShotCosmetics(FVector_NetQuantize10 ViewOrigin, FVector_NetQuantizeNormal AimDirection, float SpreadDegrees, int32 Seed);
+
+	UFUNCTION()
+	void OnRep_ServerAmmo();
 
 	UPROPERTY(Replicated)
 	TSubclassOf<UWeaponDefinition> DefinitionClass;
 
-	UPROPERTY(Replicated)
-	int32 MagazineAmmo = 0;
+	/** Server: mirrors MagazineAmmo for the owner. */
+	UPROPERTY(ReplicatedUsing = OnRep_ServerAmmo)
+	FWeaponAmmoState ServerAmmo;
 
+	/** Skips the owner, who predicts its own state. */
 	UPROPERTY(Replicated)
 	EWeaponState WeaponState = EWeaponState::Equipping;
 
@@ -133,10 +214,17 @@ private:
 	FTimerHandle ReloadTimer;
 	FTimerHandle EquipTimer;
 
+	/** Authoritative on the server; the owning client's predicted value otherwise. */
+	int32 MagazineAmmo = 0;
+
 	double LastShotTime = -1000.0;
 	double ReloadStartTime = 0.0;
 	float CurrentBloom = 0.f;
 	int32 ShotCounter = 0;
 	int32 BurstShotsRemaining = 0;
 	bool bTriggerHeld = false;
+
+	// Server only, for validating a remote client's requests.
+	double LastAcceptedShotTimestamp = -1000.0;
+	double ReloadEndServerTime = 0.0;
 };

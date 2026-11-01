@@ -71,6 +71,11 @@ void AIronveilGameState::ReportElimination(const FEliminationReport& Report)
 {
 	if (HasAuthority())
 	{
-		OnEliminationReported.Broadcast(Report);
+		MulticastElimination(Report);
 	}
+}
+
+void AIronveilGameState::MulticastElimination_Implementation(const FEliminationReport& Report)
+{
+	OnEliminationReported.Broadcast(Report);
 }

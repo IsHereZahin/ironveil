@@ -3,6 +3,7 @@
 #include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Core/IronveilLog.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
@@ -41,6 +42,10 @@ FDamageResult UDamagePipeline::ApplyDamage(AActor* Target, const FDamageSpec& Sp
 	Result = Health->ApplyResolvedDamage(Spec, FinalAmount);
 	if (Result.WasApplied())
 	{
+		// The net mode shows that damage only ever resolves on the server (or in standalone).
+		UE_LOG(LogIronveil, Verbose, TEXT("Damage on %s: %s took %.1f from %s, %.1f left."),
+			*ToString(Target->GetNetMode()), *GetNameSafe(Target), Result.AppliedAmount,
+			*GetNameSafe(Spec.Instigator.Get()), Result.HealthRemaining);
 		NotifyFeedback(Result, Target);
 	}
 	return Result;

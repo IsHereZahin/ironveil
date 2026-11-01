@@ -115,7 +115,14 @@ void AIronveilCharacter::BeginPlay()
 
 	DefaultCameraHeight = FirstPersonCamera->GetRelativeLocation().Z;
 	Health->OnDeath.AddUObject(this, &ThisClass::HandleDeath);
+	Health->OnDeathStateChanged.AddUObject(this, &ThisClass::HandleDeathStateChanged);
 	ApplyTeamColor();
+
+	// A late joiner can receive a body that died before the binding above existed.
+	if (!Health->IsAlive())
+	{
+		PlayDeath();
+	}
 }
 
 void AIronveilCharacter::PossessedBy(AController* NewController)
@@ -269,7 +276,30 @@ void AIronveilCharacter::FellOutOfWorld(const UDamageType& DamageType)
 
 void AIronveilCharacter::HandleDeath(const FDamageResult& KillingBlow)
 {
-	// Phase 2: drive this from the replicated dead state so every client plays it, not just the server.
+	// Server only. What every machine shows is driven by the replicated dead state (PlayDeath).
+	if (!Cast<APlayerController>(Controller))
+	{
+		SetLifeSpan(BotCorpseLifeSpan);
+	}
+}
+
+void AIronveilCharacter::HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead)
+{
+	// A character never comes back to life; the next life is a new pawn.
+	if (bIsDead)
+	{
+		PlayDeath();
+	}
+}
+
+void AIronveilCharacter::PlayDeath()
+{
+	if (bDeathPlayed)
+	{
+		return;
+	}
+	bDeathPlayed = true;
+
 	StopSprint();
 	SetAiming(false);
 	Equipment->HandleOwnerDeath();
@@ -284,11 +314,6 @@ void AIronveilCharacter::HandleDeath(const FDamageResult& KillingBlow)
 
 	bPlayingDeath = true;
 	DeathStartTime = GetWorld()->GetTimeSeconds();
-
-	if (!Cast<APlayerController>(Controller))
-	{
-		SetLifeSpan(BotCorpseLifeSpan);
-	}
 }
 
 void AIronveilCharacter::UpdateDeathPresentation()

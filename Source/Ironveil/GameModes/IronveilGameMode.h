@@ -27,17 +27,19 @@ public:
 	/** Rules gate for UDamagePipeline: no damage outside the match, no friendly fire unless enabled. */
 	bool CanDamage(const FDamageSpec& Spec, const AActor* Target) const;
 
-	/** Phase 2: reached through a Server RPC; Phase 4 adds host/vote rules. */
+	/** Reached through AIronveilPlayerController's Server RPC. Any participant may restart; Phase 4 adds host/vote rules. */
 	void RequestRestart(AController* Requester);
 
 protected:
 	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void Logout(AController* Exiting) override;
 	virtual void HandleMatchIsWaitingToStart() override;
 	virtual void HandleMatchHasStarted() override;
 	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
 	virtual bool ShouldSpawnAtStartSpot(AController* Player) override;
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	virtual void RestartPlayer(AController* NewPlayer) override;
+	virtual void RestartPlayerAtPlayerStart(AController* NewPlayer, AActor* StartSpot) override;
 
 private:
 	AIronveilGameState* GetIronveilGameState() const;

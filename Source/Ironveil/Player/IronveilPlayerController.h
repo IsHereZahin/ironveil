@@ -12,7 +12,7 @@ class UIronveilInputConfig;
 struct FDamageResult;
 struct FInputActionValue;
 
-DECLARE_MULTICAST_DELEGATE_OneParam(FCombatFeedbackEvent, const FDamageResult& /*Result*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FCombatFeedbackEvent, const FCombatFeedback& /*Feedback*/);
 
 /**
  * A human participant. Binds input and translates it into character intents, re-broadcasts combat feedback for
@@ -29,14 +29,23 @@ public:
 
 	UInventoryComponent* GetInventory() const { return Inventory; }
 
-	// ICombatFeedbackReceiver. Phase 2: these run on the server and forward to the owning client via Client RPCs.
+	// ICombatFeedbackReceiver. Called on the server and forwarded to the owning client.
 	virtual void ReceiveHitConfirmed(const FDamageResult& Result) override;
 	virtual void ReceiveDamageTaken(const FDamageResult& Result) override;
 
-	/** Phase 2: becomes a Server RPC; the game mode decides whether a restart is allowed. */
+	// Exec as well, so the same requests can be made from the console (unattended network tests).
+	/** Sent to the server; the game mode decides whether a restart is allowed. Phase 4 adds host/vote rules. */
+	UFUNCTION(Exec)
 	void RequestRestartMatch();
+	/** Leaves the match. On a listen server the host's game is the match, so every client returns to the menu too. */
+	UFUNCTION(Exec)
 	void ReturnToMainMenu();
 	void QuitToDesktop();
+
+	/** Engine path used when the host leaves; routed through IronveilTravel so the configured frontend map is used. */
+	virtual void ClientReturnToMainMenuWithTextReason_Implementation(const FText& ReturnReason) override;
+
+	virtual void PreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bIsSeamlessTravel) override;
 
 	/** Releases held actions (fire, aim, sprint) when UI takes over input mid-press. */
 	void ReleaseCharacterInputs();
@@ -47,8 +56,11 @@ public:
 
 protected:
 	virtual void SetupInputComponent() override;
+	virtual void AcknowledgePossession(APawn* P) override;
 
 private:
+	/** Development builds: runs the timed console commands in ironveil.TestCommands for this life's pawn. */
+	void ScheduleTestCommands();
 	UIronveilInputConfig* ResolveInputConfig();
 	AIronveilHUD* GetIronveilHUD() const;
 	bool IsGameplayInputAllowed() const;
@@ -69,6 +81,16 @@ private:
 	void HandleReload();
 	void HandleMenu();
 
+	// Cosmetic feedback, so unreliable: a lost hit marker is not worth a resend.
+	UFUNCTION(Client, Unreliable)
+	void ClientHitConfirmed(const FCombatFeedback& Feedback);
+
+	UFUNCTION(Client, Unreliable)
+	void ClientDamageTaken(const FCombatFeedback& Feedback);
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestRestart();
+
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UInventoryComponent> Inventory;
 
@@ -82,4 +104,7 @@ private:
 	/** Degrees per unit of look input. Overridable in DefaultGame.ini without recompiling. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.01"))
 	float LookSensitivity = 2.5f;
+
+	/** The pawn ironveil.TestCommands last ran for; possession can be acknowledged more than once per pawn. */
+	TWeakObjectPtr<APawn> TestCommandsPawn;
 };

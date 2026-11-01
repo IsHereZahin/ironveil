@@ -8,7 +8,7 @@
 class AIronveilGameState;
 class AIronveilPlayerController;
 class UMatchOverlayWidget;
-struct FDamageResult;
+struct FCombatFeedback;
 struct FEliminationReport;
 
 /**
@@ -43,8 +43,8 @@ private:
 	void ShowResults();
 	void ApplyInputMode(bool bInteractive);
 
-	void HandleHitConfirmed(const FDamageResult& Result);
-	void HandleDamageTaken(const FDamageResult& Result);
+	void HandleHitConfirmed(const FCombatFeedback& Feedback);
+	void HandleDamageTaken(const FCombatFeedback& Feedback);
 	void HandleElimination(const FEliminationReport& Report);
 	void HandleResume();
 	void HandleRestart();
@@ -65,6 +65,7 @@ private:
 
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;
+	FString ShownResultsSignature;
 	bool bMenuRequested = false;
 	bool bInteractiveInputApplied = false;
 };

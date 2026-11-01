@@ -6,11 +6,19 @@
 
 class AIronveilPlayerState;
 
-struct FEliminationReport
+USTRUCT()
+struct IRONVEIL_API FEliminationReport
 {
-	AIronveilPlayerState* Victim = nullptr;
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TObjectPtr<AIronveilPlayerState> Victim = nullptr;
+
 	/** Null for environment kills and self-eliminations. */
-	AIronveilPlayerState* Eliminator = nullptr;
+	UPROPERTY()
+	TObjectPtr<AIronveilPlayerState> Eliminator = nullptr;
+
+	UPROPERTY()
 	bool bHeadshot = false;
 };
 
@@ -39,7 +47,7 @@ public:
 	void SetPreMatchEndTime(double ServerTimeSeconds);
 	void SetWinningTeam(int32 TeamId);
 
-	/** Server: announces an elimination. Phase 2: NetMulticast (unreliable) so clients can build a kill feed. */
+	/** Server: announces an elimination on every machine, for the kill feed and "Eliminated by" messages. */
 	void ReportElimination(const FEliminationReport& Report);
 
 	FMatchStateChangedEvent OnMatchStateChanged;
@@ -50,6 +58,10 @@ protected:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 private:
+	/** Reliable: eliminations are rare, and a dropped one would lose the victim's "Eliminated by" message. */
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastElimination(const FEliminationReport& Report);
+
 	UPROPERTY(Replicated)
 	double PreMatchEndTime = 0.0;
 

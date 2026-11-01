@@ -6,8 +6,8 @@
 
 /**
  * Adds sprint and aim speeds on top of the engine's predicted character movement.
- * Phase 2: bWantsToSprint / bIsAiming become compressed flags in a custom FSavedMove_Character so the server
- * replays them with each move and corrections stay in sync. The speed logic here does not change.
+ * bWantsToSprint / bIsAiming travel as compressed flags in FSavedMove_Ironveil, so the server replays them with
+ * each move and corrections stay in sync.
  */
 UCLASS()
 class IRONVEIL_API UIronveilCharacterMovementComponent : public UCharacterMovementComponent
@@ -18,18 +18,24 @@ public:
 	UIronveilCharacterMovementComponent();
 
 	virtual float GetMaxSpeed() const override;
+	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 
 	void SetWantsToSprint(bool bNewWantsToSprint) { bWantsToSprint = bNewWantsToSprint; }
 	bool WantsToSprint() const { return bWantsToSprint; }
 	bool IsSprinting() const;
 
 	void SetAiming(bool bNewAiming) { bIsAiming = bNewAiming; }
+	bool IsAiming() const { return bIsAiming; }
 
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float SprintSpeed = 850.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float AimWalkSpeed = 300.f;
+
+protected:
+	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
+	virtual bool ClientUpdatePositionAfterServerUpdate() override;
 
 private:
 	bool bWantsToSprint = false;
