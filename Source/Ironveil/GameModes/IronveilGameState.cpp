@@ -3,13 +3,48 @@
 #include "Net/UnrealNetwork.h"
 #include "Player/IronveilPlayerState.h"
 
+bool IronveilTeamMode::TryParse(const FString& Text, EIronveilTeamMode& OutMode)
+{
+	if (Text.Equals(TEXT("Coop"), ESearchCase::IgnoreCase))
+	{
+		OutMode = EIronveilTeamMode::Coop;
+		return true;
+	}
+	if (Text.Equals(TEXT("Teams"), ESearchCase::IgnoreCase))
+	{
+		OutMode = EIronveilTeamMode::Teams;
+		return true;
+	}
+	if (Text.Equals(TEXT("FFA"), ESearchCase::IgnoreCase) || Text.Equals(TEXT("FreeForAll"), ESearchCase::IgnoreCase))
+	{
+		OutMode = EIronveilTeamMode::FreeForAll;
+		return true;
+	}
+	return false;
+}
+
+const TCHAR* IronveilTeamMode::ToString(EIronveilTeamMode Mode)
+{
+	switch (Mode)
+	{
+	case EIronveilTeamMode::Teams: return TEXT("Teams");
+	case EIronveilTeamMode::FreeForAll: return TEXT("FFA");
+	default: return TEXT("Coop");
+	}
+}
+
 void AIronveilGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
+	DOREPLIFETIME(AIronveilGameState, TeamMode);
 	DOREPLIFETIME(AIronveilGameState, PreMatchEndTime);
+	DOREPLIFETIME(AIronveilGameState, LobbyEndTime);
+	DOREPLIFETIME(AIronveilGameState, MatchEndTime);
+	DOREPLIFETIME(AIronveilGameState, NextMatchTime);
 	DOREPLIFETIME(AIronveilGameState, WinningTeam);
 	DOREPLIFETIME(AIronveilGameState, PlayersNeededToStart);
+	DOREPLIFETIME(AIronveilGameState, PlannedBotCount);
 }
 
 void AIronveilGameState::OnRep_MatchState()
@@ -22,6 +57,31 @@ void AIronveilGameState::OnRep_MatchState()
 float AIronveilGameState::GetPreMatchSecondsRemaining() const
 {
 	return FMath::Max(static_cast<float>(PreMatchEndTime - GetServerWorldTimeSeconds()), 0.f);
+}
+
+float AIronveilGameState::GetSecondsUntil(double ServerTimeSeconds) const
+{
+	return ServerTimeSeconds > 0.0 ? FMath::Max(static_cast<float>(ServerTimeSeconds - GetServerWorldTimeSeconds()), 0.f) : -1.f;
+}
+
+bool AIronveilGameState::IsLobbyCountdownRunning() const
+{
+	return GetLobbySecondsRemaining() > 0.f;
+}
+
+float AIronveilGameState::GetLobbySecondsRemaining() const
+{
+	return GetSecondsUntil(LobbyEndTime);
+}
+
+float AIronveilGameState::GetMatchSecondsRemaining() const
+{
+	return GetSecondsUntil(MatchEndTime);
+}
+
+float AIronveilGameState::GetNextMatchSecondsRemaining() const
+{
+	return GetSecondsUntil(NextMatchTime);
 }
 
 int32 AIronveilGameState::CountParticipants() const
@@ -73,11 +133,51 @@ void AIronveilGameState::SetPlayersNeededToStart(int32 Count)
 	}
 }
 
+void AIronveilGameState::SetPlannedBotCount(int32 Count)
+{
+	if (HasAuthority())
+	{
+		PlannedBotCount = Count;
+	}
+}
+
+void AIronveilGameState::SetTeamMode(EIronveilTeamMode NewMode)
+{
+	if (HasAuthority())
+	{
+		TeamMode = NewMode;
+	}
+}
+
 void AIronveilGameState::SetPreMatchEndTime(double ServerTimeSeconds)
 {
 	if (HasAuthority())
 	{
 		PreMatchEndTime = ServerTimeSeconds;
+	}
+}
+
+void AIronveilGameState::SetLobbyEndTime(double ServerTimeSeconds)
+{
+	if (HasAuthority())
+	{
+		LobbyEndTime = ServerTimeSeconds;
+	}
+}
+
+void AIronveilGameState::SetMatchEndTime(double ServerTimeSeconds)
+{
+	if (HasAuthority())
+	{
+		MatchEndTime = ServerTimeSeconds;
+	}
+}
+
+void AIronveilGameState::SetNextMatchTime(double ServerTimeSeconds)
+{
+	if (HasAuthority())
+	{
+		NextMatchTime = ServerTimeSeconds;
 	}
 }
 

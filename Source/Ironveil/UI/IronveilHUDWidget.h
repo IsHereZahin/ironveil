@@ -10,9 +10,11 @@ class UCanvasPanel;
 class UCanvasPanelSlot;
 class UImage;
 class UProgressBar;
+class UScoreboardWidget;
 class UTextBlock;
 class UVerticalBox;
 class UWidget;
+struct FScoreboardView;
 
 /** Everything the in-match HUD displays. Gathered from gameplay by AIronveilHUD; the widget only renders it. */
 struct FIronveilHUDViewData
@@ -38,6 +40,16 @@ struct FIronveilHUDViewData
 	float DamageDirectionDegrees = 0.f;
 
 	int32 AliveParticipants = 0;
+
+	/** Negative when the match has no time limit. */
+	float MatchSecondsRemaining = -1.f;
+
+	/** Watching another participant after being eliminated (or while waiting for the next match). */
+	bool bSpectating = false;
+	FText SpectatedName;
+	FLinearColor SpectatedColor = FLinearColor::White;
+	int32 SpectatedEliminations = 0;
+	float SpectatedHealthNormalized = 0.f;
 };
 
 /** One kill-feed line. */
@@ -70,6 +82,10 @@ public:
 	void AddFeedEntry(const FIronveilFeedEntry& Entry);
 	void ShowCenterMessage(const FText& Message, const FLinearColor& Color);
 
+	/** The in-match scoreboard, over the middle of the screen. */
+	void SetScoreboardVisible(bool bVisible);
+	void UpdateScoreboard(const FScoreboardView& View);
+
 	/**
 	 * Touch controls fill the bottom corners, so health and ammo move to the top left and the feed moves left of the
 	 * menu button. Applies to the default layout only; a designer layout places its own widgets.
@@ -85,8 +101,11 @@ private:
 	UWidget* BuildAmmoCard();
 	void BuildCrosshair(UCanvasPanel* Root);
 	UWidget* BuildHitMarker();
+	UWidget* BuildSpectatePanel();
 
 	void UpdateHealth(const FIronveilHUDViewData& Data, float DeltaSeconds);
+	void UpdateMatchTimer(float SecondsRemaining);
+	void UpdateSpectating(const FIronveilHUDViewData& Data);
 	void UpdateAmmo(const FIronveilHUDViewData& Data);
 	void UpdateCrosshair(float SpreadDegrees, bool bVisible);
 	void UpdateTransientEffects(const FIronveilHUDViewData& Data, float DeltaSeconds);
@@ -121,6 +140,25 @@ private:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> AliveText;
+
+	/** Time left in the match, beside the alive count; hidden when the match has no limit. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> MatchTimerText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> SpectatePanel;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> SpectatedNameText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> SpectatedDetailText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UProgressBar> SpectatedHealthBar;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UScoreboardWidget> Scoreboard;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UWidget> HitMarker;
@@ -161,6 +199,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> HealthCard;
+
+	/** The timer's icon and divider, hidden with the timer. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> MatchTimerGroup;
 
 	struct FFeedLine
 	{

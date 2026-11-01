@@ -79,7 +79,7 @@ ironveil/
    └─ Ironveil/               Single runtime game module
       ├─ Core/                Log category, gameplay tags, collision channels, settings, travel
       ├─ Input/               Input action/mapping definitions (no gameplay)
-      ├─ Player/              PlayerController (input + local feedback), PlayerState
+      ├─ Player/              PlayerController (input + local feedback), PlayerState, camera manager (spectating)
       ├─ Characters/          Pawn (body, camera, intents) and movement component
       ├─ Combat/              Damage spec/result, damage pipeline, health, hit zones, feedback
       ├─ Weapons/             Weapon definition (data), weapon actors (behaviour), equipment
@@ -100,13 +100,14 @@ ironveil/
 
 | Engine class | Ironveil class | Responsibility | Exists on |
 |---|---|---|---|
-| `AGameMode` | `AIronveilGameMode` | Match rules: spawning, loadouts, teams, eliminations, win conditions, restart | Server only |
-| `AGameState` | `AIronveilGameState` | Replicated match state: phase, pre-match end time, winning team, elimination feed | Server and all clients |
+| `AGameMode` | `AIronveilGameMode` | Match rules: team mode, spawning, bot fill, loadouts, eliminations, win conditions, time limit, spectating, restart | Server only |
+| `AGameState` | `AIronveilGameState` | Replicated match state: phase, team mode, lobby, pre-match, match-end and next-match times, planned bots, winning team, elimination feed | Server and all clients |
 | `APlayerState` | `AIronveilPlayerState` | Per-participant record: team, kills, alive or eliminated status, placement | Server and all clients |
 | `APlayerController` | `AIronveilPlayerController` | Local input binding, look sensitivity, combat feedback to UI, requests such as restart, owner-only inventory | Server and owning client |
 | `AAIController` | `AIronveilBotController` | Bot perception and combat decisions, plus its own inventory | Server only |
 | `ACharacter` | `AIronveilCharacter` | Physical body, camera, hitboxes, and the intent API (move, sprint, aim, fire, reload) | Server and relevant clients |
 | `UCharacterMovementComponent` | `UIronveilCharacterMovementComponent` | Walk, sprint and aim speeds, with sprint and aim carried in saved moves | Server and relevant clients |
+| `APlayerCameraManager` | `AIronveilPlayerCameraManager` | The player's own first-person view, and the third-person follow view while spectating | Server and owning client |
 | `AHUD` | `AIronveilHUD`, `AFrontendHUD` | Builds UI and switches input mode | Local client only |
 
 **Where state lives, and why it differs from a "put everything in PlayerState" approach:**
@@ -130,6 +131,7 @@ ironveil/
 
 - **No new input mappings.** The controls are the engine's virtual joystick (`UTouchInterface`), built at runtime from engine art, and they press the same gamepad keys a controller would. So the existing mappings drive gameplay.
 - **Toggles.** Touch adds two optional actions, `AimToggle` (gamepad Y) and `SprintToggle` (gamepad LB), because holding aim or sprint needs too many fingers on a phone.
+- **Scoreboard.** Two more optional actions: `Scoreboard` is held (Tab), and `ScoreboardToggle` toggles (gamepad View, and the touch button under Menu).
 - **Drag to look.** A drag on the right of the screen that misses the controls turns the view, through `AIronveilPlayerController::InputTouch`. `TouchLookSensitivity` is the number of degrees per screen-height of drag.
 - **HUD layout.** In touch mode the HUD moves health and ammo to the top left, and the controls hide while a menu is open.
 - **Placement is a first pass,** to be tuned on real phones.
@@ -149,7 +151,7 @@ The controller binds input, applies look sensitivity, and forwards intents to th
 `AIronveilCharacter` is one pawn class used by both humans and bots. It contains:
 
 - A first-person camera.
-- A placeholder body (meshes hidden from the owner).
+- A placeholder body, hidden only from the player who controls it on that machine (`IsViewedInFirstPerson`). The engine's "owner can't see" flags follow whatever the view is attached to, and a spectator's view is attached to the character it follows, so the choice is made per machine. The weapon shows its first-person mesh by the same rule.
 - Dedicated **hitboxes** for the body and head, which are the only things that block the `Weapon` trace channel.
 - Health and equipment components.
 - The intent API.
@@ -237,19 +239,29 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 | Ironveil flow | Engine `MatchState` |
 |---|---|
 | Main Menu | Frontend map, `AFrontendGameMode` |
-| Match Start (pre-match countdown) | `WaitingToStart` |
-| Playing / Player Dead | `InProgress`; the player's status on PlayerState is `Eliminated` |
+| Lobby and Match Start (pre-match countdown) | `WaitingToStart` |
+| Playing / Player Dead / Spectating | `InProgress`; the player's status on PlayerState is `Eliminated` |
 | Match End (results, restart) | `WaitingPostMatch` |
+
+**Team modes** (URL option `?Mode=`; the game mode class stays `?game=Elimination`):
+
+| Mode | Sides | Ends when | Spawn tags |
+|---|---|---|---|
+| `Coop` (default) | Humans together (team 0) against one bot team (team 1) | One team is left, or the last human is eliminated (`bEndMatchWhenAllHumansEliminated`) | `Player`, `Bot` |
+| `Teams` | Two teams. Each human joins the side with fewer humans, and bots fill the side with fewer members | One team is left, or the time limit | `TeamA`, `TeamB` |
+| `FFA` | Everyone on a side of one | One participant is left, or the time limit | `FFA` |
 
 How the rules work:
 
-- Humans and bots are registered as participants with a team.
-- Nobody respawns. An elimination sets the victim's placement and credits the killer.
-- The match ends when one team or fewer is still alive. With the single-player rule `bEndMatchWhenAllHumansEliminated`, it also ends when the last human is eliminated.
-- Restart uses the engine's `RestartGame()` server travel, which keeps the map URL options. Any participant may request it through the controller's Server RPC, and a dedicated server calls it by itself `ServerRestartDelay` seconds after the results.
-- **Dedicated server start:** the countdown waits until `MinPlayersToStart` humans are connected (URL option `?MinPlayers=`), and the overlay shows "Waiting for Players" until then. Elsewhere it starts at once, because the host or the single player is already there.
-- **Late join:** A player who joins during the countdown spawns at the start. A player who joins mid-match spawns straight in with a fresh loadout, unless the match is already ending. A player who joins during results waits for the restart. A spawn point is claimed only when someone actually spawns there, because the engine also asks for one at login. A rejoining player reuses a player spawn rather than falling back to a bot spawn.
-- **Leaving:** A participant who logs out is removed, and the match end is re-checked.
+- Humans and bots are registered as participants with a team (`ChooseTeam`). Friendly fire between teammates is off unless `?FriendlyFire=1`.
+- **Bot fill:** with `?MatchSize=N`, the match starts with N − humans bots, limited by the spawn points the mode has. Without it, `?Bots=N` is used as before.
+- Nobody respawns. An elimination credits the killer. In co-op and free-for-all it also sets the victim's placement (the number still alive). In Teams, the winning team is placed 1 and the other team 2 at the end.
+- **Time limit:** `?TimeLimit=` seconds, 480 by default in Teams and free-for-all and none in co-op. The HUD shows the time left. At the limit, the side with the most participants alive wins; a tie goes to the side with more eliminations, and a further tie is a draw. In free-for-all, the survivors take the places above the eliminated, winner first, then by eliminations.
+- **Lobby:** a dedicated server waits until `MinPlayersToStart` humans are connected (`?MinPlayers=`). It then keeps the lobby open for `LobbyDuration` (`?LobbyTime=`, 15 s) so others can still join, before the 3-second "Match Starting" countdown. The lobby screen lists the players (by team) and how many bots will fill the match. Standalone and listen servers skip the lobby, because the host is the match.
+- **Spectating:** `SpectateDelay` (3 s) after a human is eliminated, the server makes a living participant that player's view target: a teammate first, otherwise anyone. The engine replicates the view target, and the server also uses it for relevancy, so the watched player keeps replicating. Fire watches the next player and Aim the previous one (`ServerSpectateCycle`). When the watched player is eliminated, every spectator watching them moves on. `AIronveilPlayerCameraManager` shows a third-person view behind the watched player, along their aim.
+- **Restart:** `RestartGame()` server travel, which keeps the map URL options. In standalone the player restarts. On a listen server only the host may; requests from clients are ignored. A dedicated server restarts by itself `ServerRestartDelay` (15 s) after the results, and the results show "Next match in N s".
+- **Late join:** In co-op, a player who joins mid-match spawns straight in with a fresh loadout, unless the match is already ending. In Teams and free-for-all, someone who joins after the first spawns has no team this match and spectates until the next. A player who joins during results waits for the restart. A spawn point is claimed only when someone actually spawns there, because the engine also asks for one at login.
+- **Leaving:** A participant who logs out is removed, the match end is re-checked, and anyone watching them moves on.
 - **Kill feed:** Eliminations reach every machine through a reliable NetMulticast on the GameState. The results screen is rebuilt if the winner, placement or kills arrive after the match-state change.
 
 **Battle-royale path:** A `ABattleRoyaleGameMode` subclass will add custom match states (lobby, drop, storm phases, final circle) as additional `MatchState` names. The engine allows this. UI already reacts to replicated match state rather than calling the game mode.
@@ -269,14 +281,22 @@ Bots possess the same `AIronveilCharacter` and use the same intent API as player
 
 ### World
 
-- The **test range** is generated by `ATestRangeBlockout`, which places instanced boxes from an editable layout. The layout includes a spawn area, a field with cover, a two-storey building with stairs, a ramped platform, and an enemy compound with a tower. The actor also spawns tagged `PlayerStart`s (tag `Player` or `Bot`) and training targets.
+- The **test range** is generated by `ATestRangeBlockout`, which places instanced boxes from an editable layout. The layout includes a spawn area, a field with cover, a two-storey building with stairs, a ramped platform, and an enemy compound with a tower. The actor also spawns tagged `PlayerStart`s and training targets:
+  - `Player` (2) and `Bot` (6) for co-op
+  - `TeamA` and `TeamB` (8 each, at opposite ends) for Teams
+  - `FFA` (16, spread over the range and facing the middle) for free-for-all
+- **Known limit:** the range is open, so free-for-all opens in a crossfire: about ten of sixteen are eliminated in the first five seconds. In Teams the two ends are about 80 m apart, beyond the bots' 60 m sight, and the bots do not move yet, so a Teams match on it ends at the time limit. The Part C arena puts spawns behind cover, and its bots move.
 - **`UBlockoutWorldSubsystem`** spawns the blockout only in maps listed in **Project Settings › Game › Ironveil › Blockout Maps**. Each machine generates the geometry locally, and the geometry is not replicated. Every copy has the same fixed name and is marked net-addressable. Character movement needs that: corrections for a player standing on the geometry are sent relative to it, and without a shared name the client could not resolve them and ignored them.
-- **Replacing it:** Author a real map with `PlayerStart`s tagged `Player` and `Bot`, set it as `MatchMap`, and remove it from `BlockoutMaps`. The game mode works the same way, because it only knows about tagged spawn points. A large battle-royale map would use World Partition with the same spawn contract.
+- **Replacing it:** Author a real map with `PlayerStart`s tagged for the modes it supports (`Player` and `Bot`, `TeamA` and `TeamB`, `FFA`), set it as `MatchMap`, and remove it from `BlockoutMaps`. The game mode works the same way, because it only knows about tagged spawn points. A large battle-royale map would use World Partition with the same spawn contract.
 - **`ATrainingTarget`** is a static dummy that reuses `UHealthComponent` and supports headshots. It is not a match participant.
 
 ### UI
 
-`AIronveilHUD` builds the in-match HUD and the match overlay (waiting screen and countdown, menu, results), and decides the input mode. `AFrontendHUD` builds the main menu and flies a slow camera through the test range behind it.
+`AIronveilHUD` builds the in-match HUD and the match overlay (lobby and countdown, menu, results), and decides the input mode. `AFrontendHUD` builds the main menu and flies a slow camera through the test range behind it.
+
+- **Scoreboard** (`UI/ScoreboardWidget`): every participant's eliminations, status (alive, out, or a placement) and ping, grouped by team or as one ranked list in free-for-all. The local player is outlined. The same widget is the in-match scoreboard, the lobby roster and the results table (the Scoreboard button). `AIronveilHUD::GatherScoreboard` builds the rows from the GameState, at most four times a second.
+- **Spectating panel:** the watched player's name in their team colour, their health and eliminations, and the Aim / Fire hint.
+- **Match timer:** beside the alive count while the match has a time limit, in red for the last 30 seconds.
 
 Widgets are `UUserWidget` subclasses that build their widget tree in C++ only when no tree exists. A designer-made Widget Blueprint subclass therefore takes over the layout without any code change: it only has to name its widgets like the `BindWidgetOptional` members.
 
@@ -362,7 +382,7 @@ Persistence is deferred. Nothing is saved in Phase 1. Account data, progression 
 
 The following are intentionally deferred:
 
-- Host and Join buttons in the main menu (Phase 2 hosts and joins from the command line)
+- Host and Join buttons in the main menu (Phase 2 hosts and joins from the command line), and team choice in the lobby
 - A Linux dedicated server, which most VPS hosts run (the Windows server is packaged; Linux needs Unreal's cross-compile toolchain and the Linux dependencies)
 - Lag compensation for projectiles (hitscan is compensated)
 - Matchmaking and backend services
@@ -378,10 +398,8 @@ The following are intentionally deferred:
 - Animation (skeletal meshes)
 - Audio assets
 - VFX (Niagara)
-- StateTree AI and navmesh
+- StateTree AI and navmesh (Phase 4 Part C)
 - Storm or zone
-- Spectating other players
-- Scoreboard
 - Touch-control customisation (layout editor, sensitivity settings)
 - iOS builds (need a Mac)
 - Settings menu
@@ -479,9 +497,13 @@ Append these to the map URL, on a dedicated or listen server:
 
 | Option | Effect | Default |
 |---|---|---|
+| `?Mode=Coop\|Teams\|FFA` | Team mode (see [Match and Game State](#match-and-game-state)) | `Coop` |
+| `?MatchSize=N` | Fill the match to N participants with bots (limited by the mode's spawn points); overrides `Bots` | Off |
 | `?Bots=N` | Number of bots (limited by the map's bot spawns) | 5 |
-| `?MinPlayers=N` | Dedicated server: humans needed before the countdown starts | 1 |
-| `?FriendlyFire=1` | Humans can damage each other (`?FriendlyFire=0` turns it off) | Off |
+| `?MinPlayers=N` | Dedicated server: humans needed before the lobby countdown starts | 1 |
+| `?LobbyTime=N` | Dedicated server: seconds the lobby stays open once `MinPlayers` are in | 15 |
+| `?TimeLimit=N` | Seconds until the match ends; 0 for none | 480 in Teams and FFA, none in Coop |
+| `?FriendlyFire=1` | Teammates can damage each other (`?FriendlyFire=0` turns it off) | Off |
 
 Lag compensation can be switched off for comparison with `-ExecCmds="ironveil.LagCompensation 0"` on the server (Development builds).
 
@@ -559,6 +581,8 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Fire | Left mouse button | Right trigger |
 | Reload | `R` | X |
 | Match menu | `Esc` or `M` | Start |
+| Scoreboard | `Tab` (hold) | View (toggle) |
+| Spectating: next / previous player | Fire / Aim | Right / left trigger |
 
 ---
 
@@ -594,6 +618,12 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Phase 3 exit check: a packaged server and two packaged clients play a full match | Pass, on one PC over loopback (`127.0.0.1`), all windowless. The server waited, and the first client showed "1 / 2 Players", until the second client joined; then the countdown ran. With friendly fire on and no bots, the shooter's five hits were applied on the server and Victory showed with 1 elimination. The eliminated player also saw Victory, at placement #2, because humans are one team. 15 s later the server restarted by itself, both clients rejoined, and a second full match ran the same way. No errors in the server log or either client log |
 | Phase 3 packaged server with the Android client | Pass. The Android emulator joined first, with the same version checksum as the server, and showed "Waiting for Players". It then played two full matches against the packaged PC client and started a third. When the PC client left mid-match, the server ended the match and restarted. No game errors on Android |
 | Found and fixed during Part B | A source-built engine reports network changelist 0, so the server turned away the launcher-built clients as an "incompatible version"; the server now runs with `-networkversionoverride=55116800`. Separately, the `ironveil.HUDTestCommands` poll timer cleared itself from inside its own callback, which freed the callback's captures while it was running and crashed a packaged client; the poll is now a one-shot timer that re-arms itself |
+| Phase 4 Part A build | Both PC targets compile with no compiler warnings in full unity mode. The Windows client and the Android APKs package with 0 errors and 0 warnings, and the packaged server builds |
+| Phase 4 Part A: free-for-all on the packaged server | Pass, with the Android emulator and two packaged PC clients (3 humans), `?Mode=FFA?MatchSize=16?MinPlayers=3?LobbyTime=10?TimeLimit=120`. The lobby showed the roster and "+13 bots fill the match", and the match started with 16 participants. On the phone's scoreboard the eliminated held places #4 to #16 with no repeats. Eliminated players spectated and moved on when the watched bot fell. The phone's scoreboard button and its Fire button (next player) worked. The time limit ended the match as a draw, and the server restarted with all three back in the lobby. No game errors on the server, the PC clients or Android |
+| Phase 4 Part A: Teams (editor-binary dedicated server) | Pass. Humans were split 2–1 across the teams, and a player who joined during the lobby was in the match. One player's 13 shots at teammates were all blocked. A mid-match joiner spectated until the next match and could switch who to watch. With 3 humans and a 20 s limit, the two-player team won on players alive: both its players saw Victory (#1 of 2) and the other saw Defeat (#2 of 2) |
+| Phase 4 Part A regression | Single player: no lobby, the immediate countdown, then Defeat with Play Again. Listen server: a client's restart request was refused ("only the host restarts the match") |
+| Found and fixed during Part A | Spectators saw no body on the watched player, and its first-person weapon floated in view, because the engine's "owner can't see" flags follow the view target. Visibility is now chosen per machine (`IsViewedInFirstPerson`). Also, a wall behind the watched player pushed the follow camera into their head; it now rises above the head before backing away |
+| Not checked in Part A | A Teams match won by eliminations with bots (on the test range the bots can neither see across nor move until Part C), the 150 ms / 2% loss run, a real phone. The camera rise was checked with the editor binaries after the packaged run |
 | Not tested in Phase 3 | Two separate PCs on a real LAN, or a VPS: the exit check ran on one PC over loopback. That the server draws no cosmetics was checked in code (`ShouldPlayCosmetics` is false in `NM_DedicatedServer`), not counted at run time |
 | UI overhaul build | Both PC targets compile with no compiler warnings. Android packages with 0 errors, and the fonts and their licences are staged inside the package |
 | UI overhaul screens | Checked from windowless screenshots on PC: main menu and its intro, countdown, Waiting for Players, HUD in a fight, reload bar, damage arc, vignette and health trail, death banner and kill feed, hit and kill markers, match menu, Victory, Defeat, and the touch layout with Aim and Sprint lit. On the Android emulator: menu, touch HUD while firing, the Aim highlight, low ammo, Defeat. The fonts load on both. No errors in any log |

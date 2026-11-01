@@ -25,7 +25,7 @@ struct FBlockoutBox
 /**
  * Gameplay-test geometry built from instanced boxes: spawn area, cover field, a two-storey building, a ramped
  * platform, an enemy compound with a tower, and a training-target lane. Also places the gameplay markers the
- * rules rely on (PlayerStarts tagged "Player"/"Bot", training targets).
+ * rules rely on (PlayerStarts tagged "Player"/"Bot" for co-op, "TeamA"/"TeamB" and "FFA", training targets).
  *
  * Disposable by design: an authored map replaces it by providing the same markers. The game mode only depends on
  * the markers, never on this actor.
@@ -60,6 +60,17 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Markers", meta = (MakeEditWidget))
 	TArray<FTransform> BotSpawns;
+
+	/** Teams mode: the two sides start at opposite ends. */
+	UPROPERTY(EditAnywhere, Category = "Markers", meta = (MakeEditWidget))
+	TArray<FTransform> TeamASpawns;
+
+	UPROPERTY(EditAnywhere, Category = "Markers", meta = (MakeEditWidget))
+	TArray<FTransform> TeamBSpawns;
+
+	/** Free-for-all: spread over the whole range. */
+	UPROPERTY(EditAnywhere, Category = "Markers", meta = (MakeEditWidget))
+	TArray<FTransform> FreeForAllSpawns;
 
 	UPROPERTY(EditAnywhere, Category = "Markers", meta = (MakeEditWidget))
 	TArray<FTransform> TrainingTargetSpawns;

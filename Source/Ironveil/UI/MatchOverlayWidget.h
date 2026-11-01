@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "UI/IronveilUIMotion.h"
+#include "UI/ScoreboardWidget.h"
 #include "MatchOverlayWidget.generated.h"
 
 class UBorder;
@@ -24,15 +25,36 @@ enum class EMatchOverlayMode : uint8
 struct FMatchResultsView
 {
 	bool bVictory = false;
+	/** The match ended without a winner (both sides gone, or level when time ran out). */
+	bool bDraw = false;
+	/** False for someone who joined mid-match and only watched. */
+	bool bParticipant = true;
+	bool bFreeForAll = false;
+	/** This player may start the next match (standalone, or the listen-server host). */
+	bool bCanRestart = true;
+	/** A listen-server client: the host starts the next match. */
+	bool bWaitingForHost = false;
 	/** 0 when not known yet (it can replicate after the match ends). */
 	int32 Placement = 0;
 	int32 ParticipantCount = 0;
 	int32 Eliminations = 0;
 };
 
+/** What the lobby shows while a dedicated server gathers players. */
+struct FLobbyView
+{
+	/** Mode and map, e.g. "Free-for-All · Test Range". */
+	FText Heading;
+	/** "Waiting for 1 more player" or "Match starts in 12". */
+	FText Status;
+	/** Still short of the players needed: shows the spinner. */
+	bool bWaiting = false;
+	FScoreboardView Roster;
+};
+
 /**
- * Full-screen match overlay: the waiting screen and pre-match countdown, the in-match menu and the results screen.
- * Presentation only: buttons raise events that AIronveilHUD turns into controller requests.
+ * Full-screen match overlay: the lobby and pre-match countdown, the in-match menu and the results screen (with its
+ * scoreboard). Presentation only: buttons raise events that AIronveilHUD turns into controller requests.
  */
 UCLASS()
 class IRONVEIL_API UMatchOverlayWidget : public UUserWidget
@@ -41,10 +63,14 @@ class IRONVEIL_API UMatchOverlayWidget : public UUserWidget
 
 public:
 	void ShowPreMatch(int32 SecondsRemaining);
-	/** Before the countdown, while a dedicated server waits for enough players. */
-	void ShowWaitingForPlayers(int32 PlayersConnected, int32 PlayersNeeded);
-	void ShowMenu();
+	/** Before the final countdown, while a dedicated server gathers players. Call every frame; it only redraws changes. */
+	void ShowLobby(const FLobbyView& View);
+	void ShowMenu(bool bCanRestart);
 	void ShowResults(const FMatchResultsView& Results);
+	/** The results screen's table. Call while the results are up; it only redraws changes. */
+	void SetResultsScoreboard(const FScoreboardView& View);
+	/** "Next match in N s" under the results; negative hides it. */
+	void SetNextMatchCountdown(int32 SecondsRemaining);
 	void Hide();
 
 	EMatchOverlayMode GetMode() const { return Mode; }
@@ -65,7 +91,7 @@ private:
 	enum class EScreen : uint8
 	{
 		None,
-		Waiting,
+		Lobby,
 		Countdown,
 		Menu,
 		Results
@@ -77,6 +103,7 @@ private:
 	/** Shows the parts each screen uses and plays the entrance when the screen changes. */
 	void ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMode);
 	void UpdateResultsCountUp();
+	void SetStatus(const FText& Status);
 
 	UFUNCTION()
 	void HandleResumeClicked();
@@ -89,6 +116,12 @@ private:
 
 	UFUNCTION()
 	void HandleQuitClicked();
+
+	UFUNCTION()
+	void HandleScoreboardClicked();
+
+	UFUNCTION()
+	void HandleSummaryClicked();
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Backdrop;
@@ -120,6 +153,21 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> QuitButton;
 
+	/** On the results screen: swaps the summary cards for the scoreboard, and back. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> ScoreboardButton;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> SummaryButton;
+
+	/** The lobby roster, and the results scoreboard. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UScoreboardWidget> Roster;
+
+	/** Under the results: when the next match starts, or who starts it. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> StatusText;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> ContentColumn;
 
@@ -150,6 +198,10 @@ private:
 	FUITween CountdownPop = FUITween(0.45f);
 	FUITween CountUpTween = FUITween(0.9f, 0.35f);
 	int32 ShownCountdown = INDEX_NONE;
+	int32 ShownNextMatchSeconds = INDEX_NONE;
 	FMatchResultsView ShownResults;
 	float SpinnerAngle = 0.f;
+	bool bLobbyWaiting = false;
+	bool bMenuCanRestart = true;
+	bool bResultsShowScoreboard = false;
 };

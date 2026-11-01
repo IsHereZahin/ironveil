@@ -2,19 +2,20 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameMode.h"
+#include "GameModes/IronveilGameState.h"
 #include "Inventory/InventoryComponent.h"
 #include "IronveilGameMode.generated.h"
 
 class AIronveilBotController;
-class AIronveilGameState;
 struct FDamageResult;
 struct FDamageSpec;
 
 /**
- * Server-only match rules for an elimination match: last team standing wins and nobody respawns. This is the
- * battle-royale rule set minus the BR-specific phases (drop, zone), which a subclass adds as extra MatchStates.
+ * Server-only match rules for an elimination match: last side standing wins and nobody respawns. The sides come
+ * from the team mode (co-op against bots, two teams, or free-for-all). This is the battle-royale rule set minus the
+ * BR-specific phases (drop, zone), which a subclass adds as extra MatchStates.
  *
- *   WaitingToStart (pre-match countdown) -> InProgress (spawn, fight, eliminate) -> WaitingPostMatch (results)
+ *   WaitingToStart (lobby, pre-match countdown) -> InProgress (spawn, fight, eliminate, spectate) -> WaitingPostMatch (results)
  */
 UCLASS()
 class IRONVEIL_API AIronveilGameMode : public AGameMode
@@ -27,14 +28,24 @@ public:
 	/** Rules gate for UDamagePipeline: no damage outside the match, no friendly fire unless enabled. */
 	bool CanDamage(const FDamageSpec& Spec, const AActor* Target) const;
 
-	/** Reached through AIronveilPlayerController's Server RPC. Any participant may restart; Phase 4 adds host/vote rules. */
+	/**
+	 * Reached through AIronveilPlayerController's Server RPC. Standalone: the player restarts. Listen server: only
+	 * the host may. Dedicated server: ignored, because it starts the next match on its own.
+	 */
 	void RequestRestart(AController* Requester);
+
+	/** Server: moves an eliminated player's view to the next (Direction > 0) or previous living participant. */
+	void CycleSpectator(APlayerController* Spectator, int32 Direction);
 
 	virtual void Tick(float DeltaSeconds) override;
 
 protected:
-	/** Reads server URL options, e.g. "Template_Default?game=Elimination?Bots=3?MinPlayers=2?FriendlyFire=1". */
+	/**
+	 * Reads server URL options, e.g. "Template_Default?game=Elimination?Mode=FFA?MatchSize=16?MinPlayers=2".
+	 * See ARCHITECTURE.md, "Server URL Options", for the full list.
+	 */
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+	virtual void InitGameState() override;
 	virtual void BeginPlay() override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
@@ -55,12 +66,52 @@ private:
 	void HandlePreMatchFinished();
 	void HandleServerRestart();
 	void LogServerStatus();
-	void SpawnBots();
+
+	/** Team modes only: true once the match's first spawns are done, after which joiners watch until the next match. */
+	bool IsLateJoin() const;
+	int32 ChooseTeam(bool bHuman);
+	FName GetSpawnTag(const AController* Player) const;
 	int32 CountSpawnPoints(FName Tag) const;
+	int32 CountRegisteredHumans() const;
+	/** Bots to add at the start: MatchSize minus the humans, or BotCount, limited by the map's spawn points. */
+	int32 CalculateBotCount() const;
+	void UpdatePlannedBotCount();
+	void SpawnBots();
 	void RegisterParticipant(AController* Participant, int32 TeamId);
+
 	void HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim);
 	void EvaluateMatchEnd();
+	void HandleTimeLimitReached();
+	/** The side with the most participants alive, then the most eliminations; INDEX_NONE on a tie. */
+	int32 FindLeadingTeam() const;
 	void FinishMatch();
+	void AssignFinalPlacements();
+
+	/** True for a human who has no living pawn of their own during the match. */
+	bool CanSpectate(const APlayerController* Player) const;
+	/** Points the player's view at a living participant (the server's view target also drives relevancy). */
+	void BeginSpectating(APlayerController* Player);
+	/** Living participants' pawns, teammates first when any are alive. Current is skipped over by Direction. */
+	APawn* FindSpectateTarget(const APlayerController* Spectator, const AActor* Current, int32 Direction) const;
+	/** After SpectateDelay: a human victim starts spectating, and anyone watching the victim moves on. */
+	void ScheduleSpectatorUpdates(AController* Victim);
+	/** Spectators whose view is not on a living participant (any more) move to one. */
+	void RefreshWatchers();
+
+	UPROPERTY(EditDefaultsOnly, Category = "Match")
+	EIronveilTeamMode TeamMode = EIronveilTeamMode::Coop;
+
+	/** Participants the match is filled to with bots (URL option MatchSize). 0 uses BotCount instead. */
+	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (ClampMin = "0"))
+	int32 MatchSize = 0;
+
+	/** Teams and free-for-all: the match ends this long after it starts (URL option TimeLimit). Co-op has none. */
+	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (ClampMin = "0.0", Units = "s"))
+	float DefaultTimeLimit = 480.f;
+
+	/** How long an eliminated player sees their own fall before the view moves to a living participant. */
+	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (ClampMin = "0.0", Units = "s"))
+	float SpectateDelay = 3.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Match", meta = (ClampMin = "0.0", Units = "s"))
 	float PreMatchDuration = 3.f;
@@ -73,6 +124,13 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Server", meta = (ClampMin = "1"))
 	int32 MinPlayersToStart = 1;
 
+	/**
+	 * Dedicated server: once enough players are in, the lobby stays open this long (URL option LobbyTime) so others
+	 * can still join, before the PreMatchDuration countdown.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Server", meta = (ClampMin = "0.0", Units = "s"))
+	float LobbyDuration = 15.f;
+
 	/** Dedicated server: the match restarts on its own this long after the results screen appears. 0 disables. */
 	UPROPERTY(EditDefaultsOnly, Category = "Server", meta = (ClampMin = "0.0", Units = "s"))
 	float ServerRestartDelay = 15.f;
@@ -81,7 +139,10 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Server", meta = (ClampMin = "0.0", Units = "s"))
 	float ServerStatusInterval = 30.f;
 
-	/** Single-player rule: end once no human is left alive, even if several bot teams remain. */
+	/**
+	 * Co-op rule: end once no human is left alive, even if several bot teams remain. Teams and free-for-all play on
+	 * while eliminated humans spectate; the time limit bounds them.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Match")
 	bool bEndMatchWhenAllHumansEliminated = true;
 
@@ -101,12 +162,19 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Teams")
 	int32 BotTeamId = 1;
 
-	/** PlayerStartTag values the map uses for human and bot spawns. */
+	/** PlayerStartTag values the map uses for co-op human and bot spawns. */
 	UPROPERTY(EditDefaultsOnly, Category = "Spawning")
 	FName HumanSpawnTag = TEXT("Player");
 
 	UPROPERTY(EditDefaultsOnly, Category = "Spawning")
 	FName BotSpawnTag = TEXT("Bot");
+
+	/** Teams mode: one PlayerStartTag per team, indexed by team id. */
+	UPROPERTY(EditDefaultsOnly, Category = "Spawning")
+	TArray<FName> TeamSpawnTags;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Spawning")
+	FName FreeForAllSpawnTag = TEXT("FFA");
 
 	/** Items granted on spawn. A battle-royale mode leaves these empty and relies on loot. */
 	UPROPERTY(EditDefaultsOnly, Category = "Loadout")
@@ -121,9 +189,14 @@ private:
 	TArray<TWeakObjectPtr<AController>> Participants;
 	FTimerHandle PreMatchTimer;
 	FTimerHandle ResultsTimer;
+	FTimerHandle TimeLimitTimer;
 	FTimerHandle ServerRestartTimer;
 	FTimerHandle ServerStatusTimer;
+	float TimeLimit = 0.f;
 	int32 PendingWinningTeam = INDEX_NONE;
+	/** Free-for-all: every participant gets the next id, so everyone is on a side of one. */
+	int32 NextFreeForAllTeamId = 0;
+	bool bInitialSpawnsDone = false;
 	bool bMatchEndPending = false;
 
 	// Frame times since the last status line (dedicated server only).

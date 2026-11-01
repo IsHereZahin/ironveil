@@ -67,6 +67,14 @@ void UMatchOverlayWidget::NativeOnInitialized()
 	{
 		QuitButton->OnClicked.AddDynamic(this, &ThisClass::HandleQuitClicked);
 	}
+	if (ScoreboardButton)
+	{
+		ScoreboardButton->OnClicked.AddDynamic(this, &ThisClass::HandleScoreboardClicked);
+	}
+	if (SummaryButton)
+	{
+		SummaryButton->OnClicked.AddDynamic(this, &ThisClass::HandleSummaryClicked);
+	}
 
 	ApplyScreen(EScreen::None, EMatchOverlayMode::Hidden);
 }
@@ -139,11 +147,23 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	StatsRow = Stats;
 	AddCentered(Stats, 28.f);
 
+	// The lobby roster, and the results table behind the Scoreboard button.
+	Roster = WidgetTree->ConstructWidget<UScoreboardWidget>(UScoreboardWidget::StaticClass(), TEXT("Roster"));
+	AddCentered(Roster, 22.f);
+
+	StatusText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, AccentColor);
+	StatusText->SetJustification(ETextJustify::Center);
+	AddCentered(StatusText, 22.f);
+
 	constexpr float ButtonWidth = 340.f;
 	ResumeButton = MakeButton(WidgetTree, LOCTEXT("Resume", "Resume"), EButtonStyle::Primary, IronveilIcons::Play, ButtonWidth);
 	AddCentered(ResumeButton, 32.f);
 	PlayAgainButton = MakeButton(WidgetTree, LOCTEXT("PlayAgain", "Play again"), EButtonStyle::Primary, IronveilIcons::Replay, ButtonWidth);
 	AddCentered(PlayAgainButton, 32.f);
+	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, IronveilIcons::Leaderboard, ButtonWidth);
+	AddCentered(ScoreboardButton, 12.f);
+	SummaryButton = MakeButton(WidgetTree, LOCTEXT("SummaryButton", "Summary"), EButtonStyle::Secondary, IronveilIcons::Trophy, ButtonWidth);
+	AddCentered(SummaryButton, 12.f);
 	RestartButton = MakeButton(WidgetTree, LOCTEXT("Restart", "Restart match"), EButtonStyle::Secondary, IronveilIcons::Replay, ButtonWidth);
 	AddCentered(RestartButton, 12.f);
 	MainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home, ButtonWidth);
@@ -218,34 +238,46 @@ void UMatchOverlayWidget::ShowPreMatch(int32 SecondsRemaining)
 	}
 }
 
-void UMatchOverlayWidget::ShowWaitingForPlayers(int32 PlayersConnected, int32 PlayersNeeded)
+void UMatchOverlayWidget::ShowLobby(const FLobbyView& View)
 {
-	if (Screen != EScreen::Waiting)
+	const bool bScreenChanged = Screen != EScreen::Lobby;
+	if (bScreenChanged)
 	{
-		SetTitle(LOCTEXT("WaitingTitle", "Waiting for Players"), IronveilUIStyle::TextColor, false);
-		if (DetailText)
-		{
-			DetailText->SetText(LOCTEXT("WaitingDetail", "The match starts when enough players have joined."));
-		}
+		SetTitle(LOCTEXT("LobbyTitle", "Lobby"), IronveilUIStyle::TextColor, false);
 		if (SubtitleText)
 		{
 			SubtitleText->SetColorAndOpacity(FSlateColor(IronveilUIStyle::TextColor));
 			SubtitleText->SetFont(IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Heading));
 		}
-		ApplyScreen(EScreen::Waiting, EMatchOverlayMode::PreMatch);
 	}
 	if (SubtitleText)
 	{
-		SubtitleText->SetText(FText::Format(LOCTEXT("PlayersFormat", "{0} / {1} players"), PlayersConnected, FMath::Max(PlayersNeeded, 1)));
+		SubtitleText->SetText(View.Status);
+	}
+	if (DetailText)
+	{
+		DetailText->SetText(View.Heading);
+	}
+	if (Roster)
+	{
+		Roster->SetView(View.Roster);
+	}
+
+	// The spinner shows only while players are still missing; the same screen does not replay its entrance.
+	if (bScreenChanged || View.bWaiting != bLobbyWaiting)
+	{
+		bLobbyWaiting = View.bWaiting;
+		ApplyScreen(EScreen::Lobby, EMatchOverlayMode::PreMatch);
 	}
 }
 
-void UMatchOverlayWidget::ShowMenu()
+void UMatchOverlayWidget::ShowMenu(bool bCanRestart)
 {
-	if (Screen == EScreen::Menu)
+	if (Screen == EScreen::Menu && bCanRestart == bMenuCanRestart)
 	{
 		return;
 	}
+	bMenuCanRestart = bCanRestart;
 	SetTitle(LOCTEXT("MenuTitle", "Match Menu"), IronveilUIStyle::TextColor, false);
 	if (DetailText)
 	{
@@ -258,17 +290,41 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 {
 	using namespace IronveilUIStyle;
 
-	const FLinearColor Color = Results.bVictory ? AccentColor : DangerColor;
-	SetTitle(Results.bVictory ? LOCTEXT("Victory", "Victory") : LOCTEXT("Defeat", "Defeat"), Color, true);
+	FText Title;
+	FText Detail;
+	FLinearColor Color = TextColor;
+	if (!Results.bParticipant)
+	{
+		Title = LOCTEXT("MatchOver", "Match Over");
+		Detail = LOCTEXT("SpectatorDetail", "You join the next match.");
+	}
+	else if (Results.bDraw)
+	{
+		Title = LOCTEXT("Draw", "Draw");
+		Detail = LOCTEXT("DrawDetail", "No side came out ahead.");
+		Color = InfoColor;
+	}
+	else if (Results.bVictory)
+	{
+		Title = LOCTEXT("Victory", "Victory");
+		Detail = Results.bFreeForAll ? LOCTEXT("VictoryFreeForAll", "You won the match.") : LOCTEXT("VictoryTeam", "Your team won the match.");
+		Color = AccentColor;
+	}
+	else
+	{
+		Title = LOCTEXT("Defeat", "Defeat");
+		Detail = LOCTEXT("DefeatDetail", "Regroup and try again.");
+		Color = DangerColor;
+	}
+
+	SetTitle(Title, Color, true);
 	if (TitleGlow)
 	{
 		TitleGlow->SetColorAndOpacity(FLinearColor(Color.R, Color.G, Color.B, 0.35f));
 	}
 	if (DetailText)
 	{
-		DetailText->SetText(Results.bVictory
-			? LOCTEXT("VictoryDetail", "Last team standing.")
-			: LOCTEXT("DefeatDetail", "You were eliminated. Regroup and try again."));
+		DetailText->SetText(Detail);
 	}
 	ShownResults = Results;
 	if (PlacementDetail)
@@ -278,11 +334,46 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 			: FText::GetEmpty());
 	}
 
+	// Entering the results starts on the summary; a rebuild for late-arriving data keeps whichever view is open.
+	if (Screen != EScreen::Results)
+	{
+		bResultsShowScoreboard = false;
+	}
+	ShownNextMatchSeconds = INDEX_NONE;
+	SetStatus(Results.bWaitingForHost ? LOCTEXT("WaitingForHost", "The host starts the next match.") : FText::GetEmpty());
+
 	// A rebuild for late-arriving placement or kills replays the reveal.
 	Screen = EScreen::None;
 	ApplyScreen(EScreen::Results, EMatchOverlayMode::Results);
 	CountUpTween.Restart();
 	UpdateResultsCountUp();
+}
+
+void UMatchOverlayWidget::SetResultsScoreboard(const FScoreboardView& View)
+{
+	if (Roster && Screen == EScreen::Results)
+	{
+		Roster->SetView(View);
+	}
+}
+
+void UMatchOverlayWidget::SetNextMatchCountdown(int32 SecondsRemaining)
+{
+	if (SecondsRemaining < 0 || SecondsRemaining == ShownNextMatchSeconds)
+	{
+		return;
+	}
+	ShownNextMatchSeconds = SecondsRemaining;
+	SetStatus(FText::Format(LOCTEXT("NextMatchIn", "Next match in {0} s"), SecondsRemaining));
+}
+
+void UMatchOverlayWidget::SetStatus(const FText& Status)
+{
+	if (StatusText)
+	{
+		StatusText->SetText(Status);
+		SetShown(StatusText, Screen == EScreen::Results && !Status.IsEmpty());
+	}
 }
 
 void UMatchOverlayWidget::Hide()
@@ -310,13 +401,20 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 		Backdrop->SetBrushColor(FLinearColor(IronveilUIStyle::BackdropColor.R, IronveilUIStyle::BackdropColor.G, IronveilUIStyle::BackdropColor.B, Opacity));
 	}
 
-	SetShown(Spinner, Screen == EScreen::Waiting);
-	SetShown(SubtitleText, Screen == EScreen::Waiting || Screen == EScreen::Countdown);
-	SetShown(StatsRow, Screen == EScreen::Results);
-	SetShown(TitleGlow, Screen == EScreen::Results);
+	const bool bResults = Screen == EScreen::Results;
+	SetShown(Spinner, Screen == EScreen::Lobby && bLobbyWaiting);
+	SetShown(SubtitleText, Screen == EScreen::Lobby || Screen == EScreen::Countdown);
+	// The results table is tall, so it replaces the sentence and the summary cards rather than adding to them.
+	SetShown(DetailText, !(bResults && bResultsShowScoreboard));
+	SetShown(StatsRow, bResults && !bResultsShowScoreboard);
+	SetShown(Roster, Screen == EScreen::Lobby || (bResults && bResultsShowScoreboard));
+	SetShown(StatusText, bResults && StatusText && !StatusText->GetText().IsEmpty());
+	SetShown(TitleGlow, bResults);
 	SetButtonShown(ResumeButton, Screen == EScreen::Menu);
-	SetButtonShown(RestartButton, Screen == EScreen::Menu);
-	SetButtonShown(PlayAgainButton, Screen == EScreen::Results);
+	SetButtonShown(RestartButton, Screen == EScreen::Menu && bMenuCanRestart);
+	SetButtonShown(PlayAgainButton, bResults && ShownResults.bCanRestart);
+	SetButtonShown(ScoreboardButton, bResults && !bResultsShowScoreboard);
+	SetButtonShown(SummaryButton, bResults && bResultsShowScoreboard);
 	SetButtonShown(MainMenuButton, IsInteractive());
 	SetButtonShown(QuitButton, IsInteractive());
 
@@ -378,7 +476,7 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		SubtitleText->SetRenderOpacity(1.f);
 	}
 
-	if (Screen == EScreen::Waiting && Spinner)
+	if (Screen == EScreen::Lobby && bLobbyWaiting && Spinner)
 	{
 		SpinnerAngle = FMath::Fmod(SpinnerAngle + SpinnerDegreesPerSecond * InDeltaTime, 360.f);
 		Spinner->SetRenderTransformAngle(SpinnerAngle);
@@ -395,6 +493,8 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	IronveilUIStyle::UpdatePressFeedback(PlayAgainButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(MainMenuButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(QuitButton, InDeltaTime);
+	IronveilUIStyle::UpdatePressFeedback(ScoreboardButton, InDeltaTime);
+	IronveilUIStyle::UpdatePressFeedback(SummaryButton, InDeltaTime);
 }
 
 void UMatchOverlayWidget::HandleResumeClicked()
@@ -415,6 +515,18 @@ void UMatchOverlayWidget::HandleMainMenuClicked()
 void UMatchOverlayWidget::HandleQuitClicked()
 {
 	OnQuitRequested.Broadcast();
+}
+
+void UMatchOverlayWidget::HandleScoreboardClicked()
+{
+	bResultsShowScoreboard = true;
+	ApplyScreen(Screen, Mode);
+}
+
+void UMatchOverlayWidget::HandleSummaryClicked()
+{
+	bResultsShowScoreboard = false;
+	ApplyScreen(Screen, Mode);
 }
 
 #undef LOCTEXT_NAMESPACE

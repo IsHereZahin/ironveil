@@ -55,4 +55,12 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> SprintToggle;
+
+	/** Optional: the scoreboard shows while this is held. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Scoreboard;
+
+	/** Optional: press to show or hide the scoreboard (gamepad and the touch button). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> ScoreboardToggle;
 };

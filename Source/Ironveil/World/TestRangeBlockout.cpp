@@ -14,6 +14,9 @@ namespace
 
 	const FName PlayerSpawnTag(TEXT("Player"));
 	const FName BotSpawnTag(TEXT("Bot"));
+	const FName TeamASpawnTag(TEXT("TeamA"));
+	const FName TeamBSpawnTag(TEXT("TeamB"));
+	const FName FreeForAllSpawnTag(TEXT("FFA"));
 }
 
 ATestRangeBlockout::ATestRangeBlockout()
@@ -76,6 +79,9 @@ void ATestRangeBlockout::SpawnGameplayMarkers()
 	};
 	SpawnStarts(PlayerSpawns, PlayerSpawnTag);
 	SpawnStarts(BotSpawns, BotSpawnTag);
+	SpawnStarts(TeamASpawns, TeamASpawnTag);
+	SpawnStarts(TeamBSpawns, TeamBSpawnTag);
+	SpawnStarts(FreeForAllSpawns, FreeForAllSpawnTag);
 
 	if (TrainingTargetClass)
 	{
@@ -178,6 +184,33 @@ void ATestRangeBlockout::BuildDefaultLayout()
 	BotSpawns.Add(FTransform(FaceSouth, FVector(2700.f, 900.f, SpawnHeight)));
 	BotSpawns.Add(FTransform(FaceSouth, FVector(3200.f, 400.f, SpawnHeight)));
 	BotSpawns.Add(FTransform(FaceSouth, FVector(3300.f, -1800.f, 420.f + SpawnHeight)));
+
+	// Teams: eight per side, two rows across each home end, clear of the spawn cover.
+	for (const float Y : { -750.f, -250.f, 250.f, 750.f })
+	{
+		for (const float X : { -3900.f, -3600.f })
+		{
+			TeamASpawns.Add(FTransform(FaceNorth, FVector(X, Y, SpawnHeight)));
+		}
+		for (const float X : { 3900.f, 4200.f })
+		{
+			TeamBSpawns.Add(FTransform(FaceSouth, FVector(X, Y, SpawnHeight)));
+		}
+	}
+
+	// Free-for-all: the corners, the edges and open ground between the cover, each spot facing the middle. The range is
+	// open, so many participants see each other at once and the opening is a crossfire whichever way they face.
+	const FVector2D FreeForAllPoints[] = {
+		FVector2D(-3900.f, -2900.f), FVector2D(-3900.f, 2900.f), FVector2D(4100.f, -2900.f), FVector2D(4100.f, 2900.f),
+		FVector2D(-3700.f, 0.f), FVector2D(4000.f, 0.f), FVector2D(0.f, -3000.f), FVector2D(0.f, 3000.f),
+		FVector2D(-2000.f, 1500.f), FVector2D(-1100.f, -2900.f), FVector2D(1200.f, 2900.f), FVector2D(2500.f, -2900.f),
+		FVector2D(2200.f, 0.f), FVector2D(600.f, 1500.f), FVector2D(-1600.f, -900.f), FVector2D(1500.f, 0.f)
+	};
+	for (const FVector2D& Point : FreeForAllPoints)
+	{
+		const FRotator FaceMiddle(0.f, FMath::RadiansToDegrees(FMath::Atan2(-Point.Y, -Point.X)), 0.f);
+		FreeForAllSpawns.Add(FTransform(FaceMiddle, FVector(Point.X, Point.Y, SpawnHeight)));
+	}
 
 	TrainingTargetSpawns.Add(FTransform(FaceNorth, FVector(-2350.f, -2500.f, -5.f)));
 	TrainingTargetSpawns.Add(FTransform(FaceNorth, FVector(-2350.f, -2000.f, -5.f)));

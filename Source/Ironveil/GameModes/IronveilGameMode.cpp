@@ -9,7 +9,6 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
-#include "GameModes/IronveilGameState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Player/IronveilPlayerController.h"
@@ -19,6 +18,12 @@
 
 namespace
 {
+	/** Teams mode always plays two sides. */
+	constexpr int32 TeamCount = 2;
+
+	/** Lets a joining client finish loading before its view is moved onto someone else. */
+	constexpr float LateJoinSpectateDelay = 1.f;
+
 	FItemGrant MakeGrant(TSubclassOf<UItemDefinition> Item, int32 Count)
 	{
 		FItemGrant Grant;
@@ -44,6 +49,8 @@ AIronveilGameMode::AIronveilGameMode()
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 
+	TeamSpawnTags = { TEXT("TeamA"), TEXT("TeamB") };
+
 	HumanLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
 	HumanLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 120));
 
@@ -58,15 +65,35 @@ AIronveilGameState* AIronveilGameMode::GetIronveilGameState() const
 
 void AIronveilGameMode::PostLogin(APlayerController* NewPlayer)
 {
-	// Registered before Super so the participant already has a team when HandleStartingNewPlayer runs.
-	RegisterParticipant(NewPlayer, HumanTeamId);
+	// Registered before Super so the participant already has a team when HandleStartingNewPlayer runs. In the team
+	// modes, someone arriving after the first spawns sits this match out and spectates.
+	const bool bLateJoin = IsLateJoin();
+	if (!bLateJoin)
+	{
+		RegisterParticipant(NewPlayer, ChooseTeam(/*bHuman*/ true));
+	}
 	Super::PostLogin(NewPlayer);
 
 	if (GetNetMode() != NM_Standalone)
 	{
-		UE_LOG(LogIronveil, Log, TEXT("Player joined: %s (%d connected)."),
-			NewPlayer->PlayerState ? *NewPlayer->PlayerState->GetPlayerName() : TEXT("unknown"), GetNumPlayers());
+		UE_LOG(LogIronveil, Log, TEXT("Player joined: %s (%d connected)%s."),
+			NewPlayer->PlayerState ? *NewPlayer->PlayerState->GetPlayerName() : TEXT("unknown"), GetNumPlayers(),
+			bLateJoin ? TEXT(", spectating until the next match") : TEXT(""));
 	}
+
+	if (bLateJoin)
+	{
+		FTimerHandle Handle;
+		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, WeakPlayer = TWeakObjectPtr<APlayerController>(NewPlayer)]()
+		{
+			if (APlayerController* Player = WeakPlayer.Get())
+			{
+				BeginSpectating(Player);
+			}
+		}), LateJoinSpectateDelay, false);
+	}
+
+	UpdatePlannedBotCount();
 	TryStartPreMatchCountdown();
 }
 
@@ -81,19 +108,52 @@ void AIronveilGameMode::Logout(AController* Exiting)
 
 	// Someone leaving mid-match no longer counts as alive, which can decide the match.
 	Participants.Remove(TWeakObjectPtr<AController>(Exiting));
+	UpdatePlannedBotCount();
 	EvaluateMatchEnd();
+	// The leaver's pawn is already gone, so anyone watching it needs someone else.
+	RefreshWatchers();
 }
 
 void AIronveilGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
 
+	const FString ModeOption = UGameplayStatics::ParseOption(Options, TEXT("Mode"));
+	if (!ModeOption.IsEmpty() && !IronveilTeamMode::TryParse(ModeOption, TeamMode))
+	{
+		UE_LOG(LogIronveil, Warning, TEXT("Unknown ?Mode=%s (expected Coop, Teams or FFA); playing %s."), *ModeOption, IronveilTeamMode::ToString(TeamMode));
+	}
+
 	BotCount = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("Bots"), BotCount), 0);
+	MatchSize = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("MatchSize"), MatchSize), 0);
 	MinPlayersToStart = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("MinPlayers"), MinPlayersToStart), 1);
+	LobbyDuration = static_cast<float>(FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("LobbyTime"), FMath::RoundToInt(LobbyDuration)), 0));
+
+	TimeLimit = TeamMode == EIronveilTeamMode::Coop ? 0.f : DefaultTimeLimit;
+	if (UGameplayStatics::HasOption(Options, TEXT("TimeLimit")))
+	{
+		TimeLimit = static_cast<float>(FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("TimeLimit"), 0), 0));
+	}
+
 	if (UGameplayStatics::HasOption(Options, TEXT("FriendlyFire")))
 	{
 		// "?FriendlyFire" alone turns it on; "?FriendlyFire=0" turns it off.
 		bFriendlyFire = UGameplayStatics::GetIntOption(Options, TEXT("FriendlyFire"), 1) != 0;
+	}
+
+	if (TeamMode != EIronveilTeamMode::Coop)
+	{
+		bEndMatchWhenAllHumansEliminated = false;
+	}
+}
+
+void AIronveilGameMode::InitGameState()
+{
+	Super::InitGameState();
+
+	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
+	{
+		IronveilGameState->SetTeamMode(TeamMode);
 	}
 }
 
@@ -103,8 +163,10 @@ void AIronveilGameMode::BeginPlay()
 
 	if (IsDedicatedServer())
 	{
-		UE_LOG(LogIronveil, Log, TEXT("Dedicated server ready: %d bots, starts with %d player(s), friendly fire %s."),
-			BotCount, MinPlayersToStart, bFriendlyFire ? TEXT("on") : TEXT("off"));
+		UE_LOG(LogIronveil, Log, TEXT("Dedicated server ready: %s, %s, starts with %d player(s), lobby %.0f s, time limit %.0f s, friendly fire %s."),
+			IronveilTeamMode::ToString(TeamMode),
+			*(MatchSize > 0 ? FString::Printf(TEXT("bots fill to %d"), MatchSize) : FString::Printf(TEXT("%d bots"), BotCount)),
+			MinPlayersToStart, LobbyDuration, TimeLimit, bFriendlyFire ? TEXT("on") : TEXT("off"));
 		SetActorTickEnabled(true);
 		if (ServerStatusInterval > 0.f)
 		{
@@ -131,7 +193,9 @@ bool AIronveilGameMode::IsDedicatedServer() const
 
 void AIronveilGameMode::HandleMatchIsWaitingToStart()
 {
+	// Super begins play for the map, which places the spawn points the planned bot count depends on.
 	Super::HandleMatchIsWaitingToStart();
+	UpdatePlannedBotCount();
 	TryStartPreMatchCountdown();
 }
 
@@ -154,11 +218,19 @@ void AIronveilGameMode::TryStartPreMatchCountdown()
 		return;
 	}
 
+	// A dedicated server keeps its lobby open a while so others can still join; elsewhere the host is the match.
+	const float Lobby = IsDedicatedServer() ? LobbyDuration : 0.f;
 	if (IronveilGameState)
 	{
-		IronveilGameState->SetPreMatchEndTime(IronveilGameState->GetServerWorldTimeSeconds() + PreMatchDuration);
+		const double Now = IronveilGameState->GetServerWorldTimeSeconds();
+		IronveilGameState->SetLobbyEndTime(Lobby > 0.f ? Now + Lobby : 0.0);
+		IronveilGameState->SetPreMatchEndTime(Now + Lobby + PreMatchDuration);
 	}
-	GetWorldTimerManager().SetTimer(PreMatchTimer, this, &ThisClass::HandlePreMatchFinished, FMath::Max(PreMatchDuration, 0.01f), false);
+	if (Lobby > 0.f)
+	{
+		UE_LOG(LogIronveil, Log, TEXT("Lobby open: the match starts in %.0f s with %d player(s) so far."), Lobby + PreMatchDuration, GetNumPlayers());
+	}
+	GetWorldTimerManager().SetTimer(PreMatchTimer, this, &ThisClass::HandlePreMatchFinished, FMath::Max(Lobby + PreMatchDuration, 0.01f), false);
 }
 
 void AIronveilGameMode::HandlePreMatchFinished()
@@ -173,6 +245,24 @@ void AIronveilGameMode::HandleMatchHasStarted()
 	// Super restarts every human player that PlayerCanRestart allows.
 	Super::HandleMatchHasStarted();
 	SpawnBots();
+	bInitialSpawnsDone = true;
+
+	AIronveilGameState* IronveilGameState = GetIronveilGameState();
+	if (TimeLimit > 0.f)
+	{
+		if (IronveilGameState)
+		{
+			IronveilGameState->SetMatchEndTime(IronveilGameState->GetServerWorldTimeSeconds() + TimeLimit);
+		}
+		GetWorldTimerManager().SetTimer(TimeLimitTimer, this, &ThisClass::HandleTimeLimitReached, TimeLimit, false);
+	}
+
+	if (GetNetMode() != NM_Standalone)
+	{
+		const int32 Humans = CountRegisteredHumans();
+		UE_LOG(LogIronveil, Log, TEXT("Match started: %s, %d participants (%d humans, %d bots)."),
+			IronveilTeamMode::ToString(TeamMode), Participants.Num(), Humans, Participants.Num() - Humans);
+	}
 }
 
 bool AIronveilGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
@@ -182,9 +272,10 @@ bool AIronveilGameMode::PlayerCanRestart_Implementation(APlayerController* Playe
 		return false;
 	}
 
-	// One life per match. A player who joins mid-match gets theirs then, unless the match is already ending.
+	// One life per match. A co-op player who joins mid-match gets theirs then, unless the match is already ending;
+	// a team-mode late joiner has no team this match (see PostLogin).
 	const AIronveilPlayerState* Participant = Player->GetPlayerState<AIronveilPlayerState>();
-	return Participant && Participant->GetStatus() == EParticipantStatus::Waiting && !bMatchEndPending;
+	return Participant && Participant->GetStatus() == EParticipantStatus::Waiting && Participant->GetTeamId() != INDEX_NONE && !bMatchEndPending;
 }
 
 bool AIronveilGameMode::ShouldSpawnAtStartSpot(AController* Player)
@@ -195,7 +286,7 @@ bool AIronveilGameMode::ShouldSpawnAtStartSpot(AController* Player)
 
 AActor* AIronveilGameMode::ChoosePlayerStart_Implementation(AController* Player)
 {
-	const FName Tag = Cast<APlayerController>(Player) ? HumanSpawnTag : BotSpawnTag;
+	const FName Tag = GetSpawnTag(Player);
 
 	TArray<APlayerStart*> TaggedStarts;
 	TArray<APlayerStart*> FreeStarts;
@@ -232,6 +323,66 @@ void AIronveilGameMode::RestartPlayerAtPlayerStart(AController* NewPlayer, AActo
 	Super::RestartPlayerAtPlayerStart(NewPlayer, StartSpot);
 }
 
+bool AIronveilGameMode::IsLateJoin() const
+{
+	return TeamMode != EIronveilTeamMode::Coop && bInitialSpawnsDone;
+}
+
+int32 AIronveilGameMode::ChooseTeam(bool bHuman)
+{
+	switch (TeamMode)
+	{
+	case EIronveilTeamMode::Teams:
+	{
+		// Humans are spread first, so players are never all on one side; bots then even out the numbers.
+		int32 Humans[TeamCount] = {};
+		int32 Members[TeamCount] = {};
+		for (const TWeakObjectPtr<AController>& Participant : Participants)
+		{
+			const AController* Controller = Participant.Get();
+			const int32 TeamId = AIronveilPlayerState::GetTeamIdOf(Controller);
+			if (Controller && TeamId >= 0 && TeamId < TeamCount)
+			{
+				++Members[TeamId];
+				Humans[TeamId] += Controller->IsPlayerController() ? 1 : 0;
+			}
+		}
+
+		int32 Best = 0;
+		for (int32 TeamId = 1; TeamId < TeamCount; ++TeamId)
+		{
+			const bool bFewerMembers = Members[TeamId] < Members[Best];
+			const bool bBetterForHuman = Humans[TeamId] < Humans[Best] || (Humans[TeamId] == Humans[Best] && bFewerMembers);
+			if (bHuman ? bBetterForHuman : bFewerMembers)
+			{
+				Best = TeamId;
+			}
+		}
+		return Best;
+	}
+	case EIronveilTeamMode::FreeForAll:
+		return NextFreeForAllTeamId++;
+	default:
+		return bHuman ? HumanTeamId : BotTeamId;
+	}
+}
+
+FName AIronveilGameMode::GetSpawnTag(const AController* Player) const
+{
+	switch (TeamMode)
+	{
+	case EIronveilTeamMode::Teams:
+	{
+		const int32 TeamId = AIronveilPlayerState::GetTeamIdOf(Player);
+		return TeamSpawnTags.IsValidIndex(TeamId) ? TeamSpawnTags[TeamId] : NAME_None;
+	}
+	case EIronveilTeamMode::FreeForAll:
+		return FreeForAllSpawnTag;
+	default:
+		return Cast<APlayerController>(Player) ? HumanSpawnTag : BotSpawnTag;
+	}
+}
+
 int32 AIronveilGameMode::CountSpawnPoints(FName Tag) const
 {
 	int32 Count = 0;
@@ -243,6 +394,58 @@ int32 AIronveilGameMode::CountSpawnPoints(FName Tag) const
 		}
 	}
 	return Count;
+}
+
+int32 AIronveilGameMode::CountRegisteredHumans() const
+{
+	int32 Count = 0;
+	for (const TWeakObjectPtr<AController>& Participant : Participants)
+	{
+		const AController* Controller = Participant.Get();
+		Count += Controller && Controller->IsPlayerController() ? 1 : 0;
+	}
+	return Count;
+}
+
+int32 AIronveilGameMode::CalculateBotCount() const
+{
+	const int32 Humans = CountRegisteredHumans();
+	const int32 Wanted = MatchSize > 0 ? FMath::Max(MatchSize - Humans, 0) : BotCount;
+
+	// Co-op bots have spawns of their own; in the other modes humans and bots share the mode's spawns.
+	int32 Spawns = 0;
+	switch (TeamMode)
+	{
+	case EIronveilTeamMode::Teams:
+		for (const FName& Tag : TeamSpawnTags)
+		{
+			Spawns += CountSpawnPoints(Tag);
+		}
+		break;
+	case EIronveilTeamMode::FreeForAll:
+		Spawns = CountSpawnPoints(FreeForAllSpawnTag);
+		break;
+	default:
+		Spawns = CountSpawnPoints(BotSpawnTag);
+		break;
+	}
+
+	// A map without spawns of the right kind places everyone anywhere (ChoosePlayerStart), so there is no limit.
+	if (Spawns <= 0)
+	{
+		return Wanted;
+	}
+	const int32 FreeSpawns = TeamMode == EIronveilTeamMode::Coop ? Spawns : FMath::Max(Spawns - Humans, 0);
+	return FMath::Min(Wanted, FreeSpawns);
+}
+
+void AIronveilGameMode::UpdatePlannedBotCount()
+{
+	AIronveilGameState* IronveilGameState = GetIronveilGameState();
+	if (IronveilGameState && (GetMatchState() == MatchState::EnteringMap || GetMatchState() == MatchState::WaitingToStart))
+	{
+		IronveilGameState->SetPlannedBotCount(CalculateBotCount());
+	}
 }
 
 void AIronveilGameMode::RestartPlayer(AController* NewPlayer)
@@ -280,8 +483,7 @@ void AIronveilGameMode::SpawnBots()
 		return;
 	}
 
-	const int32 AvailableSpawns = CountSpawnPoints(BotSpawnTag);
-	const int32 BotsToSpawn = AvailableSpawns > 0 ? FMath::Min(BotCount, AvailableSpawns) : BotCount;
+	const int32 BotsToSpawn = CalculateBotCount();
 
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -299,7 +501,7 @@ void AIronveilGameMode::SpawnBots()
 		{
 			BotPlayerState->SetPlayerName(FString::Printf(TEXT("Bot %d"), Index + 1));
 		}
-		RegisterParticipant(Bot, BotTeamId);
+		RegisterParticipant(Bot, ChooseTeam(/*bHuman*/ false));
 		RestartPlayer(Bot);
 	}
 }
@@ -339,7 +541,12 @@ bool AIronveilGameMode::CanDamage(const FDamageSpec& Spec, const AActor* Target)
 	}
 
 	const int32 InstigatorTeam = AIronveilPlayerState::GetTeamIdOf(InstigatorController);
-	return InstigatorTeam == INDEX_NONE || InstigatorTeam != AIronveilPlayerState::GetTeamIdOf(TargetPawn);
+	if (InstigatorTeam == INDEX_NONE || InstigatorTeam != AIronveilPlayerState::GetTeamIdOf(TargetPawn))
+	{
+		return true;
+	}
+	UE_LOG(LogIronveil, VeryVerbose, TEXT("Friendly fire blocked: %s hit teammate %s (team %d)."), *GetNameSafe(InstigatorController), *GetNameSafe(TargetPawn), InstigatorTeam);
+	return false;
 }
 
 void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim)
@@ -354,7 +561,11 @@ void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow,
 	AIronveilGameState* IronveilGameState = GetIronveilGameState();
 	const int32 AliveBeforeElimination = IronveilGameState ? IronveilGameState->CountAliveParticipants() : 1;
 	VictimState->SetStatus(EParticipantStatus::Eliminated);
-	VictimState->SetPlacement(AliveBeforeElimination);
+	// Co-op and free-for-all rank people by when they fell; teams are ranked as a whole when the match ends.
+	if (TeamMode != EIronveilTeamMode::Teams)
+	{
+		VictimState->SetPlacement(AliveBeforeElimination);
+	}
 
 	const AController* EliminatorController = KillingBlow.Spec.Instigator.Get();
 	AIronveilPlayerState* EliminatorState = EliminatorController ? EliminatorController->GetPlayerState<AIronveilPlayerState>() : nullptr;
@@ -377,6 +588,7 @@ void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow,
 	}
 
 	EvaluateMatchEnd();
+	ScheduleSpectatorUpdates(VictimController);
 }
 
 void AIronveilGameMode::EvaluateMatchEnd()
@@ -419,24 +631,235 @@ void AIronveilGameMode::EvaluateMatchEnd()
 	GetWorldTimerManager().SetTimer(ResultsTimer, this, &ThisClass::FinishMatch, FMath::Max(ResultsDelay, 0.01f), false);
 }
 
+void AIronveilGameMode::HandleTimeLimitReached()
+{
+	if (!IsMatchInProgress() || bMatchEndPending)
+	{
+		return;
+	}
+
+	PendingWinningTeam = FindLeadingTeam();
+	bMatchEndPending = true;
+	UE_LOG(LogIronveil, Log, TEXT("Time limit reached: %s."),
+		PendingWinningTeam == INDEX_NONE ? TEXT("a draw") : *FString::Printf(TEXT("team %d wins"), PendingWinningTeam));
+
+	// The winner is already decided, so the results follow at once: during the usual pause a kill could change it.
+	FinishMatch();
+}
+
+int32 AIronveilGameMode::FindLeadingTeam() const
+{
+	struct FSideScore
+	{
+		int32 Alive = 0;
+		int32 Eliminations = 0;
+	};
+	TMap<int32, FSideScore> Sides;
+	for (const TWeakObjectPtr<AController>& Participant : Participants)
+	{
+		const AController* Controller = Participant.Get();
+		const AIronveilPlayerState* ParticipantState = Controller ? Controller->GetPlayerState<AIronveilPlayerState>() : nullptr;
+		if (ParticipantState)
+		{
+			FSideScore& Side = Sides.FindOrAdd(ParticipantState->GetTeamId());
+			Side.Alive += ParticipantState->IsAlive() ? 1 : 0;
+			Side.Eliminations += ParticipantState->GetKills();
+		}
+	}
+
+	int32 Leader = INDEX_NONE;
+	FSideScore Best;
+	bool bTied = false;
+	for (const TPair<int32, FSideScore>& Side : Sides)
+	{
+		if (Side.Value.Alive == 0)
+		{
+			continue;
+		}
+		const int32 Difference = Side.Value.Alive != Best.Alive ? Side.Value.Alive - Best.Alive : Side.Value.Eliminations - Best.Eliminations;
+		if (Leader == INDEX_NONE || Difference > 0)
+		{
+			Leader = Side.Key;
+			Best = Side.Value;
+			bTied = false;
+		}
+		else if (Difference == 0)
+		{
+			bTied = true;
+		}
+	}
+	return bTied ? INDEX_NONE : Leader;
+}
+
 void AIronveilGameMode::FinishMatch()
 {
+	GetWorldTimerManager().ClearTimer(TimeLimitTimer);
 	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
 	{
 		IronveilGameState->SetWinningTeam(PendingWinningTeam);
 	}
+	AssignFinalPlacements();
+	EndMatch();
+}
 
+void AIronveilGameMode::AssignFinalPlacements()
+{
+	TArray<AIronveilPlayerState*> Survivors;
 	for (const TWeakObjectPtr<AController>& Participant : Participants)
 	{
 		const AController* Controller = Participant.Get();
 		AIronveilPlayerState* ParticipantState = Controller ? Controller->GetPlayerState<AIronveilPlayerState>() : nullptr;
-		if (ParticipantState && ParticipantState->IsAlive() && ParticipantState->GetTeamId() == PendingWinningTeam)
+		if (!ParticipantState)
 		{
-			ParticipantState->SetPlacement(1);
+			continue;
+		}
+
+		if (TeamMode == EIronveilTeamMode::Teams)
+		{
+			// Teams are ranked as a whole: the winners first, everyone else second. A draw ranks nobody.
+			const bool bWon = ParticipantState->GetTeamId() == PendingWinningTeam;
+			ParticipantState->SetPlacement(PendingWinningTeam == INDEX_NONE ? 0 : (bWon ? 1 : 2));
+		}
+		else if (ParticipantState->IsAlive())
+		{
+			Survivors.Add(ParticipantState);
 		}
 	}
 
-	EndMatch();
+	if (TeamMode == EIronveilTeamMode::FreeForAll)
+	{
+		// The eliminated already hold the place they fell at. Survivors (after a time-limit finish) take the places
+		// above them: the winner first, then by eliminations.
+		const int32 WinningTeam = PendingWinningTeam;
+		Survivors.StableSort([WinningTeam](const AIronveilPlayerState& A, const AIronveilPlayerState& B)
+		{
+			const bool bAWon = A.GetTeamId() == WinningTeam;
+			const bool bBWon = B.GetTeamId() == WinningTeam;
+			return bAWon != bBWon ? bAWon : A.GetKills() > B.GetKills();
+		});
+		for (int32 Index = 0; Index < Survivors.Num(); ++Index)
+		{
+			Survivors[Index]->SetPlacement(Index + 1);
+		}
+	}
+	else if (TeamMode == EIronveilTeamMode::Coop)
+	{
+		for (AIronveilPlayerState* Survivor : Survivors)
+		{
+			if (Survivor->GetTeamId() == PendingWinningTeam)
+			{
+				Survivor->SetPlacement(1);
+			}
+		}
+	}
+}
+
+bool AIronveilGameMode::CanSpectate(const APlayerController* Player) const
+{
+	if (!Player || !IsMatchInProgress())
+	{
+		return false;
+	}
+	const AIronveilCharacter* OwnCharacter = Player->GetPawn<AIronveilCharacter>();
+	return !OwnCharacter || !OwnCharacter->IsAlive();
+}
+
+void AIronveilGameMode::BeginSpectating(APlayerController* Player)
+{
+	// The same as pressing "next" while looking at your own body: the first living participant in order.
+	CycleSpectator(Player, 1);
+}
+
+void AIronveilGameMode::CycleSpectator(APlayerController* Spectator, int32 Direction)
+{
+	if (!CanSpectate(Spectator))
+	{
+		return;
+	}
+	if (APawn* Target = FindSpectateTarget(Spectator, Spectator->GetViewTarget(), Direction >= 0 ? 1 : -1))
+	{
+		Spectator->SetViewTarget(Target);
+		UE_LOG(LogIronveil, Verbose, TEXT("Spectating: %s now watches %s."),
+			Spectator->PlayerState ? *Spectator->PlayerState->GetPlayerName() : TEXT("unknown"),
+			Target->GetPlayerState() ? *Target->GetPlayerState()->GetPlayerName() : *Target->GetName());
+	}
+}
+
+APawn* AIronveilGameMode::FindSpectateTarget(const APlayerController* Spectator, const AActor* Current, int32 Direction) const
+{
+	const int32 SpectatorTeam = AIronveilPlayerState::GetTeamIdOf(Spectator);
+	TArray<APawn*> Teammates;
+	TArray<APawn*> Everyone;
+	for (const TWeakObjectPtr<AController>& Participant : Participants)
+	{
+		const AController* Controller = Participant.Get();
+		if (!Controller || Controller == Spectator)
+		{
+			continue;
+		}
+		const AIronveilPlayerState* ParticipantState = Controller->GetPlayerState<AIronveilPlayerState>();
+		APawn* Pawn = Controller->GetPawn();
+		if (!ParticipantState || !ParticipantState->IsAlive() || !IsValid(Pawn))
+		{
+			continue;
+		}
+		Everyone.Add(Pawn);
+		if (SpectatorTeam != INDEX_NONE && ParticipantState->GetTeamId() == SpectatorTeam)
+		{
+			Teammates.Add(Pawn);
+		}
+	}
+
+	const TArray<APawn*>& Candidates = Teammates.Num() > 0 ? Teammates : Everyone;
+	if (Candidates.Num() == 0)
+	{
+		return nullptr;
+	}
+	const int32 CurrentIndex = Candidates.IndexOfByKey(Current);
+	if (CurrentIndex == INDEX_NONE)
+	{
+		return Direction >= 0 ? Candidates[0] : Candidates.Last();
+	}
+	return Candidates[(CurrentIndex + Direction + Candidates.Num()) % Candidates.Num()];
+}
+
+void AIronveilGameMode::ScheduleSpectatorUpdates(AController* Victim)
+{
+	FTimerHandle Handle;
+	GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, WeakVictim = TWeakObjectPtr<APlayerController>(Cast<APlayerController>(Victim))]()
+	{
+		if (APlayerController* VictimPlayer = WeakVictim.Get())
+		{
+			BeginSpectating(VictimPlayer);
+		}
+		RefreshWatchers();
+	}), FMath::Max(SpectateDelay, 0.01f), false);
+}
+
+void AIronveilGameMode::RefreshWatchers()
+{
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		// A player who is logging out is still iterated while their controller is destroyed.
+		APlayerController* Spectator = It->Get();
+		if (!Spectator || Spectator->IsActorBeingDestroyed() || !CanSpectate(Spectator))
+		{
+			continue;
+		}
+
+		// Someone still looking at their own body is in their death view; the victim's own timer moves them.
+		AActor* ViewTarget = Spectator->GetViewTarget();
+		const APawn* OwnPawn = Spectator->GetPawn();
+		if (OwnPawn && ViewTarget == OwnPawn)
+		{
+			continue;
+		}
+		const AIronveilCharacter* Watched = Cast<AIronveilCharacter>(ViewTarget);
+		if (!IsValid(Watched) || !Watched->IsAlive())
+		{
+			CycleSpectator(Spectator, 1);
+		}
+	}
 }
 
 void AIronveilGameMode::HandleMatchHasEnded()
@@ -447,6 +870,10 @@ void AIronveilGameMode::HandleMatchHasEnded()
 	if (IsDedicatedServer() && ServerRestartDelay > 0.f)
 	{
 		UE_LOG(LogIronveil, Log, TEXT("Match over; restarting in %.0f s."), ServerRestartDelay);
+		if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
+		{
+			IronveilGameState->SetNextMatchTime(IronveilGameState->GetServerWorldTimeSeconds() + ServerRestartDelay);
+		}
 		GetWorldTimerManager().SetTimer(ServerRestartTimer, this, &ThisClass::HandleServerRestart, ServerRestartDelay, false);
 	}
 }
@@ -495,15 +922,32 @@ void AIronveilGameMode::LogServerStatus()
 
 void AIronveilGameMode::RequestRestart(AController* Requester)
 {
-	// Standalone restarts through the local client travel the engine uses for its "RestartLevel" command, which
-	// also works in Play-in-Editor. Networked games use the server travel every connected client follows.
-	if (GetNetMode() == NM_Standalone)
+	switch (GetNetMode())
 	{
+	case NM_Standalone:
+		// Through the local client travel the engine uses for its "RestartLevel" command, which also works in
+		// Play-in-Editor.
 		if (APlayerController* PlayerController = Cast<APlayerController>(Requester))
 		{
 			PlayerController->RestartLevel();
 			return;
 		}
+		RestartGame();
+		return;
+
+	case NM_ListenServer:
+		// The host's game is the match, so the host decides; every connected client follows the server travel.
+		if (Requester && Requester->IsLocalController())
+		{
+			RestartGame();
+			return;
+		}
+		break;
+
+	default:
+		break;
 	}
-	RestartGame();
+
+	UE_LOG(LogIronveil, Log, TEXT("Restart request from %s ignored: %s"), *GetNameSafe(Requester),
+		IsDedicatedServer() ? TEXT("the server starts the next match on its own.") : TEXT("only the host restarts the match."));
 }

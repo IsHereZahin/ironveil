@@ -3,11 +3,11 @@
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
 #include "UI/IronveilHUDWidget.h"
+#include "UI/MatchOverlayWidget.h"
 #include "IronveilHUD.generated.h"
 
 class AIronveilGameState;
 class AIronveilPlayerController;
-class UMatchOverlayWidget;
 class UTouchControlLabelsWidget;
 struct FCombatFeedback;
 struct FEliminationReport;
@@ -29,6 +29,10 @@ public:
 
 	void ToggleMatchMenu();
 
+	/** The scoreboard shows while held (keyboard) or toggled on (gamepad, touch). */
+	void SetScoreboardHeld(bool bHeld);
+	void ToggleScoreboard();
+
 	/** True while an overlay (pre-match, menu, results) owns the screen. */
 	bool IsBlockingGameplayInput() const;
 
@@ -40,6 +44,12 @@ private:
 	AIronveilPlayerController* GetIronveilController() const;
 	void BindToGameState();
 	FIronveilHUDViewData GatherViewData() const;
+	/** Every participant, grouped by team (or one ranked list in free-for-all); bLobby gives the roster style. */
+	FScoreboardView GatherScoreboard(bool bLobby) const;
+	FLobbyView GatherLobbyView() const;
+	/** Standalone players and listen-server hosts run the match; the clients of a server do not. */
+	bool CanRequestRestart() const;
+	void UpdateScoreboard(float DeltaSeconds);
 	void UpdateOverlay();
 	void ShowResults();
 	void ApplyInputMode(bool bInteractive);
@@ -77,4 +87,7 @@ private:
 	bool bHasLastDamageSource = false;
 	bool bMenuRequested = false;
 	bool bInteractiveInputApplied = false;
+	bool bScoreboardHeld = false;
+	bool bScoreboardToggled = false;
+	float ScoreboardRefreshTimeLeft = 0.f;
 };

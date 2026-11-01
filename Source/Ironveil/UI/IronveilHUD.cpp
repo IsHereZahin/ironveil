@@ -3,6 +3,7 @@
 #include "Characters/IronveilCharacter.h"
 #include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
+#include "Core/IronveilSettings.h"
 #include "Core/IronveilTestCommands.h"
 #include "Engine/World.h"
 #include "GameFramework/GameMode.h"
@@ -17,6 +18,111 @@
 #include "Weapons/WeaponDefinition.h"
 
 #define LOCTEXT_NAMESPACE "IronveilHUD"
+
+namespace
+{
+	/** The scoreboard redraws at most this often; pings and counts change every few frames. */
+	constexpr float ScoreboardRefreshInterval = 0.25f;
+
+	FText GetModeDisplayName(EIronveilTeamMode Mode)
+	{
+		switch (Mode)
+		{
+		case EIronveilTeamMode::Teams: return LOCTEXT("ModeTeams", "Teams");
+		case EIronveilTeamMode::FreeForAll: return LOCTEXT("ModeFreeForAll", "Free-for-All");
+		default: return LOCTEXT("ModeCoop", "Co-op");
+		}
+	}
+
+	FText GetMapDisplayName(const UWorld* World)
+	{
+		if (!World)
+		{
+			return FText::GetEmpty();
+		}
+		if (GetDefault<UIronveilSettings>()->IsBlockoutMap(World))
+		{
+			return LOCTEXT("TestRangeMap", "Test Range");
+		}
+		return FText::FromString(UWorld::RemovePIEPrefix(World->GetMapName()));
+	}
+
+	FText MakeModeAndMap(EIronveilTeamMode Mode, const UWorld* World)
+	{
+		return FText::Format(LOCTEXT("ModeAndMap", "{0}  ·  {1}"), GetModeDisplayName(Mode), GetMapDisplayName(World));
+	}
+
+	/** Team colours in the UI palette. Free-for-all has no sides, so names stay in the text colour. */
+	FLinearColor GetTeamDisplayColor(EIronveilTeamMode Mode, int32 TeamId)
+	{
+		if (Mode != EIronveilTeamMode::FreeForAll)
+		{
+			if (TeamId == 0)
+			{
+				return IronveilUIStyle::InfoColor;
+			}
+			if (TeamId == 1)
+			{
+				return IronveilUIStyle::DangerColor;
+			}
+		}
+		return IronveilUIStyle::TextColor;
+	}
+
+	FText GetTeamDisplayName(EIronveilTeamMode Mode, int32 TeamId)
+	{
+		if (Mode == EIronveilTeamMode::Coop)
+		{
+			return TeamId == 0 ? LOCTEXT("SquadTeam", "Squad") : LOCTEXT("HostileTeam", "Hostiles");
+		}
+		return TeamId == 0 ? LOCTEXT("BlueTeam", "Blue Team") : LOCTEXT("RedTeam", "Red Team");
+	}
+
+	/** Names ending in a number compare by that number, so "Bot 2" comes before "Bot 10". */
+	bool IsNameBefore(const FString& A, const FString& B)
+	{
+		auto SplitTrailingNumber = [](const FString& Name, FString& OutPrefix, int32& OutNumber)
+		{
+			int32 DigitsStart = Name.Len();
+			while (DigitsStart > 0 && FChar::IsDigit(Name[DigitsStart - 1]))
+			{
+				--DigitsStart;
+			}
+			OutPrefix = Name.Left(DigitsStart);
+			OutNumber = DigitsStart < Name.Len() ? FCString::Atoi(*Name.Mid(DigitsStart)) : -1;
+		};
+
+		FString PrefixA;
+		FString PrefixB;
+		int32 NumberA = -1;
+		int32 NumberB = -1;
+		SplitTrailingNumber(A, PrefixA, NumberA);
+		SplitTrailingNumber(B, PrefixB, NumberB);
+		if (PrefixA == PrefixB && NumberA != NumberB)
+		{
+			return NumberA < NumberB;
+		}
+		return A < B;
+	}
+
+	/** Finished places first (best first), then the living, then by eliminations. */
+	bool IsRankedAbove(const FScoreboardRow& A, const FScoreboardRow& B)
+	{
+		if (A.Placement > 0 && B.Placement > 0 && A.Placement != B.Placement)
+		{
+			return A.Placement < B.Placement;
+		}
+		if (A.bAlive != B.bAlive)
+		{
+			return A.bAlive;
+		}
+		if (A.Eliminations != B.Eliminations)
+		{
+			return A.Eliminations > B.Eliminations;
+		}
+		return IsNameBefore(A.Name, B.Name);
+	}
+}
 
 AIronveilHUD::AIronveilHUD()
 {
@@ -133,6 +239,160 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 		TouchLabelsWidget->SetToggleStates(Data.bAlive && Data.bAiming, Data.bAlive && Data.bSprinting);
 	}
 	UpdateOverlay();
+	UpdateScoreboard(DeltaSeconds);
+}
+
+void AIronveilHUD::UpdateScoreboard(float DeltaSeconds)
+{
+	if (!HUDWidget)
+	{
+		return;
+	}
+
+	// In the match only: the lobby and the results show their own lists.
+	const bool bShown = (bScoreboardHeld || bScoreboardToggled) && OverlayWidget && OverlayWidget->GetMode() == EMatchOverlayMode::Hidden;
+	HUDWidget->SetScoreboardVisible(bShown);
+	ScoreboardRefreshTimeLeft -= DeltaSeconds;
+	if (bShown && ScoreboardRefreshTimeLeft <= 0.f)
+	{
+		ScoreboardRefreshTimeLeft = ScoreboardRefreshInterval;
+		HUDWidget->UpdateScoreboard(GatherScoreboard(/*bLobby*/ false));
+	}
+}
+
+void AIronveilHUD::SetScoreboardHeld(bool bHeld)
+{
+	bScoreboardHeld = bHeld;
+	ScoreboardRefreshTimeLeft = 0.f;
+}
+
+void AIronveilHUD::ToggleScoreboard()
+{
+	bScoreboardToggled = !bScoreboardToggled;
+	ScoreboardRefreshTimeLeft = 0.f;
+}
+
+FScoreboardView AIronveilHUD::GatherScoreboard(bool bLobby) const
+{
+	FScoreboardView View;
+	View.bLobby = bLobby;
+	const AIronveilGameState* GameState = BoundGameState.Get();
+	if (!GameState)
+	{
+		return View;
+	}
+
+	const EIronveilTeamMode Mode = GameState->GetTeamMode();
+	View.Title = bLobby ? LOCTEXT("RosterTitle", "Players") : LOCTEXT("ScoreboardTitle", "Scoreboard");
+	View.Subtitle = bLobby ? FText::GetEmpty() : MakeModeAndMap(Mode, GetWorld());
+
+	const APlayerController* PlayerController = GetOwningPlayerController();
+	const APlayerState* OwnState = PlayerController ? PlayerController->PlayerState.Get() : nullptr;
+
+	// Free-for-all is one ranked list; the other modes group by team. Anyone without a team is only watching.
+	TMap<int32, FScoreboardSection> Teams;
+	FScoreboardSection Watching;
+	Watching.Heading = LOCTEXT("WatchingSection", "Watching");
+	Watching.Color = IronveilUIStyle::MutedTextColor;
+	for (const APlayerState* PlayerState : GameState->PlayerArray)
+	{
+		const AIronveilPlayerState* Participant = Cast<AIronveilPlayerState>(PlayerState);
+		if (!Participant || Participant->IsOnlyASpectator())
+		{
+			continue;
+		}
+
+		FScoreboardRow Row;
+		Row.Name = Participant->GetPlayerName();
+		Row.Eliminations = Participant->GetKills();
+		Row.Placement = Participant->GetPlacement();
+		Row.PingMs = Participant->IsABot() ? -1 : FMath::RoundToInt(Participant->GetPingInMilliseconds());
+		Row.bAlive = Participant->IsAlive();
+		Row.bEliminated = Participant->GetStatus() == EParticipantStatus::Eliminated;
+		Row.bLocalPlayer = Participant == OwnState;
+
+		const int32 TeamId = Participant->GetTeamId();
+		if (TeamId == INDEX_NONE)
+		{
+			Watching.Rows.Add(MoveTemp(Row));
+			continue;
+		}
+		const int32 SectionKey = Mode == EIronveilTeamMode::FreeForAll ? 0 : TeamId;
+		FScoreboardSection* Section = Teams.Find(SectionKey);
+		if (!Section)
+		{
+			Section = &Teams.Add(SectionKey);
+			if (Mode == EIronveilTeamMode::FreeForAll)
+			{
+				Section->Color = IronveilUIStyle::MutedTextColor;
+			}
+			else
+			{
+				Section->Heading = GetTeamDisplayName(Mode, TeamId);
+				Section->Color = GetTeamDisplayColor(Mode, TeamId);
+			}
+		}
+		Section->Rows.Add(MoveTemp(Row));
+	}
+
+	Teams.KeySort(TLess<int32>());
+	for (TPair<int32, FScoreboardSection>& Team : Teams)
+	{
+		FScoreboardSection& Section = Team.Value;
+		Section.Rows.Sort(&IsRankedAbove);
+		if (!Section.Heading.IsEmpty())
+		{
+			int32 Alive = 0;
+			for (const FScoreboardRow& Row : Section.Rows)
+			{
+				Alive += Row.bAlive ? 1 : 0;
+			}
+			Section.Summary = bLobby
+				? FText::Format(LOCTEXT("TeamPlayers", "{0} {0}|plural(one=player,other=players)"), Section.Rows.Num())
+				: FText::Format(LOCTEXT("TeamAlive", "{0} alive"), Alive);
+		}
+		View.Sections.Add(MoveTemp(Section));
+	}
+	if (Watching.Rows.Num() > 0)
+	{
+		View.Sections.Add(MoveTemp(Watching));
+	}
+
+	if (bLobby && GameState->GetPlannedBotCount() > 0)
+	{
+		View.Footer = FText::Format(LOCTEXT("BotsFill", "+{0} {0}|plural(one=bot fills,other=bots fill) the match"), GameState->GetPlannedBotCount());
+	}
+	return View;
+}
+
+FLobbyView AIronveilHUD::GatherLobbyView() const
+{
+	FLobbyView View;
+	const AIronveilGameState* GameState = BoundGameState.Get();
+	if (!GameState)
+	{
+		return View;
+	}
+
+	View.Heading = MakeModeAndMap(GameState->GetTeamMode(), GetWorld());
+	if (GameState->IsPreMatchCountdownRunning())
+	{
+		View.Status = FText::Format(LOCTEXT("LobbyStarting", "Match starts in {0}"), FMath::CeilToInt(GameState->GetPreMatchSecondsRemaining()));
+	}
+	else
+	{
+		const int32 Missing = FMath::Max(GameState->GetPlayersNeededToStart() - GameState->CountHumanPlayers(), 1);
+		View.Status = FText::Format(LOCTEXT("LobbyWaiting", "Waiting for {0} more {0}|plural(one=player,other=players)"), Missing);
+		View.bWaiting = true;
+	}
+	View.Roster = GatherScoreboard(/*bLobby*/ true);
+	return View;
+}
+
+bool AIronveilHUD::CanRequestRestart() const
+{
+	const ENetMode NetMode = GetNetMode();
+	return NetMode == NM_Standalone || NetMode == NM_ListenServer;
 }
 
 FIronveilHUDViewData AIronveilHUD::GatherViewData() const
@@ -177,9 +437,27 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		}
 	}
 
-	if (const AIronveilGameState* GameState = BoundGameState.Get())
+	const AIronveilGameState* GameState = BoundGameState.Get();
+	if (GameState)
 	{
 		Data.AliveParticipants = GameState->CountAliveParticipants();
+		Data.MatchSecondsRemaining = GameState->IsMatchInProgress() ? GameState->GetMatchSecondsRemaining() : -1.f;
+	}
+
+	// Looking at anyone other than yourself means spectating (the server picks who; see AIronveilGameMode).
+	const APawn* ViewPawn = PlayerController ? Cast<APawn>(PlayerController->GetViewTarget()) : nullptr;
+	if (ViewPawn && ViewPawn != PlayerController->GetPawn())
+	{
+		const AIronveilPlayerState* Watched = ViewPawn->GetPlayerState<AIronveilPlayerState>();
+		Data.bSpectating = true;
+		Data.SpectatedName = Watched ? FText::FromString(Watched->GetPlayerName()) : FText::GetEmpty();
+		Data.SpectatedEliminations = Watched ? Watched->GetKills() : 0;
+		Data.SpectatedColor = GetTeamDisplayColor(GameState ? GameState->GetTeamMode() : EIronveilTeamMode::Coop, Watched ? Watched->GetTeamId() : INDEX_NONE);
+		const AIronveilCharacter* WatchedCharacter = Cast<AIronveilCharacter>(ViewPawn);
+		if (const UHealthComponent* WatchedHealth = WatchedCharacter ? WatchedCharacter->GetHealth() : nullptr)
+		{
+			Data.SpectatedHealthNormalized = WatchedHealth->GetHealthNormalized();
+		}
 	}
 	return Data;
 }
@@ -197,9 +475,12 @@ void AIronveilHUD::UpdateOverlay()
 	if (CurrentMatchState == MatchState::EnteringMap || CurrentMatchState == MatchState::WaitingToStart)
 	{
 		bMenuRequested = false;
-		if (GameState && CurrentMatchState == MatchState::WaitingToStart && !GameState->IsPreMatchCountdownRunning())
+		// The lobby shows while a dedicated server gathers players; its last seconds are the big countdown.
+		const bool bLobby = GameState && CurrentMatchState == MatchState::WaitingToStart
+			&& (!GameState->IsPreMatchCountdownRunning() || GameState->IsLobbyCountdownRunning());
+		if (bLobby)
 		{
-			OverlayWidget->ShowWaitingForPlayers(GameState->CountHumanPlayers(), GameState->GetPlayersNeededToStart());
+			OverlayWidget->ShowLobby(GatherLobbyView());
 		}
 		else
 		{
@@ -210,7 +491,7 @@ void AIronveilHUD::UpdateOverlay()
 	{
 		if (bMenuRequested && OverlayWidget->GetMode() != EMatchOverlayMode::Menu)
 		{
-			OverlayWidget->ShowMenu();
+			OverlayWidget->ShowMenu(CanRequestRestart());
 		}
 		else if (!bMenuRequested && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden)
 		{
@@ -242,23 +523,36 @@ void AIronveilHUD::ShowResults()
 	const AIronveilPlayerState* Participant = PlayerController ? PlayerController->GetPlayerState<AIronveilPlayerState>() : nullptr;
 	const AIronveilGameState* GameState = BoundGameState.Get();
 
+	const bool bTeams = GameState && GameState->GetTeamMode() == EIronveilTeamMode::Teams;
+	const float NextMatchSeconds = GameState ? GameState->GetNextMatchSecondsRemaining() : -1.f;
+
 	FMatchResultsView Results;
-	Results.bVictory = Participant && GameState
+	Results.bParticipant = Participant && Participant->GetTeamId() != INDEX_NONE;
+	Results.bVictory = Results.bParticipant && GameState
 		&& GameState->GetWinningTeam() != INDEX_NONE
 		&& Participant->GetTeamId() == GameState->GetWinningTeam();
+	Results.bDraw = Results.bParticipant && GameState && GameState->GetWinningTeam() == INDEX_NONE;
+	Results.bFreeForAll = GameState && GameState->GetTeamMode() == EIronveilTeamMode::FreeForAll;
+	Results.bCanRestart = CanRequestRestart();
+	Results.bWaitingForHost = GetNetMode() == NM_Client && NextMatchSeconds < 0.f;
 	Results.Placement = Participant ? Participant->GetPlacement() : 0;
-	Results.ParticipantCount = GameState ? GameState->CountParticipants() : 0;
+	// Teams are placed as a whole, so the count is of teams.
+	Results.ParticipantCount = bTeams ? 2 : (GameState ? GameState->CountParticipants() : 0);
 	Results.Eliminations = Participant ? Participant->GetKills() : 0;
 
 	// The winner (GameState) and placement and kills (PlayerState) can replicate after the match state, so this runs
 	// every tick of the results phase and rebuilds the screen only when something it shows has changed.
-	const FString Signature = FString::Printf(TEXT("%d|%d|%d|%d"), Results.bVictory ? 1 : 0, Results.Placement, Results.ParticipantCount, Results.Eliminations);
-	if (OverlayWidget->GetMode() == EMatchOverlayMode::Results && Signature == ShownResultsSignature)
+	const FString Signature = FString::Printf(TEXT("%d%d%d%d%d%d|%d|%d|%d"), Results.bParticipant ? 1 : 0, Results.bVictory ? 1 : 0,
+		Results.bDraw ? 1 : 0, Results.bFreeForAll ? 1 : 0, Results.bCanRestart ? 1 : 0, Results.bWaitingForHost ? 1 : 0,
+		Results.Placement, Results.ParticipantCount, Results.Eliminations);
+	if (OverlayWidget->GetMode() != EMatchOverlayMode::Results || Signature != ShownResultsSignature)
 	{
-		return;
+		ShownResultsSignature = Signature;
+		OverlayWidget->ShowResults(Results);
 	}
-	ShownResultsSignature = Signature;
-	OverlayWidget->ShowResults(Results);
+
+	OverlayWidget->SetNextMatchCountdown(NextMatchSeconds >= 0.f ? FMath::CeilToInt(NextMatchSeconds) : -1);
+	OverlayWidget->SetResultsScoreboard(GatherScoreboard(/*bLobby*/ false));
 }
 
 void AIronveilHUD::ApplyInputMode(bool bInteractive)

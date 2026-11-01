@@ -6,6 +6,25 @@
 
 class AIronveilPlayerState;
 
+/** How participants are split into sides. Chosen with the server URL option ?Mode=Coop|Teams|FFA. */
+UENUM()
+enum class EIronveilTeamMode : uint8
+{
+	/** Humans together against one bot team: single player and co-op. */
+	Coop,
+	/** Two teams; humans are spread across both and bots fill the rest. */
+	Teams,
+	/** Everyone for themselves. */
+	FreeForAll
+};
+
+namespace IronveilTeamMode
+{
+	/** Accepts Coop, Teams and FFA (or FreeForAll), ignoring case. */
+	IRONVEIL_API bool TryParse(const FString& Text, EIronveilTeamMode& OutMode);
+	IRONVEIL_API const TCHAR* ToString(EIronveilTeamMode Mode);
+}
+
 USTRUCT()
 struct IRONVEIL_API FEliminationReport
 {
@@ -35,25 +54,45 @@ class IRONVEIL_API AIronveilGameState : public AGameState
 	GENERATED_BODY()
 
 public:
+	EIronveilTeamMode GetTeamMode() const { return TeamMode; }
+
 	float GetPreMatchSecondsRemaining() const;
 
 	/** False while a dedicated server is still waiting for enough players to start the countdown. */
 	bool IsPreMatchCountdownRunning() const { return PreMatchEndTime > 0.0; }
 
-	/** INDEX_NONE until the match ends, or when it ends without a winning team. */
+	/** True during a dedicated server's lobby countdown, which runs before the short "Match Starting" countdown. */
+	bool IsLobbyCountdownRunning() const;
+	float GetLobbySecondsRemaining() const;
+
+	/** Negative when the match has no time limit. */
+	float GetMatchSecondsRemaining() const;
+
+	/** Negative unless a dedicated server has scheduled the next match. */
+	float GetNextMatchSecondsRemaining() const;
+
+	/** INDEX_NONE until the match ends, or when it ends without a winning team (a draw). */
 	int32 GetWinningTeam() const { return WinningTeam; }
 
 	int32 CountParticipants() const;
 	int32 CountAliveParticipants() const;
 	int32 CountHumanPlayers() const;
 
-	/** Humans a dedicated server waits for before the countdown, for the "Waiting for Players" screen. */
+	/** Humans a dedicated server waits for before the countdown, for the lobby screen. */
 	int32 GetPlayersNeededToStart() const { return PlayersNeededToStart; }
 
+	/** Bots the server will add when the match starts, for the lobby's "bots will fill" line. */
+	int32 GetPlannedBotCount() const { return PlannedBotCount; }
+
 	// Server only.
+	void SetTeamMode(EIronveilTeamMode NewMode);
 	void SetPreMatchEndTime(double ServerTimeSeconds);
+	void SetLobbyEndTime(double ServerTimeSeconds);
+	void SetMatchEndTime(double ServerTimeSeconds);
+	void SetNextMatchTime(double ServerTimeSeconds);
 	void SetWinningTeam(int32 TeamId);
 	void SetPlayersNeededToStart(int32 Count);
+	void SetPlannedBotCount(int32 Count);
 
 	/** Server: announces an elimination on every machine, for the kill feed and "Eliminated by" messages. */
 	void ReportElimination(const FEliminationReport& Report);
@@ -70,12 +109,30 @@ private:
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastElimination(const FEliminationReport& Report);
 
+	/** Seconds from now until a replicated server time (never below 0), or -1 when that time is unset (0). */
+	float GetSecondsUntil(double ServerTimeSeconds) const;
+
+	UPROPERTY(Replicated)
+	EIronveilTeamMode TeamMode = EIronveilTeamMode::Coop;
+
 	UPROPERTY(Replicated)
 	double PreMatchEndTime = 0.0;
+
+	UPROPERTY(Replicated)
+	double LobbyEndTime = 0.0;
+
+	UPROPERTY(Replicated)
+	double MatchEndTime = 0.0;
+
+	UPROPERTY(Replicated)
+	double NextMatchTime = 0.0;
 
 	UPROPERTY(Replicated)
 	int32 WinningTeam = INDEX_NONE;
 
 	UPROPERTY(Replicated)
 	int32 PlayersNeededToStart = 1;
+
+	UPROPERTY(Replicated)
+	int32 PlannedBotCount = 0;
 };

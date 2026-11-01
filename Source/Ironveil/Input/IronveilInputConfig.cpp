@@ -55,6 +55,8 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->Menu = MakeAction(Config, TEXT("IA_Menu"), EInputActionValueType::Boolean);
 	Config->AimToggle = MakeAction(Config, TEXT("IA_AimToggle"), EInputActionValueType::Boolean);
 	Config->SprintToggle = MakeAction(Config, TEXT("IA_SprintToggle"), EInputActionValueType::Boolean);
+	Config->Scoreboard = MakeAction(Config, TEXT("IA_Scoreboard"), EInputActionValueType::Boolean);
+	Config->ScoreboardToggle = MakeAction(Config, TEXT("IA_ScoreboardToggle"), EInputActionValueType::Boolean);
 
 	UInputMappingContext* Context = NewObject<UInputMappingContext>(Config, MakeUniqueObjectName(Config, UInputMappingContext::StaticClass(), TEXT("IMC_Gameplay")), RF_Transient);
 	Config->GameplayContext = Context;
@@ -100,6 +102,10 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	// The touch controls press these (touch buttons send gamepad keys); on a gamepad they are Y and LB.
 	Context->MapKey(Config->AimToggle, EKeys::Gamepad_FaceButton_Top);
 	Context->MapKey(Config->SprintToggle, EKeys::Gamepad_LeftShoulder);
+
+	// Held on a keyboard; on a gamepad (View) and the touch button it toggles, so no finger has to stay on it.
+	Context->MapKey(Config->Scoreboard, EKeys::Tab);
+	Context->MapKey(Config->ScoreboardToggle, EKeys::Gamepad_Special_Left);
 
 	return Config;
 }

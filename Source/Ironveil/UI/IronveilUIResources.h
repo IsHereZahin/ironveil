@@ -61,6 +61,12 @@ namespace IronveilIcons
 	inline constexpr TCHAR Touch = 0xE913;       // touch_app
 	inline constexpr TCHAR Mouse = 0xE323;       // mouse
 	inline constexpr TCHAR Keyboard = 0xE312;    // keyboard
+	inline constexpr TCHAR Leaderboard = 0xF20C; // leaderboard
+	inline constexpr TCHAR Spectate = 0xE8F4;    // visibility
+	inline constexpr TCHAR Timer = 0xE425;       // timer
+	inline constexpr TCHAR Previous = 0xE5CB;    // chevron_left
+	inline constexpr TCHAR Next = 0xE5CC;        // chevron_right
+	inline constexpr TCHAR Flag = 0xE153;        // flag
 }
 
 /**

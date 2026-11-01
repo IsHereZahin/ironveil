@@ -93,6 +93,9 @@ public:
 	void OnEquipped(AIronveilCharacter* InOwner);
 	void OnUnequipped();
 
+	/** First-person mesh for the player controlling the owner on this machine, third-person for every other view. */
+	void ApplyViewpoint(bool bFirstPerson);
+
 	/** Called on the controlling machine. A remote client predicts locally and sends Server RPCs. */
 	void StartFire();
 	void StopFire();

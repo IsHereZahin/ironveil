@@ -50,6 +50,12 @@ public:
 	UCameraComponent* GetFirstPersonCamera() const { return FirstPersonCamera; }
 	UIronveilCharacterMovementComponent* GetIronveilMovement() const;
 
+	/**
+	 * True when the player controlling this character on this machine looks out through its eyes: the body is hidden
+	 * from them and the weapon shows in first person. Everyone else, spectators included, sees it from outside.
+	 */
+	bool IsViewedInFirstPerson() const { return IsLocallyControlled() && IsPlayerControlled(); }
+
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void UnPossessed() override;
@@ -59,8 +65,11 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void NotifyControllerChanged() override;
 
 private:
+	/** Applies IsViewedInFirstPerson to the body and the held weapon on this machine. */
+	void ApplyViewpoint();
 	void HandleDeath(const FDamageResult& KillingBlow);
 	void HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead);
 	void PlayDeath();

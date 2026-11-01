@@ -50,6 +50,8 @@ namespace
 			{ IronveilIcons::Jump, EKeys::Gamepad_FaceButton_Bottom, FVector2D(0.94f, 0.42f), 85.f },
 			{ IronveilIcons::Reload, EKeys::Gamepad_FaceButton_Left, FVector2D(0.79f, 0.52f), 80.f },
 			{ IronveilIcons::Pause, EKeys::Gamepad_Special_Right, FVector2D(0.965f, 0.08f), 60.f },
+			// Under the menu button, clear of the kill feed (which sits left of both).
+			{ IronveilIcons::Leaderboard, EKeys::Gamepad_Special_Left, FVector2D(0.965f, 0.235f), 60.f },
 		};
 	}
 }

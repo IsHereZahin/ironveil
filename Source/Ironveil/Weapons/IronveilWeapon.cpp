@@ -128,6 +128,7 @@ void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
 		FirstPersonMesh->AttachToComponent(Camera, FAttachmentTransformRules::KeepRelativeTransform);
 		FirstPersonMesh->SetRelativeLocationAndRotation(FirstPersonHipOffset, FRotator::ZeroRotator);
 	}
+	ApplyViewpoint(InOwner->IsViewedInFirstPerson());
 	SetActorHiddenInGame(false);
 
 	if (RunsWeaponStateLocally())
@@ -144,6 +145,12 @@ void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
 			FinishEquip();
 		}
 	}
+}
+
+void AIronveilWeapon::ApplyViewpoint(bool bFirstPerson)
+{
+	FirstPersonMesh->SetVisibility(bFirstPerson);
+	ThirdPersonMesh->SetOwnerNoSee(bFirstPerson);
 }
 
 void AIronveilWeapon::OnUnequipped()
@@ -726,7 +733,7 @@ double AIronveilWeapon::GetServerTime() const
 FVector AIronveilWeapon::GetMuzzleLocation() const
 {
 	const AIronveilCharacter* Character = OwningCharacter.Get();
-	const bool bFirstPerson = Character && Character->IsLocallyControlled() && Cast<APlayerController>(Character->GetController());
+	const bool bFirstPerson = Character && Character->IsViewedInFirstPerson();
 	const UStaticMeshComponent* Mesh = bFirstPerson ? FirstPersonMesh.Get() : ThirdPersonMesh.Get();
 	return Mesh->GetComponentLocation() + Mesh->GetForwardVector() * PlaceholderMuzzleOffset;
 }

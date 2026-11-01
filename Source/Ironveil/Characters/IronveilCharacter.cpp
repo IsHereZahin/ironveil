@@ -14,22 +14,30 @@
 #include "Core/IronveilPlaceholderArt.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameModes/IronveilGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/IronveilPlayerState.h"
 #include "Weapons/EquipmentComponent.h"
+#include "Weapons/IronveilWeapon.h"
 
 namespace
 {
 	constexpr float DeathFallDuration = 0.4f;
 
-	FLinearColor GetTeamColor(int32 TeamId)
+	FLinearColor GetTeamColor(int32 TeamId, bool bFreeForAll)
 	{
-		switch (TeamId)
+		const FLinearColor Friendly(0.10f, 0.35f, 0.90f);
+		const FLinearColor Hostile(0.85f, 0.15f, 0.10f);
+		if (TeamId == INDEX_NONE)
 		{
-		case 0: return FLinearColor(0.10f, 0.35f, 0.90f);
-		case 1: return FLinearColor(0.85f, 0.15f, 0.10f);
-		default: return FLinearColor(0.50f, 0.50f, 0.50f);
+			return FLinearColor(0.50f, 0.50f, 0.50f);
 		}
+		// In free-for-all everyone is an opponent, so every participant wears the hostile colour.
+		if (bFreeForAll)
+		{
+			return Hostile;
+		}
+		return TeamId == 0 ? Friendly : (TeamId == 1 ? Hostile : FLinearColor(0.50f, 0.50f, 0.50f));
 	}
 
 	UStaticMeshComponent* CreateVisualPart(AActor* Owner, FName Name, USceneComponent* Parent, UStaticMesh* Mesh, const FVector& Location, const FVector& Scale)
@@ -39,7 +47,7 @@ namespace
 		Part->SetStaticMesh(Mesh);
 		Part->SetRelativeLocation(Location);
 		Part->SetRelativeScale3D(Scale);
-		// The local player views the world from inside the head.
+		// The local player views the world from inside the head; ApplyViewpoint decides per machine who that is.
 		Part->SetOwnerNoSee(true);
 		IronveilPlaceholderArt::MakeCosmetic(Part);
 		return Part;
@@ -120,6 +128,7 @@ void AIronveilCharacter::BeginPlay()
 	Health->OnDeath.AddUObject(this, &ThisClass::HandleDeath);
 	Health->OnDeathStateChanged.AddUObject(this, &ThisClass::HandleDeathStateChanged);
 	ApplyTeamColor();
+	ApplyViewpoint();
 
 	// A late joiner can receive a body that died before the binding above existed.
 	if (!Health->IsAlive())
@@ -140,6 +149,27 @@ void AIronveilCharacter::UnPossessed()
 {
 	Equipment->StopFire();
 	Super::UnPossessed();
+}
+
+void AIronveilCharacter::NotifyControllerChanged()
+{
+	Super::NotifyControllerChanged();
+	ApplyViewpoint();
+}
+
+void AIronveilCharacter::ApplyViewpoint()
+{
+	// Owner visibility follows whatever the view is attached to, and a spectator's view is attached to the character it
+	// follows. Choosing per machine keeps a spectator's third-person view of this body (and of its weapon) intact.
+	const bool bFirstPerson = IsViewedInFirstPerson();
+	for (UStaticMeshComponent* Part : { BodyMesh.Get(), HeadMesh.Get(), VisorMesh.Get() })
+	{
+		Part->SetOwnerNoSee(bFirstPerson);
+	}
+	if (AIronveilWeapon* Weapon = Equipment->GetActiveWeapon())
+	{
+		Weapon->ApplyViewpoint(bFirstPerson);
+	}
 }
 
 void AIronveilCharacter::OnRep_PlayerState()
@@ -341,7 +371,9 @@ void AIronveilCharacter::ApplyTeamColor()
 	}
 
 	const AIronveilPlayerState* IronveilPlayerState = GetPlayerState<AIronveilPlayerState>();
-	const FLinearColor TeamColor = GetTeamColor(IronveilPlayerState ? IronveilPlayerState->GetTeamId() : INDEX_NONE);
+	const AIronveilGameState* IronveilGameState = GetWorld() ? GetWorld()->GetGameState<AIronveilGameState>() : nullptr;
+	const bool bFreeForAll = IronveilGameState && IronveilGameState->GetTeamMode() == EIronveilTeamMode::FreeForAll;
+	const FLinearColor TeamColor = GetTeamColor(IronveilPlayerState ? IronveilPlayerState->GetTeamId() : INDEX_NONE, bFreeForAll);
 
 	IronveilPlaceholderArt::Tint(BodyMesh, TeamColor);
 	IronveilPlaceholderArt::Tint(HeadMesh, TeamColor * 0.8f);

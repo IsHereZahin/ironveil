@@ -50,6 +50,9 @@ public:
 	/** Releases held actions (fire, aim, sprint) when UI takes over input mid-press. */
 	void ReleaseCharacterInputs();
 
+	/** True while this player has no living character of their own: eliminated, or waiting for the next match. */
+	bool IsWithoutLivingCharacter() const;
+
 	/** Local client only. */
 	FCombatFeedbackEvent OnHitConfirmed;
 	FCombatFeedbackEvent OnDamageTaken;
@@ -85,7 +88,16 @@ private:
 	void HandleMenu();
 	void HandleAimToggle();
 	void HandleSprintToggle();
+	void HandleScoreboardStarted();
+	void HandleScoreboardCompleted();
+	void HandleScoreboardToggle();
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
+
+	/** Without a living character, Fire watches the next living player and Aim the previous one. */
+	void RequestSpectateCycle(int32 Direction);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSpectateCycle(int8 Direction);
 
 	// Cosmetic feedback, so unreliable: a lost hit marker is not worth a resend.
 	UFUNCTION(Client, Unreliable)

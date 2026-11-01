@@ -16,6 +16,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/ScoreboardWidget.h"
 
 #define LOCTEXT_NAMESPACE "IronveilHUD"
 
@@ -42,6 +43,8 @@ namespace
 	constexpr float GhostHoldSeconds = 0.45f;
 	constexpr float GhostDrainPerSecond = 0.7f;
 	constexpr float ScreenMargin = 40.f;
+	/** The match timer turns to the danger colour for the last stretch. */
+	constexpr int32 TimerWarningSeconds = 30;
 
 	/** A light fill inside a one-unit dark outline, so thin shapes read on any background. */
 	UBorder* MakeOutlined(UWidgetTree* Tree, const FLinearColor& Fill, UBorder*& OutFill)
@@ -128,6 +131,20 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	UHorizontalBoxSlot* AliveCaptionSlot = AliveRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Alive", "Alive"), ETextStyle::Caption, MutedTextColor));
 	AliveCaptionSlot->SetVerticalAlignment(VAlign_Center);
 	AliveCaptionSlot->SetPadding(FMargin(10.f, 2.f, 0.f, 0.f));
+
+	// The match timer shares the pill, after a thin divider.
+	UHorizontalBox* TimerGroup = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBoxSlot* DividerSlot = TimerGroup->AddChildToHorizontalBox(MakeSized(WidgetTree, MakeFill(WidgetTree, Lighten(PanelColor, 0.25f)), FVector2D(1.f, 20.f)));
+	DividerSlot->SetVerticalAlignment(VAlign_Center);
+	DividerSlot->SetPadding(FMargin(16.f, 0.f, 14.f, 0.f));
+	UHorizontalBoxSlot* TimerIconSlot = TimerGroup->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Timer, 20.f, MutedTextColor));
+	TimerIconSlot->SetVerticalAlignment(VAlign_Center);
+	TimerIconSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+	MatchTimerText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	TimerGroup->AddChildToHorizontalBox(MatchTimerText)->SetVerticalAlignment(VAlign_Center);
+	AliveRow->AddChildToHorizontalBox(TimerGroup)->SetVerticalAlignment(VAlign_Center);
+	MatchTimerGroup = TimerGroup;
+	TimerGroup->SetVisibility(ESlateVisibility::Collapsed);
 	AddToCanvas(Content, AlivePill, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 20.f));
 
 	EliminationFeed = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EliminationFeed"));
@@ -137,6 +154,66 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	HealthSlot = AddToCanvas(Content, HealthCard, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(ScreenMargin, -ScreenMargin));
 	AmmoCard = BuildAmmoCard();
 	AmmoSlot = AddToCanvas(Content, AmmoCard, FAnchors(1.f, 1.f), FVector2D(1.f, 1.f), FVector2D(-ScreenMargin, -ScreenMargin));
+
+	// Bottom centre is clear of the health and ammo cards and, on touch, of the controls.
+	SpectatePanel = BuildSpectatePanel();
+	AddToCanvas(Content, SpectatePanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -ScreenMargin));
+	SpectatePanel->SetVisibility(ESlateVisibility::Collapsed);
+
+	// Added last so it draws over everything else.
+	Scoreboard = WidgetTree->ConstructWidget<UScoreboardWidget>(UScoreboardWidget::StaticClass(), TEXT("Scoreboard"));
+	AddToCanvas(Content, Scoreboard, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	Scoreboard->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+UWidget* UIronveilHUDWidget::BuildSpectatePanel()
+{
+	using namespace IronveilUIStyle;
+
+	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
+	Card->SetPadding(FMargin(28.f, 12.f, 28.f, 14.f));
+	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Card->SetContent(Column);
+	auto AddCentered = [Column](UWidget* Child, float TopPadding)
+	{
+		UVerticalBoxSlot* ChildSlot = Column->AddChildToVerticalBox(Child);
+		ChildSlot->SetHorizontalAlignment(HAlign_Center);
+		ChildSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
+	};
+
+	UHorizontalBox* CaptionRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBoxSlot* EyeSlot = CaptionRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Spectate, 18.f, MutedTextColor));
+	EyeSlot->SetVerticalAlignment(VAlign_Center);
+	EyeSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+	CaptionRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Spectating", "Spectating"), ETextStyle::Caption, MutedTextColor))->SetVerticalAlignment(VAlign_Center);
+	AddCentered(CaptionRow, 0.f);
+
+	SpectatedNameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
+	AddCentered(SpectatedNameText, 2.f);
+
+	UProgressBar* Bar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
+	StyleProgressBar(Bar);
+	Bar->SetFillColorAndOpacity(HealthColor);
+	SpectatedHealthBar = Bar;
+	AddCentered(MakeSized(WidgetTree, Bar, FVector2D(260.f, 6.f)), 8.f);
+
+	SpectatedDetailText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
+	AddCentered(SpectatedDetailText, 6.f);
+
+	// The controls that change who is watched: Aim goes back, Fire goes on.
+	UHorizontalBox* HintRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	auto AddHint = [HintRow](UWidget* Child, const FMargin& ChildPadding)
+	{
+		UHorizontalBoxSlot* ChildSlot = HintRow->AddChildToHorizontalBox(Child);
+		ChildSlot->SetVerticalAlignment(VAlign_Center);
+		ChildSlot->SetPadding(ChildPadding);
+	};
+	AddHint(MakeIcon(WidgetTree, IronveilIcons::Previous, 20.f, AccentColor), FMargin(0.f));
+	AddHint(MakeText(WidgetTree, LOCTEXT("SpectatePrevious", "Aim"), ETextStyle::Caption, TextColor), FMargin(2.f, 0.f, 26.f, 0.f));
+	AddHint(MakeText(WidgetTree, LOCTEXT("SpectateNext", "Fire"), ETextStyle::Caption, TextColor), FMargin(0.f, 0.f, 2.f, 0.f));
+	AddHint(MakeIcon(WidgetTree, IronveilIcons::Next, 20.f, AccentColor), FMargin(0.f));
+	AddCentered(HintRow, 10.f);
+	return Card;
 }
 
 UWidget* UIronveilHUDWidget::BuildHealthCard()
@@ -294,6 +371,8 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	{
 		AliveText->SetText(FText::AsNumber(Data.AliveParticipants));
 	}
+	UpdateMatchTimer(Data.MatchSecondsRemaining);
+	UpdateSpectating(Data);
 
 	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon);
 	UpdateTransientEffects(Data, DeltaSeconds);
@@ -344,6 +423,65 @@ void UIronveilHUDWidget::UpdateHealth(const FIronveilHUDViewData& Data, float De
 	if (HealthGhostBar)
 	{
 		HealthGhostBar->SetPercent(DisplayedGhostHealth);
+	}
+}
+
+void UIronveilHUDWidget::UpdateMatchTimer(float SecondsRemaining)
+{
+	const bool bShown = SecondsRemaining >= 0.f;
+	if (MatchTimerGroup)
+	{
+		MatchTimerGroup->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (!bShown || !MatchTimerText)
+	{
+		return;
+	}
+
+	const int32 Seconds = FMath::CeilToInt(SecondsRemaining);
+	MatchTimerText->SetText(FText::FromString(FString::Printf(TEXT("%d:%02d"), Seconds / 60, Seconds % 60)));
+	MatchTimerText->SetColorAndOpacity(FSlateColor(Seconds <= TimerWarningSeconds ? IronveilUIStyle::DangerColor : IronveilUIStyle::TextColor));
+}
+
+void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
+{
+	if (SpectatePanel)
+	{
+		SpectatePanel->SetVisibility(Data.bSpectating ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (!Data.bSpectating)
+	{
+		return;
+	}
+
+	if (SpectatedNameText)
+	{
+		SpectatedNameText->SetText(Data.SpectatedName);
+		SpectatedNameText->SetColorAndOpacity(FSlateColor(Data.SpectatedColor));
+	}
+	if (SpectatedDetailText)
+	{
+		SpectatedDetailText->SetText(FText::Format(LOCTEXT("SpectatedEliminations", "{0} {0}|plural(one=elimination,other=eliminations)"), Data.SpectatedEliminations));
+	}
+	if (SpectatedHealthBar)
+	{
+		SpectatedHealthBar->SetPercent(Data.SpectatedHealthNormalized);
+	}
+}
+
+void UIronveilHUDWidget::SetScoreboardVisible(bool bVisible)
+{
+	if (Scoreboard)
+	{
+		Scoreboard->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+}
+
+void UIronveilHUDWidget::UpdateScoreboard(const FScoreboardView& View)
+{
+	if (Scoreboard)
+	{
+		Scoreboard->SetView(View);
 	}
 }
 

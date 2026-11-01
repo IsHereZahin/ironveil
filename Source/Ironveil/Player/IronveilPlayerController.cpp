@@ -16,6 +16,7 @@
 #include "InputActionValue.h"
 #include "Inventory/InventoryComponent.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Player/IronveilPlayerCameraManager.h"
 #include "TimerManager.h"
 #include "UI/IronveilHUD.h"
 
@@ -50,6 +51,7 @@ namespace
 AIronveilPlayerController::AIronveilPlayerController()
 {
 	Inventory = CreateDefaultSubobject<UInventoryComponent>(TEXT("Inventory"));
+	PlayerCameraManagerClass = AIronveilPlayerCameraManager::StaticClass();
 }
 
 UIronveilInputConfig* AIronveilPlayerController::ResolveInputConfig()
@@ -102,6 +104,15 @@ void AIronveilPlayerController::SetupInputComponent()
 	if (Config->SprintToggle)
 	{
 		EnhancedInput->BindAction(Config->SprintToggle, ETriggerEvent::Started, this, &ThisClass::HandleSprintToggle);
+	}
+	if (Config->Scoreboard)
+	{
+		EnhancedInput->BindAction(Config->Scoreboard, ETriggerEvent::Started, this, &ThisClass::HandleScoreboardStarted);
+		EnhancedInput->BindAction(Config->Scoreboard, ETriggerEvent::Completed, this, &ThisClass::HandleScoreboardCompleted);
+	}
+	if (Config->ScoreboardToggle)
+	{
+		EnhancedInput->BindAction(Config->ScoreboardToggle, ETriggerEvent::Started, this, &ThisClass::HandleScoreboardToggle);
 	}
 }
 
@@ -197,7 +208,11 @@ void AIronveilPlayerController::HandleSprintCompleted()
 
 void AIronveilPlayerController::HandleAimStarted()
 {
-	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	if (IsWithoutLivingCharacter())
+	{
+		RequestSpectateCycle(-1);
+	}
+	else if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
 		IronveilCharacter->StartAim();
 	}
@@ -213,7 +228,11 @@ void AIronveilPlayerController::HandleAimCompleted()
 
 void AIronveilPlayerController::HandleFireStarted()
 {
-	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	if (IsWithoutLivingCharacter())
+	{
+		RequestSpectateCycle(1);
+	}
+	else if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
 		IronveilCharacter->StartFire();
 	}
@@ -245,6 +264,12 @@ void AIronveilPlayerController::HandleMenu()
 
 void AIronveilPlayerController::HandleAimToggle()
 {
+	if (IsWithoutLivingCharacter())
+	{
+		RequestSpectateCycle(-1);
+		return;
+	}
+
 	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
 	if (!IronveilCharacter)
 	{
@@ -275,6 +300,53 @@ void AIronveilPlayerController::HandleSprintToggle()
 	else
 	{
 		IronveilCharacter->StartSprint();
+	}
+}
+
+void AIronveilPlayerController::HandleScoreboardStarted()
+{
+	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
+	{
+		IronveilHUD->SetScoreboardHeld(true);
+	}
+}
+
+void AIronveilPlayerController::HandleScoreboardCompleted()
+{
+	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
+	{
+		IronveilHUD->SetScoreboardHeld(false);
+	}
+}
+
+void AIronveilPlayerController::HandleScoreboardToggle()
+{
+	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
+	{
+		IronveilHUD->ToggleScoreboard();
+	}
+}
+
+bool AIronveilPlayerController::IsWithoutLivingCharacter() const
+{
+	const AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>();
+	return !IronveilCharacter || !IronveilCharacter->IsAlive();
+}
+
+void AIronveilPlayerController::RequestSpectateCycle(int32 Direction)
+{
+	// The server decides whether spectating is allowed right now (match running, nobody of your own alive).
+	if (IsGameplayInputAllowed())
+	{
+		ServerSpectateCycle(Direction >= 0 ? 1 : -1);
+	}
+}
+
+void AIronveilPlayerController::ServerSpectateCycle_Implementation(int8 Direction)
+{
+	if (AIronveilGameMode* GameMode = GetWorld()->GetAuthGameMode<AIronveilGameMode>())
+	{
+		GameMode->CycleSpectator(this, Direction >= 0 ? 1 : -1);
 	}
 }
 
