@@ -57,6 +57,11 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->SprintToggle = MakeAction(Config, TEXT("IA_SprintToggle"), EInputActionValueType::Boolean);
 	Config->Scoreboard = MakeAction(Config, TEXT("IA_Scoreboard"), EInputActionValueType::Boolean);
 	Config->ScoreboardToggle = MakeAction(Config, TEXT("IA_ScoreboardToggle"), EInputActionValueType::Boolean);
+	Config->NextWeapon = MakeAction(Config, TEXT("IA_NextWeapon"), EInputActionValueType::Boolean);
+	Config->EquipPrimary = MakeAction(Config, TEXT("IA_EquipPrimary"), EInputActionValueType::Boolean);
+	Config->EquipSidearm = MakeAction(Config, TEXT("IA_EquipSidearm"), EInputActionValueType::Boolean);
+	Config->Interact = MakeAction(Config, TEXT("IA_Interact"), EInputActionValueType::Boolean);
+	Config->Heal = MakeAction(Config, TEXT("IA_Heal"), EInputActionValueType::Boolean);
 
 	UInputMappingContext* Context = NewObject<UInputMappingContext>(Config, MakeUniqueObjectName(Config, UInputMappingContext::StaticClass(), TEXT("IMC_Gameplay")), RF_Transient);
 	Config->GameplayContext = Context;
@@ -106,6 +111,18 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	// Held on a keyboard; on a gamepad (View) and the touch button it toggles, so no finger has to stay on it.
 	Context->MapKey(Config->Scoreboard, EKeys::Tab);
 	Context->MapKey(Config->ScoreboardToggle, EKeys::Gamepad_Special_Left);
+
+	// The touch switch, pick-up and heal buttons press the gamepad keys here (RB, B, D-pad up).
+	Context->MapKey(Config->NextWeapon, EKeys::Q);
+	Context->MapKey(Config->NextWeapon, EKeys::MouseScrollUp);
+	Context->MapKey(Config->NextWeapon, EKeys::MouseScrollDown);
+	Context->MapKey(Config->NextWeapon, EKeys::Gamepad_RightShoulder);
+	Context->MapKey(Config->EquipPrimary, EKeys::One);
+	Context->MapKey(Config->EquipSidearm, EKeys::Two);
+	Context->MapKey(Config->Interact, EKeys::E);
+	Context->MapKey(Config->Interact, EKeys::Gamepad_FaceButton_Right);
+	Context->MapKey(Config->Heal, EKeys::H);
+	Context->MapKey(Config->Heal, EKeys::Gamepad_DPad_Up);
 
 	return Config;
 }

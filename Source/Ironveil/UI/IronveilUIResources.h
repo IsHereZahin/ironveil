@@ -67,6 +67,10 @@ namespace IronveilIcons
 	inline constexpr TCHAR Previous = 0xE5CB;    // chevron_left
 	inline constexpr TCHAR Next = 0xE5CC;        // chevron_right
 	inline constexpr TCHAR Flag = 0xE153;        // flag
+	inline constexpr TCHAR Swap = 0xE8D4;        // swap_horiz
+	inline constexpr TCHAR Medkit = 0xF109;      // medical_services
+	inline constexpr TCHAR Shield = 0xE9E0;      // shield
+	inline constexpr TCHAR PickUp = 0xE925;      // pan_tool
 }
 
 /**

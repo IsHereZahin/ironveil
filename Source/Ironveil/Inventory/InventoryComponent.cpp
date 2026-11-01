@@ -24,6 +24,40 @@ int32 UInventoryComponent::AddItem(TSubclassOf<UItemDefinition> Item, int32 Coun
 		return 0;
 	}
 
+	const int32 Added = AddEntries(Item, Count);
+	OnInventoryChanged.Broadcast(this);
+	return Added;
+}
+
+int32 UInventoryComponent::RemoveItem(TSubclassOf<UItemDefinition> Item, int32 Count)
+{
+	if (!HasOwnerAuthority() || !Item || Count <= 0)
+	{
+		return 0;
+	}
+
+	const int32 Removed = RemoveEntries(Item, Count);
+	if (Removed > 0)
+	{
+		OnInventoryChanged.Broadcast(this);
+	}
+	return Removed;
+}
+
+bool UInventoryComponent::SwapItem(TSubclassOf<UItemDefinition> Old, TSubclassOf<UItemDefinition> New, int32 NewCount)
+{
+	if (!HasOwnerAuthority() || !Old || !New || NewCount <= 0 || RemoveEntries(Old, 1) == 0)
+	{
+		return false;
+	}
+
+	AddEntries(New, NewCount);
+	OnInventoryChanged.Broadcast(this);
+	return true;
+}
+
+int32 UInventoryComponent::AddEntries(TSubclassOf<UItemDefinition> Item, int32 Count)
+{
 	const int32 MaxStack = FMath::Max(GetDefault<UItemDefinition>(Item)->MaxStackSize, 1);
 	int32 Remaining = Count;
 
@@ -49,18 +83,11 @@ int32 UInventoryComponent::AddItem(TSubclassOf<UItemDefinition> Item, int32 Coun
 		NewEntry.Count = FMath::Min(MaxStack, Remaining);
 		Remaining -= NewEntry.Count;
 	}
-
-	OnInventoryChanged.Broadcast(this);
 	return Count;
 }
 
-int32 UInventoryComponent::RemoveItem(TSubclassOf<UItemDefinition> Item, int32 Count)
+int32 UInventoryComponent::RemoveEntries(TSubclassOf<UItemDefinition> Item, int32 Count)
 {
-	if (!HasOwnerAuthority() || !Item || Count <= 0)
-	{
-		return 0;
-	}
-
 	int32 Removed = 0;
 	// Drain the newest stacks first so partially used stacks stay together.
 	for (int32 Index = Entries.Num() - 1; Index >= 0 && Removed < Count; --Index)
@@ -78,11 +105,6 @@ int32 UInventoryComponent::RemoveItem(TSubclassOf<UItemDefinition> Item, int32 C
 		{
 			Entries.RemoveAt(Index);
 		}
-	}
-
-	if (Removed > 0)
-	{
-		OnInventoryChanged.Broadcast(this);
 	}
 	return Removed;
 }

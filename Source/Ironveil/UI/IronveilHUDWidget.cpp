@@ -99,6 +99,20 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AddToCanvas(Root, HitMarker, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
 	HitMarker->SetRenderOpacity(0.f);
 
+	// Above the crosshair, where the player is already looking.
+	UBorder* PromptPill = MakePanel(WidgetTree, EPanelStyle::Pill);
+	PromptPill->SetPadding(FMargin(16.f, 6.f, 18.f, 6.f));
+	UHorizontalBox* PromptRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	PromptPill->SetContent(PromptRow);
+	UHorizontalBoxSlot* PromptIconSlot = PromptRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::PickUp, 18.f, AccentColor));
+	PromptIconSlot->SetVerticalAlignment(VAlign_Center);
+	PromptIconSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+	PickupPromptText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
+	PromptRow->AddChildToHorizontalBox(PickupPromptText)->SetVerticalAlignment(VAlign_Center);
+	PickupPromptPanel = PromptPill;
+	AddToCanvas(Root, PromptPill, FAnchors(0.5f), FVector2D(0.5f, 1.f), FVector2D(0.f, -64.f));
+	PromptPill->SetVisibility(ESlateVisibility::Collapsed);
+
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
 
 	// Centre banner: an accent stripe and a message, under the alive count.
@@ -197,6 +211,12 @@ UWidget* UIronveilHUDWidget::BuildSpectatePanel()
 	SpectatedHealthBar = Bar;
 	AddCentered(MakeSized(WidgetTree, Bar, FVector2D(260.f, 6.f)), 8.f);
 
+	UProgressBar* WatchedArmorBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
+	StyleProgressBar(WatchedArmorBar);
+	WatchedArmorBar->SetFillColorAndOpacity(InfoColor);
+	SpectatedArmorBar = WatchedArmorBar;
+	AddCentered(MakeSized(WidgetTree, WatchedArmorBar, FVector2D(260.f, 4.f)), 4.f);
+
 	SpectatedDetailText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
 	AddCentered(SpectatedDetailText, 6.f);
 
@@ -231,7 +251,19 @@ UWidget* UIronveilHUDWidget::BuildHealthCard()
 	IconSlot->SetVerticalAlignment(VAlign_Center);
 	IconSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
 	HealthText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
-	Row->AddChildToHorizontalBox(HealthText)->SetVerticalAlignment(VAlign_Center);
+	UHorizontalBoxSlot* HealthTextSlot = Row->AddChildToHorizontalBox(HealthText);
+	HealthTextSlot->SetVerticalAlignment(VAlign_Center);
+	HealthTextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+
+	// Medkits carried, at the right of the health number.
+	UHorizontalBox* MedkitRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBoxSlot* MedkitIconSlot = MedkitRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Medkit, 20.f, HealthColor));
+	MedkitIconSlot->SetVerticalAlignment(VAlign_Center);
+	MedkitIconSlot->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
+	HealingItemsText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	MedkitRow->AddChildToHorizontalBox(HealingItemsText)->SetVerticalAlignment(VAlign_Center);
+	HealingItemsChip = MedkitRow;
+	Row->AddChildToHorizontalBox(MedkitRow)->SetVerticalAlignment(VAlign_Center);
 	Column->AddChildToVerticalBox(Row);
 
 	// The ghost bar shows through the main bar's transparent track.
@@ -248,6 +280,28 @@ UWidget* UIronveilHUDWidget::BuildHealthCard()
 	BarSlot->SetHorizontalAlignment(HAlign_Fill);
 	BarSlot->SetVerticalAlignment(VAlign_Fill);
 	Column->AddChildToVerticalBox(MakeSized(WidgetTree, Bars, FVector2D(HealthBarWidth, 10.f)))->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+
+	// Armour under health, and the healing use under that; each shows only while it has something to say.
+	auto AddSmallBarRow = [this, Column](TCHAR Icon, const FLinearColor& Color, UProgressBar*& OutBar) -> UWidget*
+	{
+		UHorizontalBox* BarRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		UHorizontalBoxSlot* BarIconSlot = BarRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, Icon, 14.f, Color));
+		BarIconSlot->SetVerticalAlignment(VAlign_Center);
+		BarIconSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+		OutBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
+		StyleProgressBar(OutBar);
+		OutBar->SetFillColorAndOpacity(Color);
+		BarRow->AddChildToHorizontalBox(MakeSized(WidgetTree, OutBar, FVector2D(HealthBarWidth - 22.f, 6.f)))->SetVerticalAlignment(VAlign_Center);
+		Column->AddChildToVerticalBox(BarRow)->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+		BarRow->SetVisibility(ESlateVisibility::Collapsed);
+		return BarRow;
+	};
+	UProgressBar* NewArmorBar = nullptr;
+	ArmorRow = AddSmallBarRow(IronveilIcons::Shield, InfoColor, NewArmorBar);
+	ArmorBar = NewArmorBar;
+	UProgressBar* NewHealingBar = nullptr;
+	HealingRow = AddSmallBarRow(IronveilIcons::Medkit, HealthColor, NewHealingBar);
+	HealingBar = NewHealingBar;
 	return Card;
 }
 
@@ -260,8 +314,21 @@ UWidget* UIronveilHUDWidget::BuildAmmoCard()
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Card->SetContent(Column);
 
-	WeaponNameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-	Column->AddChildToVerticalBox(WeaponNameText)->SetHorizontalAlignment(HAlign_Right);
+	// The other carried weapon, then the one in hand.
+	UHorizontalBox* NameRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBox* OtherGroup = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBoxSlot* SwapIconSlot = OtherGroup->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Swap, 14.f, MutedTextColor));
+	SwapIconSlot->SetVerticalAlignment(VAlign_Center);
+	SwapIconSlot->SetPadding(FMargin(0.f, 0.f, 4.f, 0.f));
+	OtherWeaponText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
+	OtherGroup->AddChildToHorizontalBox(OtherWeaponText)->SetVerticalAlignment(VAlign_Center);
+	OtherWeaponGroup = OtherGroup;
+	UHorizontalBoxSlot* OtherSlot = NameRow->AddChildToHorizontalBox(OtherGroup);
+	OtherSlot->SetVerticalAlignment(VAlign_Center);
+	OtherSlot->SetPadding(FMargin(0.f, 0.f, 14.f, 0.f));
+	WeaponNameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, TextColor);
+	NameRow->AddChildToHorizontalBox(WeaponNameText)->SetVerticalAlignment(VAlign_Center);
+	Column->AddChildToVerticalBox(NameRow)->SetHorizontalAlignment(HAlign_Right);
 
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	AmmoText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
@@ -366,6 +433,7 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	PulseClock += DeltaSeconds;
 
 	UpdateHealth(Data, DeltaSeconds);
+	UpdateItems(Data);
 	UpdateAmmo(Data);
 	if (AliveText)
 	{
@@ -426,6 +494,47 @@ void UIronveilHUDWidget::UpdateHealth(const FIronveilHUDViewData& Data, float De
 	}
 }
 
+void UIronveilHUDWidget::UpdateItems(const FIronveilHUDViewData& Data)
+{
+	auto ShowIf = [](UWidget* Widget, bool bShown)
+	{
+		if (Widget)
+		{
+			Widget->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	};
+
+	ShowIf(ArmorRow, Data.bAlive && Data.Armor > 0.f);
+	if (ArmorBar)
+	{
+		ArmorBar->SetPercent(Data.ArmorNormalized);
+	}
+
+	ShowIf(HealingItemsChip, Data.bAlive && Data.HealingItems > 0);
+	if (HealingItemsText)
+	{
+		HealingItemsText->SetText(FText::AsNumber(Data.HealingItems));
+	}
+
+	ShowIf(HealingRow, Data.bAlive && Data.bHealing);
+	if (HealingBar)
+	{
+		HealingBar->SetPercent(Data.HealingProgress);
+	}
+
+	ShowIf(OtherWeaponGroup, Data.bAlive && !Data.OtherWeaponName.IsEmpty());
+	if (OtherWeaponText)
+	{
+		OtherWeaponText->SetText(Data.OtherWeaponName);
+	}
+
+	ShowIf(PickupPromptPanel, Data.bAlive && !Data.PickupPrompt.IsEmpty());
+	if (PickupPromptText)
+	{
+		PickupPromptText->SetText(Data.PickupPrompt);
+	}
+}
+
 void UIronveilHUDWidget::UpdateMatchTimer(float SecondsRemaining)
 {
 	const bool bShown = SecondsRemaining >= 0.f;
@@ -466,6 +575,11 @@ void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 	if (SpectatedHealthBar)
 	{
 		SpectatedHealthBar->SetPercent(Data.SpectatedHealthNormalized);
+	}
+	if (SpectatedArmorBar)
+	{
+		SpectatedArmorBar->SetPercent(Data.SpectatedArmorNormalized);
+		SpectatedArmorBar->SetVisibility(Data.SpectatedArmorNormalized > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	}
 }
 

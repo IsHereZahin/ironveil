@@ -52,6 +52,10 @@ namespace
 			{ IronveilIcons::Pause, EKeys::Gamepad_Special_Right, FVector2D(0.965f, 0.08f), 60.f },
 			// Under the menu button, clear of the kill feed (which sits left of both).
 			{ IronveilIcons::Leaderboard, EKeys::Gamepad_Special_Left, FVector2D(0.965f, 0.235f), 60.f },
+			// Items: switch weapon above Reload, pick up inside the right thumb's reach, heal beside Aim.
+			{ IronveilIcons::Swap, EKeys::Gamepad_RightShoulder, FVector2D(0.80f, 0.30f), 70.f },
+			{ IronveilIcons::PickUp, EKeys::Gamepad_FaceButton_Right, FVector2D(0.66f, 0.64f), 70.f },
+			{ IronveilIcons::Medkit, EKeys::Gamepad_DPad_Up, FVector2D(0.62f, 0.86f), 70.f },
 		};
 	}
 }

@@ -17,6 +17,15 @@ enum class EWeaponFireMode : uint8
 	FullAuto
 };
 
+/** Where a weapon is carried. A participant holds at most one weapon per slot. */
+UENUM()
+enum class EWeaponSlot : uint8
+{
+	Primary,
+	Sidearm,
+	Count UMETA(Hidden)
+};
+
 /** Rate of fire, magazine, timings and reach. */
 USTRUCT()
 struct IRONVEIL_API FWeaponFiringStats
@@ -159,6 +168,9 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
 	TSubclassOf<AIronveilWeapon> WeaponClass;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
+	EWeaponSlot Slot = EWeaponSlot::Primary;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
 	TSubclassOf<UAmmoDefinition> AmmoType;

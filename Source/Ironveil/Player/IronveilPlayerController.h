@@ -91,6 +91,11 @@ private:
 	void HandleScoreboardStarted();
 	void HandleScoreboardCompleted();
 	void HandleScoreboardToggle();
+	void HandleNextWeapon();
+	void HandleEquipPrimary();
+	void HandleEquipSidearm();
+	void HandleInteract();
+	void HandleHeal();
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
 
 	/** Without a living character, Fire watches the next living player and Aim the previous one. */

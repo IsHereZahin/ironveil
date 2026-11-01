@@ -17,6 +17,7 @@
 #include "Inventory/InventoryComponent.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Player/IronveilPlayerCameraManager.h"
+#include "Weapons/WeaponDefinition.h"
 #include "TimerManager.h"
 #include "UI/IronveilHUD.h"
 
@@ -113,6 +114,26 @@ void AIronveilPlayerController::SetupInputComponent()
 	if (Config->ScoreboardToggle)
 	{
 		EnhancedInput->BindAction(Config->ScoreboardToggle, ETriggerEvent::Started, this, &ThisClass::HandleScoreboardToggle);
+	}
+	if (Config->NextWeapon)
+	{
+		EnhancedInput->BindAction(Config->NextWeapon, ETriggerEvent::Started, this, &ThisClass::HandleNextWeapon);
+	}
+	if (Config->EquipPrimary)
+	{
+		EnhancedInput->BindAction(Config->EquipPrimary, ETriggerEvent::Started, this, &ThisClass::HandleEquipPrimary);
+	}
+	if (Config->EquipSidearm)
+	{
+		EnhancedInput->BindAction(Config->EquipSidearm, ETriggerEvent::Started, this, &ThisClass::HandleEquipSidearm);
+	}
+	if (Config->Interact)
+	{
+		EnhancedInput->BindAction(Config->Interact, ETriggerEvent::Started, this, &ThisClass::HandleInteract);
+	}
+	if (Config->Heal)
+	{
+		EnhancedInput->BindAction(Config->Heal, ETriggerEvent::Started, this, &ThisClass::HandleHeal);
 	}
 }
 
@@ -300,6 +321,46 @@ void AIronveilPlayerController::HandleSprintToggle()
 	else
 	{
 		IronveilCharacter->StartSprint();
+	}
+}
+
+void AIronveilPlayerController::HandleNextWeapon()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->EquipNextWeapon();
+	}
+}
+
+void AIronveilPlayerController::HandleEquipPrimary()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->EquipWeaponSlot(EWeaponSlot::Primary);
+	}
+}
+
+void AIronveilPlayerController::HandleEquipSidearm()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->EquipWeaponSlot(EWeaponSlot::Sidearm);
+	}
+}
+
+void AIronveilPlayerController::HandleInteract()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->Interact();
+	}
+}
+
+void AIronveilPlayerController::HandleHeal()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->StartHealing();
 	}
 }
 

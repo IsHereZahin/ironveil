@@ -2,9 +2,11 @@
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Definitions/IronveilStarterDefinitions.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerStart.h"
+#include "Items/ItemPickup.h"
 #include "World/TrainingTarget.h"
 
 namespace
@@ -88,6 +90,20 @@ void ATestRangeBlockout::SpawnGameplayMarkers()
 		for (const FTransform& Spawn : TrainingTargetSpawns)
 		{
 			World->SpawnActor<ATrainingTarget>(TrainingTargetClass, Spawn * ActorTransform, SpawnParameters);
+		}
+	}
+
+	for (const FBlockoutPickup& Placement : Pickups)
+	{
+		const FTransform PickupTransform(ActorTransform.TransformPosition(Placement.Location));
+		if (AIronveilItemPickup* Pickup = World->SpawnActorDeferred<AIronveilItemPickup>(AIronveilItemPickup::StaticClass(), PickupTransform,
+			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+		{
+			FItemGrant Contents;
+			Contents.Item = Placement.Item;
+			Contents.Count = Placement.Count;
+			Pickup->SetContents(Contents, /*InRespawnSeconds*/ 25.f);
+			Pickup->FinishSpawning(PickupTransform);
 		}
 	}
 }
@@ -211,6 +227,34 @@ void ATestRangeBlockout::BuildDefaultLayout()
 		const FRotator FaceMiddle(0.f, FMath::RadiansToDegrees(FMath::Atan2(-Point.Y, -Point.X)), 0.f);
 		FreeForAllSpawns.Add(FTransform(FaceMiddle, FVector(Point.X, Point.Y, SpawnHeight)));
 	}
+
+	// Pickups float about 45 cm above the floor (top at Z = -5).
+	auto AddPickup = [this](const FVector& Location, TSubclassOf<UItemDefinition> Item, int32 Count)
+	{
+		FBlockoutPickup& Placement = Pickups.AddDefaulted_GetRef();
+		Placement.Location = Location;
+		Placement.Item = Item;
+		Placement.Count = Count;
+	};
+	// A supply line straight ahead of each co-op human spawn: an SMG, then armour, then a medkit.
+	for (const float Y : { -200.f, 200.f })
+	{
+		AddPickup(FVector(-3500.f, Y, 40.f), UWeaponDef_SMG::StaticClass(), 1);
+		AddPickup(FVector(-3250.f, Y, 40.f), UArmorDef_Plate::StaticClass(), 1);
+		AddPickup(FVector(-3000.f, Y, 40.f), UHealingDef_Medkit::StaticClass(), 1);
+	}
+	// Spread over the range for Teams and free-for-all, on open ground (and one armour on the tower top).
+	AddPickup(FVector(1500.f, 1500.f, 40.f), UWeaponDef_SMG::StaticClass(), 1);
+	AddPickup(FVector(2000.f, -2400.f, 40.f), UWeaponDef_SMG::StaticClass(), 1);
+	AddPickup(FVector(-500.f, -1900.f, 40.f), UArmorDef_Plate::StaticClass(), 1);
+	// In a corner of the tower top, clear of the bot spawn in its middle.
+	AddPickup(FVector(3450.f, -1650.f, 465.f), UArmorDef_Plate::StaticClass(), 1);
+	AddPickup(FVector(2600.f, 300.f, 40.f), UHealingDef_Medkit::StaticClass(), 1);
+	AddPickup(FVector(-2000.f, 2200.f, 40.f), UHealingDef_Medkit::StaticClass(), 1);
+	AddPickup(FVector(-1000.f, 1500.f, 40.f), UAmmoDef_Rifle::StaticClass(), 60);
+	AddPickup(FVector(3000.f, 1500.f, 40.f), UAmmoDef_Rifle::StaticClass(), 60);
+	AddPickup(FVector(1000.f, -1300.f, 40.f), UAmmoDef_Pistol::StaticClass(), 36);
+	AddPickup(FVector(-2600.f, -800.f, 40.f), UAmmoDef_Pistol::StaticClass(), 36);
 
 	TrainingTargetSpawns.Add(FTransform(FaceNorth, FVector(-2350.f, -2500.f, -5.f)));
 	TrainingTargetSpawns.Add(FTransform(FaceNorth, FVector(-2350.f, -2000.f, -5.f)));

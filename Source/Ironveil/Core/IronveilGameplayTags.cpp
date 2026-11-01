@@ -12,4 +12,6 @@ namespace IronveilTags
 
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Weapon, "Item.Type.Weapon", "Equippable weapons.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Ammo, "Item.Type.Ammo", "Stackable ammunition.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Armor, "Item.Type.Armor", "Armour, applied to the wearer when picked up rather than carried.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Healing, "Item.Type.Healing", "Consumables that restore health over a use time.");
 }

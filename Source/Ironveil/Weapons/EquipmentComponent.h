@@ -2,19 +2,22 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Weapons/WeaponDefinition.h"
 #include "EquipmentComponent.generated.h"
 
 class AIronveilCharacter;
 class AIronveilWeapon;
 class UAmmoDefinition;
 class UInventoryComponent;
-class UWeaponDefinition;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FActiveWeaponChangedEvent, AIronveilWeapon* /*NewWeapon*/);
 
 /**
- * What a character holds. Lives on the pawn (everyone who sees you needs to know it) and bridges to the
- * controller's inventory for ammo. Spawns weapon actors from weapon definitions found in the inventory.
+ * What a character carries and holds. Lives on the pawn (everyone who sees you needs to know it) and bridges to the
+ * controller's inventory: the server keeps one weapon actor per slot (EWeaponSlot) for the weapon items in the
+ * inventory, so each keeps its own magazine. Only the active weapon is shown and can fire.
+ *
+ * Switching is predicted: the controlling client switches at once and tells the server, which replicates the result.
  */
 UCLASS(ClassGroup = (Weapons), meta = (BlueprintSpawnableComponent))
 class IRONVEIL_API UEquipmentComponent : public UActorComponent
@@ -24,14 +27,20 @@ class IRONVEIL_API UEquipmentComponent : public UActorComponent
 public:
 	UEquipmentComponent();
 
-	/** Server: binds to the controller's inventory and equips the first weapon in it. */
+	/** Server: binds to the controller's inventory and equips a weapon from it. */
 	void InitializeForController(AController* Controller);
 
 	AIronveilWeapon* GetActiveWeapon() const { return ActiveWeapon; }
+	AIronveilWeapon* GetWeaponInSlot(EWeaponSlot Slot) const;
 
 	void StartFire();
 	void StopFire();
 	void Reload();
+
+	/** Called on the controlling machine; a remote client predicts the switch and sends it to the server. */
+	void EquipSlot(EWeaponSlot Slot);
+	/** The next occupied slot after the active one. */
+	void EquipNextWeapon();
 
 	/** Stops all weapon activity and hides the weapon. Phase 5: drop it as loot instead. */
 	void HandleOwnerDeath();
@@ -54,14 +63,36 @@ private:
 	bool HasOwnerAuthority() const;
 
 	void HandleInventoryChanged(UInventoryComponent* ChangedInventory);
-	void EquipWeapon(TSubclassOf<UWeaponDefinition> Definition);
-	void DestroyActiveWeapon();
+	/** Server: one weapon actor per weapon item in the inventory, spawning and destroying actors to match. */
+	void SyncWeaponsToInventory(const UInventoryComponent& SourceInventory);
+	AIronveilWeapon* SpawnHolstered(TSubclassOf<UWeaponDefinition> Definition);
+	/** Server: the weapon in PreferredSlot, else any carried weapon. */
+	void EquipPreferredWeapon();
+	/** Holsters what this machine shows in hand and draws NewWeapon. Runs on the server and, predicted, on the owner. */
+	void ApplyActiveWeapon(AIronveilWeapon* NewWeapon);
+	void DestroyAllWeapons();
+
+	UFUNCTION(Server, Reliable)
+	void ServerEquipSlot(EWeaponSlot Slot);
+
+	UFUNCTION()
+	void OnRep_SlotWeapons();
 
 	UFUNCTION()
 	void OnRep_ActiveWeapon();
 
+	/** Indexed by EWeaponSlot. */
+	UPROPERTY(ReplicatedUsing = OnRep_SlotWeapons)
+	TArray<TObjectPtr<AIronveilWeapon>> SlotWeapons;
+
 	UPROPERTY(ReplicatedUsing = OnRep_ActiveWeapon)
 	TObjectPtr<AIronveilWeapon> ActiveWeapon;
+
+	/** The weapon this machine has drawn. On the owner it leads ActiveWeapon while a predicted switch is on its way. */
+	TWeakObjectPtr<AIronveilWeapon> ShownWeapon;
+
+	/** Server: the slot drawn again after a weapon change, so a swapped-in weapon replaces the one in hand. */
+	EWeaponSlot PreferredSlot = EWeaponSlot::Primary;
 
 	TWeakObjectPtr<UInventoryComponent> Inventory;
 	FDelegateHandle InventoryChangedHandle;

@@ -2,6 +2,7 @@
 
 #include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
+#include "Combat/ArmorComponent.h"
 #include "Combat/DamagePipeline.h"
 #include "Combat/HealthComponent.h"
 #include "Combat/LagCompensation.h"
@@ -11,12 +12,18 @@
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilCollision.h"
 #include "Core/IronveilGameplayTags.h"
+#include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameModes/IronveilGameState.h"
+#include "Inventory/InventoryComponent.h"
+#include "Items/HealingDefinition.h"
+#include "Items/ItemPickup.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/IronveilPlayerState.h"
+#include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
 
@@ -108,6 +115,7 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 	ConfigureHitbox(HeadHitbox, IronveilTags::HitZone_Head);
 
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
+	Armor = CreateDefaultSubobject<UArmorComponent>(TEXT("Armor"));
 	Equipment = CreateDefaultSubobject<UEquipmentComponent>(TEXT("Equipment"));
 	LagCompensation = CreateDefaultSubobject<ULagCompensationComponent>(TEXT("LagCompensation"));
 }
@@ -117,6 +125,8 @@ void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsAiming, COND_SkipOwner);
+	DOREPLIFETIME(AIronveilCharacter, HealEndTime);
+	DOREPLIFETIME(AIronveilCharacter, HealDuration);
 }
 
 void AIronveilCharacter::BeginPlay()
@@ -192,6 +202,13 @@ void AIronveilCharacter::Tick(float DeltaSeconds)
 	{
 		UpdateDeathPresentation();
 	}
+
+	// The server learns a remote player's sprint from their saved moves, so it checks here rather than trusting a
+	// client to report that sprinting stopped its heal.
+	if (HasAuthority() && IsHealing() && IsSprinting())
+	{
+		InterruptHealing();
+	}
 }
 
 UIronveilCharacterMovementComponent* AIronveilCharacter::GetIronveilMovement() const
@@ -229,9 +246,10 @@ void AIronveilCharacter::StartSprint()
 	{
 		return;
 	}
-	// Sprinting lowers the weapon: it cancels aiming and firing.
+	// Sprinting lowers the weapon: it cancels aiming, firing and healing.
 	StopAim();
 	Equipment->StopFire();
+	InterruptHealing();
 	if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
 	{
 		Movement->SetWantsToSprint(true);
@@ -268,6 +286,7 @@ void AIronveilCharacter::StartFire()
 		return;
 	}
 	StopSprint();
+	InterruptHealing();
 	Equipment->StartFire();
 }
 
@@ -282,6 +301,152 @@ void AIronveilCharacter::Reload()
 	{
 		Equipment->Reload();
 	}
+}
+
+void AIronveilCharacter::EquipWeaponSlot(EWeaponSlot Slot)
+{
+	if (IsAlive())
+	{
+		Equipment->EquipSlot(Slot);
+	}
+}
+
+void AIronveilCharacter::EquipNextWeapon()
+{
+	if (IsAlive())
+	{
+		Equipment->EquipNextWeapon();
+	}
+}
+
+void AIronveilCharacter::Interact()
+{
+	// On the server (bots, the host) the RPC simply runs here.
+	if (IsAlive())
+	{
+		ServerInteract();
+	}
+}
+
+void AIronveilCharacter::ServerInteract_Implementation()
+{
+	AIronveilItemPickup* Pickup = IsAlive() ? AIronveilItemPickup::FindNearestAvailable(GetWorld(), GetActorLocation(), InteractRange) : nullptr;
+	if (!Pickup || !Pickup->TryGiveTo(this, /*bAllowSwap*/ true))
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("Interact from %s refused: %s."), *GetNameSafe(Controller),
+			Pickup ? TEXT("the pickup cannot be used now") : TEXT("nothing in reach"));
+	}
+}
+
+void AIronveilCharacter::StartHealing()
+{
+	if (!IsAlive() || IsHealing())
+	{
+		return;
+	}
+	// Using a medkit lowers the weapon.
+	StopSprint();
+	Equipment->StopFire();
+	ServerStartHealing();
+}
+
+void AIronveilCharacter::ServerStartHealing_Implementation()
+{
+	BeginHealing();
+}
+
+void AIronveilCharacter::BeginHealing()
+{
+	const TCHAR* Refusal = nullptr;
+	const TSubclassOf<UHealingDefinition> Item = FindHealingItem();
+	if (!IsAlive())
+	{
+		Refusal = TEXT("not alive");
+	}
+	else if (IsHealing())
+	{
+		Refusal = TEXT("already healing");
+	}
+	else if (!Item)
+	{
+		Refusal = TEXT("no healing item");
+	}
+	else if (Health->GetHealth() >= Health->GetMaxHealth())
+	{
+		Refusal = TEXT("health is full");
+	}
+	if (Refusal)
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("Healing for %s refused: %s."), *GetNameSafe(Controller), Refusal);
+		return;
+	}
+
+	HealingItem = Item;
+	HealDuration = GetDefault<UHealingDefinition>(Item)->UseDuration;
+	HealEndTime = GetServerTime() + HealDuration;
+	GetWorldTimerManager().SetTimer(HealTimer, this, &ThisClass::FinishHealing, HealDuration, false);
+	UE_LOG(LogIronveil, Verbose, TEXT("Healing: %s started a %s (%.1f s)."), *GetNameSafe(Controller), *GetNameSafe(Item.Get()), HealDuration);
+}
+
+void AIronveilCharacter::FinishHealing()
+{
+	HealEndTime = 0.0;
+	const AController* OwningController = GetController();
+	UInventoryComponent* Inventory = OwningController ? OwningController->FindComponentByClass<UInventoryComponent>() : nullptr;
+	if (!IsAlive() || !Inventory || !HealingItem || Inventory->RemoveItem(HealingItem, 1) == 0)
+	{
+		return;
+	}
+	const float Healed = Health->Heal(GetDefault<UHealingDefinition>(HealingItem)->HealAmount);
+	UE_LOG(LogIronveil, Verbose, TEXT("Healing: %s healed %.1f, now %.1f."), *GetNameSafe(Controller), Healed, Health->GetHealth());
+}
+
+void AIronveilCharacter::InterruptHealing()
+{
+	if (!IsHealing())
+	{
+		return;
+	}
+	if (HasAuthority())
+	{
+		GetWorldTimerManager().ClearTimer(HealTimer);
+		HealEndTime = 0.0;
+		UE_LOG(LogIronveil, Verbose, TEXT("Healing: %s was interrupted; the item is kept."), *GetNameSafe(Controller));
+	}
+	else if (IsLocallyControlled())
+	{
+		// Predicted at once; the server confirms (and would also notice the shot, sprint or switch itself).
+		HealEndTime = 0.0;
+		ServerInterruptHealing();
+	}
+}
+
+void AIronveilCharacter::ServerInterruptHealing_Implementation()
+{
+	InterruptHealing();
+}
+
+float AIronveilCharacter::GetHealingProgress() const
+{
+	if (!IsHealing() || HealDuration <= 0.f)
+	{
+		return 0.f;
+	}
+	return FMath::Clamp(1.f - static_cast<float>((HealEndTime - GetServerTime()) / HealDuration), 0.f, 1.f);
+}
+
+TSubclassOf<UHealingDefinition> AIronveilCharacter::FindHealingItem() const
+{
+	const AController* OwningController = GetController();
+	const UInventoryComponent* Inventory = OwningController ? OwningController->FindComponentByClass<UInventoryComponent>() : nullptr;
+	return Inventory ? Inventory->FindFirstItemOfClass<UHealingDefinition>() : nullptr;
+}
+
+double AIronveilCharacter::GetServerTime() const
+{
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? GameState->GetServerWorldTimeSeconds() : (World ? World->GetTimeSeconds() : 0.0);
 }
 
 void AIronveilCharacter::SetAiming(bool bNewAiming)
@@ -310,6 +475,7 @@ void AIronveilCharacter::FellOutOfWorld(const UDamageType& DamageType)
 void AIronveilCharacter::HandleDeath(const FDamageResult& KillingBlow)
 {
 	// Server only. What every machine shows is driven by the replicated dead state (PlayDeath).
+	InterruptHealing();
 	if (!Cast<APlayerController>(Controller))
 	{
 		SetLifeSpan(BotCorpseLifeSpan);

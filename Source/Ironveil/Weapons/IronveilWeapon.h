@@ -92,6 +92,8 @@ public:
 
 	void OnEquipped(AIronveilCharacter* InOwner);
 	void OnUnequipped();
+	/** Carried but not in hand: attached to its owner, hidden, keeping its magazine. */
+	void OnHolstered(AIronveilCharacter* InOwner);
 
 	/** First-person mesh for the player controlling the owner on this machine, third-person for every other view. */
 	void ApplyViewpoint(bool bFirstPerson);
@@ -104,6 +106,7 @@ public:
 	bool CanReload() const;
 
 	const UWeaponDefinition* GetDefinition() const;
+	TSubclassOf<UWeaponDefinition> GetDefinitionClass() const { return DefinitionClass; }
 	int32 GetMagazineAmmo() const { return MagazineAmmo; }
 	int32 GetReserveAmmo() const;
 	EWeaponState GetWeaponState() const { return WeaponState; }
@@ -172,6 +175,7 @@ protected:
 	float MaxShotOriginError = 200.f;
 
 private:
+	void AttachToOwner(AIronveilCharacter* InOwner);
 	void HandleRefireTimer();
 	void FireShot();
 	bool BuildFireContext(FWeaponFireContext& OutContext) const;

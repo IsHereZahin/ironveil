@@ -20,16 +20,16 @@ struct IRONVEIL_API FInventoryEntry
 	int32 Count = 0;
 };
 
-/** Designer-facing "give N of this item" entry, used for loadouts and (later) loot tables. */
+/** Designer-facing "give N of this item" entry, used for loadouts, pickups placed in a map and (later) loot tables. */
 USTRUCT()
 struct IRONVEIL_API FItemGrant
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditDefaultsOnly, Category = "Item")
+	UPROPERTY(EditAnywhere, Category = "Item")
 	TSubclassOf<UItemDefinition> Item;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Item", meta = (ClampMin = "1"))
+	UPROPERTY(EditAnywhere, Category = "Item", meta = (ClampMin = "1"))
 	int32 Count = 1;
 };
 
@@ -52,6 +52,12 @@ public:
 
 	/** Returns how many were removed (may be fewer than requested). */
 	int32 RemoveItem(TSubclassOf<UItemDefinition> Item, int32 Count);
+
+	/**
+	 * Removes one Old and adds NewCount of New as a single change, so listeners never see the moment in between
+	 * (a weapon swap would otherwise draw the other slot's weapon first). Returns false when there is no Old.
+	 */
+	bool SwapItem(TSubclassOf<UItemDefinition> Old, TSubclassOf<UItemDefinition> New, int32 NewCount);
 
 	int32 GetItemCount(TSubclassOf<UItemDefinition> Item) const;
 
@@ -81,6 +87,9 @@ protected:
 
 private:
 	bool HasOwnerAuthority() const;
+	// The changes themselves, without the broadcast.
+	int32 AddEntries(TSubclassOf<UItemDefinition> Item, int32 Count);
+	int32 RemoveEntries(TSubclassOf<UItemDefinition> Item, int32 Count);
 
 	UFUNCTION()
 	void OnRep_Entries();

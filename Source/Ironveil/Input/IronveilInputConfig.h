@@ -63,4 +63,21 @@ public:
 	/** Optional: press to show or hide the scoreboard (gamepad and the touch button). */
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> ScoreboardToggle;
+
+	// Optional item actions.
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> NextWeapon;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> EquipPrimary;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> EquipSidearm;
+
+	/** Swaps for a weapon pickup in reach (other pickups are taken by walking over them). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Interact;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Heal;
 };

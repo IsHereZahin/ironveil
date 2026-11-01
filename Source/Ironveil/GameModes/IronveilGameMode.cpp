@@ -53,7 +53,10 @@ AIronveilGameMode::AIronveilGameMode()
 
 	HumanLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
 	HumanLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 120));
+	HumanLoadout.Add(MakeGrant(UWeaponDef_Pistol::StaticClass(), 1));
+	HumanLoadout.Add(MakeGrant(UAmmoDef_Pistol::StaticClass(), 48));
 
+	// Bots keep to the rifle until they can switch weapons and use items (Phase 4 Part C).
 	BotLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
 	BotLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 600));
 }

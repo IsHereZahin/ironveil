@@ -22,9 +22,20 @@ struct FIronveilHUDViewData
 	bool bAlive = false;
 	float Health = 0.f;
 	float HealthNormalized = 0.f;
+	float Armor = 0.f;
+	float ArmorNormalized = 0.f;
+
+	/** Healing items carried, and the use in progress. */
+	int32 HealingItems = 0;
+	bool bHealing = false;
+	float HealingProgress = 0.f;
 
 	bool bHasWeapon = false;
 	FText WeaponName;
+	/** The carried weapon not in hand, empty when there is none. */
+	FText OtherWeaponName;
+	/** Shown above the crosshair while a weapon pickup in reach needs Interact to swap. */
+	FText PickupPrompt;
 	int32 MagazineAmmo = 0;
 	int32 MagazineSize = 0;
 	int32 ReserveAmmo = 0;
@@ -50,6 +61,7 @@ struct FIronveilHUDViewData
 	FLinearColor SpectatedColor = FLinearColor::White;
 	int32 SpectatedEliminations = 0;
 	float SpectatedHealthNormalized = 0.f;
+	float SpectatedArmorNormalized = 0.f;
 };
 
 /** One kill-feed line. */
@@ -104,6 +116,8 @@ private:
 	UWidget* BuildSpectatePanel();
 
 	void UpdateHealth(const FIronveilHUDViewData& Data, float DeltaSeconds);
+	/** Armour, medkits, healing, the other weapon and the pickup prompt. */
+	void UpdateItems(const FIronveilHUDViewData& Data);
 	void UpdateMatchTimer(float SecondsRemaining);
 	void UpdateSpectating(const FIronveilHUDViewData& Data);
 	void UpdateAmmo(const FIronveilHUDViewData& Data);
@@ -121,6 +135,24 @@ private:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> HealthText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UProgressBar> ArmorBar;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> HealingItemsText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UProgressBar> HealingBar;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> OtherWeaponText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> PickupPromptText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UProgressBar> SpectatedArmorBar;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> WeaponNameText;
@@ -203,6 +235,22 @@ private:
 	/** The timer's icon and divider, hidden with the timer. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> MatchTimerGroup;
+
+	// Rows hidden while they have nothing to show.
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> ArmorRow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> HealingItemsChip;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> HealingRow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> OtherWeaponGroup;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> PickupPromptPanel;
 
 	struct FFeedLine
 	{

@@ -23,4 +23,8 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item", meta = (ClampMin = "1"))
 	int32 MaxStackSize = 1;
+
+	/** The most of this item one participant picks up; 0 for no limit. Loadouts may grant more. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item", meta = (ClampMin = "0"))
+	int32 MaxCarried = 0;
 };

@@ -1,5 +1,6 @@
 #include "Combat/DamagePipeline.h"
 
+#include "Combat/ArmorComponent.h"
 #include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -36,16 +37,22 @@ FDamageResult UDamagePipeline::ApplyDamage(AActor* Target, const FDamageSpec& Sp
 		}
 	}
 
-	// Target-side modifiers (armour, damage-type resistances) slot in here and adjust FinalAmount.
-	const float FinalAmount = Spec.Amount;
+	// Target-side modifiers adjust the amount before it reaches health: armour now, damage-type resistances later.
+	float FinalAmount = Spec.Amount;
+	float AbsorbedByArmor = 0.f;
+	if (UArmorComponent* Armor = Target->FindComponentByClass<UArmorComponent>())
+	{
+		AbsorbedByArmor = Armor->Absorb(Spec, FinalAmount);
+		FinalAmount -= AbsorbedByArmor;
+	}
 
 	Result = Health->ApplyResolvedDamage(Spec, FinalAmount);
 	if (Result.WasApplied())
 	{
 		// The net mode shows that damage only ever resolves on the server (or in standalone).
-		UE_LOG(LogIronveil, Verbose, TEXT("Damage on %s: %s took %.1f from %s, %.1f left."),
+		UE_LOG(LogIronveil, Verbose, TEXT("Damage on %s: %s took %.1f from %s (armour absorbed %.1f), %.1f left."),
 			*ToString(Target->GetNetMode()), *GetNameSafe(Target), Result.AppliedAmount,
-			*GetNameSafe(Spec.Instigator.Get()), Result.HealthRemaining);
+			*GetNameSafe(Spec.Instigator.Get()), AbsorbedByArmor, Result.HealthRemaining);
 		NotifyFeedback(Result, Target);
 	}
 	return Result;

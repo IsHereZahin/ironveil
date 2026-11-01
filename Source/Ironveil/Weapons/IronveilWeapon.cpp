@@ -55,6 +55,8 @@ AIronveilWeapon::AIronveilWeapon()
 	bReplicates = true;
 	// Attached to its owner, so its own movement never needs replicating.
 	SetReplicatingMovement(false);
+	// Relevant wherever its owner is: a holstered weapon is hidden, and hidden actors would otherwise stop replicating.
+	bNetUseOwnerRelevancy = true;
 
 	WeaponRoot = CreateDefaultSubobject<USceneComponent>(TEXT("WeaponRoot"));
 	SetRootComponent(WeaponRoot);
@@ -114,13 +116,8 @@ void AIronveilWeapon::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
+void AIronveilWeapon::AttachToOwner(AIronveilCharacter* InOwner)
 {
-	if (!InOwner)
-	{
-		return;
-	}
-
 	OwningCharacter = InOwner;
 	AttachToActor(InOwner, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 	if (UCameraComponent* Camera = InOwner->GetFirstPersonCamera())
@@ -129,6 +126,25 @@ void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
 		FirstPersonMesh->SetRelativeLocationAndRotation(FirstPersonHipOffset, FRotator::ZeroRotator);
 	}
 	ApplyViewpoint(InOwner->IsViewedInFirstPerson());
+}
+
+void AIronveilWeapon::OnHolstered(AIronveilCharacter* InOwner)
+{
+	if (InOwner)
+	{
+		AttachToOwner(InOwner);
+		OnUnequipped();
+	}
+}
+
+void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
+{
+	if (!InOwner)
+	{
+		return;
+	}
+
+	AttachToOwner(InOwner);
 	SetActorHiddenInGame(false);
 
 	if (RunsWeaponStateLocally())
@@ -320,6 +336,11 @@ bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
 
 void AIronveilWeapon::ResolveShot(const FWeaponFireContext& Context)
 {
+	// Firing interrupts healing. Checked here, where the server resolves every shot, so it holds for any client.
+	if (AIronveilCharacter* Character = OwningCharacter.Get())
+	{
+		Character->InterruptHealing();
+	}
 	ExecuteShot(Context);
 	MulticastShotCosmetics(Context.ViewOrigin, Context.AimDirection, Context.SpreadDegrees, Context.Seed);
 }
@@ -589,6 +610,10 @@ void AIronveilWeapon::BeginReload(float AlreadyElapsed)
 	const float Remaining = FMath::Max(Duration - AlreadyElapsed, 0.01f);
 
 	WeaponState = EWeaponState::Reloading;
+	if (AIronveilCharacter* Character = OwningCharacter.Get())
+	{
+		Character->InterruptHealing();
+	}
 	ReloadStartTime = GetWorld()->GetTimeSeconds() - (Duration - Remaining);
 	ReloadEndServerTime = GetServerTime() + Remaining;
 	GetWorldTimerManager().SetTimer(ReloadTimer, this, &ThisClass::FinishReload, Remaining, false);

@@ -1,0 +1,89 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "Inventory/InventoryComponent.h"
+#include "ItemPickup.generated.h"
+
+class AIronveilCharacter;
+class UInventoryComponent;
+class USphereComponent;
+class UStaticMeshComponent;
+class UWeaponDefinition;
+
+/**
+ * An item lying in the world: a weapon, ammo, armour or a healing item. Walking over it takes it when the character
+ * can use it; a weapon for a slot that already holds a different weapon waits for Interact, which swaps them and
+ * drops the old one here. Pickups placed in a map come back after RespawnSeconds. Every rule runs on the server;
+ * clients only draw it and show the swap prompt.
+ */
+UCLASS()
+class IRONVEIL_API AIronveilItemPickup : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AIronveilItemPickup();
+
+	/** Server: what the pickup gives. Call between SpawnActorDeferred and FinishSpawning. */
+	void SetContents(const FItemGrant& InContents, float InRespawnSeconds);
+
+	const FItemGrant& GetContents() const { return Contents; }
+	bool IsAvailable() const { return bAvailable; }
+
+	/** Server: gives the contents if the character can use them now. True when they were taken. */
+	bool TryGiveTo(AIronveilCharacter* Character, bool bAllowSwap);
+
+	/** A weapon for a slot the character fills with a different weapon, so only Interact takes it. */
+	bool NeedsSwapFor(const AIronveilCharacter* Character) const;
+
+	/** The closest available pickup within MaxDistance of Location, or null. */
+	static AIronveilItemPickup* FindNearestAvailable(const UWorld* World, const FVector& Location, float MaxDistance);
+
+	/** Server: a weapon dropped by a swap. It never respawns and disappears after a while. */
+	static AIronveilItemPickup* SpawnDropped(UWorld* World, const FVector& Location, const FItemGrant& InContents);
+
+	virtual void Tick(float DeltaSeconds) override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+private:
+	UFUNCTION()
+	void HandleBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
+		int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	bool GiveWeapon(AIronveilCharacter& Character, UInventoryComponent& Inventory, const UWeaponDefinition& Weapon, bool bAllowSwap);
+	/** Adds up to the item's MaxCarried. */
+	static bool GiveCarried(UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item, int32 Count);
+	void Consume();
+	void Respawn();
+	void ApplyAppearance();
+
+	UFUNCTION()
+	void OnRep_Available();
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<USphereComponent> Trigger;
+
+	/** Spins and bobs over a pad; tinted by the kind of item. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> Visual;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> Pad;
+
+	UPROPERTY(EditAnywhere, Replicated, Category = "Pickup")
+	FItemGrant Contents;
+
+	/** Seconds until a taken pickup comes back; 0 means it is gone for good. */
+	UPROPERTY(EditAnywhere, Category = "Pickup", meta = (ClampMin = "0.0", Units = "s"))
+	float RespawnSeconds = 25.f;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Available)
+	bool bAvailable = true;
+
+	FTimerHandle RespawnTimer;
+	double SpinTime = 0.0;
+};

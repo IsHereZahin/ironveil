@@ -1,6 +1,7 @@
 #include "UI/IronveilHUD.h"
 
 #include "Characters/IronveilCharacter.h"
+#include "Combat/ArmorComponent.h"
 #include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
 #include "Core/IronveilSettings.h"
@@ -8,6 +9,9 @@
 #include "Engine/World.h"
 #include "GameFramework/GameMode.h"
 #include "GameModes/IronveilGameState.h"
+#include "Inventory/InventoryComponent.h"
+#include "Items/HealingDefinition.h"
+#include "Items/ItemPickup.h"
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "UI/IronveilUIStyle.h"
@@ -411,8 +415,34 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Data.Health = Health->GetHealth();
 			Data.HealthNormalized = Health->GetHealthNormalized();
 		}
+		if (const UArmorComponent* Armor = Character->GetArmor())
+		{
+			Data.Armor = Armor->GetArmor();
+			Data.ArmorNormalized = Armor->GetArmorNormalized();
+		}
+		Data.bHealing = Character->IsHealing();
+		Data.HealingProgress = Character->GetHealingProgress();
+
+		// A weapon pickup in reach that would replace a carried weapon needs Interact; the server checks again.
+		const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character->GetActorLocation(), Character->GetInteractRange());
+		if (Pickup && Pickup->NeedsSwapFor(Character))
+		{
+			const FText PickupName = GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName;
+			Data.PickupPrompt = FText::Format(TouchLabelsWidget
+				? LOCTEXT("SwapPromptTouch", "Tap pick up to swap for {0}")
+				: LOCTEXT("SwapPrompt", "Press E to swap for {0}"), PickupName);
+		}
 
 		const UEquipmentComponent* Equipment = Character->GetEquipment();
+		for (const EWeaponSlot Slot : { EWeaponSlot::Primary, EWeaponSlot::Sidearm })
+		{
+			const AIronveilWeapon* Carried = Equipment ? Equipment->GetWeaponInSlot(Slot) : nullptr;
+			const UWeaponDefinition* CarriedDefinition = Carried ? Carried->GetDefinition() : nullptr;
+			if (CarriedDefinition && Carried != Equipment->GetActiveWeapon())
+			{
+				Data.OtherWeaponName = CarriedDefinition->DisplayName;
+			}
+		}
 		if (const AIronveilWeapon* Weapon = Equipment ? Equipment->GetActiveWeapon() : nullptr)
 		{
 			Data.bHasWeapon = true;
@@ -437,6 +467,18 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		}
 	}
 
+	// The inventory replicates to its owner only, so only the local player's own count is known here.
+	if (const UInventoryComponent* Inventory = PlayerController ? PlayerController->FindComponentByClass<UInventoryComponent>() : nullptr)
+	{
+		for (const FInventoryEntry& Entry : Inventory->GetEntries())
+		{
+			if (Entry.Item && Entry.Item->IsChildOf(UHealingDefinition::StaticClass()))
+			{
+				Data.HealingItems += Entry.Count;
+			}
+		}
+	}
+
 	const AIronveilGameState* GameState = BoundGameState.Get();
 	if (GameState)
 	{
@@ -457,6 +499,10 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		if (const UHealthComponent* WatchedHealth = WatchedCharacter ? WatchedCharacter->GetHealth() : nullptr)
 		{
 			Data.SpectatedHealthNormalized = WatchedHealth->GetHealthNormalized();
+		}
+		if (const UArmorComponent* WatchedArmor = WatchedCharacter ? WatchedCharacter->GetArmor() : nullptr)
+		{
+			Data.SpectatedArmorNormalized = WatchedArmor->GetArmorNormalized();
 		}
 	}
 	return Data;

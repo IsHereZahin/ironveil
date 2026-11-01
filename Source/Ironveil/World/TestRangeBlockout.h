@@ -6,6 +6,7 @@
 
 class ATrainingTarget;
 class UInstancedStaticMeshComponent;
+class UItemDefinition;
 
 USTRUCT()
 struct FBlockoutBox
@@ -22,10 +23,27 @@ struct FBlockoutBox
 	FRotator Rotation = FRotator::ZeroRotator;
 };
 
+USTRUCT()
+struct FBlockoutPickup
+{
+	GENERATED_BODY()
+
+	/** Centre of the pickup, in actor space. */
+	UPROPERTY(EditAnywhere, Category = "Blockout", meta = (MakeEditWidget))
+	FVector Location = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, Category = "Blockout")
+	TSubclassOf<UItemDefinition> Item;
+
+	UPROPERTY(EditAnywhere, Category = "Blockout", meta = (ClampMin = "1"))
+	int32 Count = 1;
+};
+
 /**
  * Gameplay-test geometry built from instanced boxes: spawn area, cover field, a two-storey building, a ramped
  * platform, an enemy compound with a tower, and a training-target lane. Also places the gameplay markers the
- * rules rely on (PlayerStarts tagged "Player"/"Bot" for co-op, "TeamA"/"TeamB" and "FFA", training targets).
+ * rules rely on (PlayerStarts tagged "Player"/"Bot" for co-op, "TeamA"/"TeamB" and "FFA", training targets) and
+ * the item pickups.
  *
  * Disposable by design: an authored map replaces it by providing the same markers. The game mode only depends on
  * the markers, never on this actor.
@@ -77,4 +95,7 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Markers")
 	TSubclassOf<ATrainingTarget> TrainingTargetClass;
+
+	UPROPERTY(EditAnywhere, Category = "Markers")
+	TArray<FBlockoutPickup> Pickups;
 };

@@ -181,7 +181,7 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 
 - **`FDamageSpec`** describes a damage request: amount, damage type (a gameplay tag), hit zone (a gameplay tag), instigator controller, causer and hit result. **`FDamageResult`** adds what actually happened.
 - **The weapon side** calculates base damage from distance falloff and the hit-zone multiplier.
-- **The target side** is calculated in `UDamagePipeline`. It checks friendly fire through `AIronveilGameMode::CanDamage`. Armour and resistances are planned to plug in at the marked stage in `UDamagePipeline::ApplyDamage`.
+- **The target side** is calculated in `UDamagePipeline`. It checks friendly fire through `AIronveilGameMode::CanDamage`, then asks the target's `UArmorComponent`: armour takes 50% of each hit (`AbsorbFraction`) until it runs out, and world damage skips it. Resistances would plug in at the same stage. The Verbose damage log line shows how much the armour absorbed.
 - **Hit zones** are resolved from component tags such as `HitZone.Head` on the component that was hit. Today the character has a head hitbox and a body hitbox. Later, physics-asset bodies on a skeletal mesh will carry the same tags.
 - **`UHealthComponent`** is reusable: it works on characters and training targets alike. Damage and healing are applied only on the server, health is replicated, and changes are broadcast as native events.
 
@@ -197,11 +197,19 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 | Weapon behaviour | `AIronveilWeapon`, the base class covering fire modes, fire rate, ammo, reload, equip time, bloom, recoil and cosmetics |
 | Delivery | Subclasses: `AHitscanWeapon` today. Planned subclasses are a projectile weapon, melee and throwables. |
 | Ammo | The magazine is weapon instance state. The reserve is held as item stacks in the inventory and accessed through `UEquipmentComponent` |
-| Equipping | `UEquipmentComponent` on the pawn spawns the weapon actor that matches the inventory item |
+| Equipping | `UEquipmentComponent` on the pawn keeps one weapon actor per slot (`EWeaponSlot`: primary and sidearm) for the weapon items in the inventory. Only the one in hand is shown and can fire; the holstered one keeps its magazine |
 
 **Fire modes:** semi-auto, full-auto and burst. Shotguns use the same hitscan class with `PelletsPerShot > 1`. Spread uses a seeded `FRandomStream`, keyed on the weapon's shot counter, so the server can later reproduce it.
 
-**Phase 1 weapon:** One weapon, the native definition `UWeaponDef_AssaultRifle`. It is the first instance of the system, not a special case.
+**Weapons today:** native definitions, each just an instance of the system, not a special case:
+
+| Definition | Slot | Fire | Magazine | Damage | Ammo |
+|---|---|---|---|---|---|
+| `UWeaponDef_AssaultRifle` | Primary | Full-auto, 600 rpm | 30 | 20 | Rifle rounds |
+| `UWeaponDef_SMG` | Primary (pickups only) | Full-auto, 900 rpm | 25 | 15, falls off sooner | Pistol rounds |
+| `UWeaponDef_Pistol` | Sidearm | Semi-auto, 400 rpm | 12 | 26 | Pistol rounds |
+
+**Switching** (Q, mouse wheel, 1 / 2, gamepad RB, the touch switch button): the controlling client draws the other weapon at once and sends `ServerEquipSlot`. The server switches too and replicates `ActiveWeapon`; when that arrives on the owner it matches what is already drawn, so nothing is redone. Other machines holster the previous weapon and draw the new one from `OnRep_ActiveWeapon`. Weapons use their owner's relevancy (`bNetUseOwnerRelevancy`), because a holstered weapon is hidden and hidden actors would otherwise stop replicating.
 
 **Networked fire:** The machine that controls the weapon runs the fire loop: the server for bots and the host, and the owning client for a remote player.
 
@@ -228,9 +236,25 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 - **`UItemDefinition`** is an abstract base class for item definitions. A definition is identified by its class, the way Lyra does it: designers create data-only Blueprint subclasses to add items. Subclasses are `UWeaponDefinition` and `UAmmoDefinition`.
 - **`UInventoryComponent`** holds `FInventoryEntry` stacks (definition and count), respects `MaxStackSize`, replicates to the owner only, and broadcasts changes.
 
-**Phase 1:** The game mode grants a loadout of one rifle and 120 rifle rounds. The equipment component equips the first weapon in the inventory. Reloading draws ammo from the inventory.
+- **Item kinds:** weapons (`UWeaponDefinition`), ammo (`UAmmoDefinition`), armour (`UArmorDefinition`, put on when picked up rather than carried) and healing (`UHealingDefinition`). `MaxCarried` caps what pickups give: 240 rifle rounds, 150 pistol rounds, 3 medkits. Loadouts may grant more.
+- **Loadout:** humans start with the rifle, 120 rifle rounds, the pistol and 48 pistol rounds. Bots keep the rifle only until Part C gives them item behaviour.
+- **`SwapItem`** replaces one item with another as a single change, so a weapon swap never shows the other slot's weapon in between.
 
-**Later:** World pickups, armour and consumables become new item definition subclasses. Per-item instance data such as attachments and stored magazine ammo is added to entries, and the array moves to `FFastArraySerializer` for delta replication.
+**Pickups** (`AIronveilItemPickup`): a replicated actor with an `FItemGrant` and a trigger about 1 m across. All of its rules run on the server:
+
+- Walking over it takes ammo, medkits and armour when the character can use them; anything not usable stays on the ground.
+- A weapon goes into an empty slot. The same weapon again gives a magazine of its ammo.
+- A weapon for a slot that holds a different weapon waits. The HUD shows "Press E to swap for …", and Interact (E, gamepad B, the touch pick-up button) swaps it through `ServerInteract`. The server looks for the pickup itself within `InteractRange`, so a client cannot name one. The old weapon is dropped there for 30 s.
+- Pickups placed in a map come back `RespawnSeconds` (25 s) after being taken.
+- The test range places a supply line in front of each co-op human spawn (an SMG, armour, a medkit) and more pickups across the range.
+
+**Healing** (`AIronveilCharacter::StartHealing`; H, gamepad D-pad up, the touch heal button):
+
+- The server checks the character is alive, carries a healing item, is not at full health and is not already healing.
+- It then times the use (`UseDuration`, 3 s for the medkit), replicating the end time for the HUD's progress bar, and finally removes the item and calls `UHealthComponent::Heal`.
+- Firing, sprinting, reloading, switching weapon and death interrupt it, and the item is kept. The server detects each of these itself: shots in `ResolveShot`, sprint from the saved moves, and reloads and switches where it runs them. The owner predicts the interruption for a responsive HUD.
+
+**Later:** Per-item instance data such as attachments and stored magazine ammo is added to entries, and the array moves to `FFastArraySerializer` for delta replication. Dropping items on death (death boxes) is Phase 5.
 
 ### Match and Game State
 
@@ -389,10 +413,7 @@ The following are intentionally deferred:
 - Accounts
 - Persistence
 - Monetisation
-- Armour
-- Healing items
-- World loot and pickups
-- Weapon switching UI
+- Loot spawning and death boxes (Phase 5); map-placed pickups exist
 - Attachments
 - Projectile, melee and throwable weapons
 - Animation (skeletal meshes)
@@ -412,7 +433,8 @@ The following are intentionally deferred:
 | Content | Phase 1 source | Production replacement |
 |---|---|---|
 | Input actions and bindings | `UIronveilInputConfig::CreateDefault` | Assign a `DA_InputConfig` asset on a Blueprint subclass of the controller |
-| Rifle and ammo | `Definitions/IronveilStarterDefinitions` (C++ classes) | Data-only Blueprint subclasses of `UWeaponDefinition` and `UAmmoDefinition` |
+| Weapons, ammo, armour and the medkit | `Definitions/IronveilStarterDefinitions` (C++ classes) | Data-only Blueprint subclasses of `UWeaponDefinition`, `UAmmoDefinition`, `UArmorDefinition` and `UHealingDefinition` |
+| Pickups | Placed by `ATestRangeBlockout` (`Pickups`) | `AIronveilItemPickup` actors placed in an authored map |
 | Starting loadout, bot count, rules | Defaults on `AIronveilGameMode` | Blueprint subclass of the game mode, set as the default mode |
 | Frontend map | The test range (`Template_Default`) in the `Frontend` mode, also the startup map (`GameDefaultMap` with `LocalMapOptions=?game=Frontend`) | `/Game/Maps/L_Frontend` (set `FrontendMap` and `GameDefaultMap`) |
 | Match map | `/Engine/Maps/Templates/Template_Default` with the generated blockout | Authored `/Game/Maps/...` (set `MatchMap`, remove it from `BlockoutMaps`) |
@@ -581,6 +603,9 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Fire | Left mouse button | Right trigger |
 | Reload | `R` | X |
 | Match menu | `Esc` or `M` | Start |
+| Switch weapon | `Q`, mouse wheel, `1` / `2` | Right shoulder (RB) |
+| Swap for a weapon pickup | `E` | B |
+| Heal (use a medkit) | `H` | D-pad up |
 | Scoreboard | `Tab` (hold) | View (toggle) |
 | Spectating: next / previous player | Fire / Aim | Right / left trigger |
 
@@ -624,6 +649,11 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Phase 4 Part A regression | Single player: no lobby, the immediate countdown, then Defeat with Play Again. Listen server: a client's restart request was refused ("only the host restarts the match") |
 | Found and fixed during Part A | Spectators saw no body on the watched player, and its first-person weapon floated in view, because the engine's "owner can't see" flags follow the view target. Visibility is now chosen per machine (`IsViewedInFirstPerson`). Also, a wall behind the watched player pushed the follow camera into their head; it now rises above the head before backing away |
 | Not checked in Part A | A Teams match won by eliminations with bots (on the test range the bots can neither see across nor move until Part C), the 150 ms / 2% loss run, a real phone. The camera rise was checked with the editor binaries after the packaged run |
+| Phase 4 Part B build | Both PC targets compile with no compiler warnings in full unity mode. The Windows client and the Android APKs package with 0 errors and 0 warnings, and the packaged server builds |
+| Phase 4 Part B: weapons | Pass. Single player (editor binaries): the swap prompt showed at the SMG, and E swapped it in for the rifle, which was left on the ground. 2 drew the pistol; three shots left it at 9 of 12, and 1 found the SMG still at 25. Q switched too. On a dedicated server, the other client's log showed the shooter draw the pistol and then the rifle. On the Android emulator, the touch switch button changed the rifle (30) to the pistol (12) |
+| Phase 4 Part B: armour and healing | Pass (dedicated server, two clients). Each 40-damage headshot became 20 to health with 20 absorbed, until the 50-point plate was down to 10. A medkit use was interrupted by firing and the medkit kept; the next use healed 40 to full and used it up. The server refused healing at full health, and with no medkit (pressed with the Android heal button). Pickups came back after 25 s |
+| Phase 4 Part B regression | Free-for-all with 16 on a dedicated server (lobby, spectating), and single-player Defeat. No game errors in any log |
+| Not checked in Part B | Armour used up completely (the test took it from 50 to 10). A touch swap completing: the emulator's walk stopped short, and the server refused the pick-up button as out of reach; the same swap passed on PC. Bots using items (Part C) |
 | Not tested in Phase 3 | Two separate PCs on a real LAN, or a VPS: the exit check ran on one PC over loopback. That the server draws no cosmetics was checked in code (`ShouldPlayCosmetics` is false in `NM_DedicatedServer`), not counted at run time |
 | UI overhaul build | Both PC targets compile with no compiler warnings. Android packages with 0 errors, and the fonts and their licences are staged inside the package |
 | UI overhaul screens | Checked from windowless screenshots on PC: main menu and its intro, countdown, Waiting for Players, HUD in a fight, reload bar, damage arc, vignette and health trail, death banner and kill feed, hit and kill markers, match menu, Victory, Defeat, and the touch layout with Aim and Sprint lit. On the Android emulator: menu, touch HUD while firing, the Aim highlight, low ammo, Defeat. The fonts load on both. No errors in any log |
