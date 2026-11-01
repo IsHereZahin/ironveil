@@ -9,9 +9,6 @@
 
 namespace
 {
-	/** Engine basic shapes are 100 units across. */
-	constexpr float BasicShapeSize = 100.f;
-
 	/** PlayerStart capsules are centred about this far above the floor. */
 	constexpr float SpawnHeight = 100.f;
 
@@ -43,7 +40,7 @@ void ATestRangeBlockout::OnConstruction(const FTransform& Transform)
 	Geometry->ClearInstances();
 	for (const FBlockoutBox& Box : Boxes)
 	{
-		Geometry->AddInstance(FTransform(Box.Rotation, Box.Center, Box.Size / BasicShapeSize));
+		Geometry->AddInstance(FTransform(Box.Rotation, Box.Center, Box.Size / IronveilPlaceholderArt::BasicShapeSize));
 	}
 }
 

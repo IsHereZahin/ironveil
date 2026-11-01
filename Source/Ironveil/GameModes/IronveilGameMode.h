@@ -35,7 +35,7 @@ protected:
 	virtual void HandleMatchIsWaitingToStart() override;
 	virtual void HandleMatchHasStarted() override;
 	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
-	virtual bool ShouldSpawnAtStartSpot_Implementation(AController* Player) override;
+	virtual bool ShouldSpawnAtStartSpot(AController* Player) override;
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	virtual void RestartPlayer(AController* NewPlayer) override;
 

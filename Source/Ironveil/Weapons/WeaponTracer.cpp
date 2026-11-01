@@ -6,9 +6,6 @@
 
 namespace
 {
-	/** Engine basic shapes are 100 units across. */
-	constexpr float BasicShapeSize = 100.f;
-
 	UStaticMeshComponent* CreateCosmeticPart(AActor* Owner, FName Name, UStaticMesh* Mesh)
 	{
 		UStaticMeshComponent* Part = Owner->CreateDefaultSubobject<UStaticMeshComponent>(Name);
@@ -42,7 +39,7 @@ void AWeaponTracer::Initialize(const FVector& Start, const FVector& End, bool bS
 	{
 		// The cylinder's axis is Z, so align Z with the shot and stretch it to the shot length.
 		Beam->SetWorldLocationAndRotation(Start + Delta * 0.5f, FRotationMatrix::MakeFromZ(Delta / Length).Rotator());
-		Beam->SetWorldScale3D(FVector(0.015f, 0.015f, Length / BasicShapeSize));
+		Beam->SetWorldScale3D(FVector(0.015f, 0.015f, Length / IronveilPlaceholderArt::BasicShapeSize));
 		IronveilPlaceholderArt::Tint(Beam, FLinearColor(1.f, 0.8f, 0.3f));
 	}
 	else

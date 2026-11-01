@@ -15,6 +15,9 @@ void UMainMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
+	// AFrontendHUD focuses this widget in UI-only input mode; focusability is read when the Slate widget is built.
+	SetIsFocusable(true);
+
 	if (!WidgetTree->RootWidget)
 	{
 		BuildDefaultLayout();

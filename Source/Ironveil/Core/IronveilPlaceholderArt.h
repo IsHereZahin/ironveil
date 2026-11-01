@@ -13,6 +13,9 @@ class UStaticMeshComponent;
  */
 namespace IronveilPlaceholderArt
 {
+	/** Engine basic shapes are 100 units across. */
+	inline constexpr float BasicShapeSize = 100.f;
+
 	IRONVEIL_API UStaticMesh* Cube();
 	IRONVEIL_API UStaticMesh* Sphere();
 	IRONVEIL_API UStaticMesh* Cylinder();

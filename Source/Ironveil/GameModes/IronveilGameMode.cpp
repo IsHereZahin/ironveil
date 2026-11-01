@@ -94,7 +94,7 @@ bool AIronveilGameMode::PlayerCanRestart_Implementation(APlayerController* Playe
 	return Participant && Participant->GetStatus() == EParticipantStatus::Waiting;
 }
 
-bool AIronveilGameMode::ShouldSpawnAtStartSpot_Implementation(AController* Player)
+bool AIronveilGameMode::ShouldSpawnAtStartSpot(AController* Player)
 {
 	// The start spot cached at login predates spawn points created during BeginPlay; always choose fresh.
 	return false;
@@ -221,15 +221,15 @@ bool AIronveilGameMode::CanDamage(const FDamageSpec& Spec, const AActor* Target)
 		return true;
 	}
 
-	const AController* Instigator = Spec.Instigator.Get();
+	const AController* InstigatorController = Spec.Instigator.Get();
 	const APawn* TargetPawn = Cast<APawn>(Target);
 	// World damage, self damage and damage to non-participants (training targets) always apply.
-	if (!Instigator || !TargetPawn || TargetPawn->GetController() == Instigator)
+	if (!InstigatorController || !TargetPawn || TargetPawn->GetController() == InstigatorController)
 	{
 		return true;
 	}
 
-	const int32 InstigatorTeam = AIronveilPlayerState::GetTeamIdOf(Instigator);
+	const int32 InstigatorTeam = AIronveilPlayerState::GetTeamIdOf(InstigatorController);
 	return InstigatorTeam == INDEX_NONE || InstigatorTeam != AIronveilPlayerState::GetTeamIdOf(TargetPawn);
 }
 

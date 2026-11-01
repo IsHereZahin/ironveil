@@ -350,8 +350,9 @@ The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Iro
 1. **Install Unreal Engine 5.8** from the Epic Games Launcher. The editor install is about 60 GB and fits on drive C.
 2. **Install the compiler and SDK.** In the Visual Studio Installer, modify *Build Tools 2026* or install *Visual Studio 2026 Community* with these components:
    - The *Desktop development with C++* and *Game development with C++* workloads.
-   - **MSVC v145 build tools, version 14.50.** Epic recommends 14.50 for 5.8, and 14.51 has a reported compile issue.
+   - **MSVC v145 build tools, version 14.50.** Epic recommends 14.50 for 5.8, and 14.51 has a reported compile issue. UE 5.8.4 bans 14.50 compilers older than 14.50.35723.
    - **Windows 11 SDK 10.0.26100.**
+   - **.NET Framework 4.8.1 SDK** and the **.NET Framework 4.6.2 targeting pack.** Without them the editor target fails with "Could not find NetFxSDK install dir".
 3. **Repair the Windows SDK.** `C:\Program Files (x86)\Windows Kits\10` currently contains only `Catalogs` and `Redist`. If its `Include` and `Lib` folders are still missing after step 2, uninstall and reinstall the SDK component.
 4. **Smart App Control is on.** It can block freshly compiled, unsigned DLLs, including the game module that the editor loads. If the editor reports that a module "could not be loaded" or that Windows blocked a file, that is the cause.
    - Turning Smart App Control off is your decision. Since the April 2026 update it can usually be turned back on without reinstalling Windows, but the October 2026 update (KB5127648) can grey out that option on some PCs.
@@ -390,7 +391,8 @@ The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Iro
 | Check | Status |
 |---|---|
 | Architecture and docs | Written |
-| C++ written against the UE 5.8 API | Written and reviewed by reading; **not compiled** |
-| Build, launch, play-test (movement, shooting, reload, damage, death, restart) | **Not done yet.** Blocked until the setup steps above are complete |
+| C++ written against the UE 5.8 API | Compiles with UE 5.8.4 and MSVC 14.50.35738 (`Ironveil` and `IronveilEditor` targets, 0 warnings) |
+| Build and launch | Done. The game module loads and the main menu appears |
+| Play-test against the [ROADMAP.md](ROADMAP.md) exit checks | Checks 1–9, 11 and 12 pass. **Check 10 (Victory screen) has not been observed yet** |
 
 Phase 1 is complete only when the play-test checklist in [ROADMAP.md](ROADMAP.md) passes on a real build.
