@@ -177,6 +177,8 @@ private:
 	const TCHAR* ValidateShotRequest(const FWeaponShotRequest& Request) const;
 	/** Server: takes one shot from the fire-rate budget, refilled on the server clock. False when it is empty. */
 	bool ConsumeShotBudget(const UWeaponDefinition& Definition);
+	/** Server: how far back to rewind targets for a shot from this weapon's remote owner. */
+	double GetLagCompensationSeconds() const;
 	void AddBloom();
 	void ApplyRecoil();
 	void BeginReload(float AlreadyElapsed);

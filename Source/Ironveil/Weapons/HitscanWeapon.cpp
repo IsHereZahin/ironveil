@@ -2,6 +2,7 @@
 
 #include "Combat/DamagePipeline.h"
 #include "Core/IronveilCollision.h"
+#include "Core/IronveilLog.h"
 #include "Engine/World.h"
 #include "Weapons/WeaponDefinition.h"
 
@@ -30,7 +31,12 @@ void AHitscanWeapon::ExecuteShot(const FWeaponFireContext& Context)
 		FHitResult Hit;
 		const bool bHit = World->LineTraceSingleByChannel(Hit, Context.ViewOrigin, TraceEnd, IronveilCollision::Weapon, QueryParams);
 
-		// Only the server's trace counts; clients trace for cosmetics. Phase 3 rewinds hitboxes for lag compensation.
+		// Lines with the same seed are the same shot, so a shooter's log and the server's show whether they agreed.
+		UE_LOG(LogIronveil, VeryVerbose, TEXT("%s shot %d traced %s on the %s."), *GetName(), Context.Seed,
+			bHit ? *GetNameSafe(Hit.GetActor()) : TEXT("nothing"), HasAuthority() ? TEXT("server") : TEXT("client"));
+
+		// Only the server's trace counts; clients trace for cosmetics. The server traces against lag-compensated
+		// hitboxes (FLagCompensationScope in ServerFireShot).
 		if (bHit && HasAuthority())
 		{
 			ApplyHit(Hit, *Definition);

@@ -10,6 +10,7 @@ class UDamageType;
 class UEquipmentComponent;
 class UHealthComponent;
 class UIronveilCharacterMovementComponent;
+class ULagCompensationComponent;
 class USphereComponent;
 class UStaticMeshComponent;
 struct FDamageResult;
@@ -95,6 +96,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UEquipmentComponent> Equipment;
+
+	/** Server: past positions, so remote players' shots are judged against the hitboxes they saw. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<ULagCompensationComponent> LagCompensation;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "30.0", ClampMax = "120.0"))
 	float HipFieldOfView = 90.f;

@@ -177,7 +177,14 @@ void AIronveilHUD::UpdateOverlay()
 	if (CurrentMatchState == MatchState::EnteringMap || CurrentMatchState == MatchState::WaitingToStart)
 	{
 		bMenuRequested = false;
-		OverlayWidget->ShowPreMatch(FMath::CeilToInt(GameState ? GameState->GetPreMatchSecondsRemaining() : 0.f));
+		if (GameState && CurrentMatchState == MatchState::WaitingToStart && !GameState->IsPreMatchCountdownRunning())
+		{
+			OverlayWidget->ShowWaitingForPlayers();
+		}
+		else
+		{
+			OverlayWidget->ShowPreMatch(FMath::CeilToInt(GameState ? GameState->GetPreMatchSecondsRemaining() : 0.f));
+		}
 	}
 	else if (CurrentMatchState == MatchState::InProgress)
 	{

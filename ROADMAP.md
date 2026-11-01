@@ -92,6 +92,11 @@ Each phase builds on the same codebase. A phase is done only when its exit check
 
 **Exit check:** A packaged server and two packaged clients play a full match on a LAN or VPS.
 
+The work is split in two, because only a source-built engine can package a server:
+
+- **Part A (current engine):** lag compensation, the dedicated-server rules (waiting for players, automatic restart, status logging), the server URL options and the server target file. It is tested by running the game as a real dedicated server from the editor binaries (`-server`), with PC and Android-emulator clients.
+- **Part B (source-built engine):** build Unreal from source, package `IronveilServer`, and run the exit check above. It needs a GitHub account linked to the Epic account and about 200 GB of free disk space.
+
 ## Phase 4: Small Multiplayer Match
 
 **Goal:** 8–16 players with a real match lifecycle.

@@ -10,6 +10,8 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameModes/IronveilGameState.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
@@ -38,6 +40,10 @@ AIronveilGameMode::AIronveilGameMode()
 	// The match starts when the pre-match countdown ends (HandlePreMatchFinished), not as soon as a player joins.
 	bDelayedStart = true;
 
+	// Ticks only on a dedicated server, to measure frame times for the status line.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+
 	HumanLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
 	HumanLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 120));
 
@@ -55,20 +61,92 @@ void AIronveilGameMode::PostLogin(APlayerController* NewPlayer)
 	// Registered before Super so the participant already has a team when HandleStartingNewPlayer runs.
 	RegisterParticipant(NewPlayer, HumanTeamId);
 	Super::PostLogin(NewPlayer);
+
+	if (GetNetMode() != NM_Standalone)
+	{
+		UE_LOG(LogIronveil, Log, TEXT("Player joined: %s (%d connected)."),
+			NewPlayer->PlayerState ? *NewPlayer->PlayerState->GetPlayerName() : TEXT("unknown"), GetNumPlayers());
+	}
+	TryStartPreMatchCountdown();
 }
 
 void AIronveilGameMode::Logout(AController* Exiting)
 {
 	Super::Logout(Exiting);
 
+	if (GetNetMode() != NM_Standalone && Exiting && Exiting->IsPlayerController())
+	{
+		UE_LOG(LogIronveil, Log, TEXT("Player left: %s."), Exiting->PlayerState ? *Exiting->PlayerState->GetPlayerName() : TEXT("unknown"));
+	}
+
 	// Someone leaving mid-match no longer counts as alive, which can decide the match.
 	Participants.Remove(TWeakObjectPtr<AController>(Exiting));
 	EvaluateMatchEnd();
 }
 
+void AIronveilGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+	Super::InitGame(MapName, Options, ErrorMessage);
+
+	BotCount = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("Bots"), BotCount), 0);
+	MinPlayersToStart = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("MinPlayers"), MinPlayersToStart), 1);
+	if (UGameplayStatics::HasOption(Options, TEXT("FriendlyFire")))
+	{
+		// "?FriendlyFire" alone turns it on; "?FriendlyFire=0" turns it off.
+		bFriendlyFire = UGameplayStatics::GetIntOption(Options, TEXT("FriendlyFire"), 1) != 0;
+	}
+}
+
+void AIronveilGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (IsDedicatedServer())
+	{
+		UE_LOG(LogIronveil, Log, TEXT("Dedicated server ready: %d bots, starts with %d player(s), friendly fire %s."),
+			BotCount, MinPlayersToStart, bFriendlyFire ? TEXT("on") : TEXT("off"));
+		SetActorTickEnabled(true);
+		if (ServerStatusInterval > 0.f)
+		{
+			GetWorldTimerManager().SetTimer(ServerStatusTimer, this, &ThisClass::LogServerStatus, ServerStatusInterval, true);
+		}
+	}
+}
+
+void AIronveilGameMode::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// Real frame time, not the dilated world delta, so hitches show up as they happened.
+	const float FrameSeconds = static_cast<float>(FApp::GetDeltaTime());
+	FrameSecondsSum += FrameSeconds;
+	FrameSecondsMax = FMath::Max(FrameSecondsMax, FrameSeconds);
+	++FrameCount;
+}
+
+bool AIronveilGameMode::IsDedicatedServer() const
+{
+	return GetNetMode() == NM_DedicatedServer;
+}
+
 void AIronveilGameMode::HandleMatchIsWaitingToStart()
 {
 	Super::HandleMatchIsWaitingToStart();
+	TryStartPreMatchCountdown();
+}
+
+void AIronveilGameMode::TryStartPreMatchCountdown()
+{
+	if (GetMatchState() != MatchState::WaitingToStart || GetWorldTimerManager().IsTimerActive(PreMatchTimer))
+	{
+		return;
+	}
+	// An empty dedicated server would otherwise start (and finish) a match with nobody in it.
+	if (IsDedicatedServer() && GetNumPlayers() < MinPlayersToStart)
+	{
+		UE_LOG(LogIronveil, Log, TEXT("Waiting for players: %d of %d connected."), GetNumPlayers(), MinPlayersToStart);
+		return;
+	}
 
 	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
 	{
@@ -353,6 +431,60 @@ void AIronveilGameMode::FinishMatch()
 	}
 
 	EndMatch();
+}
+
+void AIronveilGameMode::HandleMatchHasEnded()
+{
+	Super::HandleMatchHasEnded();
+
+	// Nobody on a dedicated server presses Restart, so it starts the next match itself after the results.
+	if (IsDedicatedServer() && ServerRestartDelay > 0.f)
+	{
+		UE_LOG(LogIronveil, Log, TEXT("Match over; restarting in %.0f s."), ServerRestartDelay);
+		GetWorldTimerManager().SetTimer(ServerRestartTimer, this, &ThisClass::HandleServerRestart, ServerRestartDelay, false);
+	}
+}
+
+void AIronveilGameMode::HandleServerRestart()
+{
+	RestartGame();
+}
+
+void AIronveilGameMode::LogServerStatus()
+{
+	const AIronveilGameState* IronveilGameState = GetIronveilGameState();
+	int32 HumansAlive = 0;
+	int32 BotsAlive = 0;
+	float PingSum = 0.f;
+	int32 PingCount = 0;
+	if (IronveilGameState)
+	{
+		for (const APlayerState* PlayerState : IronveilGameState->PlayerArray)
+		{
+			const AIronveilPlayerState* Participant = Cast<AIronveilPlayerState>(PlayerState);
+			if (!Participant)
+			{
+				continue;
+			}
+			if (Participant->IsABot())
+			{
+				BotsAlive += Participant->IsAlive() ? 1 : 0;
+				continue;
+			}
+			HumansAlive += Participant->IsAlive() ? 1 : 0;
+			PingSum += Participant->GetPingInMilliseconds();
+			++PingCount;
+		}
+	}
+
+	UE_LOG(LogIronveil, Log, TEXT("Server status: %s, %d connected, %d humans and %d bots alive, frame %.1f ms average / %.1f ms worst, ping %.0f ms average."),
+		*GetMatchState().ToString(), GetNumPlayers(), HumansAlive, BotsAlive,
+		FrameCount > 0 ? FrameSecondsSum / FrameCount * 1000.0 : 0.0, FrameSecondsMax * 1000.f,
+		PingCount > 0 ? PingSum / PingCount : 0.f);
+
+	FrameSecondsSum = 0.0;
+	FrameSecondsMax = 0.f;
+	FrameCount = 0;
 }
 
 void AIronveilGameMode::RequestRestart(AController* Requester)

@@ -120,6 +120,14 @@ void UMatchOverlayWidget::ShowPreMatch(int32 SecondsRemaining)
 	ApplyMode(EMatchOverlayMode::PreMatch);
 }
 
+void UMatchOverlayWidget::ShowWaitingForPlayers()
+{
+	SetContent(LOCTEXT("WaitingTitle", "Waiting for Players"), IronveilUIStyle::TextColor,
+		FText::GetEmpty(),
+		LOCTEXT("WaitingDetail", "The match starts when enough players have joined."));
+	ApplyMode(EMatchOverlayMode::PreMatch);
+}
+
 void UMatchOverlayWidget::ShowMenu()
 {
 	SetContent(LOCTEXT("MenuTitle", "Match Menu"), IronveilUIStyle::TextColor,

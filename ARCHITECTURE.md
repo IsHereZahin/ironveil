@@ -212,7 +212,14 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 - **Ammo:** The magazine replicates to its owner together with the last processed shot number. The owner shows the server's magazine minus its unconfirmed shots, so the counter never jumps back.
 - **Weapon state** skips the owner, who predicts its own equip and reload timers.
 - **Reload** is a reliable `ServerReload`. The server credits up to `MaxClientLatency` of the reload as already done, so both machines finish close together. A shot that arrives within `ReloadCompletionGrace` of the server's reload end completes it first. Ammo leaves the inventory only on the server.
-- **No lag compensation yet.** The server traces against current positions, so at high latency a moving target has to be led. Rewinding hitboxes is Phase 3.
+- **Lag compensation:** a remote player's shot is judged against where the other characters were on that player's screen, so they never have to lead a target to make up for their ping.
+  - **History:** every character has a `ULagCompensationComponent`. On the server it records the character's transform each frame for `LagCompensationHistorySeconds` (1 s).
+  - **Rewind:** `ServerFireShot` wraps the trace in an `FLagCompensationScope`. While it exists, every other character's hitboxes are moved to their interpolated past positions, and they move back when it ends. Only the query-only hitboxes move, so movement and physics are never affected. Bots and the listen host fire with no rewind, since they have no network delay.
+  - **How far back:** the shooter's round-trip ping plus `LagCompensationOffsetSeconds` (−0.05 s), capped at `MaxLagCompensationSeconds` (0.4 s).
+    - A shooter sees other players one round trip late: their update travels to the client, then the shot travels back. Clients only extrapolate other players between updates, and the visible body is the capsule, so there is no extra interpolation delay.
+    - The engine's ping also counts the frames an acknowledgement waits for, so it reads slightly high, hence the small negative offset. Both values were measured; see [Verification Status](#verification-status).
+    - The cap stops a deliberately slow connection from shooting far into the past. Above about 450 ms ping the compensation is partial.
+  - **Testing:** `ironveil.LagCompensation 0` (a cheat console variable) turns it off. At VeryVerbose, the server logs each rewind, and the shooter and the server both log what every shot traced, keyed by the shot's seed, so the two can be compared shot by shot.
 
 ### Inventory and Items
 
@@ -239,7 +246,8 @@ How the rules work:
 - Humans and bots are registered as participants with a team.
 - Nobody respawns. An elimination sets the victim's placement and credits the killer.
 - The match ends when one team or fewer is still alive. With the single-player rule `bEndMatchWhenAllHumansEliminated`, it also ends when the last human is eliminated.
-- Restart uses the engine's `RestartGame()` server travel, which is the same call a dedicated server would use. Any participant may request it through the controller's Server RPC.
+- Restart uses the engine's `RestartGame()` server travel, which keeps the map URL options. Any participant may request it through the controller's Server RPC, and a dedicated server calls it by itself `ServerRestartDelay` seconds after the results.
+- **Dedicated server start:** the countdown waits until `MinPlayersToStart` humans are connected (URL option `?MinPlayers=`), and the overlay shows "Waiting for Players" until then. Elsewhere it starts at once, because the host or the single player is already there.
 - **Late join:** A player who joins during the countdown spawns at the start. A player who joins mid-match spawns straight in with a fresh loadout, unless the match is already ending. A player who joins during results waits for the restart. A spawn point is claimed only when someone actually spawns there, because the engine also asks for one at login. A rejoining player reuses a player spawn rather than falling back to a bot spawn.
 - **Leaving:** A participant who logs out is removed, and the match end is re-checked.
 - **Kill feed:** Eliminations reach every machine through a reliable NetMulticast on the GameState. The results screen is rebuilt if the winner, placement or kills arrive after the match-state change.
@@ -282,7 +290,9 @@ UI only reads gameplay state, through getters, the GameState and the controller'
 
 ### Networking
 
-Two humans can play on a listen server: one game hosts and plays, the other joins. Bots and all rules run on the host.
+Players join either a listen server (one game hosts and plays, the others join) or a dedicated server (no local player; see [Run a Dedicated Server](#run-a-dedicated-server-current-engine)). Bots and all rules run on the server.
+
+- **Dedicated-server rules** live in `AIronveilGameMode` and apply only in `NM_DedicatedServer`: wait for `MinPlayersToStart` humans before the countdown, restart the match by itself after the results, and log joins, leaves and a periodic status line. A listen server and single player behave as before.
 
 - **Server-owned state replicates:** health and the dead state, match data, participant data, the inventory and magazine (owner only), the equipped weapon, and aim.
 - **Every outcome-changing path is gated on authority.** Damage is applied only on the server; clients only receive its results.
@@ -307,7 +317,7 @@ Persistence is deferred. Nothing is saved in Phase 1. Account data, progression 
 | Input | Reads devices, binds actions | — | No | — | — |
 | Movement | Simulates locally | Authoritative simulation | Yes (movement) | **Yes**, via saved moves with sprint and aim flags | Yes (CMC corrections) |
 | Aim / ADS | Sets locally | Uses it for spread | Yes (`bIsAiming`) | Yes | Yes (travels with each move) |
-| Shooting | Runs the fire loop, sends each shot, plays cosmetics | Validates the shot and traces it itself | Cosmetic events | Recoil, bloom, tracers and ammo | **Yes**: rate, ammo, origin, timestamp window. Rewind comes in Phase 3 |
+| Shooting | Runs the fire loop, sends each shot, plays cosmetics | Validates the shot and traces it itself against rewound hitboxes | Cosmetic events | Recoil, bloom, tracers and ammo | **Yes**: rate, ammo, origin, timestamp spacing; the rewind is capped |
 | Damage | Shows feedback | Authoritative pipeline | Results via health and RPCs | No | — |
 | Health | Displays it | Authoritative | Yes (pawn relevancy) | No | — |
 | Inventory | Displays it | Authoritative | Yes (owner only) | No | Yes (all changes are server-side) |
@@ -335,8 +345,8 @@ Persistence is deferred. Nothing is saved in Phase 1. Account data, progression 
 The following are intentionally deferred:
 
 - Host and Join buttons in the main menu (Phase 2 hosts and joins from the command line)
-- Lag compensation
-- Dedicated server target
+- A packaged dedicated server (Phase 3 Part B: needs a source-built engine; the target file is already in `Source/`)
+- Lag compensation for projectiles (hitscan is compensated)
 - Matchmaking and backend services
 - Accounts
 - Persistence
@@ -422,9 +432,59 @@ There are no Host or Join buttons yet, so both games start from the command line
 Notes:
 
 - The countdown is three seconds, so the client usually joins mid-match and spawns straight in.
-- Humans are one team against the bots. To let the two humans damage each other, add `-ExecCmds="set IronveilGameMode bFriendlyFire true"` to the host.
+- Humans are one team against the bots. To let the two humans damage each other, add `?FriendlyFire=1` to the host's map URL. The other [server URL options](#server-url-options) work here too.
 - To simulate a 150 ms ping with 2% packet loss, add `-PktLag=75 -PktLoss=2` to both games. Each machine delays its own outgoing packets by 75 ms.
 - Play-in-Editor with two players and *Play As Listen Server* should also work, but it has not been tested.
+
+### Run a Dedicated Server (Current Engine)
+
+The launcher engine cannot package a server, but the editor binaries can run the game as a real dedicated server: no local player, no rendering, and net mode `NM_DedicatedServer`. It loads uncooked content, so it is for development only.
+
+1. Start the server. `-log` opens a console window with the server log:
+   ```
+   "<UE>\Engine\Binaries\Win64\UnrealEditor.exe" "D:\learning purposes\ironveil\Ironveil.uproject" "/Engine/Maps/Templates/Template_Default?game=Elimination?Bots=2" -server -log
+   ```
+2. Connect clients exactly as for a listen server: `127.0.0.1` on the same PC, the server PC's LAN address from another PC, or `10.0.2.2` from the Android emulator. The server listens on UDP port 7777. The first time, Windows Firewall asks whether to allow it.
+3. To stop the server, close its console window.
+
+What the server does on its own:
+
+- It waits in "Waiting for Players" until `MinPlayers` humans have joined, then runs the countdown.
+- After the results it restarts the match after `ServerRestartDelay` (15 s). The URL options carry over.
+- Every `ServerStatusInterval` (30 s) it logs a status line (match state, players connected, humans and bots alive, frame time, average ping). It also logs each join and leave.
+
+#### Server URL Options
+
+Append these to the map URL, on a dedicated or listen server:
+
+| Option | Effect | Default |
+|---|---|---|
+| `?Bots=N` | Number of bots (limited by the map's bot spawns) | 5 |
+| `?MinPlayers=N` | Dedicated server: humans needed before the countdown starts | 1 |
+| `?FriendlyFire=1` | Humans can damage each other (`?FriendlyFire=0` turns it off) | Off |
+
+Lag compensation can be switched off for comparison with `-ExecCmds="ironveil.LagCompensation 0"` on the server (Development builds).
+
+### Build a Packaged Server (Phase 3 Part B)
+
+A packaged `IronveilServer` needs Unreal built from source. These steps need you, and are not done yet:
+
+1. **Get access to the source.** Sign in at epicgames.com, open **Account → Apps and Accounts**, and link your GitHub account. Then accept the email invitation to the *EpicGames* organisation on GitHub.
+2. **Free disk space.** The source, its dependencies and a full build need about 200 GB on one drive.
+3. **Get and build the engine** (several hours):
+   ```
+   git clone --depth 1 --branch 5.8.4-release https://github.com/EpicGames/UnrealEngine.git D:\UnrealEngine
+   cd D:\UnrealEngine
+   Setup.bat
+   GenerateProjectFiles.bat
+   Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -WaitMutex
+   ```
+4. **Point the project at it.** Right-click `Ironveil.uproject`, choose **Switch Unreal Engine version**, and pick the source build.
+5. **Package the server:**
+   ```
+   D:\UnrealEngine\Engine\Build\BatchFiles\RunUAT.bat BuildCookRun -project="D:\learning purposes\ironveil\Ironveil.uproject" -platform=Win64 -server -serverplatform=Win64 -noclient -serverconfig=Development -build -cook -stage -pak -archive -archivedirectory="D:\learning purposes\ironveil\Saved\PackagedServer" -unattended
+   ```
+6. **Run it:** `IronveilServer.exe "/Engine/Maps/Templates/Template_Default?game=Elimination?Bots=2" -log`, then connect two packaged clients for the exit check.
 
 ### Build for Android
 
@@ -480,7 +540,6 @@ Notes:
 | Phase 2 late join and leaving | Pass. Mid-match joins and rejoins spawn at player spawns. A client that quits leaves the host's match running. When the host goes to the main menu, the client gets "Host has left the game" and returns to the menu with no errors |
 | Phase 1 regression after Phase 2 | Pass, in single player. Firing, ammo, death, Defeat results, restart and return to the main menu work |
 | How Phase 2 was tested | Unattended, on this PC: a listen-server host and a client, both windowless (`-RenderOffScreen`), driven by `ironveil.TestCommands` scripts and in-game screenshots. For the hit checks the client's recoil was set to zero (`set WeaponDef_AssaultRifle Recoil (...)`), so its aim stayed level. For the tracer screenshots, beams were lengthened with `set WeaponTracer BeamDuration 1.5`. No person played these sessions |
-
 | Phase 2.5 build | Android packages (arm64 and x86_64 APKs) with 0 cook errors. Both PC targets compile with no compiler warnings |
 | Phase 2.5 exit check 2: install, launch, main menu by touch | Pass, on the Android emulator (Pixel 6 profile, Android 16, `-gpu host` on the PC's GTX 1650). Start match, the match menu and its Resume and Main menu buttons all work by touch |
 | Phase 2.5 exit check 3: touch controls | Pass, with injected touches. The stick moves, drag turns the view, both Fire buttons fire at the rifle's rate, Reload, Aim on and off, and Menu all work. Sprint and Jump press their keys the same way; on PC, the keys they send gave 500 → 850 → 500 cm/s and an upward jump |
@@ -489,5 +548,11 @@ Notes:
 | Phase 2.5 exit check 6: logs | Pass. No game errors or ensures in the Android or PC logs |
 | Phase 2.5 exit check 7: real phone | Not done yet. Frame rate and touch feel need a real phone. The emulator renders through the PC's GPU and runs slowly, so its frame rate means nothing |
 | Found and fixed during Phase 2.5 | The shot timestamp window rejected every shot from a client whose copy of the server clock ran 0.7 s ahead after a server hitch. Fire rate is now held by a server-clock budget, rechecked on PC at 150 ms ping and 2% loss with 90 of 90 shots accepted |
+| Phase 3 Part A build | Both PC targets compile with no compiler warnings. Android packages with the Phase 3 code |
+| Phase 3 dedicated server (editor binaries, `-server`) | Pass. The server waited, and the Android client showed "Waiting for Players", until `MinPlayers` (2) had joined. Then the countdown ran and the PC client killed the Android player (friendly fire on). Results showed, and 15 s later the server restarted by itself with `Bots`, `MinPlayers` and `FriendlyFire` kept. When the PC client left, the match ended and the server waited again. Joins, leaves and the 30 s status line were logged. No game errors or ensures on the server, the PC client or Android |
+| Phase 3 lag compensation | Pass, measured shot by shot. A target strafed across a shooter's fixed line of fire, and the shooter's and server's traces were paired by shot seed. At 150 ms and 300 ms emulated ping with 2% loss: with it off, the server agreed with 0 of 24 hits the shooter saw; with it on, 22 of 31, and every remaining disagreement was within one shot (0.1 s) |
+| Found and fixed during Phase 3 | The planned rewind (ping + 0.1 s for interpolation) went too far: the server agreed with only 2 of 12 hits. Clients do not draw other players in the past, so there is no interpolation delay. A sweep of fixed rewinds at 150 ms ping put the best value at about 0.15–0.17 s. Comparing with 300 ms ping showed it tracks the full ping minus about 60 ms, so the rewind is now ping − 0.05 s |
+| Phase 1 and 2 regression after Phase 3 | Pass. Single player: the countdown starts at once, the bots kill the player, and Defeat shows. Listen server: the countdown starts at once, the client joins mid-match, and 27 of its shots were accepted, rewound by 28–49 ms |
+| Not tested in Phase 3 | The packaged server (Part B). That the server draws no cosmetics was checked in code (`ShouldPlayCosmetics` is false in `NM_DedicatedServer`), not counted at run time |
 
 A phase is complete only when its exit checks in [ROADMAP.md](ROADMAP.md) pass on a real build.

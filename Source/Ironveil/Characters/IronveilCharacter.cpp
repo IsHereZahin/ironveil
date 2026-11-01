@@ -4,6 +4,7 @@
 #include "Characters/IronveilCharacterMovementComponent.h"
 #include "Combat/DamagePipeline.h"
 #include "Combat/HealthComponent.h"
+#include "Combat/LagCompensation.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
@@ -100,6 +101,7 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	Equipment = CreateDefaultSubobject<UEquipmentComponent>(TEXT("Equipment"));
+	LagCompensation = CreateDefaultSubobject<ULagCompensationComponent>(TEXT("LagCompensation"));
 }
 
 void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -114,6 +116,7 @@ void AIronveilCharacter::BeginPlay()
 	Super::BeginPlay();
 
 	DefaultCameraHeight = FirstPersonCamera->GetRelativeLocation().Z;
+	LagCompensation->SetHitboxes({ BodyHitbox, HeadHitbox });
 	Health->OnDeath.AddUObject(this, &ThisClass::HandleDeath);
 	Health->OnDeathStateChanged.AddUObject(this, &ThisClass::HandleDeathStateChanged);
 	ApplyTeamColor();

@@ -28,6 +28,8 @@ class IRONVEIL_API UMatchOverlayWidget : public UUserWidget
 
 public:
 	void ShowPreMatch(int32 SecondsRemaining);
+	/** Before the countdown, while a dedicated server waits for enough players. */
+	void ShowWaitingForPlayers();
 	void ShowMenu();
 	void ShowResults(const FText& Title, const FLinearColor& TitleColor, const FText& Subtitle, const FText& Detail);
 	void Hide();

@@ -2,13 +2,17 @@
 
 #include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacter.h"
+#include "Combat/LagCompensation.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Core/IronveilSettings.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Sound/SoundBase.h"
@@ -31,6 +35,12 @@ namespace
 		Mesh->SetRelativeScale3D(FVector(0.5f, 0.06f, 0.1f));
 		IronveilPlaceholderArt::MakeCosmetic(Mesh);
 	}
+
+	TAutoConsoleVariable<int32> CVarLagCompensation(
+		TEXT("ironveil.LagCompensation"),
+		1,
+		TEXT("1 (default): the server rewinds targets' hitboxes to what a remote shooter saw. 0: trace against current positions (for comparison tests)."),
+		ECVF_Cheat);
 
 	/** Knuth multiplicative hash: well-spread seeds from a simple counter both sides can track. */
 	int32 MakeShotSeed(int32 ShotId)
@@ -351,10 +361,31 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	Context.MuzzleLocation = GetMuzzleLocation();
 	Context.SpreadDegrees = GetCurrentSpread();
 	Context.Seed = MakeShotSeed(Request.ShotId);
-	ResolveShot(Context);
+	{
+		// Judge the shot against where targets were on the shooter's screen, not where they are now.
+		const double RewindSeconds = GetLagCompensationSeconds();
+		const FLagCompensationScope Rewind(GetWorld(), GetWorld()->GetTimeSeconds() - RewindSeconds, GetOwner());
+		UE_LOG(LogIronveil, VeryVerbose, TEXT("%s rewound shot %d by %.0f ms."), *GetName(), Request.ShotId, RewindSeconds * 1000.0);
+		ResolveShot(Context);
+	}
 
 	AddBloom();
 	PlaySound(Definition->Presentation.FireSound);
+}
+
+double AIronveilWeapon::GetLagCompensationSeconds() const
+{
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	const APlayerState* ShooterState = Character ? Character->GetPlayerState() : nullptr;
+	if (!ShooterState || CVarLagCompensation.GetValueOnGameThread() == 0)
+	{
+		return 0.0;
+	}
+
+	// The shooter saw targets about one round trip ago (see UIronveilSettings::LagCompensationOffsetSeconds).
+	const UIronveilSettings* Settings = GetDefault<UIronveilSettings>();
+	const double Seconds = ShooterState->GetPingInMilliseconds() / 1000.0 + Settings->LagCompensationOffsetSeconds;
+	return FMath::Clamp(Seconds, 0.0, static_cast<double>(Settings->MaxLagCompensationSeconds));
 }
 
 const TCHAR* AIronveilWeapon::ValidateShotRequest(const FWeaponShotRequest& Request) const

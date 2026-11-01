@@ -37,6 +37,9 @@ class IRONVEIL_API AIronveilGameState : public AGameState
 public:
 	float GetPreMatchSecondsRemaining() const;
 
+	/** False while a dedicated server is still waiting for enough players to start the countdown. */
+	bool IsPreMatchCountdownRunning() const { return PreMatchEndTime > 0.0; }
+
 	/** INDEX_NONE until the match ends, or when it ends without a winning team. */
 	int32 GetWinningTeam() const { return WinningTeam; }
 
