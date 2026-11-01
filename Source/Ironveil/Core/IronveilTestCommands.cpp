@@ -42,6 +42,28 @@ namespace
 			}), FMath::Max(FCString::Atof(*Delay), 0.01f), false);
 		}
 	}
+
+	// One-shot timers that re-arm themselves: a looping timer cleared from its own callback would destroy the
+	// callback's captures while it is still running.
+	void PollForHUDScript(APlayerController* Controller, int32 ChecksLeft)
+	{
+		const FString Commands = CVarHUDTestCommands.GetValueOnGameThread();
+		if (!Commands.IsEmpty())
+		{
+			ScheduleSteps(Controller, Commands);
+			return;
+		}
+		if (ChecksLeft <= 0)
+		{
+			return;
+		}
+
+		FTimerHandle Handle;
+		Controller->GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Controller, [Controller, ChecksLeft]()
+		{
+			PollForHUDScript(Controller, ChecksLeft - 1);
+		}), 0.1f, false);
+	}
 }
 #endif
 
@@ -61,17 +83,6 @@ void IronveilTestCommands::Schedule(APlayerController* Controller, EScript Scrip
 
 	// -ExecCmds sets the variables only after the first map has begun play, which is when the first HUD opens, so
 	// the HUD script is looked for again for a moment. Its times count from when it is found.
-	TSharedRef<int32> ChecksLeft = MakeShared<int32>(20);
-	TSharedRef<FTimerHandle> Poll = MakeShared<FTimerHandle>();
-	Controller->GetWorldTimerManager().SetTimer(*Poll, FTimerDelegate::CreateWeakLambda(Controller, [Controller, ChecksLeft, Poll]()
-	{
-		const FString Commands = CVarHUDTestCommands.GetValueOnGameThread();
-		if (Commands.IsEmpty() && --(*ChecksLeft) > 0)
-		{
-			return;
-		}
-		Controller->GetWorldTimerManager().ClearTimer(*Poll);
-		ScheduleSteps(Controller, Commands);
-	}), 0.1f, true);
+	PollForHUDScript(Controller, 20);
 #endif
 }

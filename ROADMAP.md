@@ -95,7 +95,7 @@ Each phase builds on the same codebase. A phase is done only when its exit check
 The work is split in two, because only a source-built engine can package a server:
 
 - **Part A (current engine):** lag compensation, the dedicated-server rules (waiting for players, automatic restart, status logging), the server URL options and the server target file. It is tested by running the game as a real dedicated server from the editor binaries (`-server`), with PC and Android-emulator clients.
-- **Part B (source-built engine):** build Unreal from source, package `IronveilServer`, and run the exit check above. It needs a GitHub account linked to the Epic account and about 200 GB of free disk space.
+- **Part B (source-built engine):** build Unreal from source, package `IronveilServer`, and run the exit check above. It needs a GitHub account linked to the Epic account. With only the Windows dependencies and no debug info, it used about 85 GB on drive C: 71 GB for the engine and 15 GB for the project copy that builds the server. The launcher engine still builds both clients, so the server runs with `-networkversionoverride=55116800` (see [ARCHITECTURE.md](ARCHITECTURE.md#build-a-packaged-server-phase-3-part-b)).
 
 ## Phase 4: Small Multiplayer Match
 

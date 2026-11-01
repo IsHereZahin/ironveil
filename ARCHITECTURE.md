@@ -363,7 +363,7 @@ Persistence is deferred. Nothing is saved in Phase 1. Account data, progression 
 The following are intentionally deferred:
 
 - Host and Join buttons in the main menu (Phase 2 hosts and joins from the command line)
-- A packaged dedicated server (Phase 3 Part B: needs a source-built engine; the target file is already in `Source/`)
+- A Linux dedicated server, which most VPS hosts run (the Windows server is packaged; Linux needs Unreal's cross-compile toolchain and the Linux dependencies)
 - Lag compensation for projectiles (hitscan is compensated)
 - Matchmaking and backend services
 - Accounts
@@ -487,24 +487,41 @@ Lag compensation can be switched off for comparison with `-ExecCmds="ironveil.La
 
 ### Build a Packaged Server (Phase 3 Part B)
 
-A packaged `IronveilServer` needs Unreal built from source. These steps need you, and are not done yet:
+A packaged `IronveilServer` needs Unreal built from source. The launcher engine still builds the editor, the Windows client and the Android client. On this PC the source engine is in `C:\UE_5.8_Source` and is used only for the server.
 
 1. **Get access to the source.** Sign in at epicgames.com, open **Account → Apps and Accounts**, and link your GitHub account. Then accept the email invitation to the *EpicGames* organisation on GitHub.
-2. **Free disk space.** The source, its dependencies and a full build need about 200 GB on one drive.
-3. **Get and build the engine** (several hours):
+2. **Get the engine source** (about 11 GB):
    ```
-   git clone --depth 1 --branch 5.8.4-release https://github.com/EpicGames/UnrealEngine.git D:\UnrealEngine
-   cd D:\UnrealEngine
-   Setup.bat
-   GenerateProjectFiles.bat
-   Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -WaitMutex
+   git clone --depth 1 --branch 5.8.4-release https://github.com/EpicGames/UnrealEngine.git C:\UE_5.8_Source
    ```
-4. **Point the project at it.** Right-click `Ironveil.uproject`, choose **Switch Unreal Engine version**, and pick the source build.
-5. **Package the server:**
+3. **Download the binary dependencies for Windows only.** `Setup.bat` downloads every platform's files (about 91 GB). It also installs prerequisites behind an administrator prompt and registers the engine, which a PC with the launcher engine and Visual Studio does not need. Instead, run its downloader with the unused platforms left out (about 35 GB):
    ```
-   D:\UnrealEngine\Engine\Build\BatchFiles\RunUAT.bat BuildCookRun -project="D:\learning purposes\ironveil\Ironveil.uproject" -platform=Win64 -server -serverplatform=Win64 -noclient -serverconfig=Development -build -cook -stage -pak -archive -archivedirectory="D:\learning purposes\ironveil\Saved\PackagedServer" -unattended
+   cd C:\UE_5.8_Source
+   Engine\Binaries\DotNET\GitDependencies\win-x64\GitDependencies.exe --exclude=Mac --exclude=Linux --exclude=LinuxArm64 --exclude=LinuxAArch64 --exclude=Unix --exclude=TVOS --exclude=VisionOS --exclude=Android --exclude=HoloLens --exclude=osx --exclude=osx64 --exclude=WinArm64 --exclude=arm64 --exclude=x86_64-unknown-linux-gnu --exclude=aarch64-unknown-linux-gnueabi --exclude=MetaHumanCharacter --exclude=MetaHumanAnimator --exclude=MetaHumanCoreTechLib --exclude=MetaHumanCoreML --exclude=ToolTips --exclude=PropertyNames
    ```
-6. **Run it:** `IronveilServer.exe "/Engine/Maps/Templates/Template_Default?game=Elimination?Bots=2" -log`, then connect two packaged clients for the exit check.
+   - Do not exclude `Apple` or `IOS`. The Windows shader compiler needs a file from `Apple`, and the packaging tool compiles its iOS scripts on every run.
+   - This PC excluded `IOS` and then fetched only the 22 files the packaging tool needs, which saves 3.2 GB.
+4. **Make a copy of the project for the source engine:**
+   ```
+   git clone "D:\learning purposes\ironveil" C:\IronveilServerBuild
+   ```
+   Building the project with the source engine writes its own `UnrealEditor-Ironveil.dll`, which the launcher editor cannot load. The copy keeps that DLL out of the main project. After each commit, run `git pull` in the copy.
+5. **Build the engine tools and the editor** (5.3 hours on a Ryzen 5 5600G). `-NoDebugInfo` saves tens of gigabytes. No project files or engine switching are needed, because each engine's `RunUAT` uses that engine:
+   ```
+   Engine\Build\BatchFiles\Build.bat ShaderCompileWorker Win64 Development -WaitMutex -NoDebugInfo
+   Engine\Build\BatchFiles\Build.bat UnrealPak Win64 Development -WaitMutex -NoDebugInfo
+   Engine\Build\BatchFiles\Build.bat IronveilEditor Win64 Development -Project="C:\IronveilServerBuild\Ironveil.uproject" -WaitMutex -NoDebugInfo
+   ```
+6. **Package the server.** The first package takes about 2.5 hours, and later ones take a few minutes. With full debug info, the server build would need an estimated 20 GB more:
+   ```
+   C:\UE_5.8_Source\Engine\Build\BatchFiles\RunUAT.bat BuildCookRun -project="C:\IronveilServerBuild\Ironveil.uproject" -platform=Win64 -server -serverplatform=Win64 -noclient -serverconfig=Development -build -cook -stage -pak -archive -archivedirectory="C:\IronveilServerBuild\Saved\PackagedServer" -nocompileeditor -unattended -ubtargs=-NoDebugInfo
+   ```
+7. **Run it:**
+   ```
+   C:\IronveilServerBuild\Saved\PackagedServer\WindowsServer\IronveilServer.exe "/Engine/Maps/Templates/Template_Default?game=Elimination?Bots=2?MinPlayers=2" -networkversionoverride=55116800 -log
+   ```
+   - **`-networkversionoverride=55116800` is required.** A source build reports network changelist 0. The launcher-built clients report 55116800, the compatible changelist of Unreal 5.8. Without the override, the server turns them away with "incompatible version of the game". Both engines are the same 5.8.4 release, so this is safe. If the clients are ever built with the source engine too, leave the override out.
+   - Clients connect as before (see [Run a Dedicated Server](#run-a-dedicated-server-current-engine)). The packaged client is `Saved\Packaged\Windows\Ironveil.exe 127.0.0.1`. The first time the server runs on all network interfaces, Windows Firewall usually asks whether to allow it. Allow it on private networks for a LAN game. Add `-multihome=127.0.0.1` to keep the server reachable from this PC only, as the tests did.
 
 ### Build for Android
 
@@ -573,7 +590,11 @@ A packaged `IronveilServer` needs Unreal built from source. These steps need you
 | Phase 3 lag compensation | Pass, measured shot by shot. A target strafed across a shooter's fixed line of fire, and the shooter's and server's traces were paired by shot seed. At 150 ms and 300 ms emulated ping with 2% loss: with it off, the server agreed with 0 of 24 hits the shooter saw; with it on, 22 of 31, and every remaining disagreement was within one shot (0.1 s) |
 | Found and fixed during Phase 3 | The planned rewind (ping + 0.1 s for interpolation) went too far: the server agreed with only 2 of 12 hits. Clients do not draw other players in the past, so there is no interpolation delay. A sweep of fixed rewinds at 150 ms ping put the best value at about 0.15–0.17 s. Comparing with 300 ms ping showed it tracks the full ping minus about 60 ms, so the rewind is now ping − 0.05 s |
 | Phase 1 and 2 regression after Phase 3 | Pass. Single player: the countdown starts at once, the bots kill the player, and Defeat shows. Listen server: the countdown starts at once, the client joins mid-match, and 27 of its shots were accepted, rewound by 28–49 ms |
-| Not tested in Phase 3 | The packaged server (Part B). That the server draws no cosmetics was checked in code (`ShouldPlayCosmetics` is false in `NM_DedicatedServer`), not counted at run time |
+| Phase 3 Part B build | Unreal 5.8.4 built from source (engine tools and the editor, no debug info). `IronveilServer` packages with 0 cook errors and 0 warnings. The Windows client and the Android APKs, built from the same commit with the launcher engine, package with 0 errors |
+| Phase 3 exit check: a packaged server and two packaged clients play a full match | Pass, on one PC over loopback (`127.0.0.1`), all windowless. The server waited, and the first client showed "1 / 2 Players", until the second client joined; then the countdown ran. With friendly fire on and no bots, the shooter's five hits were applied on the server and Victory showed with 1 elimination. The eliminated player also saw Victory, at placement #2, because humans are one team. 15 s later the server restarted by itself, both clients rejoined, and a second full match ran the same way. No errors in the server log or either client log |
+| Phase 3 packaged server with the Android client | Pass. The Android emulator joined first, with the same version checksum as the server, and showed "Waiting for Players". It then played two full matches against the packaged PC client and started a third. When the PC client left mid-match, the server ended the match and restarted. No game errors on Android |
+| Found and fixed during Part B | A source-built engine reports network changelist 0, so the server turned away the launcher-built clients as an "incompatible version"; the server now runs with `-networkversionoverride=55116800`. Separately, the `ironveil.HUDTestCommands` poll timer cleared itself from inside its own callback, which freed the callback's captures while it was running and crashed a packaged client; the poll is now a one-shot timer that re-arms itself |
+| Not tested in Phase 3 | Two separate PCs on a real LAN, or a VPS: the exit check ran on one PC over loopback. That the server draws no cosmetics was checked in code (`ShouldPlayCosmetics` is false in `NM_DedicatedServer`), not counted at run time |
 | UI overhaul build | Both PC targets compile with no compiler warnings. Android packages with 0 errors, and the fonts and their licences are staged inside the package |
 | UI overhaul screens | Checked from windowless screenshots on PC: main menu and its intro, countdown, Waiting for Players, HUD in a fight, reload bar, damage arc, vignette and health trail, death banner and kill feed, hit and kill markers, match menu, Victory, Defeat, and the touch layout with Aim and Sprint lit. On the Android emulator: menu, touch HUD while firing, the Aim highlight, low ammo, Defeat. The fonts load on both. No errors in any log |
 | Regression after the UI overhaul | Single player (death, then Defeat), listen server (27 of the client's shots accepted), dedicated server (waiting, a friendly-fire kill, Victory) |
