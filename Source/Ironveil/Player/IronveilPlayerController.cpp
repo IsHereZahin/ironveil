@@ -1,6 +1,7 @@
 #include "Player/IronveilPlayerController.h"
 
 #include "Characters/IronveilCharacter.h"
+#include "Characters/IronveilCharacterMovementComponent.h"
 #include "Combat/DamageTypes.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilTravel.h"
@@ -89,6 +90,15 @@ void AIronveilPlayerController::SetupInputComponent()
 	EnhancedInput->BindAction(Config->Fire, ETriggerEvent::Completed, this, &ThisClass::HandleFireCompleted);
 	EnhancedInput->BindAction(Config->Reload, ETriggerEvent::Started, this, &ThisClass::HandleReload);
 	EnhancedInput->BindAction(Config->Menu, ETriggerEvent::Started, this, &ThisClass::HandleMenu);
+
+	if (Config->AimToggle)
+	{
+		EnhancedInput->BindAction(Config->AimToggle, ETriggerEvent::Started, this, &ThisClass::HandleAimToggle);
+	}
+	if (Config->SprintToggle)
+	{
+		EnhancedInput->BindAction(Config->SprintToggle, ETriggerEvent::Started, this, &ThisClass::HandleSprintToggle);
+	}
 }
 
 void AIronveilPlayerController::AcknowledgePossession(APawn* P)
@@ -245,6 +255,100 @@ void AIronveilPlayerController::HandleMenu()
 	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
 	{
 		IronveilHUD->ToggleMatchMenu();
+	}
+}
+
+void AIronveilPlayerController::HandleAimToggle()
+{
+	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
+	if (!IronveilCharacter)
+	{
+		return;
+	}
+	if (IronveilCharacter->IsAiming())
+	{
+		IronveilCharacter->StopAim();
+	}
+	else
+	{
+		IronveilCharacter->StartAim();
+	}
+}
+
+void AIronveilPlayerController::HandleSprintToggle()
+{
+	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
+	const UIronveilCharacterMovementComponent* Movement = IronveilCharacter ? IronveilCharacter->GetIronveilMovement() : nullptr;
+	if (!Movement)
+	{
+		return;
+	}
+	if (Movement->WantsToSprint())
+	{
+		IronveilCharacter->StopSprint();
+	}
+	else
+	{
+		IronveilCharacter->StartSprint();
+	}
+}
+
+bool AIronveilPlayerController::InputTouch(const FTouchId TouchId, const ETouchType::Type Type, const FVector2D& TouchLocation, const float Force, const uint64 Timestamp)
+{
+	if (HandleLookTouch(TouchId, Type, TouchLocation))
+	{
+		return true;
+	}
+	return Super::InputTouch(TouchId, Type, TouchLocation, Force, Timestamp);
+}
+
+bool AIronveilPlayerController::HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation)
+{
+	int32 ViewportWidth = 0;
+	int32 ViewportHeight = 0;
+	GetViewportSize(ViewportWidth, ViewportHeight);
+	if (ViewportHeight <= 0)
+	{
+		return false;
+	}
+
+	const bool bIsLookTouch = LookTouch.IsSet() && LookTouch.GetValue() == TouchId;
+	switch (Type)
+	{
+	case ETouchType::Began:
+		if (LookTouch.IsSet() || !IsGameplayInputAllowed() || TouchLocation.X < ViewportWidth * TouchLookStartFraction)
+		{
+			return false;
+		}
+		LookTouch = TouchId;
+		LastLookTouchLocation = TouchLocation;
+		return true;
+
+	case ETouchType::Moved:
+		if (!bIsLookTouch)
+		{
+			return false;
+		}
+		if (IsGameplayInputAllowed())
+		{
+			// Dragging up looks up; screen Y grows downward.
+			const FVector2D Degrees = (TouchLocation - LastLookTouchLocation) / ViewportHeight * TouchLookSensitivity;
+			AddYawInput(Degrees.X);
+			AddPitchInput(-Degrees.Y);
+		}
+		LastLookTouchLocation = TouchLocation;
+		return true;
+
+	case ETouchType::Ended:
+		if (!bIsLookTouch)
+		{
+			return false;
+		}
+		LookTouch.Reset();
+		return true;
+
+	default:
+		return bIsLookTouch;
 	}
 }
 

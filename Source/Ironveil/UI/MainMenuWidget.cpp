@@ -8,6 +8,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/TouchControls.h"
 
 #define LOCTEXT_NAMESPACE "IronveilMainMenu"
 
@@ -53,16 +54,17 @@ void UMainMenuWidget::BuildDefaultLayout()
 	};
 
 	AddCentered(MakeText(WidgetTree, LOCTEXT("Title", "Ironveil"), 72, TextColor, /*bBold*/ true), 0.f);
-	AddCentered(MakeText(WidgetTree, LOCTEXT("Subtitle", "Phase 1 prototype: single-player test range"), 20, MutedTextColor), 4.f);
+	AddCentered(MakeText(WidgetTree, LOCTEXT("Subtitle", "Prototype: test range"), 20, MutedTextColor), 4.f);
 
 	StartMatchButton = MakeButton(WidgetTree, LOCTEXT("StartMatch", "Start match"));
 	AddCentered(StartMatchButton, 48.f);
 	QuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit"));
 	AddCentered(QuitButton, 12.f);
 
-	UTextBlock* Controls = MakeText(WidgetTree,
-		LOCTEXT("Controls", "WASD move  |  Mouse look  |  Shift sprint  |  Space jump  |  RMB aim  |  LMB fire  |  R reload  |  Esc or M menu"),
-		14, MutedTextColor);
+	const FText ControlsText = IronveilTouchControls::ShouldShow()
+		? LOCTEXT("TouchControls", "Left stick move  |  Drag on the right to look  |  On-screen buttons fire, aim, sprint, jump and reload")
+		: LOCTEXT("Controls", "WASD move  |  Mouse look  |  Shift sprint  |  Space jump  |  RMB aim  |  LMB fire  |  R reload  |  Esc or M menu");
+	UTextBlock* Controls = MakeText(WidgetTree, ControlsText, 14, MutedTextColor);
 	AddCentered(Controls, 48.f);
 }
 

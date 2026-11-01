@@ -2,6 +2,7 @@
 
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
@@ -38,6 +39,16 @@ UMaterialInterface* IronveilPlaceholderArt::ShapeMaterial()
 UMaterialInterface* IronveilPlaceholderArt::GridMaterial()
 {
 	return LoadEngineAsset<UMaterialInterface>(TEXT("/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial"));
+}
+
+UTexture2D* IronveilPlaceholderArt::TouchControlBackground()
+{
+	return LoadEngineAsset<UTexture2D>(TEXT("/Engine/MobileResources/HUD/VirtualJoystick_Background.VirtualJoystick_Background"));
+}
+
+UTexture2D* IronveilPlaceholderArt::TouchControlThumb()
+{
+	return LoadEngineAsset<UTexture2D>(TEXT("/Engine/MobileResources/HUD/VirtualJoystick_Thumb.VirtualJoystick_Thumb"));
 }
 
 void IronveilPlaceholderArt::MakeCosmetic(UStaticMeshComponent* Mesh)

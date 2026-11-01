@@ -2,7 +2,7 @@
 
 Ironveil is the codename for an original online multiplayer shooter that is meant to grow into a battle royale. This document records the engine decision, how the code is organised, and how each system is expected to evolve from today's single-player build into an authoritative-server game.
 
-**Current phase:** Phase 2, the two-client multiplayer prototype on a listen server. Phase 1 (foundation and single-player prototype) is complete. See [ROADMAP.md](ROADMAP.md).
+**Current phase:** Phase 2.5, mobile bring-up on Android. The target platform is mobile, Android first. Phase 1 (foundation and single-player prototype) and Phase 2 (two-client multiplayer on a listen server) are complete. See [ROADMAP.md](ROADMAP.md).
 
 **Verification status:** Both phases compile and were tested on real builds. See [Verification Status](#verification-status) for exactly what was tested and how.
 
@@ -45,7 +45,7 @@ Reasons, in priority order:
 Costs that were accepted with this choice:
 
 - C++ iteration is slower than C#, and Unreal's learning curve is steeper.
-- Mobile performance needs early profiling. This document does not promise mobile parity.
+- Mobile is the target platform, and phones are far slower than the development PC. Every phase from 2.5 on is checked on Android: the emulator for correctness, and real phones for performance.
 - **Dedicated server builds need a source-built engine,** because the launcher build cannot build server targets. This is planned for Phase 3 and does not affect Phase 1 or Phase 2, which use listen servers or Play-in-Editor multi-client.
 - The development PC uses a GTX 1650 with 4 GB of VRAM. Use the Medium or Low editor scalability preset, and consider Lumen Lite, which is new in 5.8.
 
@@ -126,7 +126,15 @@ ironveil/
 
 **Today:** If no input config asset is assigned on the controller, `UIronveilInputConfig::CreateDefault` builds the actions and key bindings in code. Keyboard, mouse and gamepad are all covered. This lets the project run without any binary assets.
 
-**Later:** You author `IA_*` and `IMC_*` assets, create a `DA_InputConfig`, and assign it to the controller. Player key remapping then uses Enhanced Input user settings. Touch controls for mobile are added as another mapping context. The controller's binding code does not change.
+**Touch:** On phones (and on PC with `-faketouches`), `AIronveilHUD` shows on-screen controls built by `UI/TouchControls`.
+
+- **No new input mappings.** The controls are the engine's virtual joystick (`UTouchInterface`), built at runtime from engine art, and they press the same gamepad keys a controller would. So the existing mappings drive gameplay.
+- **Toggles.** Touch adds two optional actions, `AimToggle` (gamepad Y) and `SprintToggle` (gamepad LB), because holding aim or sprint needs too many fingers on a phone.
+- **Drag to look.** A drag on the right of the screen that misses the controls turns the view, through `AIronveilPlayerController::InputTouch`. `TouchLookSensitivity` is the number of degrees per screen-height of drag.
+- **HUD layout.** In touch mode the HUD moves health and ammo to the top left, and the controls hide while a menu is open.
+- **Placement is a first pass,** to be tuned on real phones.
+
+**Later:** You author `IA_*` and `IMC_*` assets, create a `DA_InputConfig`, and assign it to the controller. Player key remapping then uses Enhanced Input user settings. The controller's binding code does not change.
 
 Input never contains gameplay logic. The controller translates input into *intents* on the pawn, and AI calls the same intents directly.
 
@@ -196,11 +204,14 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 **Networked fire:** The machine that controls the weapon runs the fire loop: the server for bots and the host, and the owning client for a remote player.
 
 - **The remote client predicts.** Recoil, bloom, tracers and the magazine count respond immediately. Each shot goes to the server as `ServerFireShot`, a reliable RPC carrying a timestamp on the synced server clock, the view origin, the aim direction and a shot number. The shot number derives the spread seed.
-- **The server validates, then resolves the shot itself.** It checks that the owner is alive and the weapon is ready, that the magazine has ammo, that the shot numbers increase, and that the origin is within `MaxShotOriginError` of the shooter's eyes. Timestamps must be spaced by the fire interval, and must sit between `MaxClientLatency` behind and `MaxClientTimeLead` ahead of the server clock. The server then traces with its own spread and the shot's seed through the unchanged damage pipeline. Rejected shots are logged at Verbose.
+- **The server validates, then resolves the shot itself.** It checks that the owner is alive and the weapon is ready, that the magazine has ammo, that the shot numbers increase (so a shot can't be replayed), and that the origin is within `MaxShotOriginError` of the shooter's eyes.
+  - **Fire rate** is held by a budget on the server clock: the fire rate, plus a burst of `MaxShotBurstSeconds` for packets that arrive bunched.
+  - **Client timestamps** are only compared with each other, for spacing. A client's copy of the server clock is an average, and after a server hitch it can be most of a second off, so it is never compared with the server clock directly. An Android client that joined after a server hitch was the case that showed this.
+  - The server then traces with its own spread and the shot's seed through the unchanged damage pipeline. Rejected shots are logged at Verbose.
 - **Other clients** draw the shot from `MulticastShotCosmetics`, which is unreliable.
 - **Ammo:** The magazine replicates to its owner together with the last processed shot number. The owner shows the server's magazine minus its unconfirmed shots, so the counter never jumps back.
 - **Weapon state** skips the owner, who predicts its own equip and reload timers.
-- **Reload** is a reliable `ServerReload`, timed from the client's timestamp so both machines finish together. Ammo leaves the inventory only on the server.
+- **Reload** is a reliable `ServerReload`. The server credits up to `MaxClientLatency` of the reload as already done, so both machines finish close together. A shot that arrives within `ReloadCompletionGrace` of the server's reload end completes it first. Ammo leaves the inventory only on the server.
 - **No lag compensation yet.** The server traces against current positions, so at high latency a moving target has to be led. Rewinding hitboxes is Phase 3.
 
 ### Inventory and Items
@@ -343,7 +354,8 @@ The following are intentionally deferred:
 - Storm or zone
 - Spectating other players
 - Scoreboard
-- Touch controls
+- Touch-control customisation (layout editor, sensitivity settings)
+- iOS builds (need a Mac)
 - Settings menu
 - Gameplay Ability System
 
@@ -359,6 +371,7 @@ The following are intentionally deferred:
 | Frontend map | `/Engine/Maps/Entry` | `/Game/Maps/L_Frontend` (set `FrontendMap`) |
 | Match map | `/Engine/Maps/Templates/Template_Default` with the generated blockout | Authored `/Game/Maps/...` (set `MatchMap`, remove it from `BlockoutMaps`) |
 | Visuals | Engine basic shapes and materials | Skeletal characters, weapon meshes, materials |
+| Touch control art | Engine virtual-joystick textures (`/Engine/MobileResources/HUD`), with text labels | Designed button icons, or an authored `UTouchInterface` asset |
 
 The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Ironveil.IronveilSettings]`, or in **Project Settings › Game › Ironveil**.
 
@@ -413,6 +426,31 @@ Notes:
 - To simulate a 150 ms ping with 2% packet loss, add `-PktLag=75 -PktLoss=2` to both games. Each machine delays its own outgoing packets by 75 ms.
 - Play-in-Editor with two players and *Play As Listen Server* should also work, but it has not been tested.
 
+### Build for Android
+
+1. **One-time setup:**
+   - In the Epic Games Launcher, open **Unreal Engine 5.8 → Options → Target Platforms**, tick **Android** and click **Apply**.
+   - The Android SDK in `%LOCALAPPDATA%\Android\Sdk` needs NDK **27.2.12479018** (r27c), platform **android-36** and build-tools 36, plus Java 17 in `JAVA_HOME`.
+   - Unreal finds the NDK through the `NDKROOT` environment variable.
+2. **Package:**
+   ```
+   set NDKROOT=%LOCALAPPDATA%\Android\Sdk\ndk\27.2.12479018
+   "<UE>\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun -project="D:\learning purposes\ironveil\Ironveil.uproject" -platform=Android -clientconfig=Development -cookflavor=ETC2 -build -cook -stage -pak -package -archive -archivedirectory="D:\learning purposes\ironveil\Saved\Packaged" -nocompileeditor -unattended
+   ```
+   - The output in `Saved/Packaged/Android_ETC2/` is `Ironveil-arm64.apk` for phones and `Ironveil-x64.apk` for the emulator.
+   - The first run compiles every mobile shader and takes about 20 minutes. Later runs are faster.
+3. **Install on a phone:** turn on USB debugging, then run `adb install -r Ironveil-arm64.apk`.
+4. **Use the emulator:**
+   - Install `emulator` and `system-images;android-36;google_apis_playstore;x86_64` with `sdkmanager`, then create a Pixel 6 device with `avdmanager`.
+   - **Start it with `-gpu host`.** Its software renderer offers only OpenGL ES 3.0 and a Vulkan device Unreal rejects, so the game shows an error dialog instead of starting. `-no-window` keeps it off screen.
+   - From the emulator, the PC is at `10.0.2.2`.
+5. **Pass a command line (Development builds):**
+   ```
+   adb shell am start -n com.ironveil.game/com.epicgames.unreal.SplashActivity --es cmdline "'10.0.2.2 -project=../../../Ironveil/Ironveil.uproject'"
+   ```
+   - A server address must be the first word, as it is on PC.
+   - A `UECommandLine.txt` pushed with adb is ignored, because the app cannot read files adb creates in its folder.
+
 ### Controls
 
 | Action | Keyboard and mouse | Gamepad |
@@ -442,5 +480,14 @@ Notes:
 | Phase 2 late join and leaving | Pass. Mid-match joins and rejoins spawn at player spawns. A client that quits leaves the host's match running. When the host goes to the main menu, the client gets "Host has left the game" and returns to the menu with no errors |
 | Phase 1 regression after Phase 2 | Pass, in single player. Firing, ammo, death, Defeat results, restart and return to the main menu work |
 | How Phase 2 was tested | Unattended, on this PC: a listen-server host and a client, both windowless (`-RenderOffScreen`), driven by `ironveil.TestCommands` scripts and in-game screenshots. For the hit checks the client's recoil was set to zero (`set WeaponDef_AssaultRifle Recoil (...)`), so its aim stayed level. For the tracer screenshots, beams were lengthened with `set WeaponTracer BeamDuration 1.5`. No person played these sessions |
+
+| Phase 2.5 build | Android packages (arm64 and x86_64 APKs) with 0 cook errors. Both PC targets compile with no compiler warnings |
+| Phase 2.5 exit check 2: install, launch, main menu by touch | Pass, on the Android emulator (Pixel 6 profile, Android 16, `-gpu host` on the PC's GTX 1650). Start match, the match menu and its Resume and Main menu buttons all work by touch |
+| Phase 2.5 exit check 3: touch controls | Pass, with injected touches. The stick moves, drag turns the view, both Fire buttons fire at the rifle's rate, Reload, Aim on and off, and Menu all work. Sprint and Jump press their keys the same way; on PC, the keys they send gave 500 → 850 → 500 cm/s and an upward jump |
+| Phase 2.5 exit check 4: HUD | Pass. Health and ammo move to the top left, the kill feed sits left of the Menu button, and the controls hide on menus and results |
+| Phase 2.5 exit check 5: Android client in a PC-hosted match | Pass. The emulator joined the PC host at `10.0.2.2`. Its shots were accepted by the server (27 in one run), it took damage and died on the server, and its health, death and kill feed showed on its screen. The host saw it move and fall |
+| Phase 2.5 exit check 6: logs | Pass. No game errors or ensures in the Android or PC logs |
+| Phase 2.5 exit check 7: real phone | Not done yet. Frame rate and touch feel need a real phone. The emulator renders through the PC's GPU and runs slowly, so its frame rate means nothing |
+| Found and fixed during Phase 2.5 | The shot timestamp window rejected every shot from a client whose copy of the server clock ran 0.7 s ahead after a server hitch. Fire rate is now held by a server-clock budget, rechecked on PC at 150 ms ping and 2% loss with 90 of 90 shots accepted |
 
 A phase is complete only when its exit checks in [ROADMAP.md](ROADMAP.md) pass on a real build.

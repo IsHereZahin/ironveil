@@ -54,6 +54,9 @@ public:
 	FCombatFeedbackEvent OnHitConfirmed;
 	FCombatFeedbackEvent OnDamageTaken;
 
+	/** Touches the on-screen controls do not capture: a drag on the right of the screen turns the view. */
+	virtual bool InputTouch(const FTouchId TouchId, const ETouchType::Type Type, const FVector2D& TouchLocation, const float Force, const uint64 Timestamp) override;
+
 protected:
 	virtual void SetupInputComponent() override;
 	virtual void AcknowledgePossession(APawn* P) override;
@@ -80,6 +83,9 @@ private:
 	void HandleFireCompleted();
 	void HandleReload();
 	void HandleMenu();
+	void HandleAimToggle();
+	void HandleSprintToggle();
+	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
 
 	// Cosmetic feedback, so unreliable: a lost hit marker is not worth a resend.
 	UFUNCTION(Client, Unreliable)
@@ -104,6 +110,18 @@ private:
 	/** Degrees per unit of look input. Overridable in DefaultGame.ini without recompiling. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.01"))
 	float LookSensitivity = 2.5f;
+
+	/** Degrees the view turns for a drag the full height of the screen. Overridable in DefaultGame.ini. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Input|Touch", meta = (ClampMin = "1.0"))
+	float TouchLookSensitivity = 120.f;
+
+	/** Touches that start right of this fraction of the screen width (and miss the controls) turn the view. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Input|Touch", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TouchLookStartFraction = 0.35f;
+
+	/** The finger currently turning the view, if any. */
+	TOptional<FTouchId> LookTouch;
+	FVector2D LastLookTouchLocation = FVector2D::ZeroVector;
 
 	/** The pawn ironveil.TestCommands last ran for; possession can be acknowledged more than once per pawn. */
 	TWeakObjectPtr<APawn> TestCommandsPawn;

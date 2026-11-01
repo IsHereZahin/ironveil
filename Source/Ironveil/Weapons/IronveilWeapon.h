@@ -144,18 +144,23 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "0.0"))
 	float AimOffsetInterpSpeed = 18.f;
 
-	/** How far behind the server clock a client's shot or reload may be stamped (latency plus resends). */
+	/**
+	 * Shots the server accepts at once beyond the fire rate, in seconds of fire, to absorb packets that arrive
+	 * bunched after a lag spike or a resend. The rate is measured on the server clock only: a client's estimate of
+	 * the server clock is an average that can drift by most of a second after a server hitch.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "s"))
+	float MaxShotBurstSeconds = 0.5f;
+
+	/** The most of a reload the server credits as already done by the time the client's request arrives. */
 	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "s"))
 	float MaxClientLatency = 1.f;
 
-	/**
-	 * How far ahead of the server clock a client's shot may be stamped. The client's estimate of the server clock is
-	 * an average, so it runs slightly ahead for a while after the server has had a long frame.
-	 */
+	/** A shot arriving this close to the end of the server's reload completes it first, since the client finished earlier. */
 	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "s"))
-	float MaxClientTimeLead = 0.25f;
+	float ReloadCompletionGrace = 0.25f;
 
-	/** Slack for clock and frame timing when checking fire rate and reload completion. */
+	/** Slack for frame timing when checking that a client's shot timestamps are spaced by the fire interval. */
 	UPROPERTY(EditDefaultsOnly, Category = "Network Validation", meta = (ClampMin = "0.0", Units = "s"))
 	float ShotTimingTolerance = 0.02f;
 
@@ -170,6 +175,8 @@ private:
 	/** Server: traces and applies the shot, then shows it to every other client. */
 	void ResolveShot(const FWeaponFireContext& Context);
 	const TCHAR* ValidateShotRequest(const FWeaponShotRequest& Request) const;
+	/** Server: takes one shot from the fire-rate budget, refilled on the server clock. False when it is empty. */
+	bool ConsumeShotBudget(const UWeaponDefinition& Definition);
 	void AddBloom();
 	void ApplyRecoil();
 	void BeginReload(float AlreadyElapsed);
@@ -227,4 +234,6 @@ private:
 	// Server only, for validating a remote client's requests.
 	double LastAcceptedShotTimestamp = -1000.0;
 	double ReloadEndServerTime = 0.0;
+	double ShotBudget = 0.0;
+	double ShotBudgetTime = 0.0;
 };

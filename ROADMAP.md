@@ -2,6 +2,8 @@
 
 Each phase builds on the same codebase. A phase is done only when its exit checks pass on a real build. Do not start a phase before the previous one is done.
 
+**Target platform:** mobile, Android first. iOS comes later and needs a Mac. PC builds stay for development and testing. From Phase 2.5 on, every phase's exit checks are also run on Android: the emulator, and a real phone when one is connected.
+
 ## Phase 1: Foundation and Single-Player Playable Prototype
 
 **Goal:** Build the core gameplay architecture, plus one small playable loop against bots.
@@ -54,6 +56,27 @@ Each phase builds on the same codebase. A phase is done only when its exit check
 - Damage is only ever applied on the server.
 - At 150 ms simulated latency with 2% packet loss, movement, shooting and the match loop still work.
 
+## Phase 2.5: Mobile Bring-Up (Android)
+
+**Goal:** The same game runs as a native Android app with touch controls. It is numbered 2.5 so that existing references to later phases stay correct.
+
+**Scope:**
+
+- Android packaging: a single APK for arm64 phones, plus x86_64 for the emulator.
+- Touch controls: a move stick, drag to look, two fire buttons, aim and sprint toggles, jump, reload and menu. They press the same gamepad keys a controller would, so gameplay code does not change.
+- A HUD layout that keeps health, ammo and the kill feed clear of the controls.
+- Testing on the Android emulator, including joining a match hosted on the PC.
+
+**Exit checks:**
+
+1. The game packages for Android with no errors.
+2. It installs and launches on the emulator and shows the main menu. Start match works by touch.
+3. The stick moves, drag turns the view, both fire buttons fire, reload and jump work, aim and sprint toggle, and the menu and its buttons work by touch.
+4. The HUD is readable, and the controls cover none of it.
+5. The Android build joins a match hosted on the PC, and can shoot, take damage and die.
+6. No game errors or ensures in the Android or PC logs.
+7. Later, on a real phone: frame rate and touch feel. The emulator cannot measure these.
+
 ## Phase 3: Dedicated Server
 
 **Goal:** A headless server that clients connect to.
@@ -105,7 +128,7 @@ Each phase builds on the same codebase. A phase is done only when its exit check
 - Animation budgeting and significance.
 - Server tick profiling.
 - Memory and streaming budgets.
-- Mobile profiling, if mobile is a target.
+- Phone performance budgets: frame rate, memory, heat and battery on target phones.
 
 ## Phase 7: Closed Testing
 

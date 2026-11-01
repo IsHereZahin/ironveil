@@ -314,14 +314,20 @@ bool AIronveilWeapon::ServerFireShot_Validate(const FWeaponShotRequest& Request)
 
 void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Request)
 {
-	// A shot stamped after the reload's end may arrive just before the server's own reload timer fires.
-	if (WeaponState == EWeaponState::Reloading && Request.Timestamp >= ReloadEndServerTime - ShotTimingTolerance)
+	// The client's reload can finish slightly before the server's, so its next shot may arrive just ahead of the
+	// server's own reload timer.
+	if (WeaponState == EWeaponState::Reloading && ReloadEndServerTime - GetServerTime() <= ReloadCompletionGrace)
 	{
 		GetWorldTimerManager().ClearTimer(ReloadTimer);
 		FinishReload();
 	}
 
+	const UWeaponDefinition* Definition = GetDefinition();
 	const TCHAR* Rejection = ValidateShotRequest(Request);
+	if (!Rejection && !ConsumeShotBudget(*Definition))
+	{
+		Rejection = TEXT("it is faster than the fire rate (server clock)");
+	}
 
 	// Every request is acknowledged, accepted or not, so the owner's predicted magazine converges on the server's.
 	ServerAmmo.LastProcessedShotId = FMath::Max(ServerAmmo.LastProcessedShotId, Request.ShotId);
@@ -334,7 +340,6 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	}
 	UE_LOG(LogIronveil, VeryVerbose, TEXT("%s accepted shot %d (stamped %.3f, server time %.3f)."), *GetName(), Request.ShotId, Request.Timestamp, GetServerTime());
 
-	const UWeaponDefinition* Definition = GetDefinition();
 	LastAcceptedShotTimestamp = Request.Timestamp;
 	SetMagazineAmmo(MagazineAmmo - Definition->Firing.AmmoPerShot);
 	LastShotTime = GetWorld()->GetTimeSeconds();
@@ -377,21 +382,34 @@ const TCHAR* AIronveilWeapon::ValidateShotRequest(const FWeaponShotRequest& Requ
 		return TEXT("the magazine is empty");
 	}
 
-	// Bounds only absurd stamps; the fire-rate check below compares stamps with each other, so clock offset cancels out.
-	const double Now = GetServerTime();
-	if (Request.Timestamp > Now + MaxClientTimeLead || Request.Timestamp < Now - MaxClientLatency)
-	{
-		return TEXT("the timestamp is outside the latency window");
-	}
+	// Stamps are compared only with each other, so an offset between the two clocks cancels out. Replays are
+	// already refused by the shot number, and the overall rate is held by the server-clock budget.
 	if (Request.Timestamp < LastAcceptedShotTimestamp + Definition->Firing.GetShotInterval() - ShotTimingTolerance)
 	{
-		return TEXT("it is faster than the fire rate");
+		return TEXT("its timestamps are spaced closer than the fire interval");
 	}
 	if (FVector::DistSquared(Request.ViewOrigin, Character->GetPawnViewLocation()) > FMath::Square(MaxShotOriginError))
 	{
 		return TEXT("the origin is too far from the shooter");
 	}
 	return nullptr;
+}
+
+bool AIronveilWeapon::ConsumeShotBudget(const UWeaponDefinition& Definition)
+{
+	// Refills at the fire rate up to a short burst. Starting empty with time 0, the first call fills it completely.
+	const double Now = GetServerTime();
+	const double Interval = FMath::Max(static_cast<double>(Definition.Firing.GetShotInterval()), UE_KINDA_SMALL_NUMBER);
+	const double MaxBudget = FMath::Max(MaxShotBurstSeconds / Interval, 1.0);
+	ShotBudget = FMath::Min(ShotBudget + (Now - ShotBudgetTime) / Interval, MaxBudget);
+	ShotBudgetTime = Now;
+
+	if (ShotBudget < 1.0 - UE_KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+	ShotBudget -= 1.0;
+	return true;
 }
 
 void AIronveilWeapon::MulticastShotCosmetics_Implementation(FVector_NetQuantize10 ViewOrigin, FVector_NetQuantizeNormal AimDirection, float SpreadDegrees, int32 Seed)

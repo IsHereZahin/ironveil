@@ -10,6 +10,7 @@
 #include "Player/IronveilPlayerState.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/MatchOverlayWidget.h"
+#include "UI/TouchControls.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
 #include "Weapons/WeaponDefinition.h"
@@ -55,8 +56,29 @@ void AIronveilHUD::BeginPlay()
 		IronveilController->OnDamageTaken.AddUObject(this, &ThisClass::HandleDamageTaken);
 	}
 
+	if (IronveilTouchControls::ShouldShow())
+	{
+		ShowTouchControls(PlayerController);
+	}
+
 	BindToGameState();
 	ApplyInputMode(false);
+}
+
+void AIronveilHUD::ShowTouchControls(APlayerController* PlayerController)
+{
+	PlayerController->ActivateTouchInterface(IronveilTouchControls::CreateTouchInterface(PlayerController));
+
+	// Above the controls (which the engine adds at the viewport's base layer), below the match overlay.
+	TouchLabelsWidget = CreateWidget<UTouchControlLabelsWidget>(PlayerController, UTouchControlLabelsWidget::StaticClass());
+	if (TouchLabelsWidget)
+	{
+		TouchLabelsWidget->AddToViewport(5);
+	}
+	if (HUDWidget)
+	{
+		HUDWidget->SetTouchLayout(true);
+	}
 }
 
 void AIronveilHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -222,6 +244,13 @@ void AIronveilHUD::ApplyInputMode(bool bInteractive)
 	if (!PlayerController)
 	{
 		return;
+	}
+
+	// Menus and results own the screen: hidden touch controls stop taking touches, so the overlay's buttons get them.
+	if (TouchLabelsWidget)
+	{
+		PlayerController->SetVirtualJoystickVisibility(!bInteractive);
+		TouchLabelsWidget->SetVisibility(bInteractive ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 
 	if (bInteractive)

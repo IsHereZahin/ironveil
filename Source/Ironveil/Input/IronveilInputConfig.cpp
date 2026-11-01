@@ -53,6 +53,8 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->Fire = MakeAction(Config, TEXT("IA_Fire"), EInputActionValueType::Boolean);
 	Config->Reload = MakeAction(Config, TEXT("IA_Reload"), EInputActionValueType::Boolean);
 	Config->Menu = MakeAction(Config, TEXT("IA_Menu"), EInputActionValueType::Boolean);
+	Config->AimToggle = MakeAction(Config, TEXT("IA_AimToggle"), EInputActionValueType::Boolean);
+	Config->SprintToggle = MakeAction(Config, TEXT("IA_SprintToggle"), EInputActionValueType::Boolean);
 
 	UInputMappingContext* Context = NewObject<UInputMappingContext>(Config, MakeUniqueObjectName(Config, UInputMappingContext::StaticClass(), TEXT("IMC_Gameplay")), RF_Transient);
 	Config->GameplayContext = Context;
@@ -94,6 +96,10 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Context->MapKey(Config->Menu, EKeys::Escape);
 	Context->MapKey(Config->Menu, EKeys::M);
 	Context->MapKey(Config->Menu, EKeys::Gamepad_Special_Right);
+
+	// The touch controls press these (touch buttons send gamepad keys); on a gamepad they are Y and LB.
+	Context->MapKey(Config->AimToggle, EKeys::Gamepad_FaceButton_Top);
+	Context->MapKey(Config->SprintToggle, EKeys::Gamepad_LeftShoulder);
 
 	return Config;
 }

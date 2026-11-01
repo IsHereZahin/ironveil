@@ -8,6 +8,7 @@
 class AIronveilGameState;
 class AIronveilPlayerController;
 class UMatchOverlayWidget;
+class UTouchControlLabelsWidget;
 struct FCombatFeedback;
 struct FEliminationReport;
 
@@ -42,6 +43,7 @@ private:
 	void UpdateOverlay();
 	void ShowResults();
 	void ApplyInputMode(bool bInteractive);
+	void ShowTouchControls(APlayerController* PlayerController);
 
 	void HandleHitConfirmed(const FCombatFeedback& Feedback);
 	void HandleDamageTaken(const FCombatFeedback& Feedback);
@@ -62,6 +64,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMatchOverlayWidget> OverlayWidget;
+
+	/** Only on touch devices (see IronveilTouchControls::ShouldShow). */
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchControlLabelsWidget> TouchLabelsWidget;
 
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;

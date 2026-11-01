@@ -79,7 +79,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AddToCanvas(Root, AliveText, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 24.f));
 
 	EliminationFeed = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EliminationFeed"));
-	AddToCanvas(Root, EliminationFeed, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-24.f, 24.f));
+	FeedSlot = AddToCanvas(Root, EliminationFeed, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-24.f, 24.f));
 
 	// Health, bottom left.
 	UVerticalBox* HealthBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -91,7 +91,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	HealthBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	HealthBarSize->AddChild(HealthBar);
 	HealthBox->AddChildToVerticalBox(HealthBarSize)->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
-	AddToCanvas(Root, HealthBox, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(32.f, -32.f));
+	HealthSlot = AddToCanvas(Root, HealthBox, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(32.f, -32.f));
 
 	// Ammo, bottom right.
 	UVerticalBox* AmmoBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -99,7 +99,35 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AmmoBox->AddChildToVerticalBox(WeaponStatusText)->SetHorizontalAlignment(HAlign_Right);
 	AmmoText = MakeText(WidgetTree, FText::GetEmpty(), 34, TextColor, /*bBold*/ true);
 	AmmoBox->AddChildToVerticalBox(AmmoText)->SetHorizontalAlignment(HAlign_Right);
-	AddToCanvas(Root, AmmoBox, FAnchors(1.f, 1.f), FVector2D(1.f, 1.f), FVector2D(-32.f, -32.f));
+	AmmoSlot = AddToCanvas(Root, AmmoBox, FAnchors(1.f, 1.f), FVector2D(1.f, 1.f), FVector2D(-32.f, -32.f));
+}
+
+void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
+{
+	auto Place = [](UCanvasPanelSlot* CanvasSlot, const FVector2D& Anchor, const FVector2D& Position)
+	{
+		if (CanvasSlot)
+		{
+			CanvasSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
+			CanvasSlot->SetAlignment(Anchor);
+			CanvasSlot->SetPosition(Position);
+		}
+	};
+
+	if (bTouch)
+	{
+		// Ammo sits right of the 260-wide health bar.
+		Place(HealthSlot, FVector2D(0.f, 0.f), FVector2D(32.f, 20.f));
+		Place(AmmoSlot, FVector2D(0.f, 0.f), FVector2D(316.f, 14.f));
+		// Left of the menu button rather than below it, so feed lines never sit on top of the button.
+		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-170.f, 24.f));
+	}
+	else
+	{
+		Place(HealthSlot, FVector2D(0.f, 1.f), FVector2D(32.f, -32.f));
+		Place(AmmoSlot, FVector2D(1.f, 1.f), FVector2D(-32.f, -32.f));
+		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-24.f, 24.f));
+	}
 }
 
 void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSeconds)

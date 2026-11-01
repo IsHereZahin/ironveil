@@ -45,6 +45,12 @@ public:
 	void AddFeedEntry(const FText& Entry, const FLinearColor& Color);
 	void ShowCenterMessage(const FText& Message, const FLinearColor& Color);
 
+	/**
+	 * Touch controls fill the bottom corners, so health and ammo move to the top left and the feed moves left of the
+	 * menu button. Applies to the default layout only; a designer layout places its own widgets.
+	 */
+	void SetTouchLayout(bool bTouch);
+
 protected:
 	virtual void NativeOnInitialized() override;
 
@@ -89,6 +95,16 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTextBlock>> FeedLines;
+
+	// Slots of the default layout that SetTouchLayout moves.
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanelSlot> HealthSlot;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanelSlot> AmmoSlot;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanelSlot> FeedSlot;
 
 	TArray<float> FeedLineTimeLeft;
 	float HitMarkerTimeLeft = 0.f;
