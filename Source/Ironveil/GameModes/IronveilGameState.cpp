@@ -9,6 +9,7 @@ void AIronveilGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 
 	DOREPLIFETIME(AIronveilGameState, PreMatchEndTime);
 	DOREPLIFETIME(AIronveilGameState, WinningTeam);
+	DOREPLIFETIME(AIronveilGameState, PlayersNeededToStart);
 }
 
 void AIronveilGameState::OnRep_MatchState()
@@ -49,6 +50,27 @@ int32 AIronveilGameState::CountAliveParticipants() const
 		}
 	}
 	return Count;
+}
+
+int32 AIronveilGameState::CountHumanPlayers() const
+{
+	int32 Count = 0;
+	for (const APlayerState* PlayerState : PlayerArray)
+	{
+		if (PlayerState && !PlayerState->IsABot() && !PlayerState->IsOnlyASpectator())
+		{
+			++Count;
+		}
+	}
+	return Count;
+}
+
+void AIronveilGameState::SetPlayersNeededToStart(int32 Count)
+{
+	if (HasAuthority())
+	{
+		PlayersNeededToStart = Count;
+	}
 }
 
 void AIronveilGameState::SetPreMatchEndTime(double ServerTimeSeconds)

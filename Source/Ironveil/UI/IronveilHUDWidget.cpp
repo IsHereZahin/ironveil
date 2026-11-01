@@ -1,9 +1,15 @@
 #include "UI/IronveilHUDWidget.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
@@ -17,17 +23,44 @@ namespace
 {
 	constexpr int32 MaxFeedLines = 5;
 	constexpr float FeedLineLifetime = 6.f;
-	constexpr float HitMarkerHitDuration = 0.2f;
-	constexpr float HitMarkerKillDuration = 0.45f;
-	constexpr float DamageFlashDuration = 0.45f;
-	constexpr float DamageFlashMaxOpacity = 0.35f;
+	constexpr float FeedFadeTime = 0.6f;
+	constexpr float FeedIntroTime = 0.25f;
+	constexpr float HitMarkerHitDuration = 0.22f;
+	constexpr float HitMarkerKillDuration = 0.5f;
+	constexpr float DamageFlashDuration = 0.5f;
+	constexpr float DamageFlashMaxOpacity = 0.45f;
+	constexpr float DamageIndicatorDuration = 1.6f;
+	constexpr float LowHealthFraction = 0.3f;
 	constexpr float CenterMessageDuration = 2.5f;
 	constexpr float CenterMessageFadeTime = 0.5f;
-	constexpr float CrosshairBaseGap = 6.f;
+	constexpr float CenterMessageIntroTime = 0.35f;
+	constexpr float CrosshairBaseGap = 7.f;
 	constexpr float CrosshairPixelsPerDegree = 8.f;
-	constexpr float CrosshairBarLength = 10.f;
+	constexpr float CrosshairBarLength = 11.f;
 	constexpr float CrosshairBarThickness = 2.f;
-	const FLinearColor HealthyColor(0.35f, 0.85f, 0.45f);
+	constexpr float HealthBarWidth = 300.f;
+	constexpr float GhostHoldSeconds = 0.45f;
+	constexpr float GhostDrainPerSecond = 0.7f;
+	constexpr float ScreenMargin = 40.f;
+
+	/** A light fill inside a one-unit dark outline, so thin shapes read on any background. */
+	UBorder* MakeOutlined(UWidgetTree* Tree, const FLinearColor& Fill, UBorder*& OutFill)
+	{
+		UBorder* Outline = IronveilUIStyle::MakeFill(Tree, FLinearColor(0.f, 0.f, 0.f, 0.55f));
+		Outline->SetPadding(FMargin(1.f));
+		OutFill = IronveilUIStyle::MakeFill(Tree, Fill);
+		Outline->SetContent(OutFill);
+		return Outline;
+	}
+
+	USizeBox* MakeSized(UWidgetTree* Tree, UWidget* Child, const FVector2D& Size)
+	{
+		USizeBox* Box = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Box->SetWidthOverride(Size.X);
+		Box->SetHeightOverride(Size.Y);
+		Box->AddChild(Child);
+		return Box;
+	}
 }
 
 void UIronveilHUDWidget::NativeOnInitialized()
@@ -49,61 +82,182 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
 	WidgetTree->RootWidget = Root;
 
-	DamageVignette = MakePanel(WidgetTree, FLinearColor(0.8f, 0.05f, 0.02f, 1.f));
+	// Screen-centred effects sit outside the safe zone so they stay centred on the real screen.
+	DamageVignette = MakeImage(WidgetTree, EIronveilUITexture::RadialVignette, FVector2D(256.f), DangerColor);
 	AddFullScreen(Root, DamageVignette);
 	DamageVignette->SetRenderOpacity(0.f);
 
-	for (int32 Index = 0; Index < 4; ++Index)
+	DamageIndicator = MakeImage(WidgetTree, EIronveilUITexture::DamageArc, FVector2D(560.f), DangerColor);
+	AddToCanvas(Root, DamageIndicator, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	DamageIndicator->SetRenderOpacity(0.f);
+
+	BuildCrosshair(Root);
+	HitMarker = BuildHitMarker();
+	AddToCanvas(Root, HitMarker, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	HitMarker->SetRenderOpacity(0.f);
+
+	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
+
+	// Centre banner: an accent stripe and a message, under the alive count.
+	UBorder* Banner = MakePanel(WidgetTree, EPanelStyle::Card);
+	UHorizontalBox* BannerRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	Banner->SetContent(BannerRow);
+	CenterStripe = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	CenterStripe->SetBrush(FSlateRoundedBoxBrush(AccentColor, FVector4(CornerRadius, 0.f, 0.f, CornerRadius)));
+	UHorizontalBoxSlot* StripeSlot = BannerRow->AddChildToHorizontalBox(MakeSized(WidgetTree, CenterStripe, FVector2D(6.f, 58.f)));
+	StripeSlot->SetVerticalAlignment(VAlign_Fill);
+	CenterMessage = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
+	UHorizontalBoxSlot* MessageSlot = BannerRow->AddChildToHorizontalBox(CenterMessage);
+	MessageSlot->SetVerticalAlignment(VAlign_Center);
+	MessageSlot->SetPadding(FMargin(20.f, 0.f, 26.f, 0.f));
+	CenterBanner = Banner;
+	AddToCanvas(Content, Banner, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 150.f));
+	Banner->SetRenderTransformPivot(FVector2D(0.5f));
+	Banner->SetRenderOpacity(0.f);
+
+	// Alive count, top centre.
+	UBorder* AlivePill = MakePanel(WidgetTree, EPanelStyle::Pill);
+	AlivePill->SetPadding(FMargin(18.f, 4.f, 22.f, 4.f));
+	UHorizontalBox* AliveRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AlivePill->SetContent(AliveRow);
+	UHorizontalBoxSlot* GroupSlot = AliveRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Group, 20.f, MutedTextColor));
+	GroupSlot->SetVerticalAlignment(VAlign_Center);
+	GroupSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+	AliveText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	AliveRow->AddChildToHorizontalBox(AliveText)->SetVerticalAlignment(VAlign_Center);
+	UHorizontalBoxSlot* AliveCaptionSlot = AliveRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Alive", "Alive"), ETextStyle::Caption, MutedTextColor));
+	AliveCaptionSlot->SetVerticalAlignment(VAlign_Center);
+	AliveCaptionSlot->SetPadding(FMargin(10.f, 2.f, 0.f, 0.f));
+	AddToCanvas(Content, AlivePill, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 20.f));
+
+	EliminationFeed = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EliminationFeed"));
+	FeedSlot = AddToCanvas(Content, EliminationFeed, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-32.f, 24.f));
+
+	HealthCard = BuildHealthCard();
+	HealthSlot = AddToCanvas(Content, HealthCard, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(ScreenMargin, -ScreenMargin));
+	AmmoCard = BuildAmmoCard();
+	AmmoSlot = AddToCanvas(Content, AmmoCard, FAnchors(1.f, 1.f), FVector2D(1.f, 1.f), FVector2D(-ScreenMargin, -ScreenMargin));
+}
+
+UWidget* UIronveilHUDWidget::BuildHealthCard()
+{
+	using namespace IronveilUIStyle;
+
+	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
+	Card->SetPadding(FMargin(18.f, 10.f, 20.f, 16.f));
+	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Card->SetContent(Column);
+
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	HealthIcon = MakeIcon(WidgetTree, IronveilIcons::Health, 26.f, HealthColor);
+	UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(HealthIcon);
+	IconSlot->SetVerticalAlignment(VAlign_Center);
+	IconSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+	HealthText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
+	Row->AddChildToHorizontalBox(HealthText)->SetVerticalAlignment(VAlign_Center);
+	Column->AddChildToVerticalBox(Row);
+
+	// The ghost bar shows through the main bar's transparent track.
+	UOverlay* Bars = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	HealthGhostBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), TEXT("HealthGhostBar"));
+	StyleProgressBar(HealthGhostBar);
+	HealthGhostBar->SetFillColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, 0.85f));
+	UOverlaySlot* GhostSlot = Bars->AddChildToOverlay(HealthGhostBar);
+	GhostSlot->SetHorizontalAlignment(HAlign_Fill);
+	GhostSlot->SetVerticalAlignment(VAlign_Fill);
+	HealthBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), TEXT("HealthBar"));
+	StyleProgressBar(HealthBar, FLinearColor::Transparent);
+	UOverlaySlot* BarSlot = Bars->AddChildToOverlay(HealthBar);
+	BarSlot->SetHorizontalAlignment(HAlign_Fill);
+	BarSlot->SetVerticalAlignment(VAlign_Fill);
+	Column->AddChildToVerticalBox(MakeSized(WidgetTree, Bars, FVector2D(HealthBarWidth, 10.f)))->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+	return Card;
+}
+
+UWidget* UIronveilHUDWidget::BuildAmmoCard()
+{
+	using namespace IronveilUIStyle;
+
+	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
+	Card->SetPadding(FMargin(22.f, 10.f, 22.f, 14.f));
+	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Card->SetContent(Column);
+
+	WeaponNameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
+	Column->AddChildToVerticalBox(WeaponNameText)->SetHorizontalAlignment(HAlign_Right);
+
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AmmoText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
+	Row->AddChildToHorizontalBox(AmmoText)->SetVerticalAlignment(VAlign_Bottom);
+	ReserveText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, MutedTextColor);
+	UHorizontalBoxSlot* ReserveSlot = Row->AddChildToHorizontalBox(ReserveText);
+	ReserveSlot->SetVerticalAlignment(VAlign_Bottom);
+	ReserveSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 8.f));
+	Column->AddChildToVerticalBox(Row)->SetHorizontalAlignment(HAlign_Right);
+
+	WeaponStatusText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, AccentColor);
+	Column->AddChildToVerticalBox(WeaponStatusText)->SetHorizontalAlignment(HAlign_Right);
+
+	ReloadBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), TEXT("ReloadBar"));
+	StyleProgressBar(ReloadBar);
+	ReloadBar->SetFillColorAndOpacity(AccentColor);
+	UVerticalBoxSlot* ReloadSlot = Column->AddChildToVerticalBox(MakeSized(WidgetTree, ReloadBar, FVector2D(200.f, 6.f)));
+	ReloadSlot->SetHorizontalAlignment(HAlign_Right);
+	ReloadSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+	ReloadBar->SetVisibility(ESlateVisibility::Hidden);
+	return Card;
+}
+
+void UIronveilHUDWidget::BuildCrosshair(UCanvasPanel* Root)
+{
+	// Four bars that open with spread, plus a centre dot.
+	for (int32 Index = 0; Index < 5; ++Index)
 	{
+		const bool bDot = Index == 4;
 		const bool bVertical = Index < 2;
-		UBorder* Bar = MakePanel(WidgetTree, FLinearColor(1.f, 1.f, 1.f, 0.9f));
+		UBorder* Fill = nullptr;
+		UBorder* Bar = MakeOutlined(WidgetTree, FLinearColor(1.f, 1.f, 1.f, 0.95f), Fill);
 		UCanvasPanelSlot* BarSlot = Root->AddChildToCanvas(Bar);
 		BarSlot->SetAnchors(FAnchors(0.5f));
 		BarSlot->SetAlignment(FVector2D(0.5f));
 		BarSlot->SetAutoSize(false);
-		BarSlot->SetSize(bVertical ? FVector2D(CrosshairBarThickness, CrosshairBarLength) : FVector2D(CrosshairBarLength, CrosshairBarThickness));
+		const FVector2D Size = bDot
+			? FVector2D(CrosshairBarThickness)
+			: (bVertical ? FVector2D(CrosshairBarThickness, CrosshairBarLength) : FVector2D(CrosshairBarLength, CrosshairBarThickness));
+		BarSlot->SetSize(Size + FVector2D(2.f));
 		CrosshairBars.Add(Bar);
 		CrosshairSlots.Add(BarSlot);
 	}
+}
 
-	HitMarker = MakeText(WidgetTree, FText::FromString(TEXT("X")), 22, TextColor, /*bBold*/ true);
-	AddToCanvas(Root, HitMarker, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
-	HitMarker->SetRenderOpacity(0.f);
+UWidget* UIronveilHUDWidget::BuildHitMarker()
+{
+	// Four diagonal ticks around the crosshair. Positions and angles: top left, top right, bottom left, bottom right.
+	UOverlay* Ticks = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	const FVector2D Offsets[4] = { FVector2D(-11.f, -11.f), FVector2D(11.f, -11.f), FVector2D(-11.f, 11.f), FVector2D(11.f, 11.f) };
+	const float Angles[4] = { -45.f, 45.f, 45.f, -45.f };
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		UBorder* Fill = nullptr;
+		USizeBox* Tick = MakeSized(WidgetTree, MakeOutlined(WidgetTree, FLinearColor::White, Fill), FVector2D(4.f, 14.f));
+		UOverlaySlot* TickSlot = Ticks->AddChildToOverlay(Tick);
+		TickSlot->SetHorizontalAlignment(HAlign_Center);
+		TickSlot->SetVerticalAlignment(VAlign_Center);
+		Tick->SetRenderTransformPivot(FVector2D(0.5f));
+		Tick->SetRenderTranslation(Offsets[Index]);
+		Tick->SetRenderTransformAngle(Angles[Index]);
+		HitMarkerTicks.Add(Fill);
+	}
 
-	CenterMessage = MakeText(WidgetTree, FText::GetEmpty(), 26, TextColor, /*bBold*/ true);
-	CenterMessage->SetJustification(ETextJustify::Center);
-	AddToCanvas(Root, CenterMessage, FAnchors(0.5f), FVector2D(0.5f, 0.f), FVector2D(0.f, 90.f));
-	CenterMessage->SetRenderOpacity(0.f);
-
-	AliveText = MakeText(WidgetTree, FText::GetEmpty(), 18, TextColor, /*bBold*/ true);
-	AddToCanvas(Root, AliveText, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 24.f));
-
-	EliminationFeed = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EliminationFeed"));
-	FeedSlot = AddToCanvas(Root, EliminationFeed, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-24.f, 24.f));
-
-	// Health, bottom left.
-	UVerticalBox* HealthBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	HealthText = MakeText(WidgetTree, FText::GetEmpty(), 30, TextColor, /*bBold*/ true);
-	HealthBox->AddChildToVerticalBox(HealthText);
-	USizeBox* HealthBarSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	HealthBarSize->SetWidthOverride(260.f);
-	HealthBarSize->SetHeightOverride(14.f);
-	HealthBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
-	HealthBarSize->AddChild(HealthBar);
-	HealthBox->AddChildToVerticalBox(HealthBarSize)->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
-	HealthSlot = AddToCanvas(Root, HealthBox, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(32.f, -32.f));
-
-	// Ammo, bottom right.
-	UVerticalBox* AmmoBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	WeaponStatusText = MakeText(WidgetTree, FText::GetEmpty(), 16, AccentColor, /*bBold*/ true);
-	AmmoBox->AddChildToVerticalBox(WeaponStatusText)->SetHorizontalAlignment(HAlign_Right);
-	AmmoText = MakeText(WidgetTree, FText::GetEmpty(), 34, TextColor, /*bBold*/ true);
-	AmmoBox->AddChildToVerticalBox(AmmoText)->SetHorizontalAlignment(HAlign_Right);
-	AmmoSlot = AddToCanvas(Root, AmmoBox, FAnchors(1.f, 1.f), FVector2D(1.f, 1.f), FVector2D(-32.f, -32.f));
+	USizeBox* Marker = MakeSized(WidgetTree, Ticks, FVector2D(64.f));
+	Marker->SetRenderTransformPivot(FVector2D(0.5f));
+	return Marker;
 }
 
 void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 {
+	bTouchLayout = bTouch;
+
 	auto Place = [](UCanvasPanelSlot* CanvasSlot, const FVector2D& Anchor, const FVector2D& Position)
 	{
 		if (CanvasSlot)
@@ -116,51 +270,126 @@ void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 
 	if (bTouch)
 	{
-		// Ammo sits right of the 260-wide health bar.
-		Place(HealthSlot, FVector2D(0.f, 0.f), FVector2D(32.f, 20.f));
-		Place(AmmoSlot, FVector2D(0.f, 0.f), FVector2D(316.f, 14.f));
+		// Above the left Fire button; ammo sits right of the health card.
+		Place(HealthSlot, FVector2D(0.f, 0.f), FVector2D(28.f, 20.f));
+		Place(AmmoSlot, FVector2D(0.f, 0.f), FVector2D(28.f + HealthBarWidth + 58.f, 20.f));
 		// Left of the menu button rather than below it, so feed lines never sit on top of the button.
-		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-170.f, 24.f));
+		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-190.f, 24.f));
 	}
 	else
 	{
-		Place(HealthSlot, FVector2D(0.f, 1.f), FVector2D(32.f, -32.f));
-		Place(AmmoSlot, FVector2D(1.f, 1.f), FVector2D(-32.f, -32.f));
-		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-24.f, 24.f));
+		Place(HealthSlot, FVector2D(0.f, 1.f), FVector2D(ScreenMargin, -ScreenMargin));
+		Place(AmmoSlot, FVector2D(1.f, 1.f), FVector2D(-ScreenMargin, -ScreenMargin));
+		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-32.f, 24.f));
 	}
 }
 
 void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSeconds)
 {
+	PulseClock += DeltaSeconds;
+
+	UpdateHealth(Data, DeltaSeconds);
+	UpdateAmmo(Data);
+	if (AliveText)
+	{
+		AliveText->SetText(FText::AsNumber(Data.AliveParticipants));
+	}
+
+	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon);
+	UpdateTransientEffects(Data, DeltaSeconds);
+	UpdateFeed(DeltaSeconds);
+}
+
+void UIronveilHUDWidget::UpdateHealth(const FIronveilHUDViewData& Data, float DeltaSeconds)
+{
+	using namespace IronveilUIStyle;
+
+	const bool bLow = Data.bAlive && Data.HealthNormalized <= LowHealthFraction;
+	const FLinearColor HealthTint = bLow ? DangerColor : HealthColor;
+
+	// Nothing to show before the first spawn or after death.
+	if (HealthCard)
+	{
+		HealthCard->SetVisibility(Data.bAlive ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	}
 	if (HealthText)
 	{
 		HealthText->SetText(FText::AsNumber(FMath::CeilToInt(Data.Health)));
+		HealthText->SetColorAndOpacity(FSlateColor(bLow ? DangerColor : TextColor));
+	}
+	if (HealthIcon)
+	{
+		HealthIcon->SetColorAndOpacity(FSlateColor(HealthTint));
 	}
 	if (HealthBar)
 	{
 		HealthBar->SetPercent(Data.HealthNormalized);
-		HealthBar->SetFillColorAndOpacity(Data.HealthNormalized > 0.3f ? HealthyColor : IronveilUIStyle::DangerColor);
+		HealthBar->SetFillColorAndOpacity(HealthTint);
 	}
+
+	// The ghost holds briefly after a hit, then drains down to the real value; healing moves it up at once.
+	if (Data.HealthNormalized >= DisplayedGhostHealth)
+	{
+		DisplayedGhostHealth = Data.HealthNormalized;
+		GhostHoldTimeLeft = 0.f;
+	}
+	else if (GhostHoldTimeLeft > 0.f)
+	{
+		GhostHoldTimeLeft -= DeltaSeconds;
+	}
+	else
+	{
+		DisplayedGhostHealth = FMath::Max(DisplayedGhostHealth - GhostDrainPerSecond * DeltaSeconds, Data.HealthNormalized);
+	}
+	if (HealthGhostBar)
+	{
+		HealthGhostBar->SetPercent(DisplayedGhostHealth);
+	}
+}
+
+void UIronveilHUDWidget::UpdateAmmo(const FIronveilHUDViewData& Data)
+{
+	using namespace IronveilUIStyle;
+
+	if (AmmoCard)
+	{
+		AmmoCard->SetVisibility(Data.bHasWeapon && Data.bAlive ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	}
+	if (!Data.bHasWeapon)
+	{
+		return;
+	}
+
+	const bool bEmpty = Data.MagazineAmmo == 0;
+	const bool bLow = Data.MagazineAmmo <= FMath::Max(Data.MagazineSize / 4, 1);
 	if (AmmoText)
 	{
-		AmmoText->SetText(Data.bHasWeapon
-			? FText::Format(LOCTEXT("AmmoFormat", "{0} / {1}"), Data.MagazineAmmo, Data.ReserveAmmo)
-			: FText::GetEmpty());
+		AmmoText->SetText(FText::AsNumber(Data.MagazineAmmo));
+		AmmoText->SetColorAndOpacity(FSlateColor(bEmpty ? DangerColor : (bLow ? AccentColor : TextColor)));
+	}
+	if (ReserveText)
+	{
+		ReserveText->SetText(FText::Format(LOCTEXT("ReserveFormat", "/ {0}"), Data.ReserveAmmo));
+	}
+	if (WeaponNameText)
+	{
+		WeaponNameText->SetText(Data.WeaponName);
 	}
 	if (WeaponStatusText)
 	{
-		WeaponStatusText->SetText(GetWeaponStatus(Data));
+		const FText Status = GetWeaponStatus(Data);
+		WeaponStatusText->SetText(Status);
+		WeaponStatusText->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		WeaponStatusText->SetColorAndOpacity(FSlateColor(bEmpty && !Data.bReloading ? DangerColor : AccentColor));
 	}
-	if (AliveText)
+	if (ReloadBar)
 	{
-		AliveText->SetText(FText::Format(LOCTEXT("AliveFormat", "Alive: {0}"), Data.AliveParticipants));
+		ReloadBar->SetVisibility(Data.bReloading ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		ReloadBar->SetPercent(Data.ReloadProgress);
 	}
-
-	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon);
-	UpdateTransientEffects(DeltaSeconds);
 }
 
-FText UIronveilHUDWidget::GetWeaponStatus(const FIronveilHUDViewData& Data)
+FText UIronveilHUDWidget::GetWeaponStatus(const FIronveilHUDViewData& Data) const
 {
 	if (!Data.bHasWeapon || !Data.bAlive)
 	{
@@ -172,7 +401,11 @@ FText UIronveilHUDWidget::GetWeaponStatus(const FIronveilHUDViewData& Data)
 	}
 	if (Data.MagazineAmmo == 0)
 	{
-		return Data.ReserveAmmo > 0 ? LOCTEXT("Empty", "Empty: press R") : LOCTEXT("OutOfAmmo", "Out of ammo");
+		if (Data.ReserveAmmo == 0)
+		{
+			return LOCTEXT("OutOfAmmo", "Out of ammo");
+		}
+		return bTouchLayout ? LOCTEXT("EmptyTouch", "Empty: tap reload") : LOCTEXT("Empty", "Empty: press R");
 	}
 	if (Data.MagazineAmmo <= FMath::Max(Data.MagazineSize / 4, 1))
 	{
@@ -184,14 +417,15 @@ FText UIronveilHUDWidget::GetWeaponStatus(const FIronveilHUDViewData& Data)
 void UIronveilHUDWidget::UpdateCrosshair(float SpreadDegrees, bool bVisible)
 {
 	const float Offset = CrosshairBaseGap + SpreadDegrees * CrosshairPixelsPerDegree + CrosshairBarLength * 0.5f;
-	const FVector2D Positions[4] = {
+	const FVector2D Positions[5] = {
 		FVector2D(0.f, -Offset),
 		FVector2D(0.f, Offset),
 		FVector2D(-Offset, 0.f),
-		FVector2D(Offset, 0.f)
+		FVector2D(Offset, 0.f),
+		FVector2D::ZeroVector
 	};
 
-	for (int32 Index = 0; Index < CrosshairSlots.Num() && Index < 4; ++Index)
+	for (int32 Index = 0; Index < CrosshairSlots.Num() && Index < 5; ++Index)
 	{
 		CrosshairSlots[Index]->SetPosition(Positions[Index]);
 		CrosshairBars[Index]->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -205,15 +439,24 @@ void UIronveilHUDWidget::ShowHitMarker(bool bKilled, bool bHeadshot)
 		return;
 	}
 
-	const FLinearColor Color = bKilled ? IronveilUIStyle::DangerColor : (bHeadshot ? IronveilUIStyle::AccentColor : IronveilUIStyle::TextColor);
-	HitMarker->SetColorAndOpacity(FSlateColor(Color));
+	const FLinearColor Color = bKilled ? IronveilUIStyle::DangerColor : (bHeadshot ? IronveilUIStyle::AccentColor : FLinearColor::White);
+	for (UBorder* Tick : HitMarkerTicks)
+	{
+		if (Tick)
+		{
+			Tick->SetBrushColor(Color);
+		}
+	}
 	HitMarkerDuration = bKilled ? HitMarkerKillDuration : HitMarkerHitDuration;
+	HitMarkerPeakScale = bKilled ? 1.7f : 1.35f;
 	HitMarkerTimeLeft = HitMarkerDuration;
 }
 
 void UIronveilHUDWidget::ShowDamageTaken()
 {
 	DamageFlashTimeLeft = DamageFlashDuration;
+	DamageIndicatorTimeLeft = DamageIndicatorDuration;
+	GhostHoldTimeLeft = GhostHoldSeconds;
 }
 
 void UIronveilHUDWidget::ShowCenterMessage(const FText& Message, const FLinearColor& Color)
@@ -225,11 +468,17 @@ void UIronveilHUDWidget::ShowCenterMessage(const FText& Message, const FLinearCo
 
 	CenterMessage->SetText(Message);
 	CenterMessage->SetColorAndOpacity(FSlateColor(Color));
+	if (CenterStripe)
+	{
+		CenterStripe->SetBrushColor(Color);
+	}
 	CenterMessageTimeLeft = CenterMessageDuration;
 }
 
-void UIronveilHUDWidget::AddFeedEntry(const FText& Entry, const FLinearColor& Color)
+void UIronveilHUDWidget::AddFeedEntry(const FIronveilFeedEntry& Entry)
 {
+	using namespace IronveilUIStyle;
+
 	if (!EliminationFeed)
 	{
 		return;
@@ -237,46 +486,119 @@ void UIronveilHUDWidget::AddFeedEntry(const FText& Entry, const FLinearColor& Co
 
 	if (FeedLines.Num() >= MaxFeedLines)
 	{
-		FeedLines[0]->RemoveFromParent();
+		if (UWidget* Oldest = FeedLines[0].Widget.Get())
+		{
+			Oldest->RemoveFromParent();
+		}
 		FeedLines.RemoveAt(0);
-		FeedLineTimeLeft.RemoveAt(0);
 	}
 
-	UTextBlock* Line = IronveilUIStyle::MakeText(WidgetTree, Entry, 16, Color);
-	EliminationFeed->AddChildToVerticalBox(Line)->SetHorizontalAlignment(HAlign_Right);
-	FeedLines.Add(Line);
-	FeedLineTimeLeft.Add(FeedLineLifetime);
+	const FLinearColor NameColor = Entry.bHighlight ? AccentColor : TextColor;
+	UBorder* Pill = MakePanel(WidgetTree, EPanelStyle::Pill);
+	if (Entry.bHighlight)
+	{
+		Pill->SetBrush(MakeRoundedBrush(PanelColor, 0.f, AccentColor, 1.5f));
+	}
+	Pill->SetPadding(FMargin(16.f, 5.f, 18.f, 5.f));
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	Pill->SetContent(Row);
+
+	auto AddToRow = [Row](UWidget* Child, const FMargin& ChildPadding)
+	{
+		UHorizontalBoxSlot* ChildSlot = Row->AddChildToHorizontalBox(Child);
+		ChildSlot->SetVerticalAlignment(VAlign_Center);
+		ChildSlot->SetPadding(ChildPadding);
+	};
+
+	if (!Entry.Eliminator.IsEmpty())
+	{
+		AddToRow(MakeText(WidgetTree, Entry.Eliminator, ETextStyle::Label, NameColor), FMargin(0.f));
+		AddToRow(MakeIcon(WidgetTree, Entry.bHeadshot ? IronveilIcons::Headshot : IronveilIcons::Crosshair, 18.f,
+			Entry.bHeadshot ? AccentColor : MutedTextColor), FMargin(10.f, 0.f));
+		AddToRow(MakeText(WidgetTree, Entry.Victim, ETextStyle::Label, NameColor), FMargin(0.f));
+	}
+	else
+	{
+		AddToRow(MakeIcon(WidgetTree, IronveilIcons::Crosshair, 18.f, MutedTextColor), FMargin(0.f, 0.f, 10.f, 0.f));
+		AddToRow(MakeText(WidgetTree, FText::Format(LOCTEXT("FeedNoEliminator", "{0} was eliminated"), Entry.Victim), ETextStyle::Label, NameColor), FMargin(0.f));
+	}
+
+	UVerticalBoxSlot* LineSlot = EliminationFeed->AddChildToVerticalBox(Pill);
+	LineSlot->SetHorizontalAlignment(HAlign_Right);
+	LineSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
+	Pill->SetRenderOpacity(0.f);
+
+	FFeedLine& Line = FeedLines.AddDefaulted_GetRef();
+	Line.Widget = Pill;
+	Line.TimeLeft = FeedLineLifetime;
+	Line.Intro = FUITween(FeedIntroTime);
 }
 
-void UIronveilHUDWidget::UpdateTransientEffects(float DeltaSeconds)
+void UIronveilHUDWidget::UpdateFeed(float DeltaSeconds)
+{
+	for (int32 Index = FeedLines.Num() - 1; Index >= 0; --Index)
+	{
+		FFeedLine& Line = FeedLines[Index];
+		UWidget* Widget = Line.Widget.Get();
+		Line.TimeLeft -= DeltaSeconds;
+		if (!Widget || Line.TimeLeft <= 0.f)
+		{
+			if (Widget)
+			{
+				Widget->RemoveFromParent();
+			}
+			FeedLines.RemoveAt(Index);
+			continue;
+		}
+
+		// Slides in from the right, fades out at the end of its life.
+		Line.Intro.Advance(DeltaSeconds);
+		const float Intro = IronveilUIMotion::EaseOutCubic(Line.Intro.Alpha());
+		Widget->SetRenderTranslation(FVector2D(40.f * (1.f - Intro), 0.f));
+		Widget->SetRenderOpacity(Intro * FMath::Clamp(Line.TimeLeft / FeedFadeTime, 0.f, 1.f));
+	}
+}
+
+void UIronveilHUDWidget::UpdateTransientEffects(const FIronveilHUDViewData& Data, float DeltaSeconds)
 {
 	if (HitMarker)
 	{
 		HitMarkerTimeLeft = FMath::Max(HitMarkerTimeLeft - DeltaSeconds, 0.f);
-		HitMarker->SetRenderOpacity(HitMarkerDuration > 0.f ? HitMarkerTimeLeft / HitMarkerDuration : 0.f);
+		const float Remaining = HitMarkerDuration > 0.f ? HitMarkerTimeLeft / HitMarkerDuration : 0.f;
+		// Pops out large, then settles while it fades.
+		HitMarker->SetRenderOpacity(FMath::Clamp(Remaining * 1.5f, 0.f, 1.f));
+		HitMarker->SetRenderScale(FVector2D(FMath::Lerp(1.f, HitMarkerPeakScale, Remaining * Remaining)));
 	}
 
 	if (DamageVignette)
 	{
 		DamageFlashTimeLeft = FMath::Max(DamageFlashTimeLeft - DeltaSeconds, 0.f);
-		DamageVignette->SetRenderOpacity(DamageFlashMaxOpacity * DamageFlashTimeLeft / DamageFlashDuration);
+		const float Flash = DamageFlashMaxOpacity * DamageFlashTimeLeft / DamageFlashDuration;
+		const bool bLowHealth = Data.bAlive && Data.HealthNormalized <= LowHealthFraction;
+		const float LowHealthPulse = bLowHealth ? 0.2f + 0.25f * IronveilUIMotion::Pulse(PulseClock, 1.1f) : 0.f;
+		DamageVignette->SetRenderOpacity(FMath::Max(Flash, LowHealthPulse));
 	}
 
-	if (CenterMessage)
+	if (DamageIndicator)
+	{
+		DamageIndicatorTimeLeft = FMath::Max(DamageIndicatorTimeLeft - DeltaSeconds, 0.f);
+		const bool bShow = Data.bHasDamageDirection && DamageIndicatorTimeLeft > 0.f;
+		DamageIndicator->SetRenderOpacity(bShow ? 0.9f * FMath::Clamp(DamageIndicatorTimeLeft / 0.6f, 0.f, 1.f) : 0.f);
+		if (bShow)
+		{
+			DamageIndicator->SetRenderTransformAngle(Data.DamageDirectionDegrees);
+		}
+	}
+
+	if (CenterBanner)
 	{
 		CenterMessageTimeLeft = FMath::Max(CenterMessageTimeLeft - DeltaSeconds, 0.f);
-		CenterMessage->SetRenderOpacity(FMath::Clamp(CenterMessageTimeLeft / CenterMessageFadeTime, 0.f, 1.f));
-	}
-
-	for (int32 Index = FeedLines.Num() - 1; Index >= 0; --Index)
-	{
-		FeedLineTimeLeft[Index] -= DeltaSeconds;
-		if (FeedLineTimeLeft[Index] <= 0.f)
-		{
-			FeedLines[Index]->RemoveFromParent();
-			FeedLines.RemoveAt(Index);
-			FeedLineTimeLeft.RemoveAt(Index);
-		}
+		const float Elapsed = CenterMessageDuration - CenterMessageTimeLeft;
+		const float FadeIn = FMath::Clamp(Elapsed / 0.15f, 0.f, 1.f);
+		const float FadeOut = FMath::Clamp(CenterMessageTimeLeft / CenterMessageFadeTime, 0.f, 1.f);
+		CenterBanner->SetRenderOpacity(FadeIn * FadeOut);
+		CenterBanner->SetVisibility(CenterMessageTimeLeft > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		CenterBanner->SetRenderScale(FVector2D(FMath::Lerp(0.85f, 1.f, IronveilUIMotion::EaseOutBack(Elapsed / CenterMessageIntroTime))));
 	}
 }
 

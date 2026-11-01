@@ -4,6 +4,7 @@
 #include "Characters/IronveilCharacterMovementComponent.h"
 #include "Combat/DamageTypes.h"
 #include "Core/IronveilLog.h"
+#include "Core/IronveilTestCommands.h"
 #include "Core/IronveilTravel.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -11,7 +12,6 @@
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/PawnMovementComponent.h"
 #include "GameModes/IronveilGameMode.h"
-#include "HAL/IConsoleManager.h"
 #include "Input/IronveilInputConfig.h"
 #include "InputActionValue.h"
 #include "Inventory/InventoryComponent.h"
@@ -24,14 +24,6 @@ namespace
 	/** Time a listen-server host gives its clients to leave before closing the match. */
 	constexpr float HostLeaveDelay = 1.f;
 
-#if !UE_BUILD_SHIPPING
-	TAutoConsoleVariable<FString> CVarTestCommands(
-		TEXT("ironveil.TestCommands"),
-		TEXT(""),
-		TEXT("Development builds only. 'Seconds:Command;...' console commands the local player runs after each spawn, ")
-		TEXT("so network play can be tested unattended. Example: 1:Input.+key W;4:Input.-key W"));
-#endif
-
 	FCombatFeedback MakeCombatFeedback(const FDamageResult& Result)
 	{
 		FCombatFeedback Feedback;
@@ -39,6 +31,18 @@ namespace
 		Feedback.HealthRemaining = Result.HealthRemaining;
 		Feedback.bKilled = Result.bKilled;
 		Feedback.bHeadshot = Result.IsHeadshot();
+
+		// Hitscan damage starts at the shooter's view; anything else points at whatever caused it.
+		if (Result.Spec.Hit.bBlockingHit)
+		{
+			Feedback.SourceLocation = Result.Spec.Hit.TraceStart;
+			Feedback.bHasSource = true;
+		}
+		else if (const AActor* Causer = Result.Spec.DamageCauser.Get())
+		{
+			Feedback.SourceLocation = Causer->GetActorLocation();
+			Feedback.bHasSource = true;
+		}
 		return Feedback;
 	}
 }
@@ -110,33 +114,14 @@ void AIronveilPlayerController::AcknowledgePossession(APawn* P)
 void AIronveilPlayerController::ScheduleTestCommands()
 {
 #if !UE_BUILD_SHIPPING
+	// Once per pawn: possession can be acknowledged more than once for the same spawn.
 	APawn* CurrentPawn = GetPawn();
-	const FString Script = CVarTestCommands.GetValueOnGameThread();
-	if (!CurrentPawn || Script.IsEmpty() || TestCommandsPawn.Get() == CurrentPawn)
+	if (!CurrentPawn || TestCommandsPawn.Get() == CurrentPawn)
 	{
 		return;
 	}
 	TestCommandsPawn = CurrentPawn;
-
-	TArray<FString> Steps;
-	Script.ParseIntoArray(Steps, TEXT(";"));
-	for (const FString& Step : Steps)
-	{
-		FString Delay;
-		FString Command;
-		if (!Step.Split(TEXT(":"), &Delay, &Command) || Command.TrimStartAndEnd().IsEmpty())
-		{
-			UE_LOG(LogIronveil, Warning, TEXT("ironveil.TestCommands: ignoring malformed step '%s'."), *Step);
-			continue;
-		}
-
-		FTimerHandle Handle;
-		GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(this, [this, TrimmedCommand = Command.TrimStartAndEnd()]()
-		{
-			UE_LOG(LogIronveil, Log, TEXT("Test command: %s"), *TrimmedCommand);
-			ConsoleCommand(TrimmedCommand);
-		}), FMath::Max(FCString::Atof(*Delay), 0.01f), false);
-	}
+	IronveilTestCommands::Schedule(this, IronveilTestCommands::EScript::Match);
 #endif
 }
 

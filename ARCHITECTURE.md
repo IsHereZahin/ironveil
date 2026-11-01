@@ -73,7 +73,7 @@ These are the patterns the architecture is built around.
 ironveil/
 ├─ Ironveil.uproject
 ├─ Config/                    Engine, game and input configuration (text, diffable)
-├─ Content/                   Binary assets (empty in Phase 1; see Bootstrap Content)
+├─ Content/                   UI fonts (UI/Fonts); binary assets later (see Bootstrap Content)
 └─ Source/
    ├─ Ironveil.Target.cs / IronveilEditor.Target.cs
    └─ Ironveil/               Single runtime game module
@@ -276,11 +276,25 @@ Bots possess the same `AIronveilCharacter` and use the same intent API as player
 
 ### UI
 
-`AIronveilHUD` builds the in-match HUD and the match overlay (pre-match countdown, menu, results), and decides the input mode. `AFrontendHUD` builds the main menu.
+`AIronveilHUD` builds the in-match HUD and the match overlay (waiting screen and countdown, menu, results), and decides the input mode. `AFrontendHUD` builds the main menu and flies a slow camera through the test range behind it.
 
-Widgets are `UUserWidget` subclasses that build their widget tree in C++ only when no tree exists. A designer-made Widget Blueprint subclass therefore takes over the layout without any code change.
+Widgets are `UUserWidget` subclasses that build their widget tree in C++ only when no tree exists. A designer-made Widget Blueprint subclass therefore takes over the layout without any code change: it only has to name its widgets like the `BindWidgetOptional` members.
 
 UI only reads gameplay state, through getters, the GameState and the controller's feedback events. It never changes gameplay state directly. Restart and quit go through the controller.
+
+**Look and feel.** A dark tactical theme: translucent slate panels with rounded corners, one amber accent, cyan for information, red for danger and green for health. Titles, captions and buttons render in capitals.
+
+| Piece | Where | Notes |
+|---|---|---|
+| Theme | `UI/IronveilUIStyle` | Colour tokens, the type ramp (Hero, Display, Title, Heading, Number, Button, Body, Label, Caption) and builders for text, icons, panels, buttons, images and bars. Restyling the game is a change here |
+| Fonts and icons | `UI/IronveilUIResources`, `Content/UI/Fonts` | Rajdhani (display) and Barlow (body), plus Material Icons as an icon font. They are loose TTF files loaded at runtime, like the engine's own Roboto, and staged with `DirectoriesToAlwaysStageAsUFS`. Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+| Generated art | `UI/IronveilUIResources` | The damage vignette and arc, glows, fades, spinner and touch-button art are textures generated in code at startup. There are no image assets |
+| Motion | `UI/IronveilUIMotion.h` | Easing and a small tween clock. Widgets animate render opacity and transforms in their tick: the menu intro, button presses, the countdown pop, kill-feed slides, hit-marker pops, the health damage trail and the results count-up |
+| Safe zone | `IronveilUIStyle::AddSafeCanvas` | Screen content sits in a `USafeZone`, so phone notches and rounded corners never cover it |
+
+Rounded panels use `MakeRoundedBrush`, which draws the outline at the fill's opacity. Slate's default draws outlines at a fixed opacity, so they would stay visible while a panel fades.
+
+**Replacing the art.** The theme tokens, the fonts in `Content/UI/Fonts` and the generated textures are the swap points. Real key art, a logo and illustrated icons need an artist; they go in `/Game` and are picked up by a Widget Blueprint layout or by changing the builders.
 
 ### Audio and Cosmetics
 
@@ -302,7 +316,11 @@ Players join either a listen server (one game hosts and plays, the others join) 
   - Multicast: shot cosmetics (unreliable) and eliminations (reliable).
 
   Each one is described with its system above.
-- **Unattended network tests (Development builds only):** the `ironveil.TestCommands` console variable takes `Seconds:Command;...`. After each spawn, the local player runs those console commands at those times. Together with the engine's `Input.+key` / `Input.-key` and `-RenderOffScreen`, this let both games be played and screenshotted with no window and no person at the keyboard. It is compiled out of Shipping builds.
+- **Unattended tests (Development builds only):** console variables in `Core/IronveilTestCommands` take `Seconds:Command;...` and run those console commands at those times. They are compiled out of Shipping builds.
+  - `ironveil.TestCommands` runs after each spawn.
+  - `ironveil.HUDTestCommands` runs when the main menu or a match HUD opens, before any spawn, for menus and pre-match screens.
+
+  Together with the engine's `Input.+key` / `Input.-key` and `-RenderOffScreen`, these let games be played and screenshotted with no window and no person at the keyboard.
 
 ### Persistence
 
@@ -336,7 +354,7 @@ Persistence is deferred. Nothing is saved in Phase 1. Account data, progression 
 3. **Components are used rather than one large character class.** Health, equipment and inventory are separate components with narrow APIs.
 4. **Item definitions are classes, and weapons are actors.** New weapons are data-only subclasses, and new delivery types are actor subclasses.
 5. **There is a damage pipeline with two sides.** Weapon-side and target-side modifiers have separate places, and the hit zone and damage type are tags.
-6. **The project boots with zero binary assets.** Input, the rifle, ammo and the test range are defined in code or config, so the project builds and runs from a clean checkout and in CI. Each piece has a documented replacement path. Content created later goes in `/Game`.
+6. **The project boots with zero binary assets.** Input, the rifle, ammo, the test range and the UI art are defined in code or config, so the project builds and runs from a clean checkout and in CI. Each piece has a documented replacement path. Content created later goes in `/Game`. The one exception is the UI fonts: they are plain TTF files in `Content/UI/Fonts`, not imported assets.
 7. **Native delegates are used for C++ events.** Blueprint-exposed events are added only when designers need them.
 8. **GAS, Mover, Iris settings and ReplicationGraph are deferred,** with the boundaries explained above.
 
@@ -378,10 +396,11 @@ The following are intentionally deferred:
 | Input actions and bindings | `UIronveilInputConfig::CreateDefault` | Assign a `DA_InputConfig` asset on a Blueprint subclass of the controller |
 | Rifle and ammo | `Definitions/IronveilStarterDefinitions` (C++ classes) | Data-only Blueprint subclasses of `UWeaponDefinition` and `UAmmoDefinition` |
 | Starting loadout, bot count, rules | Defaults on `AIronveilGameMode` | Blueprint subclass of the game mode, set as the default mode |
-| Frontend map | `/Engine/Maps/Entry` | `/Game/Maps/L_Frontend` (set `FrontendMap`) |
+| Frontend map | The test range (`Template_Default`) in the `Frontend` mode, also the startup map (`GameDefaultMap` with `LocalMapOptions=?game=Frontend`) | `/Game/Maps/L_Frontend` (set `FrontendMap` and `GameDefaultMap`) |
 | Match map | `/Engine/Maps/Templates/Template_Default` with the generated blockout | Authored `/Game/Maps/...` (set `MatchMap`, remove it from `BlockoutMaps`) |
 | Visuals | Engine basic shapes and materials | Skeletal characters, weapon meshes, materials |
-| Touch control art | Engine virtual-joystick textures (`/Engine/MobileResources/HUD`), with text labels | Designed button icons, or an authored `UTouchInterface` asset |
+| Touch control art | Generated textures (`EIronveilUITexture::TouchButton` and the stick textures), with Material Icons over the buttons | Designed button art, or an authored `UTouchInterface` asset |
+| UI fonts | Rajdhani, Barlow and Material Icons TTF files in `Content/UI/Fonts` | Any licensed fonts with the same file names, or imported font assets in a Widget Blueprint layout |
 
 The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Ironveil.IronveilSettings]`, or in **Project Settings › Game › Ironveil**.
 
@@ -412,9 +431,10 @@ The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Iro
    ```
    "<UE>\Engine\Binaries\Win64\UnrealEditor.exe" "D:\learning purposes\ironveil\Ironveil.uproject" -game -log -windowed -ResX=1600 -ResY=900
    ```
+   It starts at the main menu, over the test range.
 4. Or open the editor and press **Play**. The editor opens the match map directly.
    - In Play-in-Editor, `Esc` stops the session, so use `M` to open the match menu.
-   - To start from the main menu, open `/Engine/Maps/Entry` first.
+   - To start from the main menu in Play-in-Editor, open `/Engine/Maps/Entry` first. The menu then has an empty background.
 
 ### Play Two Players (Listen Server)
 
@@ -554,5 +574,9 @@ A packaged `IronveilServer` needs Unreal built from source. These steps need you
 | Found and fixed during Phase 3 | The planned rewind (ping + 0.1 s for interpolation) went too far: the server agreed with only 2 of 12 hits. Clients do not draw other players in the past, so there is no interpolation delay. A sweep of fixed rewinds at 150 ms ping put the best value at about 0.15–0.17 s. Comparing with 300 ms ping showed it tracks the full ping minus about 60 ms, so the rewind is now ping − 0.05 s |
 | Phase 1 and 2 regression after Phase 3 | Pass. Single player: the countdown starts at once, the bots kill the player, and Defeat shows. Listen server: the countdown starts at once, the client joins mid-match, and 27 of its shots were accepted, rewound by 28–49 ms |
 | Not tested in Phase 3 | The packaged server (Part B). That the server draws no cosmetics was checked in code (`ShouldPlayCosmetics` is false in `NM_DedicatedServer`), not counted at run time |
+| UI overhaul build | Both PC targets compile with no compiler warnings. Android packages with 0 errors, and the fonts and their licences are staged inside the package |
+| UI overhaul screens | Checked from windowless screenshots on PC: main menu and its intro, countdown, Waiting for Players, HUD in a fight, reload bar, damage arc, vignette and health trail, death banner and kill feed, hit and kill markers, match menu, Victory, Defeat, and the touch layout with Aim and Sprint lit. On the Android emulator: menu, touch HUD while firing, the Aim highlight, low ammo, Defeat. The fonts load on both. No errors in any log |
+| Regression after the UI overhaul | Single player (death, then Defeat), listen server (27 of the client's shots accepted), dedicated server (waiting, a friendly-fire kill, Victory) |
+| Not checked for the UI | A real phone: frame cost of the menu's 3D backdrop and of the UI, and the safe zone on a real notch (the emulator's camera cutout moved the menu inwards as intended) |
 
 A phase is complete only when its exit checks in [ROADMAP.md](ROADMAP.md) pass on a real build.

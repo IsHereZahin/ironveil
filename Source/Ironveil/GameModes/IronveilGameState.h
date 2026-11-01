@@ -45,10 +45,15 @@ public:
 
 	int32 CountParticipants() const;
 	int32 CountAliveParticipants() const;
+	int32 CountHumanPlayers() const;
+
+	/** Humans a dedicated server waits for before the countdown, for the "Waiting for Players" screen. */
+	int32 GetPlayersNeededToStart() const { return PlayersNeededToStart; }
 
 	// Server only.
 	void SetPreMatchEndTime(double ServerTimeSeconds);
 	void SetWinningTeam(int32 TeamId);
+	void SetPlayersNeededToStart(int32 Count);
 
 	/** Server: announces an elimination on every machine, for the kill feed and "Eliminated by" messages. */
 	void ReportElimination(const FEliminationReport& Report);
@@ -70,4 +75,7 @@ private:
 
 	UPROPERTY(Replicated)
 	int32 WinningTeam = INDEX_NONE;
+
+	UPROPERTY(Replicated)
+	int32 PlayersNeededToStart = 1;
 };

@@ -1,0 +1,281 @@
+#include "UI/IronveilUIResources.h"
+
+#include "Core/IronveilLog.h"
+#include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
+#include "Fonts/CompositeFont.h"
+#include "Misc/Paths.h"
+#include "Styling/CoreStyle.h"
+
+namespace
+{
+	struct FFontFile
+	{
+		const TCHAR* Typeface;
+		const TCHAR* File;
+	};
+
+	TSharedPtr<const FCompositeFont> MakeFamily(std::initializer_list<FFontFile> Files, bool bFallBackToEngineFont)
+	{
+		TSharedRef<FCompositeFont> Family = MakeShared<FCompositeFont>();
+		for (const FFontFile& Font : Files)
+		{
+			const FString Path = FPaths::ProjectContentDir() / TEXT("UI/Fonts") / Font.File;
+			if (!FPaths::FileExists(Path))
+			{
+				UE_LOG(LogIronveil, Warning, TEXT("UI font %s is missing; that text uses the engine font instead."), *Path);
+				return nullptr;
+			}
+			Family->DefaultTypeface.AppendFont(Font.Typeface, Path, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+		}
+		if (bFallBackToEngineFont)
+		{
+			// Characters the family lacks (player names in other scripts, for example) come from the engine font.
+			Family->FallbackTypeface.Typeface = FCoreStyle::GetDefaultFont()->DefaultTypeface;
+		}
+		return Family;
+	}
+
+	FName GetTypefaceName(EIronveilFont Font)
+	{
+		switch (Font)
+		{
+		case EIronveilFont::DisplayBold: return TEXT("Bold");
+		case EIronveilFont::BodyMedium: return TEXT("Medium");
+		case EIronveilFont::DisplaySemiBold:
+		case EIronveilFont::BodySemiBold: return TEXT("SemiBold");
+		default: return TEXT("Regular");
+		}
+	}
+
+	// Texture generation. Pixels are evaluated in centred coordinates (-1..1 across the texture); colours are sRGB.
+	struct FTexel
+	{
+		FVector3f Color = FVector3f(1.f);
+		float Alpha = 0.f;
+	};
+
+	/** 1 inside, 0 outside, with a soft edge of EdgeWidth; SignedDistance is negative inside the shape. */
+	float Coverage(float SignedDistance, float EdgeWidth)
+	{
+		return FMath::Clamp(0.5f - SignedDistance / EdgeWidth, 0.f, 1.f);
+	}
+
+	float RingCoverage(float Distance, float Radius, float HalfThickness, float EdgeWidth)
+	{
+		return Coverage(FMath::Abs(Distance - Radius) - HalfThickness, EdgeWidth);
+	}
+
+	/** Clockwise angle from straight up, 0 to 2 pi. */
+	float AngleFromTop(float X, float Y)
+	{
+		const float Angle = FMath::Atan2(X, -Y);
+		return Angle < 0.f ? Angle + 2.f * PI : Angle;
+	}
+
+	FTexel Over(const FTexel& Top, const FTexel& Bottom)
+	{
+		FTexel Result;
+		Result.Alpha = Top.Alpha + Bottom.Alpha * (1.f - Top.Alpha);
+		if (Result.Alpha > KINDA_SMALL_NUMBER)
+		{
+			Result.Color = (Top.Color * Top.Alpha + Bottom.Color * Bottom.Alpha * (1.f - Top.Alpha)) / Result.Alpha;
+		}
+		return Result;
+	}
+
+	FTexel White(float Alpha)
+	{
+		FTexel Texel;
+		Texel.Alpha = Alpha;
+		return Texel;
+	}
+
+	FTexel Tinted(const FVector3f& Color, float Alpha)
+	{
+		FTexel Texel;
+		Texel.Color = Color;
+		Texel.Alpha = Alpha;
+		return Texel;
+	}
+
+	FTexel EvaluateTexel(EIronveilUITexture Texture, float X, float Y, float U, float V, float Edge)
+	{
+		const float Distance = FMath::Sqrt(X * X + Y * Y);
+		const FVector3f PanelColor(0.055f, 0.086f, 0.125f);
+
+		switch (Texture)
+		{
+		case EIronveilUITexture::SoftDisc:
+			return White(Coverage(Distance - 0.96f, Edge));
+		case EIronveilUITexture::Ring:
+			return White(RingCoverage(Distance, 0.9f, 0.06f, Edge));
+		case EIronveilUITexture::Glow:
+			return White(FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.2f));
+		case EIronveilUITexture::RadialVignette:
+			return White(FMath::Pow(FMath::SmoothStep(0.62f, 1.38f, Distance), 1.6f));
+		case EIronveilUITexture::HorizontalFade:
+			return White(FMath::Pow(1.f - U, 1.6f));
+		case EIronveilUITexture::VerticalFade:
+			return White(FMath::Pow(V, 1.6f));
+		case EIronveilUITexture::SpinnerArc:
+		{
+			const float Sweep = 1.5f * PI;
+			const float Angle = AngleFromTop(X, Y);
+			return White(Angle < Sweep ? RingCoverage(Distance, 0.82f, 0.1f, Edge) * (Angle / Sweep) : 0.f);
+		}
+		case EIronveilUITexture::DamageArc:
+		{
+			// A short arc at the top; the HUD rotates it to point at the attacker.
+			const float Degrees = FMath::RadiansToDegrees(FMath::Abs(FMath::Atan2(X, -Y)));
+			return White(RingCoverage(Distance, 0.86f, 0.05f, Edge) * (1.f - FMath::SmoothStep(10.f, 24.f, Degrees)));
+		}
+		case EIronveilUITexture::TouchButton:
+		{
+			const FTexel Fill = Tinted(PanelColor, 0.42f * Coverage(Distance - 0.93f, Edge));
+			return Over(White(0.55f * RingCoverage(Distance, 0.93f, 0.035f, Edge)), Fill);
+		}
+		case EIronveilUITexture::TouchStickBase:
+		{
+			const FTexel Fill = Tinted(PanelColor, 0.28f * Coverage(Distance - 0.95f, Edge));
+			const FTexel Inner = Over(White(0.12f * RingCoverage(Distance, 0.55f, 0.015f, Edge)), Fill);
+			return Over(White(0.45f * RingCoverage(Distance, 0.95f, 0.025f, Edge)), Inner);
+		}
+		case EIronveilUITexture::TouchStickThumb:
+		{
+			const float Shade = FMath::Lerp(1.f, 0.82f, FMath::Clamp(Distance, 0.f, 1.f));
+			const FTexel Fill = Tinted(FVector3f(0.91f, 0.93f, 0.95f) * Shade, 0.82f * Coverage(Distance - 0.9f, Edge));
+			return Over(White(0.95f * RingCoverage(Distance, 0.9f, 0.04f, Edge)), Fill);
+		}
+		default:
+			return White(1.f);
+		}
+	}
+
+	FIntPoint GetTextureSize(EIronveilUITexture Texture)
+	{
+		switch (Texture)
+		{
+		case EIronveilUITexture::HorizontalFade: return FIntPoint(256, 4);
+		case EIronveilUITexture::VerticalFade: return FIntPoint(4, 256);
+		default: return FIntPoint(256, 256);
+		}
+	}
+}
+
+bool UIronveilUIResources::ShouldCreateSubsystem(UObject* Outer) const
+{
+	return !IsRunningDedicatedServer() && Super::ShouldCreateSubsystem(Outer);
+}
+
+void UIronveilUIResources::Deinitialize()
+{
+	Textures.Reset();
+	DisplayFamily.Reset();
+	BodyFamily.Reset();
+	IconFamily.Reset();
+	Super::Deinitialize();
+}
+
+UIronveilUIResources* UIronveilUIResources::Get()
+{
+	return GEngine ? GEngine->GetEngineSubsystem<UIronveilUIResources>() : nullptr;
+}
+
+const TSharedPtr<const FCompositeFont>& UIronveilUIResources::GetFamily(EIronveilFont Font)
+{
+	if (!bFontsLoaded)
+	{
+		bFontsLoaded = true;
+		DisplayFamily = MakeFamily({ { TEXT("SemiBold"), TEXT("Rajdhani-SemiBold.ttf") }, { TEXT("Bold"), TEXT("Rajdhani-Bold.ttf") } }, true);
+		BodyFamily = MakeFamily({ { TEXT("Regular"), TEXT("Barlow-Regular.ttf") }, { TEXT("Medium"), TEXT("Barlow-Medium.ttf") }, { TEXT("SemiBold"), TEXT("Barlow-SemiBold.ttf") } }, true);
+		IconFamily = MakeFamily({ { TEXT("Regular"), TEXT("MaterialIcons-Regular.ttf") } }, false);
+	}
+
+	switch (Font)
+	{
+	case EIronveilFont::DisplaySemiBold:
+	case EIronveilFont::DisplayBold:
+		return DisplayFamily;
+	case EIronveilFont::Icon:
+		return IconFamily;
+	default:
+		return BodyFamily;
+	}
+}
+
+FSlateFontInfo UIronveilUIResources::GetFont(EIronveilFont Font, float Size)
+{
+	UIronveilUIResources* Resources = Get();
+	const TSharedPtr<const FCompositeFont>* Family = Resources ? &Resources->GetFamily(Font) : nullptr;
+	if (!Family || !Family->IsValid())
+	{
+		const bool bBold = Font == EIronveilFont::DisplayBold || Font == EIronveilFont::DisplaySemiBold || Font == EIronveilFont::BodySemiBold;
+		return FCoreStyle::GetDefaultFontStyle(bBold ? TEXT("Bold") : TEXT("Regular"), Size);
+	}
+	return FSlateFontInfo(*Family, Size, GetTypefaceName(Font));
+}
+
+FText UIronveilUIResources::GetIconText(TCHAR Glyph)
+{
+	return FText::AsCultureInvariant(FString::Chr(Glyph));
+}
+
+UTexture2D* UIronveilUIResources::GetTexture(EIronveilUITexture Texture)
+{
+	UIronveilUIResources* Resources = Get();
+	return Resources ? Resources->FindOrCreateTexture(Texture) : nullptr;
+}
+
+UTexture2D* UIronveilUIResources::FindOrCreateTexture(EIronveilUITexture Texture)
+{
+	const int32 Index = static_cast<int32>(Texture);
+	if (Index < 0 || Index >= static_cast<int32>(EIronveilUITexture::Count))
+	{
+		return nullptr;
+	}
+	if (Textures.Num() <= Index)
+	{
+		Textures.SetNum(static_cast<int32>(EIronveilUITexture::Count));
+	}
+	if (Textures[Index])
+	{
+		return Textures[Index];
+	}
+
+	const FIntPoint Size = GetTextureSize(Texture);
+	// About one and a half texels of soft edge, in centred coordinates.
+	const float Edge = 3.f / FMath::Max(Size.X, Size.Y);
+
+	TArray<uint8> Pixels;
+	Pixels.SetNumUninitialized(Size.X * Size.Y * 4);
+	for (int32 Row = 0; Row < Size.Y; ++Row)
+	{
+		for (int32 Column = 0; Column < Size.X; ++Column)
+		{
+			const float U = (Column + 0.5f) / Size.X;
+			const float V = (Row + 0.5f) / Size.Y;
+			const FTexel Texel = EvaluateTexel(Texture, U * 2.f - 1.f, V * 2.f - 1.f, U, V, Edge);
+
+			// PF_B8G8R8A8 byte order.
+			uint8* Pixel = &Pixels[(Row * Size.X + Column) * 4];
+			Pixel[0] = static_cast<uint8>(FMath::Clamp(Texel.Color.Z, 0.f, 1.f) * 255.f + 0.5f);
+			Pixel[1] = static_cast<uint8>(FMath::Clamp(Texel.Color.Y, 0.f, 1.f) * 255.f + 0.5f);
+			Pixel[2] = static_cast<uint8>(FMath::Clamp(Texel.Color.X, 0.f, 1.f) * 255.f + 0.5f);
+			Pixel[3] = static_cast<uint8>(FMath::Clamp(Texel.Alpha, 0.f, 1.f) * 255.f + 0.5f);
+		}
+	}
+
+	UTexture2D* Created = UTexture2D::CreateTransient(Size.X, Size.Y, PF_B8G8R8A8, NAME_None, Pixels);
+	if (Created)
+	{
+		Created->SRGB = true;
+		Created->Filter = TF_Bilinear;
+		Created->LODGroup = TEXTUREGROUP_UI;
+		Created->AddressX = TA_Clamp;
+		Created->AddressY = TA_Clamp;
+		Created->UpdateResource();
+	}
+	Textures[Index] = Created;
+	return Created;
+}

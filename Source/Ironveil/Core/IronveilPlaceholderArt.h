@@ -6,7 +6,6 @@ class UMaterialInterface;
 class UPrimitiveComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
-class UTexture2D;
 
 /**
  * Engine basic shapes used as stand-in art until real meshes exist. Centralised so replacing placeholders is a
@@ -23,10 +22,6 @@ namespace IronveilPlaceholderArt
 
 	IRONVEIL_API UMaterialInterface* ShapeMaterial();
 	IRONVEIL_API UMaterialInterface* GridMaterial();
-
-	/** Engine virtual-joystick art (/Engine/MobileResources/HUD), used for the touch controls. */
-	IRONVEIL_API UTexture2D* TouchControlBackground();
-	IRONVEIL_API UTexture2D* TouchControlThumb();
 
 	/** Purely visual: no collision, no overlap events. */
 	IRONVEIL_API void MakeCosmetic(UStaticMeshComponent* Mesh);

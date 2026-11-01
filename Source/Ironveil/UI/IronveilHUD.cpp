@@ -3,6 +3,7 @@
 #include "Characters/IronveilCharacter.h"
 #include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
+#include "Core/IronveilTestCommands.h"
 #include "Engine/World.h"
 #include "GameFramework/GameMode.h"
 #include "GameModes/IronveilGameState.h"
@@ -63,6 +64,8 @@ void AIronveilHUD::BeginPlay()
 
 	BindToGameState();
 	ApplyInputMode(false);
+
+	IronveilTestCommands::Schedule(PlayerController, IronveilTestCommands::EScript::HUD);
 }
 
 void AIronveilHUD::ShowTouchControls(APlayerController* PlayerController)
@@ -120,9 +123,14 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	BindToGameState();
+	const FIronveilHUDViewData Data = GatherViewData();
 	if (HUDWidget)
 	{
-		HUDWidget->Refresh(GatherViewData(), DeltaSeconds);
+		HUDWidget->Refresh(Data, DeltaSeconds);
+	}
+	if (TouchLabelsWidget)
+	{
+		TouchLabelsWidget->SetToggleStates(Data.bAlive && Data.bAiming, Data.bAlive && Data.bSprinting);
 	}
 	UpdateOverlay();
 }
@@ -136,6 +144,8 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 	if (Character)
 	{
 		Data.bAlive = Character->IsAlive();
+		Data.bAiming = Character->IsAiming();
+		Data.bSprinting = Character->IsSprinting();
 		if (const UHealthComponent* Health = Character->GetHealth())
 		{
 			Data.Health = Health->GetHealth();
@@ -149,11 +159,21 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Data.MagazineAmmo = Weapon->GetMagazineAmmo();
 			Data.ReserveAmmo = Weapon->GetReserveAmmo();
 			Data.bReloading = Weapon->GetWeaponState() == EWeaponState::Reloading;
+			Data.ReloadProgress = Weapon->GetReloadProgress();
 			Data.SpreadDegrees = Weapon->GetCurrentSpread();
 			if (const UWeaponDefinition* Definition = Weapon->GetDefinition())
 			{
 				Data.MagazineSize = Definition->Firing.MagazineSize;
+				Data.WeaponName = Definition->DisplayName;
 			}
+		}
+
+		// Recomputed every frame, so the arrow keeps pointing at the attacker while the player turns.
+		if (bHasLastDamageSource && PlayerController)
+		{
+			const FVector ToSource = LastDamageSource - Character->GetActorLocation();
+			Data.bHasDamageDirection = !ToSource.IsNearlyZero();
+			Data.DamageDirectionDegrees = FRotator::NormalizeAxis(ToSource.Rotation().Yaw - PlayerController->GetControlRotation().Yaw);
 		}
 	}
 
@@ -179,7 +199,7 @@ void AIronveilHUD::UpdateOverlay()
 		bMenuRequested = false;
 		if (GameState && CurrentMatchState == MatchState::WaitingToStart && !GameState->IsPreMatchCountdownRunning())
 		{
-			OverlayWidget->ShowWaitingForPlayers();
+			OverlayWidget->ShowWaitingForPlayers(GameState->CountHumanPlayers(), GameState->GetPlayersNeededToStart());
 		}
 		else
 		{
@@ -203,6 +223,12 @@ void AIronveilHUD::UpdateOverlay()
 		ShowResults();
 	}
 
+	// Overlay screens own the whole view; the HUD would only show through their backdrop.
+	if (HUDWidget)
+	{
+		HUDWidget->SetVisibility(OverlayWidget->GetMode() == EMatchOverlayMode::Hidden ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
 	const bool bInteractive = OverlayWidget->IsInteractive();
 	if (bInteractive != bInteractiveInputApplied)
 	{
@@ -216,31 +242,23 @@ void AIronveilHUD::ShowResults()
 	const AIronveilPlayerState* Participant = PlayerController ? PlayerController->GetPlayerState<AIronveilPlayerState>() : nullptr;
 	const AIronveilGameState* GameState = BoundGameState.Get();
 
-	const bool bVictory = Participant && GameState
+	FMatchResultsView Results;
+	Results.bVictory = Participant && GameState
 		&& GameState->GetWinningTeam() != INDEX_NONE
 		&& Participant->GetTeamId() == GameState->GetWinningTeam();
-
-	const FText Placement = (Participant && GameState && Participant->GetPlacement() > 0)
-		? FText::Format(LOCTEXT("PlacementFormat", "Placed #{0} of {1}"), Participant->GetPlacement(), GameState->CountParticipants())
-		: FText::GetEmpty();
-	const FText Eliminations = Participant
-		? FText::Format(LOCTEXT("EliminationsFormat", "Eliminations: {0}"), Participant->GetKills())
-		: FText::GetEmpty();
+	Results.Placement = Participant ? Participant->GetPlacement() : 0;
+	Results.ParticipantCount = GameState ? GameState->CountParticipants() : 0;
+	Results.Eliminations = Participant ? Participant->GetKills() : 0;
 
 	// The winner (GameState) and placement and kills (PlayerState) can replicate after the match state, so this runs
 	// every tick of the results phase and rebuilds the screen only when something it shows has changed.
-	const FString Signature = FString::Printf(TEXT("%d|%s|%s"), bVictory ? 1 : 0, *Placement.ToString(), *Eliminations.ToString());
+	const FString Signature = FString::Printf(TEXT("%d|%d|%d|%d"), Results.bVictory ? 1 : 0, Results.Placement, Results.ParticipantCount, Results.Eliminations);
 	if (OverlayWidget->GetMode() == EMatchOverlayMode::Results && Signature == ShownResultsSignature)
 	{
 		return;
 	}
 	ShownResultsSignature = Signature;
-
-	OverlayWidget->ShowResults(
-		bVictory ? LOCTEXT("Victory", "Victory") : LOCTEXT("Defeat", "Defeat"),
-		bVictory ? IronveilUIStyle::AccentColor : IronveilUIStyle::DangerColor,
-		Placement,
-		Eliminations);
+	OverlayWidget->ShowResults(Results);
 }
 
 void AIronveilHUD::ApplyInputMode(bool bInteractive)
@@ -312,6 +330,8 @@ void AIronveilHUD::HandleHitConfirmed(const FCombatFeedback& Feedback)
 
 void AIronveilHUD::HandleDamageTaken(const FCombatFeedback& Feedback)
 {
+	bHasLastDamageSource = Feedback.bHasSource;
+	LastDamageSource = Feedback.SourceLocation;
 	if (HUDWidget)
 	{
 		HUDWidget->ShowDamageTaken();
@@ -331,18 +351,12 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 	const FText EliminatorName = Report.Eliminator ? FText::FromString(Report.Eliminator->GetPlayerName()) : FText::GetEmpty();
 	const bool bInvolvesOwner = OwnState && (Report.Victim == OwnState || Report.Eliminator == OwnState);
 
-	FText Entry;
-	if (Report.Eliminator)
-	{
-		Entry = Report.bHeadshot
-			? FText::Format(LOCTEXT("FeedHeadshot", "{0} eliminated {1} (headshot)"), EliminatorName, VictimName)
-			: FText::Format(LOCTEXT("Feed", "{0} eliminated {1}"), EliminatorName, VictimName);
-	}
-	else
-	{
-		Entry = FText::Format(LOCTEXT("FeedNoEliminator", "{0} was eliminated"), VictimName);
-	}
-	HUDWidget->AddFeedEntry(Entry, bInvolvesOwner ? IronveilUIStyle::AccentColor : IronveilUIStyle::TextColor);
+	FIronveilFeedEntry Entry;
+	Entry.Eliminator = EliminatorName;
+	Entry.Victim = VictimName;
+	Entry.bHeadshot = Report.bHeadshot;
+	Entry.bHighlight = bInvolvesOwner;
+	HUDWidget->AddFeedEntry(Entry);
 
 	if (OwnState && Report.Victim == OwnState)
 	{

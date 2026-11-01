@@ -141,14 +141,20 @@ void AIronveilGameMode::TryStartPreMatchCountdown()
 	{
 		return;
 	}
+	AIronveilGameState* IronveilGameState = GetIronveilGameState();
+
 	// An empty dedicated server would otherwise start (and finish) a match with nobody in it.
 	if (IsDedicatedServer() && GetNumPlayers() < MinPlayersToStart)
 	{
+		if (IronveilGameState)
+		{
+			IronveilGameState->SetPlayersNeededToStart(MinPlayersToStart);
+		}
 		UE_LOG(LogIronveil, Log, TEXT("Waiting for players: %d of %d connected."), GetNumPlayers(), MinPlayersToStart);
 		return;
 	}
 
-	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
+	if (IronveilGameState)
 	{
 		IronveilGameState->SetPreMatchEndTime(IronveilGameState->GetServerWorldTimeSeconds() + PreMatchDuration);
 	}

@@ -72,6 +72,9 @@ private:
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;
 	FString ShownResultsSignature;
+	/** For the damage-direction arc. */
+	FVector LastDamageSource = FVector::ZeroVector;
+	bool bHasLastDamageSource = false;
 	bool bMenuRequested = false;
 	bool bInteractiveInputApplied = false;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/NetSerialization.h"
 #include "UObject/Interface.h"
 #include "CombatFeedback.generated.h"
 
@@ -23,6 +24,13 @@ struct IRONVEIL_API FCombatFeedback
 
 	UPROPERTY()
 	bool bHeadshot = false;
+
+	/** Where the damage came from, for the victim's direction indicator. Meaningful only when bHasSource. */
+	UPROPERTY()
+	FVector_NetQuantize SourceLocation = FVector::ZeroVector;
+
+	UPROPERTY()
+	bool bHasSource = false;
 };
 
 UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))
