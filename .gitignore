@@ -6,6 +6,7 @@ Build/
 .vs/
 .idea/
 *.sln
+*.slnx
 *.VC.db
 *.opensdf
 *.opendb
