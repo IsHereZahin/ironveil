@@ -539,9 +539,9 @@ The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Iro
 
 The hero's movement and body are Fab content, which may ship in packaged builds but not in a public repository, so each clone imports them once. Both are free.
 
-1. **Game Animation Sample (movement).** In the Epic Games Launcher: Unreal Engine › Samples › Game Animation Sample › Create Project, engine 5.8, in a folder on drive D (for example `D:\learning purposes\Samples`). It is about 7 GB, plus a copy of the same size in the launcher's cache on drive C, which the launcher can clear afterwards. Then run:
+1. **Game Animation Sample (movement).** In the Epic Games Launcher: Unreal Engine › Samples › Game Animation Sample › Create Project, engine 5.8, in the game folder's `Local` folder (`D:\learning purposes\ironveil\Local`, which git ignores and which also holds the Android emulator and the APK for the phone). It is about 7 GB, plus a copy of the same size in the launcher's cache on drive C, which the launcher can clear afterwards. Then run:
    ```
-   powershell -ExecutionPolicy Bypass -File Tools\ImportGameAnimationSample.ps1 -Sample "D:\learning purposes\Samples\GameAnimationSample"
+   powershell -ExecutionPolicy Bypass -File Tools\ImportGameAnimationSample.ps1
    ```
    It copies the 1,190 packages listed in `Tools/GameAnimationSampleFiles.txt` (about 1 GB) and the sample's prebuilt derived data, so the editor does not rebuild the compressed animations and search indices.
 2. **Quantum Modular Character Free Sample (soldier).** On Fab, add it to your library, then in the launcher's Fab panel choose Download only (Unreal Engine format). Then run `powershell -ExecutionPolicy Bypass -File Tools\ImportQuantumCharacter.ps1`, which copies its meshes, materials and textures (about 850 MB).
@@ -641,6 +641,13 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
    git clone "D:\learning purposes\ironveil" C:\IronveilServerBuild
    ```
    Building the project with the source engine writes its own `UnrealEditor-Ironveil.dll`, which the launcher editor cannot load. The copy keeps that DLL out of the main project. After each commit, run `git pull` in the copy.
+
+   The copy also needs the Fab content, which git does not carry. Its own import scripts write into it; the soldier comes from the main project, already prepared by `IronveilContent`, and the derived data is left out to save space on drive C:
+   ```
+   powershell -ExecutionPolicy Bypass -File C:\IronveilServerBuild\Tools\ImportGameAnimationSample.ps1 -Sample "D:\learning purposes\ironveil\Local\GameAnimationSample" -SkipDerivedData
+   powershell -ExecutionPolicy Bypass -File C:\IronveilServerBuild\Tools\ImportQuantumCharacter.ps1 -Source "D:\learning purposes\ironveil\Content"
+   ```
+   The server itself never animates or draws, but the hero Blueprint it spawns names the sample's interface and the soldier, so they are cooked with it.
 5. **Build the engine tools and the editor** (5.3 hours on a Ryzen 5 5600G). `-NoDebugInfo` saves tens of gigabytes. No project files or engine switching are needed, because each engine's `RunUAT` uses that engine:
    ```
    Engine\Build\BatchFiles\Build.bat ShaderCompileWorker Win64 Development -WaitMutex -NoDebugInfo

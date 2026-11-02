@@ -5,7 +5,8 @@ Copies the parts of Epic's Game Animation Sample that the hero's motion matching
 .DESCRIPTION
 The hero's locomotion runs on the Game Animation Sample's animation blueprint, motion-matching databases and UEFN
 mannequin animations. Those are Fab content, so they are not committed: get the sample from Fab (Epic Games Launcher,
-Unreal Engine > Samples > Game Animation Sample > Create Project, engine 5.8), then run this script once per clone.
+Unreal Engine > Samples > Game Animation Sample > Create Project, engine 5.8, in this project's Local folder, which git
+ignores), then run this script once per clone.
 
 The packages copied are listed in GameAnimationSampleFiles.txt (the hard dependencies of the animation blueprint, the
 UEFN mannequin mesh, the UEFN-to-UE5-mannequin retargeter and the pawn interface). They keep their sample paths under
@@ -15,10 +16,11 @@ The sample's prebuilt derived data (DerivedDataCache/Compressed.ddp) is copied t
 animations and search indices instead of rebuilding them into the local cache on the system drive.
 
 .EXAMPLE
-powershell -ExecutionPolicy Bypass -File Tools\ImportGameAnimationSample.ps1 -Sample "D:\learning purposes\Samples\GameAnimationSample"
+powershell -ExecutionPolicy Bypass -File Tools\ImportGameAnimationSample.ps1
 #>
 param(
-    [string]$Sample = "D:\learning purposes\Samples\GameAnimationSample",
+    # The sample project; by default the one in this project's Local folder.
+    [string]$Sample = (Join-Path (Split-Path $PSScriptRoot -Parent) "Local\GameAnimationSample"),
     [switch]$SkipDerivedData
 )
 

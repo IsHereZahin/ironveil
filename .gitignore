@@ -20,5 +20,8 @@ Build/
 /Content/Characters/UEFN_Mannequin/
 /Content/Characters/UE5_Mannequins/
 
+# Local, never committed: the Game Animation Sample project, the Android emulator and the APK for the phone.
+/Local/
+
 # The Quantum Modular Character soldier (Fab content), copied in by Tools/ImportQuantumCharacter.ps1; never committed.
 /Content/QuantumCharacter/
