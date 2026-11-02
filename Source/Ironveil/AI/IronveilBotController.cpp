@@ -11,6 +11,7 @@
 #include "GameFramework/GameState.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/InventoryComponent.h"
+#include "Items/AmmoDefinition.h"
 #include "Items/HealingDefinition.h"
 #include "Items/ItemPickup.h"
 #include "NavigationSystem.h"
@@ -24,6 +25,7 @@
 #include "StateTree.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
+#include "Weapons/WeaponDefinition.h"
 
 namespace
 {
@@ -463,7 +465,7 @@ bool AIronveilBotController::TickActivity(EIronveilBotActivity Activity, float D
 	case EIronveilBotActivity::Loot:
 	{
 		AIronveilItemPickup* Goal = LootGoal.Get();
-		if (!Goal || !Goal->IsUsefulTo(Bot))
+		if (!Goal || !IsWorthLooting(*Goal, *Bot))
 		{
 			// Taken (by us, walking onto it, or by someone else).
 			return false;
@@ -562,13 +564,51 @@ AIronveilItemPickup* AIronveilBotController::FindPickupGoal() const
 		AIronveilItemPickup* Pickup = *It;
 		const double* IgnoredUntil = IgnoredPickups.Find(Pickup);
 		const double DistanceSquared = FVector::DistSquared(Pickup->GetActorLocation(), Location);
-		if (DistanceSquared < BestDistanceSquared && (!IgnoredUntil || *IgnoredUntil <= Now) && Pickup->IsUsefulTo(Bot))
+		if (DistanceSquared < BestDistanceSquared && (!IgnoredUntil || *IgnoredUntil <= Now) && IsWorthLooting(*Pickup, *Bot))
 		{
 			Best = Pickup;
 			BestDistanceSquared = DistanceSquared;
 		}
 	}
 	return Best;
+}
+
+bool AIronveilBotController::IsWorthLooting(const AIronveilItemPickup& Pickup, const AIronveilCharacter& Bot) const
+{
+	if (!Pickup.IsUsefulTo(&Bot))
+	{
+		return false;
+	}
+
+	// What ammo the pickup would really give: an ammo box, or the same weapon again (worth a magazine).
+	const UClass* Item = Pickup.GetContents().Item.Get();
+	const UClass* Ammo = nullptr;
+	if (Item->IsChildOf(UAmmoDefinition::StaticClass()))
+	{
+		Ammo = Item;
+	}
+	else if (Item->IsChildOf(UWeaponDefinition::StaticClass()) && Inventory->GetItemCount(Pickup.GetContents().Item) > 0)
+	{
+		Ammo = GetDefault<UWeaponDefinition>(Item)->AmmoType.Get();
+	}
+	if (!Ammo)
+	{
+		// Armour, medkits, or a weapon for an empty slot.
+		return true;
+	}
+
+	// Ammo carries no small limit, so without this a bot would keep walking from box to box instead of fighting.
+	const UEquipmentComponent* Equipment = Bot.GetEquipment();
+	for (int32 Slot = 0; Equipment && Slot < static_cast<int32>(EWeaponSlot::Count); ++Slot)
+	{
+		const AIronveilWeapon* Weapon = Equipment->GetWeaponInSlot(static_cast<EWeaponSlot>(Slot));
+		const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
+		if (Definition && Definition->AmmoType.Get() == Ammo)
+		{
+			return Inventory->GetItemCount(Definition->AmmoType) < Definition->Firing.MagazineSize * LootAmmoMagazines;
+		}
+	}
+	return false;
 }
 
 bool AIronveilBotController::NeedsCover(const AIronveilCharacter& Bot) const
@@ -795,9 +835,15 @@ void AIronveilBotController::SetTarget(APawn* NewTarget)
 	}
 
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (CurrentTarget.IsValid())
+	if (const AIronveilCharacter* Lost = Cast<AIronveilCharacter>(CurrentTarget.Get()))
 	{
 		TargetLostTime = Now;
+		// Out of sight but alive (behind cover, or we withdrew): go back to where it was last seen.
+		if (Lost->IsAlive())
+		{
+			InvestigateLocation = Lost->GetActorLocation();
+			InvestigateUntil = Now + InvestigateTime;
+		}
 	}
 	CurrentTarget = NewTarget;
 	if (!NewTarget)

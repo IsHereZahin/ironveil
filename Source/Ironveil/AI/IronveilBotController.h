@@ -93,6 +93,8 @@ private:
 	void UpdateIdleTurn(AIronveilCharacter* Bot, float DeltaSeconds);
 	void Disengage(AIronveilCharacter* Bot);
 	AIronveilItemPickup* FindPickupGoal() const;
+	/** Useful (the pickup would be taken) and needed: ammo only for a carried weapon that is running low. */
+	bool IsWorthLooting(const AIronveilItemPickup& Pickup, const AIronveilCharacter& Bot) const;
 	/** Hurt badly, or reloading, while an enemy is in sight. */
 	bool NeedsCover(const AIronveilCharacter& Bot) const;
 	/** The cover spot found recently enough to trust (searched at most every CoverSearchInterval). */
@@ -190,6 +192,10 @@ private:
 	/** Pickups farther than this are not worth the walk. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Items", meta = (ClampMin = "0.0", Units = "cm"))
 	float LootRadius = 4000.f;
+
+	/** Ammo is fetched only while a carried weapon has fewer than this many magazines left in reserve. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Items", meta = (ClampMin = "0.0"))
+	float LootAmmoMagazines = 2.f;
 
 	/** Heal below this share of health, once nobody has been in sight for HealCalmTime. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Items", meta = (ClampMin = "0.0", ClampMax = "1.0"))
