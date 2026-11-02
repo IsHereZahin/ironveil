@@ -73,6 +73,12 @@ namespace
 		const AController* Controller = Character.GetController();
 		return Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
 	}
+
+	bool HasRoomFor(const UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item)
+	{
+		const int32 Limit = GetDefault<UItemDefinition>(Item)->MaxCarried;
+		return Limit <= 0 || Inventory.GetItemCount(Item) < Limit;
+	}
 }
 
 AIronveilItemPickup::AIronveilItemPickup()
@@ -247,6 +253,36 @@ bool AIronveilItemPickup::NeedsSwapFor(const AIronveilCharacter* Character) cons
 	const UEquipmentComponent* Equipment = Character ? Character->GetEquipment() : nullptr;
 	const AIronveilWeapon* InSlot = (Weapon && Equipment) ? Equipment->GetWeaponInSlot(Weapon->Slot) : nullptr;
 	return InSlot && InSlot->GetDefinitionClass().Get() != Contents.Item.Get();
+}
+
+bool AIronveilItemPickup::IsUsefulTo(const AIronveilCharacter* Character) const
+{
+	if (!bAvailable || !Character || !Character->IsAlive() || !Contents.Item)
+	{
+		return false;
+	}
+	// The same rules TryGiveTo applies, without changing anything.
+	const UItemDefinition* Item = GetDefault<UItemDefinition>(Contents.Item);
+	if (Item->IsA<UArmorDefinition>())
+	{
+		const UArmorComponent* Armor = Character->GetArmor();
+		return Armor && Armor->GetArmor() < Armor->GetMaxArmor();
+	}
+	const UInventoryComponent* Inventory = GetInventoryOf(*Character);
+	if (!Inventory)
+	{
+		return false;
+	}
+	if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Item))
+	{
+		if (Inventory->GetItemCount(Contents.Item) > 0)
+		{
+			return Weapon->AmmoType && HasRoomFor(*Inventory, Weapon->AmmoType);
+		}
+		const UEquipmentComponent* Equipment = Character->GetEquipment();
+		return Equipment && !Equipment->GetWeaponInSlot(Weapon->Slot);
+	}
+	return HasRoomFor(*Inventory, Contents.Item);
 }
 
 AIronveilItemPickup* AIronveilItemPickup::FindNearestAvailable(const UWorld* World, const FVector& Location, float MaxDistance)

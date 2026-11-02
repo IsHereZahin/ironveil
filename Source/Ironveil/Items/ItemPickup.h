@@ -37,6 +37,9 @@ public:
 	/** A weapon for a slot the character fills with a different weapon, so only Interact takes it. */
 	bool NeedsSwapFor(const AIronveilCharacter* Character) const;
 
+	/** Walking over it now would give the character something (no swap needed): what a bot heads for. */
+	bool IsUsefulTo(const AIronveilCharacter* Character) const;
+
 	/** The closest available pickup within MaxDistance of Location, or null. */
 	static AIronveilItemPickup* FindNearestAvailable(const UWorld* World, const FVector& Location, float MaxDistance);
 

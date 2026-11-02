@@ -2,26 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "World/BlockoutGeometry.h"
 #include "TestRangeBlockout.generated.h"
 
 class ATrainingTarget;
 class UInstancedStaticMeshComponent;
 class UItemDefinition;
-
-USTRUCT()
-struct FBlockoutBox
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, Category = "Blockout")
-	FVector Center = FVector::ZeroVector;
-
-	UPROPERTY(EditAnywhere, Category = "Blockout", meta = (Units = "cm"))
-	FVector Size = FVector(100.f);
-
-	UPROPERTY(EditAnywhere, Category = "Blockout")
-	FRotator Rotation = FRotator::ZeroRotator;
-};
 
 USTRUCT()
 struct FBlockoutPickup

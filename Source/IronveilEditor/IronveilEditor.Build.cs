@@ -1,6 +1,6 @@
 using UnrealBuildTool;
 
-/** Editor-only tools: the commandlet that generates the character animation assets (see IronveilContentCommandlet). */
+/** Editor-only tools: the commandlets that generate content (animations, the bot StateTree, the arena map). */
 public class IronveilEditor : ModuleRules
 {
 	public IronveilEditor(ReadOnlyTargetRules Target) : base(Target)
@@ -18,6 +18,11 @@ public class IronveilEditor : ModuleRules
 			"AnimGraph",
 			"AnimGraphRuntime",
 			"BlueprintGraph",
+			"NavigationSystem",
+			"StateTreeModule",
+			"StateTreeEditorModule",
+			"GameplayStateTreeModule",
+			"PropertyBindingUtils",
 			"Ironveil"
 		});
 	}

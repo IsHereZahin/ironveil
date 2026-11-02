@@ -18,6 +18,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Perception/AISense_Hearing.h"
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
@@ -418,6 +419,9 @@ void AIronveilWeapon::ResolveShot(const FWeaponFireContext& Context)
 	}
 	ExecuteShot(Context);
 	MulticastShotCosmetics(Context.ViewOrigin, Context.AimDirection, Context.SpreadDegrees, Context.Seed);
+
+	// Gunfire carries: bots within hearing range turn toward it and come to look (AIronveilBotController).
+	UAISense_Hearing::ReportNoiseEvent(this, Context.ViewOrigin, /*Loudness*/ 1.f, OwningCharacter.Get());
 }
 
 bool AIronveilWeapon::ServerFireShot_Validate(const FWeaponShotRequest& Request)

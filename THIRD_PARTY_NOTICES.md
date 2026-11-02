@@ -19,5 +19,6 @@ The SIL Open Font License does not allow selling the fonts on their own, or usin
 | `Content/Characters/Mannequins/**`: the UE5 mannequins Manny and Quinn, with their materials, textures, rigs and rifle, pistol, unarmed and death animations | `Templates/TemplateResources/High/Characters/Content/Mannequins` |
 | `Content/Weapons/Rifle/**`, `Content/Weapons/Pistol/**`: the sample rifle and pistol models | `Templates/TemplateResources/Standard/Weapons/Content` |
 | `Content/Characters/Animations/Crouch/**`: the crouch idle and crouch-walk clips, moved onto the same mannequin skeleton | `Engine/Plugins/Experimental/MoverExamples/Content/Characters/Mannequins/Animations/Manny` |
+| `Content/Maps/L_Arena.umap`: the sun, sky, cloud and fog actors of the engine's default level, copied by the `IronveilArena` commandlet (the rest of the map is generated) | `Engine/Content/Maps/Templates/Template_Default.umap` |
 
 These files are © Epic Games, Inc. and are Unreal Engine content under the [Unreal Engine End User License Agreement](https://www.unrealengine.com/eula). They may be used and modified in products made with Unreal Engine, and distributed as part of such a product's packaged builds, but not on their own. The other assets in `Content/Characters/Animations` (blend spaces, montages, animation blueprints) are generated from them by the `IronveilContent` commandlet.

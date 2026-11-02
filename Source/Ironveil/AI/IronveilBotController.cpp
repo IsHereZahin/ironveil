@@ -2,15 +2,76 @@
 
 #include "Characters/IronveilCharacter.h"
 #include "Combat/DamageTypes.h"
+#include "Combat/HealthComponent.h"
+#include "Components/StateTreeAIComponent.h"
+#include "Core/IronveilLog.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameState.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/InventoryComponent.h"
+#include "Items/HealingDefinition.h"
+#include "Items/ItemPickup.h"
+#include "NavigationSystem.h"
+#include "Navigation/PathFollowingComponent.h"
 #include "Perception/AIPerceptionComponent.h"
+#include "Perception/AISenseConfig_Hearing.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
 #include "Player/IronveilPlayerState.h"
+#include "StateTree.h"
+#include "Weapons/EquipmentComponent.h"
+#include "Weapons/IronveilWeapon.h"
+
+namespace
+{
+	const TCHAR* BotBrainTreePath = TEXT("/Game/AI/ST_Bot.ST_Bot");
+
+	constexpr EIronveilBotActivity BotActivitiesByPriority[] = { EIronveilBotActivity::TakeCover, EIronveilBotActivity::Engage,
+		EIronveilBotActivity::Heal, EIronveilBotActivity::Loot, EIronveilBotActivity::Roam };
+
+	/** Moving this far counts as progress for the stuck check. */
+	constexpr float BotProgressDistance = 100.f;
+	constexpr double BotLootTimeout = 15.0;
+	constexpr double BotRoamTimeout = 25.0;
+	constexpr double BotIgnorePickupSeconds = 12.0;
+	constexpr double BotThreatFocusSeconds = 1.5;
+	constexpr float BotRoamAcceptance = 100.f;
+	constexpr float BotLootAcceptance = 30.f;
+	constexpr float BotStrafeAcceptance = 50.f;
+
+	// Cover: candidate spots on rings round the bot, tested from the threat's eyes against where our head would be.
+	constexpr double BotCoverSearchInterval = 0.75;
+	constexpr double BotCoverTimeout = 8.0;
+	constexpr float BotCoverAcceptance = 40.f;
+	constexpr float BotStandingHeadHeight = 165.f;
+	constexpr float BotCrouchedHeadHeight = 110.f;
+	constexpr float BotCoverRings[] = { 350.f, 700.f, 1100.f };
+	constexpr int32 BotCoverDirections = 12;
+
+	/** Gunfire is heard this far away, through walls. */
+	constexpr float BotHearingRange = 5000.f;
+	constexpr float BotInvestigateSpread = 400.f;
+
+	FString GetBotLogName(const AController& Bot)
+	{
+		return Bot.PlayerState ? Bot.PlayerState->GetPlayerName() : Bot.GetName();
+	}
+
+	const TCHAR* GetBotActivityName(EIronveilBotActivity Activity)
+	{
+		switch (Activity)
+		{
+		case EIronveilBotActivity::TakeCover: return TEXT("take cover");
+		case EIronveilBotActivity::Engage: return TEXT("engage");
+		case EIronveilBotActivity::Heal:   return TEXT("heal");
+		case EIronveilBotActivity::Loot:   return TEXT("loot");
+		default:                           return TEXT("roam");
+		}
+	}
+}
 
 AIronveilBotController::AIronveilBotController()
 {
@@ -29,10 +90,22 @@ AIronveilBotController::AIronveilBotController()
 	SightConfig->DetectionByAffiliation.bDetectFriendlies = true;
 	SightConfig->SetMaxAge(4.f);
 	Perception->ConfigureSense(*SightConfig);
+	HearingConfig = CreateDefaultSubobject<UAISenseConfig_Hearing>(TEXT("HearingConfig"));
+	HearingConfig->HearingRange = BotHearingRange;
+	HearingConfig->DetectionByAffiliation.bDetectEnemies = true;
+	HearingConfig->DetectionByAffiliation.bDetectNeutrals = true;
+	HearingConfig->DetectionByAffiliation.bDetectFriendlies = true;
+	HearingConfig->SetMaxAge(3.f);
+	Perception->ConfigureSense(*HearingConfig);
 	Perception->SetDominantSense(SightConfig->GetSenseImplementation());
 	SetPerceptionComponent(*Perception);
 
 	Inventory = CreateDefaultSubobject<UInventoryComponent>(TEXT("Inventory"));
+
+	// Started and stopped with the match and the bot's life (UpdateBrain).
+	Brain = CreateDefaultSubobject<UStateTreeAIComponent>(TEXT("Brain"));
+	Brain->SetStartLogicAutomatically(false);
+	BrainTree = TSoftObjectPtr<UStateTree>(FSoftObjectPath(BotBrainTreePath));
 }
 
 void AIronveilBotController::InitPlayerState()
@@ -44,24 +117,77 @@ void AIronveilBotController::InitPlayerState()
 	}
 }
 
+void AIronveilBotController::BeginPlay()
+{
+	Super::BeginPlay();
+	Perception->OnTargetPerceptionUpdated.AddDynamic(this, &ThisClass::HandleTargetPerceptionUpdated);
+}
+
 void AIronveilBotController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
 
-	// Without navigation, strafing must never carry a bot off a platform.
+	// Path following keeps bots on the navmesh; while strafing without one they must never walk off a platform.
 	if (const AIronveilCharacter* Bot = Cast<AIronveilCharacter>(InPawn))
 	{
 		Bot->GetCharacterMovement()->bCanWalkOffLedges = false;
+		if (UHealthComponent* Health = Bot->GetHealth())
+		{
+			WatchedHealth = Health;
+			PawnDeathHandle = Health->OnDeath.AddUObject(this, &ThisClass::HandlePawnDeath);
+		}
 	}
 
 	CurrentTarget = nullptr;
 	PendingThreatLocation.Reset();
+	FallbackActivity.Reset();
+	LastEnemyContactTime = GetWorld()->GetTimeSeconds();
+	InvestigateLocation.Reset();
+	NextTakeCoverTime = 0.0;
+	CachedCoverSpot.Reset();
+	UStateTree* Tree = BrainTree.LoadSynchronous();
+	bHasBrainTree = Tree != nullptr;
+	if (bHasBrainTree)
+	{
+		Brain->SetStateTree(Tree);
+	}
+	else
+	{
+		UE_LOG(LogIronveil, Warning, TEXT("%s: no bot StateTree at %s; using the built-in choice of activity."), *GetName(), *BrainTree.ToString());
+	}
 }
 
 void AIronveilBotController::OnUnPossess()
 {
+	if (UHealthComponent* Health = WatchedHealth.Get())
+	{
+		Health->OnDeath.Remove(PawnDeathHandle);
+	}
+	WatchedHealth = nullptr;
+	StopBrain(TEXT("Unpossessed"));
+	ClearFocus(EAIFocusPriority::Gameplay);
 	Disengage(GetBotCharacter());
 	Super::OnUnPossess();
+}
+
+void AIronveilBotController::HandlePawnDeath(const FDamageResult& KillingBlow)
+{
+	// Stopped at once: left to tick, the tree would look for an activity a dead bot can start and find none.
+	StopBrain(TEXT("Died"));
+}
+
+void AIronveilBotController::StopBrain(const TCHAR* Reason)
+{
+	if (bBrainRunning)
+	{
+		Brain->StopLogic(Reason);
+		bBrainRunning = false;
+	}
+	if (FallbackActivity.IsSet())
+	{
+		EndActivity(FallbackActivity.GetValue());
+		FallbackActivity.Reset();
+	}
 }
 
 AIronveilCharacter* AIronveilBotController::GetBotCharacter() const
@@ -75,30 +201,563 @@ bool AIronveilBotController::IsMatchInProgress() const
 	return GameState && GameState->IsMatchInProgress();
 }
 
+bool AIronveilBotController::HasNavigation() const
+{
+	UNavigationSystemV1* NavigationSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	return NavigationSystem && NavigationSystem->GetDefaultNavDataInstance(FNavigationSystem::DontCreate) != nullptr;
+}
+
 void AIronveilBotController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
 	AIronveilCharacter* Bot = GetBotCharacter();
-	if (!Bot || !Bot->IsAlive())
+	const bool bPlaying = Bot && Bot->IsAlive() && IsMatchInProgress();
+	SetTarget(bPlaying ? SelectTarget() : nullptr);
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (CurrentTarget.IsValid())
 	{
-		return;
+		LastEnemyContactTime = Now;
 	}
-	if (!IsMatchInProgress())
+	UpdateBrain(DeltaSeconds);
+
+	// Turn toward whoever just shot us (or a shot we heard), so sight can pick them up.
+	if (bPlaying && !CurrentTarget.IsValid() && PendingThreatLocation.IsSet())
 	{
-		Disengage(Bot);
+		SetFocalPoint(PendingThreatLocation.GetValue(), EAIFocusPriority::Gameplay);
+		ThreatFocusUntil = Now + BotThreatFocusSeconds;
+		PendingThreatLocation.Reset();
+	}
+	else if (ThreatFocusUntil > 0.0 && Now >= ThreatFocusUntil && !CurrentTarget.IsValid())
+	{
+		ClearFocus(EAIFocusPriority::Gameplay);
+		ThreatFocusUntil = 0.0;
+	}
+}
+
+void AIronveilBotController::UpdateBrain(float DeltaSeconds)
+{
+	AIronveilCharacter* Bot = GetBotCharacter();
+	const bool bShouldThink = Bot && Bot->IsAlive() && IsMatchInProgress();
+	if (!bShouldThink)
+	{
+		StopBrain(TEXT("Not playing"));
 		return;
 	}
 
-	SetTarget(SelectTarget());
-	if (CurrentTarget.IsValid())
+	if (bHasBrainTree)
 	{
-		UpdateEngagement(Bot);
+		// Also restarts a tree that stopped itself, so a bot never stands idle.
+		if (!bBrainRunning || !Brain->IsRunning())
+		{
+			Brain->StartLogic();
+			bBrainRunning = true;
+		}
+		return;
 	}
-	else
+	RunFallbackBrain(DeltaSeconds);
+}
+
+void AIronveilBotController::RunFallbackBrain(float DeltaSeconds)
+{
+	// The same choice ST_Bot makes: the first activity, in priority order, that can start.
+	if (FallbackActivity.IsSet() && TickActivity(FallbackActivity.GetValue(), DeltaSeconds))
 	{
-		UpdateIdle(Bot, DeltaSeconds);
+		return;
 	}
+	if (FallbackActivity.IsSet())
+	{
+		EndActivity(FallbackActivity.GetValue());
+		FallbackActivity.Reset();
+	}
+	for (const EIronveilBotActivity Activity : BotActivitiesByPriority)
+	{
+		if (CanStartActivity(Activity) && BeginActivity(Activity))
+		{
+			FallbackActivity = Activity;
+			return;
+		}
+	}
+}
+
+bool AIronveilBotController::IsHigherPriorityAvailable(EIronveilBotActivity Activity) const
+{
+	for (const EIronveilBotActivity Candidate : BotActivitiesByPriority)
+	{
+		if (Candidate == Activity)
+		{
+			return false;
+		}
+		if (CanStartActivity(Candidate))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool AIronveilBotController::CanStartActivity(EIronveilBotActivity Activity) const
+{
+	const AIronveilCharacter* Bot = GetBotCharacter();
+	if (!Bot || !Bot->IsAlive())
+	{
+		return false;
+	}
+
+	switch (Activity)
+	{
+	case EIronveilBotActivity::TakeCover:
+		// Cheapest checks first: the cover search runs only for a bot that needs it.
+		return CurrentTarget.IsValid() && GetWorld()->GetTimeSeconds() >= NextTakeCoverTime && HasNavigation()
+			&& NeedsCover(*Bot) && HasCoverSpot();
+
+	case EIronveilBotActivity::Engage:
+		return CurrentTarget.IsValid();
+
+	case EIronveilBotActivity::Heal:
+	{
+		const UHealthComponent* Health = Bot->GetHealth();
+		const double Now = GetWorld()->GetTimeSeconds();
+		return !CurrentTarget.IsValid() && !Bot->IsHealing() && Now - TargetLostTime >= HealCalmTime
+			&& Health && Health->GetHealthNormalized() < HealBelowHealth
+			&& Inventory->FindFirstItemOfClass<UHealingDefinition>() != nullptr;
+	}
+
+	case EIronveilBotActivity::Loot:
+		// Gunfire nearby matters more than a pickup: Roam goes to look first.
+		return !CurrentTarget.IsValid() && !HasLead() && HasNavigation() && FindPickupGoal() != nullptr;
+
+	default:
+		return true;
+	}
+}
+
+bool AIronveilBotController::BeginActivity(EIronveilBotActivity Activity)
+{
+	AIronveilCharacter* Bot = GetBotCharacter();
+	if (!Bot || !Bot->IsAlive())
+	{
+		return false;
+	}
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	ActivityStartTime = Now;
+	ActivityPauseUntil = 0.0;
+	LastProgressTime = Now;
+	LastProgressLocation = Bot->GetActorLocation();
+
+	// Only cover and healing are done crouched.
+	if (Activity != EIronveilBotActivity::TakeCover && Activity != EIronveilBotActivity::Heal)
+	{
+		Bot->UnCrouch();
+	}
+
+	bool bStarted = false;
+	const TCHAR* LogName = GetBotActivityName(Activity);
+	switch (Activity)
+	{
+	case EIronveilBotActivity::TakeCover:
+		// The move keeps the target in focus (bCanStrafe), so the bot shoots back while it withdraws.
+		bCrouchInCover = bCachedCoverCrouch;
+		bStarted = CachedCoverSpot.IsSet() && MoveToLocation(CachedCoverSpot.GetValue(), BotCoverAcceptance, /*bStopOnOverlap*/ true,
+			/*bUsePathfinding*/ true, /*bProjectDestinationToNavigation*/ false, /*bCanStrafe*/ true) != EPathFollowingRequestResult::Failed;
+		break;
+
+	case EIronveilBotActivity::Engage:
+		NextStrafeChangeTime = Now;
+		bStarted = CurrentTarget.IsValid();
+		break;
+
+	case EIronveilBotActivity::Heal:
+		StopMovement();
+		// Bots run on the server, so the heal starts (or is refused) right here.
+		Bot->StartHealing();
+		bStarted = Bot->IsHealing();
+		break;
+
+	case EIronveilBotActivity::Loot:
+	{
+		AIronveilItemPickup* Goal = FindPickupGoal();
+		LootGoal = Goal;
+		bStarted = Goal && MoveToActor(Goal, BotLootAcceptance, /*bStopOnOverlap*/ true, /*bUsePathfinding*/ true, /*bCanStrafe*/ false) != EPathFollowingRequestResult::Failed;
+		if (Goal && !bStarted)
+		{
+			IgnoredPickups.Add(Goal, Now + BotIgnorePickupSeconds);
+		}
+		break;
+	}
+
+	default:
+		// Without a navmesh the bot holds its ground and sweeps its view.
+		bStarted = !HasNavigation() || StartRoamMove(*Bot, LogName);
+		break;
+	}
+
+	if (bStarted)
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("Bot %s: %s."), *GetBotLogName(*this), LogName);
+	}
+	return bStarted;
+}
+
+bool AIronveilBotController::TickActivity(EIronveilBotActivity Activity, float DeltaSeconds)
+{
+	AIronveilCharacter* Bot = GetBotCharacter();
+	if (!Bot || !Bot->IsAlive() || IsHigherPriorityAvailable(Activity))
+	{
+		return false;
+	}
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	const FVector Location = Bot->GetActorLocation();
+	if (FVector::DistSquared(Location, LastProgressLocation) > FMath::Square(BotProgressDistance))
+	{
+		LastProgressLocation = Location;
+		LastProgressTime = Now;
+	}
+	const bool bStuck = IsMoving() && Now - LastProgressTime > StuckTime;
+	if (bStuck && Activity != EIronveilBotActivity::Engage)
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("Bot %s: stuck at %s while trying to %s; picking something else."), *GetBotLogName(*this),
+			*Location.ToCompactString(), GetBotActivityName(Activity));
+	}
+
+	switch (Activity)
+	{
+	case EIronveilBotActivity::TakeCover:
+		if (CurrentTarget.IsValid())
+		{
+			UpdateAimAndFire(Bot);
+		}
+		if (CanStartActivity(EIronveilBotActivity::Heal))
+		{
+			// Out of sight long enough: heal here.
+			return false;
+		}
+		if (IsMoving())
+		{
+			return !bStuck && Now - ActivityStartTime <= BotCoverTimeout;
+		}
+		if (ActivityPauseUntil <= 0.0)
+		{
+			ActivityPauseUntil = Now + CoverHoldTime;
+			if (bCrouchInCover)
+			{
+				Bot->Crouch();
+			}
+		}
+		return Now < ActivityPauseUntil;
+
+	case EIronveilBotActivity::Engage:
+		if (!CurrentTarget.IsValid())
+		{
+			return false;
+		}
+		UpdateAimAndFire(Bot);
+		UpdateEngageMovement(Bot);
+		return true;
+
+	case EIronveilBotActivity::Heal:
+		return Bot->IsHealing();
+
+	case EIronveilBotActivity::Loot:
+	{
+		AIronveilItemPickup* Goal = LootGoal.Get();
+		if (!Goal || !Goal->IsUsefulTo(Bot))
+		{
+			// Taken (by us, walking onto it, or by someone else).
+			return false;
+		}
+		if (!IsMoving() || bStuck || Now - ActivityStartTime > BotLootTimeout)
+		{
+			// Arrived without getting it, or cannot get there: leave it alone for a while.
+			IgnoredPickups.Add(Goal, Now + BotIgnorePickupSeconds);
+			return false;
+		}
+		return true;
+	}
+
+	default:
+		if (!HasNavigation())
+		{
+			UpdateIdleTurn(Bot, DeltaSeconds);
+			return true;
+		}
+		if (ActivityPauseUntil > 0.0)
+		{
+			// A short look around at each stop.
+			return Now < ActivityPauseUntil;
+		}
+		if (!IsMoving())
+		{
+			if (bRoamingToLead)
+			{
+				// Looked where the shots came from; whatever is there is in sight now, or gone.
+				InvestigateLocation.Reset();
+				bRoamingToLead = false;
+			}
+			ActivityPauseUntil = Now + FMath::FRandRange(0.5f, 1.5f);
+			return true;
+		}
+		return !bStuck && Now - ActivityStartTime <= BotRoamTimeout;
+	}
+}
+
+void AIronveilBotController::EndActivity(EIronveilBotActivity Activity)
+{
+	AIronveilCharacter* Bot = GetBotCharacter();
+	switch (Activity)
+	{
+	case EIronveilBotActivity::TakeCover:
+		NextTakeCoverTime = GetWorld()->GetTimeSeconds() + CoverCooldown;
+		StopMovement();
+		// Stops firing, which would interrupt a heal; staying down only for that heal.
+		Disengage(Bot);
+		if (Bot && !CanStartActivity(EIronveilBotActivity::Heal))
+		{
+			Bot->UnCrouch();
+		}
+		break;
+	case EIronveilBotActivity::Engage:
+		Disengage(Bot);
+		StopMovement();
+		break;
+	case EIronveilBotActivity::Heal:
+		// Cut short by a fight: the medkit is kept for later.
+		if (Bot && Bot->IsHealing())
+		{
+			Bot->InterruptHealing();
+		}
+		if (Bot)
+		{
+			Bot->UnCrouch();
+		}
+		break;
+	case EIronveilBotActivity::Loot:
+		LootGoal = nullptr;
+		StopMovement();
+		break;
+	case EIronveilBotActivity::Roam:
+		bRoamingToLead = false;
+		StopMovement();
+		break;
+	default:
+		break;
+	}
+}
+
+AIronveilItemPickup* AIronveilBotController::FindPickupGoal() const
+{
+	const AIronveilCharacter* Bot = GetBotCharacter();
+	if (!Bot)
+	{
+		return nullptr;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	const FVector Location = Bot->GetActorLocation();
+	AIronveilItemPickup* Best = nullptr;
+	double BestDistanceSquared = FMath::Square(static_cast<double>(LootRadius));
+	for (TActorIterator<AIronveilItemPickup> It(GetWorld()); It; ++It)
+	{
+		AIronveilItemPickup* Pickup = *It;
+		const double* IgnoredUntil = IgnoredPickups.Find(Pickup);
+		const double DistanceSquared = FVector::DistSquared(Pickup->GetActorLocation(), Location);
+		if (DistanceSquared < BestDistanceSquared && (!IgnoredUntil || *IgnoredUntil <= Now) && Pickup->IsUsefulTo(Bot))
+		{
+			Best = Pickup;
+			BestDistanceSquared = DistanceSquared;
+		}
+	}
+	return Best;
+}
+
+bool AIronveilBotController::NeedsCover(const AIronveilCharacter& Bot) const
+{
+	const UHealthComponent* Health = Bot.GetHealth();
+	const UEquipmentComponent* Equipment = Bot.GetEquipment();
+	const AIronveilWeapon* Weapon = Equipment ? Equipment->GetActiveWeapon() : nullptr;
+	return (Health && Health->GetHealthNormalized() < TakeCoverBelowHealth)
+		|| (Weapon && Weapon->GetWeaponState() == EWeaponState::Reloading);
+}
+
+bool AIronveilBotController::HasCoverSpot() const
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now >= NextCoverSearchTime)
+	{
+		NextCoverSearchTime = Now + BotCoverSearchInterval;
+		FVector Spot;
+		bool bCrouch = false;
+		const APawn* Threat = CurrentTarget.Get();
+		if (Threat && FindCover(*Threat, Spot, bCrouch))
+		{
+			CachedCoverSpot = Spot;
+			bCachedCoverCrouch = bCrouch;
+		}
+		else
+		{
+			CachedCoverSpot.Reset();
+		}
+	}
+	return CachedCoverSpot.IsSet();
+}
+
+bool AIronveilBotController::FindCover(const APawn& Threat, FVector& OutSpot, bool& bOutCrouch) const
+{
+	const APawn* Self = GetPawn();
+	const UNavigationSystemV1* NavigationSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!Self || !NavigationSystem)
+	{
+		return false;
+	}
+
+	const FVector Location = Self->GetActorLocation();
+	const FVector ThreatLocation = Threat.GetActorLocation();
+	const FVector ThreatEyes = Threat.GetPawnViewLocation();
+	const double ThreatDistance = FVector::Dist2D(Location, ThreatLocation);
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(IronveilBotCover), /*bTraceComplex*/ false, Self);
+	Query.AddIgnoredActor(&Threat);
+	auto IsHiddenAt = [&](const FVector& Floor, float HeadHeight)
+	{
+		// A blocked line from the threat's eyes to our head: it cannot see us there.
+		return GetWorld()->LineTraceTestByChannel(ThreatEyes, Floor + FVector(0.f, 0.f, HeadHeight), ECC_Visibility, Query);
+	};
+
+	double BestDistanceSquared = TNumericLimits<double>::Max();
+	bool bFound = false;
+	for (const float Radius : BotCoverRings)
+	{
+		for (int32 Step = 0; Step < BotCoverDirections; ++Step)
+		{
+			const FVector Candidate = Location + FRotator(0.f, Step * 360.f / BotCoverDirections, 0.f).Vector() * Radius;
+			FNavLocation Floor;
+			if (!NavigationSystem->ProjectPointToNavigation(Candidate, Floor, FVector(150.f, 150.f, 250.f)))
+			{
+				continue;
+			}
+			// Never toward the threat.
+			if (FVector::Dist2D(Floor.Location, ThreatLocation) < ThreatDistance)
+			{
+				continue;
+			}
+			const double DistanceSquared = FVector::DistSquared(Location, Floor.Location);
+			if (DistanceSquared >= BestDistanceSquared)
+			{
+				continue;
+			}
+			const bool bHiddenStanding = IsHiddenAt(Floor.Location, BotStandingHeadHeight);
+			if (bHiddenStanding || IsHiddenAt(Floor.Location, BotCrouchedHeadHeight))
+			{
+				OutSpot = Floor.Location;
+				bOutCrouch = !bHiddenStanding;
+				BestDistanceSquared = DistanceSquared;
+				bFound = true;
+			}
+		}
+		if (bFound)
+		{
+			// The nearest ring with any cover wins; farther rings only cost time under fire.
+			break;
+		}
+	}
+	return bFound;
+}
+
+APawn* AIronveilBotController::FindHuntTarget() const
+{
+	const APawn* Self = GetPawn();
+	APawn* Best = nullptr;
+	double BestDistanceSquared = TNumericLimits<double>::Max();
+	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+	{
+		AIronveilCharacter* Candidate = *It;
+		if (Candidate == Self || !Candidate->IsAlive() || !AIronveilPlayerState::AreHostile(this, Candidate))
+		{
+			continue;
+		}
+		const double DistanceSquared = FVector::DistSquared(Self->GetActorLocation(), Candidate->GetActorLocation());
+		if (DistanceSquared < BestDistanceSquared)
+		{
+			Best = Candidate;
+			BestDistanceSquared = DistanceSquared;
+		}
+	}
+	return Best;
+}
+
+bool AIronveilBotController::HasLead() const
+{
+	return InvestigateLocation.IsSet() && GetWorld()->GetTimeSeconds() < InvestigateUntil;
+}
+
+bool AIronveilBotController::StartRoamMove(const AIronveilCharacter& Bot, const TCHAR*& OutKind)
+{
+	UNavigationSystemV1* NavigationSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	const double Now = GetWorld()->GetTimeSeconds();
+	FNavLocation Destination;
+	bRoamingToLead = false;
+
+	// 1. Where the shots came from.
+	if (HasLead() && NavigationSystem->GetRandomReachablePointInRadius(InvestigateLocation.GetValue(), BotInvestigateSpread, Destination))
+	{
+		OutKind = TEXT("investigate");
+		bRoamingToLead = MoveToLocation(Destination.Location, BotRoamAcceptance) != EPathFollowingRequestResult::Failed;
+		return bRoamingToLead;
+	}
+
+	// 2. Quiet for too long: the area of the nearest enemy, so the last few always meet.
+	const APawn* Prey = Now - LastEnemyContactTime >= HuntAfterSeconds ? FindHuntTarget() : nullptr;
+	if (Prey && NavigationSystem->GetRandomReachablePointInRadius(Prey->GetActorLocation(), HuntSpread, Destination))
+	{
+		OutKind = TEXT("hunt");
+		return MoveToLocation(Destination.Location, BotRoamAcceptance) != EPathFollowingRequestResult::Failed;
+	}
+
+	// 3. Anywhere reachable, pulled toward the middle of the map so bots meet.
+	OutKind = TEXT("roam");
+	const FVector Location = Bot.GetActorLocation();
+	const FVector Origin = FMath::Lerp(Location, FVector(0.f, 0.f, Location.Z), RoamCentrePull);
+	return NavigationSystem->GetRandomReachablePointInRadius(Origin, RoamRadius, Destination)
+		&& MoveToLocation(Destination.Location, BotRoamAcceptance) != EPathFollowingRequestResult::Failed;
+}
+
+void AIronveilBotController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
+{
+	if (Stimulus.Type != UAISense::GetSenseID<UAISense_Hearing>() || !Stimulus.WasSuccessfullySensed())
+	{
+		return;
+	}
+	// Weapons report their shooter as the noise's instigator (AIronveilWeapon::ResolveShot).
+	const APawn* Shooter = Cast<APawn>(Actor);
+	if (!Shooter || Shooter == GetPawn() || !AIronveilPlayerState::AreHostile(this, Shooter))
+	{
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	InvestigateLocation = Stimulus.StimulusLocation;
+	InvestigateUntil = Now + InvestigateTime;
+	LastEnemyContactTime = Now;
+	if (!CurrentTarget.IsValid())
+	{
+		PendingThreatLocation = Stimulus.StimulusLocation;
+	}
+}
+
+bool AIronveilBotController::ProjectToNavigation(const FVector& Desired, FVector& OutLocation) const
+{
+	const UNavigationSystemV1* NavigationSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	FNavLocation Projected;
+	if (NavigationSystem && NavigationSystem->ProjectPointToNavigation(Desired, Projected, FVector(200.f, 200.f, 300.f)))
+	{
+		OutLocation = Projected.Location;
+		return true;
+	}
+	return false;
+}
+
+bool AIronveilBotController::IsMoving() const
+{
+	return GetMoveStatus() == EPathFollowingStatus::Moving;
 }
 
 APawn* AIronveilBotController::SelectTarget() const
@@ -135,25 +794,31 @@ void AIronveilBotController::SetTarget(APawn* NewTarget)
 		return;
 	}
 
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (CurrentTarget.IsValid())
+	{
+		TargetLostTime = Now;
+	}
 	CurrentTarget = NewTarget;
 	if (!NewTarget)
 	{
+		ClearFocus(EAIFocusPriority::Gameplay);
 		Disengage(GetBotCharacter());
 		return;
 	}
 
-	const double Now = GetWorld()->GetTimeSeconds();
 	TargetAcquiredTime = Now;
 	NextAimRerollTime = Now;
 	NextBurstToggleTime = Now + ReactionTime;
 	bBursting = false;
 	PendingThreatLocation.Reset();
+	ThreatFocusUntil = 0.0;
 
 	// Focusing the actor (not a point) lets the engine pitch the aim; GetFocalPointOnActor adds the error.
 	SetFocus(NewTarget);
 }
 
-void AIronveilBotController::UpdateEngagement(AIronveilCharacter* Bot)
+void AIronveilBotController::UpdateAimAndFire(AIronveilCharacter* Bot)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
 
@@ -183,36 +848,72 @@ void AIronveilBotController::UpdateEngagement(AIronveilCharacter* Bot)
 			Bot->StopFire();
 		}
 	}
-
-	if (Now >= NextStrafeChangeTime)
-	{
-		StrafeDirection = static_cast<float>(FMath::RandRange(-1, 1));
-		NextStrafeChangeTime = Now + FMath::FRandRange(StrafeIntervalMin, StrafeIntervalMax);
-	}
-	if (StrafeDirection != 0.f)
-	{
-		Bot->MoveInput(FVector2D(StrafeDirection, 0.f));
-	}
 }
 
-void AIronveilBotController::UpdateIdle(AIronveilCharacter* Bot, float DeltaSeconds)
+void AIronveilBotController::UpdateEngageMovement(AIronveilCharacter* Bot)
 {
-	if (PendingThreatLocation.IsSet())
+	const double Now = GetWorld()->GetTimeSeconds();
+	APawn* Target = CurrentTarget.Get();
+	if (!Target)
 	{
-		// Turn to face whoever shot us so sight can pick them up.
-		const FVector ToThreat = PendingThreatLocation.GetValue() - Bot->GetActorLocation();
-		Bot->SetActorRotation(FRotator(0.f, ToThreat.Rotation().Yaw, 0.f));
-		PendingThreatLocation.Reset();
 		return;
 	}
 
-	// Rotating the pawn (not the control rotation) because with no focus the AI controller follows the pawn's facing.
-	Bot->AddActorWorldRotation(FRotator(0.f, IdleTurnRate * DeltaSeconds, 0.f));
+	if (!HasNavigation())
+	{
+		// No navmesh: side-steps by input, the bot never walking off a ledge (bCanWalkOffLedges is off).
+		if (Now >= NextStrafeChangeTime)
+		{
+			StrafeDirection = static_cast<float>(FMath::RandRange(-1, 1));
+			NextStrafeChangeTime = Now + FMath::FRandRange(StrafeIntervalMin, StrafeIntervalMax);
+		}
+		if (StrafeDirection != 0.f)
+		{
+			Bot->MoveInput(FVector2D(StrafeDirection, 0.f));
+		}
+		return;
+	}
+
+	if (Now < NextStrafeChangeTime)
+	{
+		return;
+	}
+	NextStrafeChangeTime = Now + FMath::FRandRange(StrafeIntervalMin, StrafeIntervalMax);
+
+	// Keep a fighting range: close in from far, back off from close, otherwise step sideways. Every move keeps the
+	// target in focus (bCanStrafe), so the bot fires the whole time.
+	const FVector Location = Bot->GetActorLocation();
+	const FVector ToTarget = (Target->GetActorLocation() - Location) * FVector(1.f, 1.f, 0.f);
+	const float Distance = ToTarget.Size();
+	if (Distance > EngageApproachDistance)
+	{
+		MoveToActor(Target, EngageApproachDistance * 0.7f, /*bStopOnOverlap*/ true, /*bUsePathfinding*/ true, /*bCanStrafe*/ true);
+		return;
+	}
+	const FVector Forward = ToTarget.GetSafeNormal();
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward);
+	const FVector Desired = Distance < EngageRetreatDistance
+		? Location - Forward * StrafeStepDistance
+		: Location + Right * (FMath::RandBool() ? 1.f : -1.f) * StrafeStepDistance * FMath::FRandRange(0.6f, 1.f);
+	FVector Destination;
+	if (ProjectToNavigation(Desired, Destination))
+	{
+		MoveToLocation(Destination, BotStrafeAcceptance, /*bStopOnOverlap*/ true, /*bUsePathfinding*/ true, /*bProjectDestinationToNavigation*/ false, /*bCanStrafe*/ true);
+	}
+}
+
+void AIronveilBotController::UpdateIdleTurn(AIronveilCharacter* Bot, float DeltaSeconds)
+{
+	// Rotating the pawn (not the control rotation): with no focus the AI controller follows the pawn's facing.
+	if (ThreatFocusUntil <= 0.0)
+	{
+		Bot->AddActorWorldRotation(FRotator(0.f, IdleTurnRate * DeltaSeconds, 0.f));
+	}
 }
 
 void AIronveilBotController::Disengage(AIronveilCharacter* Bot)
 {
-	ClearFocus(EAIFocusPriority::Gameplay);
+	// Leaves the focus alone: it follows the target (SetTarget), which may outlive this activity.
 	bBursting = false;
 	StrafeDirection = 0.f;
 	if (Bot)
@@ -234,5 +935,6 @@ void AIronveilBotController::ReceiveDamageTaken(const FDamageResult& Result)
 	if (const APawn* AttackerPawn = Attacker ? Attacker->GetPawn() : nullptr)
 	{
 		PendingThreatLocation = AttackerPawn->GetActorLocation();
+		LastEnemyContactTime = GetWorld()->GetTimeSeconds();
 	}
 }

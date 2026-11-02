@@ -3,17 +3,45 @@
 #include "CoreMinimal.h"
 #include "AIController.h"
 #include "Combat/CombatFeedback.h"
+#include "Perception/AIPerceptionTypes.h"
 #include "IronveilBotController.generated.h"
 
 class AIronveilCharacter;
+class AIronveilItemPickup;
 class UAIPerceptionComponent;
+class UHealthComponent;
+class UAISenseConfig_Hearing;
 class UAISenseConfig_Sight;
 class UInventoryComponent;
+class UStateTree;
+class UStateTreeAIComponent;
+
+/** What a bot can be doing, highest priority first. The StateTree ST_Bot picks one; each is run by the controller. */
+UENUM()
+enum class EIronveilBotActivity : uint8
+{
+	/** Badly hurt or reloading in a fight: back off to a spot the enemy cannot see (crouching behind low cover). */
+	TakeCover,
+	/** Fight the nearest visible enemy: aim, burst-fire, and keep a good range while moving. */
+	Engage,
+	/** Use a medkit when hurt and nobody has been in sight for a moment. */
+	Heal,
+	/** Walk to a nearby pickup that would help (armour, medkits, ammo). */
+	Loot,
+	/**
+	 * Move around the map: toward gunfire it heard, toward the rough area of an enemy once nobody has been seen for a
+	 * while (so a match never stalls), or otherwise anywhere, drifting toward the middle.
+	 */
+	Roam
+};
 
 /**
  * A bot participant. Possesses the same AIronveilCharacter as humans and drives it through the same intents.
- * Decision logic is a small combat state machine (acquire, react, aim with shrinking error, burst-fire, strafe);
- * Phase 4 moves it to StateTree, whose tasks will call the same intents.
+ *
+ * Decisions: the StateTree ST_Bot (built by the IronveilContent commandlet, editable in the editor) chooses an activity
+ * with FIronveilBotActivityCondition and runs it with FIronveilBotActivityTask. Both only call into this controller,
+ * which owns perception, aiming and movement. Without the asset the controller makes the same priority choice itself.
+ * Movement uses the navmesh when the map has one (L_Arena); without it bots hold their ground and turn, as before.
  *
  * Tuning is config-driven: override any value under [/Script/Ironveil.IronveilBotController] in DefaultGame.ini.
  */
@@ -27,6 +55,14 @@ public:
 
 	UInventoryComponent* GetInventory() const { return Inventory; }
 
+	// The activity interface the StateTree nodes use.
+	bool CanStartActivity(EIronveilBotActivity Activity) const;
+	/** False when it cannot start now. */
+	bool BeginActivity(EIronveilBotActivity Activity);
+	/** False once the activity is over (done, failed, or a higher-priority one can start). */
+	bool TickActivity(EIronveilBotActivity Activity, float DeltaSeconds);
+	void EndActivity(EIronveilBotActivity Activity);
+
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void InitPlayerState() override;
 	virtual FVector GetFocalPointOnActor(const AActor* Actor) const override;
@@ -35,17 +71,46 @@ public:
 	virtual void ReceiveDamageTaken(const FDamageResult& Result) override;
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
 
 private:
 	AIronveilCharacter* GetBotCharacter() const;
 	bool IsMatchInProgress() const;
+	bool HasNavigation() const;
 	APawn* SelectTarget() const;
 	void SetTarget(APawn* NewTarget);
-	void UpdateEngagement(AIronveilCharacter* Bot);
-	void UpdateIdle(AIronveilCharacter* Bot, float DeltaSeconds);
+	/** Starts or stops the StateTree with the match and the bot's life; runs the built-in choice when there is none. */
+	void UpdateBrain(float DeltaSeconds);
+	void StopBrain(const TCHAR* Reason);
+	void HandlePawnDeath(const FDamageResult& KillingBlow);
+	void RunFallbackBrain(float DeltaSeconds);
+	bool IsHigherPriorityAvailable(EIronveilBotActivity Activity) const;
+
+	void UpdateAimAndFire(AIronveilCharacter* Bot);
+	void UpdateEngageMovement(AIronveilCharacter* Bot);
+	void UpdateIdleTurn(AIronveilCharacter* Bot, float DeltaSeconds);
 	void Disengage(AIronveilCharacter* Bot);
+	AIronveilItemPickup* FindPickupGoal() const;
+	/** Hurt badly, or reloading, while an enemy is in sight. */
+	bool NeedsCover(const AIronveilCharacter& Bot) const;
+	/** The cover spot found recently enough to trust (searched at most every CoverSearchInterval). */
+	bool HasCoverSpot() const;
+	/** The nearest reachable spot, not closer to Threat, that Threat cannot see; bOutCrouch when only crouching hides. */
+	bool FindCover(const APawn& Threat, FVector& OutSpot, bool& bOutCrouch) const;
+	/** The nearest living enemy, wherever it is: the rough goal of a hunt. */
+	APawn* FindHuntTarget() const;
+	/** Gunfire heard recently enough to go and look. */
+	bool HasLead() const;
+	/** Where the next roam goes and why (for the log). */
+	bool StartRoamMove(const AIronveilCharacter& Bot, const TCHAR*& OutKind);
+
+	UFUNCTION()
+	void HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus);
+	/** A navigable point near Desired, or Desired itself without navigation data. */
+	bool ProjectToNavigation(const FVector& Desired, FVector& OutLocation) const;
+	bool IsMoving() const;
 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UAIPerceptionComponent> Perception;
@@ -53,8 +118,19 @@ private:
 	UPROPERTY()
 	TObjectPtr<UAISenseConfig_Sight> SightConfig;
 
+	/** Gunfire (reported by the weapons on the server) is heard through walls within its range. */
+	UPROPERTY()
+	TObjectPtr<UAISenseConfig_Hearing> HearingConfig;
+
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UInventoryComponent> Inventory;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStateTreeAIComponent> Brain;
+
+	/** The decision tree (ST_Bot). Loaded by path, so DefaultGame.ini always cooks its folder. */
+	UPROPERTY(EditDefaultsOnly, Category = "Bot")
+	TSoftObjectPtr<UStateTree> BrainTree;
 
 	/** Delay between first seeing a target and opening fire. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Combat", meta = (ClampMin = "0.0", Units = "s"))
@@ -79,18 +155,75 @@ private:
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Combat", meta = (ClampMin = "0.05", Units = "s"))
 	float BurstPause = 0.7f;
 
+	/** Engaging: farther than this the bot closes in, nearer than EngageRetreatDistance it backs off; between, it strafes. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Combat", meta = (ClampMin = "0.0", Units = "cm"))
+	float EngageApproachDistance = 2500.f;
+
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Combat", meta = (ClampMin = "0.0", Units = "cm"))
+	float EngageRetreatDistance = 700.f;
+
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Movement", meta = (ClampMin = "0.1", Units = "s"))
 	float StrafeIntervalMin = 0.8f;
 
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Movement", meta = (ClampMin = "0.1", Units = "s"))
 	float StrafeIntervalMax = 2.f;
 
-	/** Degrees per second the bot sweeps while it sees nobody. */
+	/** How far to the side a strafe step goes (navmesh maps). */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Movement", meta = (ClampMin = "0.0", Units = "cm"))
+	float StrafeStepDistance = 450.f;
+
+	/** Degrees per second the bot sweeps while it sees nobody and has nowhere to go. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Movement", meta = (ClampMin = "0.0"))
 	float IdleTurnRate = 35.f;
 
+	/** Roaming picks a random reachable point this far from a spot pulled RoamCentrePull of the way to the map's centre. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Movement", meta = (ClampMin = "100.0", Units = "cm"))
+	float RoamRadius = 3500.f;
+
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Movement", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float RoamCentrePull = 0.4f;
+
+	/** A move that makes no progress for this long is given up, so a bot never stays stuck. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Movement", meta = (ClampMin = "0.5", Units = "s"))
+	float StuckTime = 2.5f;
+
+	/** Pickups farther than this are not worth the walk. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Items", meta = (ClampMin = "0.0", Units = "cm"))
+	float LootRadius = 4000.f;
+
+	/** Heal below this share of health, once nobody has been in sight for HealCalmTime. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Items", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HealBelowHealth = 0.65f;
+
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Items", meta = (ClampMin = "0.0", Units = "s"))
+	float HealCalmTime = 2.f;
+
+	/** In a fight below this share of health the bot looks for cover (then heals there if it carries a medkit). */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Tactics", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TakeCoverBelowHealth = 0.4f;
+
+	/** How long a bot stays in cover before fighting on, and how long before it will run for cover again. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Tactics", meta = (ClampMin = "0.0", Units = "s"))
+	float CoverHoldTime = 3.f;
+
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Tactics", meta = (ClampMin = "0.0", Units = "s"))
+	float CoverCooldown = 5.f;
+
+	/** With no enemy seen, heard or felt for this long, roaming heads for the area of the nearest enemy. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Tactics", meta = (ClampMin = "1.0", Units = "s"))
+	float HuntAfterSeconds = 15.f;
+
+	/** A hunt aims anywhere within this distance of the enemy, so bots find the area, not the exact spot. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Tactics", meta = (ClampMin = "0.0", Units = "cm"))
+	float HuntSpread = 1500.f;
+
+	/** How long heard gunfire stays worth walking to. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Tactics", meta = (ClampMin = "0.0", Units = "s"))
+	float InvestigateTime = 10.f;
+
 	TWeakObjectPtr<APawn> CurrentTarget;
 	double TargetAcquiredTime = 0.0;
+	double TargetLostTime = -1000.0;
 	double NextAimRerollTime = 0.0;
 	double NextBurstToggleTime = 0.0;
 	double NextStrafeChangeTime = 0.0;
@@ -99,4 +232,29 @@ private:
 	bool bBursting = false;
 
 	TOptional<FVector> PendingThreatLocation;
+	double ThreatFocusUntil = 0.0;
+
+	// The activity in progress, for the fallback brain and for stuck checks.
+	TOptional<EIronveilBotActivity> FallbackActivity;
+	double ActivityStartTime = 0.0;
+	double ActivityPauseUntil = 0.0;
+	double LastProgressTime = 0.0;
+	FVector LastProgressLocation = FVector::ZeroVector;
+	TWeakObjectPtr<AIronveilItemPickup> LootGoal;
+	/** Last time an enemy was seen, heard or hit us; hunting starts HuntAfterSeconds after it. */
+	double LastEnemyContactTime = 0.0;
+	TOptional<FVector> InvestigateLocation;
+	double InvestigateUntil = 0.0;
+	bool bRoamingToLead = false;
+	double NextTakeCoverTime = 0.0;
+	bool bCrouchInCover = false;
+	mutable TOptional<FVector> CachedCoverSpot;
+	mutable bool bCachedCoverCrouch = false;
+	mutable double NextCoverSearchTime = 0.0;
+	/** Pickups a bot recently failed to reach, ignored for a while. */
+	TMap<TWeakObjectPtr<AIronveilItemPickup>, double> IgnoredPickups;
+	TWeakObjectPtr<UHealthComponent> WatchedHealth;
+	FDelegateHandle PawnDeathHandle;
+	bool bHasBrainTree = false;
+	bool bBrainRunning = false;
 };

@@ -13,13 +13,13 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Skeleton.h"
-#include "AssetRegistry/AssetRegistryModule.h"
 #include "Characters/IronveilAnimInstance.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraphSchema_K2.h"
 #include "Factories/AnimBlueprintFactory.h"
 #include "Factories/AnimMontageFactory.h"
 #include "HAL/FileManager.h"
+#include "IronveilEditorAssets.h"
 #include "K2Node.h"
 #include "K2Node_VariableGet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
@@ -28,9 +28,6 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "UObject/Package.h"
-#include "UObject/SavePackage.h"
-
-DEFINE_LOG_CATEGORY_STATIC(LogIronveilContent, Log, All);
 
 namespace
 {
@@ -93,39 +90,12 @@ namespace
 		return Asset;
 	}
 
-	/** An empty package for a generated asset. The file an earlier run saved is deleted, so every run starts clean. */
 	UPackage* MakeFreshPackage(const FString& PackageName)
 	{
-		if (FindPackage(nullptr, *PackageName))
-		{
-			UE_LOG(LogIronveilContent, Error, TEXT("%s is already loaded, so it cannot be regenerated in this run."), *PackageName);
-			return nullptr;
-		}
-		const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
-		if (IFileManager::Get().FileExists(*Filename))
-		{
-			IFileManager::Get().Delete(*Filename, /*RequireExists*/ false, /*EvenReadOnly*/ true);
-		}
-		return CreatePackage(*PackageName);
+		return IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension());
 	}
 
-	bool SaveAsset(UObject* Asset)
-	{
-		if (!Asset)
-		{
-			return false;
-		}
-		UPackage* Package = Asset->GetOutermost();
-		FAssetRegistryModule::AssetCreated(Asset);
-		Package->MarkPackageDirty();
-
-		const FString Filename = FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
-		FSavePackageArgs SaveArgs;
-		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-		const bool bSaved = UPackage::SavePackage(Package, Asset, *Filename, SaveArgs);
-		UE_LOG(LogIronveilContent, Display, TEXT("%s %s"), bSaved ? TEXT("Saved") : TEXT("FAILED to save"), *Package->GetName());
-		return bSaved;
-	}
+	using IronveilEditorAssets::SaveAsset;
 
 	void LogClipMotion(const UAnimSequence* Clip)
 	{
