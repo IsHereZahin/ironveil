@@ -240,7 +240,7 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	}
 	if (TouchLabelsWidget)
 	{
-		TouchLabelsWidget->SetToggleStates(Data.bAlive && Data.bAiming, Data.bAlive && Data.bSprinting);
+		TouchLabelsWidget->SetToggleStates(Data.bAlive && Data.bAiming, Data.bAlive && Data.bSprinting, Data.bAlive && Data.bCrouched);
 	}
 	UpdateOverlay();
 	UpdateScoreboard(DeltaSeconds);
@@ -410,6 +410,9 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		Data.bAlive = Character->IsAlive();
 		Data.bAiming = Character->IsAiming();
 		Data.bSprinting = Character->IsSprinting();
+		Data.bCrouched = Character->bIsCrouched;
+		Data.bScoped = Character->IsViewedInFirstPerson();
+		Data.ScopeZoom = Character->GetScopeZoom();
 		if (const UHealthComponent* Health = Character->GetHealth())
 		{
 			Data.Health = Health->GetHealth();

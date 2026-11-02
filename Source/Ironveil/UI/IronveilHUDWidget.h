@@ -11,6 +11,7 @@ class UCanvasPanelSlot;
 class UImage;
 class UProgressBar;
 class UScoreboardWidget;
+class USizeBox;
 class UTextBlock;
 class UVerticalBox;
 class UWidget;
@@ -45,6 +46,11 @@ struct FIronveilHUDViewData
 
 	bool bAiming = false;
 	bool bSprinting = false;
+	bool bCrouched = false;
+
+	/** Looking through the scope (the eye camera) at this magnification. */
+	bool bScoped = false;
+	float ScopeZoom = 1.f;
 
 	/** Where the last damage came from, relative to the view: 0 is straight ahead, positive is to the right. */
 	bool bHasDamageDirection = false;
@@ -112,6 +118,8 @@ private:
 	UWidget* BuildHealthCard();
 	UWidget* BuildAmmoCard();
 	void BuildCrosshair(UCanvasPanel* Root);
+	/** The scope view: a red dot at low magnification, the full scope from ScopeLensMinZoom up, and the zoom level. */
+	void BuildScope(UCanvasPanel* Root);
 	UWidget* BuildHitMarker();
 	UWidget* BuildSpectatePanel();
 
@@ -122,6 +130,7 @@ private:
 	void UpdateSpectating(const FIronveilHUDViewData& Data);
 	void UpdateAmmo(const FIronveilHUDViewData& Data);
 	void UpdateCrosshair(float SpreadDegrees, bool bVisible);
+	void UpdateScope(const FIronveilHUDViewData& Data);
 	void UpdateTransientEffects(const FIronveilHUDViewData& Data, float DeltaSeconds);
 	void UpdateFeed(float DeltaSeconds);
 	FText GetWeaponStatus(const FIronveilHUDViewData& Data) const;
@@ -211,6 +220,22 @@ private:
 	TObjectPtr<UImage> DamageIndicator;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UWidget> ScopeLensPanel;
+
+	/** Sized to the screen's height each time it changes, so the lens stays round and fills the view top to bottom. */
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> ScopeLensBox;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> RedDot;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> ScopeVignette;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ScopeZoomText;
+
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> CrosshairBars;
 
 	UPROPERTY(Transient)
@@ -278,6 +303,8 @@ private:
 	float DamageFlashTimeLeft = 0.f;
 	float DamageIndicatorTimeLeft = 0.f;
 	float CenterMessageTimeLeft = 0.f;
+	float AppliedScopeLensSize = 0.f;
+	float DisplayedScopeZoom = 0.f;
 	double PulseClock = 0.0;
 	bool bTouchLayout = false;
 };

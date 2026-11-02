@@ -4,6 +4,10 @@
 #include "GameFramework/Character.h"
 #include "IronveilCharacter.generated.h"
 
+class AIronveilWeapon;
+class UAnimInstance;
+class UAnimMontage;
+class UAnimSequenceBase;
 class UArmorComponent;
 class UCameraComponent;
 class UCapsuleComponent;
@@ -13,15 +17,19 @@ class UHealingDefinition;
 class UHealthComponent;
 class UIronveilCharacterMovementComponent;
 class ULagCompensationComponent;
+class UMaterialInstanceDynamic;
+class USkeletalMesh;
 class USphereComponent;
-class UStaticMeshComponent;
+class USpringArmComponent;
 enum class EWeaponSlot : uint8;
 struct FDamageResult;
 
 /**
- * The one pawn class for humans and bots. It owns the body (camera, placeholder visuals, hitboxes) and exposes
- * *intents* (move, sprint, aim, fire, reload, switch weapon, heal, interact). Controllers decide when to call them;
- * components do the work.
+ * The one pawn class for humans and bots. It owns the body (the animated mannequin, the cameras, hitboxes) and
+ * exposes *intents* (move, sprint, crouch, aim, fire, reload, switch weapon, heal, interact). Controllers decide when
+ * to call them; components do the work.
+ *
+ * The local player sees it in third person over the right shoulder; scoping switches to the eye camera.
  */
 UCLASS()
 class IRONVEIL_API AIronveilCharacter : public ACharacter
@@ -36,8 +44,12 @@ public:
 	void MoveInput(const FVector2D& Input);
 	void StartSprint();
 	void StopSprint();
+	/** Crouch, or stand back up. Sprinting and jumping also stand the character up. */
+	void ToggleCrouch();
 	void StartAim();
 	void StopAim();
+	/** While scoped, steps to the weapon's next magnification. */
+	void CycleScopeZoom();
 	void StartFire();
 	void StopFire();
 	void Reload();
@@ -59,20 +71,33 @@ public:
 	bool IsAiming() const { return bIsAiming; }
 	bool IsSprinting() const;
 
+	/** The magnification the player's scope shows now, or 1 when not scoped. */
+	float GetScopeZoom() const;
+
 	/** Server: mirrors the aim flag a remote player's saved moves carry (see UIronveilCharacterMovementComponent). */
 	void SetAimingFromMovement(bool bNewAiming) { bIsAiming = bNewAiming; }
 
 	UHealthComponent* GetHealth() const { return Health; }
 	UArmorComponent* GetArmor() const { return Armor; }
 	UEquipmentComponent* GetEquipment() const { return Equipment; }
-	UCameraComponent* GetFirstPersonCamera() const { return FirstPersonCamera; }
 	UIronveilCharacterMovementComponent* GetIronveilMovement() const;
 
 	/**
-	 * True when the player controlling this character on this machine looks out through its eyes: the body is hidden
-	 * from them and the weapon shows in first person. Everyone else, spectators included, sees it from outside.
+	 * True when the player controlling this character on this machine is looking through the scope: their own body
+	 * and weapon are hidden from them. Otherwise, and for everyone else (spectators included), the body is seen.
 	 */
-	bool IsViewedInFirstPerson() const { return IsLocallyControlled() && IsPlayerControlled(); }
+	bool IsViewedInFirstPerson() const { return bIsAiming && IsLocallyControlled() && IsPlayerControlled(); }
+
+	/** Cosmetic: the weapon now in hand decides how the body holds it (anim blueprint) and plays its equip motion. */
+	void HandleWeaponEquipped(const AIronveilWeapon& Weapon);
+
+	/** Cosmetic: plays an upper-body montage, stretched to Duration seconds when given. */
+	void PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage, float Duration = 0.f);
+
+	/** Jumping while crouched stands up instead. */
+	virtual void Jump() override;
+	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
@@ -88,11 +113,15 @@ protected:
 private:
 	/** Applies IsViewedInFirstPerson to the body and the held weapon on this machine. */
 	void ApplyViewpoint();
+	/** The local player's cameras: third person or scope, the scope's zoom, and the view height through crouching. */
+	void UpdateLocalView(float DeltaSeconds);
+	/** Hitboxes follow the stance. They are fixed shapes, so the server never needs to animate the body. */
+	void ApplyHitboxStance();
 	void HandleDeath(const FDamageResult& KillingBlow);
 	void HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead);
 	void PlayDeath();
-	void UpdateDeathPresentation();
-	void ApplyTeamColor();
+	/** Mannequin, team colour and starting animation. Skipped on a dedicated server, which draws nothing. */
+	void ApplyAppearance();
 	void SetAiming(bool bNewAiming);
 
 	/** Server: checks the use is allowed and starts its timer. */
@@ -110,21 +139,16 @@ private:
 	UFUNCTION(Server, Reliable)
 	void ServerInteract();
 
+	/** Over-the-shoulder view, the normal camera. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<USpringArmComponent> CameraBoom;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UCameraComponent> ThirdPersonCamera;
+
+	/** At the eyes; active only while scoped. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UCameraComponent> FirstPersonCamera;
-
-	/** Parent of the placeholder body so it can be toppled as one piece on death. */
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<USceneComponent> VisualRoot;
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> BodyMesh;
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> HeadMesh;
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> VisorMesh;
 
 	/** Hitboxes are the only parts of a character that block weapon traces; their tags give the hit zone. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
@@ -146,14 +170,31 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<ULagCompensationComponent> LagCompensation;
 
+	/** Field of view of the third-person camera, and the scope's 1x reference. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "30.0", ClampMax = "120.0"))
 	float HipFieldOfView = 90.f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "20.0", ClampMax = "120.0"))
-	float AimFieldOfView = 65.f;
-
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
 	float FieldOfViewInterpSpeed = 14.f;
+
+	/** How quickly the view follows the eyes down and up when crouching. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float ViewHeightInterpSpeed = 10.f;
+
+	/** The mannequins; each player gets one by player number, so a match shows both. */
+	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
+	TArray<TSoftObjectPtr<USkeletalMesh>> BodyMeshes;
+
+	/** Used until a weapon names its own (FWeaponPresentation::CharacterAnimClass). */
+	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
+	TSoftClassPtr<UAnimInstance> DefaultAnimClass;
+
+	/** Falls played on death, picked by whether the body was moving backwards. */
+	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
+	TSoftObjectPtr<UAnimSequenceBase> DeathForwardAnimation;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
+	TSoftObjectPtr<UAnimSequenceBase> DeathBackwardAnimation;
 
 	/** How long a bot's body stays after death. Human bodies stay so the death view has something to show. */
 	UPROPERTY(EditDefaultsOnly, Category = "Death", meta = (ClampMin = "0.0", Units = "s"))
@@ -178,8 +219,14 @@ private:
 	TSubclassOf<UHealingDefinition> HealingItem;
 	FTimerHandle HealTimer;
 
+	/** One per mannequin material, carrying the team colour. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMaterials;
+
+	/** Local player only: which of the weapon's scope magnifications is in use. */
+	int32 ScopeZoomIndex = 0;
+	/** Local player only: the cameras' height above the floor, easing toward the eyes' real height. */
+	float ViewHeight = -1.f;
+	bool bScopeViewApplied = false;
 	bool bDeathPlayed = false;
-	bool bPlayingDeath = false;
-	double DeathStartTime = 0.0;
-	float DefaultCameraHeight = 0.f;
 };

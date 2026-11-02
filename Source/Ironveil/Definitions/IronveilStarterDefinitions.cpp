@@ -1,8 +1,33 @@
 #include "Definitions/IronveilStarterDefinitions.h"
 
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Engine/StaticMesh.h"
 #include "Weapons/HitscanWeapon.h"
 
 #define LOCTEXT_NAMESPACE "IronveilStarterDefinitions"
+
+namespace
+{
+	// Epic's sample weapon models (Content/Weapons) and the animation assets the IronveilContent commandlet builds
+	// (Content/Characters/Animations). Loaded by path, so DefaultGame.ini always cooks those folders.
+	const TCHAR* RifleMeshPath = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle");
+	const TCHAR* PistolMeshPath = TEXT("/Game/Weapons/Pistol/Meshes/SM_Pistol.SM_Pistol");
+
+	/** Points a weapon at one of the generated animation sets ("Rifle" or "Pistol"). */
+	void UseAnimationSet(FWeaponPresentation& Presentation, const TCHAR* Set)
+	{
+		const FString Root = TEXT("/Game/Characters/Animations");
+		Presentation.CharacterAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(FString::Printf(TEXT("%s/ABP_Ironveil%s.ABP_Ironveil%s_C"), *Root, Set, Set)));
+		auto MontagePath = [&Root, Set](const TCHAR* Action)
+		{
+			return TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(FString::Printf(TEXT("%s/AM_%s_%s.AM_%s_%s"), *Root, Set, Action, Set, Action)));
+		};
+		Presentation.FireMontage = MontagePath(TEXT("Fire"));
+		Presentation.ReloadMontage = MontagePath(TEXT("Reload"));
+		Presentation.EquipMontage = MontagePath(TEXT("Equip"));
+	}
+}
 
 UAmmoDef_Rifle::UAmmoDef_Rifle()
 {
@@ -43,6 +68,10 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Recoil.PitchPerShot = 0.35f;
 	Recoil.YawRange = 0.12f;
 	Recoil.AimMultiplier = 0.6f;
+
+	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
+	UseAnimationSet(Presentation, TEXT("Rifle"));
+	Presentation.ScopeZoomLevels = { 2.f, 4.f };
 }
 
 UWeaponDef_Pistol::UWeaponDef_Pistol()
@@ -75,6 +104,9 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.32f, 0.32f, 0.36f);
+	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(PistolMeshPath));
+	UseAnimationSet(Presentation, TEXT("Pistol"));
+	Presentation.ScopeZoomLevels = { 1.25f };
 }
 
 UWeaponDef_SMG::UWeaponDef_SMG()
@@ -106,6 +138,11 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.36f, 0.26f, 0.12f);
+	// No SMG model exists yet: a shorter rifle reads as a different, lighter gun.
+	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
+	Presentation.WorldMeshScale = 0.85f;
+	UseAnimationSet(Presentation, TEXT("Rifle"));
+	Presentation.ScopeZoomLevels = { 1.5f };
 }
 
 UArmorDef_Plate::UArmorDef_Plate()

@@ -39,6 +39,9 @@ namespace
 	constexpr float CrosshairPixelsPerDegree = 8.f;
 	constexpr float CrosshairBarLength = 11.f;
 	constexpr float CrosshairBarThickness = 2.f;
+	/** From this magnification the scope view is a full scope (lens and reticle); below it, a red dot. */
+	constexpr float ScopeLensMinZoom = 3.f;
+	constexpr float RedDotSize = 14.f;
 	constexpr float HealthBarWidth = 300.f;
 	constexpr float GhostHoldSeconds = 0.45f;
 	constexpr float GhostDrainPerSecond = 0.7f;
@@ -94,6 +97,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AddToCanvas(Root, DamageIndicator, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
 	DamageIndicator->SetRenderOpacity(0.f);
 
+	BuildScope(Root);
 	BuildCrosshair(Root);
 	HitMarker = BuildHitMarker();
 	AddToCanvas(Root, HitMarker, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
@@ -374,6 +378,35 @@ void UIronveilHUDWidget::BuildCrosshair(UCanvasPanel* Root)
 	}
 }
 
+void UIronveilHUDWidget::BuildScope(UCanvasPanel* Root)
+{
+	using namespace IronveilUIStyle;
+
+	// A soft darkening at the edges whenever scoped, so the view reads as looking down a sight.
+	ScopeVignette = MakeImage(WidgetTree, EIronveilUITexture::RadialVignette, FVector2D(256.f), FLinearColor(0.f, 0.f, 0.f, 0.55f));
+	AddFullScreen(Root, ScopeVignette);
+	ScopeVignette->SetVisibility(ESlateVisibility::Collapsed);
+
+	// The full scope: the lens in the middle, black to either side of it.
+	UHorizontalBox* Lens = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	Lens->AddChildToHorizontalBox(MakeFill(WidgetTree, FLinearColor::Black))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	ScopeLensBox = MakeSized(WidgetTree, MakeImage(WidgetTree, EIronveilUITexture::ScopeLens, FVector2D(1024.f)), FVector2D(1024.f));
+	Lens->AddChildToHorizontalBox(ScopeLensBox)->SetVerticalAlignment(VAlign_Center);
+	Lens->AddChildToHorizontalBox(MakeFill(WidgetTree, FLinearColor::Black))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	ScopeLensPanel = Lens;
+	AddFullScreen(Root, Lens);
+	Lens->SetVisibility(ESlateVisibility::Collapsed);
+
+	RedDot = MakeImage(WidgetTree, EIronveilUITexture::RedDot, FVector2D(RedDotSize));
+	AddToCanvas(Root, RedDot, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	RedDot->SetVisibility(ESlateVisibility::Collapsed);
+
+	// The magnification, just below and right of the reticle's centre, clear of its lines.
+	ScopeZoomText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
+	AddToCanvas(Root, ScopeZoomText, FAnchors(0.5f), FVector2D(0.f, 0.f), FVector2D(36.f, 28.f));
+	ScopeZoomText->SetVisibility(ESlateVisibility::Collapsed);
+}
+
 UWidget* UIronveilHUDWidget::BuildHitMarker()
 {
 	// Four diagonal ticks around the crosshair. Positions and angles: top left, top right, bottom left, bottom right.
@@ -442,7 +475,8 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	UpdateMatchTimer(Data.MatchSecondsRemaining);
 	UpdateSpectating(Data);
 
-	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon);
+	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon && !Data.bScoped);
+	UpdateScope(Data);
 	UpdateTransientEffects(Data, DeltaSeconds);
 	UpdateFeed(DeltaSeconds);
 }
@@ -681,6 +715,41 @@ void UIronveilHUDWidget::UpdateCrosshair(float SpreadDegrees, bool bVisible)
 	{
 		CrosshairSlots[Index]->SetPosition(Positions[Index]);
 		CrosshairBars[Index]->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+}
+
+void UIronveilHUDWidget::UpdateScope(const FIronveilHUDViewData& Data)
+{
+	const bool bScoped = Data.bAlive && Data.bScoped;
+	const bool bLens = bScoped && Data.ScopeZoom >= ScopeLensMinZoom;
+	const auto Show = [](UWidget* Widget, bool bVisible)
+	{
+		if (Widget)
+		{
+			Widget->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	};
+	Show(ScopeVignette, bScoped && !bLens);
+	Show(ScopeLensPanel, bLens);
+	Show(RedDot, bScoped && !bLens);
+	Show(ScopeZoomText, bScoped);
+
+	if (bLens && ScopeLensBox)
+	{
+		const float ScreenHeight = GetCachedGeometry().GetLocalSize().Y;
+		if (ScreenHeight > 0.f && !FMath::IsNearlyEqual(ScreenHeight, AppliedScopeLensSize, 1.f))
+		{
+			AppliedScopeLensSize = ScreenHeight;
+			ScopeLensBox->SetWidthOverride(ScreenHeight);
+			ScopeLensBox->SetHeightOverride(ScreenHeight);
+		}
+	}
+	if (bScoped && ScopeZoomText && !FMath::IsNearlyEqual(Data.ScopeZoom, DisplayedScopeZoom))
+	{
+		DisplayedScopeZoom = Data.ScopeZoom;
+		FNumberFormattingOptions Format;
+		Format.MaximumFractionalDigits = 2;
+		ScopeZoomText->SetText(FText::Format(LOCTEXT("ScopeZoom", "{0}×"), FText::AsNumber(Data.ScopeZoom, &Format)));
 	}
 }
 

@@ -1,12 +1,15 @@
 #include "Weapons/IronveilWeapon.h"
 
-#include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacter.h"
+#include "CollisionQueryParams.h"
 #include "Combat/LagCompensation.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Core/IronveilCollision.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Core/IronveilSettings.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
@@ -26,14 +29,28 @@ namespace
 	/** Speed above which the moving spread multiplier applies. */
 	constexpr float MovingSpreadSpeedThreshold = 50.f;
 
-	/** Placeholder meshes are 50 cm long cubes centred on their component, so the muzzle is half a length ahead. */
-	constexpr float PlaceholderMuzzleOffset = 25.f;
+	/** The placeholder block: a 50 cm long bar, used when a definition has no model. */
+	const FVector PlaceholderScale(0.5f, 0.06f, 0.1f);
+	/** Where the placeholder block sits on a body without the hand socket. */
+	const FVector PlaceholderOffset(30.f, 22.f, 18.f);
 
-	void ConfigureWeaponMesh(UStaticMeshComponent* Mesh)
+	/**
+	 * Aim points closer than this to the eyes (a wall at the shooter's shoulder) are not trusted for direction; the
+	 * camera's own direction is used instead.
+	 */
+	constexpr float MinAimPointDistance = 100.f;
+	/** The eyes-to-aim-point direction may bend at most this far (cosine of ~60 degrees) from the camera's. */
+	constexpr float MinAimAgreement = 0.5f;
+
+	/** The far end of the model's longest axis, measured from its pivot (the grip). */
+	FVector FindMuzzle(const UStaticMesh& Mesh)
 	{
-		Mesh->SetStaticMesh(IronveilPlaceholderArt::Cube());
-		Mesh->SetRelativeScale3D(FVector(0.5f, 0.06f, 0.1f));
-		IronveilPlaceholderArt::MakeCosmetic(Mesh);
+		const FBox Bounds = Mesh.GetBoundingBox();
+		const FVector Size = Bounds.GetSize();
+		const int32 Axis = (Size.X >= Size.Y && Size.X >= Size.Z) ? 0 : (Size.Y >= Size.Z ? 1 : 2);
+		FVector Muzzle = Bounds.GetCenter();
+		Muzzle[Axis] = FMath::Abs(Bounds.Max[Axis]) >= FMath::Abs(Bounds.Min[Axis]) ? Bounds.Max[Axis] : Bounds.Min[Axis];
+		return Muzzle;
 	}
 
 	TAutoConsoleVariable<int32> CVarLagCompensation(
@@ -61,17 +78,11 @@ AIronveilWeapon::AIronveilWeapon()
 	WeaponRoot = CreateDefaultSubobject<USceneComponent>(TEXT("WeaponRoot"));
 	SetRootComponent(WeaponRoot);
 
-	FirstPersonMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FirstPersonMesh"));
-	FirstPersonMesh->SetupAttachment(WeaponRoot);
-	ConfigureWeaponMesh(FirstPersonMesh);
-	FirstPersonMesh->SetOnlyOwnerSee(true);
-	FirstPersonMesh->SetCastShadow(false);
-
-	ThirdPersonMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ThirdPersonMesh"));
-	ThirdPersonMesh->SetupAttachment(WeaponRoot);
-	ConfigureWeaponMesh(ThirdPersonMesh);
-	ThirdPersonMesh->SetOwnerNoSee(true);
-	ThirdPersonMesh->SetRelativeLocation(FVector(30.f, 22.f, 18.f));
+	WeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WeaponMesh"));
+	WeaponMesh->SetupAttachment(WeaponRoot);
+	WeaponMesh->SetStaticMesh(IronveilPlaceholderArt::Cube());
+	WeaponMesh->SetRelativeScale3D(PlaceholderScale);
+	IronveilPlaceholderArt::MakeCosmetic(WeaponMesh);
 }
 
 void AIronveilWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -103,10 +114,26 @@ void AIronveilWeapon::BeginPlay()
 
 	if (ShouldPlayCosmetics())
 	{
-		const UWeaponDefinition* Definition = GetDefinition();
-		const FLinearColor Color = Definition ? Definition->Presentation.PlaceholderColor : FLinearColor::Black;
-		IronveilPlaceholderArt::Tint(FirstPersonMesh, Color);
-		IronveilPlaceholderArt::Tint(ThirdPersonMesh, Color);
+		ApplyWeaponModel();
+	}
+}
+
+void AIronveilWeapon::ApplyWeaponModel()
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	UStaticMesh* Model = Definition ? Definition->Presentation.WorldMesh.LoadSynchronous() : nullptr;
+	if (Model)
+	{
+		WeaponMesh->SetStaticMesh(Model);
+		WeaponMesh->SetRelativeScale3D(FVector(Definition->Presentation.WorldMeshScale));
+	}
+	else
+	{
+		IronveilPlaceholderArt::Tint(WeaponMesh, Definition ? Definition->Presentation.PlaceholderColor : FLinearColor::Black);
+	}
+	if (const UStaticMesh* Shown = WeaponMesh->GetStaticMesh())
+	{
+		LocalMuzzle = FindMuzzle(*Shown);
 	}
 }
 
@@ -120,10 +147,17 @@ void AIronveilWeapon::AttachToOwner(AIronveilCharacter* InOwner)
 {
 	OwningCharacter = InOwner;
 	AttachToActor(InOwner, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-	if (UCameraComponent* Camera = InOwner->GetFirstPersonCamera())
+
+	// In the right hand. A body without the socket (the dedicated server draws no mannequin) keeps the block offset.
+	USkeletalMeshComponent* Body = InOwner->GetMesh();
+	if (Body && Body->DoesSocketExist(HandSocket))
 	{
-		FirstPersonMesh->AttachToComponent(Camera, FAttachmentTransformRules::KeepRelativeTransform);
-		FirstPersonMesh->SetRelativeLocationAndRotation(FirstPersonHipOffset, FRotator::ZeroRotator);
+		WeaponMesh->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, HandSocket);
+	}
+	else
+	{
+		WeaponMesh->AttachToComponent(WeaponRoot, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		WeaponMesh->SetRelativeLocation(PlaceholderOffset);
 	}
 	ApplyViewpoint(InOwner->IsViewedInFirstPerson());
 }
@@ -146,6 +180,7 @@ void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
 
 	AttachToOwner(InOwner);
 	SetActorHiddenInGame(false);
+	InOwner->HandleWeaponEquipped(*this);
 
 	if (RunsWeaponStateLocally())
 	{
@@ -165,8 +200,7 @@ void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
 
 void AIronveilWeapon::ApplyViewpoint(bool bFirstPerson)
 {
-	FirstPersonMesh->SetVisibility(bFirstPerson);
-	ThirdPersonMesh->SetOwnerNoSee(bFirstPerson);
+	WeaponMesh->SetOwnerNoSee(bFirstPerson);
 }
 
 void AIronveilWeapon::OnUnequipped()
@@ -311,6 +345,7 @@ void AIronveilWeapon::FireShot()
 	AddBloom();
 	ApplyRecoil();
 	PlaySound(Definition->Presentation.FireSound);
+	PlayFireMotion();
 }
 
 bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
@@ -322,16 +357,56 @@ bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
 		return false;
 	}
 
-	// Camera for players, eyes for bots: both aim from where the shooter actually looks.
+	// The camera for players, the eyes for bots: both aim where the shooter actually looks.
 	FVector ViewLocation;
 	FRotator ViewRotation;
 	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
 
-	OutContext.ViewOrigin = ViewLocation;
-	OutContext.AimDirection = ViewRotation.Vector();
+	const FVector Eyes = Character->GetPawnViewLocation();
+	OutContext.ViewOrigin = Eyes;
+	OutContext.AimDirection = GetAimDirectionFromEyes(Eyes, ViewLocation, ViewRotation.Vector());
 	OutContext.MuzzleLocation = GetMuzzleLocation();
 	OutContext.SpreadDegrees = GetCurrentSpread();
 	return true;
+}
+
+FVector AIronveilWeapon::GetAimDirectionFromEyes(const FVector& Eyes, const FVector& CameraLocation, const FVector& CameraDirection) const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	if (!Definition || FVector::DistSquared(Eyes, CameraLocation) < 1.f)
+	{
+		// Aiming from the eyes already (the scope, or a bot).
+		return CameraDirection;
+	}
+
+	// Start level with the character, so nothing between the camera and the shooter (a wall behind them) is the target.
+	const float AlongToEyes = FMath::Max(FVector::DotProduct(Eyes - CameraLocation, CameraDirection), 0.f);
+	const FVector TraceStart = CameraLocation + CameraDirection * AlongToEyes;
+	const FVector TraceEnd = CameraLocation + CameraDirection * Definition->Firing.MaxRange;
+
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(IronveilWeaponAim), /*bTraceComplex*/ false, OwningCharacter.Get());
+	QueryParams.AddIgnoredActor(this);
+	FHitResult Hit;
+	const FVector AimPoint = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, IronveilCollision::Weapon, QueryParams)
+		? Hit.ImpactPoint : TraceEnd;
+
+	const FVector ToAimPoint = AimPoint - Eyes;
+	const FVector Direction = ToAimPoint.GetSafeNormal();
+	if (ToAimPoint.SizeSquared() < FMath::Square(MinAimPointDistance) || FVector::DotProduct(Direction, CameraDirection) < MinAimAgreement)
+	{
+		return CameraDirection;
+	}
+	return Direction;
+}
+
+void AIronveilWeapon::PlayFireMotion() const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	AIronveilCharacter* Character = OwningCharacter.Get();
+	if (Definition && Character && ShouldPlayCosmetics())
+	{
+		Character->PlayWeaponMontage(Definition->Presentation.FireMontage);
+	}
 }
 
 void AIronveilWeapon::ResolveShot(const FWeaponFireContext& Context)
@@ -399,6 +474,8 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 
 	AddBloom();
 	PlaySound(Definition->Presentation.FireSound);
+	// A listen-server host sees the remote shooter's motion from here.
+	PlayFireMotion();
 }
 
 double AIronveilWeapon::GetLagCompensationSeconds() const
@@ -493,6 +570,17 @@ void AIronveilWeapon::MulticastShotCosmetics_Implementation(FVector_NetQuantize1
 	{
 		PlaySound(Definition->Presentation.FireSound);
 	}
+	PlayFireMotion();
+}
+
+void AIronveilWeapon::OnRep_WeaponState()
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	AIronveilCharacter* Character = OwningCharacter.Get();
+	if (WeaponState == EWeaponState::Reloading && Definition && Character)
+	{
+		Character->PlayWeaponMontage(Definition->Presentation.ReloadMontage, Definition->Firing.ReloadDuration);
+	}
 }
 
 void AIronveilWeapon::OnRep_ServerAmmo()
@@ -526,6 +614,10 @@ float AIronveilWeapon::GetCurrentSpread() const
 		else if (Character->GetVelocity().Size2D() > MovingSpreadSpeedThreshold)
 		{
 			Spread *= Accuracy.MovingMultiplier;
+		}
+		if (Character->bIsCrouched)
+		{
+			Spread *= Accuracy.CrouchMultiplier;
 		}
 	}
 	return Spread + CurrentBloom;
@@ -618,6 +710,10 @@ void AIronveilWeapon::BeginReload(float AlreadyElapsed)
 	ReloadEndServerTime = GetServerTime() + Remaining;
 	GetWorldTimerManager().SetTimer(ReloadTimer, this, &ThisClass::FinishReload, Remaining, false);
 	PlaySound(Definition->Presentation.ReloadSound);
+	if (AIronveilCharacter* Character = OwningCharacter.Get(); Character && ShouldPlayCosmetics())
+	{
+		Character->PlayWeaponMontage(Definition->Presentation.ReloadMontage, Remaining);
+	}
 }
 
 void AIronveilWeapon::FinishReload()
@@ -695,14 +791,6 @@ void AIronveilWeapon::Tick(float DeltaSeconds)
 	{
 		CurrentBloom = FMath::Max(CurrentBloom - Definition->Accuracy.BloomRecoveryPerSecond * DeltaSeconds, 0.f);
 	}
-
-	const AIronveilCharacter* Character = OwningCharacter.Get();
-	if (Character && Character->IsLocallyControlled())
-	{
-		const FVector TargetOffset = Character->IsAiming() ? FirstPersonAimOffset : FirstPersonHipOffset;
-		const FVector CurrentOffset = FirstPersonMesh->GetRelativeLocation();
-		FirstPersonMesh->SetRelativeLocation(FMath::VInterpTo(CurrentOffset, TargetOffset, DeltaSeconds, AimOffsetInterpSpeed));
-	}
 }
 
 void AIronveilWeapon::PlayShotCosmetics(const FVector& Start, const FVector& End, bool bHitSomething) const
@@ -757,10 +845,7 @@ double AIronveilWeapon::GetServerTime() const
 
 FVector AIronveilWeapon::GetMuzzleLocation() const
 {
-	const AIronveilCharacter* Character = OwningCharacter.Get();
-	const bool bFirstPerson = Character && Character->IsViewedInFirstPerson();
-	const UStaticMeshComponent* Mesh = bFirstPerson ? FirstPersonMesh.Get() : ThirdPersonMesh.Get();
-	return Mesh->GetComponentLocation() + Mesh->GetForwardVector() * PlaceholderMuzzleOffset;
+	return WeaponMesh->GetComponentTransform().TransformPosition(LocalMuzzle);
 }
 
 UEquipmentComponent* AIronveilWeapon::GetEquipment() const

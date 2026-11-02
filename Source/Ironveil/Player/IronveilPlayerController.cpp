@@ -135,6 +135,14 @@ void AIronveilPlayerController::SetupInputComponent()
 	{
 		EnhancedInput->BindAction(Config->Heal, ETriggerEvent::Started, this, &ThisClass::HandleHeal);
 	}
+	if (Config->Crouch)
+	{
+		EnhancedInput->BindAction(Config->Crouch, ETriggerEvent::Started, this, &ThisClass::HandleCrouch);
+	}
+	if (Config->Zoom)
+	{
+		EnhancedInput->BindAction(Config->Zoom, ETriggerEvent::Started, this, &ThisClass::HandleZoom);
+	}
 }
 
 void AIronveilPlayerController::AcknowledgePossession(APawn* P)
@@ -189,9 +197,15 @@ void AIronveilPlayerController::HandleLook(const FInputActionValue& Value)
 		return;
 	}
 
-	const FVector2D Look = Value.Get<FVector2D>() * LookSensitivity;
+	const FVector2D Look = Value.Get<FVector2D>() * LookSensitivity * GetLookScale();
 	AddYawInput(Look.X);
 	AddPitchInput(Look.Y);
+}
+
+float AIronveilPlayerController::GetLookScale() const
+{
+	const AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>();
+	return IronveilCharacter ? 1.f / IronveilCharacter->GetScopeZoom() : 1.f;
 }
 
 void AIronveilPlayerController::HandleJumpStarted()
@@ -364,6 +378,22 @@ void AIronveilPlayerController::HandleHeal()
 	}
 }
 
+void AIronveilPlayerController::HandleCrouch()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->ToggleCrouch();
+	}
+}
+
+void AIronveilPlayerController::HandleZoom()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->CycleScopeZoom();
+	}
+}
+
 void AIronveilPlayerController::HandleScoreboardStarted()
 {
 	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
@@ -450,7 +480,7 @@ bool AIronveilPlayerController::HandleLookTouch(const FTouchId TouchId, ETouchTy
 		if (IsGameplayInputAllowed())
 		{
 			// Dragging up looks up; screen Y grows downward.
-			const FVector2D Degrees = (TouchLocation - LastLookTouchLocation) / ViewportHeight * TouchLookSensitivity;
+			const FVector2D Degrees = (TouchLocation - LastLookTouchLocation) / ViewportHeight * TouchLookSensitivity * GetLookScale();
 			AddYawInput(Degrees.X);
 			AddPitchInput(-Degrees.Y);
 		}

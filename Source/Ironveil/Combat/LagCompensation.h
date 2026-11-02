@@ -31,21 +31,19 @@ protected:
 private:
 	friend struct FLagCompensationScope;
 
+	/** Where every hitbox was at one moment. Whole transforms, so stance changes (crouching) rewind too. */
 	struct FSample
 	{
 		double Time = 0.0;
-		FTransform Transform;
+		TArray<FTransform> HitboxTransforms;
 	};
 
-	/** The owner's transform at a past server time, interpolated between samples and clamped to the history kept. */
-	bool GetOwnerTransformAt(double ServerTime, FTransform& OutTransform) const;
-	void MoveHitboxesFor(const FTransform& OwnerTransform);
+	/** The hitboxes' transforms at a past server time, interpolated between samples and clamped to the history kept. */
+	bool GetHitboxTransformsAt(double ServerTime, TArray<FTransform>& OutTransforms) const;
+	void MoveHitboxesTo(const TArray<FTransform>& WorldTransforms);
 	void RestoreHitboxes();
 
 	TArray<TWeakObjectPtr<UPrimitiveComponent>> Hitboxes;
-
-	/** Each hitbox's transform relative to the owner, captured once (hitboxes are rigidly attached). */
-	TArray<FTransform> HitboxOffsets;
 
 	/** Relative transforms to restore after a rewind. */
 	TArray<FTransform> SavedRelativeTransforms;

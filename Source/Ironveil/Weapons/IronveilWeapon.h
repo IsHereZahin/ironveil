@@ -95,7 +95,7 @@ public:
 	/** Carried but not in hand: attached to its owner, hidden, keeping its magazine. */
 	void OnHolstered(AIronveilCharacter* InOwner);
 
-	/** First-person mesh for the player controlling the owner on this machine, third-person for every other view. */
+	/** Hidden from the player controlling the owner while they look through the scope; shown in every other view. */
 	void ApplyViewpoint(bool bFirstPerson);
 
 	/** Called on the controlling machine. A remote client predicts locally and sends Server RPCs. */
@@ -133,22 +133,13 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<USceneComponent> WeaponRoot;
 
-	/** Seen only by the owner, attached to the first-person camera. */
+	/** The model, held in the owner's right hand (the mannequin's HandGrip_R socket). */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> FirstPersonMesh;
+	TObjectPtr<UStaticMeshComponent> WeaponMesh;
 
-	/** Seen by everyone else, attached to the body. */
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> ThirdPersonMesh;
-
+	/** The hand socket the model snaps to. Its pivot is the grip, so no offset is needed. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
-	FVector FirstPersonHipOffset = FVector(38.f, 14.f, -14.f);
-
-	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
-	FVector FirstPersonAimOffset = FVector(30.f, 0.f, -7.f);
-
-	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "0.0"))
-	float AimOffsetInterpSpeed = 18.f;
+	FName HandSocket = TEXT("HandGrip_R");
 
 	/**
 	 * Shots the server accepts at once beyond the fire rate, in seconds of fire, to absorb packets that arrive
@@ -176,9 +167,19 @@ protected:
 
 private:
 	void AttachToOwner(AIronveilCharacter* InOwner);
+	/** The definition's model (or the placeholder block), and where its muzzle is. */
+	void ApplyWeaponModel();
 	void HandleRefireTimer();
 	void FireShot();
 	bool BuildFireContext(FWeaponFireContext& OutContext) const;
+	/**
+	 * Third person: the camera finds what the crosshair is on, and the shot leaves the eyes toward it. The server's
+	 * origin check and lag compensation then work exactly as for a first-person shot, and the shot cannot go round
+	 * a corner the character itself cannot see past.
+	 */
+	FVector GetAimDirectionFromEyes(const FVector& Eyes, const FVector& CameraLocation, const FVector& CameraDirection) const;
+	/** Cosmetic: the owner's fire motion. */
+	void PlayFireMotion() const;
 	/** Server: traces and applies the shot, then shows it to every other client. */
 	void ResolveShot(const FWeaponFireContext& Context);
 	const TCHAR* ValidateShotRequest(const FWeaponShotRequest& Request) const;
@@ -213,6 +214,10 @@ private:
 	UFUNCTION()
 	void OnRep_ServerAmmo();
 
+	/** Other players' reloads arrive only as this state, so their reload motion starts here. */
+	UFUNCTION()
+	void OnRep_WeaponState();
+
 	UPROPERTY(Replicated)
 	TSubclassOf<UWeaponDefinition> DefinitionClass;
 
@@ -221,8 +226,11 @@ private:
 	FWeaponAmmoState ServerAmmo;
 
 	/** Skips the owner, who predicts its own state. */
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_WeaponState)
 	EWeaponState WeaponState = EWeaponState::Equipping;
+
+	/** The muzzle in WeaponMesh's space: the far end of the model's long axis from the grip. */
+	FVector LocalMuzzle = FVector(25.f, 0.f, 0.f);
 
 	TWeakObjectPtr<AIronveilCharacter> OwningCharacter;
 

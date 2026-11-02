@@ -8,5 +8,6 @@ public class IronveilEditorTarget : TargetRules
 		DefaultBuildSettings = BuildSettingsVersion.Latest;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
 		ExtraModuleNames.Add("Ironveil");
+		ExtraModuleNames.Add("IronveilEditor");
 	}
 }

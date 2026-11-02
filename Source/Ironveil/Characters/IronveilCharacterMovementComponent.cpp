@@ -92,11 +92,17 @@ UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 	BrakingDecelerationWalking = 2000.f;
 	GroundFriction = 8.f;
 	bOrientRotationToMovement = false;
+
+	// Crouch is the engine's own: predicted on the owner and carried to the server in every saved move.
+	GetNavAgentPropertiesRef().bCanCrouch = true;
+	SetCrouchedHalfHeight(60.f);
+	MaxWalkSpeedCrouched = 250.f;
+	bCanWalkOffLedgesWhenCrouching = true;
 }
 
 bool UIronveilCharacterMovementComponent::IsSprinting() const
 {
-	return bWantsToSprint && !bIsAiming && IsMovingOnGround();
+	return bWantsToSprint && !bIsAiming && !IsCrouching() && IsMovingOnGround();
 }
 
 float UIronveilCharacterMovementComponent::GetMaxSpeed() const
@@ -107,7 +113,8 @@ float UIronveilCharacterMovementComponent::GetMaxSpeed() const
 		{
 			return SprintSpeed;
 		}
-		if (bIsAiming)
+		// Crouched (the engine's crouch speed) is the slowest stance, whether aiming or not.
+		if (bIsAiming && !IsCrouching())
 		{
 			return AimWalkSpeed;
 		}

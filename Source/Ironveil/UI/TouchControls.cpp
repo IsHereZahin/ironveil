@@ -26,7 +26,8 @@ namespace
 	{
 		None,
 		Aim,
-		Sprint
+		Sprint,
+		Crouch
 	};
 
 	struct FTouchButtonLayout
@@ -44,8 +45,11 @@ namespace
 			// Fire under the right thumb, and again on the left so one thumb can shoot while the other aims.
 			{ IronveilIcons::Crosshair, EKeys::Gamepad_RightTrigger, FVector2D(0.88f, 0.70f), 130.f },
 			{ IronveilIcons::Crosshair, EKeys::Gamepad_RightTrigger, FVector2D(0.10f, 0.36f), 90.f },
-			// Aim and sprint toggle (see UIronveilInputConfig::AimToggle/SprintToggle): holding them needs too many fingers.
-			{ IronveilIcons::Aim, EKeys::Gamepad_FaceButton_Top, FVector2D(0.74f, 0.84f), 90.f, ETouchToggle::Aim },
+			// Scope and sprint toggle (see UIronveilInputConfig::AimToggle/SprintToggle): holding them needs too many fingers.
+			{ IronveilIcons::Scope, EKeys::Gamepad_FaceButton_Top, FVector2D(0.74f, 0.84f), 90.f, ETouchToggle::Aim },
+			// Zoom steps the scope's magnification; crouch sits off the fire button's lower corner.
+			{ IronveilIcons::ZoomIn, EKeys::Gamepad_DPad_Right, FVector2D(0.74f, 0.66f), 60.f },
+			{ IronveilIcons::Crouch, EKeys::Gamepad_RightThumbstick, FVector2D(0.95f, 0.88f), 75.f, ETouchToggle::Crouch },
 			{ IronveilIcons::Sprint, EKeys::Gamepad_LeftShoulder, FVector2D(0.27f, 0.60f), 80.f, ETouchToggle::Sprint },
 			{ IronveilIcons::Jump, EKeys::Gamepad_FaceButton_Bottom, FVector2D(0.94f, 0.42f), 85.f },
 			{ IronveilIcons::Reload, EKeys::Gamepad_FaceButton_Left, FVector2D(0.79f, 0.52f), 80.f },
@@ -169,14 +173,15 @@ void UTouchControlLabelsWidget::ApplyScale(float ScreenWidth)
 	}
 }
 
-void UTouchControlLabelsWidget::SetToggleStates(bool bAiming, bool bSprinting)
+void UTouchControlLabelsWidget::SetToggleStates(bool bAiming, bool bSprinting, bool bCrouched)
 {
-	if (bAiming == bAimingOn && bSprinting == bSprintingOn)
+	if (bAiming == bAimingOn && bSprinting == bSprintingOn && bCrouched == bCrouchedOn)
 	{
 		return;
 	}
 	bAimingOn = bAiming;
 	bSprintingOn = bSprinting;
+	bCrouchedOn = bCrouched;
 
 	const TArray<FTouchButtonLayout> Layout = GetButtonLayout();
 	for (int32 Index = 0; Index < Layout.Num() && Index < Icons.Num(); ++Index)
@@ -186,7 +191,7 @@ void UTouchControlLabelsWidget::SetToggleStates(bool bAiming, bool bSprinting)
 		{
 			continue;
 		}
-		const bool bOn = Toggle == ETouchToggle::Aim ? bAiming : bSprinting;
+		const bool bOn = Toggle == ETouchToggle::Aim ? bAiming : (Toggle == ETouchToggle::Sprint ? bSprinting : bCrouched);
 		if (UImage* Highlight = Highlights[Index])
 		{
 			Highlight->SetVisibility(bOn ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);

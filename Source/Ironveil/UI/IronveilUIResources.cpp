@@ -147,6 +147,27 @@ namespace
 			const FTexel Fill = Tinted(FVector3f(0.91f, 0.93f, 0.95f) * Shade, 0.82f * Coverage(Distance - 0.9f, Edge));
 			return Over(White(0.95f * RingCoverage(Distance, 0.9f, 0.04f, Edge)), Fill);
 		}
+		case EIronveilUITexture::ScopeLens:
+		{
+			const FVector3f Black(0.f);
+			// Black beyond the lens, darkening toward its rim.
+			const FTexel Surround = Tinted(Black, 1.f - Coverage(Distance - 0.97f, Edge));
+			const FTexel RimShade = Tinted(Black, 0.45f * FMath::SmoothStep(0.78f, 0.97f, Distance));
+			// Duplex reticle: fine lines across the centre, thick posts toward the rim.
+			const float AbsX = FMath::Abs(X);
+			const float AbsY = FMath::Abs(Y);
+			const float HalfWidth = FMath::Max(AbsX, AbsY) > 0.45f ? 0.012f : 0.0035f;
+			const float Line = FMath::Max(Coverage(AbsY - HalfWidth, Edge) * (AbsX > 0.02f ? 1.f : 0.f), Coverage(AbsX - HalfWidth, Edge) * (AbsY > 0.02f ? 1.f : 0.f));
+			const FTexel Reticle = Tinted(Black, 0.9f * Line * Coverage(Distance - 0.97f, Edge));
+			const FTexel CentreDot = Tinted(FVector3f(1.f, 0.16f, 0.12f), Coverage(Distance - 0.008f, Edge));
+			return Over(CentreDot, Over(Reticle, Over(RimShade, Surround)));
+		}
+		case EIronveilUITexture::RedDot:
+		{
+			const FVector3f Red(1.f, 0.18f, 0.14f);
+			const float Glow = 0.5f * FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.f);
+			return Over(Tinted(Red, Coverage(Distance - 0.3f, Edge)), Tinted(Red, Glow));
+		}
 		default:
 			return White(1.f);
 		}
@@ -158,6 +179,9 @@ namespace
 		{
 		case EIronveilUITexture::HorizontalFade: return FIntPoint(256, 4);
 		case EIronveilUITexture::VerticalFade: return FIntPoint(4, 256);
+		// Drawn the full height of the screen, so its reticle lines need the extra resolution.
+		case EIronveilUITexture::ScopeLens: return FIntPoint(1024, 1024);
+		case EIronveilUITexture::RedDot: return FIntPoint(64, 64);
 		default: return FIntPoint(256, 256);
 		}
 	}

@@ -7,7 +7,10 @@
 
 class AIronveilWeapon;
 class UAmmoDefinition;
+class UAnimInstance;
+class UAnimMontage;
 class USoundBase;
+class UStaticMesh;
 
 UENUM()
 enum class EWeaponFireMode : uint8
@@ -118,6 +121,10 @@ struct IRONVEIL_API FWeaponAccuracyStats
 
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1.0"))
 	float AirborneMultiplier = 3.f;
+
+	/** Crouching steadies the weapon. */
+	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float CrouchMultiplier = 0.75f;
 };
 
 /** View kick applied to the shooter. Cosmetic/feel only; spread is what decides where shots go. */
@@ -149,9 +156,34 @@ struct IRONVEIL_API FWeaponPresentation
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<USoundBase> ReloadSound;
 
-	/** Tint of the placeholder weapon mesh and tracers until real art exists. */
+	/** The model in the character's hand and on weapon pickups. Without one a tinted placeholder block is shown. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UStaticMesh> WorldMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "0.1"))
+	float WorldMeshScale = 1.f;
+
+	/** Tint of the placeholder block when there is no WorldMesh. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	FLinearColor PlaceholderColor = FLinearColor(0.08f, 0.08f, 0.09f);
+
+	/** The character's animation blueprint while this weapon is in hand (how the body holds and carries it). */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftClassPtr<UAnimInstance> CharacterAnimClass;
+
+	/** Upper-body montages, stretched to the weapon's reload and equip times. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UAnimMontage> FireMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UAnimMontage> ReloadMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UAnimMontage> EquipMontage;
+
+	/** Magnifications the scope steps through with Zoom; it opens at the first. Values above 1. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TArray<float> ScopeZoomLevels = { 1.5f };
 };
 
 /**

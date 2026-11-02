@@ -32,6 +32,10 @@ enum class EIronveilUITexture : uint8
 	TouchButton,
 	TouchStickBase,
 	TouchStickThumb,
+	/** A scope seen from behind: clear lens with a duplex reticle, black all around it. */
+	ScopeLens,
+	/** A red-dot sight's glowing dot. */
+	RedDot,
 	Count
 };
 
@@ -71,6 +75,9 @@ namespace IronveilIcons
 	inline constexpr TCHAR Medkit = 0xF109;      // medical_services
 	inline constexpr TCHAR Shield = 0xE9E0;      // shield
 	inline constexpr TCHAR PickUp = 0xE925;      // pan_tool
+	inline constexpr TCHAR Scope = 0xE3DC;       // filter_center_focus
+	inline constexpr TCHAR Crouch = 0xEAD0;      // keyboard_double_arrow_down
+	inline constexpr TCHAR ZoomIn = 0xE8FF;      // zoom_in
 }
 
 /**

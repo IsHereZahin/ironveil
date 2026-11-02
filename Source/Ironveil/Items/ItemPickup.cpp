@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Controller.h"
@@ -131,10 +132,23 @@ void AIronveilItemPickup::BeginPlay()
 	if (bDrawn)
 	{
 		const FPickupLook Look = GetPickupLook(Contents.Item.Get());
-		Visual->SetStaticMesh(Look.Mesh);
-		Visual->SetRelativeScale3D(Look.Scale);
-		IronveilPlaceholderArt::Tint(Visual, Look.Color);
 		IronveilPlaceholderArt::Tint(Pad, Look.Color * 0.35f);
+
+		// Weapons show their real model; everything else keeps its placeholder shape.
+		const UClass* ItemClass = Contents.Item.Get();
+		const UWeaponDefinition* Weapon = (ItemClass && ItemClass->IsChildOf(UWeaponDefinition::StaticClass()))
+			? GetDefault<UWeaponDefinition>(ItemClass) : nullptr;
+		if (UStaticMesh* Model = Weapon ? Weapon->Presentation.WorldMesh.LoadSynchronous() : nullptr)
+		{
+			Visual->SetStaticMesh(Model);
+			Visual->SetRelativeScale3D(FVector(Weapon->Presentation.WorldMeshScale));
+		}
+		else
+		{
+			Visual->SetStaticMesh(Look.Mesh);
+			Visual->SetRelativeScale3D(Look.Scale);
+			IronveilPlaceholderArt::Tint(Visual, Look.Color);
+		}
 	}
 	ApplyAppearance();
 }

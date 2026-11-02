@@ -1,5 +1,8 @@
 #include "Characters/IronveilCharacter.h"
 
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
 #include "Combat/ArmorComponent.h"
@@ -9,27 +12,79 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
-#include "Components/StaticMeshComponent.h"
 #include "Core/IronveilCollision.h"
 #include "Core/IronveilGameplayTags.h"
 #include "Core/IronveilLog.h"
-#include "Core/IronveilPlaceholderArt.h"
+#include "DrawDebugHelpers.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "GameModes/IronveilGameState.h"
+#include "HAL/IConsoleManager.h"
 #include "Inventory/InventoryComponent.h"
 #include "Items/HealingDefinition.h"
 #include "Items/ItemPickup.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
+#include "Weapons/WeaponDefinition.h"
 
 namespace
 {
-	constexpr float DeathFallDuration = 0.4f;
+	// Epic's sample mannequins (Content/Characters/Mannequins) and the generated rifle animation blueprint.
+	const TCHAR* MannyMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+	const TCHAR* QuinnMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple");
+	const TCHAR* RifleAnimClassPath = TEXT("/Game/Characters/Animations/ABP_IronveilRifle.ABP_IronveilRifle_C");
+	const TCHAR* DeathForwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01");
+	const TCHAR* DeathBackwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Back_01.MM_Death_Back_01");
+
+	/** The mannequin materials' colour for their painted panels. */
+	const FName TeamTintParameter = TEXT("Paint Tint");
+	/** The panels cover most of the body, so the team colour is darkened to read as a uniform, not a glow. */
+	constexpr float TeamPaintBrightness = 0.45f;
+
+	constexpr float CapsuleRadius = 34.f;
+	constexpr float StandingHalfHeight = 88.f;
+
+	// The third-person camera: behind and over the right shoulder, the battle-royale framing.
+	constexpr float CameraArmLength = 260.f;
+	const FVector CameraShoulderOffset(0.f, 50.f, 35.f);
+	/** The arm pivots a little below the eyes, so the view clears the head without looking down on it. */
+	constexpr float CameraPivotBelowEyes = 5.f;
+
+	// Hitboxes are fixed shapes fitted to the mannequin, placed by height above the floor for each stance. Fixed shapes
+	// keep the server's hit test independent of animation, which it never runs, and identical to the clients'.
+	constexpr float HeadHitboxRadius = 15.f;
+	constexpr float BodyHitboxRadius = 30.f;
+	constexpr float BodyHitboxHalfHeight = 75.f;
+
+	struct FHitboxStance
+	{
+		float HeadHeight;
+		/** The head sits ahead of the hips, and leans toward the right shoulder, while the weapon is held up. */
+		float HeadForward;
+		float HeadRight;
+		float BodyCentreHeight;
+	};
+	constexpr FHitboxStance StandingHitboxes{ 163.f, 4.f, 6.f, 75.f };
+	/** The crouched body keeps its shape and sinks into the floor, which stops any shot before it reaches that part. */
+	constexpr FHitboxStance CrouchedHitboxes{ 118.f, 12.f, 6.f, 35.f };
+
+	/** Moving backwards faster than this when killed plays the backward fall. */
+	constexpr float BackwardDeathSpeed = 50.f;
+
+#if !UE_BUILD_SHIPPING
+	TAutoConsoleVariable<int32> CVarDrawHitboxes(
+		TEXT("ironveil.DrawHitboxes"),
+		0,
+		TEXT("1: draw every character's hitboxes (for fitting them to the body)."),
+		ECVF_Cheat);
+#endif
 
 	FLinearColor GetTeamColor(int32 TeamId, bool bFreeForAll)
 	{
@@ -47,19 +102,6 @@ namespace
 		return TeamId == 0 ? Friendly : (TeamId == 1 ? Hostile : FLinearColor(0.50f, 0.50f, 0.50f));
 	}
 
-	UStaticMeshComponent* CreateVisualPart(AActor* Owner, FName Name, USceneComponent* Parent, UStaticMesh* Mesh, const FVector& Location, const FVector& Scale)
-	{
-		UStaticMeshComponent* Part = Owner->CreateDefaultSubobject<UStaticMeshComponent>(Name);
-		Part->SetupAttachment(Parent);
-		Part->SetStaticMesh(Mesh);
-		Part->SetRelativeLocation(Location);
-		Part->SetRelativeScale3D(Scale);
-		// The local player views the world from inside the head; ApplyViewpoint decides per machine who that is.
-		Part->SetOwnerNoSee(true);
-		IronveilPlaceholderArt::MakeCosmetic(Part);
-		return Part;
-	}
-
 	void ConfigureHitbox(UPrimitiveComponent* Hitbox, const FGameplayTag& Zone)
 	{
 		Hitbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -70,6 +112,13 @@ namespace
 		Hitbox->SetCanEverAffectNavigation(false);
 		Hitbox->ComponentTags.Add(Zone.GetTagName());
 	}
+
+	/** Field of view that magnifies Zoom times relative to BaseFieldOfView. */
+	float GetZoomedFieldOfView(float BaseFieldOfView, float Zoom)
+	{
+		const float HalfAngle = FMath::DegreesToRadians(BaseFieldOfView * 0.5f);
+		return FMath::RadiansToDegrees(2.f * FMath::Atan(FMath::Tan(HalfAngle) / FMath::Max(Zoom, 1.f)));
+	}
 }
 
 AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializer)
@@ -77,47 +126,71 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 {
 	PrimaryActorTick.bCanEverTick = true;
 
-	GetCapsuleComponent()->InitCapsuleSize(34.f, 88.f);
+	GetCapsuleComponent()->InitCapsuleSize(CapsuleRadius, StandingHalfHeight);
 	// Weapon traces resolve against hitboxes, never the movement capsule.
 	GetCapsuleComponent()->SetCollisionResponseToChannel(IronveilCollision::Weapon, ECR_Ignore);
 
-	// Unused until real character art exists.
-	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// The mannequin is only drawn. It stands on the capsule's floor facing forward (the mesh's front is +Y), and only
+	// animates while it is on someone's screen, so a dedicated server never animates it at all.
+	USkeletalMeshComponent* Body = GetMesh();
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Body->SetGenerateOverlapEvents(false);
+	Body->SetCanEverAffectNavigation(false);
+	Body->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -StandingHalfHeight), FRotator(0.f, -90.f, 0.f));
+	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 
 	bUseControllerRotationYaw = true;
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationRoll = false;
-	BaseEyeHeight = 64.f;
+	// The mannequin's eyes, standing and crouched.
+	BaseEyeHeight = 72.f;
+	CrouchedEyeHeight = 50.f;
 
+	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+	CameraBoom->SetupAttachment(GetCapsuleComponent());
+	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight - CameraPivotBelowEyes));
+	CameraBoom->TargetArmLength = CameraArmLength;
+	CameraBoom->SocketOffset = CameraShoulderOffset;
+	CameraBoom->bUsePawnControlRotation = true;
+	CameraBoom->bDoCollisionTest = true;
+	CameraBoom->ProbeSize = 12.f;
+	CameraBoom->ProbeChannel = ECC_Camera;
+
+	ThirdPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ThirdPersonCamera"));
+	ThirdPersonCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
+	ThirdPersonCamera->bUsePawnControlRotation = false;
+	ThirdPersonCamera->SetFieldOfView(HipFieldOfView);
+
+	// The view uses the first active camera, so the scope camera stays off until the player scopes.
 	FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
 	FirstPersonCamera->SetupAttachment(GetCapsuleComponent());
 	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight));
 	FirstPersonCamera->bUsePawnControlRotation = true;
 	FirstPersonCamera->SetFieldOfView(HipFieldOfView);
-
-	VisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualRoot"));
-	VisualRoot->SetupAttachment(GetCapsuleComponent());
-
-	BodyMesh = CreateVisualPart(this, TEXT("BodyMesh"), VisualRoot, IronveilPlaceholderArt::Cylinder(), FVector(0.f, 0.f, -18.f), FVector(0.64f, 0.64f, 1.4f));
-	HeadMesh = CreateVisualPart(this, TEXT("HeadMesh"), VisualRoot, IronveilPlaceholderArt::Sphere(), FVector(0.f, 0.f, 68.f), FVector(0.34f));
-	VisorMesh = CreateVisualPart(this, TEXT("VisorMesh"), VisualRoot, IronveilPlaceholderArt::Cube(), FVector(14.f, 0.f, 71.f), FVector(0.08f, 0.26f, 0.08f));
+	FirstPersonCamera->SetAutoActivate(false);
 
 	BodyHitbox = CreateDefaultSubobject<UCapsuleComponent>(TEXT("BodyHitbox"));
 	BodyHitbox->SetupAttachment(GetCapsuleComponent());
-	BodyHitbox->InitCapsuleSize(32.f, 70.f);
-	BodyHitbox->SetRelativeLocation(FVector(0.f, 0.f, -18.f));
+	BodyHitbox->InitCapsuleSize(BodyHitboxRadius, BodyHitboxHalfHeight);
+	BodyHitbox->SetRelativeLocation(FVector(0.f, 0.f, StandingHitboxes.BodyCentreHeight - StandingHalfHeight));
 	ConfigureHitbox(BodyHitbox, IronveilTags::HitZone_Body);
 
 	HeadHitbox = CreateDefaultSubobject<USphereComponent>(TEXT("HeadHitbox"));
 	HeadHitbox->SetupAttachment(GetCapsuleComponent());
-	HeadHitbox->InitSphereRadius(17.f);
-	HeadHitbox->SetRelativeLocation(FVector(0.f, 0.f, 68.f));
+	HeadHitbox->InitSphereRadius(HeadHitboxRadius);
+	HeadHitbox->SetRelativeLocation(FVector(StandingHitboxes.HeadForward, StandingHitboxes.HeadRight, StandingHitboxes.HeadHeight - StandingHalfHeight));
 	ConfigureHitbox(HeadHitbox, IronveilTags::HitZone_Head);
 
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	Armor = CreateDefaultSubobject<UArmorComponent>(TEXT("Armor"));
 	Equipment = CreateDefaultSubobject<UEquipmentComponent>(TEXT("Equipment"));
 	LagCompensation = CreateDefaultSubobject<ULagCompensationComponent>(TEXT("LagCompensation"));
+
+	BodyMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(MannyMeshPath)));
+	BodyMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(QuinnMeshPath)));
+	DefaultAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(RifleAnimClassPath));
+	DeathForwardAnimation = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(DeathForwardPath));
+	DeathBackwardAnimation = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(DeathBackwardPath));
 }
 
 void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -133,11 +206,11 @@ void AIronveilCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
-	DefaultCameraHeight = FirstPersonCamera->GetRelativeLocation().Z;
+	ApplyHitboxStance();
 	LagCompensation->SetHitboxes({ BodyHitbox, HeadHitbox });
 	Health->OnDeath.AddUObject(this, &ThisClass::HandleDeath);
 	Health->OnDeathStateChanged.AddUObject(this, &ThisClass::HandleDeathStateChanged);
-	ApplyTeamColor();
+	ApplyAppearance();
 	ApplyViewpoint();
 
 	// A late joiner can receive a body that died before the binding above existed.
@@ -151,7 +224,7 @@ void AIronveilCharacter::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
 
-	ApplyTeamColor();
+	ApplyAppearance();
 	Equipment->InitializeForController(NewController);
 }
 
@@ -170,12 +243,9 @@ void AIronveilCharacter::NotifyControllerChanged()
 void AIronveilCharacter::ApplyViewpoint()
 {
 	// Owner visibility follows whatever the view is attached to, and a spectator's view is attached to the character it
-	// follows. Choosing per machine keeps a spectator's third-person view of this body (and of its weapon) intact.
+	// follows. Choosing per machine keeps a spectator's view of this body (and of its weapon) intact.
 	const bool bFirstPerson = IsViewedInFirstPerson();
-	for (UStaticMeshComponent* Part : { BodyMesh.Get(), HeadMesh.Get(), VisorMesh.Get() })
-	{
-		Part->SetOwnerNoSee(bFirstPerson);
-	}
+	GetMesh()->SetOwnerNoSee(bFirstPerson);
 	if (AIronveilWeapon* Weapon = Equipment->GetActiveWeapon())
 	{
 		Weapon->ApplyViewpoint(bFirstPerson);
@@ -185,22 +255,16 @@ void AIronveilCharacter::ApplyViewpoint()
 void AIronveilCharacter::OnRep_PlayerState()
 {
 	Super::OnRep_PlayerState();
-	ApplyTeamColor();
+	ApplyAppearance();
 }
 
 void AIronveilCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	if (IsLocallyControlled())
+	if (IsLocallyControlled() && IsPlayerControlled())
 	{
-		const float TargetFieldOfView = bIsAiming ? AimFieldOfView : HipFieldOfView;
-		FirstPersonCamera->SetFieldOfView(FMath::FInterpTo(FirstPersonCamera->FieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed));
-	}
-
-	if (bPlayingDeath)
-	{
-		UpdateDeathPresentation();
+		UpdateLocalView(DeltaSeconds);
 	}
 
 	// The server learns a remote player's sprint from their saved moves, so it checks here rather than trusting a
@@ -209,6 +273,86 @@ void AIronveilCharacter::Tick(float DeltaSeconds)
 	{
 		InterruptHealing();
 	}
+
+#if !UE_BUILD_SHIPPING
+	if (CVarDrawHitboxes.GetValueOnGameThread() != 0)
+	{
+		const FColor Color = IsAlive() ? FColor::Yellow : FColor(80, 80, 80);
+		DrawDebugCapsule(GetWorld(), BodyHitbox->GetComponentLocation(), BodyHitbox->GetScaledCapsuleHalfHeight(), BodyHitbox->GetScaledCapsuleRadius(),
+			BodyHitbox->GetComponentQuat(), Color, false, -1.f, 0, 1.f);
+		DrawDebugSphere(GetWorld(), HeadHitbox->GetComponentLocation(), HeadHitbox->GetScaledSphereRadius(), 12, FColor::Red, false, -1.f, 0, 1.f);
+	}
+#endif
+}
+
+void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
+{
+	// The capsule shrinks at once when crouching; the cameras ease down to the new eye height instead of jumping.
+	const float HalfHeight = GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	const float TargetViewHeight = HalfHeight + BaseEyeHeight;
+	ViewHeight = ViewHeight < 0.f ? TargetViewHeight : FMath::FInterpTo(ViewHeight, TargetViewHeight, DeltaSeconds, ViewHeightInterpSpeed);
+	const float EyeOffset = ViewHeight - HalfHeight;
+	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, EyeOffset));
+	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, EyeOffset - CameraPivotBelowEyes));
+
+	const bool bScoped = IsViewedInFirstPerson();
+	if (bScoped != bScopeViewApplied)
+	{
+		bScopeViewApplied = bScoped;
+		ThirdPersonCamera->SetActive(!bScoped);
+		FirstPersonCamera->SetActive(bScoped);
+		// The scope opens at the normal field of view and zooms in from there.
+		FirstPersonCamera->SetFieldOfView(HipFieldOfView);
+		ApplyViewpoint();
+	}
+	if (bScoped)
+	{
+		const float TargetFieldOfView = GetZoomedFieldOfView(HipFieldOfView, GetScopeZoom());
+		FirstPersonCamera->SetFieldOfView(FMath::FInterpTo(FirstPersonCamera->FieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed));
+	}
+}
+
+float AIronveilCharacter::GetScopeZoom() const
+{
+	const AIronveilWeapon* Weapon = IsViewedInFirstPerson() ? Equipment->GetActiveWeapon() : nullptr;
+	const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
+	if (!Definition || Definition->Presentation.ScopeZoomLevels.IsEmpty())
+	{
+		return 1.f;
+	}
+	const TArray<float>& Levels = Definition->Presentation.ScopeZoomLevels;
+	return FMath::Max(Levels[ScopeZoomIndex % Levels.Num()], 1.f);
+}
+
+void AIronveilCharacter::CycleScopeZoom()
+{
+	const AIronveilWeapon* Weapon = IsViewedInFirstPerson() ? Equipment->GetActiveWeapon() : nullptr;
+	const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
+	if (Definition && Definition->Presentation.ScopeZoomLevels.Num() > 1)
+	{
+		ScopeZoomIndex = (ScopeZoomIndex + 1) % Definition->Presentation.ScopeZoomLevels.Num();
+	}
+}
+
+void AIronveilCharacter::ApplyHitboxStance()
+{
+	const FHitboxStance& Stance = bIsCrouched ? CrouchedHitboxes : StandingHitboxes;
+	const float FloorOffset = -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	HeadHitbox->SetRelativeLocation(FVector(Stance.HeadForward, Stance.HeadRight, FloorOffset + Stance.HeadHeight));
+	BodyHitbox->SetRelativeLocation(FVector(0.f, 0.f, FloorOffset + Stance.BodyCentreHeight));
+}
+
+void AIronveilCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	// Runs everywhere: the owner predicts it, the server replays the saved move, other machines get bIsCrouched.
+	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	ApplyHitboxStance();
+}
+
+void AIronveilCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	ApplyHitboxStance();
 }
 
 UIronveilCharacterMovementComponent* AIronveilCharacter::GetIronveilMovement() const
@@ -246,10 +390,11 @@ void AIronveilCharacter::StartSprint()
 	{
 		return;
 	}
-	// Sprinting lowers the weapon: it cancels aiming, firing and healing.
+	// Sprinting lowers the weapon: it cancels aiming, firing and healing, and stands the character up.
 	StopAim();
 	Equipment->StopFire();
 	InterruptHealing();
+	UnCrouch();
 	if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
 	{
 		Movement->SetWantsToSprint(true);
@@ -262,6 +407,34 @@ void AIronveilCharacter::StopSprint()
 	{
 		Movement->SetWantsToSprint(false);
 	}
+}
+
+void AIronveilCharacter::ToggleCrouch()
+{
+	if (!IsAlive())
+	{
+		return;
+	}
+	// Crouch state travels in the saved moves, so the owner predicts it and the server replays it.
+	if (bIsCrouched)
+	{
+		UnCrouch();
+	}
+	else
+	{
+		StopSprint();
+		Crouch();
+	}
+}
+
+void AIronveilCharacter::Jump()
+{
+	if (bIsCrouched)
+	{
+		UnCrouch();
+		return;
+	}
+	Super::Jump();
 }
 
 void AIronveilCharacter::StartAim()
@@ -458,6 +631,45 @@ void AIronveilCharacter::SetAiming(bool bNewAiming)
 	}
 }
 
+void AIronveilCharacter::HandleWeaponEquipped(const AIronveilWeapon& Weapon)
+{
+	const UWeaponDefinition* Definition = Weapon.GetDefinition();
+	if (GetNetMode() == NM_DedicatedServer || bDeathPlayed || !Definition)
+	{
+		return;
+	}
+
+	// Each weapon carries its own set of animations (how it is held, walked and run with).
+	UClass* AnimClass = Definition->Presentation.CharacterAnimClass.LoadSynchronous();
+	if (!AnimClass)
+	{
+		AnimClass = DefaultAnimClass.LoadSynchronous();
+	}
+	if (AnimClass && GetMesh()->GetAnimClass() != AnimClass)
+	{
+		GetMesh()->SetAnimInstanceClass(AnimClass);
+	}
+	ScopeZoomIndex = 0;
+	PlayWeaponMontage(Definition->Presentation.EquipMontage, Definition->Firing.EquipDuration);
+}
+
+void AIronveilCharacter::PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage, float Duration)
+{
+	if (GetNetMode() == NM_DedicatedServer || bDeathPlayed || Montage.IsNull())
+	{
+		return;
+	}
+	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
+	UAnimMontage* Loaded = Montage.LoadSynchronous();
+	if (!AnimInstance || !Loaded)
+	{
+		return;
+	}
+	const float Length = Loaded->GetPlayLength();
+	const float PlayRate = (Duration > 0.f && Length > 0.f) ? Length / Duration : 1.f;
+	AnimInstance->Montage_Play(Loaded, PlayRate);
+}
+
 void AIronveilCharacter::FellOutOfWorld(const UDamageType& DamageType)
 {
 	// Route through the damage pipeline so falling out counts as an elimination instead of silently destroying the pawn.
@@ -497,11 +709,13 @@ void AIronveilCharacter::PlayDeath()
 	{
 		return;
 	}
-	bDeathPlayed = true;
+	const bool bMovingBackward = FVector::DotProduct(GetVelocity(), GetActorForwardVector()) < -BackwardDeathSpeed;
 
 	StopSprint();
 	SetAiming(false);
 	Equipment->HandleOwnerDeath();
+	// Set after the calls above, which still need the living presentation (the weapon's last montage, for one).
+	bDeathPlayed = true;
 
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	Movement->StopMovementImmediately();
@@ -511,37 +725,62 @@ void AIronveilCharacter::PlayDeath()
 	BodyHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HeadHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-	bPlayingDeath = true;
-	DeathStartTime = GetWorld()->GetTimeSeconds();
-}
-
-void AIronveilCharacter::UpdateDeathPresentation()
-{
-	const float Alpha = FMath::Clamp(static_cast<float>((GetWorld()->GetTimeSeconds() - DeathStartTime) / DeathFallDuration), 0.f, 1.f);
-	const float Eased = FMath::InterpEaseIn(0.f, 1.f, Alpha, 2.f);
-
-	VisualRoot->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -60.f * Eased), FRotator(80.f * Eased, 0.f, 0.f));
-	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, FMath::Lerp(DefaultCameraHeight, 10.f, Eased)));
-
-	if (Alpha >= 1.f)
+	if (GetNetMode() != NM_DedicatedServer)
 	{
-		bPlayingDeath = false;
+		const TSoftObjectPtr<UAnimSequenceBase>& Fall = bMovingBackward ? DeathBackwardAnimation : DeathForwardAnimation;
+		if (UAnimSequenceBase* FallAnimation = Fall.LoadSynchronous())
+		{
+			// Plays once and holds the last frame, so the body stays where it fell.
+			GetMesh()->PlayAnimation(FallAnimation, /*bLooping*/ false);
+		}
 	}
 }
 
-void AIronveilCharacter::ApplyTeamColor()
+void AIronveilCharacter::ApplyAppearance()
 {
 	if (GetNetMode() == NM_DedicatedServer)
 	{
 		return;
 	}
 
+	USkeletalMeshComponent* Body = GetMesh();
 	const AIronveilPlayerState* IronveilPlayerState = GetPlayerState<AIronveilPlayerState>();
+
+	// The mannequin is picked by player number, so every machine shows the same body for the same player.
+	if (!BodyMeshes.IsEmpty())
+	{
+		const int32 Index = IronveilPlayerState ? FMath::Abs(IronveilPlayerState->GetPlayerId()) % BodyMeshes.Num() : 0;
+		USkeletalMesh* BodyMesh = BodyMeshes[Index].LoadSynchronous();
+		if (BodyMesh && Body->GetSkeletalMeshAsset() != BodyMesh)
+		{
+			Body->SetSkeletalMeshAsset(BodyMesh);
+			BodyMaterials.Reset();
+		}
+	}
+	if (!Body->GetAnimClass() && !bDeathPlayed)
+	{
+		if (UClass* AnimClass = DefaultAnimClass.LoadSynchronous())
+		{
+			Body->SetAnimInstanceClass(AnimClass);
+		}
+	}
+
+	if (BodyMaterials.IsEmpty())
+	{
+		for (int32 Index = 0; Index < Body->GetNumMaterials(); ++Index)
+		{
+			if (UMaterialInstanceDynamic* Material = Body->CreateDynamicMaterialInstance(Index))
+			{
+				BodyMaterials.Add(Material);
+			}
+		}
+	}
+
 	const AIronveilGameState* IronveilGameState = GetWorld() ? GetWorld()->GetGameState<AIronveilGameState>() : nullptr;
 	const bool bFreeForAll = IronveilGameState && IronveilGameState->GetTeamMode() == EIronveilTeamMode::FreeForAll;
 	const FLinearColor TeamColor = GetTeamColor(IronveilPlayerState ? IronveilPlayerState->GetTeamId() : INDEX_NONE, bFreeForAll);
-
-	IronveilPlaceholderArt::Tint(BodyMesh, TeamColor);
-	IronveilPlaceholderArt::Tint(HeadMesh, TeamColor * 0.8f);
-	IronveilPlaceholderArt::Tint(VisorMesh, FLinearColor(0.02f, 0.02f, 0.02f));
+	for (UMaterialInstanceDynamic* Material : BodyMaterials)
+	{
+		Material->SetVectorParameterValue(TeamTintParameter, TeamColor * TeamPaintBrightness);
+	}
 }

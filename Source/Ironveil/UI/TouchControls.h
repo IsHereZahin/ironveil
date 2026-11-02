@@ -23,7 +23,7 @@ namespace IronveilTouchControls
 }
 
 /**
- * Icons over the touch buttons, and the highlight that shows Aim and Sprint are toggled on. Never takes input, so
+ * Icons over the touch buttons, and the highlight that shows Scope, Sprint and Crouch are toggled on. Never takes input, so
  * touches reach the controls beneath.
  */
 UCLASS()
@@ -32,7 +32,7 @@ class IRONVEIL_API UTouchControlLabelsWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	void SetToggleStates(bool bAiming, bool bSprinting);
+	void SetToggleStates(bool bAiming, bool bSprinting, bool bCrouched);
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -52,4 +52,5 @@ private:
 	float AppliedScreenWidth = 0.f;
 	bool bAimingOn = false;
 	bool bSprintingOn = false;
+	bool bCrouchedOn = false;
 };

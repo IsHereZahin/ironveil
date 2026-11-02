@@ -62,6 +62,8 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->EquipSidearm = MakeAction(Config, TEXT("IA_EquipSidearm"), EInputActionValueType::Boolean);
 	Config->Interact = MakeAction(Config, TEXT("IA_Interact"), EInputActionValueType::Boolean);
 	Config->Heal = MakeAction(Config, TEXT("IA_Heal"), EInputActionValueType::Boolean);
+	Config->Crouch = MakeAction(Config, TEXT("IA_Crouch"), EInputActionValueType::Boolean);
+	Config->Zoom = MakeAction(Config, TEXT("IA_Zoom"), EInputActionValueType::Boolean);
 
 	UInputMappingContext* Context = NewObject<UInputMappingContext>(Config, MakeUniqueObjectName(Config, UInputMappingContext::StaticClass(), TEXT("IMC_Gameplay")), RF_Transient);
 	Config->GameplayContext = Context;
@@ -123,6 +125,13 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Context->MapKey(Config->Interact, EKeys::Gamepad_FaceButton_Right);
 	Context->MapKey(Config->Heal, EKeys::H);
 	Context->MapKey(Config->Heal, EKeys::Gamepad_DPad_Up);
+
+	// Both toggle; the touch crouch and zoom buttons press the gamepad keys (right stick click, D-pad right).
+	Context->MapKey(Config->Crouch, EKeys::C);
+	Context->MapKey(Config->Crouch, EKeys::LeftControl);
+	Context->MapKey(Config->Crouch, EKeys::Gamepad_RightThumbstick);
+	Context->MapKey(Config->Zoom, EKeys::Z);
+	Context->MapKey(Config->Zoom, EKeys::Gamepad_DPad_Right);
 
 	return Config;
 }

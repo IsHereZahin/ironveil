@@ -16,15 +16,12 @@ ULagCompensationComponent::ULagCompensationComponent()
 void ULagCompensationComponent::SetHitboxes(const TArray<UPrimitiveComponent*>& InHitboxes)
 {
 	Hitboxes.Reset();
-	HitboxOffsets.Reset();
-
-	const FTransform OwnerTransform = GetOwner()->GetActorTransform();
+	History.Reset();
 	for (UPrimitiveComponent* Hitbox : InHitboxes)
 	{
 		if (Hitbox)
 		{
 			Hitboxes.Add(Hitbox);
-			HitboxOffsets.Add(Hitbox->GetComponentTransform().GetRelativeTransform(OwnerTransform));
 		}
 	}
 }
@@ -63,7 +60,11 @@ void ULagCompensationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	const double Now = GetWorld()->GetTimeSeconds();
 	FSample& Sample = History.AddDefaulted_GetRef();
 	Sample.Time = Now;
-	Sample.Transform = GetOwner()->GetActorTransform();
+	Sample.HitboxTransforms.Reserve(Hitboxes.Num());
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Hitbox : Hitboxes)
+	{
+		Sample.HitboxTransforms.Add(Hitbox.IsValid() ? Hitbox->GetComponentTransform() : FTransform::Identity);
+	}
 
 	// A second of samples at server frame rate is a few dozen entries, so trimming from the front stays cheap.
 	const double Oldest = Now - GetDefault<UIronveilSettings>()->LagCompensationHistorySeconds;
@@ -78,7 +79,7 @@ void ULagCompensationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	}
 }
 
-bool ULagCompensationComponent::GetOwnerTransformAt(double ServerTime, FTransform& OutTransform) const
+bool ULagCompensationComponent::GetHitboxTransformsAt(double ServerTime, TArray<FTransform>& OutTransforms) const
 {
 	if (History.IsEmpty())
 	{
@@ -86,12 +87,12 @@ bool ULagCompensationComponent::GetOwnerTransformAt(double ServerTime, FTransfor
 	}
 	if (ServerTime <= History[0].Time)
 	{
-		OutTransform = History[0].Transform;
+		OutTransforms = History[0].HitboxTransforms;
 		return true;
 	}
 	if (ServerTime >= History.Last().Time)
 	{
-		OutTransform = History.Last().Transform;
+		OutTransforms = History.Last().HitboxTransforms;
 		return true;
 	}
 
@@ -103,26 +104,32 @@ bool ULagCompensationComponent::GetOwnerTransformAt(double ServerTime, FTransfor
 			const FSample& Before = History[Index - 1];
 			const double Span = After.Time - Before.Time;
 			const float Alpha = Span > 0.0 ? static_cast<float>((ServerTime - Before.Time) / Span) : 1.f;
-			OutTransform.SetLocation(FMath::Lerp(Before.Transform.GetLocation(), After.Transform.GetLocation(), Alpha));
-			OutTransform.SetRotation(FQuat::Slerp(Before.Transform.GetRotation(), After.Transform.GetRotation(), Alpha));
-			OutTransform.SetScale3D(After.Transform.GetScale3D());
+			const int32 Count = FMath::Min(Before.HitboxTransforms.Num(), After.HitboxTransforms.Num());
+			OutTransforms.SetNum(Count);
+			for (int32 Hitbox = 0; Hitbox < Count; ++Hitbox)
+			{
+				const FTransform& From = Before.HitboxTransforms[Hitbox];
+				const FTransform& To = After.HitboxTransforms[Hitbox];
+				OutTransforms[Hitbox] = FTransform(FQuat::Slerp(From.GetRotation(), To.GetRotation(), Alpha),
+					FMath::Lerp(From.GetLocation(), To.GetLocation(), Alpha), To.GetScale3D());
+			}
 			return true;
 		}
 	}
-	OutTransform = History.Last().Transform;
+	OutTransforms = History.Last().HitboxTransforms;
 	return true;
 }
 
-void ULagCompensationComponent::MoveHitboxesFor(const FTransform& OwnerTransform)
+void ULagCompensationComponent::MoveHitboxesTo(const TArray<FTransform>& WorldTransforms)
 {
 	SavedRelativeTransforms.Reset();
 	for (int32 Index = 0; Index < Hitboxes.Num(); ++Index)
 	{
 		UPrimitiveComponent* Hitbox = Hitboxes[Index].Get();
 		SavedRelativeTransforms.Add(Hitbox ? Hitbox->GetRelativeTransform() : FTransform::Identity);
-		if (Hitbox)
+		if (Hitbox && WorldTransforms.IsValidIndex(Index))
 		{
-			Hitbox->SetWorldTransform(HitboxOffsets[Index] * OwnerTransform, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+			Hitbox->SetWorldTransform(WorldTransforms[Index], /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
 		}
 	}
 }
@@ -165,10 +172,10 @@ FLagCompensationScope::FLagCompensationScope(const UWorld* World, double RewindT
 	for (const TWeakObjectPtr<ULagCompensationComponent>& Entry : Subsystem->GetComponents())
 	{
 		ULagCompensationComponent* Component = Entry.Get();
-		FTransform PastTransform;
-		if (Component && Component->GetOwner() != Shooter && Component->GetOwnerTransformAt(RewindToTime, PastTransform))
+		TArray<FTransform> PastTransforms;
+		if (Component && Component->GetOwner() != Shooter && Component->GetHitboxTransformsAt(RewindToTime, PastTransforms))
 		{
-			Component->MoveHitboxesFor(PastTransform);
+			Component->MoveHitboxesTo(PastTransforms);
 			Rewound.Add(Component);
 		}
 	}

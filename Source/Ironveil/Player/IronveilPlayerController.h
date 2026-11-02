@@ -96,6 +96,10 @@ private:
 	void HandleEquipSidearm();
 	void HandleInteract();
 	void HandleHeal();
+	void HandleCrouch();
+	void HandleZoom();
+	/** Turning slows with the scope's magnification, so aim feels the same at every zoom. */
+	float GetLookScale() const;
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
 
 	/** Without a living character, Fire watches the next living player and Aim the previous one. */
