@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Combat/CombatFeedback.h"
 #include "GameFramework/PlayerController.h"
+#include "Player/IronveilUserSettings.h"
 #include "IronveilPlayerController.generated.h"
 
 class AIronveilCharacter;
@@ -13,6 +14,23 @@ struct FDamageResult;
 struct FInputActionValue;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FCombatFeedbackEvent, const FCombatFeedback& /*Feedback*/);
+
+/** What an on-screen touch button asks for (see UTouchHUDWidget). */
+enum class EIronveilTouchAction : uint8
+{
+	Fire,
+	Scope,
+	Zoom,
+	Jump,
+	Crouch,
+	Reload,
+	Heal,
+	PickUp,
+	EquipPrimary,
+	EquipSidearm,
+	Scoreboard,
+	Menu
+};
 
 /**
  * A human participant. Binds input and translates it into character intents, re-broadcasts combat feedback for
@@ -40,6 +58,9 @@ public:
 	/** Leaves the match. On a listen server the host's game is the match, so every client returns to the menu too. */
 	UFUNCTION(Exec)
 	void ReturnToMainMenu();
+	/** Opens the control settings over the match (the touch gear, and the menu's Settings button, do the same). */
+	UFUNCTION(Exec)
+	void ShowSettings();
 	void QuitToDesktop();
 
 	/** Engine path used when the host leaves; routed through IronveilTravel so the configured frontend map is used. */
@@ -60,9 +81,24 @@ public:
 	/** Touches the on-screen controls do not capture: a drag on the right of the screen turns the view. */
 	virtual bool InputTouch(const FTouchId TouchId, const ETouchType::Type Type, const FVector2D& TouchLocation, const float Force, const uint64 Timestamp) override;
 
+	// The touch layer's way in. It calls the same handlers as keys and buttons, so the rules (menus open, spectating
+	// while dead) apply to touch exactly as to everything else.
+	/** The move stick this frame: X right, Y forward, each -1..1. Sprint is the stick's sprint lock. */
+	void SetTouchMovement(const FVector2D& Input, bool bWantsSprint);
+	/** A finger dragged this many screen pixels on a control that also aims (the fire buttons). */
+	void AddTouchLook(const FVector2D& DeltaPixels);
+	void HandleTouchAction(EIronveilTouchAction Action, bool bPressed);
+
+	/** The player's saved control preferences, loaded on first use. */
+	const FIronveilControlSettings& GetControlSettings() const;
+	/** Applies new preferences at once (a slider being dragged); SaveControlSettings keeps them. */
+	void SetControlSettings(const FIronveilControlSettings& NewSettings);
+	void SaveControlSettings() const;
+
 protected:
 	virtual void SetupInputComponent() override;
 	virtual void AcknowledgePossession(APawn* P) override;
+	virtual void PlayerTick(float DeltaTime) override;
 
 private:
 	/** Development builds: runs the timed console commands in ironveil.TestCommands for this life's pawn. */
@@ -98,9 +134,11 @@ private:
 	void HandleHeal();
 	void HandleCrouch();
 	void HandleZoom();
-	/** Turning slows with the scope's magnification, so aim feels the same at every zoom. */
+	/** The player's sensitivity, and slower turning through the scope so aim feels the same at every zoom. */
 	float GetLookScale() const;
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
+	/** Turns the view for a drag of DeltaPixels on screen (drag-to-look and drag-to-aim). */
+	void ApplyTouchLookDelta(const FVector2D& DeltaPixels);
 
 	/** Without a living character, Fire watches the next living player and Aim the previous one. */
 	void RequestSpectateCycle(int32 Direction);
@@ -143,6 +181,13 @@ private:
 	/** The finger currently turning the view, if any. */
 	TOptional<FTouchId> LookTouch;
 	FVector2D LastLookTouchLocation = FVector2D::ZeroVector;
+
+	FVector2D TouchMoveInput = FVector2D::ZeroVector;
+	bool bTouchSprintRequested = false;
+	bool bTouchSprintApplied = false;
+
+	/** Loaded from UIronveilUserSettings the first time anything needs it. */
+	mutable TOptional<FIronveilControlSettings> ControlSettings;
 
 	/** The pawn ironveil.TestCommands last ran for; possession can be acknowledged more than once per pawn. */
 	TWeakObjectPtr<APawn> TestCommandsPawn;

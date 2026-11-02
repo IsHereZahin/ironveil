@@ -17,6 +17,16 @@ class UVerticalBox;
 class UWidget;
 struct FScoreboardView;
 
+/** One carried weapon, for the touch layout's weapon cards. */
+struct FIronveilWeaponSlotView
+{
+	bool bCarried = false;
+	bool bActive = false;
+	FText Name;
+	int32 MagazineAmmo = 0;
+	int32 ReserveAmmo = 0;
+};
+
 /** Everything the in-match HUD displays. Gathered from gameplay by AIronveilHUD; the widget only renders it. */
 struct FIronveilHUDViewData
 {
@@ -37,6 +47,10 @@ struct FIronveilHUDViewData
 	FText OtherWeaponName;
 	/** Shown above the crosshair while a weapon pickup in reach needs Interact to swap. */
 	FText PickupPrompt;
+	/** The weapon that pickup would give, for the touch pick-up button; empty when there is none. */
+	FText SwapPickupName;
+	/** Primary, then sidearm. */
+	FIronveilWeaponSlotView WeaponSlots[2];
 	int32 MagazineAmmo = 0;
 	int32 MagazineSize = 0;
 	int32 ReserveAmmo = 0;
@@ -51,6 +65,8 @@ struct FIronveilHUDViewData
 	/** Looking through the scope (the eye camera) at this magnification. */
 	bool bScoped = false;
 	float ScopeZoom = 1.f;
+	/** The weapon in hand has more than one magnification, so Zoom does something. */
+	bool bScopeCanZoom = false;
 
 	/** Where the last damage came from, relative to the view: 0 is straight ahead, positive is to the right. */
 	bool bHasDamageDirection = false;
@@ -105,8 +121,9 @@ public:
 	void UpdateScoreboard(const FScoreboardView& View);
 
 	/**
-	 * Touch controls fill the bottom corners, so health and ammo move to the top left and the feed moves left of the
-	 * menu button. Applies to the default layout only; a designer layout places its own widgets.
+	 * The touch layout: health and armour at the bottom centre (under the touch weapon cards, which carry the ammo),
+	 * the kill feed at the top left, and no text prompts for the touch buttons. Applies to the default layout only; a
+	 * designer layout places its own widgets.
 	 */
 	void SetTouchLayout(bool bTouch);
 

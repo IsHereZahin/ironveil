@@ -447,11 +447,10 @@ void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 
 	if (bTouch)
 	{
-		// Above the left Fire button; ammo sits right of the health card.
-		Place(HealthSlot, FVector2D(0.f, 0.f), FVector2D(28.f, 20.f));
-		Place(AmmoSlot, FVector2D(0.f, 0.f), FVector2D(28.f + HealthBarWidth + 58.f, 20.f));
-		// Left of the menu button rather than below it, so feed lines never sit on top of the button.
-		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-190.f, 24.f));
+		// The mobile-shooter layout: health and armour at the bottom centre under the touch weapon cards (which also
+		// show the ammo, so the ammo card stays hidden), and the kill feed at the top left, clear of the buttons.
+		Place(HealthSlot, FVector2D(0.5f, 1.f), FVector2D(0.f, -14.f));
+		Place(FeedSlot, FVector2D(0.f, 0.f), FVector2D(28.f, 20.f));
 	}
 	else
 	{
@@ -562,7 +561,8 @@ void UIronveilHUDWidget::UpdateItems(const FIronveilHUDViewData& Data)
 		OtherWeaponText->SetText(Data.OtherWeaponName);
 	}
 
-	ShowIf(PickupPromptPanel, Data.bAlive && !Data.PickupPrompt.IsEmpty());
+	// On touch the pick-up button names the weapon instead.
+	ShowIf(PickupPromptPanel, Data.bAlive && !Data.PickupPrompt.IsEmpty() && !bTouchLayout);
 	if (PickupPromptText)
 	{
 		PickupPromptText->SetText(Data.PickupPrompt);
@@ -639,7 +639,7 @@ void UIronveilHUDWidget::UpdateAmmo(const FIronveilHUDViewData& Data)
 
 	if (AmmoCard)
 	{
-		AmmoCard->SetVisibility(Data.bHasWeapon && Data.bAlive ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		AmmoCard->SetVisibility(Data.bHasWeapon && Data.bAlive && !bTouchLayout ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	}
 	if (!Data.bHasWeapon)
 	{

@@ -130,10 +130,16 @@ namespace
 			const float Degrees = FMath::RadiansToDegrees(FMath::Abs(FMath::Atan2(X, -Y)));
 			return White(RingCoverage(Distance, 0.86f, 0.05f, Edge) * (1.f - FMath::SmoothStep(10.f, 24.f, Degrees)));
 		}
-		case EIronveilUITexture::TouchButton:
+		case EIronveilUITexture::TouchDisc:
+		case EIronveilUITexture::TouchDiscPressed:
 		{
-			const FTexel Fill = Tinted(PanelColor, 0.42f * Coverage(Distance - 0.93f, Edge));
-			return Over(White(0.55f * RingCoverage(Distance, 0.93f, 0.035f, Edge)), Fill);
+			// Darker toward the rim, like a lens, so the icon reads on any background.
+			const bool bPressed = Texture == EIronveilUITexture::TouchDiscPressed;
+			const float Inside = Coverage(Distance - 0.93f, Edge);
+			const float FillAlpha = (bPressed ? 0.62f : 0.34f) + 0.12f * FMath::SmoothStep(0.4f, 0.93f, Distance);
+			const FVector3f FillColor = bPressed ? FVector3f(0.16f, 0.2f, 0.26f) : FVector3f(0.02f, 0.03f, 0.05f);
+			const FTexel Fill = Tinted(FillColor, FillAlpha * Inside);
+			return Over(White((bPressed ? 0.95f : 0.6f) * RingCoverage(Distance, 0.93f, 0.025f, Edge)), Fill);
 		}
 		case EIronveilUITexture::TouchStickBase:
 		{

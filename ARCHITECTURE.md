@@ -133,14 +133,19 @@ ironveil/
 
 **Today:** If no input config asset is assigned on the controller, `UIronveilInputConfig::CreateDefault` builds the actions and key bindings in code. Keyboard, mouse and gamepad are all covered. This lets the project run without any binary assets.
 
-**Touch:** On phones (and on PC with `-faketouches`), `AIronveilHUD` shows on-screen controls built by `UI/TouchControls`.
+**Touch:** On phones (and on PC with `-faketouches`), `AIronveilHUD` shows `UTouchHUDWidget` (`UI/TouchHUDWidget`), code-built UMG controls laid out like the big mobile shooters.
 
-- **No new input mappings.** The controls are the engine's virtual joystick (`UTouchInterface`), built at runtime from engine art, and they press the same gamepad keys a controller would. So the existing mappings drive gameplay.
-- **Toggles.** Touch adds two optional actions, `AimToggle` (gamepad Y) and `SprintToggle` (gamepad LB), because holding aim or sprint needs too many fingers on a phone. `Crouch` (right-stick click) and `Zoom` (D-pad right) toggle on every device.
-- **Scoreboard.** Two more optional actions: `Scoreboard` is held (Tab), and `ScoreboardToggle` toggles (gamepad View, and the touch button under Menu).
-- **Drag to look.** A drag on the right of the screen that misses the controls turns the view, through `AIronveilPlayerController::InputTouch`. `TouchLookSensitivity` is the number of degrees per screen-height of drag.
-- **HUD layout.** In touch mode the HUD moves health and ammo to the top left, and the controls hide while a menu is open.
-- **Placement is a first pass,** to be tuned on real phones.
+- **Controls.** Each control (`UTouchControlWidget`: button, stick or weapon card) keeps its own finger; Slate captures each finger separately, so the stick, a fire button and another button can be held at once. A finger that misses every control still turns the view through `AIronveilPlayerController::InputTouch`.
+- **Straight to the controller.** Touch calls `AIronveilPlayerController`'s touch API (`SetTouchMovement`, `AddTouchLook`, `HandleTouchAction`), which runs the same handlers as keys, so the same rules apply (menus open, spectating while dead). No gamepad keys are faked, and the engine's virtual joystick is switched off.
+- **Fire buttons aim.** Dragging a finger that holds Fire turns the view while firing. There are two fire buttons; the left one can be switched off in the settings.
+- **Move stick with sprint lock.** Pushing the stick past its top lights the lock; letting go there keeps running forward until the stick is touched again, or fire, scope or crouch is pressed. It replaces a sprint button.
+- **Buttons that appear when useful:** Zoom while scoped (showing the magnification), the medkit while one is carried (with the count and a ring while healing), and Pick Up beside a weapon to swap for (naming it). Scope, crouch and reload show an accent ring while they are on. Through the scope only the stick, fire, scope and zoom remain.
+- **Weapon cards** at the bottom centre show each weapon's name and ammo, mark the one in hand, and switch to the other on a tap.
+- **HUD layout.** In touch mode health and armour sit at the bottom centre under the cards, the kill feed moves to the top left, and the controls hide (and let go) while a menu is open. Settings, the scoreboard and the menu are at the top right.
+- **Positions** are one table at the top of `TouchHUDWidget.cpp`: anchors as screen fractions and sizes in layout units (pixels on a 1080-tall screen). Tune them there for real phones.
+- **Drag to look** sensitivity is `TouchLookSensitivity`, the degrees per screen-height of drag, times the player's look sensitivity.
+
+**Settings.** The match menu's Settings button, the touch gear and the `ShowSettings` console command open `USettingsPanelWidget`: look sensitivity, scope sensitivity (on top of the slow-down that matches the magnification), and on touch screens the left fire button. Changes apply at once and are saved on the device when the panel closes (`UIronveilUserSettings`, a save-game slot). Keyboard, mouse and gamepad use the same sensitivities.
 
 **Later:** You author `IA_*` and `IMC_*` assets, create a `DA_InputConfig`, and assign it to the controller. Player key remapping then uses Enhanced Input user settings. The controller's binding code does not change.
 
@@ -347,7 +352,7 @@ UI only reads gameplay state, through getters, the GameState and the controller'
 |---|---|---|
 | Theme | `UI/IronveilUIStyle` | Colour tokens, the type ramp (Hero, Display, Title, Heading, Number, Button, Body, Label, Caption) and builders for text, icons, panels, buttons, images and bars. Restyling the game is a change here |
 | Fonts and icons | `UI/IronveilUIResources`, `Content/UI/Fonts` | Rajdhani (display) and Barlow (body), plus Material Icons as an icon font. They are loose TTF files loaded at runtime, like the engine's own Roboto, and staged with `DirectoriesToAlwaysStageAsUFS`. Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
-| Generated art | `UI/IronveilUIResources` | The damage vignette and arc, glows, fades, spinner and touch-button art are textures generated in code at startup. There are no image assets |
+| Generated art | `UI/IronveilUIResources` | The damage vignette and arc, glows, fades, spinner, scope lens, red dot and touch-control art are textures generated in code at startup. There are no image assets for the UI |
 | Motion | `UI/IronveilUIMotion.h` | Easing and a small tween clock. Widgets animate render opacity and transforms in their tick: the menu intro, button presses, the countdown pop, kill-feed slides, hit-marker pops, the health damage trail and the results count-up |
 | Safe zone | `IronveilUIStyle::AddSafeCanvas` | Screen content sits in a `USafeZone`, so phone notches and rounded corners never cover it |
 
@@ -436,9 +441,9 @@ The following are intentionally deferred:
 - VFX (Niagara)
 - StateTree AI and navmesh (Phase 4 Part C)
 - Storm or zone
-- Touch-control customisation (layout editor, sensitivity settings)
+- Touch-control customisation (moving and resizing buttons); sensitivity is in the settings
 - iOS builds (need a Mac)
-- Settings menu
+- Graphics, audio and key-binding settings (the settings panel has the control sensitivities)
 - Gameplay Ability System
 
 ---
@@ -457,7 +462,7 @@ The following are intentionally deferred:
 | Character animation | Generated by `IronveilContent` (`Content/Characters/Animations`) from the mannequin clips and MoverExamples' crouch clips | Re-run the commandlet after changing it, or edit the generated blueprints in the editor (then stop regenerating them) |
 | Weapon models | Epic's sample rifle and pistol (`Content/Weapons`, from `Templates/TemplateResources/Standard/Weapons`); the SMG reuses the rifle | Real models in `FWeaponPresentation::WorldMesh` |
 | Other visuals | Engine basic shapes and materials (test range, armour, medkit and ammo pickups) | Authored meshes and materials |
-| Touch control art | Generated textures (`EIronveilUITexture::TouchButton` and the stick textures), with Material Icons over the buttons | Designed button art, or an authored `UTouchInterface` asset |
+| Touch control art | Generated textures (`EIronveilUITexture::TouchDisc`, `TouchDiscPressed` and the stick textures), with Material Icons on the buttons | Designed button art in a Widget Blueprint layout of `UTouchHUDWidget` |
 | UI fonts | Rajdhani, Barlow and Material Icons TTF files in `Content/UI/Fonts` | Any licensed fonts with the same file names, or imported font assets in a Widget Blueprint layout |
 
 The map and content settings are in `Config/DefaultGame.ini` under `[/Script/Ironveil.IronveilSettings]`, or in **Project Settings › Game › Ironveil**.
@@ -693,6 +698,12 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Found and fixed for the third-person hero | The mannequin aim offsets' pitch axis runs from -1 to 1, not degrees, so any upward look raised the arms fully; the anim instance now sends pitch / 90. Separately, a camera aim would fail the server's origin check (the camera is 2.6 m from the eyes), so shots leave the eyes toward the camera's aim point |
 | Third-person hero: packaged dedicated server | Pass. The server copy took the commit, the source engine rebuilt the project's editor modules (the cook loads the anim blueprints' parent class from them), and `IronveilServer` packaged with 0 errors and 0 warnings. The packaged Windows client joined it, showed the mannequin, crouched and scoped, and all 10 of its shots were accepted |
 | Not checked for the third-person hero | A real phone, prone, and 16 animated characters on a phone |
+| Touch controls build | Both PC targets compile with no compiler warnings in full unity mode. The Windows client and the Android APKs package with 0 errors and 0 warnings |
+| Touch controls on PC (`-faketouches`, screenshots) | Pass. The layout (stick, both fire buttons, scope, jump, crouch, reload, weapon cards, top-right buttons) clears the health card. Pick Up appeared at the SMG naming it, the medkit button appeared with its count once one was carried, crouch and scope lit up, and through the scope only the stick, fire, scope and the zoom chip remained. The settings screen opened from the console and from the menu's button |
+| Touch controls on the Android emulator | Pass, by injected touches. The sprint lock kept the hero running after the finger lifted, and a tap on the stick stopped it; the run collected the armour and medkit. Tapping the medkit button reached the server ("health is full"), the pistol card switched weapons, crouch, scope (2×) and zoom (4×) worked, and holding Fire while dragging fired 14 rounds as the view turned. The gear opened the settings, a slider drag set look sensitivity to 1.62×, and the value was there after the app restarted. Joined to a dedicated server, all 13 touch-fired shots were accepted |
+| Touch controls regression | Keyboard and mouse single player (all the third-person checks), gamepad keys (right-stick click crouches, left trigger and D-pad right give the 4× scope, right trigger fires), and the listen server (14 of the client's shots accepted) |
+| Found during the touch controls | The emulator could not save the settings because its app folder held a `shell`-owned `UnrealGame/Ironveil` directory left by an earlier test's `adb push`. Removing it fixed the save; a normal install creates the folder itself. A first windowless PC run also stalled once on opening the settings, and three later runs (with and without simulated touch) did not, so it is put down to a one-off shader compile in the editor binaries |
+| Not checked for the touch controls | Two fingers at once (adb drives one finger), and the feel and button positions on a real phone. The packaged server was not rebuilt: nothing replicated changed |
 | UI overhaul build | Both PC targets compile with no compiler warnings. Android packages with 0 errors, and the fonts and their licences are staged inside the package |
 | UI overhaul screens | Checked from windowless screenshots on PC: main menu and its intro, countdown, Waiting for Players, HUD in a fight, reload bar, damage arc, vignette and health trail, death banner and kill feed, hit and kill markers, match menu, Victory, Defeat, and the touch layout with Aim and Sprint lit. On the Android emulator: menu, touch HUD while firing, the Aim highlight, low ammo, Defeat. The fonts load on both. No errors in any log |
 | Regression after the UI overhaul | Single player (death, then Defeat), listen server (27 of the client's shots accepted), dedicated server (waiting, a friendly-fire kill, Victory) |

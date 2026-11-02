@@ -13,7 +13,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "UI/IronveilUIStyle.h"
-#include "UI/TouchControls.h"
+#include "UI/TouchHUDWidget.h"
 
 #define LOCTEXT_NAMESPACE "IronveilMainMenu"
 
@@ -107,7 +107,7 @@ void UMainMenuWidget::BuildDefaultLayout()
 	HintIconSlot->SetVerticalAlignment(VAlign_Center);
 	HintIconSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
 	const FText HintText = bTouch
-		? LOCTEXT("TouchControls", "Left stick to move  ·  Drag the right side to look  ·  Buttons fire, aim, sprint, jump and reload")
+		? LOCTEXT("TouchControls", "Stick to move, push it up to lock sprint  ·  Drag the right side to look  ·  Drag Fire to aim while shooting")
 		: LOCTEXT("Controls", "WASD move  ·  Mouse look  ·  Shift sprint  ·  Space jump  ·  RMB aim  ·  LMB fire  ·  R reload  ·  Esc menu");
 	Hint->AddChildToHorizontalBox(MakeText(WidgetTree, HintText, ETextStyle::Label, MutedTextColor))->SetVerticalAlignment(VAlign_Center);
 	AddToCanvas(Content, Hint, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(MenuLeftMargin, -48.f));

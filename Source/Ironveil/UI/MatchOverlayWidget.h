@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "UI/IronveilUIMotion.h"
 #include "UI/ScoreboardWidget.h"
+#include "UI/SettingsPanelWidget.h"
 #include "MatchOverlayWidget.generated.h"
 
 class UBorder;
@@ -66,6 +67,8 @@ public:
 	/** Before the final countdown, while a dedicated server gathers players. Call every frame; it only redraws changes. */
 	void ShowLobby(const FLobbyView& View);
 	void ShowMenu(bool bCanRestart);
+	/** The control settings over the match (an interactive Menu-mode screen). */
+	void ShowSettings(const FIronveilControlSettings& Settings, bool bShowTouchOptions);
 	void ShowResults(const FMatchResultsView& Results);
 	/** The results screen's table. Call while the results are up; it only redraws changes. */
 	void SetResultsScoreboard(const FScoreboardView& View);
@@ -82,6 +85,10 @@ public:
 	FSimpleMulticastDelegate OnRestartRequested;
 	FSimpleMulticastDelegate OnMainMenuRequested;
 	FSimpleMulticastDelegate OnQuitRequested;
+	/** The menu's Settings button. */
+	FSimpleMulticastDelegate OnSettingsRequested;
+	FOnControlSettingsChanged OnSettingsChanged;
+	FSimpleMulticastDelegate OnSettingsClosed;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -94,6 +101,7 @@ private:
 		Lobby,
 		Countdown,
 		Menu,
+		Settings,
 		Results
 	};
 
@@ -122,6 +130,12 @@ private:
 
 	UFUNCTION()
 	void HandleSummaryClicked();
+
+	UFUNCTION()
+	void HandleSettingsClicked();
+
+	void HandleSettingsChanged(const FIronveilControlSettings& Settings);
+	void HandleSettingsDone();
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Backdrop;
@@ -152,6 +166,13 @@ private:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> QuitButton;
+
+	/** In the match menu: opens the control settings. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> SettingsButton;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<USettingsPanelWidget> SettingsPanel;
 
 	/** On the results screen: swaps the summary cards for the scoreboard, and back. */
 	UPROPERTY(meta = (BindWidgetOptional))

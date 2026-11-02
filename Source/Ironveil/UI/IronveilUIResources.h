@@ -29,7 +29,10 @@ enum class EIronveilUITexture : uint8
 	VerticalFade,
 	SpinnerArc,
 	DamageArc,
-	TouchButton,
+	/** Touch button: a translucent dark disc with a thin bright rim. */
+	TouchDisc,
+	/** The same, held down: brighter fill and rim. */
+	TouchDiscPressed,
 	TouchStickBase,
 	TouchStickThumb,
 	/** A scope seen from behind: clear lens with a duplex reticle, black all around it. */
@@ -78,6 +81,8 @@ namespace IronveilIcons
 	inline constexpr TCHAR Scope = 0xE3DC;       // filter_center_focus
 	inline constexpr TCHAR Crouch = 0xEAD0;      // keyboard_double_arrow_down
 	inline constexpr TCHAR ZoomIn = 0xE8FF;      // zoom_in
+	inline constexpr TCHAR Settings = 0xE8B8;    // settings
+	inline constexpr TCHAR SprintLock = 0xE897;  // lock
 }
 
 /**

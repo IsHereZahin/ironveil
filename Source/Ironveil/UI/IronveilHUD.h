@@ -8,8 +8,9 @@
 
 class AIronveilGameState;
 class AIronveilPlayerController;
-class UTouchControlLabelsWidget;
+class UTouchHUDWidget;
 struct FCombatFeedback;
+struct FIronveilControlSettings;
 struct FEliminationReport;
 
 /**
@@ -28,6 +29,8 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	void ToggleMatchMenu();
+	/** The settings screen, over the match. From the menu it returns to the menu; from the touch gear, to the game. */
+	void OpenSettings(bool bFromMenu);
 
 	/** The scoreboard shows while held (keyboard) or toggled on (gamepad, touch). */
 	void SetScoreboardHeld(bool bHeld);
@@ -62,6 +65,9 @@ private:
 	void HandleRestart();
 	void HandleMainMenu();
 	void HandleQuit();
+	void HandleSettingsRequested();
+	void HandleSettingsChanged(const FIronveilControlSettings& Settings);
+	void HandleSettingsClosed();
 
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
 	TSubclassOf<UIronveilHUDWidget> HUDWidgetClass;
@@ -77,7 +83,7 @@ private:
 
 	/** Only on touch devices (see IronveilTouchControls::ShouldShow). */
 	UPROPERTY(Transient)
-	TObjectPtr<UTouchControlLabelsWidget> TouchLabelsWidget;
+	TObjectPtr<UTouchHUDWidget> TouchWidget;
 
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;
@@ -86,6 +92,8 @@ private:
 	FVector LastDamageSource = FVector::ZeroVector;
 	bool bHasLastDamageSource = false;
 	bool bMenuRequested = false;
+	/** The settings were opened from the menu, so closing them goes back there. */
+	bool bSettingsReturnToMenu = false;
 	bool bInteractiveInputApplied = false;
 	bool bScoreboardHeld = false;
 	bool bScoreboardToggled = false;

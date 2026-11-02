@@ -204,8 +204,108 @@ void AIronveilPlayerController::HandleLook(const FInputActionValue& Value)
 
 float AIronveilPlayerController::GetLookScale() const
 {
+	const FIronveilControlSettings& Settings = GetControlSettings();
 	const AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>();
-	return IronveilCharacter ? 1.f / IronveilCharacter->GetScopeZoom() : 1.f;
+	if (IronveilCharacter && IronveilCharacter->IsViewedInFirstPerson())
+	{
+		return Settings.LookSensitivity * Settings.ScopeSensitivity / IronveilCharacter->GetScopeZoom();
+	}
+	return Settings.LookSensitivity;
+}
+
+const FIronveilControlSettings& AIronveilPlayerController::GetControlSettings() const
+{
+	if (!ControlSettings.IsSet())
+	{
+		ControlSettings = UIronveilUserSettings::Load();
+	}
+	return ControlSettings.GetValue();
+}
+
+void AIronveilPlayerController::SetControlSettings(const FIronveilControlSettings& NewSettings)
+{
+	FIronveilControlSettings Clamped = NewSettings;
+	Clamped.Clamp();
+	ControlSettings = Clamped;
+}
+
+void AIronveilPlayerController::SaveControlSettings() const
+{
+	UIronveilUserSettings::Save(GetControlSettings());
+}
+
+void AIronveilPlayerController::SetTouchMovement(const FVector2D& Input, bool bWantsSprint)
+{
+	TouchMoveInput = Input;
+	bTouchSprintRequested = bWantsSprint;
+}
+
+void AIronveilPlayerController::AddTouchLook(const FVector2D& DeltaPixels)
+{
+	if (IsGameplayInputAllowed())
+	{
+		ApplyTouchLookDelta(DeltaPixels);
+	}
+}
+
+void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, bool bPressed)
+{
+	switch (Action)
+	{
+	case EIronveilTouchAction::Fire:
+		bPressed ? HandleFireStarted() : HandleFireCompleted();
+		break;
+	case EIronveilTouchAction::Jump:
+		bPressed ? HandleJumpStarted() : HandleJumpCompleted();
+		break;
+	default:
+		break;
+	}
+	if (!bPressed)
+	{
+		return;
+	}
+
+	// The rest act on the press; scope and crouch toggle, because holding them needs too many fingers on a phone.
+	switch (Action)
+	{
+	case EIronveilTouchAction::Scope:        HandleAimToggle(); break;
+	case EIronveilTouchAction::Zoom:         HandleZoom(); break;
+	case EIronveilTouchAction::Crouch:       HandleCrouch(); break;
+	case EIronveilTouchAction::Reload:       HandleReload(); break;
+	case EIronveilTouchAction::Heal:         HandleHeal(); break;
+	case EIronveilTouchAction::PickUp:       HandleInteract(); break;
+	case EIronveilTouchAction::EquipPrimary: HandleEquipPrimary(); break;
+	case EIronveilTouchAction::EquipSidearm: HandleEquipSidearm(); break;
+	case EIronveilTouchAction::Scoreboard:   HandleScoreboardToggle(); break;
+	case EIronveilTouchAction::Menu:         HandleMenu(); break;
+	default: break;
+	}
+}
+
+void AIronveilPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+
+	// The stick's value is applied every frame, like a held key; the sprint lock starts and stops sprint once each.
+	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
+	if (IronveilCharacter && !TouchMoveInput.IsNearlyZero())
+	{
+		IronveilCharacter->MoveInput(TouchMoveInput);
+	}
+	const bool bSprint = bTouchSprintRequested && IronveilCharacter;
+	if (bSprint != bTouchSprintApplied)
+	{
+		bTouchSprintApplied = bSprint;
+		if (bSprint)
+		{
+			IronveilCharacter->StartSprint();
+		}
+		else if (AIronveilCharacter* Owned = GetPawn<AIronveilCharacter>())
+		{
+			Owned->StopSprint();
+		}
+	}
 }
 
 void AIronveilPlayerController::HandleJumpStarted()
@@ -479,10 +579,7 @@ bool AIronveilPlayerController::HandleLookTouch(const FTouchId TouchId, ETouchTy
 		}
 		if (IsGameplayInputAllowed())
 		{
-			// Dragging up looks up; screen Y grows downward.
-			const FVector2D Degrees = (TouchLocation - LastLookTouchLocation) / ViewportHeight * TouchLookSensitivity * GetLookScale();
-			AddYawInput(Degrees.X);
-			AddPitchInput(-Degrees.Y);
+			ApplyTouchLookDelta(TouchLocation - LastLookTouchLocation);
 		}
 		LastLookTouchLocation = TouchLocation;
 		return true;
@@ -500,8 +597,25 @@ bool AIronveilPlayerController::HandleLookTouch(const FTouchId TouchId, ETouchTy
 	}
 }
 
+void AIronveilPlayerController::ApplyTouchLookDelta(const FVector2D& DeltaPixels)
+{
+	int32 ViewportWidth = 0;
+	int32 ViewportHeight = 0;
+	GetViewportSize(ViewportWidth, ViewportHeight);
+	if (ViewportHeight <= 0)
+	{
+		return;
+	}
+	// Dragging up looks up; screen Y grows downward.
+	const FVector2D Degrees = DeltaPixels / ViewportHeight * TouchLookSensitivity * GetLookScale();
+	AddYawInput(Degrees.X);
+	AddPitchInput(-Degrees.Y);
+}
+
 void AIronveilPlayerController::ReleaseCharacterInputs()
 {
+	TouchMoveInput = FVector2D::ZeroVector;
+	bTouchSprintRequested = false;
 	if (AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>())
 	{
 		IronveilCharacter->StopFire();
@@ -542,6 +656,14 @@ void AIronveilPlayerController::ServerRequestRestart_Implementation()
 	if (AIronveilGameMode* GameMode = GetWorld()->GetAuthGameMode<AIronveilGameMode>())
 	{
 		GameMode->RequestRestart(this);
+	}
+}
+
+void AIronveilPlayerController::ShowSettings()
+{
+	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
+	{
+		IronveilHUD->OpenSettings(/*bFromMenu*/ false);
 	}
 }
 

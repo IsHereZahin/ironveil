@@ -16,7 +16,7 @@
 #include "Player/IronveilPlayerState.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/MatchOverlayWidget.h"
-#include "UI/TouchControls.h"
+#include "UI/TouchHUDWidget.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
 #include "Weapons/WeaponDefinition.h"
@@ -159,6 +159,9 @@ void AIronveilHUD::BeginPlay()
 		OverlayWidget->OnRestartRequested.AddUObject(this, &ThisClass::HandleRestart);
 		OverlayWidget->OnMainMenuRequested.AddUObject(this, &ThisClass::HandleMainMenu);
 		OverlayWidget->OnQuitRequested.AddUObject(this, &ThisClass::HandleQuit);
+		OverlayWidget->OnSettingsRequested.AddUObject(this, &ThisClass::HandleSettingsRequested);
+		OverlayWidget->OnSettingsChanged.AddUObject(this, &ThisClass::HandleSettingsChanged);
+		OverlayWidget->OnSettingsClosed.AddUObject(this, &ThisClass::HandleSettingsClosed);
 	}
 
 	if (AIronveilPlayerController* IronveilController = GetIronveilController())
@@ -180,13 +183,18 @@ void AIronveilHUD::BeginPlay()
 
 void AIronveilHUD::ShowTouchControls(APlayerController* PlayerController)
 {
-	PlayerController->ActivateTouchInterface(IronveilTouchControls::CreateTouchInterface(PlayerController));
+	// Our own controls replace the engine's virtual joystick, which mobile platforms would otherwise add.
+	PlayerController->ActivateTouchInterface(nullptr);
 
-	// Above the controls (which the engine adds at the viewport's base layer), below the match overlay.
-	TouchLabelsWidget = CreateWidget<UTouchControlLabelsWidget>(PlayerController, UTouchControlLabelsWidget::StaticClass());
-	if (TouchLabelsWidget)
+	// Above the HUD, below the match overlay.
+	TouchWidget = CreateWidget<UTouchHUDWidget>(PlayerController, UTouchHUDWidget::StaticClass());
+	if (TouchWidget)
 	{
-		TouchLabelsWidget->AddToViewport(5);
+		TouchWidget->OnSettingsRequested = [this]()
+		{
+			OpenSettings(/*bFromMenu*/ false);
+		};
+		TouchWidget->AddToViewport(5);
 	}
 	if (HUDWidget)
 	{
@@ -238,9 +246,9 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	{
 		HUDWidget->Refresh(Data, DeltaSeconds);
 	}
-	if (TouchLabelsWidget)
+	if (TouchWidget)
 	{
-		TouchLabelsWidget->SetToggleStates(Data.bAlive && Data.bAiming, Data.bAlive && Data.bSprinting, Data.bAlive && Data.bCrouched);
+		TouchWidget->Refresh(Data);
 	}
 	UpdateOverlay();
 	UpdateScoreboard(DeltaSeconds);
@@ -430,18 +438,27 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character->GetActorLocation(), Character->GetInteractRange());
 		if (Pickup && Pickup->NeedsSwapFor(Character))
 		{
-			const FText PickupName = GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName;
-			Data.PickupPrompt = FText::Format(TouchLabelsWidget
-				? LOCTEXT("SwapPromptTouch", "Tap pick up to swap for {0}")
-				: LOCTEXT("SwapPrompt", "Press E to swap for {0}"), PickupName);
+			Data.SwapPickupName = GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName;
+			Data.PickupPrompt = FText::Format(LOCTEXT("SwapPrompt", "Press E to swap for {0}"), Data.SwapPickupName);
 		}
 
 		const UEquipmentComponent* Equipment = Character->GetEquipment();
+		int32 SlotIndex = 0;
 		for (const EWeaponSlot Slot : { EWeaponSlot::Primary, EWeaponSlot::Sidearm })
 		{
 			const AIronveilWeapon* Carried = Equipment ? Equipment->GetWeaponInSlot(Slot) : nullptr;
 			const UWeaponDefinition* CarriedDefinition = Carried ? Carried->GetDefinition() : nullptr;
-			if (CarriedDefinition && Carried != Equipment->GetActiveWeapon())
+			FIronveilWeaponSlotView& SlotView = Data.WeaponSlots[SlotIndex++];
+			if (!CarriedDefinition)
+			{
+				continue;
+			}
+			SlotView.bCarried = true;
+			SlotView.bActive = Carried == Equipment->GetActiveWeapon();
+			SlotView.Name = CarriedDefinition->DisplayName;
+			SlotView.MagazineAmmo = Carried->GetMagazineAmmo();
+			SlotView.ReserveAmmo = Carried->GetReserveAmmo();
+			if (!SlotView.bActive)
 			{
 				Data.OtherWeaponName = CarriedDefinition->DisplayName;
 			}
@@ -458,6 +475,7 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			{
 				Data.MagazineSize = Definition->Firing.MagazineSize;
 				Data.WeaponName = Definition->DisplayName;
+				Data.bScopeCanZoom = Definition->Presentation.ScopeZoomLevels.Num() > 1;
 			}
 		}
 
@@ -614,11 +632,15 @@ void AIronveilHUD::ApplyInputMode(bool bInteractive)
 		return;
 	}
 
-	// Menus and results own the screen: hidden touch controls stop taking touches, so the overlay's buttons get them.
-	if (TouchLabelsWidget)
+	// Menus and results own the screen: hidden touch controls let go of every finger and take no touches, so the
+	// overlay's buttons get them.
+	if (TouchWidget)
 	{
-		PlayerController->SetVirtualJoystickVisibility(!bInteractive);
-		TouchLabelsWidget->SetVisibility(bInteractive ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		if (bInteractive)
+		{
+			TouchWidget->ReleaseAll();
+		}
+		TouchWidget->SetVisibility(bInteractive ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	}
 
 	if (bInteractive)
@@ -717,6 +739,51 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 void AIronveilHUD::HandleResume()
 {
 	bMenuRequested = false;
+	UpdateOverlay();
+}
+
+void AIronveilHUD::OpenSettings(bool bFromMenu)
+{
+	const AIronveilGameState* GameState = BoundGameState.Get();
+	const AIronveilPlayerController* IronveilController = GetIronveilController();
+	if (!OverlayWidget || !IronveilController || !GameState || !GameState->IsMatchInProgress())
+	{
+		return;
+	}
+	bMenuRequested = true;
+	bSettingsReturnToMenu = bFromMenu;
+	OverlayWidget->ShowSettings(IronveilController->GetControlSettings(), TouchWidget != nullptr);
+	UpdateOverlay();
+}
+
+void AIronveilHUD::HandleSettingsRequested()
+{
+	OpenSettings(/*bFromMenu*/ true);
+}
+
+void AIronveilHUD::HandleSettingsChanged(const FIronveilControlSettings& Settings)
+{
+	// Applied at once, so a sensitivity change can be felt before closing.
+	if (AIronveilPlayerController* IronveilController = GetIronveilController())
+	{
+		IronveilController->SetControlSettings(Settings);
+	}
+}
+
+void AIronveilHUD::HandleSettingsClosed()
+{
+	if (const AIronveilPlayerController* IronveilController = GetIronveilController())
+	{
+		IronveilController->SaveControlSettings();
+	}
+	if (bSettingsReturnToMenu && OverlayWidget)
+	{
+		OverlayWidget->ShowMenu(CanRequestRestart());
+	}
+	else
+	{
+		bMenuRequested = false;
+	}
 	UpdateOverlay();
 }
 

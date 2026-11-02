@@ -75,6 +75,15 @@ void UMatchOverlayWidget::NativeOnInitialized()
 	{
 		SummaryButton->OnClicked.AddDynamic(this, &ThisClass::HandleSummaryClicked);
 	}
+	if (SettingsButton)
+	{
+		SettingsButton->OnClicked.AddDynamic(this, &ThisClass::HandleSettingsClicked);
+	}
+	if (SettingsPanel)
+	{
+		SettingsPanel->OnChanged.AddUObject(this, &ThisClass::HandleSettingsChanged);
+		SettingsPanel->OnDone.AddUObject(this, &ThisClass::HandleSettingsDone);
+	}
 
 	ApplyScreen(EScreen::None, EMatchOverlayMode::Hidden);
 }
@@ -155,9 +164,14 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	StatusText->SetJustification(ETextJustify::Center);
 	AddCentered(StatusText, 22.f);
 
+	SettingsPanel = WidgetTree->ConstructWidget<USettingsPanelWidget>(USettingsPanelWidget::StaticClass(), TEXT("SettingsPanel"));
+	AddCentered(SettingsPanel, 24.f);
+
 	constexpr float ButtonWidth = 340.f;
 	ResumeButton = MakeButton(WidgetTree, LOCTEXT("Resume", "Resume"), EButtonStyle::Primary, IronveilIcons::Play, ButtonWidth);
 	AddCentered(ResumeButton, 32.f);
+	SettingsButton = MakeButton(WidgetTree, LOCTEXT("SettingsButton", "Settings"), EButtonStyle::Secondary, IronveilIcons::Settings, ButtonWidth);
+	AddCentered(SettingsButton, 12.f);
 	PlayAgainButton = MakeButton(WidgetTree, LOCTEXT("PlayAgain", "Play again"), EButtonStyle::Primary, IronveilIcons::Replay, ButtonWidth);
 	AddCentered(PlayAgainButton, 32.f);
 	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, IronveilIcons::Leaderboard, ButtonWidth);
@@ -286,6 +300,20 @@ void UMatchOverlayWidget::ShowMenu(bool bCanRestart)
 	ApplyScreen(EScreen::Menu, EMatchOverlayMode::Menu);
 }
 
+void UMatchOverlayWidget::ShowSettings(const FIronveilControlSettings& Settings, bool bShowTouchOptions)
+{
+	if (SettingsPanel)
+	{
+		SettingsPanel->SetSettings(Settings, bShowTouchOptions);
+	}
+	SetTitle(LOCTEXT("SettingsTitle", "Settings"), IronveilUIStyle::TextColor, false);
+	if (DetailText)
+	{
+		DetailText->SetText(LOCTEXT("SettingsDetail", "Saved on this device. The match keeps running."));
+	}
+	ApplyScreen(EScreen::Settings, EMatchOverlayMode::Menu);
+}
+
 void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 {
 	using namespace IronveilUIStyle;
@@ -410,13 +438,16 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 	SetShown(Roster, Screen == EScreen::Lobby || (bResults && bResultsShowScoreboard));
 	SetShown(StatusText, bResults && StatusText && !StatusText->GetText().IsEmpty());
 	SetShown(TitleGlow, bResults);
+	SetShown(SettingsPanel, Screen == EScreen::Settings);
 	SetButtonShown(ResumeButton, Screen == EScreen::Menu);
+	SetButtonShown(SettingsButton, Screen == EScreen::Menu);
 	SetButtonShown(RestartButton, Screen == EScreen::Menu && bMenuCanRestart);
 	SetButtonShown(PlayAgainButton, bResults && ShownResults.bCanRestart);
 	SetButtonShown(ScoreboardButton, bResults && !bResultsShowScoreboard);
 	SetButtonShown(SummaryButton, bResults && bResultsShowScoreboard);
-	SetButtonShown(MainMenuButton, IsInteractive());
-	SetButtonShown(QuitButton, IsInteractive());
+	// The settings screen has its own Done button and nothing else.
+	SetButtonShown(MainMenuButton, IsInteractive() && Screen != EScreen::Settings);
+	SetButtonShown(QuitButton, IsInteractive() && Screen != EScreen::Settings);
 
 	if (bChanged)
 	{
@@ -495,6 +526,7 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	IronveilUIStyle::UpdatePressFeedback(QuitButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(ScoreboardButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(SummaryButton, InDeltaTime);
+	IronveilUIStyle::UpdatePressFeedback(SettingsButton, InDeltaTime);
 }
 
 void UMatchOverlayWidget::HandleResumeClicked()
@@ -521,6 +553,21 @@ void UMatchOverlayWidget::HandleScoreboardClicked()
 {
 	bResultsShowScoreboard = true;
 	ApplyScreen(Screen, Mode);
+}
+
+void UMatchOverlayWidget::HandleSettingsClicked()
+{
+	OnSettingsRequested.Broadcast();
+}
+
+void UMatchOverlayWidget::HandleSettingsChanged(const FIronveilControlSettings& Settings)
+{
+	OnSettingsChanged.Broadcast(Settings);
+}
+
+void UMatchOverlayWidget::HandleSettingsDone()
+{
+	OnSettingsClosed.Broadcast();
 }
 
 void UMatchOverlayWidget::HandleSummaryClicked()
