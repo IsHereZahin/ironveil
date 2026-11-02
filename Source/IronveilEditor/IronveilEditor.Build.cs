@@ -1,6 +1,6 @@
 using UnrealBuildTool;
 
-/** Editor-only tools: the commandlets that generate content (animations, the bot StateTree, the arena map). */
+/** Editor-only tools: the commandlets that generate content (the hero and its animations, the bot StateTree, the arena map). */
 public class IronveilEditor : ModuleRules
 {
 	public IronveilEditor(ReadOnlyTargetRules Target) : base(Target)
@@ -23,6 +23,10 @@ public class IronveilEditor : ModuleRules
 			"StateTreeEditorModule",
 			"GameplayStateTreeModule",
 			"PropertyBindingUtils",
+			"IKRig",
+			"IKRigDeveloper",
+			"SkeletalMeshUtilitiesCommon",
+			"TargetPlatform",
 			"Ironveil"
 		});
 	}

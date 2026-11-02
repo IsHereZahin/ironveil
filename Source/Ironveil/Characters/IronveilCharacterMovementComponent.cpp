@@ -122,6 +122,33 @@ float UIronveilCharacterMovementComponent::GetMaxSpeed() const
 	return Super::GetMaxSpeed();
 }
 
+void UIronveilCharacterMovementComponent::SetReplicatedAcceleration(const FVector& InAcceleration)
+{
+	bHasReplicatedAcceleration = true;
+	Acceleration = InAcceleration;
+}
+
+void UIronveilCharacterMovementComponent::SimulateMovement(float DeltaTime)
+{
+	// Simulation overwrites the acceleration with the velocity's direction; keep the server's, which knows the real input.
+	if (bHasReplicatedAcceleration)
+	{
+		const FVector ServerAcceleration = Acceleration;
+		Super::SimulateMovement(DeltaTime);
+		Acceleration = ServerAcceleration;
+		return;
+	}
+	Super::SimulateMovement(DeltaTime);
+}
+
+bool UIronveilCharacterMovementComponent::ApplyRequestedMove(float DeltaTime, float MaxAccel, float MaxSpeed, float Friction,
+	float BrakingDeceleration, FVector& OutAcceleration, float& OutRequestedSpeed)
+{
+	const bool bApplied = Super::ApplyRequestedMove(DeltaTime, MaxAccel, MaxSpeed, Friction, BrakingDeceleration, OutAcceleration, OutRequestedSpeed);
+	RequestedMoveIntent = bApplied ? RequestedVelocity.GetSafeNormal() * MaxAccel : FVector::ZeroVector;
+	return bApplied;
+}
+
 FNetworkPredictionData_Client* UIronveilCharacterMovementComponent::GetPredictionData_Client() const
 {
 	if (!ClientPredictionData)

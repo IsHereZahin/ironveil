@@ -12,3 +12,13 @@ Build/
 *.opendb
 *.sdf
 *.suo
+
+# Epic's Game Animation Sample (Fab content), copied in by Tools/ImportGameAnimationSample.ps1; never committed.
+/Content/Audio/
+/Content/Blueprints/
+/Content/Misc/
+/Content/Characters/UEFN_Mannequin/
+/Content/Characters/UE5_Mannequins/
+
+# The Quantum Modular Character soldier (Fab content), copied in by Tools/ImportQuantumCharacter.ps1; never committed.
+/Content/QuantumCharacter/

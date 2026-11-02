@@ -16,6 +16,7 @@ class UEquipmentComponent;
 class UHealingDefinition;
 class UHealthComponent;
 class UIronveilCharacterMovementComponent;
+class UIronveilLocomotionDriver;
 class ULagCompensationComponent;
 class UMaterialInstanceDynamic;
 class USkeletalMesh;
@@ -25,7 +26,30 @@ enum class EWeaponSlot : uint8;
 struct FDamageResult;
 
 /**
- * The one pawn class for humans and bots. It owns the body (the animated mannequin, the cameras, hitboxes) and
+ * The movement acceleration, packed for the machines that only simulate this character. The engine does not send it,
+ * and motion matching needs it to tell starting, stopping and turning apart.
+ */
+USTRUCT()
+struct FIronveilReplicatedAcceleration
+{
+	GENERATED_BODY()
+
+	/** Direction in the ground plane, a full turn in 256 steps. */
+	UPROPERTY()
+	uint8 Yaw = 0;
+
+	/** Ground-plane size as a share of the maximum acceleration, 255 = full. */
+	UPROPERTY()
+	uint8 Size = 0;
+
+	/** Vertical part as a share of the maximum acceleration, -127 to 127. */
+	UPROPERTY()
+	int8 Vertical = 0;
+};
+
+/**
+ * The one pawn class for humans and bots (played as its Blueprint subclass BP_IronveilHero, which answers the motion
+ * matching's questions). It owns the body (the soldier, its locomotion driver, the cameras, hitboxes) and
  * exposes *intents* (move, sprint, crouch, aim, fire, reload, switch weapon, heal, interact). Controllers decide when
  * to call them; components do the work.
  *
@@ -94,6 +118,17 @@ public:
 	/** Cosmetic: plays an upper-body montage, stretched to Duration seconds when given. */
 	void PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage, float Duration = 0.f);
 
+	/** The hidden skeleton running the motion matching that the body copies; idle on a dedicated server. */
+	UIronveilLocomotionDriver* GetLocomotionDriver() const { return LocomotionDriver; }
+
+	/**
+	 * Fills this Blueprint subclass's LocomotionProperties variable (the Game Animation Sample's
+	 * S_CharacterPropertiesForAnimation) for the motion-matching anim blueprint. BP_IronveilHero calls it from its
+	 * BPI_SandboxCharacter_Pawn implementation, then returns the variable.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Animation")
+	void RefreshLocomotionProperties();
+
 	/** Jumping while crouched stands up instead. */
 	virtual void Jump() override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -105,6 +140,7 @@ public:
 	virtual void OnRep_PlayerState() override;
 	virtual void FellOutOfWorld(const UDamageType& DamageType) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker) override;
 
 protected:
 	virtual void BeginPlay() override;
@@ -139,6 +175,9 @@ private:
 	UFUNCTION(Server, Reliable)
 	void ServerInteract();
 
+	UFUNCTION()
+	void OnRep_ReplicatedAcceleration();
+
 	/** Over-the-shoulder view, the normal camera. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<USpringArmComponent> CameraBoom;
@@ -149,6 +188,10 @@ private:
 	/** At the eyes; active only while scoped. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UCameraComponent> FirstPersonCamera;
+
+	/** Hidden; follows the body. See UIronveilLocomotionDriver. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UIronveilLocomotionDriver> LocomotionDriver;
 
 	/** Hitboxes are the only parts of a character that block weapon traces; their tags give the hit zone. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
@@ -214,6 +257,14 @@ private:
 
 	UPROPERTY(Replicated)
 	float HealDuration = 0.f;
+
+	/** Set by the server before each replication; read by the machines that simulate this character. */
+	UPROPERTY(ReplicatedUsing = OnRep_ReplicatedAcceleration)
+	FIronveilReplicatedAcceleration ReplicatedAcceleration;
+
+	/** The Blueprint subclass's LocomotionProperties variable, found once. */
+	FStructProperty* LocomotionPropertiesField = nullptr;
+	bool bSearchedLocomotionProperties = false;
 
 	/** Server: the item the current use will consume. */
 	TSubclassOf<UHealingDefinition> HealingItem;

@@ -5,6 +5,7 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
+#include "Characters/IronveilLocomotionDriver.h"
 #include "Combat/ArmorComponent.h"
 #include "Combat/DamagePipeline.h"
 #include "Combat/HealthComponent.h"
@@ -139,6 +140,11 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 	Body->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -StandingHalfHeight), FRotator(0.f, -90.f, 0.f));
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 
+	// Beside the body rather than under it: attached components tick after their parent, and the body copies this pose.
+	LocomotionDriver = CreateDefaultSubobject<UIronveilLocomotionDriver>(TEXT("LocomotionDriver"));
+	LocomotionDriver->SetupAttachment(GetCapsuleComponent());
+	LocomotionDriver->SetRelativeTransform(Body->GetRelativeTransform());
+
 	bUseControllerRotationYaw = true;
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationRoll = false;
@@ -200,6 +206,58 @@ void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsAiming, COND_SkipOwner);
 	DOREPLIFETIME(AIronveilCharacter, HealEndTime);
 	DOREPLIFETIME(AIronveilCharacter, HealDuration);
+	DOREPLIFETIME_CONDITION(AIronveilCharacter, ReplicatedAcceleration, COND_SimulatedOnly);
+}
+
+void AIronveilCharacter::PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker)
+{
+	Super::PreReplication(ChangedPropertyTracker);
+
+	const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	const double MaxAcceleration = Movement ? Movement->GetMaxAcceleration() : 0.0;
+	if (MaxAcceleration <= 0.0)
+	{
+		return;
+	}
+	const FVector Acceleration = Movement->GetIntendedAcceleration();
+	const double Share2D = FMath::Clamp(Acceleration.Size2D() / MaxAcceleration, 0.0, 1.0);
+	const double ShareZ = FMath::Clamp(Acceleration.Z / MaxAcceleration, -1.0, 1.0);
+	const double Yaw = FMath::Atan2(Acceleration.Y, Acceleration.X);
+
+	ReplicatedAcceleration.Yaw = static_cast<uint8>(FMath::RoundToInt(FMath::UnwindRadians(Yaw) / UE_TWO_PI * 256.0) & 0xFF);
+	ReplicatedAcceleration.Size = static_cast<uint8>(FMath::RoundToInt(Share2D * 255.0));
+	ReplicatedAcceleration.Vertical = static_cast<int8>(FMath::RoundToInt(ShareZ * 127.0));
+}
+
+void AIronveilCharacter::OnRep_ReplicatedAcceleration()
+{
+	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	if (!Movement)
+	{
+		return;
+	}
+	const double MaxAcceleration = Movement->GetMaxAcceleration();
+	const double Yaw = ReplicatedAcceleration.Yaw / 256.0 * UE_TWO_PI;
+	const double Size2D = ReplicatedAcceleration.Size / 255.0 * MaxAcceleration;
+	const double SizeZ = ReplicatedAcceleration.Vertical / 127.0 * MaxAcceleration;
+	Movement->SetReplicatedAcceleration(FVector(FMath::Cos(Yaw) * Size2D, FMath::Sin(Yaw) * Size2D, SizeZ));
+}
+
+void AIronveilCharacter::RefreshLocomotionProperties()
+{
+	if (!bSearchedLocomotionProperties)
+	{
+		bSearchedLocomotionProperties = true;
+		LocomotionPropertiesField = FindFProperty<FStructProperty>(GetClass(), TEXT("LocomotionProperties"));
+		if (!LocomotionPropertiesField)
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("%s has no LocomotionProperties variable for the motion-matching anim blueprint."), *GetClass()->GetName());
+		}
+	}
+	if (LocomotionPropertiesField && LocomotionPropertiesField->Struct)
+	{
+		LocomotionDriver->WriteAnimationProperties(*LocomotionPropertiesField->Struct, LocomotionPropertiesField->ContainerPtrToValuePtr<void>(this));
+	}
 }
 
 void AIronveilCharacter::BeginPlay()
@@ -727,6 +785,8 @@ void AIronveilCharacter::PlayDeath()
 
 	if (GetNetMode() != NM_DedicatedServer)
 	{
+		// The fall replaces the copied motion, so the hidden skeleton can rest.
+		LocomotionDriver->StopDriving();
 		const TSoftObjectPtr<UAnimSequenceBase>& Fall = bMovingBackward ? DeathBackwardAnimation : DeathForwardAnimation;
 		if (UAnimSequenceBase* FallAnimation = Fall.LoadSynchronous())
 		{
@@ -764,11 +824,22 @@ void AIronveilCharacter::ApplyAppearance()
 			Body->SetAnimInstanceClass(AnimClass);
 		}
 	}
+	if (!bDeathPlayed)
+	{
+		LocomotionDriver->StartDriving();
+	}
 
 	if (BodyMaterials.IsEmpty())
 	{
 		for (int32 Index = 0; Index < Body->GetNumMaterials(); ++Index)
 		{
+			// Only materials with the team colour get their own instance (the mannequins'); the soldier's stay shared.
+			const UMaterialInterface* Source = Body->GetMaterial(Index);
+			FLinearColor CurrentTint;
+			if (!Source || !Source->GetVectorParameterValue(FMaterialParameterInfo(TeamTintParameter), CurrentTint))
+			{
+				continue;
+			}
 			if (UMaterialInstanceDynamic* Material = Body->CreateDynamicMaterialInstance(Index))
 			{
 				BodyMaterials.Add(Material);

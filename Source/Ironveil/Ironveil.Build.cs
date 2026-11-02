@@ -26,5 +26,8 @@ public class Ironveil : ModuleRules
 			"SlateCore",
 			"DeveloperSettings"
 		});
+
+		// GWhiteTexture, for the HUD's canvas shapes (teammate markers).
+		PrivateDependencyModuleNames.Add("RenderCore");
 	}
 }

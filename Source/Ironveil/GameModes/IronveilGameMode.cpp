@@ -5,6 +5,7 @@
 #include "Combat/DamageTypes.h"
 #include "Combat/HealthComponent.h"
 #include "Core/IronveilLog.h"
+#include "Core/IronveilSettings.h"
 #include "Definitions/IronveilStarterDefinitions.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -120,6 +121,16 @@ void AIronveilGameMode::Logout(AController* Exiting)
 void AIronveilGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
+
+	const FSoftClassPath& CharacterClassPath = GetDefault<UIronveilSettings>()->CharacterClass;
+	if (UClass* CharacterClass = CharacterClassPath.IsValid() ? CharacterClassPath.TryLoadClass<AIronveilCharacter>() : nullptr)
+	{
+		DefaultPawnClass = CharacterClass;
+	}
+	else if (CharacterClassPath.IsValid())
+	{
+		UE_LOG(LogIronveil, Warning, TEXT("Character class %s is missing; playing the plain %s."), *CharacterClassPath.ToString(), *GetNameSafe(DefaultPawnClass));
+	}
 
 	const FString ModeOption = UGameplayStatics::ParseOption(Options, TEXT("Mode"));
 	if (!ModeOption.IsEmpty() && !IronveilTeamMode::TryParse(ModeOption, TeamMode))

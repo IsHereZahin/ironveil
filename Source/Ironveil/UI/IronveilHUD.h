@@ -42,6 +42,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void DrawHUD() override;
 
 private:
 	AIronveilPlayerController* GetIronveilController() const;
@@ -69,8 +70,18 @@ private:
 	void HandleSettingsChanged(const FIronveilControlSettings& Settings);
 	void HandleSettingsClosed();
 
+	/**
+	 * Teams and co-op: a marker over every living teammate, as battle royales show them, since every character wears
+	 * the same soldier. Free-for-all has no teammates. Drawn on the canvas, under the widgets.
+	 */
+	void DrawTeammateMarkers();
+
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
 	TSubclassOf<UIronveilHUDWidget> HUDWidgetClass;
+
+	/** Teammates closer than this also show their name over the marker. */
+	UPROPERTY(EditDefaultsOnly, Category = "UI", meta = (ClampMin = "0.0", Units = "cm"))
+	float TeammateNameRange = 6000.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
 	TSubclassOf<UMatchOverlayWidget> OverlayWidgetClass;

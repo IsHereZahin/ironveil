@@ -1,81 +1,94 @@
 #include "IronveilContentCommandlet.h"
 
 #include "AnimGraphNode_BlendListByBool.h"
-#include "AnimGraphNode_BlendSpacePlayer.h"
 #include "AnimGraphNode_LayeredBoneBlend.h"
+#include "AnimGraphNode_RetargetPoseFromMesh.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_RotationOffsetBlendSpace.h"
 #include "AnimGraphNode_SequencePlayer.h"
 #include "AnimGraphNode_Slot.h"
+#include "AnimNodes/AnimNode_RetargetPoseFromMesh.h"
 #include "Animation/AimOffsetBlendSpace.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Skeleton.h"
+#include "AssetRegistry/IAssetRegistry.h"
 #include "Characters/IronveilAnimInstance.h"
+#include "Characters/IronveilCharacter.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraphSchema_K2.h"
+#include "Engine/Blueprint.h"
+#include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshSocket.h"
+#include "Engine/Texture.h"
 #include "Factories/AnimBlueprintFactory.h"
 #include "Factories/AnimMontageFactory.h"
-#include "HAL/FileManager.h"
 #include "IronveilEditorAssets.h"
 #include "K2Node.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
 #include "K2Node_VariableGet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/CompilerResultsLog.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Interfaces/ITargetPlatform.h"
+#include "Interfaces/ITargetPlatformManagerModule.h"
+#include "LODUtilities.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 #include "Misc/PackageName.h"
-#include "Misc/Paths.h"
+#include "Retargeter/IKRetargeter.h"
 #include "UObject/Package.h"
 
 namespace
 {
 	const FString OutputRoot = TEXT("/Game/Characters/Animations");
+	const FString HeroRoot = TEXT("/Game/Characters/Hero");
 	const FString MannequinAnims = TEXT("/Game/Characters/Mannequins/Anims");
 	const TCHAR* SkeletonPath = TEXT("/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin");
 
-	/** The engine's MoverExamples plugin ships crouch clips for the same mannequin rig; its content is mounted read-only. */
-	const TCHAR* MoverExamplesRoot = TEXT("/MoverExamples/");
-	const FString MoverCrouchFolder = TEXT("/MoverExamples/Characters/Mannequins/Animations/Manny");
+	// From Epic's Game Animation Sample (Tools/ImportGameAnimationSample.ps1).
+	const TCHAR* RetargeterPath = TEXT("/Game/Characters/UE5_Mannequins/Rigs/RTG_UEFN_to_UE5_Mannequin.RTG_UEFN_to_UE5_Mannequin");
+	const TCHAR* PawnInterfacePath = TEXT("/Game/Blueprints/BPI_SandboxCharacter_Pawn.BPI_SandboxCharacter_Pawn_C");
+	const TCHAR* PropertiesStructPath = TEXT("/Game/Blueprints/Data/S_CharacterPropertiesForAnimation.S_CharacterPropertiesForAnimation");
+	/** The interface function the sample's anim blueprint calls on its pawn every frame. */
+	const FName PropertiesFunctionName = TEXT("Get_PropertiesForAnimation");
+	/** The hero's variable holding the answer; AIronveilCharacter::RefreshLocomotionProperties finds it by this name. */
+	const FName PropertiesVariableName = TEXT("LocomotionProperties");
 
-	// Clips sit at the speeds they were authored for (measured from their root motion), so the feet match the ground
-	// at any blend: aiming (300) walks, normal movement (500) is mostly jog, and sprinting (850) plays the jog faster
-	// (UIronveilAnimInstance::MovePlayRate).
-	constexpr float WalkSampleSpeed = 300.f;
-	constexpr float JogSampleSpeed = 620.f;
-	constexpr float CrouchSampleSpeed = 300.f;
+	// The realistic body: the "Quantum Modular Character Free Sample" soldier from Fab (Tools/ImportQuantumCharacter.ps1).
+	// Without it the hero keeps the mannequins.
+	const TCHAR* SoldierMeshPath = TEXT("/Game/QuantumCharacter/Mesh/SKM_QuantumCharacter.SKM_QuantumCharacter");
+	const FString SoldierRoot = TEXT("/Game/QuantumCharacter/");
+	/** The mannequin whose sockets the weapons are fitted to; the soldier shares its rig. */
+	const TCHAR* MannyMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+	/** Sockets the game attaches to (AIronveilWeapon::HandSocket). */
+	const FName BodySockets[] = { TEXT("HandGrip_R") };
 
-	/** Where the upper-body weapon pose takes over from the legs. */
-	const FName UpperBodyRootBone = TEXT("spine_01");
-
-	struct FDirectionalClip
+	/** One generated level of detail: its share of the full mesh's triangles, and the screen size it starts at. */
+	struct FSoldierLOD
 	{
-		const TCHAR* Suffix;
-		float Direction;
+		float TrianglePercent;
+		float ScreenSize;
 	};
+	// The full soldier is about 100k vertices, far too many for sixteen characters on a phone: three reduced levels
+	// without the finger and toe detail bones, and phones never draw the full one (SoldierMobileMinLOD).
+	const FSoldierLOD SoldierLODs[] = { { 0.30f, 0.6f }, { 0.12f, 0.3f }, { 0.05f, 0.15f } };
+	constexpr int32 SoldierMobileMinLOD = 1;
+	/** The soldier's textures are 4K; this keeps packages small and is plenty for a character on any screen. */
+	constexpr int32 SoldierMaxTextureSize = 1024;
 
-	const FDirectionalClip EightWayClips[] = {
-		{ TEXT("Fwd"), 0.f }, { TEXT("Fwd_Right"), 45.f }, { TEXT("Right"), 90.f }, { TEXT("Bwd_Right"), 135.f },
-		{ TEXT("Bwd"), 180.f }, { TEXT("Bwd_Left"), -135.f }, { TEXT("Left"), -90.f }, { TEXT("Fwd_Left"), -45.f },
-	};
-
-	const FDirectionalClip FourWayClips[] = {
-		{ TEXT("Fwd"), 0.f }, { TEXT("Right"), 90.f }, { TEXT("Bwd"), 180.f }, { TEXT("Left"), -90.f },
-	};
+	/** Where the upper-body weapon pose takes over from the motion-matched body. */
+	const FName UpperBodyRootBone = TEXT("spine_01");
 
 	/** One weapon's clips in Epic's mannequin pack; the rifle and pistol folders are named slightly differently. */
 	struct FWeaponClipSet
 	{
 		FString Name;
 		FString AimFolder;
-	};
-
-	struct FMoveSample
-	{
-		UAnimSequence* Clip = nullptr;
-		float Direction = 0.f;
-		float Speed = 0.f;
 	};
 
 	template <typename AssetT>
@@ -96,133 +109,6 @@ namespace
 	}
 
 	using IronveilEditorAssets::SaveAsset;
-
-	void LogClipMotion(const UAnimSequence* Clip)
-	{
-		const double Length = Clip->GetPlayLength();
-		const FTransform Motion = Clip->ExtractRootMotionFromRange(0.0, Length, FAnimExtractContext());
-		const double Distance = Motion.GetTranslation().Size2D();
-		UE_LOG(LogIronveilContent, Display, TEXT("  %s: %.2f s, root motion %.1f cm (%.0f cm/s), root motion %s"), *Clip->GetName(), Length, Distance,
-			Length > 0.0 ? Distance / Length : 0.0, Clip->bEnableRootMotion ? TEXT("enabled") : TEXT("disabled"));
-	}
-
-	/** Reports a blend space's axes and samples, so the graph's inputs can be checked against them. */
-	void LogBlendSpace(const UBlendSpace* BlendSpace)
-	{
-		if (!BlendSpace)
-		{
-			return;
-		}
-		UE_LOG(LogIronveilContent, Display, TEXT("  %s (%s):"), *BlendSpace->GetName(), *BlendSpace->GetClass()->GetName());
-		for (int32 Axis = 0; Axis < 3; ++Axis)
-		{
-			const FBlendParameter& Parameter = BlendSpace->GetBlendParameter(Axis);
-			UE_LOG(LogIronveilContent, Display, TEXT("    axis %d '%s' %.1f..%.1f"), Axis, *Parameter.DisplayName, Parameter.Min, Parameter.Max);
-		}
-		for (const FBlendSample& Sample : BlendSpace->GetBlendSamples())
-		{
-			UE_LOG(LogIronveilContent, Display, TEXT("    sample %s at %s (additive %d)"), *GetNameSafe(Sample.Animation.Get()), *Sample.SampleValue.ToString(),
-				Sample.Animation ? static_cast<int32>(Sample.Animation->GetAdditiveAnimType()) : -1);
-		}
-	}
-
-	UAnimSequence* ImportCrouchClip(const FString& ClipName, USkeleton* Skeleton)
-	{
-		UAnimSequence* Source = LoadAsset<UAnimSequence>(MoverCrouchFolder / ClipName);
-		UPackage* Package = Source ? MakeFreshPackage(OutputRoot / TEXT("Crouch") / ClipName) : nullptr;
-		if (!Package)
-		{
-			return nullptr;
-		}
-
-		UAnimSequence* Copy = DuplicateObject<UAnimSequence>(Source, Package, *ClipName);
-		Copy->SetFlags(RF_Public | RF_Standalone);
-		// The two skeletons are the same rig, so tracks map across by bone name.
-		if (!Copy->ReplaceSkeleton(Skeleton))
-		{
-			UE_LOG(LogIronveilContent, Error, TEXT("Could not move %s onto %s."), *ClipName, *Skeleton->GetName());
-			return nullptr;
-		}
-		Copy->SetPreviewMesh(nullptr, /*bMarkAsDirty*/ false);
-#if WITH_EDITORONLY_DATA
-		// The import record points at the plugin's source file, which this copy was never imported from.
-		Copy->AssetImportData = nullptr;
-#endif
-		LogClipMotion(Copy);
-		return SaveAsset(Copy) ? Copy : nullptr;
-	}
-
-	UBlendSpace* MakeMoveBlendSpace(const FString& Name, USkeleton* Skeleton, const TArray<FMoveSample>& Samples, float MaxSpeed)
-	{
-		UPackage* Package = MakeFreshPackage(OutputRoot / Name);
-		if (!Package)
-		{
-			return nullptr;
-		}
-
-		UBlendSpace* BlendSpace = NewObject<UBlendSpace>(Package, *Name, RF_Public | RF_Standalone | RF_Transactional);
-		BlendSpace->SetSkeleton(Skeleton);
-
-		// The axis settings are protected; the editor's details panel edits them through reflection too.
-		FStructProperty* AxesProperty = FindFProperty<FStructProperty>(UBlendSpace::StaticClass(), TEXT("BlendParameters"));
-		FBlendParameter* Axes = AxesProperty ? AxesProperty->ContainerPtrToValuePtr<FBlendParameter>(BlendSpace) : nullptr;
-		if (!Axes)
-		{
-			UE_LOG(LogIronveilContent, Error, TEXT("UBlendSpace has no BlendParameters property."));
-			return nullptr;
-		}
-		Axes[0].DisplayName = TEXT("Direction");
-		Axes[0].Min = -180.f;
-		Axes[0].Max = 180.f;
-		Axes[0].GridNum = 8;
-		Axes[0].bWrapInput = true;
-		Axes[1].DisplayName = TEXT("Speed");
-		Axes[1].Min = 0.f;
-		Axes[1].Max = MaxSpeed;
-		Axes[1].GridNum = 4;
-		// Smoothing hides the instant flips of direction when a stick changes quadrant.
-		BlendSpace->InterpolationParam[0].InterpolationTime = 0.15f;
-		BlendSpace->InterpolationParam[1].InterpolationTime = 0.1f;
-
-		bool bAllAdded = true;
-		for (const FMoveSample& Sample : Samples)
-		{
-			if (!Sample.Clip || BlendSpace->AddSample(Sample.Clip, FVector(Sample.Direction, Sample.Speed, 0.f)) == INDEX_NONE)
-			{
-				UE_LOG(LogIronveilContent, Error, TEXT("%s: could not add %s at (%.0f, %.0f)."), *Name, *GetNameSafe(Sample.Clip), Sample.Direction, Sample.Speed);
-				bAllAdded = false;
-			}
-		}
-		BlendSpace->ResampleData();
-		return bAllAdded && SaveAsset(BlendSpace) ? BlendSpace : nullptr;
-	}
-
-	/** Idle at every direction on the zero-speed row, so slowing down in any direction settles into the idle pose. */
-	void AddIdleRow(TArray<FMoveSample>& Samples, UAnimSequence* Idle)
-	{
-		for (const float Direction : { -180.f, -135.f, -90.f, -45.f, 0.f, 45.f, 90.f, 135.f, 180.f })
-		{
-			Samples.Add({ Idle, Direction, 0.f });
-		}
-	}
-
-	template <int32 N>
-	bool AddDirectionalRow(TArray<FMoveSample>& Samples, const FString& ClipPrefix, const FDirectionalClip (&Clips)[N], float Speed)
-	{
-		bool bAllFound = true;
-		for (const FDirectionalClip& Entry : Clips)
-		{
-			UAnimSequence* Clip = LoadAsset<UAnimSequence>(ClipPrefix + Entry.Suffix);
-			bAllFound &= Clip != nullptr;
-			Samples.Add({ Clip, Entry.Direction, Speed });
-			// Straight back sits at both ends of the wrapped direction axis.
-			if (Entry.Direction == 180.f)
-			{
-				Samples.Add({ Clip, -180.f, Speed });
-			}
-		}
-		return bAllFound;
-	}
 
 	UAnimMontage* MakeMontage(const FString& Name, UAnimSequence* Clip, USkeleton* Skeleton)
 	{
@@ -245,11 +131,11 @@ namespace
 		return SaveAsset(Montage) ? Montage : nullptr;
 	}
 
-	/** Places nodes and wires pins in an anim graph, reporting any pin it cannot find. */
-	class FAnimGraphBuilder
+	/** Places nodes and wires pins in a graph, reporting any pin it cannot find. */
+	class FGraphBuilder
 	{
 	public:
-		explicit FAnimGraphBuilder(UEdGraph& InGraph) : Graph(InGraph) {}
+		explicit FGraphBuilder(UEdGraph& InGraph) : Graph(InGraph) {}
 
 		template <typename NodeT>
 		NodeT* Add(int32 X, int32 Y, TFunctionRef<void(NodeT&)> Setup)
@@ -263,7 +149,7 @@ namespace
 			return Node;
 		}
 
-		/** A getter for one of UIronveilAnimInstance's values, returning its output pin. */
+		/** A getter for one of the Blueprint's (or its native parent's) variables, returning its output pin. */
 		UEdGraphPin* Variable(FName Name, int32 X, int32 Y)
 		{
 			UK2Node_VariableGet* Getter = Add<UK2Node_VariableGet>(X, Y, [Name](UK2Node_VariableGet& Node)
@@ -273,14 +159,14 @@ namespace
 			UEdGraphPin* Pin = Getter->GetValuePin();
 			if (!Pin)
 			{
-				Fail(FString::Printf(TEXT("no variable %s on the parent class"), *Name.ToString()));
+				Fail(FString::Printf(TEXT("no variable %s"), *Name.ToString()));
 			}
 			return Pin;
 		}
 
-		UEdGraphPin* Pin(UEdGraphNode* Node, const TCHAR* Name, EEdGraphPinDirection Direction = EGPD_Input)
+		UEdGraphPin* Pin(UEdGraphNode* Node, FName Name, EEdGraphPinDirection Direction = EGPD_Input)
 		{
-			for (UEdGraphPin* Candidate : Node->Pins)
+			for (UEdGraphPin* Candidate : Node ? Node->Pins : TArray<UEdGraphPin*>())
 			{
 				if (Candidate->Direction == Direction && Candidate->PinName == Name)
 				{
@@ -288,11 +174,11 @@ namespace
 				}
 			}
 			FString Available;
-			for (const UEdGraphPin* Candidate : Node->Pins)
+			for (const UEdGraphPin* Candidate : Node ? Node->Pins : TArray<UEdGraphPin*>())
 			{
 				Available += FString::Printf(TEXT(" %s(%s)"), *Candidate->PinName.ToString(), Candidate->Direction == EGPD_Input ? TEXT("in") : TEXT("out"));
 			}
-			Fail(FString::Printf(TEXT("%s has no pin %s; it has:%s"), *Node->GetClass()->GetName(), Name, *Available));
+			Fail(FString::Printf(TEXT("%s has no pin %s; it has:%s"), *GetNameSafe(Node ? Node->GetClass() : nullptr), *Name.ToString(), *Available));
 			return nullptr;
 		}
 
@@ -311,49 +197,52 @@ namespace
 			}
 		}
 
-		/** Turns a hidden-by-default node property (such as PlayRate) into a pin. */
-		void ShowPin(UAnimGraphNode_Base& Node, FName Property)
-		{
-			for (FOptionalPinFromProperty& Option : Node.ShowPinForProperties)
-			{
-				if (Option.PropertyName == Property)
-				{
-					Option.bShowPin = true;
-					Node.ReconstructNode();
-					return;
-				}
-			}
-			Fail(FString::Printf(TEXT("%s has no optional pin %s"), *Node.GetClass()->GetName(), *Property.ToString()));
-		}
-
 		bool HasFailed() const { return bFailed; }
 
-	private:
 		void Fail(const FString& Message)
 		{
-			UE_LOG(LogIronveilContent, Error, TEXT("Anim graph: %s."), *Message);
+			UE_LOG(LogIronveilContent, Error, TEXT("%s: %s."), *Graph.GetName(), *Message);
 			bFailed = true;
 		}
 
+	private:
 		UEdGraph& Graph;
 		bool bFailed = false;
 	};
 
+	bool CompileAndSave(UBlueprint* Blueprint)
+	{
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+		FCompilerResultsLog Results;
+		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::None, &Results);
+		for (const TSharedRef<FTokenizedMessage>& Message : Results.Messages)
+		{
+			UE_LOG(LogIronveilContent, Display, TEXT("  %s compile: %s"), *Blueprint->GetName(), *Message->ToText().ToString());
+		}
+		if (Results.NumErrors > 0 || Blueprint->Status == BS_Error)
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("%s failed to compile (%d errors)."), *Blueprint->GetName(), Results.NumErrors);
+			return false;
+		}
+		return SaveAsset(Blueprint);
+	}
+
 	struct FWeaponGraphAssets
 	{
-		UBlendSpace* StandMove = nullptr;
-		UBlendSpace* CrouchMove = nullptr;
-		UAnimSequence* FallLoop = nullptr;
-		UAnimSequence* UpperBodyPose = nullptr;
+		UIKRetargeter* Retargeter = nullptr;
+		/** The weapon held up to aim: the upper body's pose while not sprinting. */
+		UAnimSequence* AimPose = nullptr;
+		/** The weapon carried at a run: the upper body's motion while sprinting. */
+		UAnimSequence* RunPose = nullptr;
 		UBlendSpace* AimOffset = nullptr;
 
-		bool IsComplete() const { return StandMove && CrouchMove && FallLoop && UpperBodyPose && AimOffset; }
+		bool IsComplete() const { return Retargeter && AimPose && RunPose && AimOffset; }
 	};
 
 	/**
-	 * The graph, left to right: standing or crouched movement (blend spaces), a fall loop while in the air, the upper
-	 * body holding the weapon from spine_01 up (with the montage slot, so fire and reload only move the arms), then
-	 * the aim offset for looking up and down.
+	 * The body's graph, left to right: the whole body copied from the motion-matching driver through the retargeter,
+	 * the upper body from spine_01 up replaced by the weapon held up (or carried, while sprinting) with the montage slot
+	 * so fire, reload and equip move only the arms, then the aim offset for looking up and down.
 	 */
 	UAnimBlueprint* MakeAnimBlueprint(const FString& Name, USkeleton* Skeleton, const FWeaponGraphAssets& Assets)
 	{
@@ -384,53 +273,47 @@ namespace
 			return nullptr;
 		}
 
-		FAnimGraphBuilder Build(*Graph);
+		FGraphBuilder Build(*Graph);
 
-		// Movement: standing and crouched blend spaces, picked by the crouch flag.
-		UAnimGraphNode_BlendSpacePlayer* StandMove = Build.Add<UAnimGraphNode_BlendSpacePlayer>(-1600, -300, [&Assets](UAnimGraphNode_BlendSpacePlayer& Node)
+		// The whole body, from the motion-matching driver. The node's settings are private to its editor class.
+		UAnimGraphNode_RetargetPoseFromMesh* Retarget = Build.Add<UAnimGraphNode_RetargetPoseFromMesh>(-1300, -150, [&Assets, &Build](UAnimGraphNode_RetargetPoseFromMesh& Node)
 		{
-			Node.SetAnimationAsset(Assets.StandMove);
+			FStructProperty* NodeProperty = FindFProperty<FStructProperty>(UAnimGraphNode_RetargetPoseFromMesh::StaticClass(), TEXT("Node"));
+			FAnimNode_RetargetPoseFromMesh* Settings = NodeProperty ? NodeProperty->ContainerPtrToValuePtr<FAnimNode_RetargetPoseFromMesh>(&Node) : nullptr;
+			if (!Settings)
+			{
+				Build.Fail(TEXT("UAnimGraphNode_RetargetPoseFromMesh has no Node property"));
+				return;
+			}
+			Settings->RetargetFrom = ERetargetSourceMode::CustomSkeletalMeshComponent;
+			Settings->IKRetargeterAsset = Assets.Retargeter;
 		});
-		Build.ShowPin(*StandMove, TEXT("PlayRate"));
-		Build.Connect(Build.Variable(TEXT("Direction"), -1900, -320), Build.Pin(StandMove, TEXT("X")));
-		Build.Connect(Build.Variable(TEXT("Speed"), -1900, -260), Build.Pin(StandMove, TEXT("Y")));
-		Build.Connect(Build.Variable(TEXT("MovePlayRate"), -1900, -200), Build.Pin(StandMove, TEXT("PlayRate")));
+		Retarget->ReconstructNode();
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LocomotionSource), -1600, -100), Build.Pin(Retarget, TEXT("SourceMeshComponent")));
 
-		UAnimGraphNode_BlendSpacePlayer* CrouchMove = Build.Add<UAnimGraphNode_BlendSpacePlayer>(-1600, 0, [&Assets](UAnimGraphNode_BlendSpacePlayer& Node)
+		// Upper body: the weapon held up, or carried while sprinting, with the montage slot for the arms.
+		UAnimGraphNode_SequencePlayer* RunPose = Build.Add<UAnimGraphNode_SequencePlayer>(-1600, 250, [&Assets](UAnimGraphNode_SequencePlayer& Node)
 		{
-			Node.SetAnimationAsset(Assets.CrouchMove);
+			Node.SetAnimationAsset(Assets.RunPose);
 		});
-		Build.Connect(Build.Variable(TEXT("Direction"), -1900, -20), Build.Pin(CrouchMove, TEXT("X")));
-		Build.Connect(Build.Variable(TEXT("Speed"), -1900, 40), Build.Pin(CrouchMove, TEXT("Y")));
-
-		UAnimGraphNode_BlendListByBool* Ground = Build.Add<UAnimGraphNode_BlendListByBool>(-1250, -150, [](UAnimGraphNode_BlendListByBool&) {});
-		Build.Connect(Build.Variable(TEXT("bIsCrouched"), -1500, -400), Build.Pin(Ground, TEXT("bActiveValue")));
-		Build.Connect(Build.PoseOut(CrouchMove), Build.Pin(Ground, TEXT("BlendPose_0")));
-		Build.Connect(Build.PoseOut(StandMove), Build.Pin(Ground, TEXT("BlendPose_1")));
-
-		// In the air: the weapon's fall loop.
-		UAnimGraphNode_SequencePlayer* Fall = Build.Add<UAnimGraphNode_SequencePlayer>(-1250, 200, [&Assets](UAnimGraphNode_SequencePlayer& Node)
+		UAnimGraphNode_SequencePlayer* AimPose = Build.Add<UAnimGraphNode_SequencePlayer>(-1600, 450, [&Assets](UAnimGraphNode_SequencePlayer& Node)
 		{
-			Node.SetAnimationAsset(Assets.FallLoop);
+			Node.SetAnimationAsset(Assets.AimPose);
 		});
-		UAnimGraphNode_BlendListByBool* Body = Build.Add<UAnimGraphNode_BlendListByBool>(-950, -50, [](UAnimGraphNode_BlendListByBool&) {});
-		Build.Connect(Build.Variable(TEXT("bIsInAir"), -1150, -250), Build.Pin(Body, TEXT("bActiveValue")));
-		Build.Connect(Build.PoseOut(Fall), Build.Pin(Body, TEXT("BlendPose_0")));
-		Build.Connect(Build.PoseOut(Ground), Build.Pin(Body, TEXT("BlendPose_1")));
+		UAnimGraphNode_BlendListByBool* UpperPose = Build.Add<UAnimGraphNode_BlendListByBool>(-1300, 300, [](UAnimGraphNode_BlendListByBool&) {});
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsSprinting), -1550, 150), Build.Pin(UpperPose, TEXT("bActiveValue")));
+		Build.Connect(Build.PoseOut(RunPose), Build.Pin(UpperPose, TEXT("BlendPose_0")));
+		Build.Connect(Build.PoseOut(AimPose), Build.Pin(UpperPose, TEXT("BlendPose_1")));
 
-		// Upper body: the weapon held up, with the montage slot so fire, reload and equip play on the arms only.
-		UAnimGraphNode_SequencePlayer* WeaponPose = Build.Add<UAnimGraphNode_SequencePlayer>(-1250, 450, [&Assets](UAnimGraphNode_SequencePlayer& Node)
-		{
-			Node.SetAnimationAsset(Assets.UpperBodyPose);
-		});
-		UAnimGraphNode_Slot* Slot = Build.Add<UAnimGraphNode_Slot>(-950, 450, [](UAnimGraphNode_Slot& Node)
+		UAnimGraphNode_Slot* Slot = Build.Add<UAnimGraphNode_Slot>(-1000, 300, [](UAnimGraphNode_Slot& Node)
 		{
 			Node.Node.SlotName = FAnimSlotGroup::DefaultSlotName;
 		});
-		Build.Connect(Build.PoseOut(WeaponPose), Build.Pin(Slot, TEXT("Source")));
+		Build.Connect(Build.PoseOut(UpperPose), Build.Pin(Slot, TEXT("Source")));
 
-		UAnimGraphNode_LayeredBoneBlend* Layered = Build.Add<UAnimGraphNode_LayeredBoneBlend>(-600, 100, [](UAnimGraphNode_LayeredBoneBlend& Node)
+		UAnimGraphNode_LayeredBoneBlend* Layered = Build.Add<UAnimGraphNode_LayeredBoneBlend>(-700, 0, [](UAnimGraphNode_LayeredBoneBlend& Node)
 		{
+			// Mesh-space rotation keeps the weapon pointing where the character faces, whatever the hips are doing.
 			Node.Node.bMeshSpaceRotationBlend = true;
 			if (Node.Node.LayerSetup.Num() > 0)
 			{
@@ -440,69 +323,36 @@ namespace
 				Node.Node.LayerSetup[0].BranchFilters.Add(Filter);
 			}
 		});
-		Build.Connect(Build.PoseOut(Body), Build.Pin(Layered, TEXT("BasePose")));
+		Build.Connect(Build.PoseOut(Retarget), Build.Pin(Layered, TEXT("BasePose")));
 		Build.Connect(Build.PoseOut(Slot), Build.Pin(Layered, TEXT("BlendPoses_0")));
-		Build.Connect(Build.Variable(TEXT("UpperBodyWeight"), -850, 650), Build.Pin(Layered, TEXT("BlendWeights_0")));
 
 		// Look up and down.
-		UAnimGraphNode_RotationOffsetBlendSpace* Aim = Build.Add<UAnimGraphNode_RotationOffsetBlendSpace>(-300, 100, [&Assets](UAnimGraphNode_RotationOffsetBlendSpace& Node)
+		UAnimGraphNode_RotationOffsetBlendSpace* Aim = Build.Add<UAnimGraphNode_RotationOffsetBlendSpace>(-400, 0, [&Assets](UAnimGraphNode_RotationOffsetBlendSpace& Node)
 		{
 			Node.SetAnimationAsset(Assets.AimOffset);
 		});
 		Build.Connect(Build.PoseOut(Layered), Build.Pin(Aim, TEXT("BasePose")));
-		Build.Connect(Build.Variable(TEXT("AimPitchNormalized"), -550, 350), Build.Pin(Aim, TEXT("Y")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, AimPitchNormalized), -650, 250), Build.Pin(Aim, TEXT("Y")));
 
 		Build.Connect(Build.PoseOut(Aim), Build.Pin(Root, TEXT("Result")));
 		if (Build.HasFailed())
 		{
 			return nullptr;
 		}
-
-		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
-		FCompilerResultsLog Results;
-		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::None, &Results);
-		for (const TSharedRef<FTokenizedMessage>& Message : Results.Messages)
-		{
-			UE_LOG(LogIronveilContent, Display, TEXT("  %s compile: %s"), *Name, *Message->ToText().ToString());
-		}
-		if (Results.NumErrors > 0 || Blueprint->Status == BS_Error)
-		{
-			UE_LOG(LogIronveilContent, Error, TEXT("%s failed to compile (%d errors)."), *Name, Results.NumErrors);
-			return nullptr;
-		}
-		return SaveAsset(Blueprint) ? Blueprint : nullptr;
+		return CompileAndSave(Blueprint) ? Blueprint : nullptr;
 	}
 
-	/** Builds one weapon's blend space, montages and anim blueprint. */
-	bool BuildWeapon(const FWeaponClipSet& Set, USkeleton* Skeleton, UBlendSpace* CrouchMove)
+	/** Builds one weapon's montages and body anim blueprint. */
+	bool BuildWeapon(const FWeaponClipSet& Set, USkeleton* Skeleton, UIKRetargeter* Retargeter)
 	{
 		const FString Folder = MannequinAnims / Set.Name;
 		bool bOk = true;
 
-		UAnimSequence* Idle = LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MF_%s_Idle_ADS"), *Set.Name));
-		TArray<FMoveSample> Samples;
-		AddIdleRow(Samples, Idle);
-		bOk &= AddDirectionalRow(Samples, Folder / TEXT("Walk") / FString::Printf(TEXT("MF_%s_Walk_"), *Set.Name), EightWayClips, WalkSampleSpeed);
-		bOk &= AddDirectionalRow(Samples, Folder / TEXT("Jog") / FString::Printf(TEXT("MF_%s_Jog_"), *Set.Name), EightWayClips, JogSampleSpeed);
-		for (const FMoveSample& Sample : Samples)
-		{
-			if (Sample.Clip && Sample.Direction == 0.f && Sample.Speed > 0.f)
-			{
-				LogClipMotion(Sample.Clip);
-			}
-		}
-
 		FWeaponGraphAssets Assets;
-		Assets.StandMove = MakeMoveBlendSpace(FString::Printf(TEXT("BS_%s_Move"), *Set.Name), Skeleton, Samples, JogSampleSpeed);
-		Assets.CrouchMove = CrouchMove;
-		Assets.FallLoop = LoadAsset<UAnimSequence>(Folder / TEXT("Jump") / FString::Printf(TEXT("MM_%s_Jump_Fall_Loop"), *Set.Name));
-		Assets.UpperBodyPose = Idle;
+		Assets.Retargeter = Retargeter;
+		Assets.AimPose = LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MF_%s_Idle_ADS"), *Set.Name));
+		Assets.RunPose = LoadAsset<UAnimSequence>(Folder / TEXT("Jog") / FString::Printf(TEXT("MF_%s_Jog_Fwd"), *Set.Name));
 		Assets.AimOffset = LoadAsset<UBlendSpace>(Folder / Set.AimFolder / FString::Printf(TEXT("AO_%s"), *Set.Name));
-		LogBlendSpace(Assets.AimOffset);
-		if (Idle)
-		{
-			UE_LOG(LogIronveilContent, Display, TEXT("  %s additive type %d"), *Idle->GetName(), static_cast<int32>(Idle->GetAdditiveAnimType()));
-		}
 
 		for (const TCHAR* Action : { TEXT("Fire"), TEXT("Reload"), TEXT("Equip") })
 		{
@@ -512,6 +362,246 @@ namespace
 
 		bOk &= MakeAnimBlueprint(FString::Printf(TEXT("ABP_Ironveil%s"), *Set.Name), Skeleton, Assets) != nullptr;
 		return bOk;
+	}
+
+	/**
+	 * Readies the imported soldier for the game: the weapon socket from the mannequin, reduced levels of detail for
+	 * phones, and smaller textures. These change the local, uncommitted copy of the Fab content, and are redone on
+	 * every run. Returns null when the soldier was never imported.
+	 */
+	USkeletalMesh* PrepareSoldier(bool& bOutOk)
+	{
+		bOutOk = true;
+		if (!FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(FString(SoldierMeshPath))))
+		{
+			UE_LOG(LogIronveilContent, Display, TEXT("No soldier imported (Tools/ImportQuantumCharacter.ps1); the hero keeps the mannequins."));
+			return nullptr;
+		}
+		USkeletalMesh* Soldier = LoadObject<USkeletalMesh>(nullptr, SoldierMeshPath);
+		USkeletalMesh* Manny = LoadObject<USkeletalMesh>(nullptr, MannyMeshPath);
+		USkeleton* Skeleton = Soldier ? Soldier->GetSkeleton() : nullptr;
+		if (!Skeleton || !Manny)
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("Could not load %s with its skeleton, or %s."), SoldierMeshPath, MannyMeshPath);
+			bOutOk = false;
+			return nullptr;
+		}
+
+		// The same rig as the mannequin, so the mannequin's weapon offsets fit the soldier's hands.
+		Skeleton->Modify();
+		for (const FName SocketName : BodySockets)
+		{
+			const USkeletalMeshSocket* Source = Manny->FindSocket(SocketName);
+			if (!Source)
+			{
+				UE_LOG(LogIronveilContent, Error, TEXT("%s has no socket %s to copy."), *Manny->GetName(), *SocketName.ToString());
+				bOutOk = false;
+				continue;
+			}
+			USkeletalMeshSocket* Socket = Soldier->FindSocket(SocketName);
+			if (!Socket)
+			{
+				Socket = NewObject<USkeletalMeshSocket>(Skeleton);
+				Skeleton->Sockets.Add(Socket);
+			}
+			Socket->SocketName = Source->SocketName;
+			Socket->BoneName = Source->BoneName;
+			Socket->RelativeLocation = Source->RelativeLocation;
+			Socket->RelativeRotation = Source->RelativeRotation;
+			Socket->RelativeScale = Source->RelativeScale;
+		}
+
+		// The reduced levels drop the soldier's extra finger and toe bones, which the mannequin's animations never move.
+		TSet<FName> MannyBones;
+		for (const FMeshBoneInfo& Bone : Manny->GetRefSkeleton().GetRefBoneInfo())
+		{
+			MannyBones.Add(Bone.Name);
+		}
+		TArray<FBoneReference> DetailBones;
+		for (const FMeshBoneInfo& Bone : Soldier->GetRefSkeleton().GetRefBoneInfo())
+		{
+			if (!MannyBones.Contains(Bone.Name))
+			{
+				DetailBones.Add(FBoneReference(Bone.Name));
+			}
+		}
+
+		const ITargetPlatform* Platform = GetTargetPlatformManagerRef().GetRunningTargetPlatform();
+		Soldier->Modify();
+		FSkeletalMeshUpdateContext UpdateContext;
+		UpdateContext.SkeletalMesh = Soldier;
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(SoldierLODs); ++Index)
+		{
+			const int32 LOD = Index + 1;
+			if (Soldier->GetLODNum() <= LOD)
+			{
+				Soldier->AddLODInfo();
+			}
+			FSkeletalMeshLODInfo* Info = Soldier->GetLODInfo(LOD);
+			Info->ReductionSettings.TerminationCriterion = SMTC_NumOfTriangles;
+			Info->ReductionSettings.NumOfTrianglesPercentage = SoldierLODs[Index].TrianglePercent;
+			Info->ReductionSettings.BaseLOD = 0;
+			Info->ScreenSize = FPerPlatformFloat(SoldierLODs[Index].ScreenSize);
+			Info->BonesToRemove = DetailBones;
+			FLODUtilities::SimplifySkeletalMeshLOD(UpdateContext, LOD, Platform);
+		}
+		FPerPlatformInt MinLOD = Soldier->GetMinLod();
+		MinLOD.PerPlatform.Add(TEXT("Android"), SoldierMobileMinLOD);
+		Soldier->SetMinLod(MinLOD);
+		Soldier->PostEditChange();
+		const FSkeletalMeshRenderData* RenderData = Soldier->GetResourceForRendering();
+		for (int32 LOD = 0; RenderData && LOD < RenderData->LODRenderData.Num(); ++LOD)
+		{
+			const FSkeletalMeshLODRenderData& LODData = RenderData->LODRenderData[LOD];
+			UE_LOG(LogIronveilContent, Display, TEXT("  %s LOD%d: %d vertices, %d bones."), *Soldier->GetName(), LOD,
+				LODData.GetNumVertices(), LODData.RequiredBones.Num());
+		}
+
+		// Every texture of the pack: materials only report their textures once their shaders are compiled, which a
+		// commandlet without a renderer never does.
+		IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+		AssetRegistry.ScanPathsSynchronous({ SoldierRoot }, /*bForceRescan*/ false);
+		TArray<FAssetData> TextureAssets;
+		AssetRegistry.GetAssetsByPath(FName(SoldierRoot.LeftChop(1)), TextureAssets, /*bRecursive*/ true);
+		int32 Resized = 0;
+		for (const FAssetData& Asset : TextureAssets)
+		{
+			if (!Asset.IsInstanceOf(UTexture::StaticClass()))
+			{
+				continue;
+			}
+			UTexture* Texture = Cast<UTexture>(Asset.GetAsset());
+			if (Texture && Texture->MaxTextureSize != SoldierMaxTextureSize)
+			{
+				Texture->Modify();
+				Texture->MaxTextureSize = SoldierMaxTextureSize;
+				Texture->PostEditChange();
+				bOutOk &= SaveAsset(Texture);
+				++Resized;
+			}
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("  %d soldier textures capped at %d."), Resized, SoldierMaxTextureSize);
+
+		bOutOk &= SaveAsset(Skeleton);
+		bOutOk &= SaveAsset(Soldier);
+		return Soldier;
+	}
+
+	/**
+	 * BP_IronveilHero: AIronveilCharacter plus the Game Animation Sample's pawn interface, so the sample's anim
+	 * blueprint (run by UIronveilLocomotionDriver) can ask it for the movement each frame. Its one function refreshes
+	 * the LocomotionProperties variable from C++ and returns it.
+	 */
+	UBlueprint* MakeHeroBlueprint(USkeletalMesh* Body)
+	{
+		UClass* Interface = LoadObject<UClass>(nullptr, PawnInterfacePath);
+		UScriptStruct* PropertiesStruct = LoadObject<UScriptStruct>(nullptr, PropertiesStructPath);
+		if (!Interface || !PropertiesStruct)
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("Missing %s or %s; run Tools/ImportGameAnimationSample.ps1 first."), PawnInterfacePath, PropertiesStructPath);
+			return nullptr;
+		}
+
+		const FString Name = TEXT("BP_IronveilHero");
+		UPackage* Package = MakeFreshPackage(HeroRoot / Name);
+		UBlueprint* Blueprint = Package ? FKismetEditorUtilities::CreateBlueprint(AIronveilCharacter::StaticClass(), Package, *Name, BPTYPE_Normal,
+			UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass()) : nullptr;
+		if (!Blueprint)
+		{
+			return nullptr;
+		}
+
+		FEdGraphPinType PropertiesType;
+		PropertiesType.PinCategory = UEdGraphSchema_K2::PC_Struct;
+		PropertiesType.PinSubCategoryObject = PropertiesStruct;
+		if (!FBlueprintEditorUtils::AddMemberVariable(Blueprint, PropertiesVariableName, PropertiesType))
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("%s: could not add %s."), *Name, *PropertiesVariableName.ToString());
+			return nullptr;
+		}
+		// Rebuilt every frame, so never saved with an instance.
+		Blueprint->NewVariables.Last().PropertyFlags |= CPF_Transient;
+
+		if (!FBlueprintEditorUtils::ImplementNewInterface(Blueprint, Interface->GetClassPathName()))
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("%s: could not implement %s."), *Name, *Interface->GetName());
+			return nullptr;
+		}
+		UEdGraph* Graph = nullptr;
+		for (const FBPInterfaceDescription& Description : Blueprint->ImplementedInterfaces)
+		{
+			for (UEdGraph* Candidate : Description.Graphs)
+			{
+				if (Candidate && Candidate->GetFName() == PropertiesFunctionName)
+				{
+					Graph = Candidate;
+				}
+			}
+		}
+		TArray<UK2Node_FunctionEntry*> Entries;
+		if (Graph)
+		{
+			Graph->GetNodesOfClass(Entries);
+		}
+		if (Entries.Num() != 1)
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("%s: no %s graph with one entry from %s."), *Name, *PropertiesFunctionName.ToString(), *Interface->GetName());
+			return nullptr;
+		}
+
+		FGraphBuilder Build(*Graph);
+		UK2Node_FunctionResult* Result = FBlueprintEditorUtils::FindOrCreateFunctionResultNode(Entries[0]);
+		UK2Node_CallFunction* Refresh = Build.Add<UK2Node_CallFunction>(250, 0, [](UK2Node_CallFunction& Node)
+		{
+			Node.SetFromFunction(AIronveilCharacter::StaticClass()->FindFunctionByName(GET_FUNCTION_NAME_CHECKED(AIronveilCharacter, RefreshLocomotionProperties)));
+		});
+		if (!Result)
+		{
+			Build.Fail(TEXT("no result node"));
+			return nullptr;
+		}
+		Result->NodePosX = 600;
+		Build.Connect(Build.Pin(Entries[0], UEdGraphSchema_K2::PN_Then, EGPD_Output), Build.Pin(Refresh, UEdGraphSchema_K2::PN_Execute));
+		Build.Connect(Build.Pin(Refresh, UEdGraphSchema_K2::PN_Then, EGPD_Output), Build.Pin(Result, UEdGraphSchema_K2::PN_Execute));
+
+		UEdGraphPin* Answer = nullptr;
+		for (UEdGraphPin* Candidate : Result->Pins)
+		{
+			if (Candidate->Direction == EGPD_Input && Candidate->PinType.PinCategory == UEdGraphSchema_K2::PC_Struct)
+			{
+				Answer = Candidate;
+			}
+		}
+		if (!Answer)
+		{
+			Build.Fail(TEXT("the result node has no struct input"));
+			return nullptr;
+		}
+		Build.Connect(Build.Variable(PropertiesVariableName, 350, 150), Answer);
+		if (Build.HasFailed() || !CompileAndSave(Blueprint))
+		{
+			return nullptr;
+		}
+
+		// Everyone wears the soldier when it was imported; otherwise the C++ default mannequins stay.
+		if (Body)
+		{
+			UObject* Defaults = Blueprint->GeneratedClass->GetDefaultObject();
+			FArrayProperty* MeshesProperty = FindFProperty<FArrayProperty>(AIronveilCharacter::StaticClass(), TEXT("BodyMeshes"));
+			if (!MeshesProperty)
+			{
+				UE_LOG(LogIronveilContent, Error, TEXT("AIronveilCharacter has no BodyMeshes property."));
+				return nullptr;
+			}
+			TArray<TSoftObjectPtr<USkeletalMesh>>& Meshes = *MeshesProperty->ContainerPtrToValuePtr<TArray<TSoftObjectPtr<USkeletalMesh>>>(Defaults);
+			Meshes = { TSoftObjectPtr<USkeletalMesh>(Body) };
+			Defaults->MarkPackageDirty();
+			if (!SaveAsset(Blueprint))
+			{
+				return nullptr;
+			}
+		}
+		return Blueprint;
 	}
 }
 
@@ -531,42 +621,21 @@ int32 UIronveilContentCommandlet::Main(const FString& Params)
 		UE_LOG(LogIronveilContent, Error, TEXT("Missing %s; copy Epic's mannequin pack to Content/Characters first."), SkeletonPath);
 		return 1;
 	}
-
-	const FString MoverContent = FPaths::EnginePluginsDir() / TEXT("Experimental/MoverExamples/Content/");
-	if (!IFileManager::Get().DirectoryExists(*MoverContent))
+	UIKRetargeter* Retargeter = LoadObject<UIKRetargeter>(nullptr, RetargeterPath);
+	if (!Retargeter)
 	{
-		UE_LOG(LogIronveilContent, Error, TEXT("Missing %s (the engine's MoverExamples plugin content)."), *MoverContent);
+		UE_LOG(LogIronveilContent, Error, TEXT("Missing %s; run Tools/ImportGameAnimationSample.ps1 first."), RetargeterPath);
 		return 1;
 	}
-	FPackageName::RegisterMountPoint(MoverExamplesRoot, MoverContent);
 
 	bool bOk = true;
+	bOk &= BuildWeapon({ TEXT("Rifle"), TEXT("AIM") }, Skeleton, Retargeter);
+	bOk &= BuildWeapon({ TEXT("Pistol"), TEXT("Aim") }, Skeleton, Retargeter);
+	bool bSoldierOk = true;
+	USkeletalMesh* Soldier = PrepareSoldier(bSoldierOk);
+	bOk &= bSoldierOk;
+	bOk &= MakeHeroBlueprint(Soldier) != nullptr;
 
-	// Crouch: idle plus four directions, all on our skeleton.
-	TArray<FMoveSample> CrouchSamples;
-	UAnimSequence* CrouchIdle = ImportCrouchClip(TEXT("MM_Unarmed_Crouch_Idle"), Skeleton);
-	bOk &= CrouchIdle != nullptr;
-	AddIdleRow(CrouchSamples, CrouchIdle);
-	for (const FDirectionalClip& Entry : FourWayClips)
-	{
-		UAnimSequence* Clip = ImportCrouchClip(FString::Printf(TEXT("MM_Unarmed_Crouch_Walk_%s"), Entry.Suffix), Skeleton);
-		bOk &= Clip != nullptr;
-		CrouchSamples.Add({ Clip, Entry.Direction, CrouchSampleSpeed });
-		if (Entry.Direction == 180.f)
-		{
-			CrouchSamples.Add({ Clip, -180.f, CrouchSampleSpeed });
-		}
-	}
-	UBlendSpace* CrouchMove = bOk ? MakeMoveBlendSpace(TEXT("BS_Crouch_Move"), Skeleton, CrouchSamples, CrouchSampleSpeed) : nullptr;
-	bOk &= CrouchMove != nullptr;
-
-	if (CrouchMove)
-	{
-		bOk &= BuildWeapon({ TEXT("Rifle"), TEXT("AIM") }, Skeleton, CrouchMove);
-		bOk &= BuildWeapon({ TEXT("Pistol"), TEXT("Aim") }, Skeleton, CrouchMove);
-	}
-
-	FPackageName::UnRegisterMountPoint(MoverExamplesRoot, MoverContent);
 	UE_LOG(LogIronveilContent, Display, TEXT("IronveilContent %s."), bOk ? TEXT("finished") : TEXT("FAILED"));
 	return bOk ? 0 : 1;
 }

@@ -4,9 +4,14 @@
 #include "Combat/ArmorComponent.h"
 #include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
+#include "CanvasItem.h"
+#include "Components/CapsuleComponent.h"
 #include "Core/IronveilSettings.h"
 #include "Core/IronveilTestCommands.h"
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/GameMode.h"
 #include "GameModes/IronveilGameState.h"
 #include "Inventory/InventoryComponent.h"
@@ -27,6 +32,13 @@ namespace
 {
 	/** The scoreboard redraws at most this often; pings and counts change every few frames. */
 	constexpr float ScoreboardRefreshInterval = 0.25f;
+
+	// Teammate markers, in pixels at 1080 lines high (scaled with the screen), and their height over the capsule top.
+	constexpr float MarkerHalfWidth = 11.f;
+	constexpr float MarkerHeight = 14.f;
+	constexpr float MarkerNameGap = 6.f;
+	constexpr float MarkerNameScale = 1.4f;
+	constexpr float MarkerAboveHead = 30.f;
 
 	FText GetModeDisplayName(EIronveilTeamMode Mode)
 	{
@@ -233,6 +245,72 @@ void AIronveilHUD::BindToGameState()
 	{
 		BoundGameState = GameState;
 		EliminationHandle = GameState->OnEliminationReported.AddUObject(this, &ThisClass::HandleElimination);
+	}
+}
+
+void AIronveilHUD::DrawHUD()
+{
+	Super::DrawHUD();
+	DrawTeammateMarkers();
+}
+
+void AIronveilHUD::DrawTeammateMarkers()
+{
+	const AIronveilGameState* GameState = GetWorld()->GetGameState<AIronveilGameState>();
+	APlayerController* Viewer = GetOwningPlayerController();
+	const AIronveilPlayerState* ViewerState = Viewer ? Viewer->GetPlayerState<AIronveilPlayerState>() : nullptr;
+	if (!Canvas || !GameState || !ViewerState || GameState->GetTeamMode() == EIronveilTeamMode::FreeForAll || ViewerState->GetTeamId() == INDEX_NONE)
+	{
+		return;
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector ViewDirection = ViewRotation.Vector();
+	const AActor* Watched = Viewer->GetViewTarget();
+	const float Scale = Canvas->ClipY / 1080.f;
+	const FLinearColor Color = GetTeamDisplayColor(GameState->GetTeamMode(), ViewerState->GetTeamId());
+
+	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+	{
+		const AIronveilCharacter* Mate = *It;
+		const AIronveilPlayerState* MateState = Mate->GetPlayerState<AIronveilPlayerState>();
+		if (Mate == Watched || !Mate->IsAlive() || !MateState || MateState->GetTeamId() != ViewerState->GetTeamId())
+		{
+			continue;
+		}
+		const FVector Above = Mate->GetActorLocation() + FVector(0.f, 0.f, Mate->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + MarkerAboveHead);
+		if (FVector::DotProduct(Above - ViewLocation, ViewDirection) <= 0.f)
+		{
+			continue;
+		}
+		const FVector Screen = Canvas->Project(Above);
+
+		// A small downward-pointing triangle with its tip over the head.
+		FCanvasTriangleItem Marker(
+			FVector2D(Screen.X - MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
+			FVector2D(Screen.X + MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
+			FVector2D(Screen.X, Screen.Y), GWhiteTexture);
+		Marker.SetColor(Color);
+		Marker.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Marker);
+
+		if (FVector::Dist(ViewLocation, Above) < TeammateNameRange)
+		{
+			// Centred over the marker, its bottom a small gap above the triangle.
+			const FString NameText = MateState->GetPlayerName();
+			UFont* Font = GEngine->GetMediumFont();
+			const float TextScale = MarkerNameScale * Scale;
+			float TextWidth = 0.f;
+			float TextHeight = 0.f;
+			Canvas->TextSize(Font, NameText, TextWidth, TextHeight, TextScale, TextScale);
+			FCanvasTextItem Name(FVector2D(Screen.X - TextWidth * 0.5f, Screen.Y - (MarkerHeight + MarkerNameGap) * Scale - TextHeight),
+				FText::FromString(NameText), Font, IronveilUIStyle::TextColor);
+			Name.Scale = FVector2D(TextScale);
+			Name.EnableShadow(IronveilUIStyle::ShadowColor);
+			Canvas->DrawItem(Name);
+		}
 	}
 }
 
