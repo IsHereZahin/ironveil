@@ -22,6 +22,7 @@ class UMaterialInstanceDynamic;
 class USkeletalMesh;
 class USphereComponent;
 class USpringArmComponent;
+class UWeaponCarryComponent;
 enum class EWeaponSlot : uint8;
 struct FDamageResult;
 
@@ -104,6 +105,7 @@ public:
 	UHealthComponent* GetHealth() const { return Health; }
 	UArmorComponent* GetArmor() const { return Armor; }
 	UEquipmentComponent* GetEquipment() const { return Equipment; }
+	UWeaponCarryComponent* GetWeaponCarry() const { return WeaponCarry; }
 	UIronveilCharacterMovementComponent* GetIronveilMovement() const;
 
 	/**
@@ -112,7 +114,7 @@ public:
 	 */
 	bool IsViewedInFirstPerson() const { return bIsAiming && IsLocallyControlled() && IsPlayerControlled(); }
 
-	/** Cosmetic: the weapon now in hand decides how the body holds it (anim blueprint) and plays its equip motion. */
+	/** A weapon becomes the one in hand (its draw may still be under way). */
 	void HandleWeaponEquipped(const AIronveilWeapon& Weapon);
 
 	/** Cosmetic: plays an upper-body montage, stretched to Duration seconds when given. */
@@ -209,6 +211,10 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UEquipmentComponent> Equipment;
 
+	/** Where the carried weapons are on the body, and the hand moving them. Cosmetic. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UWeaponCarryComponent> WeaponCarry;
+
 	/** Server: past positions, so remote players' shots are judged against the hitboxes they saw. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<ULagCompensationComponent> LagCompensation;
@@ -228,9 +234,9 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
 	TArray<TSoftObjectPtr<USkeletalMesh>> BodyMeshes;
 
-	/** Used until a weapon names its own (FWeaponPresentation::CharacterAnimClass). */
+	/** The body's animation blueprint: every weapon's hold, and the hands changing weapon. */
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
-	TSoftClassPtr<UAnimInstance> DefaultAnimClass;
+	TSoftClassPtr<UAnimInstance> BodyAnimClass;
 
 	/** Falls played on death, picked by whether the body was moving backwards. */
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")

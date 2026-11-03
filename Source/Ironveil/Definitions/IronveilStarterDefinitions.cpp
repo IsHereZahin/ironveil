@@ -1,6 +1,5 @@
 #include "Definitions/IronveilStarterDefinitions.h"
 
-#include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Engine/StaticMesh.h"
 #include "Weapons/HitscanWeapon.h"
@@ -14,18 +13,38 @@ namespace
 	const TCHAR* RifleMeshPath = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle");
 	const TCHAR* PistolMeshPath = TEXT("/Game/Weapons/Pistol/Meshes/SM_Pistol.SM_Pistol");
 
-	/** Points a weapon at one of the generated animation sets ("Rifle" or "Pistol"). */
+	/** Points a weapon at one of the body's hold styles ("Rifle" or "Pistol") and that style's generated montages. */
 	void UseAnimationSet(FWeaponPresentation& Presentation, const TCHAR* Set)
 	{
 		const FString Root = TEXT("/Game/Characters/Animations");
-		Presentation.CharacterAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(FString::Printf(TEXT("%s/ABP_Ironveil%s.ABP_Ironveil%s_C"), *Root, Set, Set)));
+		Presentation.HoldStyle = Set;
 		auto MontagePath = [&Root, Set](const TCHAR* Action)
 		{
 			return TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(FString::Printf(TEXT("%s/AM_%s_%s.AM_%s_%s"), *Root, Set, Action, Set, Action)));
 		};
 		Presentation.FireMontage = MontagePath(TEXT("Fire"));
 		Presentation.ReloadMontage = MontagePath(TEXT("Reload"));
-		Presentation.EquipMontage = MontagePath(TEXT("Equip"));
+	}
+
+	// Carry spots, in the body's rest pose (X to the body's left, Y forward, Z up), fitted to the soldier from Fab and
+	// the mannequins, which share one rig. The models' pivots are their grips, with the barrel along +Y.
+
+	/**
+	 * Slung across the back: grip behind the right hip, muzzle up past the left shoulder, flat against the vest. It
+	 * rides on spine_04, the bone the soldier's vest back is skinned to, so it turns exactly as the vest does.
+	 */
+	void CarryOnBack(FWeaponPresentation& Presentation)
+	{
+		Presentation.CarryBone = TEXT("spine_04");
+		Presentation.CarryTransform = FTransform(FRotator(0.f, -90.f, -55.f), FVector(-8.f, -21.f, 118.f));
+	}
+
+	/** Muzzle down in the right thigh holster, where the soldier's own pistol sits. */
+	void CarryInThighHolster(FWeaponPresentation& Presentation)
+	{
+		Presentation.CarryBone = TEXT("thigh_r");
+		Presentation.CarryTransform = FTransform(FRotator(0.f, 0.f, 90.f), FVector(-22.7f, -2.3f, 86.f));
+		Presentation.CarriedBodyPart = TEXT("M_Pistol");
 	}
 }
 
@@ -52,6 +71,7 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Firing.MagazineSize = 30;
 	Firing.ReloadDuration = 2.1f;
 	Firing.EquipDuration = 0.4f;
+	Firing.HolsterDuration = 0.35f;
 	Firing.MaxRange = 15000.f;
 
 	Damage.BaseDamage = 20.f;
@@ -71,6 +91,7 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
+	CarryOnBack(Presentation);
 	Presentation.ScopeZoomLevels = { 2.f, 4.f };
 }
 
@@ -86,6 +107,7 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Firing.MagazineSize = 12;
 	Firing.ReloadDuration = 1.5f;
 	Firing.EquipDuration = 0.25f;
+	Firing.HolsterDuration = 0.25f;
 	Firing.MaxRange = 8000.f;
 
 	Damage.BaseDamage = 26.f;
@@ -106,6 +128,7 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Presentation.PlaceholderColor = FLinearColor(0.32f, 0.32f, 0.36f);
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(PistolMeshPath));
 	UseAnimationSet(Presentation, TEXT("Pistol"));
+	CarryInThighHolster(Presentation);
 	Presentation.ScopeZoomLevels = { 1.25f };
 }
 
@@ -120,6 +143,7 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Firing.MagazineSize = 25;
 	Firing.ReloadDuration = 1.8f;
 	Firing.EquipDuration = 0.35f;
+	Firing.HolsterDuration = 0.3f;
 	Firing.MaxRange = 9000.f;
 
 	Damage.BaseDamage = 15.f;
@@ -142,6 +166,7 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
 	Presentation.WorldMeshScale = 0.85f;
 	UseAnimationSet(Presentation, TEXT("Rifle"));
+	CarryOnBack(Presentation);
 	Presentation.ScopeZoomLevels = { 1.5f };
 }
 

@@ -8,6 +8,7 @@
 #include "Items/AmmoDefinition.h"
 #include "Net/UnrealNetwork.h"
 #include "Weapons/IronveilWeapon.h"
+#include "Weapons/WeaponCarryComponent.h"
 
 namespace
 {
@@ -145,6 +146,10 @@ void UEquipmentComponent::HandleOwnerDeath()
 		Weapon->StopFire();
 		Weapon->OnUnequipped();
 	}
+	if (UWeaponCarryComponent* Carry = GetCarry())
+	{
+		Carry->HideAll();
+	}
 }
 
 int32 UEquipmentComponent::GetReserveAmmo(TSubclassOf<UAmmoDefinition> AmmoType) const
@@ -166,6 +171,41 @@ int32 UEquipmentComponent::ConsumeReserveAmmo(TSubclassOf<UAmmoDefinition> AmmoT
 AIronveilCharacter* UEquipmentComponent::GetOwningCharacter() const
 {
 	return Cast<AIronveilCharacter>(GetOwner());
+}
+
+UWeaponCarryComponent* UEquipmentComponent::GetCarry() const
+{
+	const AIronveilCharacter* Character = GetOwningCharacter();
+	return Character ? Character->GetWeaponCarry() : nullptr;
+}
+
+void UEquipmentComponent::Holster(AIronveilWeapon& Weapon)
+{
+	Weapon.OnHolstered(GetOwningCharacter());
+	if (UWeaponCarryComponent* Carry = GetCarry())
+	{
+		Carry->Stow(&Weapon);
+	}
+}
+
+void UEquipmentComponent::DrawShownWeapon(AIronveilWeapon* Previous)
+{
+	// The old weapon goes away first: the new one is ready after both its holster time and its own equip time.
+	AIronveilWeapon* NewWeapon = ShownWeapon.Get();
+	const float PutAwaySeconds = Previous ? Previous->GetHolsterDuration() : 0.f;
+	if (Previous)
+	{
+		Previous->StopFire();
+		Previous->OnUnequipped();
+	}
+	if (NewWeapon)
+	{
+		NewWeapon->OnEquipped(GetOwningCharacter(), PutAwaySeconds);
+	}
+	if (UWeaponCarryComponent* Carry = GetCarry())
+	{
+		Carry->Switch(NewWeapon, PutAwaySeconds, NewWeapon ? NewWeapon->GetEquipDuration() : 0.f);
+	}
 }
 
 UInventoryComponent* UEquipmentComponent::GetInventory() const
@@ -269,7 +309,7 @@ AIronveilWeapon* UEquipmentComponent::SpawnHolstered(TSubclassOf<UWeaponDefiniti
 
 	Weapon->InitializeFromDefinition(Definition);
 	Weapon->FinishSpawning(SpawnTransform);
-	Weapon->OnHolstered(Character);
+	Holster(*Weapon);
 	return Weapon;
 }
 
@@ -290,17 +330,14 @@ void UEquipmentComponent::ApplyActiveWeapon(AIronveilWeapon* NewWeapon)
 {
 	AIronveilCharacter* Character = GetOwningCharacter();
 	AIronveilWeapon* Previous = ShownWeapon.Get();
-	if (Previous && Previous != NewWeapon)
-	{
-		Previous->StopFire();
-		Previous->OnUnequipped();
-	}
-
 	ActiveWeapon = NewWeapon;
 	ShownWeapon = NewWeapon;
+	if (NewWeapon != Previous)
+	{
+		DrawShownWeapon(Previous);
+	}
 	if (NewWeapon && NewWeapon != Previous)
 	{
-		NewWeapon->OnEquipped(Character);
 		PreferredSlot = GetSlotOf(NewWeapon);
 	}
 
@@ -333,13 +370,12 @@ void UEquipmentComponent::DestroyAllWeapons()
 
 void UEquipmentComponent::OnRep_SlotWeapons()
 {
-	// Carried weapons ride along holstered; only the one in hand is shown.
-	AIronveilCharacter* Character = GetOwningCharacter();
+	// Carried weapons ride along at their carry spots; only the one in hand can fire.
 	for (AIronveilWeapon* Weapon : SlotWeapons)
 	{
 		if (Weapon && Weapon != ShownWeapon.Get())
 		{
-			Weapon->OnHolstered(Character);
+			Holster(*Weapon);
 		}
 	}
 }
@@ -353,24 +389,17 @@ void UEquipmentComponent::OnRep_ActiveWeapon()
 	}
 
 	AIronveilCharacter* Character = GetOwningCharacter();
-	if (AIronveilWeapon* Previous = ShownWeapon.Get())
-	{
-		Previous->StopFire();
-		Previous->OnUnequipped();
-	}
+	AIronveilWeapon* Previous = ShownWeapon.Get();
 	ShownWeapon = ActiveWeapon;
 	UE_LOG(LogIronveil, VeryVerbose, TEXT("Equipment: %s draws %s."), *GetNameSafe(Character),
 		ActiveWeapon ? *GetNameSafe(ActiveWeapon->GetDefinitionClass().Get()) : TEXT("nothing"));
-	if (ActiveWeapon)
-	{
-		// OnEquipped attaches the weapon here too and, on the owning client, starts the predicted equip time.
-		ActiveWeapon->OnEquipped(Character);
+	// OnEquipped attaches the weapon here too and, on the owning client, starts the predicted equip time.
+	DrawShownWeapon(Previous);
 
-		// A weapon that arrives after its owner died (late join, slow packets) must stay hidden.
-		if (Character && !Character->IsAlive())
-		{
-			ActiveWeapon->OnUnequipped();
-		}
+	// A weapon that arrives after its owner died (late join, slow packets) must stay hidden.
+	if (Character && !Character->IsAlive())
+	{
+		HandleOwnerDeath();
 	}
 	OnActiveWeaponChanged.Broadcast(ActiveWeapon);
 }

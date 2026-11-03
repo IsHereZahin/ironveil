@@ -33,14 +33,15 @@
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
+#include "Weapons/WeaponCarryComponent.h"
 #include "Weapons/WeaponDefinition.h"
 
 namespace
 {
-	// Epic's sample mannequins (Content/Characters/Mannequins) and the generated rifle animation blueprint.
+	// Epic's sample mannequins (Content/Characters/Mannequins) and the generated body animation blueprint.
 	const TCHAR* MannyMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
 	const TCHAR* QuinnMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple");
-	const TCHAR* RifleAnimClassPath = TEXT("/Game/Characters/Animations/ABP_IronveilRifle.ABP_IronveilRifle_C");
+	const TCHAR* BodyAnimClassPath = TEXT("/Game/Characters/Animations/ABP_IronveilBody.ABP_IronveilBody_C");
 	const TCHAR* DeathForwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01");
 	const TCHAR* DeathBackwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Back_01.MM_Death_Back_01");
 
@@ -196,11 +197,12 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	Armor = CreateDefaultSubobject<UArmorComponent>(TEXT("Armor"));
 	Equipment = CreateDefaultSubobject<UEquipmentComponent>(TEXT("Equipment"));
+	WeaponCarry = CreateDefaultSubobject<UWeaponCarryComponent>(TEXT("WeaponCarry"));
 	LagCompensation = CreateDefaultSubobject<ULagCompensationComponent>(TEXT("LagCompensation"));
 
 	BodyMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(MannyMeshPath)));
 	BodyMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(QuinnMeshPath)));
-	DefaultAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(RifleAnimClassPath));
+	BodyAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(BodyAnimClassPath));
 	DeathForwardAnimation = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(DeathForwardPath));
 	DeathBackwardAnimation = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(DeathBackwardPath));
 }
@@ -310,9 +312,12 @@ void AIronveilCharacter::ApplyViewpoint()
 	// follows. Choosing per machine keeps a spectator's view of this body (and of its weapon) intact.
 	const bool bFirstPerson = IsViewedInFirstPerson();
 	GetMesh()->SetOwnerNoSee(bFirstPerson);
-	if (AIronveilWeapon* Weapon = Equipment->GetActiveWeapon())
+	for (int32 Slot = 0; Slot < static_cast<int32>(EWeaponSlot::Count); ++Slot)
 	{
-		Weapon->ApplyViewpoint(bFirstPerson);
+		if (AIronveilWeapon* Weapon = Equipment->GetWeaponInSlot(static_cast<EWeaponSlot>(Slot)))
+		{
+			Weapon->ApplyViewpoint(bFirstPerson);
+		}
 	}
 }
 
@@ -705,26 +710,11 @@ void AIronveilCharacter::SetAiming(bool bNewAiming)
 	}
 }
 
-void AIronveilCharacter::HandleWeaponEquipped(const AIronveilWeapon& Weapon)
+void AIronveilCharacter::HandleWeaponEquipped(const AIronveilWeapon& /*Weapon*/)
 {
-	const UWeaponDefinition* Definition = Weapon.GetDefinition();
-	if (GetNetMode() == NM_DedicatedServer || bDeathPlayed || !Definition)
-	{
-		return;
-	}
-
-	// Each weapon carries its own set of animations (how it is held, walked and run with).
-	UClass* AnimClass = Definition->Presentation.CharacterAnimClass.LoadSynchronous();
-	if (!AnimClass)
-	{
-		AnimClass = DefaultAnimClass.LoadSynchronous();
-	}
-	if (AnimClass && GetMesh()->GetAnimClass() != AnimClass)
-	{
-		GetMesh()->SetAnimInstanceClass(AnimClass);
-	}
+	// Each weapon's scope opens at its own first magnification. How the body holds the weapon follows the hand
+	// (UWeaponCarryComponent, UIronveilAnimInstance).
 	ScopeZoomIndex = 0;
-	PlayWeaponMontage(Definition->Presentation.EquipMontage, Definition->Firing.EquipDuration);
 }
 
 void AIronveilCharacter::PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage, float Duration)
@@ -831,11 +821,13 @@ void AIronveilCharacter::ApplyAppearance()
 		{
 			Body->SetSkeletalMeshAsset(BodyMesh);
 			BodyMaterials.Reset();
+			// Carried weapons sit on the new body's bones, and its own parts show or hide anew.
+			WeaponCarry->Refresh();
 		}
 	}
 	if (!Body->GetAnimClass() && !bDeathPlayed)
 	{
-		if (UClass* AnimClass = DefaultAnimClass.LoadSynchronous())
+		if (UClass* AnimClass = BodyAnimClass.LoadSynchronous())
 		{
 			Body->SetAnimInstanceClass(AnimClass);
 		}

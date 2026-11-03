@@ -10,10 +10,11 @@
  *
  *   UnrealEditor-Cmd.exe Ironveil.uproject -run=IronveilContent -unattended -nullrhi
  *
- * In /Game/Characters/Animations: the fire/reload/equip montages from Epic's mannequin clips, and the rifle and pistol
- * body anim blueprints (parent UIronveilAnimInstance), which copy the motion-matched pose from the hero's locomotion
- * driver and hold the weapon on top. In /Game/Characters/Hero: BP_IronveilHero, AIronveilCharacter plus the sample's
- * pawn interface. Every run replaces the assets it owns and touches nothing else.
+ * In /Game/Characters/Animations: the fire and reload montages from Epic's mannequin clips, and the body's anim
+ * blueprint ABP_IronveilBody (parent UIronveilAnimInstance), which copies the motion-matched pose from the hero's
+ * locomotion driver and holds the weapon on top, in the rifle's or the pistol's hold style. In /Game/Characters/Hero:
+ * BP_IronveilHero, AIronveilCharacter plus the sample's pawn interface. Every run replaces the assets it owns and
+ * touches nothing else.
  */
 UCLASS()
 class UIronveilContentCommandlet : public UCommandlet

@@ -7,7 +7,6 @@
 
 class AIronveilWeapon;
 class UAmmoDefinition;
-class UAnimInstance;
 class UAnimMontage;
 class USoundBase;
 class UStaticMesh;
@@ -57,8 +56,13 @@ struct IRONVEIL_API FWeaponFiringStats
 	UPROPERTY(EditDefaultsOnly, Category = "Firing", meta = (ClampMin = "0.0", Units = "s"))
 	float ReloadDuration = 2.f;
 
+	/** Bringing the weapon from where it is carried to the hand, ready to fire. */
 	UPROPERTY(EditDefaultsOnly, Category = "Firing", meta = (ClampMin = "0.0", Units = "s"))
 	float EquipDuration = 0.4f;
+
+	/** Putting the weapon back where it is carried; the next weapon's equip time starts after it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Firing", meta = (ClampMin = "0.0", Units = "s"))
+	float HolsterDuration = 0.3f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Firing", meta = (ClampMin = "100.0", Units = "cm"))
 	float MaxRange = 15000.f;
@@ -167,19 +171,34 @@ struct IRONVEIL_API FWeaponPresentation
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	FLinearColor PlaceholderColor = FLinearColor(0.08f, 0.08f, 0.09f);
 
-	/** The character's animation blueprint while this weapon is in hand (how the body holds and carries it). */
+	/** How the body holds this weapon: one of the body anim blueprint's hold styles (UIronveilAnimInstance::HoldStyles). */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
-	TSoftClassPtr<UAnimInstance> CharacterAnimClass;
+	FName HoldStyle = TEXT("Rifle");
 
-	/** Upper-body montages, stretched to the weapon's reload and equip times. */
+	/** Upper-body montages; the reload is stretched to the weapon's reload time. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<UAnimMontage> FireMontage;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<UAnimMontage> ReloadMontage;
 
+	/** The body bone the weapon rides on while carried but not in hand (across the back, in a thigh holster). */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
-	TSoftObjectPtr<UAnimMontage> EquipMontage;
+	FName CarryBone;
+
+	/**
+	 * Where the model's pivot (its grip) sits while carried, in the body's rest pose and component space (X to the
+	 * body's left, Y forward, Z up). It then moves with CarryBone. The hand reaches here to draw and put away.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	FTransform CarryTransform;
+
+	/**
+	 * A material slot of the body that already shows this weapon carried (the soldier's holstered pistol). On a body
+	 * with it, that part stands in for the model while carried and is hidden while the weapon is out.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	FName CarriedBodyPart;
 
 	/** Magnifications the scope steps through with Zoom; it opens at the first. Values above 1. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")

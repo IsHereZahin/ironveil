@@ -9,6 +9,7 @@ class AIronveilCharacter;
 class AIronveilWeapon;
 class UAmmoDefinition;
 class UInventoryComponent;
+class UWeaponCarryComponent;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FActiveWeaponChangedEvent, AIronveilWeapon* /*NewWeapon*/);
 
@@ -18,6 +19,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FActiveWeaponChangedEvent, AIronveilWeapon* 
  * inventory, so each keeps its own magazine. Only the active weapon is shown and can fire.
  *
  * Switching is predicted: the controlling client switches at once and tells the server, which replicates the result.
+ * The old weapon's holster time and the new one's equip time pass before the new one can fire; the character's
+ * UWeaponCarryComponent shows the hands making the change.
  */
 UCLASS(ClassGroup = (Weapons), meta = (BlueprintSpawnableComponent))
 class IRONVEIL_API UEquipmentComponent : public UActorComponent
@@ -42,7 +45,7 @@ public:
 	/** The next occupied slot after the active one. */
 	void EquipNextWeapon();
 
-	/** Stops all weapon activity and hides the weapon. Phase 5: drop it as loot instead. */
+	/** Stops all weapon activity and hides the carried weapons. Phase 5: drop them as loot instead. */
 	void HandleOwnerDeath();
 
 	/** Reserve ammo available to the active weapon. */
@@ -59,6 +62,7 @@ protected:
 
 private:
 	AIronveilCharacter* GetOwningCharacter() const;
+	UWeaponCarryComponent* GetCarry() const;
 	UInventoryComponent* GetInventory() const;
 	bool HasOwnerAuthority() const;
 
@@ -70,6 +74,10 @@ private:
 	void EquipPreferredWeapon();
 	/** Holsters what this machine shows in hand and draws NewWeapon. Runs on the server and, predicted, on the owner. */
 	void ApplyActiveWeapon(AIronveilWeapon* NewWeapon);
+	/** A carried weapon that is not in hand: attached to the owner and placed at its carry spot. */
+	void Holster(AIronveilWeapon& Weapon);
+	/** ShownWeapon has just replaced Previous: puts Previous away and draws the new one, with their timings. */
+	void DrawShownWeapon(AIronveilWeapon* Previous);
 	void DestroyAllWeapons();
 
 	UFUNCTION(Server, Reliable)

@@ -1,13 +1,18 @@
 #include "IronveilContentCommandlet.h"
 
 #include "AnimGraphNode_BlendListByBool.h"
+#include "AnimGraphNode_BlendListByInt.h"
 #include "AnimGraphNode_LayeredBoneBlend.h"
+#include "AnimGraphNode_ModifyBone.h"
 #include "AnimGraphNode_RetargetPoseFromMesh.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_RotationOffsetBlendSpace.h"
+#include "AnimGraphNode_SaveCachedPose.h"
 #include "AnimGraphNode_SequencePlayer.h"
 #include "AnimGraphNode_Slot.h"
 #include "AnimGraphNode_TwoBoneIK.h"
+#include "AnimGraphNode_UseCachedPose.h"
+#include "BoneControllers/AnimNode_ModifyBone.h"
 #include "BoneControllers/AnimNode_TwoBoneIK.h"
 #include "AnimNodes/AnimNode_RetargetPoseFromMesh.h"
 #include "Animation/AimOffsetBlendSpace.h"
@@ -94,6 +99,10 @@ namespace
 	const FName RightHandBone = TEXT("hand_r");
 	const FName LeftHandBone = TEXT("hand_l");
 	const FName LeftElbowBone = TEXT("lowerarm_l");
+	/** The left arm's root: its own layer, so it can hang free while the right hand changes weapon. */
+	const FName LeftArmRootBone = TEXT("clavicle_l");
+	/** How long the body takes to ease from one weapon's hold to the next's. */
+	constexpr float HoldStyleBlendTime = 0.25f;
 
 	/** One weapon's clips in Epic's mannequin pack; the rifle and pistol folders are named slightly differently. */
 	struct FWeaponClipSet
@@ -266,9 +275,10 @@ namespace
 		return SaveAsset(Blueprint);
 	}
 
-	struct FWeaponGraphAssets
+	/** One hold style: a weapon's clips from Epic's mannequin pack. */
+	struct FHoldStyleAssets
 	{
-		UIKRetargeter* Retargeter = nullptr;
+		FName Name;
 		/** The weapon held up to aim: the upper body's pose while not sprinting. */
 		UAnimSequence* AimPose = nullptr;
 		/** The weapon carried at a run: the upper body's motion while sprinting. */
@@ -277,7 +287,7 @@ namespace
 		/** Where the left hand holds the weapon, in the right hand's space (measured from AimPose). */
 		FVector LeftHandInRightHand = FVector::ZeroVector;
 
-		bool IsComplete() const { return Retargeter && AimPose && RunPose && AimOffset; }
+		bool IsComplete() const { return AimPose && RunPose && AimOffset; }
 	};
 
 	/** A bone's component-space transform in the first frame of a clip, built up from its parents. */
@@ -294,14 +304,53 @@ namespace
 		return Result;
 	}
 
-	/**
-	 * The body's graph, left to right: the whole body copied from the motion-matching driver through the retargeter,
-	 * the upper body from spine_01 up replaced by the weapon held up (or carried, while sprinting) with the montage slot
-	 * so fire, reload and equip move only the arms, then the aim offset for looking up and down.
-	 */
-	UAnimBlueprint* MakeAnimBlueprint(const FString& Name, USkeleton* Skeleton, const FWeaponGraphAssets& Assets)
+	/** Sets an input pin's default value, as typing it into the node would. */
+	void SetPinDefault(FGraphBuilder& Build, UEdGraphNode* Node, FName PinName, const FString& Value)
 	{
-		UPackage* Package = Assets.IsComplete() ? MakeFreshPackage(OutputRoot / Name) : nullptr;
+		if (UEdGraphPin* Pin = Build.Pin(Node, PinName))
+		{
+			Node->GetSchema()->TrySetDefaultValue(*Pin, Value);
+		}
+	}
+
+	/** A "blend poses by int" with one input per hold style, picked by HoldStyleIndex and eased between. */
+	UAnimGraphNode_BlendListByInt* AddHoldStyleBlend(FGraphBuilder& Build, int32 X, int32 Y, int32 StyleCount)
+	{
+		UAnimGraphNode_BlendListByInt* Blend = Build.Add<UAnimGraphNode_BlendListByInt>(X, Y, [](UAnimGraphNode_BlendListByInt&) {});
+		auto CountInputs = [Blend]()
+		{
+			return Blend->Pins.FilterByPredicate([](const UEdGraphPin* Pin)
+			{
+				return Pin->Direction == EGPD_Input && Pin->PinName.ToString().StartsWith(TEXT("BlendPose_"));
+			}).Num();
+		};
+		while (CountInputs() < StyleCount)
+		{
+			Blend->AddPinToBlendList();
+		}
+		for (int32 Index = 0; Index < StyleCount; ++Index)
+		{
+			SetPinDefault(Build, Blend, *FString::Printf(TEXT("BlendTime_%d"), Index), FString::SanitizeFloat(HoldStyleBlendTime));
+		}
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, HoldStyleIndex), X - 250, Y - 100), Build.Pin(Blend, TEXT("ActiveChildIndex")));
+		return Blend;
+	}
+
+	/**
+	 * ABP_IronveilBody, the body's graph, left to right:
+	 * - the whole body, copied from the motion-matching driver through the retargeter;
+	 * - per hold style, the weapon held up (or carried, while sprinting); the hold style in use eased in; the montage
+	 *   slot, so fire and reload move the arms only;
+	 * - that upper body laid over the moving body from spine_01, with the left arm on its own layer so it can hang free
+	 *   while the weapon changes;
+	 * - the hold style's aim offset for looking up and down;
+	 * - the right hand turned and placed by IK when it reaches to where a weapon is carried (UWeaponCarryComponent);
+	 * - the left hand kept on the weapon by IK.
+	 */
+	UAnimBlueprint* MakeBodyAnimBlueprint(USkeleton* Skeleton, UIKRetargeter* Retargeter, const TArray<FHoldStyleAssets>& Styles)
+	{
+		const FString Name = TEXT("ABP_IronveilBody");
+		UPackage* Package = (Retargeter && !Styles.IsEmpty()) ? MakeFreshPackage(OutputRoot / Name) : nullptr;
 		if (!Package)
 		{
 			return nullptr;
@@ -329,122 +378,206 @@ namespace
 		}
 
 		FGraphBuilder Build(*Graph);
+		const int32 StyleCount = Styles.Num();
 
 		// The whole body, from the motion-matching driver. The node's settings are private to its editor class.
-		UAnimGraphNode_RetargetPoseFromMesh* Retarget = Build.Add<UAnimGraphNode_RetargetPoseFromMesh>(-1300, -150, [&Assets, &Build](UAnimGraphNode_RetargetPoseFromMesh& Node)
+		UAnimGraphNode_RetargetPoseFromMesh* Retarget = Build.Add<UAnimGraphNode_RetargetPoseFromMesh>(-2400, -300, [Retargeter, &Build](UAnimGraphNode_RetargetPoseFromMesh& Node)
 		{
-			FStructProperty* NodeProperty = FindFProperty<FStructProperty>(UAnimGraphNode_RetargetPoseFromMesh::StaticClass(), TEXT("Node"));
-			FAnimNode_RetargetPoseFromMesh* Settings = NodeProperty ? NodeProperty->ContainerPtrToValuePtr<FAnimNode_RetargetPoseFromMesh>(&Node) : nullptr;
-			if (!Settings)
+			if (FAnimNode_RetargetPoseFromMesh* Settings = Build.Settings<FAnimNode_RetargetPoseFromMesh>(Node))
 			{
-				Build.Fail(TEXT("UAnimGraphNode_RetargetPoseFromMesh has no Node property"));
-				return;
+				Settings->RetargetFrom = ERetargetSourceMode::CustomSkeletalMeshComponent;
+				Settings->IKRetargeterAsset = Retargeter;
 			}
-			Settings->RetargetFrom = ERetargetSourceMode::CustomSkeletalMeshComponent;
-			Settings->IKRetargeterAsset = Assets.Retargeter;
 		});
 		Retarget->ReconstructNode();
-		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LocomotionSource), -1600, -100), Build.Pin(Retarget, TEXT("SourceMeshComponent")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LocomotionSource), -2700, -250), Build.Pin(Retarget, TEXT("SourceMeshComponent")));
 
-		// Upper body: the weapon held up, or carried while sprinting, with the montage slot for the arms.
-		UAnimGraphNode_SequencePlayer* RunPose = Build.Add<UAnimGraphNode_SequencePlayer>(-1600, 250, [&Assets](UAnimGraphNode_SequencePlayer& Node)
+		// Upper body: each style's weapon held up, or carried while sprinting; the style in hand; the montage slot.
+		UAnimGraphNode_BlendListByInt* StylePose = AddHoldStyleBlend(Build, -2100, 300, StyleCount);
+		for (int32 Index = 0; Index < StyleCount; ++Index)
 		{
-			Node.SetAnimationAsset(Assets.RunPose);
-		});
-		UAnimGraphNode_SequencePlayer* AimPose = Build.Add<UAnimGraphNode_SequencePlayer>(-1600, 450, [&Assets](UAnimGraphNode_SequencePlayer& Node)
-		{
-			Node.SetAnimationAsset(Assets.AimPose);
-		});
-		UAnimGraphNode_BlendListByBool* UpperPose = Build.Add<UAnimGraphNode_BlendListByBool>(-1300, 300, [](UAnimGraphNode_BlendListByBool&) {});
-		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsSprinting), -1550, 150), Build.Pin(UpperPose, TEXT("bActiveValue")));
-		Build.Connect(Build.PoseOut(RunPose), Build.Pin(UpperPose, TEXT("BlendPose_0")));
-		Build.Connect(Build.PoseOut(AimPose), Build.Pin(UpperPose, TEXT("BlendPose_1")));
+			const FHoldStyleAssets& Style = Styles[Index];
+			const int32 Y = 200 + Index * 500;
+			UAnimGraphNode_SequencePlayer* RunPose = Build.Add<UAnimGraphNode_SequencePlayer>(-3000, Y, [&Style](UAnimGraphNode_SequencePlayer& Node)
+			{
+				Node.SetAnimationAsset(Style.RunPose);
+			});
+			UAnimGraphNode_SequencePlayer* AimPose = Build.Add<UAnimGraphNode_SequencePlayer>(-3000, Y + 200, [&Style](UAnimGraphNode_SequencePlayer& Node)
+			{
+				Node.SetAnimationAsset(Style.AimPose);
+			});
+			UAnimGraphNode_BlendListByBool* SprintOrAim = Build.Add<UAnimGraphNode_BlendListByBool>(-2600, Y + 50, [](UAnimGraphNode_BlendListByBool&) {});
+			Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsSprinting), -2850, Y - 100), Build.Pin(SprintOrAim, TEXT("bActiveValue")));
+			Build.Connect(Build.PoseOut(RunPose), Build.Pin(SprintOrAim, TEXT("BlendPose_0")));
+			Build.Connect(Build.PoseOut(AimPose), Build.Pin(SprintOrAim, TEXT("BlendPose_1")));
+			Build.Connect(Build.PoseOut(SprintOrAim), Build.Pin(StylePose, *FString::Printf(TEXT("BlendPose_%d"), Index)));
+		}
 
-		UAnimGraphNode_Slot* Slot = Build.Add<UAnimGraphNode_Slot>(-1000, 300, [](UAnimGraphNode_Slot& Node)
+		UAnimGraphNode_Slot* Slot = Build.Add<UAnimGraphNode_Slot>(-1800, 300, [](UAnimGraphNode_Slot& Node)
 		{
 			Node.Node.SlotName = FAnimSlotGroup::DefaultSlotName;
 		});
-		Build.Connect(Build.PoseOut(UpperPose), Build.Pin(Slot, TEXT("Source")));
+		Build.Connect(Build.PoseOut(StylePose), Build.Pin(Slot, TEXT("Source")));
 
-		UAnimGraphNode_LayeredBoneBlend* Layered = Build.Add<UAnimGraphNode_LayeredBoneBlend>(-700, 0, [](UAnimGraphNode_LayeredBoneBlend& Node)
+		// The upper body feeds two layers below, so it is evaluated once and shared.
+		UAnimGraphNode_SaveCachedPose* WeaponPose = Build.Add<UAnimGraphNode_SaveCachedPose>(-1500, 300, [](UAnimGraphNode_SaveCachedPose& Node)
+		{
+			Node.CacheName = TEXT("WeaponUpperBody");
+		});
+		Build.Connect(Build.PoseOut(Slot), Build.Pin(WeaponPose, TEXT("Pose")));
+		auto UseCached = [&Build](UAnimGraphNode_SaveCachedPose* Saved, int32 X, int32 Y)
+		{
+			return Build.Add<UAnimGraphNode_UseCachedPose>(X, Y, [Saved](UAnimGraphNode_UseCachedPose& Node)
+			{
+				Node.SaveCachedPoseNode = Saved;
+			});
+		};
+
+		UAnimGraphNode_LayeredBoneBlend* Layered = Build.Add<UAnimGraphNode_LayeredBoneBlend>(-1000, 0, [](UAnimGraphNode_LayeredBoneBlend& Node)
 		{
 			// Mesh space: the chest keeps the weapon pose's upright facing (toward the view) whatever the hips do; the
 			// blend depth spreads the turn between hips and chest over the lower spine.
 			Node.Node.bMeshSpaceRotationBlend = true;
-			if (Node.Node.LayerSetup.Num() > 0)
+			Node.Node.AddPose();
+			if (Node.Node.LayerSetup.Num() == 2)
 			{
-				FBranchFilter Filter;
-				Filter.BoneName = UpperBodyRootBone;
-				Filter.BlendDepth = UpperBodyBlendDepth;
-				Node.Node.LayerSetup[0].BranchFilters.Add(Filter);
+				FBranchFilter UpperBody;
+				UpperBody.BoneName = UpperBodyRootBone;
+				UpperBody.BlendDepth = UpperBodyBlendDepth;
+				Node.Node.LayerSetup[0].BranchFilters.Add(UpperBody);
+				// A later layer takes over the bones it names: the left arm, weighted on its own.
+				FBranchFilter LeftArm;
+				LeftArm.BoneName = LeftArmRootBone;
+				Node.Node.LayerSetup[1].BranchFilters.Add(LeftArm);
 			}
 		});
-		Build.Connect(Build.PoseOut(Retarget), Build.Pin(Layered, TEXT("BasePose")));
-		Build.Connect(Build.PoseOut(Slot), Build.Pin(Layered, TEXT("BlendPoses_0")));
-
-		// Look up and down.
-		UAnimGraphNode_RotationOffsetBlendSpace* Aim = Build.Add<UAnimGraphNode_RotationOffsetBlendSpace>(-400, 0, [&Assets](UAnimGraphNode_RotationOffsetBlendSpace& Node)
+		if (Layered->Node.LayerSetup.Num() != 2)
 		{
-			Node.SetAnimationAsset(Assets.AimOffset);
-		});
-		Build.Connect(Build.PoseOut(Layered), Build.Pin(Aim, TEXT("BasePose")));
-		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, AimPitchNormalized), -650, 250), Build.Pin(Aim, TEXT("Y")));
+			Build.Fail(TEXT("the layered blend did not get its left-arm layer"));
+		}
+		Build.Connect(Build.PoseOut(Retarget), Build.Pin(Layered, TEXT("BasePose")));
+		Build.Connect(Build.PoseOut(UseCached(WeaponPose, -1300, 150)), Build.Pin(Layered, TEXT("BlendPoses_0")));
+		Build.Connect(Build.PoseOut(UseCached(WeaponPose, -1300, 350)), Build.Pin(Layered, TEXT("BlendPoses_1")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LeftArmWeaponWeight), -1300, 500), Build.Pin(Layered, TEXT("BlendWeights_1")));
 
-		// The left hand stays on the weapon wherever the right hand holds it (the same grip as in the aim pose).
-		UAnimGraphNode_TwoBoneIK* LeftHand = Build.Add<UAnimGraphNode_TwoBoneIK>(-100, 0, [&Build, &Assets](UAnimGraphNode_TwoBoneIK& Node)
+		// Look up and down with the style in hand's aim offset, each applied to the same body.
+		UAnimGraphNode_SaveCachedPose* BodyPose = Build.Add<UAnimGraphNode_SaveCachedPose>(-700, 0, [](UAnimGraphNode_SaveCachedPose& Node)
+		{
+			Node.CacheName = TEXT("BodyWithWeapon");
+		});
+		Build.Connect(Build.PoseOut(Layered), Build.Pin(BodyPose, TEXT("Pose")));
+		UAnimGraphNode_BlendListByInt* Aim = AddHoldStyleBlend(Build, 0, 0, StyleCount);
+		for (int32 Index = 0; Index < StyleCount; ++Index)
+		{
+			const int32 Y = Index * 300;
+			UAnimGraphNode_RotationOffsetBlendSpace* AimOffset = Build.Add<UAnimGraphNode_RotationOffsetBlendSpace>(-300, Y, [&Styles, Index](UAnimGraphNode_RotationOffsetBlendSpace& Node)
+			{
+				Node.SetAnimationAsset(Styles[Index].AimOffset);
+			});
+			Build.Connect(Build.PoseOut(UseCached(BodyPose, -550, Y)), Build.Pin(AimOffset, TEXT("BasePose")));
+			Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, AimPitchNormalized), -550, Y + 120), Build.Pin(AimOffset, TEXT("Y")));
+			Build.Connect(Build.PoseOut(AimOffset), Build.Pin(Aim, *FString::Printf(TEXT("BlendPose_%d"), Index)));
+		}
+
+		// Reaching for a carried weapon: the right hand turns to hold it as it lies, then IK takes the hand there.
+		UAnimGraphNode_ModifyBone* HandTurn = Build.Add<UAnimGraphNode_ModifyBone>(300, 0, [&Build](UAnimGraphNode_ModifyBone& Node)
+		{
+			if (FAnimNode_ModifyBone* Turn = Build.Settings<FAnimNode_ModifyBone>(Node))
+			{
+				Turn->BoneToModify.BoneName = RightHandBone;
+				Turn->RotationMode = BMM_Replace;
+				Turn->RotationSpace = BCS_ComponentSpace;
+				Turn->TranslationMode = BMM_Ignore;
+				Turn->ScaleMode = BMM_Ignore;
+			}
+		});
+		Build.SetPinShown(*HandTurn, GET_MEMBER_NAME_CHECKED(FAnimNode_ModifyBone, Translation), false);
+		Build.SetPinShown(*HandTurn, GET_MEMBER_NAME_CHECKED(FAnimNode_ModifyBone, Scale), false);
+		Build.Connect(Build.PoseOut(Aim), Build.Pin(HandTurn, TEXT("ComponentPose")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, RightHandReachRotation), 250, 250), Build.Pin(HandTurn, TEXT("Rotation")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, RightHandReachAlpha), 250, 350), Build.Pin(HandTurn, TEXT("Alpha")));
+
+		UAnimGraphNode_TwoBoneIK* HandReach = Build.Add<UAnimGraphNode_TwoBoneIK>(600, 0, [&Build](UAnimGraphNode_TwoBoneIK& Node)
+		{
+			if (FAnimNode_TwoBoneIK* IK = Build.Settings<FAnimNode_TwoBoneIK>(Node))
+			{
+				IK->IKBone.BoneName = RightHandBone;
+				IK->EffectorLocationSpace = BCS_ComponentSpace;
+				IK->JointTargetLocationSpace = BCS_ComponentSpace;
+				IK->bAllowStretching = false;
+			}
+		});
+		Build.Connect(Build.PoseOut(HandTurn), Build.Pin(HandReach, TEXT("ComponentPose")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, RightHandReachLocation), 550, 250), Build.Pin(HandReach, TEXT("EffectorLocation")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, RightElbowReachHint), 550, 350), Build.Pin(HandReach, TEXT("JointTargetLocation")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, RightHandReachAlpha), 550, 450), Build.Pin(HandReach, TEXT("Alpha")));
+
+		// The left hand stays on the weapon wherever the right hand holds it (the grip of the style in hand).
+		UAnimGraphNode_TwoBoneIK* LeftHand = Build.Add<UAnimGraphNode_TwoBoneIK>(900, 0, [&Build](UAnimGraphNode_TwoBoneIK& Node)
 		{
 			if (FAnimNode_TwoBoneIK* IK = Build.Settings<FAnimNode_TwoBoneIK>(Node))
 			{
 				IK->IKBone.BoneName = LeftHandBone;
 				IK->EffectorLocationSpace = BCS_BoneSpace;
 				IK->EffectorTarget = FBoneSocketTarget(RightHandBone);
-				IK->EffectorLocation = Assets.LeftHandInRightHand;
 				IK->JointTargetLocationSpace = BCS_BoneSpace;
 				IK->JointTarget = FBoneSocketTarget(LeftElbowBone);
 				IK->JointTargetLocation = FVector::ZeroVector;
 				IK->bAllowStretching = false;
 			}
 		});
-		Build.SetPinShown(*LeftHand, GET_MEMBER_NAME_CHECKED(FAnimNode_TwoBoneIK, EffectorLocation), false);
 		Build.SetPinShown(*LeftHand, GET_MEMBER_NAME_CHECKED(FAnimNode_TwoBoneIK, JointTargetLocation), false);
-		Build.Connect(Build.PoseOut(Aim), Build.Pin(LeftHand, TEXT("ComponentPose")));
-		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LeftHandIKAlpha), -150, 250), Build.Pin(LeftHand, TEXT("Alpha")));
+		Build.Connect(Build.PoseOut(HandReach), Build.Pin(LeftHand, TEXT("ComponentPose")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LeftHandGrip), 850, 250), Build.Pin(LeftHand, TEXT("EffectorLocation")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LeftHandIKAlpha), 850, 350), Build.Pin(LeftHand, TEXT("Alpha")));
 
 		Build.Connect(Build.PoseOut(LeftHand), Build.Pin(Root, TEXT("Result")));
-		if (Build.HasFailed())
+		if (Build.HasFailed() || !CompileAndSave(Blueprint))
 		{
 			return nullptr;
 		}
-		return CompileAndSave(Blueprint) ? Blueprint : nullptr;
+
+		// The styles' names and measured grips, in the graph's order, for the anim instance.
+		UIronveilAnimInstance* Defaults = Cast<UIronveilAnimInstance>(Blueprint->GeneratedClass->GetDefaultObject());
+		if (!Defaults)
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("%s has no UIronveilAnimInstance defaults."), *Name);
+			return nullptr;
+		}
+		Defaults->HoldStyles.Reset();
+		Defaults->HoldStyleLeftHandGrips.Reset();
+		for (const FHoldStyleAssets& Style : Styles)
+		{
+			Defaults->HoldStyles.Add(Style.Name);
+			Defaults->HoldStyleLeftHandGrips.Add(Style.LeftHandInRightHand);
+		}
+		Defaults->MarkPackageDirty();
+		return SaveAsset(Blueprint) ? Blueprint : nullptr;
 	}
 
-	/** Builds one weapon's montages and body anim blueprint. */
-	bool BuildWeapon(const FWeaponClipSet& Set, USkeleton* Skeleton, UIKRetargeter* Retargeter)
+	/** Loads one weapon's clips (a hold style) and makes its fire and reload montages. */
+	bool BuildHoldStyle(const FWeaponClipSet& Set, USkeleton* Skeleton, FHoldStyleAssets& OutStyle)
 	{
 		const FString Folder = MannequinAnims / Set.Name;
-		bool bOk = true;
-
-		FWeaponGraphAssets Assets;
-		Assets.Retargeter = Retargeter;
-		Assets.AimPose = LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MF_%s_Idle_ADS"), *Set.Name));
-		Assets.RunPose = LoadAsset<UAnimSequence>(Folder / TEXT("Jog") / FString::Printf(TEXT("MF_%s_Jog_Fwd"), *Set.Name));
-		Assets.AimOffset = LoadAsset<UBlendSpace>(Folder / Set.AimFolder / FString::Printf(TEXT("AO_%s"), *Set.Name));
-		if (Assets.AimPose)
+		OutStyle.Name = *Set.Name;
+		OutStyle.AimPose = LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MF_%s_Idle_ADS"), *Set.Name));
+		OutStyle.RunPose = LoadAsset<UAnimSequence>(Folder / TEXT("Jog") / FString::Printf(TEXT("MF_%s_Jog_Fwd"), *Set.Name));
+		OutStyle.AimOffset = LoadAsset<UBlendSpace>(Folder / Set.AimFolder / FString::Printf(TEXT("AO_%s"), *Set.Name));
+		if (OutStyle.AimPose)
 		{
 			const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
-			const FTransform Right = GetClipBoneInComponentSpace(*Assets.AimPose, Bones, RightHandBone);
-			const FTransform Left = GetClipBoneInComponentSpace(*Assets.AimPose, Bones, LeftHandBone);
-			Assets.LeftHandInRightHand = Left.GetRelativeTransform(Right).GetLocation();
-			UE_LOG(LogIronveilContent, Display, TEXT("  %s: left hand at %s in the right hand's space."), *Set.Name, *Assets.LeftHandInRightHand.ToCompactString());
+			const FTransform Right = GetClipBoneInComponentSpace(*OutStyle.AimPose, Bones, RightHandBone);
+			const FTransform Left = GetClipBoneInComponentSpace(*OutStyle.AimPose, Bones, LeftHandBone);
+			OutStyle.LeftHandInRightHand = Left.GetRelativeTransform(Right).GetLocation();
+			UE_LOG(LogIronveilContent, Display, TEXT("  %s: left hand at %s in the right hand's space."), *Set.Name, *OutStyle.LeftHandInRightHand.ToCompactString());
 		}
 
-		for (const TCHAR* Action : { TEXT("Fire"), TEXT("Reload"), TEXT("Equip") })
+		bool bOk = OutStyle.IsComplete();
+		for (const TCHAR* Action : { TEXT("Fire"), TEXT("Reload") })
 		{
 			UAnimSequence* Clip = LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MM_%s_%s"), *Set.Name, Action));
 			bOk &= MakeMontage(FString::Printf(TEXT("AM_%s_%s"), *Set.Name, Action), Clip, Skeleton) != nullptr;
 		}
-
-		bOk &= MakeAnimBlueprint(FString::Printf(TEXT("ABP_Ironveil%s"), *Set.Name), Skeleton, Assets) != nullptr;
 		return bOk;
 	}
 
@@ -712,9 +845,14 @@ int32 UIronveilContentCommandlet::Main(const FString& Params)
 		return 1;
 	}
 
+	// The hold styles, in the order the body's graph blends them (FWeaponPresentation::HoldStyle names one).
 	bool bOk = true;
-	bOk &= BuildWeapon({ TEXT("Rifle"), TEXT("AIM") }, Skeleton, Retargeter);
-	bOk &= BuildWeapon({ TEXT("Pistol"), TEXT("Aim") }, Skeleton, Retargeter);
+	TArray<FHoldStyleAssets> Styles;
+	for (const FWeaponClipSet& Set : { FWeaponClipSet{ TEXT("Rifle"), TEXT("AIM") }, FWeaponClipSet{ TEXT("Pistol"), TEXT("Aim") } })
+	{
+		bOk &= BuildHoldStyle(Set, Skeleton, Styles.AddDefaulted_GetRef());
+	}
+	bOk = bOk && MakeBodyAnimBlueprint(Skeleton, Retargeter, Styles) != nullptr;
 	bool bSoldierOk = true;
 	USkeletalMesh* Soldier = PrepareSoldier(bSoldierOk);
 	bOk &= bSoldierOk;

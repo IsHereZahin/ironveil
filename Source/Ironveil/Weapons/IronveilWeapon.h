@@ -7,6 +7,7 @@
 
 class AIronveilCharacter;
 class UEquipmentComponent;
+class USkeletalMeshComponent;
 class USoundBase;
 class UStaticMeshComponent;
 class UWeaponDefinition;
@@ -90,10 +91,29 @@ public:
 	/** Server: called by UEquipmentComponent between SpawnActorDeferred and FinishSpawning. */
 	void InitializeFromDefinition(TSubclassOf<UWeaponDefinition> InDefinition);
 
-	void OnEquipped(AIronveilCharacter* InOwner);
+	/**
+	 * Becomes the weapon in hand. It can fire after DrawDelay (the previous weapon going away) plus its equip time.
+	 * Where the model shows is up to the owner's UWeaponCarryComponent.
+	 */
+	void OnEquipped(AIronveilCharacter* InOwner, float DrawDelay = 0.f);
+	/** Stops being the weapon in hand: firing, reloading and equipping stop. */
 	void OnUnequipped();
-	/** Carried but not in hand: attached to its owner, hidden, keeping its magazine. */
+	/** Carried but not in hand: attached to its owner, keeping its magazine. */
 	void OnHolstered(AIronveilCharacter* InOwner);
+
+	// Cosmetic placement of the model on the owner's body, used by UWeaponCarryComponent.
+	/** In the right hand (the body's HandSocket), shown. */
+	void PlaceInHand(USkeletalMeshComponent& Body);
+	/**
+	 * At its carry spot on the body (FWeaponPresentation::CarryTransform). Hidden when the body has no such spot, or
+	 * shows the weapon there itself (FWeaponPresentation::CarriedBodyPart).
+	 */
+	void PlaceAtCarrySpot(USkeletalMeshComponent& Body);
+	/** The carry spot on this body: the bone it follows and the model's pivot relative to it. False if it has none. */
+	bool GetCarrySpot(const USkeletalMeshComponent& Body, FName& OutBone, FTransform& OutRelativeToBone) const;
+	/** The model shown or hidden where it is (hidden on death). */
+	void SetModelShown(bool bShown);
+	FName GetHandSocket() const { return HandSocket; }
 
 	/** Hidden from the player controlling the owner while they look through the scope; shown in every other view. */
 	void ApplyViewpoint(bool bFirstPerson);
@@ -111,6 +131,8 @@ public:
 	int32 GetReserveAmmo() const;
 	EWeaponState GetWeaponState() const { return WeaponState; }
 	float GetReloadProgress() const;
+	float GetEquipDuration() const;
+	float GetHolsterDuration() const;
 
 	/** Current spread half-angle in degrees, including stance and bloom. */
 	float GetCurrentSpread() const;

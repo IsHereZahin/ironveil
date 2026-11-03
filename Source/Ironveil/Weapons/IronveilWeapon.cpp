@@ -1,5 +1,6 @@
 #include "Weapons/IronveilWeapon.h"
 
+#include "AnimationRuntime.h"
 #include "Characters/IronveilCharacter.h"
 #include "CollisionQueryParams.h"
 #include "Combat/LagCompensation.h"
@@ -73,7 +74,7 @@ AIronveilWeapon::AIronveilWeapon()
 	bReplicates = true;
 	// Attached to its owner, so its own movement never needs replicating.
 	SetReplicatingMovement(false);
-	// Relevant wherever its owner is: a holstered weapon is hidden, and hidden actors would otherwise stop replicating.
+	// Relevant wherever its owner is, in hand or carried.
 	bNetUseOwnerRelevancy = true;
 
 	WeaponRoot = CreateDefaultSubobject<USceneComponent>(TEXT("WeaponRoot"));
@@ -117,6 +118,8 @@ void AIronveilWeapon::BeginPlay()
 	{
 		ApplyWeaponModel();
 	}
+	// Shown once the owner's UWeaponCarryComponent places it, so it never flashes up at the spawn point.
+	SetModelShown(false);
 }
 
 void AIronveilWeapon::ApplyWeaponModel()
@@ -146,20 +149,10 @@ void AIronveilWeapon::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AIronveilWeapon::AttachToOwner(AIronveilCharacter* InOwner)
 {
+	// The actor rides with its owner; the model is placed on the body by the owner's UWeaponCarryComponent. Nothing
+	// places it on a dedicated server, which draws no body, so there it stays at the weapon's root.
 	OwningCharacter = InOwner;
 	AttachToActor(InOwner, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-
-	// In the right hand. A body without the socket (the dedicated server draws no mannequin) keeps the block offset.
-	USkeletalMeshComponent* Body = InOwner->GetMesh();
-	if (Body && Body->DoesSocketExist(HandSocket))
-	{
-		WeaponMesh->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, HandSocket);
-	}
-	else
-	{
-		WeaponMesh->AttachToComponent(WeaponRoot, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		WeaponMesh->SetRelativeLocation(PlaceholderOffset);
-	}
 	ApplyViewpoint(InOwner->IsViewedInFirstPerson());
 }
 
@@ -172,7 +165,7 @@ void AIronveilWeapon::OnHolstered(AIronveilCharacter* InOwner)
 	}
 }
 
-void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
+void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner, float DrawDelay)
 {
 	if (!InOwner)
 	{
@@ -180,23 +173,83 @@ void AIronveilWeapon::OnEquipped(AIronveilCharacter* InOwner)
 	}
 
 	AttachToOwner(InOwner);
-	SetActorHiddenInGame(false);
 	InOwner->HandleWeaponEquipped(*this);
 
 	if (RunsWeaponStateLocally())
 	{
 		WeaponState = EWeaponState::Equipping;
-		const UWeaponDefinition* Definition = GetDefinition();
-		const float EquipDuration = Definition ? Definition->Firing.EquipDuration : 0.f;
-		if (EquipDuration > 0.f)
+		const float ReadyIn = FMath::Max(DrawDelay, 0.f) + GetEquipDuration();
+		if (ReadyIn > 0.f)
 		{
-			GetWorldTimerManager().SetTimer(EquipTimer, this, &ThisClass::FinishEquip, EquipDuration, false);
+			GetWorldTimerManager().SetTimer(EquipTimer, this, &ThisClass::FinishEquip, ReadyIn, false);
 		}
 		else
 		{
 			FinishEquip();
 		}
 	}
+}
+
+void AIronveilWeapon::PlaceInHand(USkeletalMeshComponent& Body)
+{
+	// A body without the socket keeps the placeholder block in front of it.
+	if (Body.DoesSocketExist(HandSocket))
+	{
+		WeaponMesh->AttachToComponent(&Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, HandSocket);
+	}
+	else
+	{
+		WeaponMesh->AttachToComponent(WeaponRoot, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		WeaponMesh->SetRelativeLocation(PlaceholderOffset);
+	}
+	SetModelShown(true);
+}
+
+void AIronveilWeapon::PlaceAtCarrySpot(USkeletalMeshComponent& Body)
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	FName Bone;
+	FTransform Spot;
+	if (!Definition || !GetCarrySpot(Body, Bone, Spot))
+	{
+		SetModelShown(false);
+		return;
+	}
+
+	// Location and rotation only: the model keeps its own scale (FWeaponPresentation::WorldMeshScale).
+	WeaponMesh->AttachToComponent(&Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Bone);
+	WeaponMesh->SetRelativeLocationAndRotation(Spot.GetLocation(), Spot.GetRotation());
+	const FName BodyPart = Definition->Presentation.CarriedBodyPart;
+	SetModelShown(BodyPart.IsNone() || Body.GetMaterialIndex(BodyPart) == INDEX_NONE);
+}
+
+bool AIronveilWeapon::GetCarrySpot(const USkeletalMeshComponent& Body, FName& OutBone, FTransform& OutRelativeToBone) const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	const USkinnedAsset* BodyAsset = Body.GetSkinnedAsset();
+	if (!Definition || !BodyAsset || Definition->Presentation.CarryBone.IsNone())
+	{
+		return false;
+	}
+	const FReferenceSkeleton& Bones = BodyAsset->GetRefSkeleton();
+	const int32 BoneIndex = Bones.FindBoneIndex(Definition->Presentation.CarryBone);
+	if (BoneIndex == INDEX_NONE)
+	{
+		return false;
+	}
+
+	// The spot is authored on the rest pose; held relative to its bone, it then moves with the body.
+	const FTransform BoneAtRest = FAnimationRuntime::GetComponentSpaceTransformRefPose(Bones, BoneIndex);
+	OutBone = Definition->Presentation.CarryBone;
+	OutRelativeToBone = Definition->Presentation.CarryTransform.GetRelativeTransform(BoneAtRest);
+	return true;
+}
+
+void AIronveilWeapon::SetModelShown(bool bShown)
+{
+	// The component's visibility, not the actor's hidden flag: that one replicates, and each machine times the
+	// switches it draws itself.
+	WeaponMesh->SetVisibility(bShown);
 }
 
 void AIronveilWeapon::ApplyViewpoint(bool bFirstPerson)
@@ -210,7 +263,6 @@ void AIronveilWeapon::OnUnequipped()
 	bTriggerHeld = false;
 	// An interrupted reload never took ammo from the inventory, so nothing needs refunding.
 	WeaponState = EWeaponState::Equipping;
-	SetActorHiddenInGame(true);
 }
 
 void AIronveilWeapon::FinishEquip()
@@ -749,6 +801,18 @@ void AIronveilWeapon::FinishReload()
 	{
 		StartFire();
 	}
+}
+
+float AIronveilWeapon::GetEquipDuration() const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	return Definition ? Definition->Firing.EquipDuration : 0.f;
+}
+
+float AIronveilWeapon::GetHolsterDuration() const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	return Definition ? Definition->Firing.HolsterDuration : 0.f;
 }
 
 float AIronveilWeapon::GetReloadProgress() const
