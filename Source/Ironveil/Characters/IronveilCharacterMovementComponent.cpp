@@ -89,7 +89,10 @@ UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 	MaxWalkSpeed = 500.f;
 	JumpZVelocity = 520.f;
 	AirControl = 0.3f;
-	BrakingDecelerationWalking = 2000.f;
+	// Quick but not instant: about a third of a second to full run and to a stop, so the motion matching plays real
+	// starts and stops instead of snapping between standing and running.
+	MaxAcceleration = 1600.f;
+	BrakingDecelerationWalking = 1600.f;
 	GroundFriction = 8.f;
 	bOrientRotationToMovement = false;
 

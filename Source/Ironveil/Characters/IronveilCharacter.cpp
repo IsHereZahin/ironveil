@@ -85,6 +85,12 @@ namespace
 		0,
 		TEXT("1: draw every character's hitboxes (for fitting them to the body)."),
 		ECVF_Cheat);
+
+	TAutoConsoleVariable<float> CVarCameraOrbit(
+		TEXT("ironveil.CameraOrbit"),
+		0.f,
+		TEXT("Test only: swings the local player's third-person camera this many degrees around the character (180 looks at its front) without turning the character."),
+		ECVF_Cheat);
 #endif
 
 	FLinearColor GetTeamColor(int32 TeamId, bool bFreeForAll)
@@ -352,6 +358,16 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 	const float EyeOffset = ViewHeight - HalfHeight;
 	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, EyeOffset));
 	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, EyeOffset - CameraPivotBelowEyes));
+
+#if !UE_BUILD_SHIPPING
+	// Test only: look at the character from the side or front while it keeps facing the view direction.
+	const float Orbit = CVarCameraOrbit.GetValueOnGameThread();
+	CameraBoom->bUsePawnControlRotation = Orbit == 0.f;
+	if (Orbit != 0.f && Controller)
+	{
+		CameraBoom->SetWorldRotation(Controller->GetControlRotation() + FRotator(0.f, Orbit, 0.f));
+	}
+#endif
 
 	const bool bScoped = IsViewedInFirstPerson();
 	if (bScoped != bScopeViewApplied)

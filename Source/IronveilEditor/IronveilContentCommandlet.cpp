@@ -7,6 +7,8 @@
 #include "AnimGraphNode_RotationOffsetBlendSpace.h"
 #include "AnimGraphNode_SequencePlayer.h"
 #include "AnimGraphNode_Slot.h"
+#include "AnimGraphNode_TwoBoneIK.h"
+#include "BoneControllers/AnimNode_TwoBoneIK.h"
 #include "AnimNodes/AnimNode_RetargetPoseFromMesh.h"
 #include "Animation/AimOffsetBlendSpace.h"
 #include "Animation/AnimBlueprint.h"
@@ -81,8 +83,17 @@ namespace
 	/** The soldier's textures are 4K; this keeps packages small and is plenty for a character on any screen. */
 	constexpr int32 SoldierMaxTextureSize = 1024;
 
-	/** Where the upper-body weapon pose takes over from the motion-matched body. */
+	/**
+	 * Where the upper-body weapon pose takes over from the motion-matched body. It eases in over UpperBodyBlendDepth
+	 * spine bones, so when the hips face away from the view (turning on the spot, strafing) the difference is shared up
+	 * the spine as a person twists, instead of folding at one joint.
+	 */
 	const FName UpperBodyRootBone = TEXT("spine_01");
+	constexpr int32 UpperBodyBlendDepth = 4;
+	// The left hand is held on the weapon relative to the right hand, which holds it; the elbow bends as it already does.
+	const FName RightHandBone = TEXT("hand_r");
+	const FName LeftHandBone = TEXT("hand_l");
+	const FName LeftElbowBone = TEXT("lowerarm_l");
 
 	/** One weapon's clips in Epic's mannequin pack; the rifle and pistol folders are named slightly differently. */
 	struct FWeaponClipSet
@@ -197,6 +208,34 @@ namespace
 			}
 		}
 
+		/** Shows or hides a node property as a pin. A hidden pin's value comes from the node's property. */
+		void SetPinShown(UAnimGraphNode_Base& Node, FName Property, bool bShown)
+		{
+			for (FOptionalPinFromProperty& Option : Node.ShowPinForProperties)
+			{
+				if (Option.PropertyName == Property)
+				{
+					Option.bShowPin = bShown;
+					Node.ReconstructNode();
+					return;
+				}
+			}
+			Fail(FString::Printf(TEXT("%s has no optional pin %s"), *Node.GetClass()->GetName(), *Property.ToString()));
+		}
+
+		/** A node's private runtime settings, reached through reflection as its details panel does. */
+		template <typename SettingsT>
+		SettingsT* Settings(UAnimGraphNode_Base& Node)
+		{
+			FStructProperty* NodeProperty = FindFProperty<FStructProperty>(Node.GetClass(), TEXT("Node"));
+			SettingsT* Found = NodeProperty ? NodeProperty->ContainerPtrToValuePtr<SettingsT>(&Node) : nullptr;
+			if (!Found)
+			{
+				Fail(FString::Printf(TEXT("%s has no Node property"), *Node.GetClass()->GetName()));
+			}
+			return Found;
+		}
+
 		bool HasFailed() const { return bFailed; }
 
 		void Fail(const FString& Message)
@@ -235,9 +274,25 @@ namespace
 		/** The weapon carried at a run: the upper body's motion while sprinting. */
 		UAnimSequence* RunPose = nullptr;
 		UBlendSpace* AimOffset = nullptr;
+		/** Where the left hand holds the weapon, in the right hand's space (measured from AimPose). */
+		FVector LeftHandInRightHand = FVector::ZeroVector;
 
 		bool IsComplete() const { return Retargeter && AimPose && RunPose && AimOffset; }
 	};
+
+	/** A bone's component-space transform in the first frame of a clip, built up from its parents. */
+	FTransform GetClipBoneInComponentSpace(const UAnimSequence& Clip, const FReferenceSkeleton& Bones, FName BoneName)
+	{
+		FTransform Result = FTransform::Identity;
+		const FAnimExtractContext FirstFrame(0.0);
+		for (int32 Index = Bones.FindBoneIndex(BoneName); Index != INDEX_NONE; Index = Bones.GetParentIndex(Index))
+		{
+			FTransform Local;
+			Clip.GetBoneTransform(Local, FSkeletonPoseBoneIndex(Index), FirstFrame, /*bUseRawData*/ false);
+			Result = Result * Local;
+		}
+		return Result;
+	}
 
 	/**
 	 * The body's graph, left to right: the whole body copied from the motion-matching driver through the retargeter,
@@ -313,13 +368,14 @@ namespace
 
 		UAnimGraphNode_LayeredBoneBlend* Layered = Build.Add<UAnimGraphNode_LayeredBoneBlend>(-700, 0, [](UAnimGraphNode_LayeredBoneBlend& Node)
 		{
-			// Mesh-space rotation keeps the weapon pointing where the character faces, whatever the hips are doing.
+			// Mesh space: the chest keeps the weapon pose's upright facing (toward the view) whatever the hips do; the
+			// blend depth spreads the turn between hips and chest over the lower spine.
 			Node.Node.bMeshSpaceRotationBlend = true;
 			if (Node.Node.LayerSetup.Num() > 0)
 			{
 				FBranchFilter Filter;
 				Filter.BoneName = UpperBodyRootBone;
-				Filter.BlendDepth = 0;
+				Filter.BlendDepth = UpperBodyBlendDepth;
 				Node.Node.LayerSetup[0].BranchFilters.Add(Filter);
 			}
 		});
@@ -334,7 +390,27 @@ namespace
 		Build.Connect(Build.PoseOut(Layered), Build.Pin(Aim, TEXT("BasePose")));
 		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, AimPitchNormalized), -650, 250), Build.Pin(Aim, TEXT("Y")));
 
-		Build.Connect(Build.PoseOut(Aim), Build.Pin(Root, TEXT("Result")));
+		// The left hand stays on the weapon wherever the right hand holds it (the same grip as in the aim pose).
+		UAnimGraphNode_TwoBoneIK* LeftHand = Build.Add<UAnimGraphNode_TwoBoneIK>(-100, 0, [&Build, &Assets](UAnimGraphNode_TwoBoneIK& Node)
+		{
+			if (FAnimNode_TwoBoneIK* IK = Build.Settings<FAnimNode_TwoBoneIK>(Node))
+			{
+				IK->IKBone.BoneName = LeftHandBone;
+				IK->EffectorLocationSpace = BCS_BoneSpace;
+				IK->EffectorTarget = FBoneSocketTarget(RightHandBone);
+				IK->EffectorLocation = Assets.LeftHandInRightHand;
+				IK->JointTargetLocationSpace = BCS_BoneSpace;
+				IK->JointTarget = FBoneSocketTarget(LeftElbowBone);
+				IK->JointTargetLocation = FVector::ZeroVector;
+				IK->bAllowStretching = false;
+			}
+		});
+		Build.SetPinShown(*LeftHand, GET_MEMBER_NAME_CHECKED(FAnimNode_TwoBoneIK, EffectorLocation), false);
+		Build.SetPinShown(*LeftHand, GET_MEMBER_NAME_CHECKED(FAnimNode_TwoBoneIK, JointTargetLocation), false);
+		Build.Connect(Build.PoseOut(Aim), Build.Pin(LeftHand, TEXT("ComponentPose")));
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LeftHandIKAlpha), -150, 250), Build.Pin(LeftHand, TEXT("Alpha")));
+
+		Build.Connect(Build.PoseOut(LeftHand), Build.Pin(Root, TEXT("Result")));
 		if (Build.HasFailed())
 		{
 			return nullptr;
@@ -353,6 +429,14 @@ namespace
 		Assets.AimPose = LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MF_%s_Idle_ADS"), *Set.Name));
 		Assets.RunPose = LoadAsset<UAnimSequence>(Folder / TEXT("Jog") / FString::Printf(TEXT("MF_%s_Jog_Fwd"), *Set.Name));
 		Assets.AimOffset = LoadAsset<UBlendSpace>(Folder / Set.AimFolder / FString::Printf(TEXT("AO_%s"), *Set.Name));
+		if (Assets.AimPose)
+		{
+			const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
+			const FTransform Right = GetClipBoneInComponentSpace(*Assets.AimPose, Bones, RightHandBone);
+			const FTransform Left = GetClipBoneInComponentSpace(*Assets.AimPose, Bones, LeftHandBone);
+			Assets.LeftHandInRightHand = Left.GetRelativeTransform(Right).GetLocation();
+			UE_LOG(LogIronveilContent, Display, TEXT("  %s: left hand at %s in the right hand's space."), *Set.Name, *Assets.LeftHandInRightHand.ToCompactString());
+		}
 
 		for (const TCHAR* Action : { TEXT("Fire"), TEXT("Reload"), TEXT("Equip") })
 		{
