@@ -209,6 +209,19 @@ bool AIronveilBotController::HasNavigation() const
 	return NavigationSystem && NavigationSystem->GetDefaultNavDataInstance(FNavigationSystem::DontCreate) != nullptr;
 }
 
+void AIronveilBotController::SetSkill(float InSkill)
+{
+	// From this class's tuned values (its defaults and config), so setting the skill twice never compounds.
+	const AIronveilBotController* Tuned = GetDefault<AIronveilBotController>(GetClass());
+	const float Skill = FMath::Clamp(InSkill, 0.f, 1.f);
+	auto Weaker = [Skill](float TunedValue, float AtZeroSkill) { return TunedValue * FMath::Lerp(AtZeroSkill, 1.f, Skill); };
+	ReactionTime = Weaker(Tuned->ReactionTime, 2.5f);
+	AimErrorAtAcquire = Weaker(Tuned->AimErrorAtAcquire, 1.8f);
+	AimErrorMin = Weaker(Tuned->AimErrorMin, 3.f);
+	AimSettleTime = Weaker(Tuned->AimSettleTime, 2.f);
+	BurstPause = Weaker(Tuned->BurstPause, 2.f);
+}
+
 void AIronveilBotController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);

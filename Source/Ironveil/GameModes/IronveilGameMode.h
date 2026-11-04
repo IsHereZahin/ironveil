@@ -153,6 +153,13 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Bots", meta = (ClampMin = "0"))
 	int32 BotCount = 5;
 
+	/**
+	 * How well bots fight, 0 (weakest) to 1 (fully tuned): AIronveilBotController::SetSkill. URL option ?BotSkill=.
+	 * Low while the game is being play-tested.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Bots", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float BotSkill = 0.3f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Bots")
 	TSubclassOf<AIronveilBotController> BotControllerClass;
 

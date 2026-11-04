@@ -236,6 +236,8 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 
 **Fire modes:** semi-auto, full-auto and burst. Shotguns use the same hitscan class with `PelletsPerShot > 1`. Spread uses a seeded `FRandomStream`, keyed on the weapon's shot counter, so the server can later reproduce it.
 
+**Spread** (`GetCurrentSpread`, also the crosshair's gap): the weapon's hip or aim spread, times a movement penalty that grows with speed (none standing still, up to `MovingMultiplier`, 2.2×, at a run, and on to `SprintMultiplier`, 3.5×, at a full sprint, so walking while aiming costs little and running a lot), or `AirborneMultiplier` (3×) in the air, times `CrouchMultiplier` (0.75×) crouched, plus bloom from sustained fire.
+
 **Weapons today:** native definitions, each just an instance of the system, not a special case:
 
 | Definition | Slot | Fire | Magazine | Damage | Ammo |
@@ -650,6 +652,7 @@ Append these to the map URL, on a dedicated or listen server:
 | `?LobbyTime=N` | Dedicated server: seconds the lobby stays open once `MinPlayers` are in | 15 |
 | `?TimeLimit=N` | Seconds until the match ends; 0 for none | 480 in Teams and FFA, none in Coop |
 | `?FriendlyFire=1` | Teammates can damage each other (`?FriendlyFire=0` turns it off) | Off |
+| `?BotSkill=0..1` | How well bots fight (`AIronveilBotController::SetSkill`): at 0 they react 2.5× later, miss by up to 3× more, settle their aim 2× slower and pause 2× longer between bursts; 1 is the full tuning | 0.3 (low while play-testing) |
 
 Lag compensation can be switched off for comparison with `-ExecCmds="ironveil.LagCompensation 0"` on the server (Development builds).
 

@@ -120,8 +120,16 @@ struct IRONVEIL_API FWeaponAccuracyStats
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.0"))
 	float BloomRecoveryPerSecond = 5.f;
 
+	/**
+	 * Spread multiplier at a run (the character's walk-speed cap). Slower movement gets proportionally less, so
+	 * stepping or walking while aiming costs little and running a lot.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1.0"))
-	float MovingMultiplier = 1.5f;
+	float MovingMultiplier = 2.2f;
+
+	/** Spread multiplier at a full sprint; between a run and a sprint it climbs on from MovingMultiplier. */
+	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1.0"))
+	float SprintMultiplier = 3.5f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1.0"))
 	float AirborneMultiplier = 3.f;

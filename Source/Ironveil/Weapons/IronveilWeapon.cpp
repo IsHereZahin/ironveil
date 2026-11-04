@@ -2,6 +2,7 @@
 
 #include "AnimationRuntime.h"
 #include "Characters/IronveilCharacter.h"
+#include "Characters/IronveilCharacterMovementComponent.h"
 #include "CollisionQueryParams.h"
 #include "Combat/LagCompensation.h"
 #include "Components/PointLightComponent.h"
@@ -36,8 +37,30 @@ namespace
 	/** Each playback of a weapon sound is pitched up or down by up to this share, so repeats never sound identical. */
 	constexpr float SoundPitchVariation = 0.04f;
 
-	/** Speed above which the moving spread multiplier applies. */
+	/** Below this speed a character counts as standing still for spread (drift, a slow turn on the spot). */
 	constexpr float MovingSpreadSpeedThreshold = 50.f;
+
+	/**
+	 * How much moving widens the spread: nothing standing still, rising with speed to MovingMultiplier at a run, then
+	 * on to SprintMultiplier at a full sprint. The speeds are the character's own (its walk-speed cap and sprint speed).
+	 */
+	float GetMovementSpreadMultiplier(const AIronveilCharacter& Character, const FWeaponAccuracyStats& Accuracy)
+	{
+		const float Speed = Character.GetVelocity().Size2D();
+		if (Speed <= MovingSpreadSpeedThreshold)
+		{
+			return 1.f;
+		}
+		const UIronveilCharacterMovementComponent* Movement = Character.GetIronveilMovement();
+		const float RunSpeed = Movement ? FMath::Max(Movement->MaxWalkSpeed, 1.f) : 500.f;
+		const float SprintSpeed = Movement ? FMath::Max(Movement->SprintSpeed, RunSpeed + 1.f) : 850.f;
+		if (Speed <= RunSpeed)
+		{
+			return FMath::Lerp(1.f, Accuracy.MovingMultiplier, Speed / RunSpeed);
+		}
+		const float TowardSprint = FMath::Clamp((Speed - RunSpeed) / (SprintSpeed - RunSpeed), 0.f, 1.f);
+		return FMath::Lerp(Accuracy.MovingMultiplier, Accuracy.SprintMultiplier, TowardSprint);
+	}
 
 	/** The placeholder block: a 50 cm long bar, used when a definition has no model. */
 	const FVector PlaceholderScale(0.5f, 0.06f, 0.1f);
@@ -803,9 +826,9 @@ float AIronveilWeapon::GetCurrentSpread() const
 		{
 			Spread *= Accuracy.AirborneMultiplier;
 		}
-		else if (Character->GetVelocity().Size2D() > MovingSpreadSpeedThreshold)
+		else
 		{
-			Spread *= Accuracy.MovingMultiplier;
+			Spread *= GetMovementSpreadMultiplier(*Character, Accuracy);
 		}
 		if (Character->bIsCrouched)
 		{

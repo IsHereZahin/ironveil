@@ -55,6 +55,12 @@ public:
 
 	UInventoryComponent* GetInventory() const { return Inventory; }
 
+	/**
+	 * How well this bot fights, from 0 (weakest) to 1 (as tuned below). Lower skill reacts later, misses by more,
+	 * settles its aim more slowly and pauses longer between bursts. Set by the game mode (?BotSkill) when it spawns.
+	 */
+	void SetSkill(float InSkill);
+
 	// The activity interface the StateTree nodes use.
 	bool CanStartActivity(EIronveilBotActivity Activity) const;
 	/** False when it cannot start now. */
@@ -134,7 +140,7 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Bot")
 	TSoftObjectPtr<UStateTree> BrainTree;
 
-	/** Delay between first seeing a target and opening fire. */
+	/** Delay between first seeing a target and opening fire (at full skill; see SetSkill). */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Bot|Combat", meta = (ClampMin = "0.0", Units = "s"))
 	float ReactionTime = 0.6f;
 

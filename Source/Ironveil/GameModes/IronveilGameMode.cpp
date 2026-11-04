@@ -139,6 +139,10 @@ void AIronveilGameMode::InitGame(const FString& MapName, const FString& Options,
 	}
 
 	BotCount = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("Bots"), BotCount), 0);
+	if (UGameplayStatics::HasOption(Options, TEXT("BotSkill")))
+	{
+		BotSkill = FMath::Clamp(FCString::Atof(*UGameplayStatics::ParseOption(Options, TEXT("BotSkill"))), 0.f, 1.f);
+	}
 	MatchSize = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("MatchSize"), MatchSize), 0);
 	MinPlayersToStart = FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("MinPlayers"), MinPlayersToStart), 1);
 	LobbyDuration = static_cast<float>(FMath::Max(UGameplayStatics::GetIntOption(Options, TEXT("LobbyTime"), FMath::RoundToInt(LobbyDuration)), 0));
@@ -177,10 +181,10 @@ void AIronveilGameMode::BeginPlay()
 
 	if (IsDedicatedServer())
 	{
-		UE_LOG(LogIronveil, Log, TEXT("Dedicated server ready: %s, %s, starts with %d player(s), lobby %.0f s, time limit %.0f s, friendly fire %s."),
+		UE_LOG(LogIronveil, Log, TEXT("Dedicated server ready: %s, %s (skill %.2f), starts with %d player(s), lobby %.0f s, time limit %.0f s, friendly fire %s."),
 			IronveilTeamMode::ToString(TeamMode),
 			*(MatchSize > 0 ? FString::Printf(TEXT("bots fill to %d"), MatchSize) : FString::Printf(TEXT("%d bots"), BotCount)),
-			MinPlayersToStart, LobbyDuration, TimeLimit, bFriendlyFire ? TEXT("on") : TEXT("off"));
+			BotSkill, MinPlayersToStart, LobbyDuration, TimeLimit, bFriendlyFire ? TEXT("on") : TEXT("off"));
 		SetActorTickEnabled(true);
 		if (ServerStatusInterval > 0.f)
 		{
@@ -515,6 +519,7 @@ void AIronveilGameMode::SpawnBots()
 		{
 			BotPlayerState->SetPlayerName(FString::Printf(TEXT("Bot %d"), Index + 1));
 		}
+		Bot->SetSkill(BotSkill);
 		RegisterParticipant(Bot, ChooseTeam(/*bHuman*/ false));
 		RestartPlayer(Bot);
 	}
