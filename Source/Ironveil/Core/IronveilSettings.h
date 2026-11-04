@@ -4,6 +4,52 @@
 #include "Engine/DeveloperSettings.h"
 #include "IronveilSettings.generated.h"
 
+/**
+ * Free Fire-style shot assistance ("bullet magnetism"): a human player's shot that would just miss a visible enemy
+ * bends a little toward the enemy's torso. Only the shot bends; the camera and crosshair never move and nothing locks
+ * on. The pull is strongest near the crosshair and fades smoothly toward the edge of the capture cone and with range.
+ */
+USTRUCT()
+struct IRONVEIL_API FShotAssistSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance")
+	bool bEnabled = true;
+
+	/** How much of the angle from the shot to the torso is taken out where the pull is full (0 to 1). */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float Strength = 0.7f;
+
+	/** A torso within this distance of the shot's line (at the torso's range) is in the capture cone. */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "cm"))
+	float CaptureRadius = 100.f;
+
+	/** The widest the capture cone gets, for enemies close by. */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", ClampMax = "45.0", Units = "deg"))
+	float MaxAngle = 9.f;
+
+	/** Smoothing: the share of the cone, from its edge inward, over which the pull fades in (0 = full pull to the edge). */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float EdgeSmoothing = 0.5f;
+
+	/** Full pull up to this range... */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "cm"))
+	float FullStrengthRange = 1500.f;
+
+	/** ...fading to none at this range. */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "cm"))
+	float MaxRange = 4500.f;
+
+	/** The most a shot is ever bent. */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "deg"))
+	float MaxCorrection = 3.f;
+
+	/** The enemy assisted last stays preferred this long, so the pull does not flick between two enemies. */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "s"))
+	float StickySeconds = 0.6f;
+};
+
 /** Project-wide game settings (Project Settings > Game > Ironveil, stored in DefaultGame.ini). */
 UCLASS(config = Game, defaultconfig, meta = (DisplayName = "Ironveil"))
 class IRONVEIL_API UIronveilSettings : public UDeveloperSettings
@@ -48,6 +94,10 @@ public:
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Lag Compensation", meta = (ClampMin = "-0.2", ClampMax = "0.2", Units = "s"))
 	float LagCompensationOffsetSeconds = -0.05f;
+
+	/** Free Fire-style shot assistance for human players; the server applies it, the shooter predicts it. */
+	UPROPERTY(config, EditAnywhere, Category = "Shot Assistance")
+	FShotAssistSettings ShotAssist;
 
 	bool IsBlockoutMap(const UWorld* World) const;
 };

@@ -1,13 +1,70 @@
 #include "Core/IronveilTestCommands.h"
 
+#include "AIController.h"
+#include "BrainComponent.h"
+#include "Characters/IronveilCharacter.h"
 #include "Core/IronveilLog.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
 
 #if !UE_BUILD_SHIPPING
 namespace
 {
+	/**
+	 * Moves the first hostile bot to Distance cm in front of the local player and Right cm to its right, facing the
+	 * player, and stops its brain, so it stands still as a target for aim tests. Runs only where the bot is simulated
+	 * (single player or the listen-server host).
+	 */
+	void PlaceTestTarget(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Viewer = Player ? Player->GetPawn() : nullptr;
+		if (!Viewer || !Viewer->HasAuthority())
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.PlaceTestTarget needs a local player with authority (single player or host)."));
+			return;
+		}
+		const float Distance = Args.IsValidIndex(0) ? FCString::Atof(*Args[0]) : 1000.f;
+		const float Right = Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.f;
+		const FRotator Facing(0.f, Player->GetControlRotation().Yaw, 0.f);
+
+		for (TActorIterator<AIronveilCharacter> It(World); It; ++It)
+		{
+			AIronveilCharacter* Bot = *It;
+			AAIController* Brain = Cast<AAIController>(Bot->GetController());
+			if (!Brain || !Bot->IsAlive() || !AIronveilPlayerState::AreHostile(Viewer, Bot))
+			{
+				continue;
+			}
+			const FVector Location = Viewer->GetActorLocation() + Facing.RotateVector(FVector(Distance, Right, 0.f));
+			const FRotator TowardPlayer = Facing + FRotator(0.f, 180.f, 0.f);
+			// The bot's controller restarts its brain every tick, so the controller is paused as well.
+			Brain->SetActorTickEnabled(false);
+			Brain->StopMovement();
+			if (UBrainComponent* Logic = Brain->GetBrainComponent())
+			{
+				Logic->StopLogic(TEXT("Test target"));
+			}
+			Brain->ClearFocus(EAIFocusPriority::Gameplay);
+			Brain->SetControlRotation(TowardPlayer);
+			Bot->TeleportTo(Location, TowardPlayer, /*bIsATest*/ false, /*bNoCheck*/ true);
+			Bot->GetCharacterMovement()->StopMovementImmediately();
+			UE_LOG(LogIronveil, Log, TEXT("Test target: %s placed %.0f cm ahead, %.0f cm right of %s."), *Bot->GetName(), Distance, Right, *Viewer->GetName());
+			return;
+		}
+		UE_LOG(LogIronveil, Warning, TEXT("ironveil.PlaceTestTarget found no hostile bot."));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdPlaceTestTarget(
+		TEXT("ironveil.PlaceTestTarget"),
+		TEXT("Development builds only. 'ironveil.PlaceTestTarget <cm ahead> <cm right>': parks the first hostile bot there, facing the local player, as a still aim-test target (single player or host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PlaceTestTarget));
+
 	TAutoConsoleVariable<FString> CVarTestCommands(
 		TEXT("ironveil.TestCommands"),
 		TEXT(""),

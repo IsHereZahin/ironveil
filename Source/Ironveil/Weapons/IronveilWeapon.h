@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Combat/ShotAssist.h"
 #include "Engine/NetSerialization.h"
 #include "GameFramework/Actor.h"
 #include "IronveilWeapon.generated.h"
@@ -200,6 +201,8 @@ private:
 	 * a corner the character itself cannot see past.
 	 */
 	FVector GetAimDirectionFromEyes(const FVector& Eyes, const FVector& CameraLocation, const FVector& CameraDirection) const;
+	/** A human player's aim bent by shot assistance (IronveilShotAssist); bots aim with their own error and are never assisted. */
+	FVector AssistAim(const FVector& Origin, const FVector& Aim);
 	/** Cosmetic: the owner's fire motion. */
 	void PlayFireMotion() const;
 	/** Server: traces and applies the shot, then shows it to every other client. */
@@ -265,6 +268,8 @@ private:
 
 	double LastShotTime = -1000.0;
 	double ReloadStartTime = 0.0;
+	/** The enemy shot assistance last bent toward, on the machine resolving or predicting the shots. */
+	FShotAssistMemory ShotAssistMemory;
 	float CurrentBloom = 0.f;
 	int32 ShotCounter = 0;
 	int32 BurstShotsRemaining = 0;

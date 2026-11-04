@@ -129,6 +129,10 @@ struct IRONVEIL_API FWeaponAccuracyStats
 	/** Crouching steadies the weapon. */
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.1", ClampMax = "1.0"))
 	float CrouchMultiplier = 0.75f;
+
+	/** Scales the project's shot assistance (UIronveilSettings::ShotAssist) for this weapon; 0 turns it off (a sniper rifle). */
+	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.0", ClampMax = "2.0"))
+	float ShotAssistScale = 1.f;
 };
 
 /** View kick applied to the shooter. Cosmetic/feel only; spread is what decides where shots go. */

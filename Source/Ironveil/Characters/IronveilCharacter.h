@@ -93,6 +93,12 @@ public:
 	float GetInteractRange() const { return InteractRange; }
 
 	bool IsAlive() const;
+
+	/**
+	 * The torso as a line from the hips to the top of the chest, along the body hitbox: where shot assistance bends
+	 * shots toward. It follows the stance with the hitbox, and the server's lag-compensation rewind moves it too.
+	 */
+	void GetTorsoLine(FVector& OutLow, FVector& OutHigh) const;
 	bool IsAiming() const { return bIsAiming; }
 	bool IsSprinting() const;
 

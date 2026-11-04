@@ -376,6 +376,9 @@ void AIronveilWeapon::FireShot()
 	SetMagazineAmmo(MagazineAmmo - Definition->Firing.AmmoPerShot);
 	LastShotTime = GetWorld()->GetTimeSeconds();
 
+	// A remote client sends the aim as it was, so the server decides any assistance itself.
+	const FVector UnassistedAim = Context.AimDirection;
+	Context.AimDirection = AssistAim(Context.ViewOrigin, UnassistedAim);
 	if (HasAuthority())
 	{
 		ServerAmmo.LastProcessedShotId = ShotCounter;
@@ -389,7 +392,7 @@ void AIronveilWeapon::FireShot()
 		FWeaponShotRequest Request;
 		Request.Timestamp = GetServerTime();
 		Request.ViewOrigin = Context.ViewOrigin;
-		Request.AimDirection = Context.AimDirection;
+		Request.AimDirection = UnassistedAim;
 		Request.ShotId = ShotCounter;
 		ServerFireShot(Request);
 	}
@@ -450,6 +453,17 @@ FVector AIronveilWeapon::GetAimDirectionFromEyes(const FVector& Eyes, const FVec
 		return CameraDirection;
 	}
 	return Direction;
+}
+
+FVector AIronveilWeapon::AssistAim(const FVector& Origin, const FVector& Aim)
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	if (!Definition || !Character || !Character->IsPlayerControlled())
+	{
+		return Aim;
+	}
+	return IronveilShotAssist::BendAim(*Character, Origin, Aim, Definition->Firing.MaxRange, Definition->Accuracy.ShotAssistScale, ShotAssistMemory);
 }
 
 void AIronveilWeapon::PlayFireMotion() const
@@ -525,6 +539,8 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 		const double RewindSeconds = GetLagCompensationSeconds();
 		const FLagCompensationScope Rewind(GetWorld(), GetWorld()->GetTimeSeconds() - RewindSeconds, GetOwner());
 		UE_LOG(LogIronveil, VeryVerbose, TEXT("%s rewound shot %d by %.0f ms."), *GetName(), Request.ShotId, RewindSeconds * 1000.0);
+		// Assistance is decided here, against the enemies where the shooter saw them.
+		Context.AimDirection = AssistAim(Context.ViewOrigin, Context.AimDirection);
 		ResolveShot(Context);
 	}
 

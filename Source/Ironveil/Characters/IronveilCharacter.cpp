@@ -64,6 +64,9 @@ namespace
 	constexpr float HeadHitboxRadius = 15.f;
 	constexpr float BodyHitboxRadius = 30.f;
 	constexpr float BodyHitboxHalfHeight = 75.f;
+	/** The torso along the body hitbox's axis, as shares of its half height from the centre: the hips to the top of the chest. */
+	constexpr float TorsoLowShare = 0.1f;
+	constexpr float TorsoHighShare = 0.75f;
 
 	struct FHitboxStance
 	{
@@ -442,6 +445,14 @@ UIronveilCharacterMovementComponent* AIronveilCharacter::GetIronveilMovement() c
 bool AIronveilCharacter::IsAlive() const
 {
 	return Health && Health->IsAlive();
+}
+
+void AIronveilCharacter::GetTorsoLine(FVector& OutLow, FVector& OutHigh) const
+{
+	const FVector Centre = BodyHitbox->GetComponentLocation();
+	const FVector Up = BodyHitbox->GetUpVector() * BodyHitbox->GetScaledCapsuleHalfHeight();
+	OutLow = Centre - Up * TorsoLowShare;
+	OutHigh = Centre + Up * TorsoHighShare;
 }
 
 bool AIronveilCharacter::IsSprinting() const
