@@ -4,6 +4,7 @@
 #include "Characters/IronveilCharacter.h"
 #include "CollisionQueryParams.h"
 #include "Combat/LagCompensation.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilCollision.h"
@@ -24,10 +25,14 @@
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/WeaponDefinition.h"
+#include "Weapons/WeaponEffects.h"
 #include "Weapons/WeaponTracer.h"
 
 namespace
 {
+	/** A shot's view kick (AIronveilCharacter::AddFireKick) per degree of its recoil climb. */
+	constexpr float FireKickPerRecoilDegree = 2.f;
+
 	/** Speed above which the moving spread multiplier applies. */
 	constexpr float MovingSpreadSpeedThreshold = 50.f;
 
@@ -44,16 +49,31 @@ namespace
 	/** The eyes-to-aim-point direction may bend at most this far (cosine of ~60 degrees) from the camera's. */
 	constexpr float MinAimAgreement = 0.5f;
 
-	/** The far end of the model's longest axis, measured from its pivot (the grip). */
-	FVector FindMuzzle(const UStaticMesh& Mesh)
+	/** The far end of the model's longest axis, measured from its pivot (the grip), and which way the barrel points. */
+	FVector FindMuzzle(const UStaticMesh& Mesh, FVector& OutBarrel)
 	{
 		const FBox Bounds = Mesh.GetBoundingBox();
 		const FVector Size = Bounds.GetSize();
 		const int32 Axis = (Size.X >= Size.Y && Size.X >= Size.Z) ? 0 : (Size.Y >= Size.Z ? 1 : 2);
+		const bool bPositive = FMath::Abs(Bounds.Max[Axis]) >= FMath::Abs(Bounds.Min[Axis]);
 		FVector Muzzle = Bounds.GetCenter();
-		Muzzle[Axis] = FMath::Abs(Bounds.Max[Axis]) >= FMath::Abs(Bounds.Min[Axis]) ? Bounds.Max[Axis] : Bounds.Min[Axis];
+		Muzzle[Axis] = bPositive ? Bounds.Max[Axis] : Bounds.Min[Axis];
+		OutBarrel = FVector::ZeroVector;
+		OutBarrel[Axis] = bPositive ? 1.0 : -1.0;
 		return Muzzle;
 	}
+
+	// The muzzle flash, in the model's own size (before WorldMeshScale).
+	constexpr float MuzzleFlashLength = 26.f;
+	constexpr float MuzzleFlashWidth = 16.f;
+	constexpr float MuzzleFlashSeconds = 0.045f;
+	/** Each flash is sized at random within this share either way, so no two look alike. */
+	constexpr float MuzzleFlashSizeVariation = 0.2f;
+	/** Spent cases only appear this close to the viewer: they are tiny further off, and a phone has many shooters to draw. */
+	constexpr float CaseViewDistance = 1500.f;
+	/** Where cases leave the model: this share of the way from the grip to the muzzle, and this far above the barrel line. */
+	constexpr float CasePortAlongBarrel = 0.25f;
+	constexpr float CasePortAbove = 5.f;
 
 	TAutoConsoleVariable<int32> CVarLagCompensation(
 		TEXT("ironveil.LagCompensation"),
@@ -85,6 +105,31 @@ AIronveilWeapon::AIronveilWeapon()
 	WeaponMesh->SetStaticMesh(IronveilPlaceholderArt::Cube());
 	WeaponMesh->SetRelativeScale3D(PlaceholderScale);
 	IronveilPlaceholderArt::MakeCosmetic(WeaponMesh);
+
+	// The flash's frame has Y along the barrel: the top quad lies flat (XY), the side quad stands up (YZ).
+	MuzzleFlash = CreateDefaultSubobject<USceneComponent>(TEXT("MuzzleFlash"));
+	MuzzleFlash->SetupAttachment(WeaponMesh);
+	MuzzleFlashTop = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MuzzleFlashTop"));
+	MuzzleFlashTop->SetupAttachment(MuzzleFlash);
+	MuzzleFlashSide = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MuzzleFlashSide"));
+	MuzzleFlashSide->SetupAttachment(MuzzleFlash);
+	MuzzleFlashSide->SetRelativeRotation(FRotator(90.f, 0.f, 0.f));
+	for (UStaticMeshComponent* Quad : { MuzzleFlashTop.Get(), MuzzleFlashSide.Get() })
+	{
+		Quad->SetStaticMesh(IronveilPlaceholderArt::Plane());
+		Quad->SetRelativeLocation(FVector(0.f, MuzzleFlashLength * 0.5f, 0.f));
+		Quad->SetRelativeScale3D(FVector(MuzzleFlashWidth, MuzzleFlashLength, IronveilPlaceholderArt::BasicShapeSize) / IronveilPlaceholderArt::BasicShapeSize);
+		Quad->SetCastShadow(false);
+		IronveilPlaceholderArt::MakeCosmetic(Quad);
+	}
+	MuzzleLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("MuzzleLight"));
+	MuzzleLight->SetupAttachment(MuzzleFlash);
+	MuzzleLight->SetRelativeLocation(FVector(0.f, MuzzleFlashLength * 0.5f, 0.f));
+	MuzzleLight->SetIntensity(6000.f);
+	MuzzleLight->SetAttenuationRadius(350.f);
+	MuzzleLight->SetLightColor(FLinearColor(1.f, 0.72f, 0.42f));
+	MuzzleLight->SetCastShadows(false);
+	MuzzleFlash->SetVisibility(false, /*bPropagateToChildren*/ true);
 }
 
 void AIronveilWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -117,6 +162,12 @@ void AIronveilWeapon::BeginPlay()
 	if (ShouldPlayCosmetics())
 	{
 		ApplyWeaponModel();
+		// A phone's renderer pays for every dynamic light; the flash alone is enough there.
+		if (GetWorld()->GetFeatureLevel() < ERHIFeatureLevel::SM5)
+		{
+			MuzzleLight->DestroyComponent();
+			MuzzleLight = nullptr;
+		}
 	}
 	// Shown once the owner's UWeaponCarryComponent places it, so it never flashes up at the spawn point.
 	SetModelShown(false);
@@ -135,10 +186,19 @@ void AIronveilWeapon::ApplyWeaponModel()
 	{
 		IronveilPlaceholderArt::Tint(WeaponMesh, Definition ? Definition->Presentation.PlaceholderColor : FLinearColor::Black);
 	}
+	FVector Barrel = FVector::YAxisVector;
 	if (const UStaticMesh* Shown = WeaponMesh->GetStaticMesh())
 	{
-		LocalMuzzle = FindMuzzle(*Shown);
+		LocalMuzzle = FindMuzzle(*Shown, Barrel);
 	}
+
+	// The flash sits on the muzzle, its Y along the barrel and its Z the model's up (or X for a model built upright).
+	UMaterialInterface* FlashLook = IronveilWeaponEffects::MuzzleFlashMaterial();
+	const FVector Up = FMath::Abs(Barrel.Z) > 0.5 ? FVector::XAxisVector : FVector::ZAxisVector;
+	MuzzleFlashRest = FRotationMatrix::MakeFromYZ(Barrel, Up).ToQuat();
+	MuzzleFlash->SetRelativeLocationAndRotation(LocalMuzzle, MuzzleFlashRest);
+	MuzzleFlashTop->SetMaterial(0, FlashLook);
+	MuzzleFlashSide->SetMaterial(0, FlashLook);
 }
 
 void AIronveilWeapon::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -255,6 +315,8 @@ void AIronveilWeapon::SetModelShown(bool bShown)
 void AIronveilWeapon::ApplyViewpoint(bool bFirstPerson)
 {
 	WeaponMesh->SetOwnerNoSee(bFirstPerson);
+	MuzzleFlashTop->SetOwnerNoSee(bFirstPerson);
+	MuzzleFlashSide->SetOwnerNoSee(bFirstPerson);
 }
 
 void AIronveilWeapon::OnUnequipped()
@@ -466,13 +528,57 @@ FVector AIronveilWeapon::AssistAim(const FVector& Origin, const FVector& Aim)
 	return IronveilShotAssist::BendAim(*Character, Origin, Aim, Definition->Firing.MaxRange, Definition->Accuracy.ShotAssistScale, ShotAssistMemory);
 }
 
-void AIronveilWeapon::PlayFireMotion() const
+void AIronveilWeapon::PlayFireMotion()
 {
 	const UWeaponDefinition* Definition = GetDefinition();
 	AIronveilCharacter* Character = OwningCharacter.Get();
 	if (Definition && Character && ShouldPlayCosmetics())
 	{
 		Character->PlayWeaponMontage(Definition->Presentation.FireMontage);
+		ShowMuzzleFlash();
+		EjectCase();
+	}
+}
+
+void AIronveilWeapon::ShowMuzzleFlash()
+{
+	if (!WeaponMesh->IsVisible() || !MuzzleFlashTop->GetMaterial(0))
+	{
+		return;
+	}
+	// Turned about the barrel and sized at random, so a burst flickers instead of repeating one picture.
+	const FQuat Spin(FVector::YAxisVector, FMath::FRandRange(0.f, UE_TWO_PI));
+	MuzzleFlash->SetRelativeRotation(MuzzleFlashRest * Spin);
+	MuzzleFlash->SetRelativeScale3D(FVector(FMath::FRandRange(1.f - MuzzleFlashSizeVariation, 1.f + MuzzleFlashSizeVariation)));
+	MuzzleFlash->SetVisibility(true, /*bPropagateToChildren*/ true);
+	GetWorldTimerManager().SetTimer(MuzzleFlashTimer, this, &ThisClass::HideMuzzleFlash, MuzzleFlashSeconds, false);
+}
+
+void AIronveilWeapon::HideMuzzleFlash()
+{
+	MuzzleFlash->SetVisibility(false, /*bPropagateToChildren*/ true);
+}
+
+void AIronveilWeapon::EjectCase() const
+{
+	AIronveilCharacter* Character = OwningCharacter.Get();
+	const FTransform Model = WeaponMesh->GetComponentTransform();
+	const FVector Port = Model.TransformPosition(LocalMuzzle * CasePortAlongBarrel + FVector(0.f, 0.f, CasePortAbove));
+	if (!Character || !WeaponMesh->IsVisible() || !IronveilWeaponEffects::IsNearLocalView(GetWorld(), Port, CaseViewDistance))
+	{
+		return;
+	}
+	FActorSpawnParameters Parameters;
+	Parameters.Owner = Character;
+	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AWeaponShellCasing* Case = GetWorld()->SpawnActor<AWeaponShellCasing>(AWeaponShellCasing::StaticClass(), Port, FRotator::ZeroRotator, Parameters);
+	if (Case)
+	{
+		// Out to the shooter's right and up, a little back, never twice the same.
+		const FVector Throw = Character->GetActorRightVector() * FMath::FRandRange(140.f, 200.f)
+			+ FVector::UpVector * FMath::FRandRange(110.f, 170.f)
+			- Character->GetActorForwardVector() * FMath::FRandRange(0.f, 40.f);
+		Case->Launch(Character->GetVelocity() + Throw, FMath::VRand(), FMath::FRandRange(900.f, 1600.f));
 	}
 }
 
@@ -722,6 +828,9 @@ void AIronveilWeapon::ApplyRecoil()
 	ControlRotation.Pitch += Recoil.PitchPerShot * Scale;
 	ControlRotation.Yaw += FMath::FRandRange(-Recoil.YawRange, Recoil.YawRange) * Scale;
 	PlayerController->SetControlRotation(ControlRotation);
+
+	// The view's kick follows the weapon's: the pistol's jump is a full kick, the rifle's about two thirds.
+	Character->AddFireKick(FMath::Clamp(Recoil.PitchPerShot * FireKickPerRecoilDegree, 0.f, 1.f) * Scale);
 }
 
 bool AIronveilWeapon::CanReload() const
@@ -877,7 +986,7 @@ void AIronveilWeapon::Tick(float DeltaSeconds)
 	}
 }
 
-void AIronveilWeapon::PlayShotCosmetics(const FVector& Start, const FVector& End, bool bHitSomething) const
+void AIronveilWeapon::PlayShotCosmetics(const FVector& Start, const FVector& End, const FHitResult* Hit) const
 {
 	if (!ShouldPlayCosmetics())
 	{
@@ -886,7 +995,16 @@ void AIronveilWeapon::PlayShotCosmetics(const FVector& Start, const FVector& End
 
 	if (AWeaponTracer* Tracer = GetWorld()->SpawnActor<AWeaponTracer>(AWeaponTracer::StaticClass(), FTransform(Start)))
 	{
-		Tracer->Initialize(Start, End, bHitSomething);
+		Tracer->Initialize(Start, End);
+	}
+	if (Hit)
+	{
+		// A character is only ever hit on its hitboxes, so the hit actor tells a body from a surface.
+		const EWeaponImpactKind Kind = Cast<AIronveilCharacter>(Hit->GetActor()) ? EWeaponImpactKind::Body : EWeaponImpactKind::Surface;
+		if (AWeaponImpact* Impact = GetWorld()->SpawnActor<AWeaponImpact>(AWeaponImpact::StaticClass(), FTransform(Hit->ImpactPoint)))
+		{
+			Impact->Initialize(*Hit, Kind);
+		}
 	}
 }
 

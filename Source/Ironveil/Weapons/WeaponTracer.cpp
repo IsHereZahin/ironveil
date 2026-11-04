@@ -25,13 +25,9 @@ AWeaponTracer::AWeaponTracer()
 
 	Beam = CreateCosmeticPart(this, TEXT("Beam"), IronveilPlaceholderArt::Cylinder());
 	Beam->SetupAttachment(GetRootComponent());
-
-	ImpactMarker = CreateCosmeticPart(this, TEXT("ImpactMarker"), IronveilPlaceholderArt::Sphere());
-	ImpactMarker->SetupAttachment(GetRootComponent());
-	ImpactMarker->SetRelativeScale3D(FVector(0.06f));
 }
 
-void AWeaponTracer::Initialize(const FVector& Start, const FVector& End, bool bShowImpact)
+void AWeaponTracer::Initialize(const FVector& Start, const FVector& End)
 {
 	const FVector Delta = End - Start;
 	const double Length = Delta.Size();
@@ -47,12 +43,8 @@ void AWeaponTracer::Initialize(const FVector& Start, const FVector& End, bool bS
 		Beam->SetVisibility(false);
 	}
 
-	ImpactMarker->SetWorldLocation(End);
-	ImpactMarker->SetVisibility(bShowImpact);
-	IronveilPlaceholderArt::Tint(ImpactMarker, FLinearColor(1.f, 0.45f, 0.1f));
-
 	GetWorldTimerManager().SetTimer(BeamTimer, this, &ThisClass::HideBeam, FMath::Max(BeamDuration, 0.01f), false);
-	SetLifeSpan(bShowImpact ? ImpactLifetime : BeamDuration + 0.05f);
+	SetLifeSpan(BeamDuration + 0.05f);
 }
 
 void AWeaponTracer::HideBeam()

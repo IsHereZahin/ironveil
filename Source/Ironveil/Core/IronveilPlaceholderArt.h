@@ -19,6 +19,8 @@ namespace IronveilPlaceholderArt
 	IRONVEIL_API UStaticMesh* Cube();
 	IRONVEIL_API UStaticMesh* Sphere();
 	IRONVEIL_API UStaticMesh* Cylinder();
+	/** A flat square in the XY plane, facing +Z. */
+	IRONVEIL_API UStaticMesh* Plane();
 
 	IRONVEIL_API UMaterialInterface* ShapeMaterial();
 	IRONVEIL_API UMaterialInterface* GridMaterial();

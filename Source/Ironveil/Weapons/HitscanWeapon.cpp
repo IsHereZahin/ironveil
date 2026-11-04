@@ -42,7 +42,7 @@ void AHitscanWeapon::ExecuteShot(const FWeaponFireContext& Context)
 			ApplyHit(Hit, *Definition);
 		}
 
-		PlayShotCosmetics(Context.MuzzleLocation, bHit ? FVector(Hit.ImpactPoint) : TraceEnd, bHit);
+		PlayShotCosmetics(Context.MuzzleLocation, bHit ? FVector(Hit.ImpactPoint) : TraceEnd, bHit ? &Hit : nullptr);
 	}
 }
 

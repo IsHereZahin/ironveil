@@ -123,6 +123,9 @@ public:
 	/** A weapon becomes the one in hand (its draw may still be under way). */
 	void HandleWeaponEquipped(const AIronveilWeapon& Weapon);
 
+	/** Cosmetic, the local player's view only: a shot's kick (1 = a full one) pushes the camera back a little and settles. */
+	void AddFireKick(float Strength);
+
 	/** Cosmetic: plays an upper-body montage, stretched to Duration seconds when given. */
 	void PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage, float Duration = 0.f);
 
@@ -232,6 +235,16 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
 	float FieldOfViewInterpSpeed = 14.f;
 
+	/** A full shot kick: how far it pushes the shoulder camera back, how much it widens the view, how fast it settles. */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0", Units = "cm"))
+	float FireKickPullback = 6.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0", Units = "deg"))
+	float FireKickFieldOfView = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float FireKickRecovery = 16.f;
+
 	/** How quickly the view follows the eyes down and up when crouching. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
 	float ViewHeightInterpSpeed = 10.f;
@@ -288,6 +301,9 @@ private:
 
 	/** Local player only: which of the weapon's scope magnifications is in use. */
 	int32 ScopeZoomIndex = 0;
+	/** Local player only: the current shot kick (see AddFireKick) and the scope's field of view before it. */
+	float FireKick = 0.f;
+	float ScopeFieldOfView = 0.f;
 	/** Local player only: the cameras' height above the floor, easing toward the eyes' real height. */
 	float ViewHeight = -1.f;
 	bool bScopeViewApplied = false;

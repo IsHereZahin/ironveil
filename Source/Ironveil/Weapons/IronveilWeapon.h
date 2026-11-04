@@ -10,6 +10,7 @@ class AIronveilCharacter;
 class UEquipmentComponent;
 class USkeletalMeshComponent;
 class USoundBase;
+class UPointLightComponent;
 class UStaticMeshComponent;
 class UWeaponDefinition;
 
@@ -148,8 +149,8 @@ protected:
 	/** Resolves one shot (all pellets). Apply damage only with authority. */
 	virtual void ExecuteShot(const FWeaponFireContext& Context) PURE_VIRTUAL(AIronveilWeapon::ExecuteShot, );
 
-	/** Cosmetic tracer and impact marker. Never runs on a dedicated server. */
-	void PlayShotCosmetics(const FVector& Start, const FVector& End, bool bHitSomething) const;
+	/** Cosmetic tracer, and the impact where it hit something (Hit is null for a miss). Never runs on a dedicated server. */
+	void PlayShotCosmetics(const FVector& Start, const FVector& End, const FHitResult* Hit) const;
 
 	AIronveilCharacter* GetOwningCharacter() const { return OwningCharacter.Get(); }
 
@@ -159,6 +160,20 @@ protected:
 	/** The model, held in the owner's right hand (the mannequin's HandGrip_R socket). */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> WeaponMesh;
+
+	/** The muzzle flash: two crossed glowing quads along the barrel, turned and sized afresh for each shot. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<USceneComponent> MuzzleFlash;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> MuzzleFlashTop;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> MuzzleFlashSide;
+
+	/** Lights the surroundings for the flash's moment. Removed where the renderer is a phone's. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UPointLightComponent> MuzzleLight;
 
 	/** The hand socket the model snaps to. Its pivot is the grip, so no offset is needed. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
@@ -203,8 +218,11 @@ private:
 	FVector GetAimDirectionFromEyes(const FVector& Eyes, const FVector& CameraLocation, const FVector& CameraDirection) const;
 	/** A human player's aim bent by shot assistance (IronveilShotAssist); bots aim with their own error and are never assisted. */
 	FVector AssistAim(const FVector& Origin, const FVector& Aim);
-	/** Cosmetic: the owner's fire motion. */
-	void PlayFireMotion() const;
+	/** Cosmetic: the owner's fire motion, the muzzle flash and the spent case, on every machine that draws the shot. */
+	void PlayFireMotion();
+	void ShowMuzzleFlash();
+	void HideMuzzleFlash();
+	void EjectCase() const;
 	/** Server: traces and applies the shot, then shows it to every other client. */
 	void ResolveShot(const FWeaponFireContext& Context);
 	const TCHAR* ValidateShotRequest(const FWeaponShotRequest& Request) const;
@@ -256,12 +274,15 @@ private:
 
 	/** The muzzle in WeaponMesh's space: the far end of the model's long axis from the grip. */
 	FVector LocalMuzzle = FVector(25.f, 0.f, 0.f);
+	/** The muzzle flash's resting orientation in WeaponMesh's space (its Y along the barrel); each shot spins it about the barrel. */
+	FQuat MuzzleFlashRest = FQuat::Identity;
 
 	TWeakObjectPtr<AIronveilCharacter> OwningCharacter;
 
 	FTimerHandle RefireTimer;
 	FTimerHandle ReloadTimer;
 	FTimerHandle EquipTimer;
+	FTimerHandle MuzzleFlashTimer;
 
 	/** Authoritative on the server; the owning client's predicted value otherwise. */
 	int32 MagazineAmmo = 0;

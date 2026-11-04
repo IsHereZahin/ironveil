@@ -27,6 +27,7 @@ public class IronveilEditor : ModuleRules
 			"IKRigDeveloper",
 			"SkeletalMeshUtilitiesCommon",
 			"TargetPlatform",
+			"MaterialEditor",
 			"Ironveil"
 		});
 	}

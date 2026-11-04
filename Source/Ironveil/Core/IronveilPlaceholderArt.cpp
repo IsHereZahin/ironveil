@@ -30,6 +30,11 @@ UStaticMesh* IronveilPlaceholderArt::Cylinder()
 	return LoadEngineAsset<UStaticMesh>(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 }
 
+UStaticMesh* IronveilPlaceholderArt::Plane()
+{
+	return LoadEngineAsset<UStaticMesh>(TEXT("/Engine/BasicShapes/Plane.Plane"));
+}
+
 UMaterialInterface* IronveilPlaceholderArt::ShapeMaterial()
 {
 	return LoadEngineAsset<UMaterialInterface>(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));

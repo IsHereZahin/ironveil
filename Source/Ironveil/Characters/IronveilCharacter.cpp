@@ -80,6 +80,9 @@ namespace
 	/** The crouched body keeps its shape and sinks into the floor, which stops any shot before it reaches that part. */
 	constexpr FHitboxStance CrouchedHitboxes{ 118.f, 12.f, 6.f, 35.f };
 
+	/** Rapid fire adds up to at most this many full shot kicks. */
+	constexpr float MaxFireKick = 1.5f;
+
 	/** Moving backwards faster than this when killed plays the backward fall. */
 	constexpr float BackwardDeathSpeed = 50.f;
 
@@ -384,14 +387,25 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 		ThirdPersonCamera->SetActive(!bScoped);
 		FirstPersonCamera->SetActive(bScoped);
 		// The scope opens at the normal field of view and zooms in from there.
-		FirstPersonCamera->SetFieldOfView(HipFieldOfView);
+		ScopeFieldOfView = HipFieldOfView;
 		ApplyViewpoint();
 	}
+
+	// A shot's kick settles quickly; the scope feels it at half strength.
+	FireKick = FMath::FInterpTo(FireKick, 0.f, DeltaSeconds, FireKickRecovery);
+	ThirdPersonCamera->SetRelativeLocation(FVector(-FireKick * FireKickPullback, 0.f, 0.f));
+	ThirdPersonCamera->SetFieldOfView(HipFieldOfView + FireKick * FireKickFieldOfView);
 	if (bScoped)
 	{
 		const float TargetFieldOfView = GetZoomedFieldOfView(HipFieldOfView, GetScopeZoom());
-		FirstPersonCamera->SetFieldOfView(FMath::FInterpTo(FirstPersonCamera->FieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed));
+		ScopeFieldOfView = FMath::FInterpTo(ScopeFieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed);
+		FirstPersonCamera->SetFieldOfView(ScopeFieldOfView + FireKick * FireKickFieldOfView * 0.5f);
 	}
+}
+
+void AIronveilCharacter::AddFireKick(float Strength)
+{
+	FireKick = FMath::Min(FireKick + FMath::Max(Strength, 0.f), MaxFireKick);
 }
 
 float AIronveilCharacter::GetScopeZoom() const
