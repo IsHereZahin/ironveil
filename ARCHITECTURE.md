@@ -505,7 +505,7 @@ The following are intentionally deferred:
 - Loot spawning and death boxes (Phase 5); map-placed pickups exist
 - Attachments
 - Projectile, melee and throwable weapons
-- Prone, and per-weapon sounds
+- Prone; a backpack worn on the back (the rifle would then sling over it; there is no model yet); recorded weapon sounds and per-surface impacts (physical materials on the battle-royale map)
 - Audio assets
 - VFX (Niagara)
 - Storm or zone

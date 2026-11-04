@@ -132,7 +132,13 @@ AIronveilWeapon::AIronveilWeapon()
 	MuzzleLight->SetAttenuationRadius(350.f);
 	MuzzleLight->SetLightColor(FLinearColor(1.f, 0.72f, 0.42f));
 	MuzzleLight->SetCastShadows(false);
-	MuzzleFlash->SetVisibility(false, /*bPropagateToChildren*/ true);
+	// Each part is hidden itself: in a constructor the children are not attached yet, so hiding the parent with its
+	// children would reach none of them (the flash glowed from spawn until the first shot).
+	for (USceneComponent* Part : { MuzzleFlash.Get(), static_cast<USceneComponent*>(MuzzleFlashTop.Get()),
+		static_cast<USceneComponent*>(MuzzleFlashSide.Get()), static_cast<USceneComponent*>(MuzzleLight.Get()) })
+	{
+		Part->SetVisibility(false);
+	}
 }
 
 void AIronveilWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
