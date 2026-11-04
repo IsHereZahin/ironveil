@@ -116,6 +116,9 @@ public:
 	/** The model shown or hidden where it is (hidden on death). */
 	void SetModelShown(bool bShown);
 	FName GetHandSocket() const { return HandSocket; }
+	/** Cosmetic: the hand taking the weapon from where it is carried, or putting it back. */
+	void PlayDrawSound() const;
+	void PlayHolsterSound() const;
 
 	/** Hidden from the player controlling the owner while they look through the scope; shown in every other view. */
 	void ApplyViewpoint(bool bFirstPerson);
@@ -237,7 +240,11 @@ private:
 	void FinishEquip();
 	void ClearTimers();
 	void SetMagazineAmmo(int32 NewAmmo);
+	/** Plays Sound at Location (the weapon by default), its pitch varied a little so repeats never sound identical. */
 	void PlaySound(const TSoftObjectPtr<USoundBase>& Sound) const;
+	void PlaySoundAt(const TSoftObjectPtr<USoundBase>& Sound, const FVector& Location) const;
+	/** The trigger pulled with nothing to fire or reload: a click. */
+	void PlayDryFire() const;
 	bool ShouldPlayCosmetics() const;
 	/** True where the equip and reload timers run: the server, and the owning client, which predicts them. */
 	bool RunsWeaponStateLocally() const;

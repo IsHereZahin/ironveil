@@ -33,6 +33,9 @@ namespace
 	/** A shot's view kick (AIronveilCharacter::AddFireKick) per degree of its recoil climb. */
 	constexpr float FireKickPerRecoilDegree = 2.f;
 
+	/** Each playback of a weapon sound is pitched up or down by up to this share, so repeats never sound identical. */
+	constexpr float SoundPitchVariation = 0.04f;
+
 	/** Speed above which the moving spread multiplier applies. */
 	constexpr float MovingSpreadSpeedThreshold = 50.f;
 
@@ -354,6 +357,10 @@ void AIronveilWeapon::StartFire()
 
 	if (MagazineAmmo < Definition->Firing.AmmoPerShot)
 	{
+		if (!CanReload())
+		{
+			PlayDryFire();
+		}
 		StartReload();
 		return;
 	}
@@ -462,7 +469,7 @@ void AIronveilWeapon::FireShot()
 	// Bloom is added after the shot so the first round of a burst always uses the base spread.
 	AddBloom();
 	ApplyRecoil();
-	PlaySound(Definition->Presentation.FireSound);
+	PlaySoundAt(Definition->Presentation.FireSound, GetMuzzleLocation());
 	PlayFireMotion();
 }
 
@@ -651,7 +658,7 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	}
 
 	AddBloom();
-	PlaySound(Definition->Presentation.FireSound);
+	PlaySoundAt(Definition->Presentation.FireSound, GetMuzzleLocation());
 	// A listen-server host sees the remote shooter's motion from here.
 	PlayFireMotion();
 }
@@ -746,7 +753,7 @@ void AIronveilWeapon::MulticastShotCosmetics_Implementation(FVector_NetQuantize1
 
 	if (const UWeaponDefinition* Definition = GetDefinition())
 	{
-		PlaySound(Definition->Presentation.FireSound);
+		PlaySoundAt(Definition->Presentation.FireSound, GetMuzzleLocation());
 	}
 	PlayFireMotion();
 }
@@ -758,6 +765,7 @@ void AIronveilWeapon::OnRep_WeaponState()
 	if (WeaponState == EWeaponState::Reloading && Definition && Character)
 	{
 		Character->PlayWeaponMontage(Definition->Presentation.ReloadMontage, Definition->Firing.ReloadDuration);
+		PlaySound(Definition->Presentation.ReloadSound);
 	}
 }
 
@@ -1010,15 +1018,46 @@ void AIronveilWeapon::PlayShotCosmetics(const FVector& Start, const FVector& End
 
 void AIronveilWeapon::PlaySound(const TSoftObjectPtr<USoundBase>& Sound) const
 {
+	PlaySoundAt(Sound, WeaponMesh->GetComponentLocation());
+}
+
+void AIronveilWeapon::PlaySoundAt(const TSoftObjectPtr<USoundBase>& Sound, const FVector& Location) const
+{
 	if (!ShouldPlayCosmetics() || Sound.IsNull())
 	{
 		return;
 	}
 
-	// Phase 1 ships without audio assets; async-load these once real sounds are assigned.
+	// The sounds are small and shared by every weapon of a kind, so they stay loaded after the first use. Their own
+	// attenuation (and, for gunfire, a voice limit) makes them 3D.
 	if (USoundBase* LoadedSound = Sound.LoadSynchronous())
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, LoadedSound, GetActorLocation());
+		const float Pitch = FMath::FRandRange(1.f - SoundPitchVariation, 1.f + SoundPitchVariation);
+		UGameplayStatics::PlaySoundAtLocation(this, LoadedSound, Location, 1.f, Pitch);
+	}
+}
+
+void AIronveilWeapon::PlayDryFire() const
+{
+	if (const UWeaponDefinition* Definition = GetDefinition())
+	{
+		PlaySound(Definition->Presentation.DryFireSound);
+	}
+}
+
+void AIronveilWeapon::PlayDrawSound() const
+{
+	if (const UWeaponDefinition* Definition = GetDefinition())
+	{
+		PlaySound(Definition->Presentation.DrawSound);
+	}
+}
+
+void AIronveilWeapon::PlayHolsterSound() const
+{
+	if (const UWeaponDefinition* Definition = GetDefinition())
+	{
+		PlaySound(Definition->Presentation.HolsterSound);
 	}
 }
 

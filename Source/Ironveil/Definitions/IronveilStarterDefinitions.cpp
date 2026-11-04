@@ -2,6 +2,7 @@
 
 #include "Animation/AnimMontage.h"
 #include "Engine/StaticMesh.h"
+#include "Sound/SoundBase.h"
 #include "Weapons/HitscanWeapon.h"
 
 #define LOCTEXT_NAMESPACE "IronveilStarterDefinitions"
@@ -24,6 +25,22 @@ namespace
 		};
 		Presentation.FireMontage = MontagePath(TEXT("Fire"));
 		Presentation.ReloadMontage = MontagePath(TEXT("Reload"));
+	}
+
+	/** One of the synthesized weapon sounds the IronveilContent commandlet generates (Content/Weapons/Sounds). */
+	TSoftObjectPtr<USoundBase> WeaponSound(const TCHAR* Name)
+	{
+		return TSoftObjectPtr<USoundBase>(FSoftObjectPath(FString::Printf(TEXT("/Game/Weapons/Sounds/%s.%s"), Name, Name)));
+	}
+
+	/** The fire sound, and the reload, dry-fire, draw and put-away sounds every weapon of a kind shares. */
+	void UseSounds(FWeaponPresentation& Presentation, const TCHAR* Fire, const TCHAR* Reload)
+	{
+		Presentation.FireSound = WeaponSound(Fire);
+		Presentation.ReloadSound = WeaponSound(Reload);
+		Presentation.DryFireSound = WeaponSound(TEXT("S_DryFire"));
+		Presentation.DrawSound = WeaponSound(TEXT("S_Draw"));
+		Presentation.HolsterSound = WeaponSound(TEXT("S_Holster"));
 	}
 
 	// Carry spots, in the body's rest pose (X to the body's left, Y forward, Z up), fitted to the soldier from Fab and
@@ -92,6 +109,7 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
+	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 2.f, 4.f };
 }
 
@@ -129,6 +147,7 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(PistolMeshPath));
 	UseAnimationSet(Presentation, TEXT("Pistol"));
 	CarryInThighHolster(Presentation);
+	UseSounds(Presentation, TEXT("S_Pistol_Fire"), TEXT("S_Pistol_Reload"));
 	Presentation.ScopeZoomLevels = { 1.25f };
 }
 
@@ -167,6 +186,7 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Presentation.WorldMeshScale = 0.85f;
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
+	UseSounds(Presentation, TEXT("S_SMG_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.5f };
 }
 

@@ -8,6 +8,7 @@ class UDecalComponent;
 class UMaterialBillboardComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
+class USoundBase;
 class UStaticMeshComponent;
 
 /**
@@ -20,6 +21,12 @@ namespace IronveilWeaponEffects
 	UMaterialInterface* PuffMaterial();
 	UMaterialInterface* BulletHoleMaterial();
 	UMaterialInterface* BrassMaterial();
+
+	/** The synthesized impact and case sounds (IronveilContent, /Game/Weapons/Sounds); null where never generated. */
+	USoundBase* ImpactSound(bool bBody);
+	USoundBase* CaseSound();
+	/** Plays Sound at Location with its pitch varied a little; nothing without a sound. */
+	void PlaySound(const UObject* WorldContext, USoundBase* Sound, const FVector& Location, float Volume = 1.f);
 
 	/** Close enough to this machine's view for a small effect to be worth spawning (spent cases on a phone). */
 	bool IsNearLocalView(const UWorld* World, const FVector& Location, float MaxDistance);

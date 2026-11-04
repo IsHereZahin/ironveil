@@ -158,11 +158,23 @@ struct IRONVEIL_API FWeaponPresentation
 {
 	GENERATED_BODY()
 
+	/** Played at the muzzle for every shot, a little higher or lower each time. Its attenuation makes it 3D. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<USoundBase> FireSound;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<USoundBase> ReloadSound;
+
+	/** The trigger pulled on an empty magazine with nothing to reload from. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<USoundBase> DryFireSound;
+
+	/** When the hand takes the weapon from where it is carried, and when it puts it back. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<USoundBase> DrawSound;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<USoundBase> HolsterSound;
 
 	/** The model in the character's hand and on weapon pickups. Without one a tinted placeholder block is shown. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")

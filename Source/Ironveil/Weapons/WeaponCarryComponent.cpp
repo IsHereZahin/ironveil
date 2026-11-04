@@ -323,6 +323,7 @@ void UWeaponCarryComponent::ReleaseOutgoing()
 	{
 		Weapon->PlaceAtCarrySpot(*Body);
 		SetBodyPartShown(Weapon, true);
+		Weapon->PlayHolsterSound();
 	}
 	if (InHand == Outgoing)
 	{
@@ -339,6 +340,7 @@ void UWeaponCarryComponent::GrabIncoming()
 	{
 		SetBodyPartShown(Weapon, false);
 		Weapon->PlaceInHand(*Body);
+		Weapon->PlayDrawSound();
 		InHand = Weapon;
 	}
 }

@@ -35,6 +35,7 @@
 #include "Factories/AnimMontageFactory.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilWeaponEffectsContent.h"
+#include "IronveilWeaponSoundsContent.h"
 #include "K2Node.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_FunctionEntry.h"
@@ -855,6 +856,7 @@ int32 UIronveilContentCommandlet::Main(const FString& Params)
 	}
 	bOk = bOk && MakeBodyAnimBlueprint(Skeleton, Retargeter, Styles) != nullptr;
 	bOk &= IronveilWeaponEffectsContent::Build();
+	bOk &= IronveilWeaponSoundsContent::Build();
 	bool bSoldierOk = true;
 	USkeletalMesh* Soldier = PrepareSoldier(bSoldierOk);
 	bOk &= bSoldierOk;

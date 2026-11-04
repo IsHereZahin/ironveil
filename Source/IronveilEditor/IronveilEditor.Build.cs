@@ -28,6 +28,7 @@ public class IronveilEditor : ModuleRules
 			"SkeletalMeshUtilitiesCommon",
 			"TargetPlatform",
 			"MaterialEditor",
+			"AudioEditor",
 			"Ironveil"
 		});
 	}

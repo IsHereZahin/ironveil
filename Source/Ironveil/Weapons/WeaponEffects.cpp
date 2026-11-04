@@ -8,8 +8,10 @@
 #include "Core/IronveilPlaceholderArt.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Sound/SoundBase.h"
 
 namespace
 {
@@ -25,6 +27,23 @@ namespace
 		bMissing = Material == nullptr;
 		return Material;
 	}
+
+	/** Loads a generated sound by path; a missing one is not looked for again. */
+	USoundBase* LoadEffectSound(const TCHAR* Path, bool& bMissing)
+	{
+		if (bMissing)
+		{
+			return nullptr;
+		}
+		USoundBase* Sound = LoadObject<USoundBase>(nullptr, Path, nullptr, LOAD_NoWarn);
+		bMissing = Sound == nullptr;
+		return Sound;
+	}
+
+	/** Each impact and case sound is pitched up or down by up to this share. */
+	constexpr float EffectPitchVariation = 0.08f;
+	/** A case landing is a small sound under the gunfire. */
+	constexpr float CaseVolume = 0.35f;
 
 	/** Keeps Newest in Recent and removes the oldest beyond Limit. Each machine's own effects, so sustained fire stays cheap. */
 	template <typename ActorT>
@@ -93,6 +112,30 @@ UMaterialInterface* IronveilWeaponEffects::BrassMaterial()
 {
 	static bool bMissing = false;
 	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_Brass.M_Brass"), bMissing);
+}
+
+USoundBase* IronveilWeaponEffects::ImpactSound(bool bBody)
+{
+	static bool bSurfaceMissing = false;
+	static bool bBodyMissing = false;
+	return bBody
+		? LoadEffectSound(TEXT("/Game/Weapons/Sounds/S_Impact_Body.S_Impact_Body"), bBodyMissing)
+		: LoadEffectSound(TEXT("/Game/Weapons/Sounds/S_Impact_Surface.S_Impact_Surface"), bSurfaceMissing);
+}
+
+USoundBase* IronveilWeaponEffects::CaseSound()
+{
+	static bool bMissing = false;
+	return LoadEffectSound(TEXT("/Game/Weapons/Sounds/S_Case_Bounce.S_Case_Bounce"), bMissing);
+}
+
+void IronveilWeaponEffects::PlaySound(const UObject* WorldContext, USoundBase* Sound, const FVector& Location, float Volume)
+{
+	if (Sound)
+	{
+		const float Pitch = FMath::FRandRange(1.f - EffectPitchVariation, 1.f + EffectPitchVariation);
+		UGameplayStatics::PlaySoundAtLocation(WorldContext, Sound, Location, Volume, Pitch);
+	}
 }
 
 bool IronveilWeaponEffects::IsNearLocalView(const UWorld* World, const FVector& Location, float MaxDistance)
@@ -165,6 +208,7 @@ void AWeaponImpact::Initialize(const FHitResult& Hit, EWeaponImpactKind Kind)
 		Hole->SetHiddenInGame(true);
 	}
 
+	IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::ImpactSound(bBody), Hit.ImpactPoint);
 	SetLifeSpan(HoleLook ? HoleSeconds + HoleFadeSeconds + 0.5f : FMath::Max(PuffLifetime, SparkLifetime) + 0.1f);
 	TrackWithLimit(RecentImpacts, this, MaxImpacts);
 }
@@ -242,6 +286,10 @@ void AWeaponShellCasing::Tick(float DeltaSeconds)
 		SetActorLocation(Hit.ImpactPoint + Hit.ImpactNormal * (CaseDiameter * 0.5f));
 		Velocity = FMath::GetReflectionVector(Velocity, Hit.ImpactNormal) * CaseBounce;
 		SpinSpeed *= 0.5f;
+		if (Bounces == 0)
+		{
+			IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::CaseSound(), Hit.ImpactPoint, CaseVolume);
+		}
 		if (++Bounces >= CaseMaxBounces || Velocity.Size() < CaseRestSpeed)
 		{
 			// Comes to rest lying on its side.
