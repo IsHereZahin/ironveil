@@ -1,0 +1,195 @@
+#include "Weapons/IronveilGrenade.h"
+
+#include "Characters/IronveilCharacter.h"
+#include "Combat/DamagePipeline.h"
+#include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Core/IronveilCollision.h"
+#include "Core/IronveilGameplayTags.h"
+#include "Core/IronveilLog.h"
+#include "Core/IronveilPlaceholderArt.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/ProjectileMovementComponent.h"
+#include "Items/ThrowableDefinition.h"
+#include "TimerManager.h"
+#include "Weapons/WeaponEffects.h"
+
+namespace
+{
+	constexpr float GrenadeRadius = 4.5f;
+	/** The server keeps a torn-off grenade this long, so every client hears about it before it goes. */
+	constexpr float TornOffLifeSpan = 2.f;
+	/** A bounce this fast or faster is heard. */
+	constexpr float BounceSoundSpeed = 150.f;
+	constexpr double BounceSoundGap = 0.12;
+}
+
+AIronveilGrenade::AIronveilGrenade()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	bReplicates = true;
+	SetReplicatingMovement(true);
+
+	// The world stops it; players, sight, the camera and weapon traces pass through.
+	Collision = CreateDefaultSubobject<USphereComponent>(TEXT("Collision"));
+	Collision->InitSphereRadius(GrenadeRadius);
+	Collision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Collision->SetCollisionObjectType(ECC_WorldDynamic);
+	Collision->SetCollisionResponseToAllChannels(ECR_Block);
+	Collision->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	Collision->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+	Collision->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	Collision->SetCollisionResponseToChannel(IronveilCollision::Weapon, ECR_Ignore);
+	Collision->SetCanEverAffectNavigation(false);
+	SetRootComponent(Collision);
+
+	// Olive body, a grey fuze on top: about 7 cm across, a hand's worth.
+	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
+	Body->SetupAttachment(Collision);
+	Body->SetStaticMesh(IronveilPlaceholderArt::Sphere());
+	Body->SetRelativeScale3D(FVector(6.5f, 6.5f, 8.f) / IronveilPlaceholderArt::BasicShapeSize);
+	IronveilPlaceholderArt::MakeCosmetic(Body);
+	Fuze = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Fuze"));
+	Fuze->SetupAttachment(Collision);
+	Fuze->SetStaticMesh(IronveilPlaceholderArt::Cylinder());
+	Fuze->SetRelativeLocation(FVector(0.f, 0.f, 4.5f));
+	Fuze->SetRelativeScale3D(FVector(2.2f, 2.2f, 2.f) / IronveilPlaceholderArt::BasicShapeSize);
+	IronveilPlaceholderArt::MakeCosmetic(Fuze);
+
+	Movement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("Movement"));
+	Movement->UpdatedComponent = Collision;
+	Movement->InitialSpeed = 0.f;
+	Movement->bShouldBounce = true;
+	// Bounces low and rolls little, so it comes to rest close to where the arc said it would land.
+	Movement->Bounciness = 0.22f;
+	Movement->Friction = 0.85f;
+	Movement->BounceVelocityStopSimulatingThreshold = 60.f;
+	Movement->ProjectileGravityScale = 1.f;
+}
+
+void AIronveilGrenade::BeginPlay()
+{
+	Super::BeginPlay();
+
+	Movement->OnProjectileBounce.AddDynamic(this, &ThisClass::HandleBounce);
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		IronveilPlaceholderArt::Tint(Body, FLinearColor(0.11f, 0.14f, 0.07f));
+		IronveilPlaceholderArt::Tint(Fuze, FLinearColor(0.42f, 0.42f, 0.4f));
+	}
+}
+
+void AIronveilGrenade::Launch(TSubclassOf<UThrowableDefinition> InDefinition, AController* InThrower, const FVector& Velocity)
+{
+	Definition = InDefinition;
+	Thrower = InThrower;
+	Movement->Velocity = Velocity;
+	const UThrowableDefinition* Throwable = Definition ? GetDefault<UThrowableDefinition>(Definition) : nullptr;
+	GetWorldTimerManager().SetTimer(FuseTimer, this, &ThisClass::Explode, Throwable ? Throwable->FuseSeconds : 3.f, false);
+}
+
+void AIronveilGrenade::HandleBounce(const FHitResult& ImpactResult, const FVector& ImpactVelocity)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (GetNetMode() != NM_DedicatedServer && ImpactVelocity.Size() >= BounceSoundSpeed && Now - LastBounceSoundTime >= BounceSoundGap)
+	{
+		LastBounceSoundTime = Now;
+		IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::GrenadeBounceSound(), GetActorLocation(),
+			FMath::Clamp(ImpactVelocity.Size() / 900.f, 0.25f, 1.f));
+	}
+}
+
+void AIronveilGrenade::Explode()
+{
+	if (bExploded || !HasAuthority())
+	{
+		return;
+	}
+	bExploded = true;
+	if (const UThrowableDefinition* Throwable = Definition ? GetDefault<UThrowableDefinition>(Definition) : nullptr)
+	{
+		ApplyBlastDamage(*Throwable);
+	}
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		ShowExplosion();
+	}
+	// Clients play it from TornOff; the server keeps the actor a moment so they all get that.
+	Movement->StopMovementImmediately();
+	TearOff();
+	SetLifeSpan(TornOffLifeSpan);
+}
+
+void AIronveilGrenade::ApplyBlastDamage(const UThrowableDefinition& Throwable) const
+{
+	const FVector Centre = GetActorLocation() + FVector(0.f, 0.f, 20.f);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilGrenadeBlast), /*bTraceComplex*/ false, this);
+	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+	{
+		AIronveilCharacter* Target = *It;
+		if (!Target->IsAlive())
+		{
+			continue;
+		}
+		FVector Low;
+		FVector High;
+		Target->GetTorsoLine(Low, High);
+		const FVector Chest = FMath::Lerp(Low, High, 0.5f);
+		const float Distance = FVector::Dist(Centre, Chest);
+		if (Distance > Throwable.Radius)
+		{
+			continue;
+		}
+
+		// The blast reaches a body it can see: the chest, else the top of the torso. Walls and other bodies shield.
+		bool bReached = false;
+		for (const FVector& Point : { Chest, High })
+		{
+			FHitResult Hit;
+			const bool bBlocked = GetWorld()->LineTraceSingleByChannel(Hit, Centre, Point, IronveilCollision::Weapon, Params);
+			if (!bBlocked || Hit.GetActor() == Target)
+			{
+				bReached = true;
+				break;
+			}
+		}
+		if (!bReached)
+		{
+			continue;
+		}
+
+		const float Falloff = FMath::GetMappedRangeValueClamped(FVector2f(Throwable.FullDamageRadius, Throwable.Radius), FVector2f(1.f, 0.f), Distance);
+		FDamageSpec Spec;
+		Spec.Amount = FMath::Lerp(Throwable.MinDamage, Throwable.MaxDamage, Falloff);
+		Spec.DamageType = IronveilTags::Damage_Type_Explosive;
+		Spec.HitZone = IronveilTags::HitZone_Body;
+		Spec.Instigator = Thrower;
+		Spec.DamageCauser = const_cast<AIronveilGrenade*>(this);
+		Spec.Hit.ImpactPoint = Centre;
+		Spec.Hit.Location = Chest;
+		const FDamageResult Result = UDamagePipeline::ApplyDamage(Target, Spec);
+		UE_LOG(LogIronveil, Verbose, TEXT("Grenade: %s %.0f cm from the blast took %.1f."), *GetNameSafe(Target), Distance, Result.AppliedAmount);
+	}
+}
+
+void AIronveilGrenade::TornOff()
+{
+	Super::TornOff();
+	ShowExplosion();
+	SetLifeSpan(TornOffLifeSpan);
+}
+
+void AIronveilGrenade::ShowExplosion()
+{
+	Body->SetHiddenInGame(true);
+	Fuze->SetHiddenInGame(true);
+	Movement->StopMovementImmediately();
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (AIronveilExplosionEffect* Effect = GetWorld()->SpawnActor<AIronveilExplosionEffect>(GetActorLocation(), FRotator::ZeroRotator, SpawnParams))
+	{
+		Effect->Play();
+	}
+}

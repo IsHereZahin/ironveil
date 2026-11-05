@@ -4,6 +4,7 @@
 #include "Characters/IronveilCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Weapons/EquipmentComponent.h"
+#include "Weapons/ThrowComponent.h"
 #include "Weapons/IronveilWeapon.h"
 #include "Weapons/WeaponCarryComponent.h"
 #include "Weapons/WeaponDefinition.h"
@@ -76,7 +77,11 @@ void UIronveilAnimInstance::UpdateWeaponHold(const AIronveilCharacter& Character
 	HoldStyleIndex = Style != INDEX_NONE ? Style : HoldStyleIndex;
 
 	const bool bWasOnGrip = LeftHandIKAlpha > UE_KINDA_SMALL_NUMBER;
-	LeftHandIKAlpha = FMath::FInterpTo(LeftHandIKAlpha, AreHandsBusy(Held, bChangingWeapon) ? 0.f : 1.f, DeltaSeconds, LeftHandIKInterpSpeed);
+	// A grenade throw takes the left hand off the weapon (the throw montage moves it).
+	const UThrowComponent* Throw = Character.GetThrow();
+	const bool bThrowing = Throw && Throw->IsThrowPoseActive();
+	LeftHandIKAlpha = FMath::FInterpTo(LeftHandIKAlpha, (bThrowing || AreHandsBusy(Held, bChangingWeapon)) ? 0.f : 1.f, DeltaSeconds,
+		bThrowing ? LeftHandIKInterpSpeed * 2.f : LeftHandIKInterpSpeed);
 	LeftArmWeaponWeight = FMath::FInterpTo(LeftArmWeaponWeight, bChangingWeapon ? 0.f : 1.f, DeltaSeconds, LeftHandIKInterpSpeed);
 	if (HoldStyleLeftHandGrips.IsValidIndex(HoldStyleIndex))
 	{

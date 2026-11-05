@@ -28,6 +28,8 @@ enum class EIronveilTouchAction : uint8
 	PickUp,
 	EquipPrimary,
 	EquipSidearm,
+	/** Held to aim a grenade, released to throw it. */
+	Throw,
 	Scoreboard,
 	Menu
 };
@@ -134,6 +136,8 @@ private:
 	void HandleHeal();
 	void HandleCrouch();
 	void HandleZoom();
+	void HandleThrowStarted();
+	void HandleThrowCompleted();
 	/** The player's sensitivity, and slower turning through the scope so aim feels the same at every zoom. */
 	float GetLookScale() const;
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);

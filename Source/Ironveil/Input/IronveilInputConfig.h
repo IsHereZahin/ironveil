@@ -88,4 +88,8 @@ public:
 	/** While scoped, steps through the weapon's magnifications. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> Zoom;
+
+	/** Held: aims a grenade (the arc shows); released: throws it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Throw;
 };

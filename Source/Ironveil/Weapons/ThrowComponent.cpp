@@ -1,0 +1,339 @@
+#include "Weapons/ThrowComponent.h"
+
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Characters/IronveilCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Core/IronveilLog.h"
+#include "Core/IronveilPlaceholderArt.h"
+#include "Engine/World.h"
+#include "GameFramework/Controller.h"
+#include "Inventory/InventoryComponent.h"
+#include "Items/ThrowableDefinition.h"
+#include "Net/UnrealNetwork.h"
+#include "Weapons/EquipmentComponent.h"
+#include "Weapons/IronveilGrenade.h"
+#include "Weapons/IronveilWeapon.h"
+#include "Weapons/WeaponDefinition.h"
+#include "Weapons/WeaponEffects.h"
+
+namespace
+{
+	const TCHAR* UnarmedThrowMontagePath = TEXT("/Game/Characters/Animations/AM_Unarmed_Throw.AM_Unarmed_Throw");
+	const FName ThrowSection = TEXT("Throw");
+
+	/** Where a throw leaves from, beside the throwing shoulder: forward, to the side and up from the eyes. */
+	constexpr float LaunchForward = 35.f;
+	constexpr float LaunchSide = 18.f;
+	constexpr float LaunchUp = 6.f;
+	/** The share of the thrower's own speed the grenade keeps. */
+	constexpr float InheritedVelocity = 0.5f;
+	/** The server's allowance between the client's launch point and the thrower's eyes. */
+	constexpr float MaxLaunchError = 150.f;
+
+	/** The grenade held in the palm while aiming, relative to the hand bone. */
+	const FVector HeldGrenadeOffset(9.f, 2.f, 0.f);
+}
+
+UThrowComponent::UThrowComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+void UThrowComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(UThrowComponent, bAimingReplicated, COND_SkipOwner);
+}
+
+void UThrowComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	AIronveilCharacter* Character = GetCharacter();
+	if (!Character || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	HeldGrenade = NewObject<UStaticMeshComponent>(Character, TEXT("HeldGrenade"));
+	HeldGrenade->SetStaticMesh(IronveilPlaceholderArt::Sphere());
+	HeldGrenade->SetRelativeScale3D(FVector(6.5f, 6.5f, 8.f) / IronveilPlaceholderArt::BasicShapeSize);
+	IronveilPlaceholderArt::MakeCosmetic(HeldGrenade);
+	HeldGrenade->SetupAttachment(Character->GetMesh());
+	HeldGrenade->RegisterComponent();
+	IronveilPlaceholderArt::Tint(HeldGrenade, FLinearColor(0.11f, 0.14f, 0.07f));
+	HeldGrenade->SetHiddenInGame(true);
+}
+
+AIronveilCharacter* UThrowComponent::GetCharacter() const
+{
+	return Cast<AIronveilCharacter>(GetOwner());
+}
+
+UInventoryComponent* UThrowComponent::GetInventory() const
+{
+	const AIronveilCharacter* Character = GetCharacter();
+	const AController* Controller = Character ? Character->GetController() : nullptr;
+	return Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
+}
+
+TSubclassOf<UThrowableDefinition> UThrowComponent::GetCarriedThrowable() const
+{
+	const UInventoryComponent* Inventory = GetInventory();
+	return Inventory ? Inventory->FindFirstItemOfClass<UThrowableDefinition>() : nullptr;
+}
+
+int32 UThrowComponent::GetCarriedCount() const
+{
+	const UInventoryComponent* Inventory = GetInventory();
+	const TSubclassOf<UThrowableDefinition> Throwable = GetCarriedThrowable();
+	return (Inventory && Throwable) ? Inventory->GetItemCount(Throwable) : 0;
+}
+
+bool UThrowComponent::IsLeftHandThrow() const
+{
+	// A weapon in the right hand stays there; with the hands free the right hand throws.
+	const AIronveilCharacter* Character = GetCharacter();
+	const UEquipmentComponent* Equipment = Character ? Character->GetEquipment() : nullptr;
+	return Equipment && Equipment->GetActiveWeapon();
+}
+
+bool UThrowComponent::GetLaunch(FVector& OutStart, FVector& OutVelocity) const
+{
+	const AIronveilCharacter* Character = GetCharacter();
+	const TSubclassOf<UThrowableDefinition> ThrowableClass = GetCarriedThrowable();
+	if (!Character || !ThrowableClass)
+	{
+		return false;
+	}
+	const UThrowableDefinition* Throwable = GetDefault<UThrowableDefinition>(ThrowableClass);
+	const FRotator View = Character->GetControlRotation();
+	const FRotationMatrix Axes(FRotator(0.f, View.Yaw, 0.f));
+	const float Side = IsLeftHandThrow() ? -LaunchSide : LaunchSide;
+	OutStart = Character->GetPawnViewLocation() + Axes.GetUnitAxis(EAxis::X) * LaunchForward + Axes.GetUnitAxis(EAxis::Y) * Side
+		+ FVector(0.f, 0.f, LaunchUp);
+	const FRotator Launch(FMath::Clamp(View.Pitch + Throwable->LaunchPitch, -89.f, 89.f), View.Yaw, 0.f);
+	OutVelocity = Launch.Vector() * Throwable->ThrowSpeed + Character->GetVelocity() * InheritedVelocity;
+	return true;
+}
+
+float UThrowComponent::GetBlastRadius() const
+{
+	const TSubclassOf<UThrowableDefinition> Throwable = GetCarriedThrowable();
+	return Throwable ? GetDefault<UThrowableDefinition>(Throwable)->Radius : 0.f;
+}
+
+bool UThrowComponent::IsThrowPoseActive() const
+{
+	return bAiming || bAimingReplicated || GetWorld()->GetTimeSeconds() < ThrowPoseUntil;
+}
+
+void UThrowComponent::StartAim()
+{
+	AIronveilCharacter* Character = GetCharacter();
+	if (bAiming || !Character || !Character->IsAlive() || !Character->IsLocallyControlled() || !GetCarriedThrowable())
+	{
+		return;
+	}
+	// No scope while a grenade is in hand.
+	Character->StopAim();
+	SetAiming(true);
+	ShowAim(true);
+	IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::GrenadePinSound(), Character->GetActorLocation(), 0.8f);
+}
+
+void UThrowComponent::Release()
+{
+	AIronveilCharacter* Character = GetCharacter();
+	if (!bAiming || !Character)
+	{
+		return;
+	}
+	FVector Start;
+	FVector Velocity;
+	const bool bHasLaunch = GetLaunch(Start, Velocity);
+	bAiming = false;
+	if (!bHasLaunch || !Character->IsAlive())
+	{
+		ShowAim(false);
+		return;
+	}
+	ShowThrow();
+	// The direction without the thrower's own speed, which the server adds from what it knows.
+	const FVector Direction = (Velocity - Character->GetVelocity() * InheritedVelocity).GetSafeNormal();
+	if (Character->HasAuthority())
+	{
+		ServerThrow_Implementation(Start, Direction);
+	}
+	else
+	{
+		ServerThrow(Start, Direction);
+	}
+}
+
+void UThrowComponent::Cancel()
+{
+	if (!bAiming && !bAimingReplicated)
+	{
+		return;
+	}
+	const bool bWasAimingHere = bAiming;
+	bAiming = false;
+	ShowAim(false);
+	const AIronveilCharacter* Character = GetCharacter();
+	if (bWasAimingHere && Character && Character->IsLocallyControlled())
+	{
+		SetAiming(false);
+	}
+}
+
+void UThrowComponent::SetAiming(bool bNewAiming)
+{
+	bAiming = bNewAiming;
+	const AIronveilCharacter* Character = GetCharacter();
+	if (Character && Character->HasAuthority())
+	{
+		bAimingReplicated = bNewAiming;
+	}
+	else
+	{
+		ServerSetAiming(bNewAiming);
+	}
+}
+
+void UThrowComponent::ServerSetAiming_Implementation(bool bNewAiming)
+{
+	const AIronveilCharacter* Character = GetCharacter();
+	bAimingReplicated = bNewAiming && Character && Character->IsAlive();
+}
+
+void UThrowComponent::ServerThrow_Implementation(FVector_NetQuantize Start, FVector_NetQuantizeNormal Direction)
+{
+	AIronveilCharacter* Character = GetCharacter();
+	UInventoryComponent* Inventory = GetInventory();
+	const TSubclassOf<UThrowableDefinition> ThrowableClass = GetCarriedThrowable();
+	const double Now = GetWorld()->GetTimeSeconds();
+	bAimingReplicated = false;
+	if (!Character || !Character->IsAlive() || !Inventory || !ThrowableClass || Now < NextThrowTime)
+	{
+		return;
+	}
+	if (FVector::DistSquared(Start, Character->GetPawnViewLocation()) > FMath::Square(MaxLaunchError) || Direction.IsNearlyZero())
+	{
+		UE_LOG(LogIronveil, Warning, TEXT("Throw from %s refused: launched %.0f cm from the eyes."), *GetNameSafe(Character),
+			FVector::Dist(Start, Character->GetPawnViewLocation()));
+		return;
+	}
+	const UThrowableDefinition* Throwable = GetDefault<UThrowableDefinition>(ThrowableClass);
+	if (!Throwable->ProjectileClass || Inventory->RemoveItem(ThrowableClass, 1) != 1)
+	{
+		return;
+	}
+	NextThrowTime = Now + ThrowCooldown;
+	Character->InterruptHealing();
+
+	const FTransform SpawnTransform(Direction.Rotation(), Start);
+	AIronveilGrenade* Grenade = GetWorld()->SpawnActorDeferred<AIronveilGrenade>(Throwable->ProjectileClass, SpawnTransform, Character, Character,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Grenade)
+	{
+		Grenade->FinishSpawning(SpawnTransform);
+		Grenade->Launch(ThrowableClass, Character->GetController(),
+			Direction.GetSafeNormal() * Throwable->ThrowSpeed + Character->GetVelocity() * InheritedVelocity);
+	}
+	UE_LOG(LogIronveil, Verbose, TEXT("Throw: %s threw %s (%d left)."), *GetNameSafe(Character->GetController()), *GetNameSafe(ThrowableClass.Get()),
+		Inventory->GetItemCount(ThrowableClass));
+	MulticastThrown();
+}
+
+void UThrowComponent::MulticastThrown_Implementation()
+{
+	const AIronveilCharacter* Character = GetCharacter();
+	// The thrower already showed it when it let go.
+	if (Character && !Character->IsLocallyControlled() && GetNetMode() != NM_DedicatedServer)
+	{
+		ShowThrow();
+	}
+}
+
+void UThrowComponent::OnRep_AimingReplicated()
+{
+	ShowAim(bAimingReplicated);
+}
+
+UAnimMontage* UThrowComponent::GetThrowMontage() const
+{
+	const AIronveilCharacter* Character = GetCharacter();
+	const UEquipmentComponent* Equipment = Character ? Character->GetEquipment() : nullptr;
+	const AIronveilWeapon* Weapon = Equipment ? Equipment->GetActiveWeapon() : nullptr;
+	const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
+	if (Definition && !Definition->Presentation.ThrowMontage.IsNull())
+	{
+		return Definition->Presentation.ThrowMontage.LoadSynchronous();
+	}
+	return LoadObject<UAnimMontage>(nullptr, UnarmedThrowMontagePath, nullptr, LOAD_NoWarn);
+}
+
+void UThrowComponent::ShowAim(bool bShown)
+{
+	const AIronveilCharacter* Character = GetCharacter();
+	UAnimInstance* Anim = (Character && GetNetMode() != NM_DedicatedServer) ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	if (Anim)
+	{
+		if (bShown)
+		{
+			// The montage starts at its Cock section, which runs on into the looping Hold.
+			PlayingMontage = GetThrowMontage();
+			if (PlayingMontage)
+			{
+				Anim->Montage_Play(PlayingMontage);
+			}
+		}
+		else if (PlayingMontage)
+		{
+			Anim->Montage_Stop(0.2f, PlayingMontage);
+		}
+	}
+	UpdateHeldGrenade(bShown);
+}
+
+void UThrowComponent::ShowThrow()
+{
+	ThrowPoseUntil = GetWorld()->GetTimeSeconds() + ThrowPoseSeconds;
+	const AIronveilCharacter* Character = GetCharacter();
+	UAnimInstance* Anim = (Character && GetNetMode() != NM_DedicatedServer) ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	if (Anim)
+	{
+		if (!PlayingMontage || !Anim->Montage_IsPlaying(PlayingMontage))
+		{
+			PlayingMontage = GetThrowMontage();
+			if (PlayingMontage)
+			{
+				Anim->Montage_Play(PlayingMontage);
+			}
+		}
+		if (PlayingMontage)
+		{
+			Anim->Montage_JumpToSection(ThrowSection, PlayingMontage);
+		}
+	}
+	UpdateHeldGrenade(false);
+}
+
+void UThrowComponent::UpdateHeldGrenade(bool bShown)
+{
+	const AIronveilCharacter* Character = GetCharacter();
+	if (!HeldGrenade || !Character)
+	{
+		return;
+	}
+	if (bShown)
+	{
+		const bool bLeft = IsLeftHandThrow();
+		HeldGrenade->AttachToComponent(Character->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, bLeft ? TEXT("hand_l") : TEXT("hand_r"));
+		HeldGrenade->SetRelativeLocation(bLeft ? HeldGrenadeOffset : -HeldGrenadeOffset);
+	}
+	HeldGrenade->SetHiddenInGame(!bShown || Character->IsViewedInFirstPerson());
+}

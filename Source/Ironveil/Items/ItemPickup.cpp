@@ -13,6 +13,7 @@
 #include "Items/AmmoDefinition.h"
 #include "Items/ArmorDefinition.h"
 #include "Items/HealingDefinition.h"
+#include "Items/ThrowableDefinition.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
@@ -59,6 +60,12 @@ namespace
 		{
 			Look.Scale = FVector(0.35f, 0.35f, 0.25f);
 			Look.Color = FLinearColor(0.12f, 0.75f, 0.30f);
+		}
+		else if (Item->IsChildOf(UThrowableDefinition::StaticClass()))
+		{
+			Look.Mesh = IronveilPlaceholderArt::Sphere();
+			Look.Scale = FVector(0.16f, 0.16f, 0.2f);
+			Look.Color = FLinearColor(0.2f, 0.26f, 0.1f);
 		}
 		else
 		{

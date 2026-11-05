@@ -21,6 +21,7 @@ class UMaterialInstanceDynamic;
 class USkeletalMesh;
 class USphereComponent;
 class USpringArmComponent;
+class UThrowComponent;
 class UWeaponCarryComponent;
 enum class EWeaponSlot : uint8;
 struct FDamageResult;
@@ -57,6 +58,10 @@ public:
 	/** Draws the slot's weapon; asking for the weapon already in hand puts it away instead, leaving the hands free. */
 	void EquipWeaponSlot(EWeaponSlot Slot);
 	void EquipNextWeapon();
+	/** Grenades: hold to aim (the pin comes out and the arc shows), release to throw. See UThrowComponent. */
+	void StartThrowAim();
+	void ReleaseThrow();
+	void CancelThrowAim();
 	/** Starts using a carried healing item. The server checks it can be used and times it. */
 	void StartHealing();
 	/** Takes or swaps for the nearest pickup in reach; the server looks for it, so a client cannot name one. */
@@ -89,6 +94,7 @@ public:
 	UArmorComponent* GetArmor() const { return Armor; }
 	UEquipmentComponent* GetEquipment() const { return Equipment; }
 	UWeaponCarryComponent* GetWeaponCarry() const { return WeaponCarry; }
+	UThrowComponent* GetThrow() const { return Throw; }
 	UIronveilCharacterMovementComponent* GetIronveilMovement() const;
 
 	/**
@@ -181,6 +187,9 @@ private:
 	/** Where the carried weapons are on the body, and the hand moving them. Cosmetic. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UWeaponCarryComponent> WeaponCarry;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UThrowComponent> Throw;
 
 	/** Server: past positions, so remote players' shots are judged against the hitboxes they saw. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")

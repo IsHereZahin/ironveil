@@ -24,6 +24,7 @@
 #include "UI/TouchHUDWidget.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
+#include "Weapons/ThrowComponent.h"
 #include "Weapons/WeaponDefinition.h"
 
 #define LOCTEXT_NAMESPACE "IronveilHUD"
@@ -39,6 +40,13 @@ namespace
 	constexpr float MarkerNameGap = 6.f;
 	constexpr float MarkerNameScale = 1.4f;
 	constexpr float MarkerAboveHead = 30.f;
+
+	// The grenade arc: the flight is stepped every ThrowArcStep seconds, for at most ThrowArcMaxSteps steps.
+	constexpr float ThrowArcStep = 0.05f;
+	constexpr int32 ThrowArcMaxSteps = 80;
+	constexpr float ThrowArcDotSize = 6.f;
+	constexpr int32 ThrowRingSegments = 40;
+	const FLinearColor ThrowRingColor(1.f, 0.36f, 0.25f, 0.9f);
 
 	FText GetModeDisplayName(EIronveilTeamMode Mode)
 	{
@@ -252,6 +260,102 @@ void AIronveilHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	DrawTeammateMarkers();
+	DrawThrowArc();
+}
+
+void AIronveilHUD::DrawThrowArc()
+{
+	const APlayerController* Viewer = GetOwningPlayerController();
+	const AIronveilCharacter* Character = Viewer ? Cast<AIronveilCharacter>(Viewer->GetPawn()) : nullptr;
+	const UThrowComponent* Throw = Character ? Character->GetThrow() : nullptr;
+	FVector Position;
+	FVector Velocity;
+	if (!Canvas || !Throw || !Throw->IsAiming() || !Throw->GetLaunch(Position, Velocity))
+	{
+		return;
+	}
+
+	// The flight, stepped like the grenade's own until it meets the world (or has flown long enough).
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilThrowArc), /*bTraceComplex*/ false, Character);
+	const float Gravity = GetWorld()->GetGravityZ();
+	TArray<FVector> Points;
+	Points.Add(Position);
+	FHitResult Landing;
+	bool bLanded = false;
+	for (int32 Step = 0; Step < ThrowArcMaxSteps && !bLanded; ++Step)
+	{
+		const FVector Next = Position + Velocity * ThrowArcStep + FVector(0.f, 0.f, 0.5f * Gravity * ThrowArcStep * ThrowArcStep);
+		Velocity.Z += Gravity * ThrowArcStep;
+		bLanded = GetWorld()->LineTraceSingleByChannel(Landing, Position, Next, ECC_Visibility, Params);
+		Position = bLanded ? Landing.ImpactPoint : Next;
+		Points.Add(Position);
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector ViewDirection = ViewRotation.Vector();
+	auto OnScreen = [&](const FVector& World, FVector2D& OutScreen)
+	{
+		if (FVector::DotProduct(World - ViewLocation, ViewDirection) <= 10.f)
+		{
+			return false;
+		}
+		const FVector Projected = Canvas->Project(World);
+		OutScreen = FVector2D(Projected.X, Projected.Y);
+		return true;
+	};
+
+	// Dots along the path, fading toward its end.
+	const float Scale = Canvas->ClipY / 1080.f;
+	for (int32 Index = 1; Index < Points.Num(); ++Index)
+	{
+		FVector2D Dot;
+		if (!OnScreen(Points[Index], Dot))
+		{
+			continue;
+		}
+		const float Fade = 1.f - 0.6f * static_cast<float>(Index) / Points.Num();
+		const float Size = ThrowArcDotSize * Scale;
+		FCanvasTileItem Tile(Dot - FVector2D(Size * 0.5f), GWhiteTexture, FVector2D(Size), FLinearColor(1.f, 1.f, 1.f, 0.85f * Fade));
+		Tile.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Tile);
+	}
+
+	// Where it lands: a ring the size of the blast, lying on the ground.
+	if (bLanded)
+	{
+		const FVector Normal = Landing.ImpactNormal.GetSafeNormal();
+		const FVector AxisA = FVector::CrossProduct(Normal, FMath::Abs(Normal.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector AxisB = FVector::CrossProduct(Normal, AxisA);
+		const float Radius = Throw->GetBlastRadius();
+		FVector2D Previous;
+		bool bHasPrevious = false;
+		for (int32 Segment = 0; Segment <= ThrowRingSegments; ++Segment)
+		{
+			const float Angle = UE_TWO_PI * Segment / ThrowRingSegments;
+			const FVector Point = Landing.ImpactPoint + Normal * 5.f + (AxisA * FMath::Cos(Angle) + AxisB * FMath::Sin(Angle)) * Radius;
+			FVector2D Screen;
+			const bool bVisible = OnScreen(Point, Screen);
+			if (bVisible && bHasPrevious)
+			{
+				FCanvasLineItem Line(Previous, Screen);
+				Line.SetColor(ThrowRingColor);
+				Line.LineThickness = 2.f * Scale;
+				Canvas->DrawItem(Line);
+			}
+			Previous = Screen;
+			bHasPrevious = bVisible;
+		}
+		FVector2D Centre;
+		if (OnScreen(Landing.ImpactPoint, Centre))
+		{
+			const float Size = ThrowArcDotSize * 2.2f * Scale;
+			FCanvasTileItem Tile(Centre - FVector2D(Size * 0.5f), GWhiteTexture, FVector2D(Size), ThrowRingColor);
+			Tile.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Tile);
+		}
+	}
 }
 
 void AIronveilHUD::DrawTeammateMarkers()
@@ -502,6 +606,11 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		Data.bSprinting = Character->IsSprinting();
 		Data.bCrouched = Character->bIsCrouched;
 		Data.bScoped = Character->IsViewedInFirstPerson();
+		if (const UThrowComponent* Throw = Character->GetThrow())
+		{
+			Data.Throwables = Throw->GetCarriedCount();
+			Data.bThrowAiming = Throw->IsAiming();
+		}
 		Data.ScopeZoom = Character->GetScopeZoom();
 		if (const UHealthComponent* Health = Character->GetHealth())
 		{

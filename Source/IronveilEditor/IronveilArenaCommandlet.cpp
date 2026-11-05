@@ -253,6 +253,7 @@ namespace
 
 		Layout.AddPickup(FVector2D(CX - 450.f, CY - 300.f), UHealingDef_Medkit::StaticClass());
 		Layout.AddPickup(FVector2D(CX + 450.f, CY + 300.f), UAmmoDef_Rifle::StaticClass(), 60);
+		Layout.AddPickup(FVector2D(CX - 450.f, CY + 300.f), UThrowableDef_FragGrenade::StaticClass(), 2);
 		Layout.AddPickup(FVector2D(CX + 300.f, CY + SignY * 250.f), UArmorDef_Plate::StaticClass(), 1, CompoundRoofTop);
 	}
 
@@ -269,6 +270,7 @@ namespace
 		Layout.AddPickup(FVector2D(SignX * 6600.f, 700.f), UHealingDef_Medkit::StaticClass());
 		Layout.AddPickup(FVector2D(SignX * 6600.f, -700.f), UArmorDef_Plate::StaticClass());
 		Layout.AddPickup(FVector2D(SignX * 6600.f, 0.f), UAmmoDef_Rifle::StaticClass(), 60);
+		Layout.AddPickup(FVector2D(SignX * 6600.f, 1400.f), UThrowableDef_FragGrenade::StaticClass(), 2);
 	}
 
 	/** Crates and low walls over the open ground, mirrored into every quarter so no side is favoured. */

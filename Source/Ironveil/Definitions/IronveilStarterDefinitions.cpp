@@ -25,6 +25,7 @@ namespace
 		};
 		Presentation.FireMontage = MontagePath(TEXT("Fire"));
 		Presentation.ReloadMontage = MontagePath(TEXT("Reload"));
+		Presentation.ThrowMontage = MontagePath(TEXT("Throw"));
 	}
 
 	/** One of the synthesized weapon sounds the IronveilContent commandlet generates (Content/Weapons/Sounds). */
@@ -202,6 +203,11 @@ UHealingDef_Medkit::UHealingDef_Medkit()
 	DisplayName = LOCTEXT("Medkit", "Medkit");
 	HealAmount = 50.f;
 	UseDuration = 3.f;
+}
+
+UThrowableDef_FragGrenade::UThrowableDef_FragGrenade()
+{
+	DisplayName = LOCTEXT("FragGrenade", "Frag Grenade");
 }
 
 #undef LOCTEXT_NAMESPACE

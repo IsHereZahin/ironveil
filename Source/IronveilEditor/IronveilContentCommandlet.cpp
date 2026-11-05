@@ -28,6 +28,7 @@
 #include "Factories/AnimMontageFactory.h"
 #include "HAL/FileManager.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilProceduralAnimations.h"
 #include "IronveilWeaponEffectsContent.h"
 #include "IronveilWeaponSoundsContent.h"
 #include "K2Node.h"
@@ -802,6 +803,7 @@ int32 UIronveilContentCommandlet::Main(const FString& Params)
 	}
 	bOk = bOk && MakeBodyAnimBlueprint(Skeleton, CrouchMove, Styles) != nullptr;
 	FPackageName::UnRegisterMountPoint(MoverExamplesRoot, MoverContent);
+	bOk &= IronveilProceduralAnimations::Build(Skeleton);
 
 	bOk &= IronveilWeaponEffectsContent::Build();
 	bOk &= IronveilWeaponSoundsContent::Build();

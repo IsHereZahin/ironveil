@@ -4,6 +4,7 @@
 #include "Items/AmmoDefinition.h"
 #include "Items/ArmorDefinition.h"
 #include "Items/HealingDefinition.h"
+#include "Items/ThrowableDefinition.h"
 #include "Weapons/WeaponDefinition.h"
 #include "IronveilStarterDefinitions.generated.h"
 
@@ -77,4 +78,13 @@ class IRONVEIL_API UHealingDef_Medkit : public UHealingDefinition
 
 public:
 	UHealingDef_Medkit();
+};
+
+UCLASS()
+class IRONVEIL_API UThrowableDef_FragGrenade : public UThrowableDefinition
+{
+	GENERATED_BODY()
+
+public:
+	UThrowableDef_FragGrenade();
 };

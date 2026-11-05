@@ -5,6 +5,7 @@
 #include "Components/DecalComponent.h"
 #include "Components/MaterialBillboardComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Characters/IronveilCharacter.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -88,6 +89,27 @@ namespace
 	constexpr float CaseBounce = 0.35f;
 	constexpr float CaseRestSpeed = 40.f;
 	constexpr int32 CaseMaxBounces = 3;
+
+	// Explosions.
+	constexpr float BlastFlashSeconds = 0.16f;
+	constexpr float BlastFlashSize = 620.f;
+	/** The fireball's bright core (additive) under its orange body. */
+	constexpr float CoreSeconds = 0.28f;
+	constexpr float CoreSize = 420.f;
+	constexpr float FireballSeconds = 0.55f;
+	constexpr float FireballStartSize = 180.f;
+	constexpr float FireballEndSize = 560.f;
+	constexpr float SmokeSeconds = 4.f;
+	constexpr float SmokeStartSize = 200.f;
+	constexpr float SmokeEndSize = 950.f;
+	constexpr float SmokeRiseSpeed = 70.f;
+	/** The scorch: half sizes of the decal box (depth, then the mark), how long it stays, how long it fades. */
+	const FVector ScorchSize(60.f, 190.f, 190.f);
+	constexpr float ScorchSeconds = 14.f;
+	constexpr float ScorchFadeSeconds = 4.f;
+	/** The local player's camera jolts within this distance, harder the closer. */
+	constexpr float BlastKickRange = 2500.f;
+	constexpr float BlastKickStrength = 3.f;
 }
 
 UMaterialInterface* IronveilWeaponEffects::MuzzleFlashMaterial()
@@ -127,6 +149,24 @@ USoundBase* IronveilWeaponEffects::CaseSound()
 {
 	static bool bMissing = false;
 	return LoadEffectSound(TEXT("/Game/Weapons/Sounds/S_Case_Bounce.S_Case_Bounce"), bMissing);
+}
+
+USoundBase* IronveilWeaponEffects::ExplosionSound()
+{
+	static bool bMissing = false;
+	return LoadEffectSound(TEXT("/Game/Weapons/Sounds/S_Explosion.S_Explosion"), bMissing);
+}
+
+USoundBase* IronveilWeaponEffects::GrenadePinSound()
+{
+	static bool bMissing = false;
+	return LoadEffectSound(TEXT("/Game/Weapons/Sounds/S_Grenade_Pin.S_Grenade_Pin"), bMissing);
+}
+
+USoundBase* IronveilWeaponEffects::GrenadeBounceSound()
+{
+	static bool bMissing = false;
+	return LoadEffectSound(TEXT("/Game/Weapons/Sounds/S_Grenade_Bounce.S_Grenade_Bounce"), bMissing);
 }
 
 void IronveilWeaponEffects::PlaySound(const UObject* WorldContext, USoundBase* Sound, const FVector& Location, float Volume)
@@ -304,4 +344,133 @@ void AWeaponShellCasing::Tick(float DeltaSeconds)
 		SetActorLocation(End);
 	}
 	AddActorWorldRotation(FQuat(SpinAxis, FMath::DegreesToRadians(SpinSpeed * DeltaSeconds)));
+}
+
+AIronveilExplosionEffect::AIronveilExplosionEffect()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = false;
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+
+	auto MakeBillboard = [this](const TCHAR* Name)
+	{
+		UMaterialBillboardComponent* Billboard = CreateDefaultSubobject<UMaterialBillboardComponent>(Name);
+		Billboard->SetupAttachment(GetRootComponent());
+		Billboard->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Billboard->CastShadow = false;
+		return Billboard;
+	};
+	Flash = MakeBillboard(TEXT("Flash"));
+	Core = MakeBillboard(TEXT("Core"));
+	Fireball = MakeBillboard(TEXT("Fireball"));
+	Smoke = MakeBillboard(TEXT("Smoke"));
+	Scorch = CreateDefaultSubobject<UDecalComponent>(TEXT("Scorch"));
+	Scorch->SetupAttachment(GetRootComponent());
+	Scorch->DecalSize = ScorchSize;
+	Scorch->FadeScreenSize = 0.f;
+}
+
+void AIronveilExplosionEffect::Play()
+{
+	const FVector Location = GetActorLocation();
+	if (UMaterialInterface* FlashLook = IronveilWeaponEffects::MuzzleFlashMaterial())
+	{
+		Flash->AddElement(FlashLook, nullptr, /*bSizeIsInScreenSpace*/ false, BlastFlashSize, BlastFlashSize, nullptr);
+		Flash->SetRelativeLocation(FVector(0.f, 0.f, 60.f));
+		Core->AddElement(FlashLook, nullptr, false, CoreSize, CoreSize, nullptr);
+		Core->SetRelativeLocation(FVector(0.f, 0.f, 80.f));
+	}
+	if (UMaterialInterface* PuffBase = IronveilWeaponEffects::PuffMaterial())
+	{
+		FireballLook = UMaterialInstanceDynamic::Create(PuffBase, this);
+		FireballLook->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.48f, 0.12f));
+		Fireball->AddElement(FireballLook, nullptr, false, FireballStartSize, FireballStartSize, nullptr);
+		Fireball->SetRelativeLocation(FVector(0.f, 0.f, 70.f));
+		SmokeLook = UMaterialInstanceDynamic::Create(PuffBase, this);
+		SmokeLook->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.22f, 0.21f, 0.2f));
+		Smoke->AddElement(SmokeLook, nullptr, false, SmokeStartSize, SmokeStartSize, nullptr);
+		Smoke->SetRelativeLocation(FVector(0.f, 0.f, 90.f));
+	}
+
+	// The scorch lies on whatever is under the blast.
+	FHitResult Ground;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilExplosionGround), /*bTraceComplex*/ false, this);
+	UMaterialInterface* HoleBase = IronveilWeaponEffects::BulletHoleMaterial();
+	if (HoleBase && GetWorld()->LineTraceSingleByChannel(Ground, Location + FVector(0.f, 0.f, 50.f), Location - FVector(0.f, 0.f, 200.f), ECC_Visibility, Params))
+	{
+		FRotator Facing = (-Ground.ImpactNormal).Rotation();
+		Facing.Roll = FMath::FRandRange(0.f, 360.f);
+		Scorch->SetWorldLocationAndRotation(Ground.ImpactPoint, Facing);
+		Scorch->SetDecalMaterial(HoleBase);
+		Scorch->SetFadeOut(ScorchSeconds, ScorchFadeSeconds, /*DestroyOwnerAfterFade*/ false);
+	}
+	else
+	{
+		Scorch->SetHiddenInGame(true);
+	}
+
+	IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::ExplosionSound(), Location);
+
+	// The local player feels a blast nearby.
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	if (AIronveilCharacter* Viewer = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr)
+	{
+		const float Distance = FVector::Dist(Viewer->GetActorLocation(), Location);
+		if (Distance < BlastKickRange)
+		{
+			Viewer->AddFireKick(BlastKickStrength * (1.f - Distance / BlastKickRange));
+		}
+	}
+	SetLifeSpan(ScorchSeconds + ScorchFadeSeconds + 0.5f);
+}
+
+void AIronveilExplosionEffect::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	Age += DeltaSeconds;
+	auto Grow = [](UMaterialBillboardComponent* Billboard, float Size)
+	{
+		if (Billboard->Elements.Num() > 0)
+		{
+			Billboard->Elements[0].BaseSizeX = Size;
+			Billboard->Elements[0].BaseSizeY = Size;
+			Billboard->MarkRenderStateDirty();
+		}
+	};
+	if (Age >= BlastFlashSeconds && Flash->IsVisible())
+	{
+		Flash->SetVisibility(false);
+	}
+	if (Age < CoreSeconds)
+	{
+		Grow(Core, CoreSize * (1.f + Age / CoreSeconds * 0.4f));
+	}
+	else if (Core->IsVisible())
+	{
+		Core->SetVisibility(false);
+	}
+	if (FireballLook && Age < FireballSeconds)
+	{
+		const float Fraction = Age / FireballSeconds;
+		Grow(Fireball, FMath::Lerp(FireballStartSize, FireballEndSize, 1.f - FMath::Square(1.f - Fraction)));
+		FireballLook->SetScalarParameterValue(TEXT("Opacity"), 1.f - FMath::Pow(Fraction, 2.f));
+	}
+	else if (Fireball->IsVisible())
+	{
+		Fireball->SetVisibility(false);
+	}
+	if (SmokeLook && Age < SmokeSeconds)
+	{
+		const float Fraction = Age / SmokeSeconds;
+		Grow(Smoke, FMath::Lerp(SmokeStartSize, SmokeEndSize, 1.f - FMath::Square(1.f - Fraction)));
+		Smoke->AddRelativeLocation(FVector(0.f, 0.f, SmokeRiseSpeed * DeltaSeconds));
+		// Thickest just after the fireball, then thinning out.
+		SmokeLook->SetScalarParameterValue(TEXT("Opacity"), FMath::Clamp(Age / 0.3f, 0.f, 1.f) * 0.85f * (1.f - Fraction));
+	}
+	else if (Smoke->IsVisible())
+	{
+		Smoke->SetVisibility(false);
+		SetActorTickEnabled(false);
+	}
 }

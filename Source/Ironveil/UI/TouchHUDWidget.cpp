@@ -612,6 +612,100 @@ void UTouchWeaponCardWidget::OnFingerUp()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// UTouchThrowSlotWidget
+
+void UTouchThrowSlotWidget::Setup(const FVector2D& SlotSize)
+{
+	using namespace IronveilUIStyle;
+
+	// The card with the grenade and the count, and the chevron above it (more throwable kinds will open from it).
+	UOverlay* Stack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Card->SetPadding(FMargin(6.f));
+	UOverlay* CardContent = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	Card->SetContent(CardContent);
+	UTextBlock* Icon = MakeIcon(WidgetTree, IronveilIcons::Grenade, 46.f, TextColor);
+	Icon->SetShadowOffset(FVector2D(0.f, 2.f));
+	Icon->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.5f));
+	AddCentredToOverlay(CardContent, Icon);
+	CountText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
+	UOverlaySlot* CountSlot = CardContent->AddChildToOverlay(CountText);
+	CountSlot->SetHorizontalAlignment(HAlign_Right);
+	CountSlot->SetVerticalAlignment(VAlign_Bottom);
+	UOverlaySlot* CardSlot = Stack->AddChildToOverlay(MakeTouchSized(WidgetTree, Card, SlotSize));
+	CardSlot->SetVerticalAlignment(VAlign_Bottom);
+	UOverlaySlot* ChevronSlot = Stack->AddChildToOverlay(MakeIcon(WidgetTree, IronveilIcons::ArrowUp, 30.f, TextColor));
+	ChevronSlot->SetHorizontalAlignment(HAlign_Center);
+	ChevronSlot->SetVerticalAlignment(VAlign_Top);
+	ChevronSlot->SetPadding(FMargin(0.f, -34.f, 0.f, 0.f));
+	Content = Stack;
+	Stack->SetRenderTransformPivot(FVector2D(0.5f));
+	Stack->SetVisibility(ESlateVisibility::HitTestInvisible);
+	WidgetTree->RootWidget = Stack;
+	SetVisibility(ESlateVisibility::Visible);
+	ApplyLook();
+}
+
+void UTouchThrowSlotWidget::SetCount(int32 Count)
+{
+	if (Count == ShownCount)
+	{
+		return;
+	}
+	ShownCount = Count;
+	CountText->SetText(FText::AsNumber(FMath::Max(Count, 0)));
+	if (Count <= 0 && IsHeld())
+	{
+		Release();
+	}
+	ApplyLook();
+}
+
+bool UTouchThrowSlotWidget::AcceptsTouchAt(const FVector2D& LocalPosition, const FVector2D& LocalSize) const
+{
+	return ShownCount > 0;
+}
+
+void UTouchThrowSlotWidget::OnFingerDown(const FVector2D& LocalPosition, const FVector2D& LocalSize)
+{
+	ApplyLook();
+	if (OnPressChanged)
+	{
+		OnPressChanged(true);
+	}
+}
+
+void UTouchThrowSlotWidget::OnFingerMove(const FVector2D& LocalPosition, const FVector2D& LocalSize, const FVector2D& ScreenDelta)
+{
+	if (OnDragged && !ScreenDelta.IsNearlyZero())
+	{
+		OnDragged(ScreenDelta);
+	}
+}
+
+void UTouchThrowSlotWidget::OnFingerUp()
+{
+	ApplyLook();
+	if (OnPressChanged)
+	{
+		OnPressChanged(false);
+	}
+}
+
+void UTouchThrowSlotWidget::ApplyLook()
+{
+	using namespace IronveilUIStyle;
+
+	// Held: the bright edge of a weapon in hand. None carried: greyed out like a placeholder.
+	const bool bHeld = IsHeld();
+	Card->SetBrush(bHeld
+		? MakeRoundedBrush(FLinearColor(PanelRaisedColor.R, PanelRaisedColor.G, PanelRaisedColor.B, 0.8f), SmallCornerRadius, AccentColor, 2.f)
+		: MakeRoundedBrush(FLinearColor(PanelColor.R, PanelColor.G, PanelColor.B, 0.55f), SmallCornerRadius, Lighten(PanelColor, 0.25f), 1.f));
+	Content->SetRenderOpacity(ShownCount > 0 ? 1.f : TouchPlaceholderOpacity);
+	Content->SetRenderScale(FVector2D(bHeld ? 0.95f : 1.f));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // UTouchHUDWidget
 
 void UTouchHUDWidget::NativeOnInitialized()
@@ -749,27 +843,29 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 		AllControls.Add(WeaponCard);
 	}
 
-	// The grenade slot: a placeholder card (throwables are still to come) with the count and the "more" chevron.
-	UOverlay* Grenade = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	UBorder* GrenadeCard = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	GrenadeCard->SetBrush(MakeRoundedBrush(FLinearColor(PanelColor.R, PanelColor.G, PanelColor.B, 0.55f), SmallCornerRadius, Lighten(PanelColor, 0.25f), 1.f));
-	GrenadeCard->SetPadding(FMargin(6.f));
-	UOverlay* GrenadeContent = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	GrenadeCard->SetContent(GrenadeContent);
-	AddCentredToOverlay(GrenadeContent, MakeIcon(WidgetTree, IronveilIcons::Grenade, 46.f, TextColor));
-	UOverlaySlot* CountSlot = GrenadeContent->AddChildToOverlay(MakeText(WidgetTree, FText::AsNumber(0), ETextStyle::Label, TextColor));
-	CountSlot->SetHorizontalAlignment(HAlign_Right);
-	CountSlot->SetVerticalAlignment(VAlign_Bottom);
-	UOverlaySlot* CardSlot = Grenade->AddChildToOverlay(MakeTouchSized(WidgetTree, GrenadeCard, TouchGrenadeSlotSize));
-	CardSlot->SetVerticalAlignment(VAlign_Bottom);
-	UOverlaySlot* ChevronSlot = Grenade->AddChildToOverlay(MakeIcon(WidgetTree, IronveilIcons::ArrowUp, 30.f, TextColor));
-	ChevronSlot->SetHorizontalAlignment(HAlign_Center);
-	ChevronSlot->SetVerticalAlignment(VAlign_Top);
-	ChevronSlot->SetPadding(FMargin(0.f, -34.f, 0.f, 0.f));
-	Grenade->SetRenderOpacity(TouchPlaceholderOpacity);
-	Grenade->SetVisibility(ESlateVisibility::HitTestInvisible);
-	GrenadeSlot = Grenade;
-	Bar->AddChildToHorizontalBox(Grenade)->SetVerticalAlignment(VAlign_Bottom);
+	// The grenade slot: hold to aim, release to throw.
+	GrenadeSlot = WidgetTree->ConstructWidget<UTouchThrowSlotWidget>(UTouchThrowSlotWidget::StaticClass());
+	GrenadeSlot->Setup(TouchGrenadeSlotSize);
+	GrenadeSlot->OnPressChanged = [this](bool bPressed)
+	{
+		if (bPressed && Stick)
+		{
+			Stick->CancelSprintLock();
+		}
+		if (AIronveilPlayerController* Controller = GetIronveilController())
+		{
+			Controller->HandleTouchAction(EIronveilTouchAction::Throw, bPressed);
+		}
+	};
+	GrenadeSlot->OnDragged = [this](const FVector2D& ScreenDelta)
+	{
+		if (AIronveilPlayerController* Controller = GetIronveilController())
+		{
+			Controller->AddTouchLook(ScreenDelta);
+		}
+	};
+	AllControls.Add(GrenadeSlot);
+	Bar->AddChildToHorizontalBox(GrenadeSlot)->SetVerticalAlignment(VAlign_Bottom);
 	Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	AddToCanvas(Canvas, Bar, FAnchors(TouchWeaponBarAnchor.X, TouchWeaponBarAnchor.Y), FVector2D(0.5f), FVector2D::ZeroVector);
 
@@ -876,7 +972,12 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 			WeaponCards[Index]->SetView(SlotView, Data.bReloading, Data.ReloadProgress);
 		}
 	}
-	SetWidgetShown(GrenadeSlot, bFullSet);
+	SetWidgetShown(GrenadeSlot, bFullSet, ESlateVisibility::Visible);
+	if (!bFullSet && GrenadeSlot->IsHeld())
+	{
+		GrenadeSlot->Release();
+	}
+	GrenadeSlot->SetCount(Data.Throwables);
 	UpdateVitals(Data);
 
 	if (Controller && Stick)

@@ -78,6 +78,10 @@ struct FIronveilHUDViewData
 	/** The local player's eliminations this match. */
 	int32 Kills = 0;
 
+	/** Grenades carried, and whether one is being aimed (the arc is drawn on the HUD canvas). */
+	int32 Throwables = 0;
+	bool bThrowAiming = false;
+
 	/** Negative when the match has no time limit. */
 	float MatchSecondsRemaining = -1.f;
 

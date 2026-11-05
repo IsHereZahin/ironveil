@@ -17,6 +17,7 @@ public class IronveilEditor : ModuleRules
 			"AssetRegistry",
 			"AnimGraph",
 			"AnimGraphRuntime",
+			"AnimationCore",
 			"BlueprintGraph",
 			"NavigationSystem",
 			"StateTreeModule",

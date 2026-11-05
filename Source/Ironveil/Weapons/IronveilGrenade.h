@@ -1,0 +1,62 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "IronveilGrenade.generated.h"
+
+class AController;
+class UProjectileMovementComponent;
+class USphereComponent;
+class UStaticMeshComponent;
+class UThrowableDefinition;
+
+/**
+ * A thrown grenade. The server spawns and launches it (AIronveilCharacter::ServerThrow); it flies and bounces off the
+ * world (not off players), replicating its movement, and bursts after its fuse. The burst is resolved on the server:
+ * every character within the blast radius whose body or head the blast can reach (walls and other bodies shield) takes
+ * damage falling off with distance, through UDamagePipeline, credited to the thrower. Then the server tears it off
+ * and every machine plays the explosion where it last saw the grenade (AIronveilExplosionEffect).
+ */
+UCLASS()
+class IRONVEIL_API AIronveilGrenade : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AIronveilGrenade();
+
+	/** Server: arms the fuse and sets it flying. */
+	void Launch(TSubclassOf<UThrowableDefinition> InDefinition, AController* InThrower, const FVector& Velocity);
+
+	virtual void TornOff() override;
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	UFUNCTION()
+	void HandleBounce(const FHitResult& ImpactResult, const FVector& ImpactVelocity);
+
+	void Explode();
+	void ApplyBlastDamage(const UThrowableDefinition& Throwable) const;
+	/** Every machine but a dedicated server: the explosion here, and the grenade gone. */
+	void ShowExplosion();
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<USphereComponent> Collision;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> Body;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> Fuze;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UProjectileMovementComponent> Movement;
+
+	TSubclassOf<UThrowableDefinition> Definition;
+	TWeakObjectPtr<AController> Thrower;
+	FTimerHandle FuseTimer;
+	double LastBounceSoundTime = -1.0;
+	bool bExploded = false;
+};

@@ -75,6 +75,8 @@ private:
 	 * any range. Free-for-all has no teammates. Drawn on the canvas, under the widgets.
 	 */
 	void DrawTeammateMarkers();
+	/** While the local player aims a grenade: the path it would fly, and a ring the size of its blast where it lands. */
+	void DrawThrowArc();
 
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
 	TSubclassOf<UIronveilHUDWidget> HUDWidgetClass;

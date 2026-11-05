@@ -32,6 +32,7 @@
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
+#include "Weapons/ThrowComponent.h"
 #include "Weapons/WeaponCarryComponent.h"
 #include "Weapons/WeaponDefinition.h"
 
@@ -198,6 +199,7 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 	Armor = CreateDefaultSubobject<UArmorComponent>(TEXT("Armor"));
 	Equipment = CreateDefaultSubobject<UEquipmentComponent>(TEXT("Equipment"));
 	WeaponCarry = CreateDefaultSubobject<UWeaponCarryComponent>(TEXT("WeaponCarry"));
+	Throw = CreateDefaultSubobject<UThrowComponent>(TEXT("Throw"));
 	LagCompensation = CreateDefaultSubobject<ULagCompensationComponent>(TEXT("LagCompensation"));
 
 	BodyMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(MannyMeshPath)));
@@ -531,6 +533,24 @@ void AIronveilCharacter::EquipWeaponSlot(EWeaponSlot Slot)
 	}
 }
 
+void AIronveilCharacter::StartThrowAim()
+{
+	if (IsAlive())
+	{
+		Throw->StartAim();
+	}
+}
+
+void AIronveilCharacter::ReleaseThrow()
+{
+	Throw->Release();
+}
+
+void AIronveilCharacter::CancelThrowAim()
+{
+	Throw->Cancel();
+}
+
 void AIronveilCharacter::EquipNextWeapon()
 {
 	if (IsAlive())
@@ -731,6 +751,7 @@ void AIronveilCharacter::HandleDeathStateChanged(UHealthComponent* HealthCompone
 	// A character never comes back to life; the next life is a new pawn.
 	if (bIsDead)
 	{
+		Throw->Cancel();
 		PlayDeath();
 	}
 }

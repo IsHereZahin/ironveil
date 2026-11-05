@@ -25,6 +25,10 @@ namespace IronveilWeaponEffects
 	/** The synthesized impact and case sounds (IronveilContent, /Game/Weapons/Sounds); null where never generated. */
 	USoundBase* ImpactSound(bool bBody);
 	USoundBase* CaseSound();
+	/** Grenades: the blast, the pin pulled as the throw is aimed, and a bounce off the ground. */
+	USoundBase* ExplosionSound();
+	USoundBase* GrenadePinSound();
+	USoundBase* GrenadeBounceSound();
 	/** Plays Sound at Location with its pitch varied a little; nothing without a sound. */
 	void PlaySound(const UObject* WorldContext, USoundBase* Sound, const FVector& Location, float Volume = 1.f);
 
@@ -102,4 +106,45 @@ private:
 	FVector SpinAxis = FVector::UpVector;
 	float SpinSpeed = 0.f;
 	int32 Bounces = 0;
+};
+
+/**
+ * A grenade's blast, cosmetic and local to each machine: a white flash, an orange fireball, a column of smoke rising
+ * and spreading, a scorch on the ground that fades, the bang, and a jolt to the local player's camera when close.
+ */
+UCLASS(NotPlaceable)
+class IRONVEIL_API AIronveilExplosionEffect : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AIronveilExplosionEffect();
+
+	void Play();
+
+	virtual void Tick(float DeltaSeconds) override;
+
+private:
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UMaterialBillboardComponent> Flash;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UMaterialBillboardComponent> Core;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UMaterialBillboardComponent> Fireball;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UMaterialBillboardComponent> Smoke;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UDecalComponent> Scorch;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FireballLook;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> SmokeLook;
+
+	float Age = 0.f;
 };

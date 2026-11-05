@@ -139,6 +139,11 @@ void AIronveilPlayerController::SetupInputComponent()
 	{
 		EnhancedInput->BindAction(Config->Crouch, ETriggerEvent::Started, this, &ThisClass::HandleCrouch);
 	}
+	if (Config->Throw)
+	{
+		EnhancedInput->BindAction(Config->Throw, ETriggerEvent::Started, this, &ThisClass::HandleThrowStarted);
+		EnhancedInput->BindAction(Config->Throw, ETriggerEvent::Completed, this, &ThisClass::HandleThrowCompleted);
+	}
 	if (Config->Zoom)
 	{
 		EnhancedInput->BindAction(Config->Zoom, ETriggerEvent::Started, this, &ThisClass::HandleZoom);
@@ -257,6 +262,9 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 		break;
 	case EIronveilTouchAction::Jump:
 		bPressed ? HandleJumpStarted() : HandleJumpCompleted();
+		break;
+	case EIronveilTouchAction::Throw:
+		bPressed ? HandleThrowStarted() : HandleThrowCompleted();
 		break;
 	default:
 		break;
@@ -486,6 +494,23 @@ void AIronveilPlayerController::HandleCrouch()
 	}
 }
 
+void AIronveilPlayerController::HandleThrowStarted()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->StartThrowAim();
+	}
+}
+
+void AIronveilPlayerController::HandleThrowCompleted()
+{
+	// Released even if a menu opened meanwhile (the release is what throws; ReleaseCharacterInputs cancels instead).
+	if (AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>())
+	{
+		IronveilCharacter->ReleaseThrow();
+	}
+}
+
 void AIronveilPlayerController::HandleZoom()
 {
 	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
@@ -622,6 +647,7 @@ void AIronveilPlayerController::ReleaseCharacterInputs()
 		IronveilCharacter->StopAim();
 		IronveilCharacter->StopSprint();
 		IronveilCharacter->StopJumping();
+		IronveilCharacter->CancelThrowAim();
 	}
 }
 

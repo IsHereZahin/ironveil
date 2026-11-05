@@ -210,6 +210,10 @@ struct IRONVEIL_API FWeaponPresentation
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<UAnimMontage> ReloadMontage;
 
+	/** Throwing a grenade with this weapon in the right hand: the left arm cocks, holds while aiming, then throws. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UAnimMontage> ThrowMontage;
+
 	/** The body bone the weapon rides on while carried but not in hand (across the back, in a thigh holster). */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	FName CarryBone;

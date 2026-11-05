@@ -208,12 +208,49 @@ private:
 };
 
 /**
+ * The grenade slot after the weapon cards: hold it to aim a grenade (dragging turns the view, as the fire buttons do),
+ * let go to throw. Shows how many are carried; greyed out and deaf to touches with none.
+ */
+UCLASS()
+class IRONVEIL_API UTouchThrowSlotWidget : public UTouchControlWidget
+{
+	GENERATED_BODY()
+
+public:
+	void Setup(const FVector2D& SlotSize);
+	void SetCount(int32 Count);
+
+	TFunction<void(bool /*bPressed*/)> OnPressChanged;
+	TFunction<void(const FVector2D& /*ScreenDelta*/)> OnDragged;
+
+protected:
+	virtual bool AcceptsTouchAt(const FVector2D& LocalPosition, const FVector2D& LocalSize) const override;
+	virtual void OnFingerDown(const FVector2D& LocalPosition, const FVector2D& LocalSize) override;
+	virtual void OnFingerMove(const FVector2D& LocalPosition, const FVector2D& LocalSize, const FVector2D& ScreenDelta) override;
+	virtual void OnFingerUp() override;
+
+private:
+	void ApplyLook();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> Card;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CountText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> Content;
+
+	int32 ShownCount = INDEX_NONE;
+};
+
+/**
  * The touch screen's controls, laid out after the user's reference (Local/Design/Reference_Controls_and_Gun_UI.png):
  * the move stick on the left with the backpack below it; a large fire button (drag it to aim while shooting) with
  * sprint, scope and jump in a column at the right edge and crouch and prone along the bottom; reload beside the fire
  * button; the weapon cards and the grenade slot at the bottom centre over the health bar; and buttons that appear only
- * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Prone, the
- * grenade slot and the backpack are placeholders, greyed out until those features exist. Everything goes through
+ * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Prone and the
+ * backpack are placeholders, greyed out until those features exist. Everything goes through
  * AIronveilPlayerController's touch API.
  */
 UCLASS()
@@ -295,9 +332,9 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTouchWeaponCardWidget>> WeaponCards;
 
-	/** The throwables slot after the weapon cards (a placeholder for now). */
+	/** The throwables slot after the weapon cards. */
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> GrenadeSlot;
+	TObjectPtr<UTouchThrowSlotWidget> GrenadeSlot;
 
 	/** Health under the weapon cards, armour and a medkit in use under that. */
 	UPROPERTY(Transient)

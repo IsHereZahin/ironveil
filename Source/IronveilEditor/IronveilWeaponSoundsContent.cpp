@@ -329,5 +329,29 @@ bool IronveilWeaponSoundsContent::Build()
 	CaseBounce.Tone(0.f, 7350.f, 7300.f, 0.02f, 0.035f, 0.4f);
 	CaseBounce.Tone(0.f, 3100.f, 3080.f, 0.02f, 0.06f, 0.3f);
 	bOk &= SaveSound(TEXT("S_Case_Bounce"), CaseBounce, Handling, nullptr);
+
+	// A grenade: the blast's crack, a deep boom gliding down, a long rumble and a patter of debris, heard far away.
+	USoundAttenuation* Blasts = MakeAttenuation(TEXT("SA_Explosion"), 900.f, 22000.f, /*bMuffle*/ true);
+	FSynth Explosion(2.6f, 29);
+	Explosion.NoiseBurst(0.f, 0.0005f, 0.012f, 800.f, 16000.f, 1.f);
+	Explosion.NoiseBurst(0.f, 0.002f, 0.22f, 60.f, 2400.f, 1.f);
+	Explosion.Tone(0.f, 95.f, 32.f, 0.12f, 0.45f, 1.f);
+	Explosion.NoiseBurst(0.02f, 0.08f, 0.9f, 30.f, 400.f, 0.7f);
+	Explosion.NoiseBurst(0.25f, 0.05f, 0.5f, 1500.f, 7000.f, 0.12f);
+	Explosion.Saturate(2.2f);
+	bOk &= Blasts && SaveSound(TEXT("S_Explosion"), Explosion, Blasts, nullptr);
+	// The pin pulled and the spoon flicking free.
+	FSynth GrenadePin(0.45f, 30);
+	Click(GrenadePin, 0.f, 3400.f, 0.7f);
+	Rustle(GrenadePin, 0.02f, 0.12f, 0.25f);
+	GrenadePin.Tone(0.2f, 4100.f, 4000.f, 0.02f, 0.09f, 0.35f);
+	Click(GrenadePin, 0.2f, 2600.f, 0.5f);
+	bOk &= SaveSound(TEXT("S_Grenade_Pin"), GrenadePin, Handling, nullptr);
+	// A heavy metal body knocking on the ground.
+	FSynth GrenadeBounce(0.3f, 31);
+	GrenadeBounce.NoiseBurst(0.f, 0.0003f, 0.008f, 400.f, 6000.f, 0.8f);
+	GrenadeBounce.Tone(0.f, 620.f, 540.f, 0.02f, 0.04f, 0.6f);
+	GrenadeBounce.Tone(0.f, 1450.f, 1400.f, 0.02f, 0.025f, 0.3f);
+	bOk &= SaveSound(TEXT("S_Grenade_Bounce"), GrenadeBounce, Impacts, nullptr);
 	return bOk;
 }
