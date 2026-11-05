@@ -195,6 +195,10 @@ struct IRONVEIL_API FWeaponPresentation
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	FLinearColor PlaceholderColor = FLinearColor(0.08f, 0.08f, 0.09f);
 
+	/** The silhouette the HUD shows for this weapon: Rifle, Pistol or SMG (IronveilIcons::ForWeapon). */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	FName HudIcon = TEXT("Rifle");
+
 	/** How the body holds this weapon: one of the body anim blueprint's hold styles (UIronveilAnimInstance::HoldStyles). */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	FName HoldStyle = TEXT("Rifle");

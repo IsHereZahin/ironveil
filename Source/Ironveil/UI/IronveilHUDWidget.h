@@ -23,6 +23,8 @@ struct FIronveilWeaponSlotView
 	bool bCarried = false;
 	bool bActive = false;
 	FText Name;
+	/** The weapon's silhouette glyph (IronveilIcons). */
+	TCHAR Icon = 0;
 	int32 MagazineAmmo = 0;
 	int32 ReserveAmmo = 0;
 };
@@ -182,6 +184,10 @@ private:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> WeaponNameText;
+
+	/** The weapon in hand's silhouette, beside its ammo. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> WeaponIconText;
 
 	/** The magazine count. */
 	UPROPERTY(meta = (BindWidgetOptional))

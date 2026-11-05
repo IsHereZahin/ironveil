@@ -184,6 +184,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Card;
 
+	/** The weapon's silhouette, left of its name and ammo. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> WeaponIcon;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> NameText;
 

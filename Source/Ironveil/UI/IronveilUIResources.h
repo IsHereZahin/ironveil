@@ -43,18 +43,36 @@ enum class EIronveilUITexture : uint8
 };
 
 /**
- * Material Icons glyphs, drawn with EIronveilFont::Icon. Codepoints come from
- * Content/UI/Fonts/MaterialIcons-Regular.codepoints; look new icons up there.
+ * Icon glyphs, drawn with EIronveilFont::Icon. Two fonts share it:
+ * - game actions and weapons (U+F300 up) are game-icons.net drawings built into Content/UI/Fonts/GameIcons.ttf by
+ *   Tools/BuildGameIconFont.py; their codepoints are listed in GameIcons.codepoints;
+ * - everything else (menus, system buttons) is Material Icons; codepoints in MaterialIcons-Regular.codepoints.
  */
 namespace IronveilIcons
 {
-	inline constexpr TCHAR Health = 0xE87D;      // favorite
-	inline constexpr TCHAR Crosshair = 0xE1B3;   // gps_fixed
-	inline constexpr TCHAR Headshot = 0xE39E;    // adjust
+	// Game actions and weapons (GameIcons.ttf).
+	inline constexpr TCHAR Fire = 0xF300;        // bullets
+	inline constexpr TCHAR Scope = 0xF301;       // crosshair reticle
+	inline constexpr TCHAR Crouch = 0xF302;      // kneeling
+	inline constexpr TCHAR Jump = 0xF303;        // jump-across
+	inline constexpr TCHAR Reload = 0xF304;      // machine-gun-magazine
+	inline constexpr TCHAR Medkit = 0xF305;      // first-aid-kit
+	inline constexpr TCHAR PickUp = 0xF306;      // grab
+	inline constexpr TCHAR Swap = 0xF307;        // cycle
+	inline constexpr TCHAR Health = 0xF308;      // heart-plus
+	inline constexpr TCHAR Shield = 0xF309;      // kevlar-vest (armour)
+	inline constexpr TCHAR Sprint = 0xF30A;      // sprint
+	inline constexpr TCHAR Rifle = 0xF30B;       // ak47, turned level
+	inline constexpr TCHAR Pistol = 0xF30C;      // pistol-gun
+	inline constexpr TCHAR SMG = 0xF30D;         // mp5, turned level
+	inline constexpr TCHAR Headshot = 0xF30E;    // targeting
+	inline constexpr TCHAR Kill = 0xF30F;        // crossed-pistols
+
+	/** A weapon's silhouette for the HUD (FWeaponPresentation::HudIcon); the rifle for one it does not know. */
+	TCHAR ForWeapon(FName HudIcon);
+
+	// Menus and system buttons (Material Icons).
 	inline constexpr TCHAR Aim = 0xE3B4;         // center_focus_strong
-	inline constexpr TCHAR Sprint = 0xE566;      // directions_run
-	inline constexpr TCHAR Jump = 0xEACF;        // keyboard_double_arrow_up
-	inline constexpr TCHAR Reload = 0xE863;      // autorenew
 	inline constexpr TCHAR Pause = 0xE034;       // pause
 	inline constexpr TCHAR Play = 0xE037;        // play_arrow
 	inline constexpr TCHAR Replay = 0xE042;      // replay
@@ -74,12 +92,6 @@ namespace IronveilIcons
 	inline constexpr TCHAR Previous = 0xE5CB;    // chevron_left
 	inline constexpr TCHAR Next = 0xE5CC;        // chevron_right
 	inline constexpr TCHAR Flag = 0xE153;        // flag
-	inline constexpr TCHAR Swap = 0xE8D4;        // swap_horiz
-	inline constexpr TCHAR Medkit = 0xF109;      // medical_services
-	inline constexpr TCHAR Shield = 0xE9E0;      // shield
-	inline constexpr TCHAR PickUp = 0xE925;      // pan_tool
-	inline constexpr TCHAR Scope = 0xE3DC;       // filter_center_focus
-	inline constexpr TCHAR Crouch = 0xEAD0;      // keyboard_double_arrow_down
 	inline constexpr TCHAR ZoomIn = 0xE8FF;      // zoom_in
 	inline constexpr TCHAR Settings = 0xE8B8;    // settings
 	inline constexpr TCHAR SprintLock = 0xE897;  // lock

@@ -146,6 +146,7 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Presentation.PlaceholderColor = FLinearColor(0.32f, 0.32f, 0.36f);
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(PistolMeshPath));
 	UseAnimationSet(Presentation, TEXT("Pistol"));
+	Presentation.HudIcon = TEXT("Pistol");
 	CarryInThighHolster(Presentation);
 	UseSounds(Presentation, TEXT("S_Pistol_Fire"), TEXT("S_Pistol_Reload"));
 	Presentation.ScopeZoomLevels = { 1.25f };
@@ -187,6 +188,7 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_SMG_Fire"), TEXT("S_Rifle_Reload"));
+	Presentation.HudIcon = TEXT("SMG");
 	Presentation.ScopeZoomLevels = { 1.5f };
 }
 

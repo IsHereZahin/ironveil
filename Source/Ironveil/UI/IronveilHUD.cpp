@@ -534,6 +534,7 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			SlotView.bCarried = true;
 			SlotView.bActive = Carried == Equipment->GetActiveWeapon();
 			SlotView.Name = CarriedDefinition->DisplayName;
+			SlotView.Icon = IronveilIcons::ForWeapon(CarriedDefinition->Presentation.HudIcon);
 			SlotView.MagazineAmmo = Carried->GetMagazineAmmo();
 			SlotView.ReserveAmmo = Carried->GetReserveAmmo();
 			if (!SlotView.bActive)

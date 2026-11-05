@@ -4,6 +4,8 @@
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
@@ -46,9 +48,11 @@ namespace
 	/** Above the HUD's health and armour card, which sits at the bottom centre. */
 	const FVector2D TouchCardAnchors[2] = { FVector2D(0.44f, 0.79f), FVector2D(0.56f, 0.79f) };
 	const FVector2D TouchCardSize(250.f, 84.f);
+	/** The weapon silhouette on a card. */
+	constexpr float TouchCardIconSize = 54.f;
 
 	/** Icons fill this much of a button; font sizes are points, three quarters of a layout unit. */
-	constexpr float TouchIconFraction = 0.36f;
+	constexpr float TouchIconFraction = 0.5f;
 	constexpr float TouchPointsPerUnit = 0.75f;
 	constexpr float TouchPressedScale = 0.9f;
 	constexpr float TouchPressSpeed = 30.f;
@@ -177,6 +181,9 @@ void UTouchButtonWidget::Setup(TCHAR Icon, float InDiameter, bool bWithCaption)
 	if (Icon != 0)
 	{
 		IconText = MakeIcon(WidgetTree, Icon, Diameter * TouchIconFraction * TouchPointsPerUnit, TextColor);
+		// A soft shadow under the white pictogram keeps it crisp over bright sky and sand.
+		IconText->SetShadowOffset(FVector2D(0.f, 2.f));
+		IconText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.55f));
 		AddCentredToOverlay(Stack, IconText);
 	}
 	else
@@ -458,10 +465,19 @@ void UTouchWeaponCardWidget::Setup(const FVector2D& CardSize)
 {
 	using namespace IronveilUIStyle;
 
+	// The weapon's silhouette, then its name, ammo and reload progress.
 	Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Card->SetPadding(FMargin(18.f, 8.f, 18.f, 8.f));
+	Card->SetPadding(FMargin(12.f, 8.f, 16.f, 8.f));
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	Card->SetContent(Row);
+	WeaponIcon = MakeIcon(WidgetTree, IronveilIcons::Rifle, TouchCardIconSize, MutedTextColor);
+	UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(WeaponIcon);
+	IconSlot->SetVerticalAlignment(VAlign_Center);
+	IconSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Card->SetContent(Column);
+	UHorizontalBoxSlot* ColumnSlot = Row->AddChildToHorizontalBox(Column);
+	ColumnSlot->SetVerticalAlignment(VAlign_Center);
+	ColumnSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 
 	NameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
 	Column->AddChildToVerticalBox(NameText);
@@ -470,7 +486,7 @@ void UTouchWeaponCardWidget::Setup(const FVector2D& CardSize)
 	ReloadBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(ReloadBar);
 	ReloadBar->SetFillColorAndOpacity(AccentColor);
-	Column->AddChildToVerticalBox(MakeTouchSized(WidgetTree, ReloadBar, FVector2D(CardSize.X - 36.f, 4.f)))->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+	Column->AddChildToVerticalBox(MakeTouchSized(WidgetTree, ReloadBar, FVector2D(CardSize.X - 38.f - TouchCardIconSize, 4.f)))->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 	ReloadBar->SetVisibility(ESlateVisibility::Hidden);
 
 	USizeBox* Sized = MakeTouchSized(WidgetTree, Card, CardSize);
@@ -487,6 +503,10 @@ void UTouchWeaponCardWidget::SetView(const FIronveilWeaponSlotView& View, bool b
 	if (NameText)
 	{
 		NameText->SetText(View.Name);
+	}
+	if (WeaponIcon && View.Icon)
+	{
+		WeaponIcon->SetText(UIronveilUIResources::GetIconText(View.Icon));
 	}
 	if (AmmoText)
 	{
@@ -505,6 +525,7 @@ void UTouchWeaponCardWidget::SetView(const FIronveilWeaponSlotView& View, bool b
 			? MakeRoundedBrush(PanelRaisedColor, SmallCornerRadius, AccentColor, 2.f)
 			: MakeRoundedBrush(FLinearColor(PanelColor.R, PanelColor.G, PanelColor.B, 0.55f), SmallCornerRadius, Lighten(PanelColor, 0.2f), 1.f));
 		NameText->SetColorAndOpacity(FSlateColor(View.bActive ? AccentColor : MutedTextColor));
+		WeaponIcon->SetColorAndOpacity(FSlateColor(View.bActive ? TextColor : MutedTextColor));
 		AmmoText->SetColorAndOpacity(FSlateColor(View.bActive ? TextColor : MutedTextColor));
 	}
 }
@@ -589,9 +610,9 @@ void UTouchHUDWidget::BuildLayout()
 	AddToCanvas(Canvas, Stick, FAnchors(TouchStickAnchor.X, TouchStickAnchor.Y), Stick->GetBaseCentreAlignment(), FVector2D::ZeroVector);
 	AllControls.Add(Stick);
 
-	FireButton = AddButton(Canvas, IronveilIcons::Crosshair, TouchFireSpot.Anchor, TouchFireSpot.Diameter);
+	FireButton = AddButton(Canvas, IronveilIcons::Fire, TouchFireSpot.Anchor, TouchFireSpot.Diameter);
 	BindAction(FireButton, EIronveilTouchAction::Fire, /*bAimsWhileHeld*/ true);
-	LeftFireButton = AddButton(Canvas, IronveilIcons::Crosshair, TouchLeftFireSpot.Anchor, TouchLeftFireSpot.Diameter);
+	LeftFireButton = AddButton(Canvas, IronveilIcons::Fire, TouchLeftFireSpot.Anchor, TouchLeftFireSpot.Diameter);
 	BindAction(LeftFireButton, EIronveilTouchAction::Fire, /*bAimsWhileHeld*/ true);
 
 	ScopeButton = AddButton(Canvas, IronveilIcons::Scope, TouchScopeSpot.Anchor, TouchScopeSpot.Diameter);

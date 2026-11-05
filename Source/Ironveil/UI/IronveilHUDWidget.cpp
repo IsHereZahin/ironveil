@@ -335,6 +335,10 @@ UWidget* UIronveilHUDWidget::BuildAmmoCard()
 	Column->AddChildToVerticalBox(NameRow)->SetHorizontalAlignment(HAlign_Right);
 
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	WeaponIconText = MakeIcon(WidgetTree, IronveilIcons::Rifle, 46.f, TextColor);
+	UHorizontalBoxSlot* WeaponIconSlot = Row->AddChildToHorizontalBox(WeaponIconText);
+	WeaponIconSlot->SetVerticalAlignment(VAlign_Center);
+	WeaponIconSlot->SetPadding(FMargin(0.f, 0.f, 14.f, 0.f));
 	AmmoText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
 	Row->AddChildToHorizontalBox(AmmoText)->SetVerticalAlignment(VAlign_Bottom);
 	ReserveText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, MutedTextColor);
@@ -661,6 +665,16 @@ void UIronveilHUDWidget::UpdateAmmo(const FIronveilHUDViewData& Data)
 	{
 		WeaponNameText->SetText(Data.WeaponName);
 	}
+	if (WeaponIconText)
+	{
+		for (const FIronveilWeaponSlotView& SlotView : Data.WeaponSlots)
+		{
+			if (SlotView.bActive && SlotView.Icon)
+			{
+				WeaponIconText->SetText(UIronveilUIResources::GetIconText(SlotView.Icon));
+			}
+		}
+	}
 	if (WeaponStatusText)
 	{
 		const FText Status = GetWeaponStatus(Data);
@@ -834,13 +848,13 @@ void UIronveilHUDWidget::AddFeedEntry(const FIronveilFeedEntry& Entry)
 	if (!Entry.Eliminator.IsEmpty())
 	{
 		AddToRow(MakeText(WidgetTree, Entry.Eliminator, ETextStyle::Label, NameColor), FMargin(0.f));
-		AddToRow(MakeIcon(WidgetTree, Entry.bHeadshot ? IronveilIcons::Headshot : IronveilIcons::Crosshair, 18.f,
+		AddToRow(MakeIcon(WidgetTree, Entry.bHeadshot ? IronveilIcons::Headshot : IronveilIcons::Kill, 18.f,
 			Entry.bHeadshot ? AccentColor : MutedTextColor), FMargin(10.f, 0.f));
 		AddToRow(MakeText(WidgetTree, Entry.Victim, ETextStyle::Label, NameColor), FMargin(0.f));
 	}
 	else
 	{
-		AddToRow(MakeIcon(WidgetTree, IronveilIcons::Crosshair, 18.f, MutedTextColor), FMargin(0.f, 0.f, 10.f, 0.f));
+		AddToRow(MakeIcon(WidgetTree, IronveilIcons::Kill, 18.f, MutedTextColor), FMargin(0.f, 0.f, 10.f, 0.f));
 		AddToRow(MakeText(WidgetTree, FText::Format(LOCTEXT("FeedNoEliminator", "{0} was eliminated"), Entry.Victim), ETextStyle::Label, NameColor), FMargin(0.f));
 	}
 

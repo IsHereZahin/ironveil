@@ -1,0 +1,16 @@
+fire f300
+scope f301
+crouch f302
+jump f303
+reload f304
+medkit f305
+pick_up f306
+swap f307
+health f308
+armor f309
+sprint f30a
+rifle f30b
+pistol f30c
+smg f30d
+headshot f30e
+kill f30f

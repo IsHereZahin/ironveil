@@ -36,6 +36,25 @@ namespace
 		return Family;
 	}
 
+	/**
+	 * The game-action and weapon icons (GameIcons.ttf) draw their own codepoint range (U+F300 up, which Material Icons
+	 * leaves free); the rest of the icon family stays Material Icons.
+	 */
+	void AddGameIcons(TSharedPtr<const FCompositeFont>& IconFamily)
+	{
+		const FString Path = FPaths::ProjectContentDir() / TEXT("UI/Fonts/GameIcons.ttf");
+		if (!IconFamily || !FPaths::FileExists(Path))
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("Game icon font %s is missing; game icons will be blank."), *Path);
+			return;
+		}
+		TSharedRef<FCompositeFont> Family = MakeShared<FCompositeFont>(*IconFamily);
+		FCompositeSubFont& GameIcons = Family->SubTypefaces.AddDefaulted_GetRef();
+		GameIcons.CharacterRanges.Add(FInt32Range(FInt32Range::BoundsType::Inclusive(0xF300), FInt32Range::BoundsType::Inclusive(0xF3FF)));
+		GameIcons.Typeface.AppendFont(TEXT("Regular"), Path, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+		IconFamily = Family;
+	}
+
 	FName GetTypefaceName(EIronveilFont Font)
 	{
 		switch (Font)
@@ -133,19 +152,23 @@ namespace
 		case EIronveilUITexture::TouchDisc:
 		case EIronveilUITexture::TouchDiscPressed:
 		{
-			// Darker toward the rim, like a lens, so the icon reads on any background.
+			// A dark glass lens: deeper toward the rim, a faint inner highlight, a crisp white rim, and a soft shadow
+			// outside it, so a button reads on bright ground and sky alike. Pressed, it lights up.
 			const bool bPressed = Texture == EIronveilUITexture::TouchDiscPressed;
-			const float Inside = Coverage(Distance - 0.93f, Edge);
-			const float FillAlpha = (bPressed ? 0.62f : 0.34f) + 0.12f * FMath::SmoothStep(0.4f, 0.93f, Distance);
-			const FVector3f FillColor = bPressed ? FVector3f(0.16f, 0.2f, 0.26f) : FVector3f(0.02f, 0.03f, 0.05f);
-			const FTexel Fill = Tinted(FillColor, FillAlpha * Inside);
-			return Over(White((bPressed ? 0.95f : 0.6f) * RingCoverage(Distance, 0.93f, 0.025f, Edge)), Fill);
+			const float Inside = Coverage(Distance - 0.9f, Edge);
+			const float FillAlpha = (bPressed ? 0.72f : 0.46f) + 0.16f * FMath::SmoothStep(0.3f, 0.9f, Distance);
+			const FVector3f FillColor = bPressed ? FVector3f(0.2f, 0.25f, 0.32f) : FVector3f(0.02f, 0.03f, 0.05f);
+			const FTexel Shadow = Tinted(FVector3f(0.f), 0.32f * (1.f - FMath::SmoothStep(0.9f, 1.f, Distance)) * (1.f - Inside));
+			const FTexel Fill = Over(Tinted(FillColor, FillAlpha * Inside), Shadow);
+			const FTexel Highlight = Over(White(0.1f * RingCoverage(Distance, 0.8f, 0.012f, Edge)), Fill);
+			return Over(White((bPressed ? 1.f : 0.85f) * RingCoverage(Distance, 0.9f, 0.03f, Edge)), Highlight);
 		}
 		case EIronveilUITexture::TouchStickBase:
 		{
-			const FTexel Fill = Tinted(PanelColor, 0.28f * Coverage(Distance - 0.95f, Edge));
-			const FTexel Inner = Over(White(0.12f * RingCoverage(Distance, 0.55f, 0.015f, Edge)), Fill);
-			return Over(White(0.45f * RingCoverage(Distance, 0.95f, 0.025f, Edge)), Inner);
+			// The same dark glass as the buttons, with a ring halfway out marking a walk from a run.
+			const FTexel Fill = Tinted(FVector3f(0.02f, 0.03f, 0.05f), (0.36f + 0.14f * FMath::SmoothStep(0.3f, 0.95f, Distance)) * Coverage(Distance - 0.95f, Edge));
+			const FTexel Inner = Over(White(0.16f * RingCoverage(Distance, 0.55f, 0.015f, Edge)), Fill);
+			return Over(White(0.75f * RingCoverage(Distance, 0.95f, 0.025f, Edge)), Inner);
 		}
 		case EIronveilUITexture::TouchStickThumb:
 		{
@@ -198,6 +221,19 @@ bool UIronveilUIResources::ShouldCreateSubsystem(UObject* Outer) const
 	return !IsRunningDedicatedServer() && Super::ShouldCreateSubsystem(Outer);
 }
 
+TCHAR IronveilIcons::ForWeapon(FName HudIcon)
+{
+	if (HudIcon == TEXT("Pistol"))
+	{
+		return Pistol;
+	}
+	if (HudIcon == TEXT("SMG"))
+	{
+		return SMG;
+	}
+	return Rifle;
+}
+
 void UIronveilUIResources::Deinitialize()
 {
 	Textures.Reset();
@@ -220,6 +256,7 @@ const TSharedPtr<const FCompositeFont>& UIronveilUIResources::GetFamily(EIronvei
 		DisplayFamily = MakeFamily({ { TEXT("SemiBold"), TEXT("Rajdhani-SemiBold.ttf") }, { TEXT("Bold"), TEXT("Rajdhani-Bold.ttf") } }, true);
 		BodyFamily = MakeFamily({ { TEXT("Regular"), TEXT("Barlow-Regular.ttf") }, { TEXT("Medium"), TEXT("Barlow-Medium.ttf") }, { TEXT("SemiBold"), TEXT("Barlow-SemiBold.ttf") } }, true);
 		IconFamily = MakeFamily({ { TEXT("Regular"), TEXT("MaterialIcons-Regular.ttf") } }, false);
+		AddGameIcons(IconFamily);
 	}
 
 	switch (Font)
