@@ -50,23 +50,26 @@ enum class EIronveilUITexture : uint8
  */
 namespace IronveilIcons
 {
-	// Game actions and weapons (GameIcons.ttf).
-	inline constexpr TCHAR Fire = 0xF300;        // bullets
-	inline constexpr TCHAR Scope = 0xF301;       // crosshair reticle
-	inline constexpr TCHAR Crouch = 0xF302;      // kneeling
-	inline constexpr TCHAR Jump = 0xF303;        // jump-across
-	inline constexpr TCHAR Reload = 0xF304;      // machine-gun-magazine
-	inline constexpr TCHAR Medkit = 0xF305;      // first-aid-kit
-	inline constexpr TCHAR PickUp = 0xF306;      // grab
-	inline constexpr TCHAR Swap = 0xF307;        // cycle
-	inline constexpr TCHAR Health = 0xF308;      // heart-plus
-	inline constexpr TCHAR Shield = 0xF309;      // kevlar-vest (armour)
-	inline constexpr TCHAR Sprint = 0xF30A;      // sprint
-	inline constexpr TCHAR Rifle = 0xF30B;       // ak47, turned level
-	inline constexpr TCHAR Pistol = 0xF30C;      // pistol-gun
-	inline constexpr TCHAR SMG = 0xF30D;         // mp5, turned level
-	inline constexpr TCHAR Headshot = 0xF30E;    // targeting
-	inline constexpr TCHAR Kill = 0xF30F;        // crossed-pistols
+	// Game actions and weapons (GameIcons.ttf, drawn by Tools/BuildGameIconFont.py).
+	inline constexpr TCHAR Fire = 0xF300;        // a cartridge
+	inline constexpr TCHAR Scope = 0xF301;       // a crosshair
+	inline constexpr TCHAR Crouch = 0xF302;      // a soldier on one knee, rifle shouldered
+	inline constexpr TCHAR Jump = 0xF303;        // a leap over the ground
+	inline constexpr TCHAR Reload = 0xF304;      // a magazine in a turning arrow
+	inline constexpr TCHAR Medkit = 0xF305;      // a first-aid case
+	inline constexpr TCHAR PickUp = 0xF306;      // a hand reaching down
+	inline constexpr TCHAR Swap = 0xF307;        // two turning arrows
+	inline constexpr TCHAR Health = 0xF308;      // a heart
+	inline constexpr TCHAR Shield = 0xF309;      // a vest (armour)
+	inline constexpr TCHAR Sprint = 0xF30A;      // a running figure
+	inline constexpr TCHAR Rifle = 0xF30B;       // an assault rifle, side on
+	inline constexpr TCHAR Pistol = 0xF30C;      // a pistol, side on
+	inline constexpr TCHAR SMG = 0xF30D;         // a submachine gun, side on
+	inline constexpr TCHAR Headshot = 0xF30E;    // a target
+	inline constexpr TCHAR Kill = 0xF30F;        // a skull
+	inline constexpr TCHAR Prone = 0xF310;       // a soldier lying behind a rifle
+	inline constexpr TCHAR Grenade = 0xF311;     // a frag grenade
+	inline constexpr TCHAR Backpack = 0xF312;    // a backpack
 
 	/** A weapon's silhouette for the HUD (FWeaponPresentation::HudIcon); the rifle for one it does not know. */
 	TCHAR ForWeapon(FName HudIcon);
@@ -95,6 +98,10 @@ namespace IronveilIcons
 	inline constexpr TCHAR ZoomIn = 0xE8FF;      // zoom_in
 	inline constexpr TCHAR Settings = 0xE8B8;    // settings
 	inline constexpr TCHAR SprintLock = 0xE897;  // lock
+	inline constexpr TCHAR ArrowUp = 0xE5C7;     // arrow_drop_up
+	inline constexpr TCHAR ArrowDown = 0xE5C5;   // arrow_drop_down
+	inline constexpr TCHAR ArrowLeft = 0xE5DE;   // arrow_left
+	inline constexpr TCHAR ArrowRight = 0xE5DF;  // arrow_right
 }
 
 /**

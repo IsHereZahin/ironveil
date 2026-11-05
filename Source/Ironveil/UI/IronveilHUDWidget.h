@@ -75,6 +75,8 @@ struct FIronveilHUDViewData
 	float DamageDirectionDegrees = 0.f;
 
 	int32 AliveParticipants = 0;
+	/** The local player's eliminations this match. */
+	int32 Kills = 0;
 
 	/** Negative when the match has no time limit. */
 	float MatchSecondsRemaining = -1.f;
@@ -205,6 +207,13 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> AliveText;
 
+	/** The local player's eliminations, in their own pill beside the alive count on touch screens. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> KillsText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> KillsPill;
+
 	/** Time left in the match, beside the alive count; hidden when the match has no limit. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> MatchTimerText;
@@ -317,6 +326,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanelSlot> FeedSlot;
+
+	/** The alive count (with the timer) and, on touch screens, the kills. */
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanelSlot> MatchStatsSlot;
 
 	float DisplayedGhostHealth = 1.f;
 	float GhostHoldTimeLeft = 0.f;

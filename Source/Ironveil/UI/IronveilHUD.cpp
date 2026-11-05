@@ -490,6 +490,10 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 	FIronveilHUDViewData Data;
 
 	const APlayerController* PlayerController = GetOwningPlayerController();
+	if (const AIronveilPlayerState* Participant = PlayerController ? PlayerController->GetPlayerState<AIronveilPlayerState>() : nullptr)
+	{
+		Data.Kills = Participant->GetKills();
+	}
 	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
 	if (Character)
 	{

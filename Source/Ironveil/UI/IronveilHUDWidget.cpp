@@ -163,7 +163,27 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AliveRow->AddChildToHorizontalBox(TimerGroup)->SetVerticalAlignment(VAlign_Center);
 	MatchTimerGroup = TimerGroup;
 	TimerGroup->SetVisibility(ESlateVisibility::Collapsed);
-	AddToCanvas(Content, AlivePill, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 20.f));
+
+	// Touch screens: the player's kills in a pill of their own, beside the alive count.
+	UBorder* NewKillsPill = MakePanel(WidgetTree, EPanelStyle::Pill);
+	NewKillsPill->SetPadding(FMargin(18.f, 4.f, 22.f, 4.f));
+	UHorizontalBox* KillsRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	NewKillsPill->SetContent(KillsRow);
+	UHorizontalBoxSlot* SkullSlot = KillsRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Kill, 20.f, MutedTextColor));
+	SkullSlot->SetVerticalAlignment(VAlign_Center);
+	SkullSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+	KillsText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	KillsRow->AddChildToHorizontalBox(KillsText)->SetVerticalAlignment(VAlign_Center);
+	UHorizontalBoxSlot* KillsCaptionSlot = KillsRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Kills", "Kills"), ETextStyle::Caption, MutedTextColor));
+	KillsCaptionSlot->SetVerticalAlignment(VAlign_Center);
+	KillsCaptionSlot->SetPadding(FMargin(10.f, 2.f, 0.f, 0.f));
+	KillsPill = NewKillsPill;
+	NewKillsPill->SetVisibility(ESlateVisibility::Collapsed);
+
+	UHorizontalBox* MatchStats = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	MatchStats->AddChildToHorizontalBox(AlivePill);
+	MatchStats->AddChildToHorizontalBox(NewKillsPill)->SetPadding(FMargin(10.f, 0.f, 0.f, 0.f));
+	MatchStatsSlot = AddToCanvas(Content, MatchStats, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 20.f));
 
 	EliminationFeed = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EliminationFeed"));
 	FeedSlot = AddToCanvas(Content, EliminationFeed, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-32.f, 24.f));
@@ -451,16 +471,22 @@ void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 
 	if (bTouch)
 	{
-		// The mobile-shooter layout: health and armour at the bottom centre under the touch weapon cards (which also
-		// show the ammo, so the ammo card stays hidden), and the kill feed at the top left, clear of the buttons.
-		Place(HealthSlot, FVector2D(0.5f, 1.f), FVector2D(0.f, -14.f));
-		Place(FeedSlot, FVector2D(0.f, 0.f), FVector2D(28.f, 20.f));
+		// The mobile-shooter layout (the user's reference in Local/Design): the alive and kill pills at the top left
+		// with the kill feed under them. The touch controls show health under the weapon cards and the ammo on the
+		// cards, so the health and ammo cards stay hidden.
+		Place(MatchStatsSlot, FVector2D(0.f, 0.f), FVector2D(28.f, 20.f));
+		Place(FeedSlot, FVector2D(0.f, 0.f), FVector2D(28.f, 80.f));
 	}
 	else
 	{
+		Place(MatchStatsSlot, FVector2D(0.5f, 0.f), FVector2D(0.f, 20.f));
 		Place(HealthSlot, FVector2D(0.f, 1.f), FVector2D(ScreenMargin, -ScreenMargin));
 		Place(AmmoSlot, FVector2D(1.f, 1.f), FVector2D(-ScreenMargin, -ScreenMargin));
 		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-32.f, 24.f));
+	}
+	if (KillsPill)
+	{
+		KillsPill->SetVisibility(bTouch ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 }
 
@@ -474,6 +500,10 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	if (AliveText)
 	{
 		AliveText->SetText(FText::AsNumber(Data.AliveParticipants));
+	}
+	if (KillsText)
+	{
+		KillsText->SetText(FText::AsNumber(Data.Kills));
 	}
 	UpdateMatchTimer(Data.MatchSecondsRemaining);
 	UpdateSpectating(Data);
@@ -494,7 +524,7 @@ void UIronveilHUDWidget::UpdateHealth(const FIronveilHUDViewData& Data, float De
 	// Nothing to show before the first spawn or after death.
 	if (HealthCard)
 	{
-		HealthCard->SetVisibility(Data.bAlive ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		HealthCard->SetVisibility(Data.bAlive && !bTouchLayout ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	}
 	if (HealthText)
 	{

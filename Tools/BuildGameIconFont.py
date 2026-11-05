@@ -120,26 +120,46 @@ def scope():
     return icon(shapes, circle(256, 256, 150))
 
 
+def helmeted_head(cx, cy):
+    """A soldier's head in a helmet, facing right: the helmet's dome and brim over the face."""
+    shapes = circle(cx, cy + 10, 44)
+    shapes += [[(cx - 4 + 58 * math.cos(a), cy + 2 + 50 * math.sin(a)) for a in angles(180, 360, 24)]]
+    shapes += line(cx - 58, cy + 4, cx + 62, cy + 4, 18)
+    return shapes
+
+
+def held_rifle(x1, y1, x2, y2):
+    """A rifle shouldered from (x1, y1) at the stock to (x2, y2) at the muzzle, magazine hanging below."""
+    shapes = line(x1, y1, x2, y2, 26)
+    length = math.hypot(x2 - x1, y2 - y1)
+    ux, uy = (x2 - x1) / length, (y2 - y1) / length
+    mx, my = x1 + ux * length * 0.42, y1 + uy * length * 0.42
+    shapes += poly((mx - ux * 14, my - uy * 14), (mx + ux * 22, my + uy * 22), (mx + ux * 30 - uy * 70, my + uy * 30 + ux * 70),
+                   (mx - ux * 4 - uy * 66, my - uy * 4 + ux * 66))
+    return shapes
+
+
 def crouch():
-    # Down on one knee, rifle-ready: head, bent back, front thigh level, back knee on the ground, arms forward.
-    shapes = circle(318, 104, 54)
-    shapes += line(286, 186, 222, 312, TORSO)
-    shapes += path([(222, 316), (338, 322), (330, 446)], LIMB)
-    shapes += path([(214, 322), (196, 446), (96, 448)], LIMB)
-    shapes += path([(286, 198), (350, 252), (428, 222)], 48)
-    shapes += box(330, 446 - 26, 396, 470, 12)
+    # A soldier down on one knee, rifle shouldered: helmet, leaning back, front shin upright, back knee on the ground.
+    shapes = helmeted_head(300, 108)
+    shapes += line(284, 190, 226, 304, TORSO)
+    shapes += path([(226, 310), (336, 318), (330, 448)], LIMB)
+    shapes += path([(214, 316), (190, 446), (90, 450)], LIMB)
+    shapes += box(316, 448 - 26, 392, 474, 12)
+    shapes += held_rifle(236, 214, 490, 184)
+    shapes += path([(282, 198), (334, 238), (392, 210)], 42)
     return icon(shapes)
 
 
 def jump():
-    # Up in the air: arms thrown up, both knees tucked, the ground left below.
-    shapes = circle(256, 112, 54)
-    shapes += line(256, 196, 256, 300, TORSO)
-    shapes += path([(232, 198), (178, 142), (152, 66)], 46)
-    shapes += path([(280, 198), (334, 142), (360, 66)], 46)
-    shapes += path([(238, 304), (178, 352), (226, 418)], LIMB)
-    shapes += path([(274, 304), (334, 352), (286, 418)], LIMB)
-    shapes += box(150, 460, 362, 482, 10)
+    # A leap forward over the ground: leading leg reaching ahead, trailing leg kicked back, arms swinging.
+    shapes = circle(318, 88, 50)
+    shapes += line(300, 164, 248, 272, TORSO)
+    shapes += path([(252, 278), (340, 300), (412, 368)], LIMB)
+    shapes += path([(238, 282), (176, 348), (96, 318)], LIMB)
+    shapes += path([(296, 180), (366, 168), (420, 112)], 44)
+    shapes += path([(284, 186), (214, 210), (166, 168)], 44)
+    shapes += box(70, 456, 442, 478, 10)
     return icon(shapes)
 
 
@@ -203,15 +223,19 @@ def sprint():
 
 
 def rifle():
-    shapes = poly((34, 214), (150, 204), (150, 262), (78, 292), (34, 292))      # stock
-    shapes += box(146, 200, 306, 254, 6)                                       # receiver
-    shapes += box(300, 210, 404, 246, 6)                                       # handguard
-    shapes += box(400, 220, 478, 236)                                          # barrel
-    shapes += box(384, 186, 396, 212)                                          # front sight
-    shapes += box(160, 188, 296, 202) + box(170, 176, 196, 192)                # rail and rear sight
-    shapes += poly((188, 250), (226, 250), (214, 330), (176, 330))             # grip
-    shapes += poly((242, 250), (288, 250), (312, 340), (266, 350))             # magazine
-    return icon(shapes)
+    shapes = poly((26, 206), (112, 200), (128, 214), (128, 262), (64, 280), (26, 286))   # stock
+    shapes += box(118, 216, 168, 240)                                                    # buffer tube
+    shapes += box(160, 196, 318, 252, 6)                                                 # receiver
+    shapes += box(170, 182, 312, 198, 3)                                                 # top rail
+    shapes += box(196, 146, 284, 186, 16)                                                # optic
+    shapes += box(310, 204, 424, 248, 8)                                                 # handguard
+    shapes += box(418, 218, 466, 232)                                                    # barrel
+    shapes += box(460, 210, 490, 240, 5)                                                 # muzzle brake
+    shapes += box(408, 178, 418, 206)                                                    # front sight
+    shapes += poly((194, 248), (232, 248), (220, 334), (180, 330))                      # grip
+    shapes += poly((258, 248), (304, 248), (322, 334), (276, 348))                      # curved magazine
+    holes = box(330, 218, 352, 234, 6) + box(362, 218, 384, 234, 6) + box(394, 218, 412, 234, 6)  # vents
+    return icon(shapes, holes)
 
 
 def pistol():
@@ -249,11 +273,43 @@ def kill():
     return icon(shapes, holes)
 
 
+def prone():
+    # A soldier lying flat behind a rifle: helmet up front, body and legs stretched back along the ground.
+    shapes = helmeted_head(352, 292)
+    shapes += line(304, 342, 168, 360, 74)
+    shapes += path([(170, 360), (96, 366), (30, 380)], 50)
+    shapes += path([(170, 374), (110, 396), (40, 414)], 46)
+    shapes += held_rifle(318, 332, 494, 318)
+    shapes += path([(300, 340), (370, 370), (424, 344)], 38)
+    shapes += box(20, 438, 492, 456, 9)
+    return icon(shapes)
+
+
+def grenade():
+    # A frag grenade: ribbed body, fuze on top, the lever down its side and the pull ring.
+    body = [[(236 + 132 * math.cos(a), 318 + 150 * math.sin(a)) for a in angles(0, 360)]]
+    shapes = body + box(190, 132, 282, 182, 12)
+    shapes += path([(276, 140), (346, 156), (372, 290)], 32)
+    shapes += circle(156, 136, 46)
+    holes = circle(156, 136, 26)
+    holes += box(124, 254, 348, 272, 9) + box(110, 326, 362, 344, 9) + box(124, 398, 348, 416, 9)
+    return icon(shapes, holes)
+
+
+def backpack():
+    # A backpack seen from the front: carry handle, rounded body, a front pocket and the flap's seam.
+    shapes = box(124, 150, 388, 456, 64) + arc(256, 150, 48, 180, 360, 28)
+    shapes += box(186, 306, 326, 404, 22)
+    holes = box(166, 286, 346, 424, 32) + box(150, 222, 362, 238, 8)
+    return icon(shapes, holes)
+
+
 # Codepoints follow this order from U+F300; append new icons at the end so existing codepoints never move.
 ICONS = [
     ("fire", fire), ("scope", scope), ("crouch", crouch), ("jump", jump), ("reload", reload), ("medkit", medkit),
     ("pick_up", pick_up), ("swap", swap), ("health", health), ("armor", armor), ("sprint", sprint),
     ("rifle", rifle), ("pistol", pistol), ("smg", smg), ("headshot", headshot), ("kill", kill),
+    ("prone", prone), ("grenade", grenade), ("backpack", backpack),
 ]
 
 

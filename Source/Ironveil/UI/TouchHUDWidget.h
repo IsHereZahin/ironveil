@@ -69,6 +69,8 @@ public:
 	void SetBadge(int32 Count);
 	/** Hidden buttons take no touches; hiding one that is held releases it. */
 	void SetShown(bool bShown);
+	/** Greyed out and deaf to touches: a control whose feature is still to come (prone, the backpack). */
+	void SetPlaceholder(bool bInPlaceholder);
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
 	/** Buttons that also aim (the fire buttons) report the finger's movement while held. */
@@ -112,6 +114,7 @@ private:
 	float PressScale = 1.f;
 	int32 ShownBadge = INDEX_NONE;
 	bool bToggled = false;
+	bool bPlaceholder = false;
 };
 
 /**
@@ -129,6 +132,8 @@ public:
 	FVector2D GetMoveInput() const;
 	bool IsSprintLocked() const { return bSprintLocked; }
 	void CancelSprintLock();
+	/** The sprint button: runs forward hands-off, or stops a run already locked. */
+	void ToggleSprintLock();
 	/** Where the base's centre sits in the widget, as a fraction of its size (for anchoring it on the screen). */
 	FVector2D GetBaseCentreAlignment() const;
 
@@ -164,7 +169,10 @@ private:
 	bool bSprintLocked = false;
 };
 
-/** One carried weapon: name, ammo and reload progress; tapping it draws that weapon. */
+/**
+ * One carried weapon: its ammo large on the left, its silhouette on the right, the reload's progress along the bottom.
+ * The weapon in hand has a bright edge. Tapping it draws that weapon, or puts it away when it is already in hand.
+ */
 UCLASS()
 class IRONVEIL_API UTouchWeaponCardWidget : public UTouchControlWidget
 {
@@ -184,15 +192,14 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Card;
 
-	/** The weapon's silhouette, left of its name and ammo. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> WeaponIcon;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> NameText;
+	TObjectPtr<UTextBlock> MagazineText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> AmmoText;
+	TObjectPtr<UTextBlock> ReserveText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> ReloadBar;
@@ -201,10 +208,13 @@ private:
 };
 
 /**
- * The touch screen's controls, laid out like the big mobile shooters: the move stick with sprint lock on the left, a
- * large fire button (drag it to aim while shooting) with scope, jump, crouch and reload around it on the right, weapon
- * cards at the bottom centre, and buttons that appear only when useful (zoom while scoped, the medkit while carrying
- * one, pick up beside a weapon to swap for). Everything goes through AIronveilPlayerController's touch API.
+ * The touch screen's controls, laid out after the user's reference (Local/Design/Reference_Controls_and_Gun_UI.png):
+ * the move stick on the left with the backpack below it; a large fire button (drag it to aim while shooting) with
+ * sprint, scope and jump in a column at the right edge and crouch and prone along the bottom; reload beside the fire
+ * button; the weapon cards and the grenade slot at the bottom centre over the health bar; and buttons that appear only
+ * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Prone, the
+ * grenade slot and the backpack are placeholders, greyed out until those features exist. Everything goes through
+ * AIronveilPlayerController's touch API.
  */
 UCLASS()
 class IRONVEIL_API UTouchHUDWidget : public UUserWidget
@@ -225,6 +235,8 @@ protected:
 
 private:
 	void BuildLayout();
+	void BuildWeaponBar(class UCanvasPanel* Canvas);
+	void UpdateVitals(const FIronveilHUDViewData& Data);
 	UTouchButtonWidget* AddButton(class UCanvasPanel* Canvas, TCHAR Icon, const FVector2D& Anchor, float Diameter, bool bWithCaption = false);
 	/** A button that sends one touch action; the fire buttons also aim while held. */
 	void BindAction(UTouchButtonWidget* Button, EIronveilTouchAction Action, bool bAimsWhileHeld = false);
@@ -245,11 +257,21 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> ZoomButton;
 
+	/** Locks or unlocks the stick's run (UTouchStickWidget::ToggleSprintLock). */
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchButtonWidget> SprintButton;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> JumpButton;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> CrouchButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchButtonWidget> ProneButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchButtonWidget> BackpackButton;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> ReloadButton;
@@ -272,6 +294,26 @@ private:
 	/** Primary, then sidearm. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTouchWeaponCardWidget>> WeaponCards;
+
+	/** The throwables slot after the weapon cards (a placeholder for now). */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> GrenadeSlot;
+
+	/** Health under the weapon cards, armour and a medkit in use under that. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> VitalsStrip;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> HealthNumber;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UProgressBar> HealthBar;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UProgressBar> ArmorBar;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UProgressBar> HealingBar;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTouchControlWidget>> AllControls;
