@@ -20,13 +20,4 @@ The SIL Open Font License does not allow selling the fonts on their own, or usin
 | `Content/Weapons/Rifle/**`, `Content/Weapons/Pistol/**`: the sample rifle and pistol models | `Templates/TemplateResources/Standard/Weapons/Content` |
 | `Content/Maps/L_Arena.umap`: the sun, sky, cloud and fog actors of the engine's default level, copied by the `IronveilArena` commandlet (the rest of the map is generated) | `Engine/Content/Maps/Templates/Template_Default.umap` |
 
-These files are © Epic Games, Inc. and are Unreal Engine content under the [Unreal Engine End User License Agreement](https://www.unrealengine.com/eula). They may be used and modified in products made with Unreal Engine, and distributed as part of such a product's packaged builds, but not on their own. The other assets in `Content/Characters/Animations` (montages, animation blueprints) are generated from them by the `IronveilContent` commandlet.
-
-## Fab Content (Imported, Not Committed)
-
-| Content | Where it goes | Fab item |
-|---|---|---|
-| The hero's motion matching: the anim blueprint, motion-matching databases, UEFN mannequin and its animations, the UEFN-to-UE5-mannequin retargeter, and the footstep sounds | `Content/Blueprints`, `Content/Audio`, `Content/Misc`, `Content/Characters/UEFN_Mannequin`, `Content/Characters/UE5_Mannequins` (`Tools/ImportGameAnimationSample.ps1`) | Game Animation Sample, by Epic Games |
-| The soldier's meshes, materials and textures | `Content/QuantumCharacter` (`Tools/ImportQuantumCharacter.ps1`) | Quantum Modular Character Free Sample, by Quantum Assets |
-
-Both are free on Fab, under the Fab End User License Agreement accepted when adding them to a library. That allows using them in a game and shipping them inside its packaged builds, but not distributing the files on their own, so they are never committed: each developer adds them to their own Fab library and imports them (ARCHITECTURE.md › Import the Fab Content). `BP_IronveilHero` and the body anim blueprints, which are committed, refer to them by path.
+These files are © Epic Games, Inc. and are Unreal Engine content under the [Unreal Engine End User License Agreement](https://www.unrealengine.com/eula). They may be used and modified in products made with Unreal Engine, and distributed as part of such a product's packaged builds, but not on their own. The other assets in `Content/Characters/Animations` (blend spaces, montages, the body animation blueprint) are generated from them by the `IronveilContent` commandlet, as are the crouch clips in `Content/Characters/Animations/Crouch`, copied from the engine's `MoverExamples` plugin content.

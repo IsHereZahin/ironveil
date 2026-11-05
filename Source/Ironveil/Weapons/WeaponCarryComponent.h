@@ -79,7 +79,7 @@ private:
 	void Track(AIronveilWeapon* Weapon);
 	/** Where the hand must be to hold Weapon as it lies at its carry spot, in component space; false without a spot. */
 	bool GetHandAtSpot(const AIronveilWeapon* Weapon, FTransform& OutHand) const;
-	/** The body's own model of a carried weapon (the soldier's holstered pistol), shown while the weapon is away. */
+	/** The body's own model of a carried weapon (a holstered pistol modelled on), shown while the weapon is away. */
 	void SetBodyPartShown(const AIronveilWeapon* Weapon, bool bShown) const;
 	float GetSwitchTime() const;
 	/** Lets go of and takes weapons as their times come, and ends the switch at its end. */

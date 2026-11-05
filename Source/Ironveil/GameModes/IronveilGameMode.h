@@ -28,6 +28,9 @@ public:
 	/** Rules gate for UDamagePipeline: no damage outside the match, no friendly fire unless enabled. */
 	bool CanDamage(const FDamageSpec& Spec, const AActor* Target) const;
 
+	/** The damage the rules let through: bots hit human players for a share of it (UIronveilSettings::BotPressure). */
+	float ScaleDamage(const FDamageSpec& Spec, const AActor* Target) const;
+
 	/**
 	 * Reached through AIronveilPlayerController's Server RPC. Standalone: the player restarts. Listen server: only
 	 * the host may. Dedicated server: ignored, because it starts the next match on its own.

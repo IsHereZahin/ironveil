@@ -222,7 +222,7 @@ struct IRONVEIL_API FWeaponPresentation
 	FTransform CarryTransform;
 
 	/**
-	 * A material slot of the body that already shows this weapon carried (the soldier's holstered pistol). On a body
+	 * A material slot of the body that already shows this weapon carried (a holstered pistol modelled on). On a body
 	 * with it, that part stands in for the model while carried and is hidden while the weapon is out.
 	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")

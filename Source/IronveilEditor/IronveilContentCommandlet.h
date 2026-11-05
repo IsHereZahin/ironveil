@@ -5,16 +5,15 @@
 #include "IronveilContentCommandlet.generated.h"
 
 /**
- * Builds the hero and its animation assets, so they never have to be made by hand and can be rebuilt after a change
- * here (after Tools/ImportGameAnimationSample.ps1 has copied in the Game Animation Sample):
+ * Builds the hero's animation assets (and the generated weapon effects and sounds), so they never have to be made by
+ * hand and can be rebuilt after a change here:
  *
  *   UnrealEditor-Cmd.exe Ironveil.uproject -run=IronveilContent -unattended -nullrhi
  *
- * In /Game/Characters/Animations: the fire and reload montages from Epic's mannequin clips, and the body's anim
- * blueprint ABP_IronveilBody (parent UIronveilAnimInstance), which copies the motion-matched pose from the hero's
- * locomotion driver and holds the weapon on top, in the rifle's or the pistol's hold style. In /Game/Characters/Hero:
- * BP_IronveilHero, AIronveilCharacter plus the sample's pawn interface. Every run replaces the assets it owns and
- * touches nothing else.
+ * In /Game/Characters/Animations: the crouch clips (copied from the engine's MoverExamples content onto our skeleton),
+ * the movement blend spaces, the fire and reload montages from Epic's mannequin clips, and the body's anim blueprint
+ * ABP_IronveilBody (parent UIronveilAnimInstance) with the rifle, pistol and free-hands hold styles. Every run replaces
+ * the assets it owns and touches nothing else.
  */
 UCLASS()
 class UIronveilContentCommandlet : public UCommandlet

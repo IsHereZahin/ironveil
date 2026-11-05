@@ -28,17 +28,18 @@ FDamageResult UDamagePipeline::ApplyDamage(AActor* Target, const FDamageSpec& Sp
 	}
 	Result.HealthRemaining = Health->GetHealth();
 
-	// Game rules decide who may damage whom (friendly fire, pre-match immunity, ...).
+	// Game rules decide who may damage whom (friendly fire, pre-match immunity, ...) and how much (bots on humans).
+	float FinalAmount = Spec.Amount;
 	if (const AIronveilGameMode* GameMode = Target->GetWorld()->GetAuthGameMode<AIronveilGameMode>())
 	{
 		if (!GameMode->CanDamage(Spec, Target))
 		{
 			return Result;
 		}
+		FinalAmount = GameMode->ScaleDamage(Spec, Target);
 	}
 
 	// Target-side modifiers adjust the amount before it reaches health: armour now, damage-type resistances later.
-	float FinalAmount = Spec.Amount;
 	float AbsorbedByArmor = 0.f;
 	if (UArmorComponent* Armor = Target->FindComponentByClass<UArmorComponent>())
 	{

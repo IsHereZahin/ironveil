@@ -71,8 +71,8 @@ private:
 	void HandleSettingsClosed();
 
 	/**
-	 * Teams and co-op: a marker over every living teammate, as battle royales show them, since every character wears
-	 * the same soldier. Free-for-all has no teammates. Drawn on the canvas, under the widgets.
+	 * Teams and co-op: a marker over every living teammate, as battle royales show them, so teammates stand out at
+	 * any range. Free-for-all has no teammates. Drawn on the canvas, under the widgets.
 	 */
 	void DrawTeammateMarkers();
 

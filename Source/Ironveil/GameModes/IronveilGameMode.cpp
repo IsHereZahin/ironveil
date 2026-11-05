@@ -122,16 +122,6 @@ void AIronveilGameMode::InitGame(const FString& MapName, const FString& Options,
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
 
-	const FSoftClassPath& CharacterClassPath = GetDefault<UIronveilSettings>()->CharacterClass;
-	if (UClass* CharacterClass = CharacterClassPath.IsValid() ? CharacterClassPath.TryLoadClass<AIronveilCharacter>() : nullptr)
-	{
-		DefaultPawnClass = CharacterClass;
-	}
-	else if (CharacterClassPath.IsValid())
-	{
-		UE_LOG(LogIronveil, Warning, TEXT("Character class %s is missing; playing the plain %s."), *CharacterClassPath.ToString(), *GetNameSafe(DefaultPawnClass));
-	}
-
 	const FString ModeOption = UGameplayStatics::ParseOption(Options, TEXT("Mode"));
 	if (!ModeOption.IsEmpty() && !IronveilTeamMode::TryParse(ModeOption, TeamMode))
 	{
@@ -566,6 +556,14 @@ bool AIronveilGameMode::CanDamage(const FDamageSpec& Spec, const AActor* Target)
 	}
 	UE_LOG(LogIronveil, VeryVerbose, TEXT("Friendly fire blocked: %s hit teammate %s (team %d)."), *GetNameSafe(InstigatorController), *GetNameSafe(TargetPawn), InstigatorTeam);
 	return false;
+}
+
+float AIronveilGameMode::ScaleDamage(const FDamageSpec& Spec, const AActor* Target) const
+{
+	const AController* InstigatorController = Spec.Instigator.Get();
+	const APawn* TargetPawn = Cast<APawn>(Target);
+	const bool bBotHitsHuman = InstigatorController && !InstigatorController->IsPlayerController() && TargetPawn && TargetPawn->IsPlayerControlled();
+	return bBotHitsHuman ? Spec.Amount * GetDefault<UIronveilSettings>()->BotPressure.DamageToHumansScale : Spec.Amount;
 }
 
 void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim)

@@ -87,6 +87,10 @@ private:
 	bool HasNavigation() const;
 	APawn* SelectTarget() const;
 	void SetTarget(APawn* NewTarget);
+	/** The attack slots allow fighting Target now (UIronveilBotAttackSlots): always for bots, rationed for humans. */
+	bool MayAttack(const APawn& Target) const;
+	/** Gives back the attack slot this bot holds, if any. */
+	void ReleaseAttackSlot();
 	/** Starts or stops the StateTree with the match and the bot's life; runs the built-in choice when there is none. */
 	void UpdateBrain(float DeltaSeconds);
 	void StopBrain(const TCHAR* Reason);
@@ -246,6 +250,13 @@ private:
 	TOptional<FVector> PendingThreatLocation;
 	double ThreatFocusUntil = 0.0;
 
+	/** The player whose attack slot this bot holds; kept for a while after losing sight, so it can go and look. */
+	TWeakObjectPtr<const APawn> SlotTarget;
+	double SlotHeldUntil = 0.0;
+	/** Whoever shot this bot last, and until when that lets it fight back beyond the usual one attacker. */
+	TWeakObjectPtr<const APawn> ProvokedBy;
+	double ProvokedUntil = 0.0;
+
 	// The activity in progress, for the fallback brain and for stuck checks.
 	TOptional<EIronveilBotActivity> FallbackActivity;
 	double ActivityStartTime = 0.0;
@@ -258,6 +269,8 @@ private:
 	TOptional<FVector> InvestigateLocation;
 	double InvestigateUntil = 0.0;
 	bool bRoamingToLead = false;
+	/** The enemy a hunt is heading for; the hunt is called off once that player's attack slots fill up. */
+	TWeakObjectPtr<const APawn> HuntPrey;
 	double NextTakeCoverTime = 0.0;
 	bool bCrouchInCover = false;
 	mutable TOptional<FVector> CachedCoverSpot;

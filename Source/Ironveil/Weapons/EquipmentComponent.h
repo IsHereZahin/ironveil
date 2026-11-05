@@ -20,7 +20,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FActiveWeaponChangedEvent, AIronveilWeapon* 
  *
  * Switching is predicted: the controlling client switches at once and tells the server, which replicates the result.
  * The old weapon's holster time and the new one's equip time pass before the new one can fire; the character's
- * UWeaponCarryComponent shows the hands making the change.
+ * UWeaponCarryComponent shows the hands making the change. Every weapon can also be put away, leaving the hands free
+ * (no active weapon) until one is drawn again.
  */
 UCLASS(ClassGroup = (Weapons), meta = (BlueprintSpawnableComponent))
 class IRONVEIL_API UEquipmentComponent : public UActorComponent
@@ -36,13 +37,18 @@ public:
 	AIronveilWeapon* GetActiveWeapon() const { return ActiveWeapon; }
 	AIronveilWeapon* GetWeaponInSlot(EWeaponSlot Slot) const;
 
+	/** With the hands free, draws the last weapon held instead (the shot waits for the draw). */
 	void StartFire();
 	void StopFire();
 	void Reload();
 
 	/** Called on the controlling machine; a remote client predicts the switch and sends it to the server. */
 	void EquipSlot(EWeaponSlot Slot);
-	/** The next occupied slot after the active one. */
+	/** The slot's weapon, or, when it is already in hand, puts it away (the weapon card and slot key behave so). */
+	void ToggleSlot(EWeaponSlot Slot);
+	/** Puts the weapon in hand away, leaving the hands free. Predicted like EquipSlot. */
+	void HolsterActiveWeapon();
+	/** The next occupied slot after the active one; with the hands free, the last weapon held. */
 	void EquipNextWeapon();
 
 	/** Stops all weapon activity and hides the carried weapons. Phase 5: drop them as loot instead. */
@@ -83,6 +89,9 @@ private:
 	UFUNCTION(Server, Reliable)
 	void ServerEquipSlot(EWeaponSlot Slot);
 
+	UFUNCTION(Server, Reliable)
+	void ServerHolsterActiveWeapon();
+
 	UFUNCTION()
 	void OnRep_SlotWeapons();
 
@@ -99,8 +108,14 @@ private:
 	/** The weapon this machine has drawn. On the owner it leads ActiveWeapon while a predicted switch is on its way. */
 	TWeakObjectPtr<AIronveilWeapon> ShownWeapon;
 
-	/** Server: the slot drawn again after a weapon change, so a swapped-in weapon replaces the one in hand. */
+	/**
+	 * The slot drawn again after a weapon change, so a swapped-in weapon replaces the one in hand; also the weapon
+	 * drawn when the hands are free and the player fires.
+	 */
 	EWeaponSlot PreferredSlot = EWeaponSlot::Primary;
+
+	/** Server: the player put every weapon away, so picking items up does not draw one. */
+	bool bHandsFreeByChoice = false;
 
 	TWeakObjectPtr<UInventoryComponent> Inventory;
 	FDelegateHandle InventoryChangedHandle;

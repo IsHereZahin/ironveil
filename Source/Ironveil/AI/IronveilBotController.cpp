@@ -1,5 +1,6 @@
 #include "AI/IronveilBotController.h"
 
+#include "AI/IronveilBotAttackSlots.h"
 #include "Characters/IronveilCharacter.h"
 #include "Combat/DamageTypes.h"
 #include "Combat/HealthComponent.h"
@@ -52,6 +53,9 @@ namespace
 	constexpr float BotCrouchedHeadHeight = 110.f;
 	constexpr float BotCoverRings[] = { 350.f, 700.f, 1100.f };
 	constexpr int32 BotCoverDirections = 12;
+
+	/** Being shot lets a bot fight back for this long, even when the player already has one attacker. */
+	constexpr double BotProvokedSeconds = 6.0;
 
 	/** Gunfire is heard this far away, through walls. */
 	constexpr float BotHearingRange = 5000.f;
@@ -169,6 +173,7 @@ void AIronveilBotController::OnUnPossess()
 	StopBrain(TEXT("Unpossessed"));
 	ClearFocus(EAIFocusPriority::Gameplay);
 	Disengage(GetBotCharacter());
+	ReleaseAttackSlot();
 	Super::OnUnPossess();
 }
 
@@ -176,6 +181,23 @@ void AIronveilBotController::HandlePawnDeath(const FDamageResult& KillingBlow)
 {
 	// Stopped at once: left to tick, the tree would look for an activity a dead bot can start and find none.
 	StopBrain(TEXT("Died"));
+	ReleaseAttackSlot();
+}
+
+bool AIronveilBotController::MayAttack(const APawn& Target) const
+{
+	const UIronveilBotAttackSlots* Slots = GetWorld()->GetSubsystem<UIronveilBotAttackSlots>();
+	const bool bProvoked = ProvokedBy.Get() == &Target && GetWorld()->GetTimeSeconds() < ProvokedUntil;
+	return !Slots || Slots->CanAttack(*this, Target, bProvoked);
+}
+
+void AIronveilBotController::ReleaseAttackSlot()
+{
+	if (UIronveilBotAttackSlots* Slots = GetWorld()->GetSubsystem<UIronveilBotAttackSlots>())
+	{
+		Slots->Release(*this);
+	}
+	SlotTarget.Reset();
 }
 
 void AIronveilBotController::StopBrain(const TCHAR* Reason)
@@ -233,6 +255,11 @@ void AIronveilBotController::Tick(float DeltaSeconds)
 	if (CurrentTarget.IsValid())
 	{
 		LastEnemyContactTime = Now;
+	}
+	else if (SlotTarget.IsValid() && Now >= SlotHeldUntil)
+	{
+		// Went to look where the player was last seen and did not find them: someone else may try.
+		ReleaseAttackSlot();
 	}
 	UpdateBrain(DeltaSeconds);
 
@@ -503,6 +530,13 @@ bool AIronveilBotController::TickActivity(EIronveilBotActivity Activity, float D
 			// A short look around at each stop.
 			return Now < ActivityPauseUntil;
 		}
+		if (const APawn* Prey = HuntPrey.Get(); Prey && !MayAttack(*Prey))
+		{
+			// Someone else is fighting that player now: go elsewhere rather than crowd them.
+			HuntPrey.Reset();
+			StopMovement();
+			return false;
+		}
 		if (!IsMoving())
 		{
 			if (bRoamingToLead)
@@ -724,7 +758,8 @@ APawn* AIronveilBotController::FindHuntTarget() const
 	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
 	{
 		AIronveilCharacter* Candidate = *It;
-		if (Candidate == Self || !Candidate->IsAlive() || !AIronveilPlayerState::AreHostile(this, Candidate))
+		// A player who already has their attackers is left to them: bots never converge on one person.
+		if (Candidate == Self || !Candidate->IsAlive() || !AIronveilPlayerState::AreHostile(this, Candidate) || !MayAttack(*Candidate))
 		{
 			continue;
 		}
@@ -749,6 +784,7 @@ bool AIronveilBotController::StartRoamMove(const AIronveilCharacter& Bot, const 
 	const double Now = GetWorld()->GetTimeSeconds();
 	FNavLocation Destination;
 	bRoamingToLead = false;
+	HuntPrey.Reset();
 
 	// 1. Where the shots came from.
 	if (HasLead() && NavigationSystem->GetRandomReachablePointInRadius(InvestigateLocation.GetValue(), BotInvestigateSpread, Destination))
@@ -763,6 +799,7 @@ bool AIronveilBotController::StartRoamMove(const AIronveilCharacter& Bot, const 
 	if (Prey && NavigationSystem->GetRandomReachablePointInRadius(Prey->GetActorLocation(), HuntSpread, Destination))
 	{
 		OutKind = TEXT("hunt");
+		HuntPrey = Prey;
 		return MoveToLocation(Destination.Location, BotRoamAcceptance) != EPathFollowingRequestResult::Failed;
 	}
 
@@ -782,7 +819,7 @@ void AIronveilBotController::HandleTargetPerceptionUpdated(AActor* Actor, FAISti
 	}
 	// Weapons report their shooter as the noise's instigator (AIronveilWeapon::ResolveShot).
 	const APawn* Shooter = Cast<APawn>(Actor);
-	if (!Shooter || Shooter == GetPawn() || !AIronveilPlayerState::AreHostile(this, Shooter))
+	if (!Shooter || Shooter == GetPawn() || !AIronveilPlayerState::AreHostile(this, Shooter) || !MayAttack(*Shooter))
 	{
 		return;
 	}
@@ -825,7 +862,8 @@ APawn* AIronveilBotController::SelectTarget() const
 	for (AActor* SeenActor : SeenActors)
 	{
 		AIronveilCharacter* Candidate = Cast<AIronveilCharacter>(SeenActor);
-		if (!Candidate || Candidate == Self || !Candidate->IsAlive() || !AIronveilPlayerState::AreHostile(this, Candidate))
+		if (!Candidate || Candidate == Self || !Candidate->IsAlive() || !AIronveilPlayerState::AreHostile(this, Candidate)
+			|| !MayAttack(*Candidate))
 		{
 			continue;
 		}
@@ -858,13 +896,35 @@ void AIronveilBotController::SetTarget(APawn* NewTarget)
 			InvestigateUntil = Now + InvestigateTime;
 		}
 	}
-	CurrentTarget = NewTarget;
 	if (!NewTarget)
 	{
+		CurrentTarget = nullptr;
+		// A player lost from sight keeps this bot as their attacker while it goes to look (the investigation).
+		const AIronveilCharacter* Holding = Cast<AIronveilCharacter>(SlotTarget.Get());
+		if (Holding && Holding->IsAlive())
+		{
+			SlotHeldUntil = Now + InvestigateTime;
+		}
+		else
+		{
+			ReleaseAttackSlot();
+		}
 		ClearFocus(EAIFocusPriority::Gameplay);
 		Disengage(GetBotCharacter());
 		return;
 	}
+
+	UIronveilBotAttackSlots* Slots = GetWorld()->GetSubsystem<UIronveilBotAttackSlots>();
+	const bool bProvoked = ProvokedBy.Get() == NewTarget && Now < ProvokedUntil;
+	if (Slots && !Slots->Claim(*this, *NewTarget, bProvoked))
+	{
+		// SelectTarget checked the slots this frame, so this only happens if they just changed: try again next tick.
+		SetTarget(nullptr);
+		return;
+	}
+	SlotTarget = NewTarget->IsPlayerControlled() ? NewTarget : nullptr;
+	SlotHeldUntil = TNumericLimits<double>::Max();
+	CurrentTarget = NewTarget;
 
 	TargetAcquiredTime = Now;
 	NextAimRerollTime = Now;
@@ -993,7 +1053,13 @@ void AIronveilBotController::ReceiveDamageTaken(const FDamageResult& Result)
 	const AController* Attacker = Result.Spec.Instigator.Get();
 	if (const APawn* AttackerPawn = Attacker ? Attacker->GetPawn() : nullptr)
 	{
-		PendingThreatLocation = AttackerPawn->GetActorLocation();
-		LastEnemyContactTime = GetWorld()->GetTimeSeconds();
+		// The player chose to fight this bot, so it may answer even if the player already has an attacker.
+		ProvokedBy = AttackerPawn;
+		ProvokedUntil = GetWorld()->GetTimeSeconds() + BotProvokedSeconds;
+		if (MayAttack(*AttackerPawn))
+		{
+			PendingThreatLocation = AttackerPawn->GetActorLocation();
+			LastEnemyContactTime = GetWorld()->GetTimeSeconds();
+		}
 	}
 }

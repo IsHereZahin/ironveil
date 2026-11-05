@@ -83,6 +83,10 @@ void UEquipmentComponent::StartFire()
 	{
 		ActiveWeapon->StartFire();
 	}
+	else if (!ShownWeapon.IsValid())
+	{
+		EquipNextWeapon();
+	}
 }
 
 void UEquipmentComponent::StopFire()
@@ -117,8 +121,58 @@ void UEquipmentComponent::EquipSlot(EWeaponSlot Slot)
 	}
 }
 
+void UEquipmentComponent::ToggleSlot(EWeaponSlot Slot)
+{
+	const AIronveilWeapon* Target = GetWeaponInSlot(Slot);
+	if (Target && Target == ShownWeapon.Get())
+	{
+		HolsterActiveWeapon();
+		return;
+	}
+	EquipSlot(Slot);
+}
+
+void UEquipmentComponent::HolsterActiveWeapon()
+{
+	const AIronveilCharacter* Character = GetOwningCharacter();
+	if (!Character || !Character->IsAlive() || !ShownWeapon.IsValid())
+	{
+		return;
+	}
+
+	ApplyActiveWeapon(nullptr);
+	if (HasOwnerAuthority())
+	{
+		bHandsFreeByChoice = true;
+	}
+	else
+	{
+		ServerHolsterActiveWeapon();
+	}
+}
+
+void UEquipmentComponent::ServerHolsterActiveWeapon_Implementation()
+{
+	HolsterActiveWeapon();
+}
+
 void UEquipmentComponent::EquipNextWeapon()
 {
+	if (!ShownWeapon.IsValid())
+	{
+		// Hands free: the last weapon held, else any.
+		for (int32 Step = 0; Step < WeaponSlotCount; ++Step)
+		{
+			const EWeaponSlot Candidate = static_cast<EWeaponSlot>((static_cast<int32>(PreferredSlot) + Step) % WeaponSlotCount);
+			if (GetWeaponInSlot(Candidate))
+			{
+				EquipSlot(Candidate);
+				return;
+			}
+		}
+		return;
+	}
+
 	const int32 Current = static_cast<int32>(GetSlotOf(ShownWeapon.Get()));
 	for (int32 Step = 1; Step < WeaponSlotCount; ++Step)
 	{
@@ -237,7 +291,7 @@ void UEquipmentComponent::HandleInventoryChanged(UInventoryComponent* ChangedInv
 	}
 
 	SyncWeaponsToInventory(*ChangedInventory);
-	if (!ActiveWeapon)
+	if (!ActiveWeapon && !bHandsFreeByChoice)
 	{
 		EquipPreferredWeapon();
 	}
@@ -339,6 +393,10 @@ void UEquipmentComponent::ApplyActiveWeapon(AIronveilWeapon* NewWeapon)
 	if (NewWeapon && NewWeapon != Previous)
 	{
 		PreferredSlot = GetSlotOf(NewWeapon);
+	}
+	if (NewWeapon)
+	{
+		bHandsFreeByChoice = false;
 	}
 
 	// Changing weapon is one of the actions that interrupt healing (on the server, which decides it, and predicted).

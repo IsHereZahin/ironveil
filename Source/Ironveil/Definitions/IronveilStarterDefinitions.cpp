@@ -43,25 +43,24 @@ namespace
 		Presentation.HolsterSound = WeaponSound(TEXT("S_Holster"));
 	}
 
-	// Carry spots, in the body's rest pose (X to the body's left, Y forward, Z up), fitted to the soldier from Fab and
-	// the mannequins, which share one rig. The models' pivots are their grips, with the barrel along +Y.
+	// Carry spots, in the body's rest pose (X to the body's left, Y forward, Z up), fitted to the mannequins. The
+	// models' pivots are their grips, with the barrel along +Y.
 
 	/**
-	 * Slung across the back: grip behind the right hip, muzzle up past the left shoulder, flat against the vest. It
-	 * rides on spine_04, the bone the soldier's vest back is skinned to, so it turns exactly as the vest does.
+	 * Slung across the back: grip behind the right hip, muzzle up past the left shoulder, flat against the back. It
+	 * rides on spine_04, the chest bone, so it turns as the upper back does.
 	 */
 	void CarryOnBack(FWeaponPresentation& Presentation)
 	{
 		Presentation.CarryBone = TEXT("spine_04");
-		Presentation.CarryTransform = FTransform(FRotator(0.f, -90.f, -55.f), FVector(-8.f, -21.f, 118.f));
+		Presentation.CarryTransform = FTransform(FRotator(0.f, -90.f, -55.f), FVector(-8.f, -16.f, 118.f));
 	}
 
-	/** Muzzle down in the right thigh holster, where the soldier's own pistol sits. */
+	/** Muzzle down on the outside of the right thigh. */
 	void CarryInThighHolster(FWeaponPresentation& Presentation)
 	{
 		Presentation.CarryBone = TEXT("thigh_r");
-		Presentation.CarryTransform = FTransform(FRotator(0.f, 0.f, 90.f), FVector(-22.7f, -2.3f, 86.f));
-		Presentation.CarriedBodyPart = TEXT("M_Pistol");
+		Presentation.CarryTransform = FTransform(FRotator(0.f, 0.f, 90.f), FVector(-19.5f, -2.3f, 86.f));
 	}
 }
 

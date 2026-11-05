@@ -13,15 +13,15 @@ Build/
 *.sdf
 *.suo
 
-# Epic's Game Animation Sample (Fab content), copied in by Tools/ImportGameAnimationSample.ps1; never committed.
+# Fab content once tried for the hero (Epic's Game Animation Sample, the Quantum soldier): its licence forbids
+# publishing it, so these folders stay out of git should it ever be imported again.
 /Content/Audio/
 /Content/Blueprints/
 /Content/Misc/
 /Content/Characters/UEFN_Mannequin/
 /Content/Characters/UE5_Mannequins/
+/Content/QuantumCharacter/
 
 # Local, never committed: the Game Animation Sample project, the Android emulator and the APK for the phone.
 /Local/
 
-# The Quantum Modular Character soldier (Fab content), copied in by Tools/ImportQuantumCharacter.ps1; never committed.
-/Content/QuantumCharacter/
