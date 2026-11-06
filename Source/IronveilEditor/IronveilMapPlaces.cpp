@@ -1436,12 +1436,35 @@ namespace
 
 	void BuildSpawns(FIronveilMapKit& Kit)
 	{
-		// Free-for-all: three in each of eight places.
-		const FVector2D Places[] = { { 350.0, 1650.0 }, { 450.0, 1330.0 }, { 420.0, 900.0 }, { 420.0, 540.0 }, { 1420.0, 1640.0 }, { 1240.0, 1275.0 }, { 1525.0, 470.0 }, { 1790.0, 600.0 } };
-		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Places); ++Index)
+		// Free-for-all: one in each 250 m square of the map that has open dry ground, at least 150 m from the others,
+		// so nobody starts beside an enemy (the battle royale's plane will replace these).
+		FRandomStream Random(5000);
+		TArray<FVector2D> Taken;
+		for (int32 CellY = 0; CellY < 8; ++CellY)
 		{
-			AddSpawns(Kit, Places[Index], 70.0, 3, FreeForAllTag, 5000 + Index);
+			for (int32 CellX = 0; CellX < 8; ++CellX)
+			{
+				const FVector2D Middle((CellX + 0.5) * 250.0, (CellY + 0.5) * 250.0);
+				FVector2D Spot;
+				if (!FindOpenSpot(Kit, Middle, 100.0, Random, Spot) || Spot.X < 130.0 || Spot.Y < 260.0 || Spot.X > 1870.0 || Spot.Y > 1870.0
+					|| Kit.Geography.SeaDistance(Spot) > -40.0)
+				{
+					continue;
+				}
+				bool bFar = true;
+				for (const FVector2D& Other : Taken)
+				{
+					bFar &= FVector2D::Distance(Spot, Other) > 150.0;
+				}
+				if (bFar)
+				{
+					Taken.Add(Spot);
+					Kit.Spawn(Kit.Geography.GroundAt(Spot), Random.FRandRange(-180.f, 180.f), FreeForAllTag);
+				}
+			}
 		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Free-for-all spawns: %d."), Taken.Num());
+		const FVector2D Places[] = { { 350.0, 1650.0 }, { 450.0, 1330.0 }, { 420.0, 900.0 }, { 420.0, 540.0 }, { 1420.0, 1640.0 }, { 1240.0, 1275.0 }, { 1525.0, 470.0 }, { 1790.0, 600.0 } };
 		// Teams: west of the river at the brick fields, east of it in Old Town.
 		AddSpawns(Kit, FVector2D(600.0, 880.0), 40.0, 8, TeamATag, 5100);
 		AddSpawns(Kit, FVector2D(1150.0, 1150.0), 40.0, 8, TeamBTag, 5101);
@@ -1487,8 +1510,8 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 		{ TEXT("Tea Gardens"), { 1525.0, 1725.0 }, 400.0, true },
 		{ TEXT("Old Town"), { 1240.0, 1275.0 }, 230.0, true },
 		{ TEXT("Fort"), { 1580.0, 1250.0 }, 90.0, false },
-		{ TEXT("Ship-Breaking Yard"), { 1175.0, 450.0 }, 220.0, true },
-		{ TEXT("Port"), { 1525.0, 470.0 }, 210.0, true },
+		{ TEXT("Ship-Breaking Yard"), { 1140.0, 450.0 }, 220.0, true },
+		{ TEXT("Port"), { 1575.0, 470.0 }, 210.0, true },
 		{ TEXT("Sea Beach"), { 1820.0, 600.0 }, 300.0, true },
 		{ TEXT("Big Bridge"), { 927.0, 1000.0 }, 140.0, false },
 	};
