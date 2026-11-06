@@ -14,6 +14,11 @@ namespace
 {
 	constexpr double CellMetres = 200.0;
 	constexpr double ReserveCellMetres = 50.0;
+	// Windows run from 85 cm to 2.5 m and are 1.3 m wide, so a player can vault in and out through them (tucked, the
+	// body is 1.2 m tall; see UIronveilCharacterMovementComponent's vault).
+	constexpr float WindowSill = 85.f;
+	constexpr float WindowHead = 250.f;
+	constexpr float WindowWidth = 130.f;
 	/** Pickups float this far above what they rest on. */
 	constexpr float PickupHeight = 45.f;
 	/** Map loot comes back this long after it is taken (the elimination modes; the battle royale will not refill). */
@@ -35,7 +40,7 @@ namespace
 
 	FIntPoint CellOf(const FVector& World)
 	{
-		const FVector2D Metres = FIronveilMapGeography::FromWorld2D(FVector2D(World));
+		const FVector2D Metres = FIronveilMapGeography::MapFromWorld2D(FVector2D(World));
 		return FIntPoint(FMath::FloorToInt(Metres.X / CellMetres), FMath::FloorToInt(Metres.Y / CellMetres));
 	}
 
@@ -195,8 +200,10 @@ void FIronveilMapKit::Spawn(const FVector& FloorLocation, float Yaw, FName Tag)
 	Spawns.Add({ FloorLocation + FVector(0.f, 0.f, SpawnHeight), Yaw, Tag });
 }
 
-void FIronveilMapKit::Reserve(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, double Clearance)
+void FIronveilMapKit::Reserve(const FVector2D& DesignCenter, const FVector2D& HalfSizeMetres, float Yaw, double Clearance)
 {
+	// Footprints are kept in map metres, so places built in their own designs still keep each other's ground.
+	const FVector2D CenterMetres = FIronveilMapGeography::Shifted(DesignCenter);
 	FReserved Entry;
 	Entry.Center = CenterMetres;
 	Entry.HalfSize = HalfSizeMetres + FVector2D(Clearance);
@@ -216,8 +223,9 @@ void FIronveilMapKit::Reserve(const FVector2D& CenterMetres, const FVector2D& Ha
 	}
 }
 
-bool FIronveilMapKit::IsFree(const FVector2D& Metres, double Clearance) const
+bool FIronveilMapKit::IsFree(const FVector2D& Design, double Clearance) const
 {
+	const FVector2D Metres = FIronveilMapGeography::Shifted(Design);
 	const TArray<int32>* Candidates = ReservedCells.Find(ReserveCellOf(Metres));
 	if (!Candidates)
 	{
@@ -372,11 +380,12 @@ namespace
 	/** A dark pane and a sill set into a closed facade: windows on buildings that cannot be entered. */
 	void FakeWindows(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Trim, float Start, float Length, float Y, float Outward, float Z0, float FloorHeight)
 	{
-		for (const FOpening& Window : WindowRow(Length, 90.f, 220.f, 120.f, {}))
+		const float Head = FMath::Min(WindowHead, FloorHeight - 45.f);
+		for (const FOpening& Window : WindowRow(Length, WindowSill, Head, WindowWidth, {}))
 		{
 			const float X = Start + Window.Center;
-			Kit.Box(Frame, EMapSurface::Window, FVector(X, Y + Outward * 3.f, Z0 + 155.f), FVector(Window.Width, 4.f, 130.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-			Kit.Box(Frame, Trim, FVector(X, Y + Outward * 6.f, Z0 + 86.f), FVector(Window.Width + 16.f, 12.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::Window, FVector(X, Y + Outward * 3.f, Z0 + (WindowSill + Head) * 0.5f), FVector(Window.Width, 4.f, Head - WindowSill), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			Kit.Box(Frame, Trim, FVector(X, Y + Outward * 6.f, Z0 + WindowSill - 4.f), FVector(Window.Width + 16.f, 12.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		}
 	}
 }
@@ -540,14 +549,14 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec)
 				BackKeep.Add({ W - DoorCenter, 120.f, 0.f, 235.f, false });
 			}
 		}
-		const float WindowTop = FMath::Min(220.f, FH - 60.f);
-		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, -D * 0.5f + T * 0.5f, Z0, FH, WindowRow(W, 90.f, WindowTop, 120.f, FrontKeep), -1.f);
-		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, D * 0.5f - T * 0.5f, Z0, FH, WindowRow(W, 90.f, WindowTop, 120.f, BackKeep), 1.f);
+		const float WindowTop = FMath::Min(WindowHead, FH - 45.f);
+		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, -D * 0.5f + T * 0.5f, Z0, FH, WindowRow(W, WindowSill, WindowTop, WindowWidth, FrontKeep), -1.f);
+		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, D * 0.5f - T * 0.5f, Z0, FH, WindowRow(W, WindowSill, WindowTop, WindowWidth, BackKeep), 1.f);
 		// Turned 90 degrees, local X runs along the building's depth and local Y toward the building's -X, so the
 		// left wall (-W/2) is at local Y = +W/2 and faces +Y.
 		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
-		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, W * 0.5f - T * 0.5f, Z0, FH, WindowRow(D - 2.f * T, 90.f, WindowTop, 110.f, {}), 1.f);
-		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, -W * 0.5f + T * 0.5f, Z0, FH, WindowRow(D - 2.f * T, 90.f, WindowTop, 110.f, {}), -1.f);
+		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, W * 0.5f - T * 0.5f, Z0, FH, WindowRow(D - 2.f * T, WindowSill, WindowTop, WindowWidth - 10.f, {}), 1.f);
+		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, -W * 0.5f + T * 0.5f, Z0, FH, WindowRow(D - 2.f * T, WindowSill, WindowTop, WindowWidth - 10.f, {}), -1.f);
 
 		if (Spec.bShopFront && Floor == 0)
 		{

@@ -68,6 +68,13 @@ enum class EMapMesh : uint8
 	Hull,
 	HullOpen,
 	Umbrella,
+	/** Other trees of the same kinds, so no two neighbours are the same: a jackfruit and a tall silk-cotton among the
+	 * broadleaves, a second rain tree, a taller palm and a wider bush. */
+	TreeBroad2,
+	TreeBroad3,
+	TreeRain2,
+	Palm2,
+	Bush2,
 	Count
 };
 

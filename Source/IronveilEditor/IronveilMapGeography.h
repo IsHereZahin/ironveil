@@ -12,7 +12,7 @@
 class FIronveilMapGeography
 {
 public:
-	static constexpr double MapSize = 2000.0;
+	static constexpr double MapSize = 1500.0;
 	/** The heightfield reaches this far past every edge, for the hills and sea seen beyond the playable square. */
 	static constexpr double Margin = 500.0;
 	static constexpr double GridSpacing = 3.125;
@@ -39,18 +39,40 @@ public:
 	/** Where the Big Bridge spans the lower river (map metres along y = BridgeY). */
 	struct FBridge
 	{
-		double Y = 1000.0;
+		double Y = 560.0;
 		double RampWestStart = 0.0;
 		double DeckWest = 0.0;
 		double DeckEast = 0.0;
 		double RampEastEnd = 0.0;
-		float DeckHeight = 800.f;
+		float DeckHeight = 600.f;
 	};
 
 	FIronveilMapGeography();
 
+	/**
+	 * The places are built in the coordinates of the original 2 km design (IronveilMapLayout); while one is built, its
+	 * shift is in force and every lookup below that takes map metres takes them in its design and moves them onto the
+	 * map. Outside a place the shift is zero, so the lookups take map metres as they are.
+	 */
+	struct FScopedShift
+	{
+		explicit FScopedShift(const FVector2D& Shift);
+		~FScopedShift();
+		FScopedShift(const FScopedShift&) = delete;
+		FScopedShift& operator=(const FScopedShift&) = delete;
+
+	private:
+		FVector2D Previous;
+	};
+	/** A point of the design being built, on the map (and back). */
+	static FVector2D Shifted(const FVector2D& Design);
+	static FVector2D Unshifted(const FVector2D& Map);
+
 	static FVector2D ToWorld2D(const FVector2D& Metres);
 	static FVector2D FromWorld2D(const FVector2D& World);
+	/** The same without the place's shift. */
+	static FVector2D MapToWorld2D(const FVector2D& Map);
+	static FVector2D MapFromWorld2D(const FVector2D& World);
 
 	/** The ground (or river and sea bed) height in cm at a point, from the heightfield. */
 	float HeightAt(const FVector2D& Metres) const;
@@ -93,6 +115,8 @@ private:
 	void BuildWaterways();
 	void BuildRoads();
 	void BuildHeights();
+	/** HeightAt in map metres, whatever the shift. */
+	float MapHeightAt(const FVector2D& Metres) const;
 	/** The land before any levelling, roads or water. */
 	float RawHeight(const FVector2D& Metres) const;
 	/**
@@ -153,8 +177,9 @@ struct FIronveilMapMarks
 	TArray<FRect> Rects;
 	TArray<FDot> Dots;
 
-	void AddRect(const FVector2D& Center, const FVector2D& HalfSize, float Yaw, const FLinearColor& Color) { Rects.Add({ Center, HalfSize, Yaw, Color }); }
-	void AddDot(const FVector2D& Center, float Radius, const FLinearColor& Color) { Dots.Add({ Center, Radius, Color }); }
+	/** Centres in the design of the place being built (FIronveilMapGeography::FScopedShift), kept in map metres. */
+	void AddRect(const FVector2D& Center, const FVector2D& HalfSize, float Yaw, const FLinearColor& Color) { Rects.Add({ FIronveilMapGeography::Shifted(Center), HalfSize, Yaw, Color }); }
+	void AddDot(const FVector2D& Center, float Radius, const FLinearColor& Color) { Dots.Add({ FIronveilMapGeography::Shifted(Center), Radius, Color }); }
 };
 
 namespace IronveilMapPicture

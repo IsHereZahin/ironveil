@@ -24,6 +24,7 @@
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
+#include "IronveilMapLayout.h"
 #include "IronveilMapPhotos.h"
 #include "IronveilMapPlaces.h"
 #include "IronveilMeshBuilder.h"
@@ -323,10 +324,11 @@ namespace
 	bool CheckNavigation(UWorld& World, const FIronveilMapGeography& Geography)
 	{
 		struct FRoute { const TCHAR* Name; FVector2D From; FVector2D To; };
+		using namespace IronveilMapLayout;
 		const FRoute Routes[] = {
-			{ TEXT("brick fields to old town over the bridge"), { 600.0, 880.0 }, { 1150.0, 1150.0 } },
-			{ TEXT("village to cantonment"), { 380.0, 1600.0 }, { 450.0, 1300.0 } },
-			{ TEXT("old town to the port"), { 1150.0, 1150.0 }, { 1525.0, 470.0 } },
+			{ TEXT("brick fields to old town over the bridge"), On(BrickFields, { 600.0, 880.0 }), On(OldTown, { 1150.0, 1150.0 }) },
+			{ TEXT("village to cantonment"), On(Village, { 380.0, 1600.0 }), On(Cantonment, { 450.0, 1300.0 }) },
+			{ TEXT("old town to the port"), On(OldTown, { 1150.0, 1150.0 }), On(Coast, { 1525.0, 470.0 }) },
 		};
 		bool bOk = true;
 		for (const FRoute& Route : Routes)
