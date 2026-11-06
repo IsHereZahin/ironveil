@@ -77,6 +77,34 @@ struct IRONVEIL_API FBotPressureSettings
 	float DamageToHumansScale = 0.2f;
 };
 
+/** A map the lobby offers, with what it shows for it. */
+USTRUCT()
+struct IRONVEIL_API FIronveilPlayableMap
+{
+	GENERATED_BODY()
+
+	UPROPERTY(config, EditAnywhere, Category = "Map")
+	FString Name;
+
+	UPROPERTY(config, EditAnywhere, Category = "Map", meta = (AllowedClasses = "/Script/Engine.World"))
+	FSoftObjectPath Map;
+
+	/** A top-down picture of it for the lobby's card (empty: an icon instead). */
+	UPROPERTY(config, EditAnywhere, Category = "Map", meta = (AllowedClasses = "/Script/Engine.Texture2D"))
+	FSoftObjectPath Picture;
+
+	UPROPERTY(config, EditAnywhere, Category = "Map")
+	FString Description;
+
+	/** Players in free-for-all and teams, humans first and bots for the rest. */
+	UPROPERTY(config, EditAnywhere, Category = "Map", meta = (ClampMin = "2"))
+	int32 MatchSize = 16;
+
+	/** Bots against the humans in co-op (the map needs that many "Bot" spawns). */
+	UPROPERTY(config, EditAnywhere, Category = "Map", meta = (ClampMin = "1"))
+	int32 CoopBots = 6;
+};
+
 /** Project-wide game settings (Project Settings > Game > Ironveil, stored in DefaultGame.ini). */
 UCLASS(config = Game, defaultconfig, meta = (DisplayName = "Ironveil"))
 class IRONVEIL_API UIronveilSettings : public UDeveloperSettings
@@ -88,9 +116,13 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Maps", meta = (AllowedClasses = "/Script/Engine.World"))
 	FSoftObjectPath FrontendMap;
 
-	/** Map a new match is played on. */
+	/** Map a new match is played on when none is chosen (tests, restarts without the lobby). */
 	UPROPERTY(config, EditAnywhere, Category = "Maps", meta = (AllowedClasses = "/Script/Engine.World"))
 	FSoftObjectPath MatchMap;
+
+	/** The maps the lobby lets players choose, in its order; the first is chosen to begin with. */
+	UPROPERTY(config, EditAnywhere, Category = "Maps")
+	TArray<FIronveilPlayableMap> PlayableMaps;
 
 	/** Maps that receive the code-generated test range at runtime. Remove a map once it has authored geometry. */
 	UPROPERTY(config, EditAnywhere, Category = "Maps", meta = (AllowedClasses = "/Script/Engine.World"))

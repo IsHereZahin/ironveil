@@ -6,7 +6,7 @@
 
 namespace
 {
-	void OpenMap(const UObject* WorldContextObject, const FSoftObjectPath& Map, const TCHAR* GameModeAlias)
+	void OpenMap(const UObject* WorldContextObject, const FSoftObjectPath& Map, const TCHAR* GameModeAlias, const FString& ExtraOptions = FString())
 	{
 		if (Map.IsNull())
 		{
@@ -15,7 +15,7 @@ namespace
 		}
 
 		// Aliases are declared in DefaultEngine.ini (GameModeClassAliases).
-		const FString Options = FString::Printf(TEXT("game=%s"), GameModeAlias);
+		const FString Options = FString::Printf(TEXT("game=%s%s"), GameModeAlias, *ExtraOptions);
 		UGameplayStatics::OpenLevel(WorldContextObject, FName(*Map.GetLongPackageName()), /*bAbsolute*/ true, Options);
 	}
 }
@@ -28,4 +28,9 @@ void IronveilTravel::OpenFrontend(const UObject* WorldContextObject)
 void IronveilTravel::OpenMatch(const UObject* WorldContextObject)
 {
 	OpenMap(WorldContextObject, GetDefault<UIronveilSettings>()->MatchMap, TEXT("Elimination"));
+}
+
+void IronveilTravel::OpenMatchOn(const UObject* WorldContextObject, const FSoftObjectPath& Map, const FString& Options)
+{
+	OpenMap(WorldContextObject, Map, TEXT("Elimination"), Options);
 }

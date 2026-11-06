@@ -6,7 +6,7 @@
 
 /**
  * Builds the battle-royale map /Game/Maps/L_BengalDelta and everything it uses (/Game/Maps/BengalDelta), all generated
- * from code (Local/Design/Bengal_Delta_Map_Spec.md):
+ * from code (Local/Design/Bengal_Delta_Map_Spec.md), and the lobby scene /Game/Maps/L_Lobby from the same art:
  *
  *   UnrealEditor-Cmd.exe Ironveil.uproject -run=IronveilMap -unattended -nullrhi [-NoNavigation]
  *

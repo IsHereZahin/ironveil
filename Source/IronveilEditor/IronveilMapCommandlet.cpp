@@ -12,6 +12,7 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/TargetPoint.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -32,17 +33,18 @@
 namespace
 {
 	const FString MapPackage = TEXT("/Game/Maps/L_BengalDelta");
+	const FString LobbyPackage = TEXT("/Game/Maps/L_Lobby");
 	const TCHAR* TemplateMapPath = TEXT("/Engine/Maps/Templates/Template_Default.Template_Default");
 
-	UWorld* CopyTemplateWorld()
+	UWorld* CopyTemplateWorld(const FString& PackageName)
 	{
 		UWorld* Template = LoadObject<UWorld>(nullptr, TemplateMapPath);
-		UPackage* Package = Template ? IronveilEditorAssets::MakeFreshPackage(MapPackage, FPackageName::GetMapPackageExtension()) : nullptr;
+		UPackage* Package = Template ? IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetMapPackageExtension()) : nullptr;
 		if (!Package)
 		{
 			return nullptr;
 		}
-		FObjectDuplicationParameters Parameters = InitStaticDuplicateObjectParams(Template, Package, *FPackageName::GetShortName(MapPackage), RF_AllFlags, nullptr, EDuplicateMode::World);
+		FObjectDuplicationParameters Parameters = InitStaticDuplicateObjectParams(Template, Package, *FPackageName::GetShortName(PackageName), RF_AllFlags, nullptr, EDuplicateMode::World);
 		UWorld* World = Cast<UWorld>(StaticDuplicateObjectEx(Parameters));
 		if (World)
 		{
@@ -51,8 +53,8 @@ namespace
 		return World;
 	}
 
-	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun goes lower. */
-	void PrepareTemplate(UWorld& World)
+	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun turns to SunRotation. */
+	void PrepareTemplate(UWorld& World, const FRotator& SunRotation)
 	{
 		TArray<AActor*> Doomed;
 		for (TActorIterator<AActor> It(&World); It; ++It)
@@ -77,8 +79,7 @@ namespace
 				Light->SetMobility(EComponentMobility::Movable);
 				if (Light->IsA<UDirectionalLightComponent>())
 				{
-					// Late afternoon from the south-west: long shadows that show the shape of the land.
-					It->SetActorRotation(FRotator(-38.f, 35.f, 0.f));
+					It->SetActorRotation(SunRotation);
 				}
 			}
 			TArray<USkyLightComponent*> SkyLights;
@@ -147,6 +148,145 @@ namespace
 		UE_LOG(LogIronveilContent, Display, TEXT("Navigation built in %.0f s."), FPlatformTime::Seconds() - Start);
 	}
 
+	/**
+	 * L_Lobby, the main menu's scene: a round wooden stage on a beach at golden hour, palms, umbrellas and a boat on
+	 * the sand, the sea behind. Target points tagged LobbyHero and LobbyCamera tell AFrontendHUD where to stand the
+	 * hero and the camera.
+	 */
+	bool BuildLobby(const IronveilMapArt::FLibrary& Art, const FIronveilMapGeography& Geography, UStaticMesh* Water)
+	{
+		// The ground: flat sand round the stage, grass behind it, shelving into the sea in front of the camera's view.
+		FIronveilMeshBuilder Ground(1);
+		constexpr int32 Cells = 64;
+		const FVector2D Min(-6000.f, -6000.f);
+		const FVector2D Max(3000.f, 6000.f);
+		TArray<int32> Indices;
+		auto HeightAt = [](float X, float Y)
+		{
+			const float Beach = X < -1600.f ? (X + 1600.f) * 0.07f : 0.f;
+			const float Rise = X > 900.f ? (X - 900.f) * 0.05f : 0.f;
+			return FMath::Max(Beach, -400.f) + Rise + 4.f * FMath::Sin(X * 0.004f + Y * 0.003f);
+		};
+		for (int32 IY = 0; IY <= Cells; ++IY)
+		{
+			for (int32 IX = 0; IX <= Cells; ++IX)
+			{
+				const float X = FMath::Lerp(Min.X, Max.X, static_cast<float>(IX) / Cells);
+				const float Y = FMath::Lerp(Min.Y, Max.Y, static_cast<float>(IY) / Cells);
+				const float Sand = FMath::Clamp((1400.f - X) / 900.f, 0.f, 1.f);
+				const float DX = HeightAt(X + 50.f, Y) - HeightAt(X - 50.f, Y);
+				const float DY = HeightAt(X, Y + 50.f) - HeightAt(X, Y - 50.f);
+				Indices.Add(Ground.AddVertex(FVector3f(X, Y, HeightAt(X, Y)), FVector3f(-DX / 100.f, -DY / 100.f, 1.f), FLinearColor(0.f, Sand, 0.f, 0.f)));
+			}
+		}
+		for (int32 IY = 0; IY < Cells; ++IY)
+		{
+			for (int32 IX = 0; IX < Cells; ++IX)
+			{
+				const int32 Row = Cells + 1;
+				Ground.AddQuad(0, Indices[IY * Row + IX], Indices[IY * Row + IX + 1], Indices[(IY + 1) * Row + IX + 1], Indices[(IY + 1) * Row + IX], FVector3f::UpVector);
+			}
+		}
+		UStaticMesh* GroundMesh = IronveilMeshAssets::SaveStaticMesh(TEXT("/Game/Maps/BengalDelta/Lobby/SM_BD_LobbyGround"), { &Ground }, { 1.f }, { Art.Terrain }, EIronveilMeshCollision::None);
+		UWorld* Lobby = GroundMesh ? CopyTemplateWorld(LobbyPackage) : nullptr;
+		if (!Lobby)
+		{
+			return false;
+		}
+
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Geography, Art, Marks);
+		// The stage: a round deck with a metal rim and steps, crates and sandbags either side.
+		Kit.Cylinder(EMapSurface::Wood, FVector(0.f, 0.f, 15.f), 560.f, 30.f, FQuat::Identity, EMapCollision::None, EMapCull::Never);
+		Kit.Cylinder(EMapSurface::Metal, FVector(0.f, 0.f, 4.f), 600.f, 12.f, FQuat::Identity, EMapCollision::None, EMapCull::Never);
+		Kit.Box(EMapSurface::WoodDark, FVector(330.f, 0.f, 7.f), FVector(80.f, 220.f, 14.f), FQuat::Identity, EMapCollision::None, EMapCull::Never);
+		for (const FVector& Crate : { FVector(-120.f, 380.f, 45.f), FVector(-60.f, 470.f, 45.f), FVector(-100.f, 420.f, 135.f) })
+		{
+			Kit.Box(EMapSurface::Wood, Crate, FVector(90.f), FQuat(FVector::UpVector, Crate.X * 0.01f), EMapCollision::None, EMapCull::Never);
+		}
+		for (int32 Bag = 0; Bag < 7; ++Bag)
+		{
+			const float Angle = FMath::DegreesToRadians(-120.f + Bag * 12.f);
+			for (int32 Row = 0; Row < 2; ++Row)
+			{
+				Kit.Box(EMapSurface::Sandbag, FVector(FMath::Cos(Angle) * 470.f - 80.f, FMath::Sin(Angle) * 470.f, 15.f + Row * 30.f), FVector(70.f, 40.f, 30.f),
+					FQuat(FVector::UpVector, Angle + PI * 0.5f), EMapCollision::None, EMapCull::Never);
+			}
+		}
+		// Palms framing the stage, more along the beach, umbrellas and loungers, a boat pulled up, rocks at the water.
+		const FVector Palms[] = { { -500.f, 820.f, 0.f }, { -800.f, -900.f, 0.f }, { 250.f, 1250.f, 0.f }, { 150.f, -1300.f, 0.f }, { -1400.f, 400.f, 0.f },
+			{ -1250.f, -1700.f, 0.f }, { -900.f, 2100.f, 0.f }, { 600.f, -2400.f, 0.f }, { 800.f, 2600.f, 0.f }, { -1700.f, -500.f, 0.f } };
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Palms); ++Index)
+		{
+			Kit.Mesh(EMapMesh::Palm, FTransform(FRotator(Index % 2 ? 5.f : -6.f, Index * 47.f, 0.f), Palms[Index], FVector(0.95f + 0.05f * (Index % 4))), EMapCollision::None, EMapCull::Never);
+		}
+		for (const FVector& Spot : { FVector(-900.f, -250.f, 0.f), FVector(-1100.f, 1100.f, 0.f), FVector(-700.f, -1500.f, 0.f) })
+		{
+			Kit.Mesh(EMapMesh::Umbrella, FTransform(FRotator(3.f, Spot.Y * 0.1f, 0.f), Spot), EMapCollision::None, EMapCull::Never);
+			const FMapFrame Lounger(Spot + FVector(0.f, 140.f, 0.f), 180.f);
+			Kit.Box(Lounger, EMapSurface::PaintWhite, FVector(0.f, 0.f, 25.f), FVector(70.f, 170.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Never);
+			Kit.Box(Lounger, EMapSurface::PaintWhite, FVector(0.f, 90.f, 60.f), FVector(70.f, 60.f, 12.f), FQuat(FVector::ForwardVector, -0.9f), EMapCollision::None, EMapCull::Never);
+		}
+		{
+			const FMapFrame Boat(FVector(-1750.f, 900.f, -20.f), 70.f);
+			Kit.Box(Boat, EMapSurface::CanvasBlue, FVector(0.f, 0.f, 50.f), FVector(900.f, 200.f, 100.f), FQuat(FVector::ForwardVector, 0.1f), EMapCollision::None, EMapCull::Never);
+			Kit.Box(Boat, EMapSurface::CanvasBlue, FVector(480.f, 0.f, 90.f), FVector(200.f, 120.f, 60.f), FQuat(FVector::RightVector, -0.4f), EMapCollision::None, EMapCull::Never);
+			Kit.Box(Boat, EMapSurface::WoodDark, FVector(0.f, 0.f, 106.f), FVector(860.f, 170.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Never);
+		}
+		for (int32 Rock = 0; Rock < 6; ++Rock)
+		{
+			Kit.Mesh(EMapMesh::Rock, FTransform(FRotator(0.f, Rock * 61.f, 0.f), FVector(-2000.f - Rock * 120.f, -1400.f + Rock * 520.f, -60.f), FVector(1.2f + 0.3f * (Rock % 3))),
+				EMapCollision::None, EMapCull::Never);
+		}
+		// Behind the camera's view: a tin-roofed shack and bananas, seen in the reflection and the edges of wide screens.
+		for (const FVector& Spot : { FVector(900.f, 900.f, 0.f), FVector(1100.f, -700.f, 0.f), FVector(-300.f, 1700.f, 0.f), FVector(-250.f, -2000.f, 0.f) })
+		{
+			Kit.Mesh(EMapMesh::Banana, FTransform(FRotator(0.f, Spot.X, 0.f), Spot), EMapCollision::None, EMapCull::Never);
+		}
+		for (int32 Tree = 0; Tree < 8; ++Tree)
+		{
+			Kit.Mesh(Tree % 2 ? EMapMesh::TreeBroad : EMapMesh::TreeRain, FTransform(FRotator(0.f, Tree * 40.f, 0.f), FVector(2200.f + (Tree % 3) * 300.f, -3200.f + Tree * 900.f, 60.f)),
+				EMapCollision::None, EMapCull::Never);
+		}
+
+		{
+			UWorld::InitializationValues WorldValues;
+			WorldValues.RequiresHitProxies(false);
+			WorldValues.ShouldSimulatePhysics(false);
+			WorldValues.EnableTraceCollision(false);
+			WorldValues.CreateNavigation(false);
+			WorldValues.CreateAISystem(false);
+			WorldValues.AllowAudioPlayback(false);
+			WorldValues.CreatePhysicsScene(true);
+			FScopedEditorWorld EditorWorld(Lobby, WorldValues);
+			UWorld& World = *EditorWorld.GetWorld();
+			// Golden hour from behind the camera's left: the hero lit from the front, long shadows toward the sea.
+			PrepareTemplate(World, FRotator(-27.f, 205.f, 0.f));
+			PlaceMesh(World, GroundMesh, FVector::ZeroVector, TEXT("BD_LobbyGround"), TEXT("Lobby"), false);
+			AStaticMeshActor* WaterActor = PlaceMesh(World, Water, FVector(0.f, 0.f, -45.f), TEXT("BD_LobbyWater"), TEXT("Lobby"), false);
+			WaterActor->GetStaticMeshComponent()->SetCastShadow(false);
+			Kit.Place(World);
+
+			FActorSpawnParameters Parameters;
+			Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			// The hero on the stage, turned a little toward the menu card; the camera in front, framing them left of centre.
+			ATargetPoint* Hero = World.SpawnActor<ATargetPoint>(ATargetPoint::StaticClass(), FTransform(FRotator(0.f, -34.f, 0.f), FVector(0.f, 0.f, 30.f)), Parameters);
+			Hero->Tags.Add(TEXT("LobbyHero"));
+			Hero->SetActorLabel(TEXT("LobbyHero"));
+			const FVector CameraLocation(600.f, -70.f, 170.f);
+			const FVector LookAt(0.f, -120.f, 105.f);
+			ATargetPoint* Camera = World.SpawnActor<ATargetPoint>(ATargetPoint::StaticClass(), FTransform((LookAt - CameraLocation).Rotation(), CameraLocation), Parameters);
+			Camera->Tags.Add(TEXT("LobbyCamera"));
+			Camera->SetActorLabel(TEXT("LobbyCamera"));
+			if (!IronveilEditorAssets::SaveAsset(&World))
+			{
+				return false;
+			}
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Lobby: %d instances."), Kit.NumInstances());
+		return true;
+	}
+
 	bool CheckNavigation(UWorld& World, const FIronveilMapGeography& Geography)
 	{
 		struct FRoute { const TCHAR* Name; FVector2D From; FVector2D To; };
@@ -212,7 +352,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 	}
 	FAssetCompilingManager::Get().FinishAllCompilation();
 
-	UWorld* Map = CopyTemplateWorld();
+	UWorld* Map = CopyTemplateWorld(MapPackage);
 	if (!Map)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("IronveilMap FAILED: could not copy the template map."));
@@ -229,7 +369,8 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		WorldValues.CreatePhysicsScene(true);
 		FScopedEditorWorld EditorWorld(Map, WorldValues);
 		UWorld& World = *EditorWorld.GetWorld();
-		PrepareTemplate(World);
+		// Late afternoon from the south-west: long shadows that show the shape of the land.
+		PrepareTemplate(World, FRotator(-38.f, 35.f, 0.f));
 
 		for (int32 Index = 0; Index < Tiles.Num(); ++Index)
 		{
@@ -270,6 +411,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		}
 		bOk &= IronveilEditorAssets::SaveAsset(&World);
 	}
+	bOk &= BuildLobby(Art, Geography, Water);
 	UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap %s in %.0f s."), bOk ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
 	return bOk ? 0 : 1;
 }
