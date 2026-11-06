@@ -115,7 +115,7 @@ ironveil/
 | `APlayerController` | `AIronveilPlayerController` | Local input binding, look sensitivity, combat feedback to UI, requests such as restart, owner-only inventory | Server and owning client |
 | `AAIController` | `AIronveilBotController` | Bot perception, activities (run by the ST_Bot StateTree), aim and movement, plus its own inventory | Server only |
 | `ACharacter` | `AIronveilCharacter` | The animated mannequin, the third-person and scope cameras, hitboxes, and the intent API (move, sprint, crouch, aim, fire, reload) | Server and relevant clients |
-| `UCharacterMovementComponent` | `UIronveilCharacterMovementComponent` | Walk, sprint, aim and crouch speeds, with sprint and aim carried in saved moves (crouch is the engine's own flag) | Server and relevant clients |
+| `UCharacterMovementComponent` | `UIronveilCharacterMovementComponent` | Walk, sprint, aim, crouch and prone speeds, with sprint, aim and prone carried in saved moves (crouch is the engine's own flag) | Server and relevant clients |
 | `UAnimInstance` | `UIronveilAnimInstance` | Native parent of the body anim blueprint: turns replicated state, the weapon in hand and the hand's reach into the graph's inputs | Clients (a dedicated server never animates) |
 | `APlayerCameraManager` | `AIronveilPlayerCameraManager` | The player's own view (the character's camera), and the follow view while spectating | Server and owning client |
 | `AHUD` | `AIronveilHUD`, `AFrontendHUD` | Builds UI and switches input mode | Local client only |
@@ -147,7 +147,7 @@ ironveil/
 - **Weapon bar** at the bottom centre: a card per weapon with its ammo large on the left and its silhouette on the right; the one in hand has a bright white edge. Tapping a card draws that weapon, and tapping the one in hand puts it away (free hands). The grenade slot follows the cards. Under them, a long thin health bar with the number, then armour and a medkit in use as thin bars while they matter.
 - **Grenade slot.** Held, it aims a grenade (dragging turns the view, as on the fire buttons); let go, it throws. It shows the count and greys out with none.
 - **Backpack button** opens the bag screen, with the bag's level as its badge.
-- **Placeholders.** Prone is shown greyed out (`UTouchButtonWidget::SetPlaceholder`) until those features exist; a touch on them turns the view.
+- **Prone** lies down or gets up to a crouch, lit while lying down.
 - **HUD layout.** In touch mode the alive count (with the match timer) and the player's kills are pills at the top left with the kill feed under them; the HUD's health and ammo cards stay hidden, since the weapon bar shows both. The controls hide (and let go) while a menu is open. Settings, the scoreboard and the menu are at the top right.
 - **Positions** are one table at the top of `TouchHUDWidget.cpp`: anchors as screen fractions and sizes in layout units (pixels on a 1080-tall screen). Tune them there for real phones.
 - **Drag to look** sensitivity is `TouchLookSensitivity`, the degrees per screen-height of drag, times the player's look sensitivity.
@@ -170,24 +170,30 @@ The controller binds input, applies look sensitivity, and forwards intents to th
 
 - **The body:** Epic's UE5 mannequin (Manny or Quinn, picked by player number so every machine shows the same one), with the team colour on the material's `Paint Tint`. It animates only while someone can see it, so a dedicated server never animates it. (A realistic soldier driven by Epic's motion matching was tried in Part 3 and removed in Part 4 at the user's request; a new hero will be designed.)
 - **Two cameras.** A spring arm holds the **third-person camera** over the right shoulder, the normal view. The **scope camera** at the eyes is active only while the player is aimed. While scoped the player's own body and weapon are hidden from them (`IsViewedInFirstPerson`, chosen per machine, because the engine's "owner can't see" flags follow the view and a spectator's view is attached to the character it watches). Through a crouch the cameras ease to the new eye height instead of jumping.
-- **Hitboxes** for the body and head, the only things that block the `Weapon` trace channel. They are fixed shapes fitted to the mannequin and placed by stance (standing or crouched, `ApplyHitboxStance`), not attached to bones. So the server never needs to animate the body, and the client and server agree exactly where a body can be hit.
+- **Hitboxes** for the body and head, the only things that block the `Weapon` trace channel. They are fixed shapes fitted to the mannequin and placed by stance (standing, crouched or prone, `ApplyHitboxStance`), not attached to bones. Lying down, the body capsule turns to lie along the ground from the shoulders to the feet and slims (22 cm radius), and the head sphere sits low and forward over the head. So the server never needs to animate the body, and the client and server agree exactly where a body can be hit.
 - Health, armour and equipment components, and the intent API (move, sprint, crouch, aim, zoom, fire, reload, switch, heal, interact).
 
-**Animation.** One anim blueprint, `ABP_IronveilBody` (generated by `IronveilContent`), holds every hold style. `UIronveilAnimInstance` feeds it speed, direction relative to the body, crouched, in the air, sprinting and the aim pitch (normalised to the aim offsets' -1..1). Left to right, the graph:
+**Animation.** One anim blueprint, `ABP_IronveilBody` (generated by `IronveilContent`), holds every hold style. `UIronveilAnimInstance` feeds it speed, direction relative to the body, crouched, prone, in the air, sprinting and the aim pitch (normalised to the aim offsets' -1..1). Left to right, the graph:
 
-- **The legs:** each hold style's movement blend space (idle, eight-way walk at 300 cm/s and jog at 620; sprinting plays the jog faster, `MovePlayRate`), the shared crouch blend space (the MoverExamples crouch clips), or the style's fall loop in the air.
+- **The legs:** each hold style's movement blend space (idle, eight-way walk at 300 cm/s and jog at 620; sprinting plays the jog faster, `MovePlayRate`), the shared crouch blend space (the MoverExamples crouch clips), the style's prone blend space (eased in and out over 0.4 s), or the style's fall loop in the air.
 - **The upper body:** the weapon held up, or carried at the run while sprinting (the moving body's own arms), with the montage slot, so fire and reload move the arms only.
 - **Hold styles.** Each weapon names one (`FWeaponPresentation::HoldStyle`: `Rifle` or `Pistol`), and `Unarmed` is used with the hands free: its walk, jog and fall are the mannequin's unarmed clips and its upper body is the moving body's own, with no aim offset. The graph eases between styles over 0.25 s, so changing weapon never restarts the body's animation (a separate blueprint per weapon did, for a frame). The styles' names and measured left-hand grips are written into the blueprint's defaults by `IronveilContent`.
 - **The upper body eases in over four spine bones** (`spine_01` to `spine_04`), in mesh space, so the chest stays upright and facing the view while the hips follow a strafe; the turn is shared up the spine as a person twists. Switching at `spine_01` alone folded the body at the waist (found in Part 3 testing); blending in local space instead stacked the hips' lean on the pose's and hunched the body.
 - **Left-hand IK** holds the left hand where the aim pose holds it relative to the right hand, which holds the weapon (`IronveilContent` measures it from the clip: the rifle's grip is 31 cm along the hand, the pistol's beside it). It lets go while the weapon's reload montage plays, while the weapon changes, and with the hands free (`UIronveilAnimInstance::LeftHandIKAlpha`).
 - **Changing weapon** is drawn by the hands, not a montage (see Switching below). The right hand turns (a bone rotation in component space) and reaches (two-bone IK) to where a weapon is carried, from `UWeaponCarryComponent::GetHandReach`. The left arm has its own layer and hangs as the moving body swings it (`LeftArmWeaponWeight`).
+- **Lying down** the prone clips pose the whole body, weapon included, so the upper-body layers and the aim offset fade out (`UpperBodyWeight`, about 0.3 s); the left hand stays on the weapon by IK. Fire, reload and throw montages play on the upper-body layer, so they do not show while lying down.
 - `UIronveilAnimInstance` reads only replicated state, so remote players and spectators are posed like the owner.
 
 **Crouch** (C, Left Ctrl, right-stick click, the touch button) is the engine's own: the owner predicts it and the server replays it from the saved moves. Crouched speed is 250 and spread is lower; sprinting or jumping stands the character up.
 
+**Prone** (X, holding the right stick in, the touch button) is a deeper crouch: it keeps the crouched capsule, and the wish to lie down travels in the saved moves (`FLAG_Custom_2`), so the owner predicts it, the server replays it and corrections keep it. The server copies it to `bIsProneReplicated` for other machines.
+- Crawling is 100 cm/s in every direction, with no sprint; the eyes are 42 cm above the floor; spread is 0.55× (`ProneMultiplier`, instead of the crouch's 0.75×).
+- Crouch or jump gets up onto the knees; sprint stands straight up and runs. Prone from standing crouches and lies down in one go.
+- **The prone clips are authored in code** (`IronveilProceduralAnimations::BuildProne`, one still and one crawl per hold style): the rest pose laid face down, the chest and head raised to look ahead, the legs placed by two-bone IK (a little apart, toes down), and the arms holding the weapon where the standing aim pose holds it before the eyes, so it stays level and on the sights; with free hands the forearms rest on the ground. The crawl draws each knee up and out in turn with the hips rolling toward it and the elbows working. `IronveilContent` logs where the head, hands and feet lie, which the prone hitboxes are fitted to.
+
 On death, the character disables movement and collision, plays a fall (forward or backward by how it was moving) that holds its last frame, and hides its weapon.
 
-`UIronveilCharacterMovementComponent` computes the maximum speed from sprint, aim and crouch state.
+`UIronveilCharacterMovementComponent` computes the maximum speed from sprint, aim, crouch and prone state.
 
 `ironveil.CameraOrbit <degrees>` (test builds only) swings the local player's camera around the character without turning it, so the body can be checked from the side (90) or front (160) while it moves.
 
@@ -232,7 +238,7 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 
 **Fire modes:** semi-auto, full-auto and burst. Shotguns use the same hitscan class with `PelletsPerShot > 1`. Spread uses a seeded `FRandomStream`, keyed on the weapon's shot counter, so the server can later reproduce it.
 
-**Spread** (`GetCurrentSpread`, also the crosshair's gap): the weapon's hip or aim spread, times a movement penalty that grows with speed (none standing still, up to `MovingMultiplier`, 2.2×, at a run, and on to `SprintMultiplier`, 3.5×, at a full sprint, so walking while aiming costs little and running a lot), or `AirborneMultiplier` (3×) in the air, times `CrouchMultiplier` (0.75×) crouched, plus bloom from sustained fire.
+**Spread** (`GetCurrentSpread`, also the crosshair's gap): the weapon's hip or aim spread, times a movement penalty that grows with speed (none standing still, up to `MovingMultiplier`, 2.2×, at a run, and on to `SprintMultiplier`, 3.5×, at a full sprint, so walking while aiming costs little and running a lot), or `AirborneMultiplier` (3×) in the air, times `CrouchMultiplier` (0.75×) crouched or `ProneMultiplier` (0.55×) lying down, plus bloom from sustained fire.
 
 **Weapons today:** native definitions, each just an instance of the system, not a special case:
 
@@ -532,7 +538,7 @@ The following are intentionally deferred:
 - Loot spawning and death boxes (Phase 5); map-placed pickups exist
 - Attachments
 - Projectile, melee and throwable weapons
-- Prone; a backpack worn on the back (the rifle would then sling over it; there is no model yet); recorded weapon sounds and per-surface impacts (physical materials on the battle-royale map)
+- Fire and reload animations while prone; a backpack worn on the back (the rifle would then sling over it; there is no model yet); recorded weapon sounds and per-surface impacts (physical materials on the battle-royale map)
 - Audio assets
 - VFX (Niagara)
 - Storm or zone
@@ -736,9 +742,10 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Action | Keyboard and mouse | Gamepad |
 |---|---|---|
 | Move / look | `WASD` / mouse | Left stick / right stick |
-| Jump (stands up when crouched) | `Space` | A |
+| Jump (stands up when crouched, kneels when prone) | `Space` | A |
 | Sprint (hold) | `Left Shift` | Left stick click |
 | Crouch (toggle) | `C` or `Left Ctrl` | Right stick click |
+| Prone (toggle) | `X` | Hold the right stick in |
 | Scope (hold) | Right mouse button | Left trigger |
 | Zoom (while scoped) | `Z` | D-pad right |
 | Fire | Left mouse button | Right trigger |
@@ -821,6 +828,7 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Part 4 touch layout after the user's reference (PC `-faketouches`, then the packaged x64 APK on the emulator against the packaged server) | Both PC targets compile with no compiler warnings; the Windows client and the Android APKs package with 0 errors and 0 warnings. Screenshots show the alive and kill pills at the top left, the stick with its arrow ticks, the weapon bar (ammo left, silhouette right, a white edge on the weapon in hand, the greyed grenade slot) over the health strip, the right-hand column (sprint, scope, jump), crouch and the greyed prone at the bottom, and the greyed backpack. Through the scope only the stick, fire, scope and zoom remain. On the emulator, joined to the packaged server (co-op, 5 bots): the rifle's card put it away and drew it again, the sprint button locked a run and a second tap stopped it, and one bot at a time fought the phone player at 4 per hit |
 | Grenades (editor binaries, test range, from behind and the side; then a dedicated server with one client) | The throw montages and the four grenade sounds are generated with no errors. Holding G showed the cocked left arm (the right with free hands), the dotted arc and the blast ring landing by a parked bot 12.5 m ahead; letting go threw overhand and followed through. The blast showed a flash, fireball and scorch. The bot 3.3 m from the blast took 79, and the second grenade finished it. On the dedicated server the client's arc, throw and blast showed and the server applied 79 |
 | Backpacks and the bag screen (editor binaries; test range, then a dedicated server with one client) | Walking the supply line took the armour, medkit, grenades and the level 2 bag; the bag screen then showed both weapons, the armour, Lv 2 (carries ×2) and limits doubled (grenades 4 / 8, rifle rounds 120 / 480). On the dedicated server, dropping 30 rifle rounds and the pistol left them on the ground in front of the player without being taken straight back. The screen then showed 90 / 480 and No sidearm |
+| Prone (editor binaries; test range from behind and the side, then a dedicated server with two clients, then `-faketouches`) | The editor target compiles with no compiler warnings in full unity mode, and `IronveilContent` writes the prone clips and blend spaces for the rifle, pistol and free hands with no errors. X lays the hero down (the body eases forward over 0.4 s), the rifle stays level before the eyes, crawling measured 100 cm/s with the knees drawn up in turn, free hands rest on the forearms and crawl with the rifle on the back, the scope works lying down (low view) and firing works. The drawn hitboxes cover the lying body and head. Jump and C got up to a crouch, and sprint stood up and ran. On the dedicated server the second client saw the first lie down, crawl and put the rifle away while lying, and the first logged no movement corrections. With simulated touch the prone button is live and lit while lying down (crouch unlit) |
 | Found in Part 3 | Running the emulator (6 GB of RAM), the packaged server and two packaged PC clients at once took drive C below its 25 GB floor (22.4 GB) for a moment before the space guard stopped the emulator: Windows grew its page file on C to cover the memory. The emulator now runs beside at most one other game process |
 | Not checked in Part B | Armour used up completely (the test took it from 50 to 10). A touch swap completing: the emulator's walk stopped short, and the server refused the pick-up button as out of reach; the same swap passed on PC. Bots using items (Part C) |
 | Not tested in Phase 3 | Two separate PCs on a real LAN, or a VPS: the exit check ran on one PC over loopback. That the server draws no cosmetics was checked in code (`ShouldPlayCosmetics` is false in `NM_DedicatedServer`), not counted at run time |
@@ -831,7 +839,7 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Third-person hero regression | Free-for-all with 7 bots on a dedicated server: death, the killer in view, then spectating bots, with no warnings. Listen server: the client joined mid-match and all 14 of its shots were accepted. Pickups and the medkit chip still work in single player |
 | Found and fixed for the third-person hero | The mannequin aim offsets' pitch axis runs from -1 to 1, not degrees, so any upward look raised the arms fully; the anim instance now sends pitch / 90. Separately, a camera aim would fail the server's origin check (the camera is 2.6 m from the eyes), so shots leave the eyes toward the camera's aim point |
 | Third-person hero: packaged dedicated server | Pass. The server copy took the commit, the source engine rebuilt the project's editor modules (the cook loads the anim blueprints' parent class from them), and `IronveilServer` packaged with 0 errors and 0 warnings. The packaged Windows client joined it, showed the mannequin, crouched and scoped, and all 10 of its shots were accepted |
-| Not checked for the third-person hero | A real phone, prone, and 16 animated characters on a phone |
+| Not checked for the third-person hero | A real phone, and 16 animated characters on a phone |
 | Touch controls build | Both PC targets compile with no compiler warnings in full unity mode. The Windows client and the Android APKs package with 0 errors and 0 warnings |
 | Touch controls on PC (`-faketouches`, screenshots) | Pass. The layout (stick, both fire buttons, scope, jump, crouch, reload, weapon cards, top-right buttons) clears the health card. Pick Up appeared at the SMG naming it, the medkit button appeared with its count once one was carried, crouch and scope lit up, and through the scope only the stick, fire, scope and the zoom chip remained. The settings screen opened from the console and from the menu's button |
 | Touch controls on the Android emulator | Pass, by injected touches. The sprint lock kept the hero running after the finger lifted, and a tap on the stick stopped it; the run collected the armour and medkit. Tapping the medkit button reached the server ("health is full"), the pistol card switched weapons, crouch, scope (2×) and zoom (4×) worked, and holding Fire while dragging fired 14 rounds as the view turned. The gear opened the settings, a slider drag set look sensitivity to 1.62×, and the value was there after the app restarted. Joined to a dedicated server, all 13 touch-fired shots were accepted |

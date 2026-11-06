@@ -62,7 +62,9 @@ struct FIronveilHUDViewData
 
 	bool bAiming = false;
 	bool bSprinting = false;
+	/** Crouched but not lying down. */
 	bool bCrouched = false;
+	bool bProne = false;
 
 	/** Looking through the scope (the eye camera) at this magnification. */
 	bool bScoped = false;

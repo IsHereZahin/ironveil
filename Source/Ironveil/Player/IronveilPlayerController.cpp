@@ -145,6 +145,11 @@ void AIronveilPlayerController::SetupInputComponent()
 	{
 		EnhancedInput->BindAction(Config->Crouch, ETriggerEvent::Started, this, &ThisClass::HandleCrouch);
 	}
+	if (Config->Prone)
+	{
+		// Triggered, not Started: the gamepad mapping's hold trigger decides when it fires.
+		EnhancedInput->BindAction(Config->Prone, ETriggerEvent::Triggered, this, &ThisClass::HandleProne);
+	}
 	if (Config->Bag)
 	{
 		EnhancedInput->BindAction(Config->Bag, ETriggerEvent::Started, this, &ThisClass::HandleBag);
@@ -290,6 +295,7 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 	case EIronveilTouchAction::Scope:        HandleAimToggle(); break;
 	case EIronveilTouchAction::Zoom:         HandleZoom(); break;
 	case EIronveilTouchAction::Crouch:       HandleCrouch(); break;
+	case EIronveilTouchAction::Prone:        HandleProne(); break;
 	case EIronveilTouchAction::Reload:       HandleReload(); break;
 	case EIronveilTouchAction::Heal:         HandleHeal(); break;
 	case EIronveilTouchAction::PickUp:       HandleInteract(); break;
@@ -546,6 +552,14 @@ void AIronveilPlayerController::HandleCrouch()
 	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
 		IronveilCharacter->ToggleCrouch();
+	}
+}
+
+void AIronveilPlayerController::HandleProne()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		IronveilCharacter->ToggleProne();
 	}
 }
 

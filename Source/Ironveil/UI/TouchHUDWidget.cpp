@@ -61,8 +61,8 @@ namespace
 	constexpr float TouchVitalsBarWidth = 520.f;
 	/** Health this low turns the strip's number and bar red. */
 	constexpr float TouchLowHealthFraction = 0.3f;
-	/** A placeholder's icon and disc, dimmed. */
-	constexpr float TouchPlaceholderOpacity = 0.4f;
+	/** An empty slot's icon and frame, dimmed. */
+	constexpr float TouchEmptySlotOpacity = 0.4f;
 
 	/** Icons fill this much of a button; font sizes are points, three quarters of a layout unit. */
 	constexpr float TouchIconFraction = 0.5f;
@@ -285,22 +285,8 @@ void UTouchButtonWidget::SetShown(bool bShown)
 	SetWidgetShown(this, bShown, ESlateVisibility::Visible);
 }
 
-void UTouchButtonWidget::SetPlaceholder(bool bInPlaceholder)
-{
-	bPlaceholder = bInPlaceholder;
-	if (DiscStack)
-	{
-		DiscStack->SetRenderOpacity(bPlaceholder ? TouchPlaceholderOpacity : 1.f);
-	}
-}
-
 bool UTouchButtonWidget::AcceptsTouchAt(const FVector2D& LocalPosition, const FVector2D& LocalSize) const
 {
-	if (bPlaceholder)
-	{
-		// Nothing to do yet: the finger turns the view as if the button were not there.
-		return false;
-	}
 	// Round: the disc is centred across the top of the widget (a caption may sit under it).
 	const FVector2D Centre(LocalSize.X * 0.5f, Diameter * 0.5f);
 	return FVector2D::Distance(LocalPosition, Centre) <= Diameter * 0.5f * TouchHitSlop;
@@ -701,7 +687,7 @@ void UTouchThrowSlotWidget::ApplyLook()
 	Card->SetBrush(bHeld
 		? MakeRoundedBrush(FLinearColor(PanelRaisedColor.R, PanelRaisedColor.G, PanelRaisedColor.B, 0.8f), SmallCornerRadius, AccentColor, 2.f)
 		: MakeRoundedBrush(FLinearColor(PanelColor.R, PanelColor.G, PanelColor.B, 0.55f), SmallCornerRadius, Lighten(PanelColor, 0.25f), 1.f));
-	Content->SetRenderOpacity(ShownCount > 0 ? 1.f : TouchPlaceholderOpacity);
+	Content->SetRenderOpacity(ShownCount > 0 ? 1.f : TouchEmptySlotOpacity);
 	Content->SetRenderScale(FVector2D(bHeld ? 0.95f : 1.f));
 }
 
@@ -734,8 +720,9 @@ void UTouchHUDWidget::BindAction(UTouchButtonWidget* Button, EIronveilTouchActio
 {
 	Button->OnPressChanged = [this, Action](bool bPressed)
 	{
-		// Firing, scoping and crouching end a locked run, as they do in the big mobile shooters.
-		if (bPressed && Stick && (Action == EIronveilTouchAction::Fire || Action == EIronveilTouchAction::Scope || Action == EIronveilTouchAction::Crouch))
+		// Firing, scoping, crouching and lying down end a locked run, as they do in the big mobile shooters.
+		if (bPressed && Stick && (Action == EIronveilTouchAction::Fire || Action == EIronveilTouchAction::Scope
+			|| Action == EIronveilTouchAction::Crouch || Action == EIronveilTouchAction::Prone))
 		{
 			Stick->CancelSprintLock();
 		}
@@ -792,9 +779,8 @@ void UTouchHUDWidget::BuildLayout()
 	BindAction(JumpButton, EIronveilTouchAction::Jump);
 	CrouchButton = AddButton(Canvas, IronveilIcons::Crouch, TouchCrouchSpot.Anchor, TouchCrouchSpot.Diameter);
 	BindAction(CrouchButton, EIronveilTouchAction::Crouch);
-	// Placeholders until their features exist: greyed out, and touches on them turn the view.
 	ProneButton = AddButton(Canvas, IronveilIcons::Prone, TouchProneSpot.Anchor, TouchProneSpot.Diameter);
-	ProneButton->SetPlaceholder(true);
+	BindAction(ProneButton, EIronveilTouchAction::Prone);
 	BackpackButton = AddButton(Canvas, IronveilIcons::Backpack, TouchBackpackSpot.Anchor, TouchBackpackSpot.Diameter);
 	BindAction(BackpackButton, EIronveilTouchAction::Bag);
 	ReloadButton = AddButton(Canvas, IronveilIcons::Reload, TouchReloadSpot.Anchor, TouchReloadSpot.Diameter);
@@ -946,6 +932,7 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	// The bag's level as its badge.
 	BackpackButton->SetBadge(Data.BagLevel);
 	CrouchButton->SetToggled(Data.bCrouched);
+	ProneButton->SetToggled(Data.bProne);
 	ReloadButton->SetShown(bFullSet);
 	ReloadButton->SetToggled(Data.bReloading);
 

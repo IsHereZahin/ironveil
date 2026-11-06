@@ -69,8 +69,6 @@ public:
 	void SetBadge(int32 Count);
 	/** Hidden buttons take no touches; hiding one that is held releases it. */
 	void SetShown(bool bShown);
-	/** Greyed out and deaf to touches: a control whose feature is still to come (prone, the backpack). */
-	void SetPlaceholder(bool bInPlaceholder);
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
 	/** Buttons that also aim (the fire buttons) report the finger's movement while held. */
@@ -114,7 +112,6 @@ private:
 	float PressScale = 1.f;
 	int32 ShownBadge = INDEX_NONE;
 	bool bToggled = false;
-	bool bPlaceholder = false;
 };
 
 /**
@@ -249,9 +246,8 @@ private:
  * the move stick on the left with the backpack below it; a large fire button (drag it to aim while shooting) with
  * sprint, scope and jump in a column at the right edge and crouch and prone along the bottom; reload beside the fire
  * button; the weapon cards and the grenade slot at the bottom centre over the health bar; and buttons that appear only
- * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Prone and the
- * backpack are placeholders, greyed out until those features exist. Everything goes through
- * AIronveilPlayerController's touch API.
+ * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Everything goes
+ * through AIronveilPlayerController's touch API.
  */
 UCLASS()
 class IRONVEIL_API UTouchHUDWidget : public UUserWidget

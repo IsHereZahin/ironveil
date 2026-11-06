@@ -4,11 +4,15 @@
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "InputTriggers.h"
 
 namespace
 {
 	/** Degrees per second at full stick deflection, before the controller's look sensitivity (default 2.5). */
 	constexpr float GamepadLookRate = 72.f;
+
+	/** Holding the crouch stick this long lies down, as in the console shooters (a tap still crouches). */
+	constexpr float GamepadProneHoldSeconds = 0.45f;
 
 	UInputAction* MakeAction(UObject* Outer, const TCHAR* Name, EInputActionValueType ValueType)
 	{
@@ -23,6 +27,14 @@ namespace
 		ModifierT* Modifier = NewObject<ModifierT>(Context);
 		Mapping.Modifiers.Add(Modifier);
 		return Modifier;
+	}
+
+	template <typename TriggerT>
+	TriggerT* AddTrigger(UInputMappingContext* Context, FEnhancedActionKeyMapping& Mapping)
+	{
+		TriggerT* Trigger = NewObject<TriggerT>(Context);
+		Mapping.Triggers.Add(Trigger);
+		return Trigger;
 	}
 
 	/** Maps a digital key onto one direction of a 2D axis (X = right, Y = forward). */
@@ -63,6 +75,7 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->Interact = MakeAction(Config, TEXT("IA_Interact"), EInputActionValueType::Boolean);
 	Config->Heal = MakeAction(Config, TEXT("IA_Heal"), EInputActionValueType::Boolean);
 	Config->Crouch = MakeAction(Config, TEXT("IA_Crouch"), EInputActionValueType::Boolean);
+	Config->Prone = MakeAction(Config, TEXT("IA_Prone"), EInputActionValueType::Boolean);
 	Config->Zoom = MakeAction(Config, TEXT("IA_Zoom"), EInputActionValueType::Boolean);
 	Config->Throw = MakeAction(Config, TEXT("IA_Throw"), EInputActionValueType::Boolean);
 	Config->Bag = MakeAction(Config, TEXT("IA_Bag"), EInputActionValueType::Boolean);
@@ -132,6 +145,10 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Context->MapKey(Config->Crouch, EKeys::C);
 	Context->MapKey(Config->Crouch, EKeys::LeftControl);
 	Context->MapKey(Config->Crouch, EKeys::Gamepad_RightThumbstick);
+	AddTrigger<UInputTriggerPressed>(Context, Context->MapKey(Config->Prone, EKeys::X));
+	UInputTriggerHold* ProneHold = AddTrigger<UInputTriggerHold>(Context, Context->MapKey(Config->Prone, EKeys::Gamepad_RightThumbstick));
+	ProneHold->HoldTimeThreshold = GamepadProneHoldSeconds;
+	ProneHold->bIsOneShot = true;
 	Context->MapKey(Config->Zoom, EKeys::Z);
 	Context->MapKey(Config->Zoom, EKeys::Gamepad_DPad_Right);
 

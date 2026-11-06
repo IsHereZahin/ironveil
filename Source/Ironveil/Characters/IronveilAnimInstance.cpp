@@ -52,7 +52,9 @@ void UIronveilAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
 	bIsInAir = Movement && Movement->IsFalling();
 	bIsCrouched = Character->bIsCrouched;
+	bIsProne = Character->IsProne();
 	bIsSprinting = !bIsInAir && !bIsCrouched && Speed > SprintSpeedThreshold;
+	UpperBodyWeight = FMath::FInterpTo(UpperBodyWeight, bIsProne ? 0.f : 1.f, DeltaSeconds, ProneBlendSpeed);
 	AimPitchNormalized = FMath::Clamp(FRotator::NormalizeAxis(Character->GetBaseAimRotation().Pitch) / 90.f, -1.f, 1.f);
 
 	UpdateWeaponHold(*Character, DeltaSeconds);
@@ -83,6 +85,7 @@ void UIronveilAnimInstance::UpdateWeaponHold(const AIronveilCharacter& Character
 	LeftHandIKAlpha = FMath::FInterpTo(LeftHandIKAlpha, (bThrowing || AreHandsBusy(Held, bChangingWeapon)) ? 0.f : 1.f, DeltaSeconds,
 		bThrowing ? LeftHandIKInterpSpeed * 2.f : LeftHandIKInterpSpeed);
 	LeftArmWeaponWeight = FMath::FInterpTo(LeftArmWeaponWeight, bChangingWeapon ? 0.f : 1.f, DeltaSeconds, LeftHandIKInterpSpeed);
+	LeftArmLayerWeight = LeftArmWeaponWeight * UpperBodyWeight;
 	if (HoldStyleLeftHandGrips.IsValidIndex(HoldStyleIndex))
 	{
 		// Off the grip, the hand can take the new weapon's grip at once; on it, it slides there.

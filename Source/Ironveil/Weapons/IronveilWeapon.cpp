@@ -830,7 +830,11 @@ float AIronveilWeapon::GetCurrentSpread() const
 		{
 			Spread *= GetMovementSpreadMultiplier(*Character, Accuracy);
 		}
-		if (Character->bIsCrouched)
+		if (Character->IsProne())
+		{
+			Spread *= Accuracy.ProneMultiplier;
+		}
+		else if (Character->bIsCrouched)
 		{
 			Spread *= Accuracy.CrouchMultiplier;
 		}

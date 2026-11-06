@@ -6,6 +6,7 @@ namespace
 {
 	constexpr uint8 FlagWantsToSprint = FSavedMove_Character::FLAG_Custom_0;
 	constexpr uint8 FlagAiming = FSavedMove_Character::FLAG_Custom_1;
+	constexpr uint8 FlagWantsToProne = FSavedMove_Character::FLAG_Custom_2;
 
 	/** A saved move that also records sprint and aim, so replays and the server use the same speed rules. */
 	class FSavedMove_Ironveil : public FSavedMove_Character
@@ -18,6 +19,7 @@ namespace
 			Super::Clear();
 			bSavedWantsToSprint = false;
 			bSavedAiming = false;
+			bSavedWantsToProne = false;
 		}
 
 		virtual void SetMoveFor(ACharacter* Character, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override
@@ -27,6 +29,7 @@ namespace
 			{
 				bSavedWantsToSprint = Movement->WantsToSprint();
 				bSavedAiming = Movement->IsAiming();
+				bSavedWantsToProne = Movement->WantsToProne();
 			}
 		}
 
@@ -37,13 +40,14 @@ namespace
 			{
 				Movement->SetWantsToSprint(bSavedWantsToSprint);
 				Movement->SetAiming(bSavedAiming);
+				Movement->SetWantsToProne(bSavedWantsToProne);
 			}
 		}
 
 		virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* Character, float MaxDelta) const override
 		{
 			const FSavedMove_Ironveil* Other = static_cast<const FSavedMove_Ironveil*>(NewMove.Get());
-			if (bSavedWantsToSprint != Other->bSavedWantsToSprint || bSavedAiming != Other->bSavedAiming)
+			if (bSavedWantsToSprint != Other->bSavedWantsToSprint || bSavedAiming != Other->bSavedAiming || bSavedWantsToProne != Other->bSavedWantsToProne)
 			{
 				return false;
 			}
@@ -61,12 +65,17 @@ namespace
 			{
 				Flags |= FlagAiming;
 			}
+			if (bSavedWantsToProne)
+			{
+				Flags |= FlagWantsToProne;
+			}
 			return Flags;
 		}
 
 	private:
 		bool bSavedWantsToSprint = false;
 		bool bSavedAiming = false;
+		bool bSavedWantsToProne = false;
 	};
 
 	class FNetworkPredictionData_Client_Ironveil : public FNetworkPredictionData_Client_Character
@@ -113,6 +122,10 @@ float UIronveilCharacterMovementComponent::GetMaxSpeed() const
 		{
 			return SprintSpeed;
 		}
+		if (IsProne())
+		{
+			return ProneSpeed;
+		}
 		// Crouched (the engine's crouch speed) is the slowest stance, whether aiming or not.
 		if (bIsAiming && !IsCrouching())
 		{
@@ -138,6 +151,7 @@ void UIronveilCharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 
 	bWantsToSprint = (Flags & FlagWantsToSprint) != 0;
 	bIsAiming = (Flags & FlagAiming) != 0;
+	bWantsToProne = (Flags & FlagWantsToProne) != 0;
 
 	// The server learns a remote player's aim only from their moves; mirror it so spread and other clients agree.
 	if (CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_Authority)
@@ -154,10 +168,12 @@ bool UIronveilCharacterMovementComponent::ClientUpdatePositionAfterServerUpdate(
 	// Replaying saved moves rewrites these flags; keep the player's current input, as the engine does for crouch.
 	const bool bRealWantsToSprint = bWantsToSprint;
 	const bool bRealAiming = bIsAiming;
+	const bool bRealWantsToProne = bWantsToProne;
 
 	const bool bResult = Super::ClientUpdatePositionAfterServerUpdate();
 
 	bWantsToSprint = bRealWantsToSprint;
 	bIsAiming = bRealAiming;
+	bWantsToProne = bRealWantsToProne;
 	return bResult;
 }

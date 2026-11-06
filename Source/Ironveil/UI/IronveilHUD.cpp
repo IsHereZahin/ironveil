@@ -762,7 +762,8 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		Data.bAlive = Character->IsAlive();
 		Data.bAiming = Character->IsAiming();
 		Data.bSprinting = Character->IsSprinting();
-		Data.bCrouched = Character->bIsCrouched;
+		Data.bProne = Character->IsProne();
+		Data.bCrouched = Character->bIsCrouched && !Data.bProne;
 		Data.bScoped = Character->IsViewedInFirstPerson();
 		if (const UThrowComponent* Throw = Character->GetThrow())
 		{

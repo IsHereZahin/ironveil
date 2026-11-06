@@ -46,8 +46,10 @@ public:
 	void MoveInput(const FVector2D& Input);
 	void StartSprint();
 	void StopSprint();
-	/** Crouch, or stand back up. Sprinting and jumping also stand the character up. */
+	/** Crouch, or stand back up. Sprinting and jumping also stand the character up; from prone it crouches. */
 	void ToggleCrouch();
+	/** Lie down (from any stance), or get up to a crouch. Jump also gets up to a crouch, and sprint stands. */
+	void ToggleProne();
 	void StartAim();
 	void StopAim();
 	/** While scoped, steps to the weapon's next magnification. */
@@ -83,6 +85,8 @@ public:
 	void GetTorsoLine(FVector& OutLow, FVector& OutHigh) const;
 	bool IsAiming() const { return bIsAiming; }
 	bool IsSprinting() const;
+	/** Lying down. The owner and the server know it from the moves; other machines from bIsProneReplicated. */
+	bool IsProne() const;
 
 	/** The magnification the player's scope shows now, or 1 when not scoped. */
 	float GetScopeZoom() const;
@@ -242,6 +246,16 @@ private:
 	/** Set locally by the controlling machine; the server also learns it from saved moves and replicates it to others. */
 	UPROPERTY(Replicated)
 	bool bIsAiming = false;
+
+	UPROPERTY(Replicated)
+	bool bIsProneReplicated = false;
+
+	/** The stance the hitboxes and eye height were last placed for, so they move once per change. */
+	bool bProneApplied = false;
+
+	/** Eyes above the floor while lying down (a little over the head, so the third-person view clears low cover). */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0", Units = "cm"))
+	float ProneEyeHeightAboveFloor = 42.f;
 
 	/** Server time the current healing use completes; 0 while not healing. */
 	UPROPERTY(Replicated)

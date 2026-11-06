@@ -138,6 +138,10 @@ struct IRONVEIL_API FWeaponAccuracyStats
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.1", ClampMax = "1.0"))
 	float CrouchMultiplier = 0.75f;
 
+	/** Lying down steadies it more (instead of CrouchMultiplier). */
+	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float ProneMultiplier = 0.55f;
+
 	/** Scales the project's shot assistance (UIronveilSettings::ShotAssist) for this weapon; 0 turns it off (a sniper rifle). */
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.0", ClampMax = "2.0"))
 	float ShotAssistScale = 1.f;

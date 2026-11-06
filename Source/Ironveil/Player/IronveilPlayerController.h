@@ -24,6 +24,7 @@ enum class EIronveilTouchAction : uint8
 	Zoom,
 	Jump,
 	Crouch,
+	Prone,
 	Reload,
 	Heal,
 	PickUp,
@@ -141,6 +142,7 @@ private:
 	void HandleInteract();
 	void HandleHeal();
 	void HandleCrouch();
+	void HandleProne();
 	void HandleZoom();
 	void HandleThrowStarted();
 	void HandleThrowCompleted();

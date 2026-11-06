@@ -5,9 +5,10 @@
 #include "IronveilCharacterMovementComponent.generated.h"
 
 /**
- * Adds sprint and aim speeds on top of the engine's predicted character movement.
- * bWantsToSprint / bIsAiming travel as compressed flags in FSavedMove_Ironveil, so the server replays them with
- * each move and corrections stay in sync.
+ * Adds sprint, aim and prone speeds on top of the engine's predicted character movement.
+ * bWantsToSprint / bIsAiming / bWantsToProne travel as compressed flags in FSavedMove_Ironveil, so the server replays
+ * them with each move and corrections stay in sync. Prone is a deeper crouch: it keeps the crouched capsule and only
+ * applies while crouched.
  */
 UCLASS()
 class IRONVEIL_API UIronveilCharacterMovementComponent : public UCharacterMovementComponent
@@ -27,11 +28,20 @@ public:
 	void SetAiming(bool bNewAiming) { bIsAiming = bNewAiming; }
 	bool IsAiming() const { return bIsAiming; }
 
+	void SetWantsToProne(bool bNewWantsToProne) { bWantsToProne = bNewWantsToProne; }
+	bool WantsToProne() const { return bWantsToProne; }
+	/** Lying down: wanting to, while crouched. */
+	bool IsProne() const { return bWantsToProne && IsCrouching(); }
+
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float SprintSpeed = 850.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float AimWalkSpeed = 300.f;
+
+	/** Crawling, whether aiming or not. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
+	float ProneSpeed = 100.f;
 
 protected:
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
@@ -40,4 +50,5 @@ protected:
 private:
 	bool bWantsToSprint = false;
 	bool bIsAiming = false;
+	bool bWantsToProne = false;
 };

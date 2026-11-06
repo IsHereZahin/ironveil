@@ -79,6 +79,17 @@ namespace
 	constexpr FHitboxStance StandingHitboxes{ 163.f, 4.f, 6.f, 75.f };
 	/** The crouched body keeps its shape and sinks into the floor, which stops any shot before it reaches that part. */
 	constexpr FHitboxStance CrouchedHitboxes{ 118.f, 12.f, 6.f, 35.f };
+	/**
+	 * Lying down (fitted to the prone clips: the head bone at 71 cm ahead of the capsule's middle and 30 cm up, the
+	 * shoulders at 55 cm ahead, the feet 90 cm behind): the body hitbox lies along the ground from the shoulders to the
+	 * feet, slimmer than standing, and the head sphere sits over the head.
+	 */
+	constexpr float ProneHeadHeight = 36.f;
+	constexpr float ProneHeadForward = 76.f;
+	constexpr float ProneBodyHeight = 16.f;
+	constexpr float ProneBodyForward = -16.f;
+	constexpr float ProneBodyRadius = 22.f;
+	constexpr float ProneBodyHalfHeight = 82.f;
 
 	/** Rapid fire adds up to at most this many full shot kicks. */
 	constexpr float MaxFireKick = 1.5f;
@@ -214,6 +225,7 @@ void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsAiming, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsProneReplicated, COND_SkipOwner);
 	DOREPLIFETIME(AIronveilCharacter, HealEndTime);
 	DOREPLIFETIME(AIronveilCharacter, HealDuration);
 }
@@ -291,6 +303,17 @@ void AIronveilCharacter::Tick(float DeltaSeconds)
 	if (HasAuthority() && IsHealing() && IsSprinting())
 	{
 		InterruptHealing();
+	}
+
+	// Prone comes and goes inside a crouch, so the crouch callbacks miss it: keep the hitboxes and eyes in step here.
+	if (HasAuthority())
+	{
+		const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+		bIsProneReplicated = Movement && Movement->WantsToProne() && bIsCrouched;
+	}
+	if (IsProne() != bProneApplied)
+	{
+		ApplyHitboxStance();
 	}
 
 #if !UE_BUILD_SHIPPING
@@ -376,10 +399,54 @@ void AIronveilCharacter::CycleScopeZoom()
 
 void AIronveilCharacter::ApplyHitboxStance()
 {
-	const FHitboxStance& Stance = bIsCrouched ? CrouchedHitboxes : StandingHitboxes;
 	const float FloorOffset = -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	bProneApplied = IsProne();
+	if (bProneApplied)
+	{
+		HeadHitbox->SetRelativeLocation(FVector(ProneHeadForward, 0.f, FloorOffset + ProneHeadHeight));
+		// Pitched so the capsule's axis points forward: its top end is at the shoulders (see GetTorsoLine).
+		BodyHitbox->SetCapsuleSize(ProneBodyRadius, ProneBodyHalfHeight);
+		BodyHitbox->SetRelativeLocationAndRotation(FVector(ProneBodyForward, 0.f, FloorOffset + ProneBodyHeight), FRotator(-90.f, 0.f, 0.f));
+		// The eyes come down with the head, for the view and for the server's check of where shots start.
+		BaseEyeHeight = FloorOffset + ProneEyeHeightAboveFloor;
+		return;
+	}
+	const FHitboxStance& Stance = bIsCrouched ? CrouchedHitboxes : StandingHitboxes;
 	HeadHitbox->SetRelativeLocation(FVector(Stance.HeadForward, Stance.HeadRight, FloorOffset + Stance.HeadHeight));
-	BodyHitbox->SetRelativeLocation(FVector(0.f, 0.f, FloorOffset + Stance.BodyCentreHeight));
+	BodyHitbox->SetCapsuleSize(BodyHitboxRadius, BodyHitboxHalfHeight);
+	BodyHitbox->SetRelativeLocationAndRotation(FVector(0.f, 0.f, FloorOffset + Stance.BodyCentreHeight), FRotator::ZeroRotator);
+	RecalculateBaseEyeHeight();
+}
+
+bool AIronveilCharacter::IsProne() const
+{
+	const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	if (!bIsCrouched || !Movement)
+	{
+		return false;
+	}
+	return (IsLocallyControlled() || HasAuthority()) ? Movement->WantsToProne() : bIsProneReplicated;
+}
+
+void AIronveilCharacter::ToggleProne()
+{
+	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	if (!IsAlive() || !Movement)
+	{
+		return;
+	}
+	// Prone travels in the saved moves like crouch, so the owner predicts it and the server replays it.
+	if (Movement->WantsToProne())
+	{
+		Movement->SetWantsToProne(false);
+		return;
+	}
+	StopSprint();
+	if (!bIsCrouched)
+	{
+		Crouch();
+	}
+	Movement->SetWantsToProne(true);
 }
 
 void AIronveilCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
@@ -392,6 +459,11 @@ void AIronveilCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfH
 void AIronveilCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
 {
 	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	// Standing up from prone ends it too.
+	if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
+	{
+		Movement->SetWantsToProne(false);
+	}
 	ApplyHitboxStance();
 }
 
@@ -464,6 +536,13 @@ void AIronveilCharacter::ToggleCrouch()
 		return;
 	}
 	// Crouch state travels in the saved moves, so the owner predicts it and the server replays it.
+	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	if (Movement && Movement->WantsToProne())
+	{
+		// From prone, crouch gets up onto the knees.
+		Movement->SetWantsToProne(false);
+		return;
+	}
 	if (bIsCrouched)
 	{
 		UnCrouch();
@@ -477,6 +556,12 @@ void AIronveilCharacter::ToggleCrouch()
 
 void AIronveilCharacter::Jump()
 {
+	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	if (Movement && Movement->WantsToProne())
+	{
+		Movement->SetWantsToProne(false);
+		return;
+	}
 	if (bIsCrouched)
 	{
 		UnCrouch();

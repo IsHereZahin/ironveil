@@ -56,6 +56,10 @@ namespace
 	constexpr float WalkSampleSpeed = 300.f;
 	constexpr float JogSampleSpeed = 620.f;
 	constexpr float CrouchSampleSpeed = 300.f;
+	/** The crawl clips play at their natural rate at the prone speed (UIronveilCharacterMovementComponent::ProneSpeed). */
+	constexpr float ProneSampleSpeed = 100.f;
+	/** Getting down and up: long enough to read as the body going down, short enough to stay responsive. */
+	constexpr float ProneBlendTime = 0.4f;
 
 	/**
 	 * Where the upper-body weapon pose takes over from the legs. It eases in over UpperBodyBlendDepth spine bones, so
@@ -395,6 +399,8 @@ namespace
 	{
 		FName Name;
 		UBlendSpace* StandMove = nullptr;
+		/** Lying down: still, or crawling (the clip holds the weapon itself). */
+		UBlendSpace* ProneMove = nullptr;
 		UAnimSequence* FallLoop = nullptr;
 		/** The weapon held up to aim: the upper body's pose while not sprinting. None with the hands free. */
 		UAnimSequence* AimPose = nullptr;
@@ -453,13 +459,13 @@ namespace
 
 	/**
 	 * ABP_IronveilBody, the body's graph, left to right:
-	 * - per hold style, the legs: standing or crouched movement (blend spaces by speed and direction), or the fall loop
-	 *   in the air; the hold style in use eased in;
+	 * - per hold style, the legs: standing, crouched or prone movement (blend spaces by speed and direction), or the fall
+	 *   loop in the air; the hold style in use eased in;
 	 * - per hold style, the upper body: the weapon held up, or carried at the run while sprinting (the moving body's
 	 *   own arms, as with the hands free); the montage slot, so fire and reload move the arms only;
 	 * - that upper body laid over the moving body from spine_01, with the left arm on its own layer so it can hang free
-	 *   while the weapon changes;
-	 * - the hold style's aim offset for looking up and down;
+	 *   while the weapon changes; both layers fade out lying down (UpperBodyWeight), where the prone clips are whole;
+	 * - the hold style's aim offset for looking up and down (faded out lying down too);
 	 * - the right hand turned and placed by IK when it reaches to where a weapon is carried (UWeaponCarryComponent);
 	 * - the left hand kept on the weapon by IK.
 	 */
@@ -524,6 +530,22 @@ namespace
 			Build.Connect(Build.PoseOut(Crouch), Build.Pin(Ground, TEXT("BlendPose_0")));
 			Build.Connect(Build.PoseOut(Stand), Build.Pin(Ground, TEXT("BlendPose_1")));
 
+			// Lying down is a deeper crouch: it takes over from the crouched or standing movement, easing the body down.
+			UAnimGraphNode_BlendSpacePlayer* Prone = Build.Add<UAnimGraphNode_BlendSpacePlayer>(-3600, Y + 440, [&Style](UAnimGraphNode_BlendSpacePlayer& Node)
+			{
+				Node.SetAnimationAsset(Style.ProneMove);
+			});
+			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Direction), -3900, Y + 440), Build.Pin(Prone, TEXT("X")));
+			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Speed), -3900, Y + 500), Build.Pin(Prone, TEXT("Y")));
+			UAnimGraphNode_BlendListByBool* LyingDown = Build.Add<UAnimGraphNode_BlendListByBool>(-3050, Y + 250, [](UAnimGraphNode_BlendListByBool&) {});
+			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsProne), -3250, Y + 180), Build.Pin(LyingDown, TEXT("bActiveValue")));
+			Build.Connect(Build.PoseOut(Prone), Build.Pin(LyingDown, TEXT("BlendPose_0")));
+			Build.Connect(Build.PoseOut(Ground), Build.Pin(LyingDown, TEXT("BlendPose_1")));
+			for (const TCHAR* BlendTimePin : { TEXT("BlendTime_0"), TEXT("BlendTime_1") })
+			{
+				SetPinDefault(Build, LyingDown, BlendTimePin, FString::SanitizeFloat(ProneBlendTime));
+			}
+
 			UAnimGraphNode_SequencePlayer* Fall = Build.Add<UAnimGraphNode_SequencePlayer>(-3200, Y + 350, [&Style](UAnimGraphNode_SequencePlayer& Node)
 			{
 				Node.SetAnimationAsset(Style.FallLoop);
@@ -531,7 +553,7 @@ namespace
 			UAnimGraphNode_BlendListByBool* Air = Build.Add<UAnimGraphNode_BlendListByBool>(-2900, Y + 150, [](UAnimGraphNode_BlendListByBool&) {});
 			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsInAir), -3100, Y - 20), Build.Pin(Air, TEXT("bActiveValue")));
 			Build.Connect(Build.PoseOut(Fall), Build.Pin(Air, TEXT("BlendPose_0")));
-			Build.Connect(Build.PoseOut(Ground), Build.Pin(Air, TEXT("BlendPose_1")));
+			Build.Connect(Build.PoseOut(LyingDown), Build.Pin(Air, TEXT("BlendPose_1")));
 			Build.Connect(Build.PoseOut(Air), Build.Pin(Legs, *FString::Printf(TEXT("BlendPose_%d"), Index)));
 		}
 
@@ -610,7 +632,8 @@ namespace
 		Build.Connect(Build.PoseOut(UseCached(Locomotion, -1300, -100)), Build.Pin(Layered, TEXT("BasePose")));
 		Build.Connect(Build.PoseOut(UseCached(WeaponPose, -1300, 150)), Build.Pin(Layered, TEXT("BlendPoses_0")));
 		Build.Connect(Build.PoseOut(UseCached(WeaponPose, -1300, 350)), Build.Pin(Layered, TEXT("BlendPoses_1")));
-		Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LeftArmWeaponWeight), -1300, 500), Build.Pin(Layered, TEXT("BlendWeights_1")));
+		Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, UpperBodyWeight), -1300, 280), Build.Pin(Layered, TEXT("BlendWeights_0")));
+		Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LeftArmLayerWeight), -1300, 500), Build.Pin(Layered, TEXT("BlendWeights_1")));
 
 		// Look up and down with the weapon in hand's aim offset, each applied to the same body.
 		UAnimGraphNode_SaveCachedPose* BodyPose = Build.Add<UAnimGraphNode_SaveCachedPose>(-700, 0, [](UAnimGraphNode_SaveCachedPose& Node)
@@ -634,6 +657,8 @@ namespace
 			});
 			Build.Connect(Build.PoseOut(UseCached(BodyPose, -550, Y)), Build.Pin(AimOffset, TEXT("BasePose")));
 			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, AimPitchNormalized), -550, Y + 120), Build.Pin(AimOffset, TEXT("Y")));
+			Build.SetPinShown(*AimOffset, GET_MEMBER_NAME_CHECKED(FAnimNode_RotationOffsetBlendSpace, Alpha), true);
+			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, UpperBodyWeight), -550, Y + 180), Build.Pin(AimOffset, TEXT("Alpha")));
 			Build.Connect(Build.PoseOut(AimOffset), StyleInput);
 		}
 
@@ -738,6 +763,25 @@ namespace
 			}
 		}
 		OutStyle.StandMove = bOk ? MakeMoveBlendSpace(FString::Printf(TEXT("BS_%s_Move"), *Clips.Name), Skeleton, Samples, JogSampleSpeed) : nullptr;
+		// Lying down: still at rest, crawling at the prone speed in every direction.
+		const IronveilProceduralAnimations::FProneClips Prone = Idle
+			? IronveilProceduralAnimations::BuildProne(Skeleton, Clips.Name, *Idle, Clips.IsArmed())
+			: IronveilProceduralAnimations::FProneClips();
+		if (Prone.Idle && Prone.Crawl)
+		{
+			TArray<FMoveSample> ProneSamples;
+			AddIdleRow(ProneSamples, Prone.Idle);
+			for (const FDirectionalClip& Entry : EightWayClips)
+			{
+				ProneSamples.Add({ Prone.Crawl, Entry.Direction, ProneSampleSpeed });
+				if (Entry.Direction == 180.f)
+				{
+					ProneSamples.Add({ Prone.Crawl, -180.f, ProneSampleSpeed });
+				}
+			}
+			OutStyle.ProneMove = MakeMoveBlendSpace(FString::Printf(TEXT("BS_%s_Prone"), *Clips.Name), Skeleton, ProneSamples, ProneSampleSpeed);
+		}
+		bOk &= OutStyle.ProneMove != nullptr;
 		OutStyle.FallLoop = Clips.IsArmed()
 			? LoadAsset<UAnimSequence>(Folder / TEXT("Jump") / FString::Printf(TEXT("MM_%s_Jump_Fall_Loop"), *Clips.Name))
 			: LoadAsset<UAnimSequence>(Folder / TEXT("Jump") / TEXT("MM_Fall_Loop"));

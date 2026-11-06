@@ -85,6 +85,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> Crouch;
 
+	/** Lie down, or get up to a crouch. Fires once per press (the gamepad: once the crouch stick is held). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Prone;
+
 	/** While scoped, steps through the weapon's magnifications. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> Zoom;

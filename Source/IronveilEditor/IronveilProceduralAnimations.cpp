@@ -59,6 +59,31 @@ namespace
 			SetComponent(Index, Turned);
 		}
 
+		/** Sets Bone's facing in component space, carrying what hangs from it. */
+		void Orient(FName Bone, const FQuat& Rotation)
+		{
+			const int32 Index = Find(Bone);
+			FTransform Turned = Component[Index];
+			Turned.SetRotation(Rotation);
+			SetComponent(Index, Turned);
+		}
+
+		/** Takes the parent-relative pose of everything under Bone (not Bone itself) from Other: a hand's grip. */
+		void CopyBelow(FName Bone, const FPose& Other)
+		{
+			const int32 Top = Find(Bone);
+			for (int32 Index = Top + 1; Index < Local.Num(); ++Index)
+			{
+				if (Bones->BoneIsChildOf(Index, Top))
+				{
+					Local[Index] = Other.Local[Index];
+				}
+			}
+			UpdateComponent();
+		}
+
+		const FTransform& Transform(FName Bone) const { return Component[Find(Bone)]; }
+
 		/** Moves Bone, and everything it carries, by Offset in component space. */
 		void Shift(FName Bone, const FVector& Offset)
 		{
@@ -290,6 +315,147 @@ namespace
 		};
 		return MakeSectionedMontage(Name, Clip, Skeleton, Sections) != nullptr;
 	}
+
+	/** Turns forward (+Y) up by Degrees, about the body's side-to-side axis. */
+	FQuat Lift(float Degrees)
+	{
+		const float Radians = FMath::DegreesToRadians(Degrees);
+		return FQuat::FindBetweenNormals(FVector(0.f, 1.f, 0.f), FVector(0.f, FMath::Cos(Radians), FMath::Sin(Radians)));
+	}
+
+	/** Rolls the body's left side (+X) up by Degrees, about the forward axis. */
+	FQuat Roll(float Degrees)
+	{
+		const float Radians = FMath::DegreesToRadians(Degrees);
+		return FQuat::FindBetweenNormals(FVector(1.f, 0.f, 0.f), FVector(FMath::Cos(Radians), 0.f, FMath::Sin(Radians)));
+	}
+
+	// The prone body, in component space (the floor at Z = 0). The hips lie a little ahead of the capsule's middle so
+	// the body, from the head to the feet, is centred on it.
+	constexpr float PronePelvisForward = 8.f;
+	constexpr float PronePelvisHeight = 13.f;
+	constexpr float ProneAnkleHeight = 12.f;
+	/** Free hands: the wrists rest this high, ahead of the shoulders. */
+	constexpr float ProneWristHeight = 9.f;
+	constexpr float ProneCrawlCycleSeconds = 1.2f;
+	constexpr float ProneBreathSeconds = 2.4f;
+
+	/**
+	 * The prone body at crawl phase Phase (-1 to 1: 1 draws the left knee up and reaches the left elbow forward, -1
+	 * the right; 0 lies still) with the chest Breath (0 to 1) of a breath up.
+	 */
+	FPose PronePose(const FReferenceSkeleton& Bones, const FPose& Base, bool bArmed, float Phase, float Breath)
+	{
+		// From the rest pose (straight, square), not Base, whose stance twists the hips and chest; only the grips come
+		// from Base.
+		FPose Pose(Bones);
+		Pose.CopyBelow(TEXT("hand_l"), Base);
+		Pose.CopyBelow(TEXT("hand_r"), Base);
+
+		// Face down along the ground, the hips rolling toward the knee being drawn up.
+		Pose.Turn(TEXT("pelvis"), FQuat::FindBetweenNormals(FVector::UpVector, FVector(0.f, 1.f, 0.f)));
+		Pose.Turn(TEXT("pelvis"), Roll(7.f * Phase));
+		Pose.Shift(TEXT("pelvis"), FVector(0.f, PronePelvisForward, PronePelvisHeight) - Pose.Position(TEXT("pelvis")));
+
+		// The chest up on the elbows, the head up to look ahead.
+		Pose.Turn(TEXT("spine_03"), Lift(8.f));
+		Pose.Turn(TEXT("spine_05"), Lift(10.f + 1.5f * Breath));
+		Pose.Turn(TEXT("neck_01"), Lift(30.f));
+		Pose.Turn(TEXT("head"), Lift(32.f));
+
+		// The legs: straight back and a little apart, or (crawling) one knee drawn up and out to the side. The feet
+		// point back and out, toes down.
+		auto PlaceLeg = [&Pose](bool bLeft, float Draw)
+		{
+			const TCHAR* Suffix = bLeft ? TEXT("_l") : TEXT("_r");
+			const FName Thigh(FString(TEXT("thigh")) + Suffix);
+			const FName Calf(FString(TEXT("calf")) + Suffix);
+			const FName Foot(FString(TEXT("foot")) + Suffix);
+			const FName Ball(FString(TEXT("ball")) + Suffix);
+			const FVector Hip = Pose.Position(Thigh);
+			const FVector Straight(15.f, -84.f, 0.f);
+			const FVector Drawn(34.f, -52.f, 0.f);
+			FVector Ankle = Hip + Side(FMath::Lerp(Straight, Drawn, Draw), bLeft);
+			Ankle.Z = ProneAnkleHeight;
+			// Straight, the knee faces the ground; drawn up, it points out to the side.
+			const FVector KneeDown = Hip + Side(FVector(8.f, -42.f, 0.f), bLeft) + FVector(0.f, 0.f, -60.f);
+			const FVector KneeOut = Hip + Side(FVector(70.f, -25.f, 0.f), bLeft);
+			Pose.Reach(Thigh, Calf, Foot, Ankle, FMath::Lerp(KneeDown, KneeOut, Draw));
+			const FVector Toes = (Pose.Position(Ball) - Pose.Position(Foot)).GetSafeNormal();
+			const FVector Wanted = Side(FVector(0.45f, -0.55f, -0.7f), bLeft).GetSafeNormal();
+			Pose.Turn(Foot, FQuat::FindBetweenNormals(Toes, Wanted));
+		};
+		PlaceLeg(true, FMath::Max(Phase, 0.f));
+		PlaceLeg(false, FMath::Max(-Phase, 0.f));
+
+		const FVector LeftShoulder = Pose.Position(TEXT("upperarm_l"));
+		const FVector RightShoulder = Pose.Position(TEXT("upperarm_r"));
+		if (bArmed)
+		{
+			// The weapon held as Base holds it, at the same place before the eyes, so it stays level and on the sights;
+			// the elbows rest on the ground, reaching a little in turn as the body crawls.
+			const FTransform BaseRight = Base.Transform(TEXT("hand_r"));
+			const FTransform LeftInRight = Base.Transform(TEXT("hand_l")).GetRelativeTransform(BaseRight);
+			const FVector HandFromHead = BaseRight.GetLocation() - Base.Position(TEXT("head"));
+			const FVector Sway(0.f, 3.f * Phase, 0.f);
+			const FTransform Right(BaseRight.GetRotation(), Pose.Position(TEXT("head")) + HandFromHead + Sway);
+			const FTransform Left = LeftInRight * Right;
+			Pose.Reach(TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r"), Right.GetLocation(),
+				RightShoulder + Side(FVector(22.f, 10.f - 12.f * Phase, -45.f), false));
+			Pose.Orient(TEXT("hand_r"), Right.GetRotation());
+			Pose.Reach(TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), Left.GetLocation(),
+				LeftShoulder + Side(FVector(22.f, 10.f + 12.f * Phase, -45.f), true));
+			Pose.Orient(TEXT("hand_l"), Left.GetRotation());
+		}
+		else
+		{
+			// Forearms on the ground ahead of the shoulders; crawling, each elbow reaches forward in turn.
+			auto PlaceArm = [&Pose](bool bLeft, const FVector& Shoulder, float Reach)
+			{
+				const TCHAR* Suffix = bLeft ? TEXT("_l") : TEXT("_r");
+				FVector Wrist = Shoulder + Side(FVector(-6.f, 36.f + 14.f * Reach, 0.f), bLeft);
+				Wrist.Z = ProneWristHeight;
+				Pose.Reach(FName(FString(TEXT("upperarm")) + Suffix), FName(FString(TEXT("lowerarm")) + Suffix), FName(FString(TEXT("hand")) + Suffix),
+					Wrist, Shoulder + Side(FVector(20.f, 5.f + 10.f * Reach, -50.f), bLeft));
+			};
+			PlaceArm(true, LeftShoulder, Phase);
+			PlaceArm(false, RightShoulder, -Phase);
+		}
+		return Pose;
+	}
+}
+
+IronveilProceduralAnimations::FProneClips IronveilProceduralAnimations::BuildProne(USkeleton* Skeleton, const FString& StyleName, const UAnimSequence& BaseClip, bool bArmed)
+{
+	FProneClips Clips;
+	if (!Skeleton)
+	{
+		return Clips;
+	}
+	const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
+	FPose Base(Bones);
+	Base.TakeFrom(BaseClip, 0.0);
+
+	const FPose Still = PronePose(Bones, Base, bArmed, 0.f, 0.f);
+	// Where the body lies, for fitting the prone hitboxes (AIronveilCharacter) and checking the arms reach their targets.
+	for (const TCHAR* Bone : { TEXT("pelvis"), TEXT("spine_05"), TEXT("head"), TEXT("hand_r"), TEXT("hand_l"), TEXT("lowerarm_r"), TEXT("foot_l"), TEXT("ball_l") })
+	{
+		UE_LOG(LogIronveilContent, Display, TEXT("  %s prone: %s at %s"), *StyleName, Bone, *Still.Position(Bone).ToCompactString());
+	}
+	const TArray<FKeyPose> IdleKeys = {
+		{ 0.f, Still.GetLocal() },
+		{ ProneBreathSeconds * 0.5f, PronePose(Bones, Base, bArmed, 0.f, 1.f).GetLocal() },
+		{ ProneBreathSeconds, Still.GetLocal() },
+	};
+	Clips.Idle = WriteClip(FString::Printf(TEXT("A_%s_Prone_Idle"), *StyleName), Skeleton, IdleKeys);
+
+	const TArray<FKeyPose> CrawlKeys = {
+		{ 0.f, PronePose(Bones, Base, bArmed, 1.f, 0.f).GetLocal() },
+		{ ProneCrawlCycleSeconds * 0.5f, PronePose(Bones, Base, bArmed, -1.f, 0.f).GetLocal() },
+		{ ProneCrawlCycleSeconds, PronePose(Bones, Base, bArmed, 1.f, 0.f).GetLocal() },
+	};
+	Clips.Crawl = WriteClip(FString::Printf(TEXT("A_%s_Prone_Crawl"), *StyleName), Skeleton, CrawlKeys);
+	return Clips;
 }
 
 bool IronveilProceduralAnimations::Build(USkeleton* Skeleton)
