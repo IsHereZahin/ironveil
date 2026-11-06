@@ -39,7 +39,7 @@ namespace
 	constexpr int32 GridCells = 8;
 	constexpr int32 MaxTeammateDots = 8;
 
-	const FLinearColor TeammateColor = FLinearColor::FromSRGBColor(FColor(63, 201, 255));
+	const FLinearColor TeammateColor = FLinearColor::FromSRGBColor(FColor(104, 182, 222));
 
 	USizeBox* MapSized(UWidgetTree* Tree, UWidget* Child, const FVector2D& Size)
 	{
@@ -48,6 +48,28 @@ namespace
 		Box->SetHeightOverride(Size.Y);
 		Box->SetContent(Child);
 		return Box;
+	}
+
+	/** Child with an L-shaped bracket at each corner, Length long, in the accent: the tactical frame's mark. */
+	UOverlay* WithCornerBrackets(UWidgetTree* Tree, UWidget* Child, float Length)
+	{
+		constexpr float Thickness = 2.f;
+		UOverlay* Framed = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+		Framed->AddChildToOverlay(Child);
+		for (const EHorizontalAlignment Side : { HAlign_Left, HAlign_Right })
+		{
+			for (const EVerticalAlignment End : { VAlign_Top, VAlign_Bottom })
+			{
+				for (const bool bAcross : { true, false })
+				{
+					UBorder* Arm = IronveilUIStyle::MakeFill(Tree, IronveilUIStyle::AccentColor);
+					UOverlaySlot* ArmSlot = Framed->AddChildToOverlay(MapSized(Tree, Arm, bAcross ? FVector2D(Length, Thickness) : FVector2D(Thickness, Length)));
+					ArmSlot->SetHorizontalAlignment(Side);
+					ArmSlot->SetVerticalAlignment(End);
+				}
+			}
+		}
+		return Framed;
 	}
 
 	FSlateBrush MapBrush(UTexture2D* Texture, const FVector2D& Size, const FBox2f& UVRegion)
@@ -151,12 +173,12 @@ void UMapHUDWidget::BuildLayout()
 	NorthSlot->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
 
 	UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Frame->SetBrush(MakeRoundedBrush(FLinearColor(0.02f, 0.03f, 0.05f, 0.9f), 10.f, Lighten(PanelColor, 0.35f), 2.f));
-	Frame->SetPadding(FMargin(4.f));
+	Frame->SetBrush(MakeRoundedBrush(FLinearColor(0.02f, 0.022f, 0.022f, 0.9f), SmallCornerRadius, Lighten(PanelColor, 0.28f), 1.f));
+	Frame->SetPadding(FMargin(3.f));
 	Frame->SetContent(MapSized(WidgetTree, Window, FVector2D(Inner)));
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Column->AddChildToVerticalBox(Frame);
+	Column->AddChildToVerticalBox(WithCornerBrackets(WidgetTree, Frame, 18.f));
 	PlaceText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
 	MapShadowed(PlaceText);
 	UBorder* PlacePill = MakePanel(WidgetTree, EPanelStyle::Pill);
@@ -188,7 +210,7 @@ void UMapHUDWidget::BuildLayout()
 	UOverlay* CompassWindow = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	CompassWindow->SetClipping(EWidgetClipping::ClipToBounds);
 	UBorder* CompassBack = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	CompassBack->SetBrush(MakeRoundedBrush(FLinearColor(0.f, 0.f, 0.f, 0.32f), 8.f));
+	CompassBack->SetBrush(MakeRoundedBrush(FLinearColor(0.f, 0.f, 0.f, 0.36f), SmallCornerRadius));
 	UOverlaySlot* BackSlot = CompassWindow->AddChildToOverlay(CompassBack);
 	BackSlot->SetHorizontalAlignment(HAlign_Fill);
 	BackSlot->SetVerticalAlignment(VAlign_Fill);
@@ -339,10 +361,10 @@ void UFullMapWidget::BuildLayout()
 	ArrowSlot->SetAlignment(FVector2D(0.5f));
 
 	UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Frame->SetBrush(MakeRoundedBrush(FLinearColor(0.02f, 0.03f, 0.05f, 1.f), 12.f, Lighten(PanelColor, 0.35f), 2.f));
-	Frame->SetPadding(FMargin(5.f));
+	Frame->SetBrush(MakeRoundedBrush(FLinearColor(0.02f, 0.022f, 0.022f, 1.f), SmallCornerRadius, Lighten(PanelColor, 0.28f), 1.f));
+	Frame->SetPadding(FMargin(4.f));
 	Frame->SetContent(MapSized(WidgetTree, Square, FVector2D(FullMapSize)));
-	AddToCanvas(Safe, Frame, FAnchors(0.5f), FVector2D(0.5f), FVector2D(0.f, 0.f));
+	AddToCanvas(Safe, WithCornerBrackets(WidgetTree, Frame, 30.f), FAnchors(0.5f), FVector2D(0.5f), FVector2D(0.f, 0.f));
 
 	// Beside it: the map's name, where the player is, and how to close it.
 	UVerticalBox* Side = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());

@@ -917,7 +917,26 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 	HealthBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(HealthBar);
 	HealthBar->SetFillColorAndOpacity(TextColor);
-	HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthBar, FVector2D(TouchVitalsBarWidth, 8.f)))->SetVerticalAlignment(VAlign_Center);
+	// Cut into four segments, as a soldier's HUD reads health at a glance.
+	UOverlay* HealthTrack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UOverlaySlot* TrackBarSlot = HealthTrack->AddChildToOverlay(HealthBar);
+	TrackBarSlot->SetHorizontalAlignment(HAlign_Fill);
+	TrackBarSlot->SetVerticalAlignment(VAlign_Fill);
+	UHorizontalBox* Segments = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	constexpr int32 HealthSegments = 4;
+	for (int32 Segment = 0; Segment < HealthSegments; ++Segment)
+	{
+		UBorder* Gap = MakeFill(WidgetTree, FLinearColor::Transparent);
+		Segments->AddChildToHorizontalBox(Gap)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		if (Segment + 1 < HealthSegments)
+		{
+			Segments->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, MakeFill(WidgetTree, FLinearColor(0.f, 0.f, 0.f, 0.75f)), FVector2D(2.f, 8.f)));
+		}
+	}
+	UOverlaySlot* SegmentsSlot = HealthTrack->AddChildToOverlay(Segments);
+	SegmentsSlot->SetHorizontalAlignment(HAlign_Fill);
+	SegmentsSlot->SetVerticalAlignment(VAlign_Fill);
+	HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthTrack, FVector2D(TouchVitalsBarWidth, 8.f)))->SetVerticalAlignment(VAlign_Center);
 	Vitals->AddChildToVerticalBox(HealthRow);
 	auto AddThinBar = [this, Vitals](const FLinearColor& Color) -> UProgressBar*
 	{

@@ -23,22 +23,25 @@ class UWidgetTree;
  */
 namespace IronveilUIStyle
 {
-	// Palette. Values are the sRGB colours from the design, converted once.
-	inline const FLinearColor TextColor = FLinearColor::FromSRGBColor(FColor(242, 245, 248));
-	inline const FLinearColor MutedTextColor = FLinearColor::FromSRGBColor(FColor(154, 167, 182));
-	inline const FLinearColor AccentColor = FLinearColor::FromSRGBColor(FColor(255, 176, 32));
-	inline const FLinearColor AccentPressedColor = FLinearColor::FromSRGBColor(FColor(214, 140, 14));
-	inline const FLinearColor OnAccentColor = FLinearColor::FromSRGBColor(FColor(28, 19, 4));
-	inline const FLinearColor InfoColor = FLinearColor::FromSRGBColor(FColor(63, 201, 255));
-	inline const FLinearColor DangerColor = FLinearColor::FromSRGBColor(FColor(255, 77, 77));
-	inline const FLinearColor HealthColor = FLinearColor::FromSRGBColor(FColor(75, 216, 122));
-	inline const FLinearColor BackdropColor = FLinearColor::FromSRGBColor(FColor(8, 12, 18));
-	inline const FLinearColor PanelColor = FLinearColor::FromSRGBColor(FColor(15, 23, 33, 214));
-	inline const FLinearColor PanelRaisedColor = FLinearColor::FromSRGBColor(FColor(27, 39, 54, 235));
-	inline const FLinearColor ShadowColor = FLinearColor(0.f, 0.f, 0.f, 0.55f);
+	// Palette: a tactical one. Neutral near-black panels (no blue), off-white text, one desaturated amber accent for
+	// what matters now, and red kept for danger. Values are sRGB, converted once.
+	inline const FLinearColor TextColor = FLinearColor::FromSRGBColor(FColor(234, 236, 230));
+	inline const FLinearColor MutedTextColor = FLinearColor::FromSRGBColor(FColor(148, 154, 146));
+	inline const FLinearColor AccentColor = FLinearColor::FromSRGBColor(FColor(226, 170, 62));
+	inline const FLinearColor AccentPressedColor = FLinearColor::FromSRGBColor(FColor(182, 132, 42));
+	inline const FLinearColor OnAccentColor = FLinearColor::FromSRGBColor(FColor(20, 17, 10));
+	inline const FLinearColor InfoColor = FLinearColor::FromSRGBColor(FColor(132, 186, 210));
+	inline const FLinearColor DangerColor = FLinearColor::FromSRGBColor(FColor(222, 64, 52));
+	/** Health reads white, as on a soldier's HUD; the HUD turns it to danger red when low. */
+	inline const FLinearColor HealthColor = FLinearColor::FromSRGBColor(FColor(222, 228, 218));
+	inline const FLinearColor BackdropColor = FLinearColor::FromSRGBColor(FColor(9, 10, 10));
+	inline const FLinearColor PanelColor = FLinearColor::FromSRGBColor(FColor(12, 14, 14, 196));
+	inline const FLinearColor PanelRaisedColor = FLinearColor::FromSRGBColor(FColor(32, 35, 34, 228));
+	inline const FLinearColor ShadowColor = FLinearColor(0.f, 0.f, 0.f, 0.6f);
 
-	inline constexpr float CornerRadius = 14.f;
-	inline constexpr float SmallCornerRadius = 8.f;
+	/** Corners stay nearly square: a hint of softening, never rounded cards or pills. */
+	inline constexpr float CornerRadius = 3.f;
+	inline constexpr float SmallCornerRadius = 2.f;
 
 	/** The type ramp. Display styles render in capitals; the source text stays in its normal case. */
 	enum class ETextStyle : uint8
@@ -71,8 +74,9 @@ namespace IronveilUIStyle
 	FSlateFontInfo GetFont(ETextStyle Style);
 
 	/**
-	 * A rounded box (Radius <= 0 rounds by half the height). The outline is drawn at the fill's opacity, so it
-	 * fades with the widget; pass an outline colour already blended over the fill (see Lighten).
+	 * A box with nearly square corners: Radius is capped at CornerRadius, and Radius <= 0 (once a pill) gets
+	 * SmallCornerRadius. The outline is drawn at the fill's opacity, so it fades with the widget; pass an outline
+	 * colour already blended over the fill (see Lighten).
 	 */
 	FSlateBrush MakeRoundedBrush(const FLinearColor& Fill, float Radius, const FLinearColor& Outline = FLinearColor::Transparent, float OutlineWidth = 0.f);
 

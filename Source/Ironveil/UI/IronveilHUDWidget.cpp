@@ -59,10 +59,10 @@ namespace
 	constexpr float DamageNumberFontSize = 30.f;
 	/** Headshot numbers are drawn this much larger, so the hit zone reads at a glance as well as by colour. */
 	constexpr float DamageNumberHeadScale = 1.2f;
-	const FLinearColor HeadshotNumberColor = FLinearColor::FromSRGBColor(FColor(255, 52, 46));
-	const FLinearColor BodyNumberColor = FLinearColor::FromSRGBColor(FColor(255, 214, 36));
+	const FLinearColor HeadshotNumberColor = FLinearColor::FromSRGBColor(FColor(236, 54, 42));
+	const FLinearColor BodyNumberColor = FLinearColor::FromSRGBColor(FColor(244, 204, 64));
 	/** The crosshair on an enemy, and the hit marker for a headshot or a kill. */
-	const FLinearColor EnemyRedColor = FLinearColor::FromSRGBColor(FColor(255, 48, 48));
+	const FLinearColor EnemyRedColor = FLinearColor::FromSRGBColor(FColor(232, 52, 44));
 	const FLinearColor CrosshairColor(1.f, 1.f, 1.f, 0.95f);
 
 	/** A light fill inside a one-unit dark outline, so thin shapes read on any background. */

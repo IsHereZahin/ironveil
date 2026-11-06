@@ -85,6 +85,17 @@ namespace
 		return Coverage(FMath::Abs(Distance - Radius) - HalfThickness, EdgeWidth);
 	}
 
+	/**
+	 * Distance from the centre in an octagon's measure (its flat sides at 1): the touch controls are octagons, the
+	 * tactical language's cut corners, instead of round buttons.
+	 */
+	float OctagonDistance(float X, float Y)
+	{
+		const float AbsX = FMath::Abs(X);
+		const float AbsY = FMath::Abs(Y);
+		return FMath::Max3(AbsX, AbsY, (AbsX + AbsY) * UE_INV_SQRT_2);
+	}
+
 	/** Clockwise angle from straight up, 0 to 2 pi. */
 	float AngleFromTop(float X, float Y)
 	{
@@ -121,6 +132,7 @@ namespace
 	FTexel EvaluateTexel(EIronveilUITexture Texture, float X, float Y, float U, float V, float Edge)
 	{
 		const float Distance = FMath::Sqrt(X * X + Y * Y);
+		const float Octagon = OctagonDistance(X, Y);
 		const FVector3f PanelColor(0.055f, 0.086f, 0.125f);
 
 		switch (Texture)
@@ -128,7 +140,8 @@ namespace
 		case EIronveilUITexture::SoftDisc:
 			return White(Coverage(Distance - 0.96f, Edge));
 		case EIronveilUITexture::Ring:
-			return White(RingCoverage(Distance, 0.9f, 0.06f, Edge));
+			// The toggle mark round a touch button, octagonal like the button.
+			return White(RingCoverage(Octagon, 0.86f, 0.045f, Edge));
 		case EIronveilUITexture::Glow:
 			return White(FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.2f));
 		case EIronveilUITexture::RadialVignette:
@@ -145,36 +158,40 @@ namespace
 		}
 		case EIronveilUITexture::DamageArc:
 		{
-			// A short arc at the top; the HUD rotates it to point at the attacker.
+			// A short, thin arc at the top, brightest in the middle; the HUD rotates it to point at the attacker.
 			const float Degrees = FMath::RadiansToDegrees(FMath::Abs(FMath::Atan2(X, -Y)));
-			return White(RingCoverage(Distance, 0.86f, 0.05f, Edge) * (1.f - FMath::SmoothStep(10.f, 24.f, Degrees)));
+			return White(RingCoverage(Distance, 0.86f, 0.03f, Edge) * (1.f - FMath::SmoothStep(6.f, 20.f, Degrees)));
 		}
 		case EIronveilUITexture::TouchDisc:
 		case EIronveilUITexture::TouchDiscPressed:
 		{
-			// A dark glass lens: deeper toward the rim, a faint inner highlight, a crisp white rim, and a soft shadow
-			// outside it, so a button reads on bright ground and sky alike. Pressed, it lights up.
+			// A flat, dark octagon with a thin light edge and a fainter inner line, over a soft shadow so it reads on
+			// bright ground and sky alike. Pressed, it fills lighter and its edge goes full white.
 			const bool bPressed = Texture == EIronveilUITexture::TouchDiscPressed;
-			const float Inside = Coverage(Distance - 0.9f, Edge);
-			const float FillAlpha = (bPressed ? 0.72f : 0.46f) + 0.16f * FMath::SmoothStep(0.3f, 0.9f, Distance);
-			const FVector3f FillColor = bPressed ? FVector3f(0.2f, 0.25f, 0.32f) : FVector3f(0.02f, 0.03f, 0.05f);
-			const FTexel Shadow = Tinted(FVector3f(0.f), 0.32f * (1.f - FMath::SmoothStep(0.9f, 1.f, Distance)) * (1.f - Inside));
+			const float Inside = Coverage(Octagon - 0.86f, Edge);
+			const float FillAlpha = bPressed ? 0.7f : 0.42f;
+			const FVector3f FillColor = bPressed ? FVector3f(0.24f, 0.25f, 0.24f) : FVector3f(0.03f, 0.035f, 0.035f);
+			const FTexel Shadow = Tinted(FVector3f(0.f), 0.28f * (1.f - FMath::SmoothStep(0.86f, 0.97f, Octagon)) * (1.f - Inside));
 			const FTexel Fill = Over(Tinted(FillColor, FillAlpha * Inside), Shadow);
-			const FTexel Highlight = Over(White(0.1f * RingCoverage(Distance, 0.8f, 0.012f, Edge)), Fill);
-			return Over(White((bPressed ? 1.f : 0.85f) * RingCoverage(Distance, 0.9f, 0.03f, Edge)), Highlight);
+			const FTexel Inner = Over(White(0.12f * RingCoverage(Octagon, 0.76f, 0.008f, Edge)), Fill);
+			return Over(White((bPressed ? 1.f : 0.72f) * RingCoverage(Octagon, 0.86f, 0.016f, Edge)), Inner);
 		}
 		case EIronveilUITexture::TouchStickBase:
 		{
-			// The same dark glass as the buttons, with a ring halfway out marking a walk from a run.
-			const FTexel Fill = Tinted(FVector3f(0.02f, 0.03f, 0.05f), (0.36f + 0.14f * FMath::SmoothStep(0.3f, 0.95f, Distance)) * Coverage(Distance - 0.95f, Edge));
-			const FTexel Inner = Over(White(0.16f * RingCoverage(Distance, 0.55f, 0.015f, Edge)), Fill);
-			return Over(White(0.75f * RingCoverage(Distance, 0.95f, 0.025f, Edge)), Inner);
+			// The buttons' flat dark octagon, an inner line halfway out marking a walk from a run, and ticks on the
+			// four directions.
+			const FTexel Fill = Tinted(FVector3f(0.03f, 0.035f, 0.035f), 0.32f * Coverage(Octagon - 0.93f, Edge));
+			const FTexel Inner = Over(White(0.14f * RingCoverage(Octagon, 0.55f, 0.008f, Edge)), Fill);
+			const bool bOnAxis = FMath::Abs(X) < 0.012f || FMath::Abs(Y) < 0.012f;
+			const float Tick = bOnAxis && Octagon > 0.82f && Octagon < 0.93f ? 0.6f : 0.f;
+			return Over(White(FMath::Max(0.62f * RingCoverage(Octagon, 0.93f, 0.014f, Edge), Tick)), Inner);
 		}
 		case EIronveilUITexture::TouchStickThumb:
 		{
-			const float Shade = FMath::Lerp(1.f, 0.82f, FMath::Clamp(Distance, 0.f, 1.f));
-			const FTexel Fill = Tinted(FVector3f(0.91f, 0.93f, 0.95f) * Shade, 0.82f * Coverage(Distance - 0.9f, Edge));
-			return Over(White(0.95f * RingCoverage(Distance, 0.9f, 0.04f, Edge)), Fill);
+			// A dark octagon with a bright edge and a centre mark, not a glossy white ball.
+			const FTexel Fill = Tinted(FVector3f(0.06f, 0.065f, 0.065f), 0.6f * Coverage(Octagon - 0.86f, Edge));
+			const FTexel Centre = Over(White(0.55f * Coverage(Octagon - 0.12f, Edge)), Fill);
+			return Over(White(0.92f * RingCoverage(Octagon, 0.86f, 0.035f, Edge)), Centre);
 		}
 		case EIronveilUITexture::ScopeLens:
 		{

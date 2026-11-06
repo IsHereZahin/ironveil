@@ -69,9 +69,9 @@ namespace
 
 FSlateBrush IronveilUIStyle::MakeRoundedBrush(const FLinearColor& Fill, float Radius, const FLinearColor& Outline, float OutlineWidth)
 {
-	FSlateBrush Brush = Radius > 0.f
-		? FSlateRoundedBoxBrush(Fill, Radius, Outline, OutlineWidth)
-		: FSlateRoundedBoxBrush(Fill, Outline, OutlineWidth);
+	// The tactical look has no pills or soft cards, so every layout gets square corners from here.
+	const float Corner = Radius > 0.f ? FMath::Min(Radius, CornerRadius) : SmallCornerRadius;
+	FSlateBrush Brush = FSlateRoundedBoxBrush(Fill, Corner, Outline, OutlineWidth);
 	// Otherwise the outline keeps its own opacity and stays visible while the widget fades out.
 	Brush.OutlineSettings.bUseBrushTransparency = true;
 	return Brush;
