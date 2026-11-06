@@ -12,6 +12,11 @@ class AIronveilMapInfo;
  * them with each move and corrections stay in sync. Prone is a deeper crouch: it keeps the crouched capsule and only
  * applies while crouched. In a map's water (AIronveilMapInfo) the character wades: slower, with no sprint and no
  * lying down. The water is part of the map, so the owner and the server agree on it without sending anything.
+ *
+ * Vaulting: a jump while running at a low wall, a fence or a window opening climbs over or through it instead. The
+ * character rises beside it, tucks into the crouched capsule, passes over the top and drops on the far side (a custom
+ * movement mode). Both the owner and the server find the same obstacle from the same move, so it needs no message of
+ * its own; the saved moves carry its progress for replays.
  */
 UCLASS()
 class IRONVEIL_API UIronveilCharacterMovementComponent : public UCharacterMovementComponent
@@ -39,6 +44,24 @@ public:
 	/** On the ground with the feet under the map's water, deeper than WadingDepth. */
 	bool IsWading() const;
 
+	/** Climbing over or through something (see the class comment). */
+	bool IsVaulting() const;
+
+	/** Where a vault goes and how far along it is, for saved moves. */
+	struct FVaultState
+	{
+		FVector Start = FVector::ZeroVector;
+		/** Risen beside the obstacle, high enough for the tucked body to pass over its top. */
+		FVector Top = FVector::ZeroVector;
+		/** Past the far side, where the character drops. */
+		FVector End = FVector::ZeroVector;
+		float Elapsed = 0.f;
+		/** Tucked into the crouched capsule until the feet touch the ground again. */
+		bool bTuck = false;
+	};
+	const FVaultState& GetVaultState() const { return Vault; }
+	void SetVaultState(const FVaultState& State) { Vault = State; }
+
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float SprintSpeed = 850.f;
 
@@ -57,18 +80,59 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm"))
 	float WadingDepth = 30.f;
 
+	/** What can be vaulted: its top this far above the feet (a knee-high wall up to a chest-high window sill). */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
+	float VaultMinHeight = 40.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
+	float VaultMaxHeight = 140.f;
+
+	/** How far in front of the capsule the obstacle may be. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
+	float VaultReach = 80.f;
+
+	/**
+	 * The character must be running at it at least this fast, or pushing toward it, so a jump on the spot by a wall
+	 * stays a jump.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm/s"))
+	float VaultMinApproachSpeed = 120.f;
+
+	/** The tucked body passes this far over the obstacle's top. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
+	float VaultClearance = 12.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.05", Units = "s"))
+	float VaultRiseTime = 0.2f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "1.0", Units = "cm/s"))
+	float VaultCrossSpeed = 430.f;
+
 protected:
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
 	virtual bool ClientUpdatePositionAfterServerUpdate() override;
 	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
+	virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
+	virtual void PhysCustom(float DeltaTime, int32 Iterations) override;
+	virtual bool CanCrouchInCurrentState() const override;
+	virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
 
 private:
+	/** Starts a vault if there is something to vault right in front; false leaves the jump a plain jump. */
+	bool TryStartVault();
+	/** The obstacle in front and the way over it, from the current position, facing and speed. */
+	bool FindVault(FVector& OutTop, FVector& OutEnd) const;
+	void PhysVault(float DeltaTime);
+	void EndVault();
+
 	/** The speed for the stance (sprint, prone, aim, crouch or walk), before water slows it. */
 	float GetStanceSpeed() const;
 
 	bool bWantsToSprint = false;
 	bool bIsAiming = false;
 	bool bWantsToProne = false;
+
+	FVaultState Vault;
 
 	/** The map's info, looked up once (its water level). */
 	mutable TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
