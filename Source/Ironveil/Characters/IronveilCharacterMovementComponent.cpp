@@ -1,6 +1,9 @@
 #include "Characters/IronveilCharacterMovementComponent.h"
 
 #include "Characters/IronveilCharacter.h"
+#include "Components/CapsuleComponent.h"
+#include "Core/IronveilLog.h"
+#include "World/IronveilMapInfo.h"
 
 namespace
 {
@@ -111,10 +114,46 @@ UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 
 bool UIronveilCharacterMovementComponent::IsSprinting() const
 {
-	return bWantsToSprint && !bIsAiming && !IsCrouching() && IsMovingOnGround();
+	return bWantsToSprint && !bIsAiming && !IsCrouching() && IsMovingOnGround() && !IsWading();
+}
+
+bool UIronveilCharacterMovementComponent::IsWading() const
+{
+	// Looked up once the level is playing (movement asks for its speed while the character is still being set up).
+	const UWorld* World = GetWorld();
+	if (!bMapInfoLookedUp && World && World->HasBegunPlay())
+	{
+		bMapInfoLookedUp = true;
+		MapInfo = AIronveilMapInfo::Find(World);
+		UE_LOG(LogIronveil, Verbose, TEXT("%s: map water %s."), *GetNameSafe(CharacterOwner), MapInfo.IsValid() && MapInfo->bHasWater ? *FString::Printf(TEXT("at %.0f cm"), MapInfo->WaterHeight) : TEXT("none"));
+	}
+	const AIronveilMapInfo* Info = MapInfo.Get();
+	if (!Info || !Info->bHasWater || !UpdatedComponent || !CharacterOwner || !IsMovingOnGround())
+	{
+		return false;
+	}
+	const float FeetZ = UpdatedComponent->GetComponentLocation().Z - CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	return FeetZ < Info->WaterHeight - WadingDepth;
+}
+
+void UIronveilCharacterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
+{
+	// Nobody lies down in waist-deep water: wading in gets the character up onto the knees. Both the owner and the
+	// server run this from the same move, so it needs no message of its own.
+	if (bWantsToProne && IsWading())
+	{
+		bWantsToProne = false;
+	}
+	Super::UpdateCharacterStateBeforeMovement(DeltaSeconds);
 }
 
 float UIronveilCharacterMovementComponent::GetMaxSpeed() const
+{
+	const float Speed = GetStanceSpeed();
+	return IsWading() ? Speed * WadingSpeedScale : Speed;
+}
+
+float UIronveilCharacterMovementComponent::GetStanceSpeed() const
 {
 	if (MovementMode == MOVE_Walking || MovementMode == MOVE_NavWalking)
 	{

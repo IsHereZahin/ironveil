@@ -1,6 +1,6 @@
 using UnrealBuildTool;
 
-/** Editor-only tools: the commandlets that generate content (the hero's animations, weapon effects and sounds, the bot StateTree, the arena map). */
+/** Editor-only tools: the commandlets that generate content (the hero's animations, weapon effects and sounds, the bot StateTree, the arena and the Bengal Delta maps). */
 public class IronveilEditor : ModuleRules
 {
 	public IronveilEditor(ReadOnlyTargetRules Target) : base(Target)
@@ -25,6 +25,9 @@ public class IronveilEditor : ModuleRules
 			"GameplayStateTreeModule",
 			"PropertyBindingUtils",
 			"MaterialEditor",
+			"MeshDescription",
+			"StaticMeshDescription",
+			"PhysicsCore",
 			"AudioEditor",
 			"Ironveil"
 		});

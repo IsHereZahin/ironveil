@@ -1,0 +1,159 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+/**
+ * The Bengal Delta's land and water (Local/Design/Bengal_Delta_Map_Spec.md), as functions and a heightfield.
+ *
+ * Positions are in the spec's metres: x east from the map's west edge, y north from its south edge, (0, 0) the
+ * south-west corner of the 2 km square. In the world, north is +X and east +Y, the map is centred on the origin, and
+ * the water lies at Z = 0 (heights are in cm).
+ */
+class FIronveilMapGeography
+{
+public:
+	static constexpr double MapSize = 2000.0;
+	/** The heightfield reaches this far past every edge, for the hills and sea seen beyond the playable square. */
+	static constexpr double Margin = 500.0;
+	static constexpr double GridSpacing = 3.125;
+	static constexpr float WaterLevel = 0.f;
+
+	struct FRoad
+	{
+		TArray<FVector2D> Points;
+		double Width = 8.0;
+		bool bPaved = true;
+		/** Height of the road surface along Points (cm), smoothed from the land under it. */
+		TArray<float> Heights;
+	};
+
+	/** A rectangle levelled for building, in map metres. */
+	struct FLevelledArea
+	{
+		FVector2D Center;
+		FVector2D HalfSize;
+		float Height;
+		double Feather = 25.0;
+	};
+
+	/** Where the Big Bridge spans the lower river (map metres along y = BridgeY). */
+	struct FBridge
+	{
+		double Y = 1000.0;
+		double RampWestStart = 0.0;
+		double DeckWest = 0.0;
+		double DeckEast = 0.0;
+		double RampEastEnd = 0.0;
+		float DeckHeight = 800.f;
+	};
+
+	FIronveilMapGeography();
+
+	static FVector2D ToWorld2D(const FVector2D& Metres);
+	static FVector2D FromWorld2D(const FVector2D& World);
+
+	/** The ground (or river and sea bed) height in cm at a point, from the heightfield. */
+	float HeightAt(const FVector2D& Metres) const;
+	/** The world location on the ground at a point, raised by Lift cm. */
+	FVector GroundAt(const FVector2D& Metres, float Lift = 0.f) const;
+	/** The ground's slope there, 0 flat to 1 vertical-ish (1 - normal.Z). */
+	float SlopeAt(const FVector2D& Metres) const;
+	bool IsWater(const FVector2D& Metres, float Below = -10.f) const { return HeightAt(Metres) < WaterLevel + Below; }
+
+	/** Distance into the sea from the shoreline in metres (negative on land). */
+	double SeaDistance(const FVector2D& Metres) const;
+	/** Distance to the nearest river or channel centreline beyond its half-width (negative inside it), metres. */
+	double RiverDistance(const FVector2D& Metres) const;
+	/** Distance to the nearest road's edge in metres (negative on it). */
+	double RoadDistance(const FVector2D& Metres) const;
+
+	/** The terrain's blend weights there: R dirt, G sand, B mud, A paddy (grass under them all). */
+	FLinearColor GroundWeights(const FVector2D& Metres) const;
+
+	const TArray<FRoad>& GetRoads() const { return Roads; }
+	const FBridge& GetBridge() const { return Bridge; }
+	/** The south and east shorelines, sampled every 10 m, for the offshore barrier. */
+	TArray<FVector2D> GetShoreline() const;
+	/** River and channel centrelines with half-widths (x, y, half-width in metres). */
+	const TArray<TArray<FVector3d>>& GetWaterways() const { return Waterways; }
+	/** The village ponds (centre and radius, metres). */
+	const TArray<FVector3d>& GetPonds() const { return Ponds; }
+
+	/** The heightfield's size in points along each side and its first point (map metres). */
+	int32 GetGridPoints() const { return GridPoints; }
+	double GetGridOrigin() const { return -Margin; }
+	float GridHeight(int32 IX, int32 IY) const;
+
+	/** Is the point inside the paddy fields round the village? */
+	static bool IsPaddy(const FVector2D& Metres);
+	/** How strongly a place's rectangle (with feathered edges) covers a point, 0..1. */
+	static double RectangleWeight(const FVector2D& Metres, const FVector2D& Center, const FVector2D& HalfSize, double Feather);
+
+private:
+	void BuildWaterways();
+	void BuildRoads();
+	void BuildHeights();
+	/** The land before any levelling, roads or water. */
+	float RawHeight(const FVector2D& Metres) const;
+	/** The land with building areas levelled. */
+	float NaturalHeight(const FVector2D& Metres) const;
+	double SouthShoreY(double X) const;
+	double EastShoreX(double Y) const;
+
+	TArray<TArray<FVector3d>> Waterways;
+	/** How deep each waterway's bed lies (cm below the water) and how wide its banks are (metres). */
+	TArray<FVector2D> WaterwayBeds;
+	TArray<FVector3d> Ponds;
+	TArray<FRoad> Roads;
+	TArray<FLevelledArea> Levelled;
+	FBridge Bridge;
+
+	int32 GridPoints = 0;
+	TArray<float> Heights;
+};
+
+/** Writes the terrain as static mesh tiles and makes the map picture and water mask. */
+namespace IronveilMapTerrain
+{
+	struct FTile
+	{
+		class UStaticMesh* Mesh = nullptr;
+		FVector Location = FVector::ZeroVector;
+		bool bPlayable = true;
+	};
+
+	/** The playable square in 100 m tiles (four LODs, exact collision) and the surroundings in 500 m tiles (no collision). */
+	bool BuildTiles(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutTiles);
+
+	/** 1 where the water is sea, 0 for rivers, over the playable square (north up), for the water material. */
+	class UTexture2D* BuildWaterMask(const FIronveilMapGeography& Geography);
+}
+
+/** Marks drawn onto the map picture by whatever the map places (buildings, roads, trees). */
+struct FIronveilMapMarks
+{
+	struct FRect
+	{
+		FVector2D Center;
+		FVector2D HalfSize;
+		float Yaw = 0.f;
+		FLinearColor Color;
+	};
+	struct FDot
+	{
+		FVector2D Center;
+		float Radius;
+		FLinearColor Color;
+	};
+	TArray<FRect> Rects;
+	TArray<FDot> Dots;
+
+	void AddRect(const FVector2D& Center, const FVector2D& HalfSize, float Yaw, const FLinearColor& Color) { Rects.Add({ Center, HalfSize, Yaw, Color }); }
+	void AddDot(const FVector2D& Center, float Radius, const FLinearColor& Color) { Dots.Add({ Center, Radius, Color }); }
+};
+
+namespace IronveilMapPicture
+{
+	/** The top-down map: shaded relief, water, roads, then the marks; Size pixels square over the playable area. */
+	class UTexture2D* Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size);
+}

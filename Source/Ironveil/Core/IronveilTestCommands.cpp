@@ -2,6 +2,8 @@
 
 #include "AIController.h"
 #include "BrainComponent.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacter.h"
 #include "Core/IronveilLog.h"
 #include "Engine/World.h"
@@ -87,6 +89,42 @@ namespace
 		TEXT("ironveil.DropItem"),
 		TEXT("Development builds only. 'ironveil.DropItem <item class> <count>': the bag screen's Drop for that item."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&DropItem));
+
+	/**
+	 * 'ironveil.ViewFrom <X> <Y> <Z> <pitch> <yaw>': the local player looks through a still camera there (world cm and
+	 * degrees) until 'ironveil.ViewFrom' with no arguments gives the view back, for pictures of a map. Screenshots
+	 * keep working, unlike with the debug camera, because the player keeps its controller.
+	 */
+	void ViewFrom(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		if (!Player)
+		{
+			return;
+		}
+		static TWeakObjectPtr<ACameraActor> Camera;
+		if (Args.Num() < 5)
+		{
+			Player->SetViewTarget(Player->GetPawn());
+			return;
+		}
+		if (!Camera.IsValid())
+		{
+			FActorSpawnParameters Parameters;
+			Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Camera = World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Parameters);
+		}
+		const FVector Location(FCString::Atof(*Args[0]), FCString::Atof(*Args[1]), FCString::Atof(*Args[2]));
+		const FRotator Rotation(FCString::Atof(*Args[3]), FCString::Atof(*Args[4]), 0.f);
+		Camera->SetActorLocationAndRotation(Location, Rotation);
+		Camera->GetCameraComponent()->SetConstraintAspectRatio(false);
+		Player->SetViewTarget(Camera.Get());
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdViewFrom(
+		TEXT("ironveil.ViewFrom"),
+		TEXT("Development builds only. 'ironveil.ViewFrom <X> <Y> <Z> <pitch> <yaw>': look through a still camera there; no arguments to stop."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ViewFrom));
 
 	TAutoConsoleVariable<FString> CVarTestCommands(
 		TEXT("ironveil.TestCommands"),
