@@ -84,6 +84,16 @@ public:
 	/** Bots the server will add when the match starts, for the lobby's "bots will fill" line. */
 	int32 GetPlannedBotCount() const { return PlannedBotCount; }
 
+	/** True when the match lets teammates hurt each other (the server URL option ?FriendlyFire). */
+	bool IsFriendlyFireOn() const { return bFriendlyFire; }
+
+	/**
+	 * True when a shot from Shooter must pass through Target untouched: a teammate while friendly fire is off. Every
+	 * machine answers the same (teams and the rule replicate), so the server's trace, which deals the damage, and the
+	 * clients' traces, which draw the blood and the impact, skip the same characters.
+	 */
+	static bool IsShotProtected(const AActor* Shooter, const AActor* Target);
+
 	// Server only.
 	void SetTeamMode(EIronveilTeamMode NewMode);
 	void SetPreMatchEndTime(double ServerTimeSeconds);
@@ -93,6 +103,7 @@ public:
 	void SetWinningTeam(int32 TeamId);
 	void SetPlayersNeededToStart(int32 Count);
 	void SetPlannedBotCount(int32 Count);
+	void SetFriendlyFire(bool bOn);
 
 	/** Server: announces an elimination on every machine, for the kill feed and "Eliminated by" messages. */
 	void ReportElimination(const FEliminationReport& Report);
@@ -135,4 +146,7 @@ private:
 
 	UPROPERTY(Replicated)
 	int32 PlannedBotCount = 0;
+
+	UPROPERTY(Replicated)
+	bool bFriendlyFire = false;
 };

@@ -1201,13 +1201,23 @@ bool AIronveilHUD::IsAimOnEnemy(const APlayerController& PlayerController, const
 
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(IronveilHUDAimOnEnemy), /*bTraceComplex*/ false, &Character);
 	QueryParams.AddIgnoredActor(&Weapon);
-	FHitResult Hit;
-	if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, IronveilCollision::Weapon, QueryParams))
+	// Shots pass through teammates while friendly fire is off (AHitscanWeapon), so an enemy behind one still counts.
+	constexpr int32 MaxTeammatesSeenThrough = 4;
+	for (int32 Pass = 0; Pass <= MaxTeammatesSeenThrough; ++Pass)
 	{
-		return false;
+		FHitResult Hit;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, IronveilCollision::Weapon, QueryParams))
+		{
+			return false;
+		}
+		if (!AIronveilGameState::IsShotProtected(&Character, Hit.GetActor()))
+		{
+			const AIronveilCharacter* Target = Cast<AIronveilCharacter>(Hit.GetActor());
+			return Target && Target->IsAlive() && AIronveilPlayerState::AreHostile(&Character, Target);
+		}
+		QueryParams.AddIgnoredActor(Hit.GetActor());
 	}
-	const AIronveilCharacter* Target = Cast<AIronveilCharacter>(Hit.GetActor());
-	return Target && Target->IsAlive() && AIronveilPlayerState::AreHostile(&Character, Target);
+	return false;
 }
 
 void AIronveilHUD::HandleHitConfirmed(const FCombatFeedback& Feedback)

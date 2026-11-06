@@ -96,14 +96,14 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Damage.FalloffEndRange = 7000.f;
 	Damage.MinFalloffMultiplier = 0.7f;
 
-	Accuracy.HipSpread = 1.8f;
-	Accuracy.AimSpread = 0.25f;
-	Accuracy.BloomPerShot = 0.2f;
-	Accuracy.MaxBloom = 2.f;
-	Accuracy.BloomRecoveryPerSecond = 5.f;
+	Accuracy.HipSpread = 1.3f;
+	Accuracy.AimSpread = 0.15f;
+	Accuracy.BloomPerShot = 0.14f;
+	Accuracy.MaxBloom = 1.4f;
+	Accuracy.BloomRecoveryPerSecond = 7.f;
 
-	Recoil.PitchPerShot = 0.35f;
-	Recoil.YawRange = 0.12f;
+	Recoil.PitchPerShot = 0.3f;
+	Recoil.YawRange = 0.08f;
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
@@ -133,14 +133,14 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Damage.FalloffEndRange = 4500.f;
 	Damage.MinFalloffMultiplier = 0.65f;
 
-	Accuracy.HipSpread = 1.2f;
-	Accuracy.AimSpread = 0.2f;
-	Accuracy.BloomPerShot = 0.5f;
-	Accuracy.MaxBloom = 2.5f;
-	Accuracy.BloomRecoveryPerSecond = 6.f;
+	Accuracy.HipSpread = 0.9f;
+	Accuracy.AimSpread = 0.12f;
+	Accuracy.BloomPerShot = 0.4f;
+	Accuracy.MaxBloom = 1.8f;
+	Accuracy.BloomRecoveryPerSecond = 8.f;
 
-	Recoil.PitchPerShot = 0.9f;
-	Recoil.YawRange = 0.25f;
+	Recoil.PitchPerShot = 0.8f;
+	Recoil.YawRange = 0.18f;
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.32f, 0.32f, 0.36f);
@@ -171,14 +171,14 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Damage.FalloffEndRange = 3500.f;
 	Damage.MinFalloffMultiplier = 0.6f;
 
-	Accuracy.HipSpread = 2.4f;
-	Accuracy.AimSpread = 0.6f;
-	Accuracy.BloomPerShot = 0.15f;
-	Accuracy.MaxBloom = 2.5f;
-	Accuracy.BloomRecoveryPerSecond = 6.f;
+	Accuracy.HipSpread = 1.8f;
+	Accuracy.AimSpread = 0.4f;
+	Accuracy.BloomPerShot = 0.12f;
+	Accuracy.MaxBloom = 1.8f;
+	Accuracy.BloomRecoveryPerSecond = 8.f;
 
-	Recoil.PitchPerShot = 0.25f;
-	Recoil.YawRange = 0.18f;
+	Recoil.PitchPerShot = 0.22f;
+	Recoil.YawRange = 0.12f;
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.36f, 0.26f, 0.12f);

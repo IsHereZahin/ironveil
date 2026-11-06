@@ -40,6 +40,12 @@ namespace
 	/** Below this speed a character counts as standing still for spread (drift, a slow turn on the spot). */
 	constexpr float MovingSpreadSpeedThreshold = 50.f;
 
+	/** The server never judges a client's shot with less than this share of its own spread for the weapon. */
+	constexpr float MinTrustedSpreadFraction = 0.6f;
+
+	/** Above any spread a weapon can reach; a larger claim is a corrupt request. */
+	constexpr float MaxClaimedSpreadDegrees = 30.f;
+
 	/**
 	 * How much moving widens the spread: nothing standing still, rising with speed to MovingMultiplier at a run, then
 	 * on to SprintMultiplier at a full sprint. The speeds are the character's own (its walk-speed cap and sprint speed).
@@ -492,6 +498,7 @@ void AIronveilWeapon::FireShot()
 		Request.ViewOrigin = Context.ViewOrigin;
 		Request.AimDirection = UnassistedAim;
 		Request.ShotId = ShotCounter;
+		Request.SpreadDegrees = Context.SpreadDegrees;
 		ServerFireShot(Request);
 	}
 
@@ -669,12 +676,15 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	SetMagazineAmmo(MagazineAmmo - Definition->Firing.AmmoPerShot);
 	LastShotTime = GetWorld()->GetTimeSeconds();
 
-	// The server's own spread is used; the client only chooses where it looked and when it fired.
+	// The shooter's spread, so the server's bullet follows the one the shooter saw; never much tighter than the server's
+	// own (a client cannot shoot straighter than its weapon), and any larger spread only hurts the sender.
+	const float ServerSpread = GetCurrentSpread();
+	const float ClaimedSpread = FMath::IsFinite(Request.SpreadDegrees) ? Request.SpreadDegrees : ServerSpread;
 	FWeaponFireContext Context;
 	Context.ViewOrigin = Request.ViewOrigin;
 	Context.AimDirection = Request.AimDirection.GetSafeNormal();
 	Context.MuzzleLocation = GetMuzzleLocation();
-	Context.SpreadDegrees = GetCurrentSpread();
+	Context.SpreadDegrees = FMath::Clamp(ClaimedSpread, ServerSpread * MinTrustedSpreadFraction, MaxClaimedSpreadDegrees);
 	Context.Seed = MakeShotSeed(Request.ShotId);
 	{
 		// Judge the shot against where targets were on the shooter's screen, not where they are now.

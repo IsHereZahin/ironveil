@@ -4,7 +4,55 @@
 #include "Core/IronveilCollision.h"
 #include "Core/IronveilLog.h"
 #include "Engine/World.h"
+#include "GameModes/IronveilGameState.h"
 #include "Weapons/WeaponDefinition.h"
+
+namespace
+{
+	/**
+	 * A direction inside the spread cone, most of them near its middle: the angle off the aim is even from none to the
+	 * half-angle, so half the rounds land inside half the spread (spread evenly over the cone's area, three quarters
+	 * would land in its outer half and a held aim would feel random). Shotgun pellets keep the even pattern.
+	 */
+	FVector SpreadDirection(const FRandomStream& Stream, const FVector& Aim, float HalfAngleRadians, bool bEvenPattern)
+	{
+		if (bEvenPattern || HalfAngleRadians <= 0.f)
+		{
+			return Stream.VRandCone(Aim, HalfAngleRadians);
+		}
+		const float OffAxis = HalfAngleRadians * Stream.FRand();
+		const float Around = UE_TWO_PI * Stream.FRand();
+		FVector Up;
+		FVector Side;
+		Aim.FindBestAxisVectors(Up, Side);
+		return (Aim * FMath::Cos(OffAxis) + (Up * FMath::Cos(Around) + Side * FMath::Sin(Around)) * FMath::Sin(OffAxis)).GetSafeNormal();
+	}
+
+	/** Teammates one pellet may pass through before it stops (a squad lined up in a corridor). */
+	constexpr int32 MaxTeammatesPassedThrough = 4;
+
+	/**
+	 * The first thing a pellet hits, passing through teammates while friendly fire is off (no blood, no impact, no
+	 * damage on them, and the enemy or wall behind is hit as if they were not there).
+	 */
+	bool TracePellet(const UWorld& World, const AActor* Shooter, const FVector& Start, const FVector& End, FCollisionQueryParams Params, FHitResult& OutHit)
+	{
+		for (int32 Pass = 0; Pass <= MaxTeammatesPassedThrough; ++Pass)
+		{
+			if (!World.LineTraceSingleByChannel(OutHit, Start, End, IronveilCollision::Weapon, Params))
+			{
+				return false;
+			}
+			if (!AIronveilGameState::IsShotProtected(Shooter, OutHit.GetActor()))
+			{
+				return true;
+			}
+			Params.AddIgnoredActor(OutHit.GetActor());
+		}
+		OutHit = FHitResult();
+		return false;
+	}
+}
 
 void AHitscanWeapon::ExecuteShot(const FWeaponFireContext& Context)
 {
@@ -25,11 +73,11 @@ void AHitscanWeapon::ExecuteShot(const FWeaponFireContext& Context)
 
 	for (int32 Pellet = 0; Pellet < Pellets; ++Pellet)
 	{
-		const FVector Direction = SpreadStream.VRandCone(Context.AimDirection, HalfAngleRadians);
+		const FVector Direction = SpreadDirection(SpreadStream, Context.AimDirection, HalfAngleRadians, Pellets > 1);
 		const FVector TraceEnd = Context.ViewOrigin + Direction * Definition->Firing.MaxRange;
 
 		FHitResult Hit;
-		const bool bHit = World->LineTraceSingleByChannel(Hit, Context.ViewOrigin, TraceEnd, IronveilCollision::Weapon, QueryParams);
+		const bool bHit = TracePellet(*World, GetOwner(), Context.ViewOrigin, TraceEnd, QueryParams, Hit);
 
 		// Lines with the same seed are the same shot, so a shooter's log and the server's show whether they agreed.
 		UE_LOG(LogIronveil, VeryVerbose, TEXT("%s shot %d traced %s on the %s."), *GetName(), Context.Seed,

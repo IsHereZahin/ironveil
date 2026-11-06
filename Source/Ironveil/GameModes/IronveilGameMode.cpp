@@ -163,6 +163,7 @@ void AIronveilGameMode::InitGameState()
 	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
 	{
 		IronveilGameState->SetTeamMode(TeamMode);
+		IronveilGameState->SetFriendlyFire(bFriendlyFire);
 	}
 }
 

@@ -58,6 +58,13 @@ struct IRONVEIL_API FWeaponShotRequest
 	/** Counts up with every shot of this weapon; the spread seed is derived from it. */
 	UPROPERTY()
 	int32 ShotId = 0;
+
+	/**
+	 * The spread the shooter drew this shot with. The server uses it (never below a fraction of its own), so the bullet
+	 * it judges flies where the shooter saw it fly; the two would otherwise differ by the bloom each had recovered.
+	 */
+	UPROPERTY()
+	float SpreadDegrees = 0.f;
 };
 
 /** The magazine as the server knows it, sent with the last shot it processed so the owner can keep its prediction. */

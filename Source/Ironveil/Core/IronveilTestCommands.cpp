@@ -20,9 +20,9 @@
 namespace
 {
 	/**
-	 * Moves the first hostile bot to Distance cm in front of the local player and Right cm to its right, facing the
-	 * player, and stops its brain, so it stands still as a target for aim tests. Runs only where the bot is simulated
-	 * (single player or the listen-server host).
+	 * Moves the first hostile bot (or, with a third argument 'teammate', the first bot on the player's team) to
+	 * Distance cm in front of the local player and Right cm to its right, facing the player, and stops its brain, so it
+	 * stands still as a target for aim tests. Runs only where the bot is simulated (single player or the host).
 	 */
 	void PlaceTestTarget(const TArray<FString>& Args, UWorld* World)
 	{
@@ -35,13 +35,16 @@ namespace
 		}
 		const float Distance = Args.IsValidIndex(0) ? FCString::Atof(*Args[0]) : 1000.f;
 		const float Right = Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.f;
+		const bool bTeammate = Args.IsValidIndex(2) && Args[2] == TEXT("teammate");
+		const int32 ViewerTeam = AIronveilPlayerState::GetTeamIdOf(Viewer);
 		const FRotator Facing(0.f, Player->GetControlRotation().Yaw, 0.f);
 
 		for (TActorIterator<AIronveilCharacter> It(World); It; ++It)
 		{
 			AIronveilCharacter* Bot = *It;
 			AAIController* Brain = Cast<AAIController>(Bot->GetController());
-			if (!Brain || !Bot->IsAlive() || !AIronveilPlayerState::AreHostile(Viewer, Bot))
+			const bool bWanted = bTeammate ? (ViewerTeam != INDEX_NONE && AIronveilPlayerState::GetTeamIdOf(Bot) == ViewerTeam) : AIronveilPlayerState::AreHostile(Viewer, Bot);
+			if (!Brain || !Bot->IsAlive() || !bWanted)
 			{
 				continue;
 			}
@@ -61,12 +64,12 @@ namespace
 			UE_LOG(LogIronveil, Log, TEXT("Test target: %s placed %.0f cm ahead, %.0f cm right of %s."), *Bot->GetName(), Distance, Right, *Viewer->GetName());
 			return;
 		}
-		UE_LOG(LogIronveil, Warning, TEXT("ironveil.PlaceTestTarget found no hostile bot."));
+		UE_LOG(LogIronveil, Warning, TEXT("ironveil.PlaceTestTarget found no %s bot."), bTeammate ? TEXT("teammate") : TEXT("hostile"));
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPlaceTestTarget(
 		TEXT("ironveil.PlaceTestTarget"),
-		TEXT("Development builds only. 'ironveil.PlaceTestTarget <cm ahead> <cm right>': parks the first hostile bot there, facing the local player, as a still aim-test target (single player or host)."),
+		TEXT("Development builds only. 'ironveil.PlaceTestTarget <cm ahead> <cm right> [teammate]': parks the first hostile (or teammate) bot there, facing the local player, as a still aim-test target (single player or host)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PlaceTestTarget));
 
 	/**

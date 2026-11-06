@@ -1,5 +1,7 @@
 #include "GameModes/IronveilGameState.h"
 
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/IronveilPlayerState.h"
 
@@ -45,6 +47,7 @@ void AIronveilGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(AIronveilGameState, WinningTeam);
 	DOREPLIFETIME(AIronveilGameState, PlayersNeededToStart);
 	DOREPLIFETIME(AIronveilGameState, PlannedBotCount);
+	DOREPLIFETIME(AIronveilGameState, bFriendlyFire);
 }
 
 void AIronveilGameState::OnRep_MatchState()
@@ -147,6 +150,32 @@ void AIronveilGameState::SetTeamMode(EIronveilTeamMode NewMode)
 	{
 		TeamMode = NewMode;
 	}
+}
+
+void AIronveilGameState::SetFriendlyFire(bool bOn)
+{
+	if (HasAuthority())
+	{
+		bFriendlyFire = bOn;
+	}
+}
+
+bool AIronveilGameState::IsShotProtected(const AActor* Shooter, const AActor* Target)
+{
+	const APawn* TargetPawn = Cast<APawn>(Target);
+	if (!Shooter || !TargetPawn || Shooter == Target)
+	{
+		return false;
+	}
+	const UWorld* World = Shooter->GetWorld();
+	const AIronveilGameState* GameState = World ? World->GetGameState<AIronveilGameState>() : nullptr;
+	if (GameState && GameState->IsFriendlyFireOn())
+	{
+		return false;
+	}
+	// Training targets and anyone without a team (INDEX_NONE) are never protected.
+	const int32 ShooterTeam = AIronveilPlayerState::GetTeamIdOf(Shooter);
+	return ShooterTeam != INDEX_NONE && ShooterTeam == AIronveilPlayerState::GetTeamIdOf(TargetPawn);
 }
 
 void AIronveilGameState::SetPreMatchEndTime(double ServerTimeSeconds)
