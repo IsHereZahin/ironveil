@@ -65,6 +65,7 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->Crouch = MakeAction(Config, TEXT("IA_Crouch"), EInputActionValueType::Boolean);
 	Config->Zoom = MakeAction(Config, TEXT("IA_Zoom"), EInputActionValueType::Boolean);
 	Config->Throw = MakeAction(Config, TEXT("IA_Throw"), EInputActionValueType::Boolean);
+	Config->Bag = MakeAction(Config, TEXT("IA_Bag"), EInputActionValueType::Boolean);
 
 	UInputMappingContext* Context = NewObject<UInputMappingContext>(Config, MakeUniqueObjectName(Config, UInputMappingContext::StaticClass(), TEXT("IMC_Gameplay")), RF_Transient);
 	Config->GameplayContext = Context;
@@ -137,6 +138,8 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	// Held to aim, released to throw.
 	Context->MapKey(Config->Throw, EKeys::G);
 	Context->MapKey(Config->Throw, EKeys::Gamepad_DPad_Left);
+	Context->MapKey(Config->Bag, EKeys::I);
+	Context->MapKey(Config->Bag, EKeys::Gamepad_DPad_Down);
 
 	return Config;
 }

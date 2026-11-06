@@ -240,6 +240,7 @@ void ATestRangeBlockout::BuildDefaultLayout()
 	for (const float Y : { -200.f, 200.f })
 	{
 		AddPickup(FVector(-2750.f, Y, 40.f), UThrowableDef_FragGrenade::StaticClass(), 2);
+		AddPickup(FVector(-2500.f, Y, 40.f), UBackpackDef_Level2::StaticClass(), 1);
 		AddPickup(FVector(-3500.f, Y, 40.f), UWeaponDef_SMG::StaticClass(), 1);
 		AddPickup(FVector(-3250.f, Y, 40.f), UArmorDef_Plate::StaticClass(), 1);
 		AddPickup(FVector(-3000.f, Y, 40.f), UHealingDef_Medkit::StaticClass(), 1);

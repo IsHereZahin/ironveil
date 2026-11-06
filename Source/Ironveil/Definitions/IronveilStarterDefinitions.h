@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Items/AmmoDefinition.h"
 #include "Items/ArmorDefinition.h"
+#include "Items/BackpackDefinition.h"
 #include "Items/HealingDefinition.h"
 #include "Items/ThrowableDefinition.h"
 #include "Weapons/WeaponDefinition.h"
@@ -87,4 +88,32 @@ class IRONVEIL_API UThrowableDef_FragGrenade : public UThrowableDefinition
 
 public:
 	UThrowableDef_FragGrenade();
+};
+
+/** Backpacks: level 1 carries half as much again, level 2 twice, level 3 two and a half times. */
+UCLASS()
+class IRONVEIL_API UBackpackDef_Level1 : public UBackpackDefinition
+{
+	GENERATED_BODY()
+
+public:
+	UBackpackDef_Level1();
+};
+
+UCLASS()
+class IRONVEIL_API UBackpackDef_Level2 : public UBackpackDefinition
+{
+	GENERATED_BODY()
+
+public:
+	UBackpackDef_Level2();
+};
+
+UCLASS()
+class IRONVEIL_API UBackpackDef_Level3 : public UBackpackDefinition
+{
+	GENERATED_BODY()
+
+public:
+	UBackpackDef_Level3();
 };

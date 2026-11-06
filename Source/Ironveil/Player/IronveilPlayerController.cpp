@@ -2,6 +2,7 @@
 
 #include "Characters/IronveilCharacter.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Combat/DamageTypes.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilTestCommands.h"
@@ -15,6 +16,7 @@
 #include "Input/IronveilInputConfig.h"
 #include "InputActionValue.h"
 #include "Inventory/InventoryComponent.h"
+#include "Items/ItemPickup.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Player/IronveilPlayerCameraManager.h"
 #include "Weapons/WeaponDefinition.h"
@@ -25,6 +27,10 @@ namespace
 {
 	/** Time a listen-server host gives its clients to leave before closing the match. */
 	constexpr float HostLeaveDelay = 1.f;
+
+	/** Where a dropped item lands: this far in front of the player, a little above their feet. */
+	constexpr float DroppedItemDistance = 90.f;
+	constexpr float DroppedItemHeight = 40.f;
 
 	FCombatFeedback MakeCombatFeedback(const FDamageResult& Result)
 	{
@@ -138,6 +144,10 @@ void AIronveilPlayerController::SetupInputComponent()
 	if (Config->Crouch)
 	{
 		EnhancedInput->BindAction(Config->Crouch, ETriggerEvent::Started, this, &ThisClass::HandleCrouch);
+	}
+	if (Config->Bag)
+	{
+		EnhancedInput->BindAction(Config->Bag, ETriggerEvent::Started, this, &ThisClass::HandleBag);
 	}
 	if (Config->Throw)
 	{
@@ -286,6 +296,7 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 	case EIronveilTouchAction::EquipPrimary: HandleEquipPrimary(); break;
 	case EIronveilTouchAction::EquipSidearm: HandleEquipSidearm(); break;
 	case EIronveilTouchAction::Scoreboard:   HandleScoreboardToggle(); break;
+	case EIronveilTouchAction::Bag:          HandleBag(); break;
 	case EIronveilTouchAction::Menu:         HandleMenu(); break;
 	default: break;
 	}
@@ -401,8 +412,52 @@ void AIronveilPlayerController::HandleMenu()
 {
 	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
 	{
+		// The menu key closes the bag first, as it would any screen on top of the game.
+		if (IronveilHUD->IsBagOpen())
+		{
+			IronveilHUD->ToggleBag();
+			return;
+		}
 		IronveilHUD->ToggleMatchMenu();
 	}
+}
+
+void AIronveilPlayerController::HandleBag()
+{
+	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
+	{
+		IronveilHUD->ToggleBag();
+	}
+}
+
+void AIronveilPlayerController::RequestDropItem(TSubclassOf<UItemDefinition> Item, int32 Count)
+{
+	if (Item && Count > 0)
+	{
+		ServerDropItem(Item, Count);
+	}
+}
+
+void AIronveilPlayerController::ServerDropItem_Implementation(TSubclassOf<UItemDefinition> Item, int32 Count)
+{
+	AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>();
+	if (!Item || Count <= 0 || !IronveilCharacter || !IronveilCharacter->IsAlive() || !Inventory)
+	{
+		return;
+	}
+	const int32 Removed = Inventory->RemoveItem(Item, FMath::Min(Count, Inventory->GetItemCount(Item)));
+	if (Removed <= 0)
+	{
+		return;
+	}
+	// On the ground in front of the player, where they can see it (and take it back).
+	const FVector Ahead = IronveilCharacter->GetActorForwardVector() * DroppedItemDistance;
+	const FVector Feet = IronveilCharacter->GetActorLocation() - FVector(0.f, 0.f, IronveilCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - DroppedItemHeight);
+	FItemGrant Dropped;
+	Dropped.Item = Item;
+	Dropped.Count = Removed;
+	AIronveilItemPickup::SpawnDropped(GetWorld(), Feet + Ahead, Dropped, IronveilCharacter);
+	UE_LOG(LogIronveil, Verbose, TEXT("Drop: %s dropped %d %s."), *GetName(), Removed, *GetNameSafe(Item.Get()));
 }
 
 void AIronveilPlayerController::HandleAimToggle()

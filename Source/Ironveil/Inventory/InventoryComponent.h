@@ -5,6 +5,7 @@
 #include "Items/ItemDefinition.h"
 #include "InventoryComponent.generated.h"
 
+class UBackpackDefinition;
 class UInventoryComponent;
 
 /** One stack of an item. Phase 4+: per-instance data (attachments, stored magazine) is added here. */
@@ -61,6 +62,19 @@ public:
 
 	int32 GetItemCount(TSubclassOf<UItemDefinition> Item) const;
 
+	/**
+	 * The most of Item this participant may hold: its MaxCarried, raised by the backpack worn (rounded up). 0 means no
+	 * limit. Pickups respect it; loadouts may grant more.
+	 */
+	int32 GetCarryLimit(TSubclassOf<UItemDefinition> Item) const;
+
+	/** The backpack worn, if any, and its level (0 without one). */
+	TSubclassOf<UBackpackDefinition> GetBag() const { return Bag; }
+	int32 GetBagLevel() const;
+
+	/** Server: puts NewBag on when it is a better one than the bag worn; OutOld is the bag taken off. */
+	bool WearBag(TSubclassOf<UBackpackDefinition> NewBag, TSubclassOf<UBackpackDefinition>& OutOld);
+
 	void GrantItems(const TArray<FItemGrant>& Grants);
 	void Clear();
 
@@ -97,4 +111,7 @@ private:
 	// Phase 4+: switch to FFastArraySerializer for per-entry delta replication once inventories grow.
 	UPROPERTY(ReplicatedUsing = OnRep_Entries)
 	TArray<FInventoryEntry> Entries;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Entries)
+	TSubclassOf<UBackpackDefinition> Bag;
 };

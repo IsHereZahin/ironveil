@@ -210,4 +210,25 @@ UThrowableDef_FragGrenade::UThrowableDef_FragGrenade()
 	DisplayName = LOCTEXT("FragGrenade", "Frag Grenade");
 }
 
+UBackpackDef_Level1::UBackpackDef_Level1()
+{
+	DisplayName = LOCTEXT("BackpackLevel1", "Backpack Lv1");
+	Level = 1;
+	CapacityMultiplier = 1.5f;
+}
+
+UBackpackDef_Level2::UBackpackDef_Level2()
+{
+	DisplayName = LOCTEXT("BackpackLevel2", "Backpack Lv2");
+	Level = 2;
+	CapacityMultiplier = 2.f;
+}
+
+UBackpackDef_Level3::UBackpackDef_Level3()
+{
+	DisplayName = LOCTEXT("BackpackLevel3", "Backpack Lv3");
+	Level = 3;
+	CapacityMultiplier = 2.5f;
+}
+
 #undef LOCTEXT_NAMESPACE

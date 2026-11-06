@@ -12,6 +12,7 @@
 #include "GameFramework/Controller.h"
 #include "Items/AmmoDefinition.h"
 #include "Items/ArmorDefinition.h"
+#include "Items/BackpackDefinition.h"
 #include "Items/HealingDefinition.h"
 #include "Items/ThrowableDefinition.h"
 #include "Net/UnrealNetwork.h"
@@ -26,8 +27,10 @@ namespace
 	constexpr float PickupHoverHeight = 10.f;
 	constexpr float PickupBobHeight = 6.f;
 	constexpr float PickupSpinDegreesPerSecond = 90.f;
-	/** How long a weapon dropped by a swap stays before it disappears. */
-	constexpr float DroppedPickupLifeSpan = 30.f;
+	/** How long a dropped item stays before it disappears. */
+	constexpr float DroppedPickupLifeSpan = 60.f;
+	/** How long whoever dropped an item cannot take it back. */
+	constexpr double DroppedIgnoreSeconds = 3.0;
 
 	struct FPickupLook
 	{
@@ -67,6 +70,11 @@ namespace
 			Look.Scale = FVector(0.16f, 0.16f, 0.2f);
 			Look.Color = FLinearColor(0.2f, 0.26f, 0.1f);
 		}
+		else if (Item->IsChildOf(UBackpackDefinition::StaticClass()))
+		{
+			Look.Scale = FVector(0.38f, 0.24f, 0.48f);
+			Look.Color = FLinearColor(0.36f, 0.27f, 0.14f);
+		}
 		else
 		{
 			Look.Scale = FVector(0.25f, 0.25f, 0.2f);
@@ -83,7 +91,7 @@ namespace
 
 	bool HasRoomFor(const UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item)
 	{
-		const int32 Limit = GetDefault<UItemDefinition>(Item)->MaxCarried;
+		const int32 Limit = Inventory.GetCarryLimit(Item);
 		return Limit <= 0 || Inventory.GetItemCount(Item) < Limit;
 	}
 }
@@ -188,6 +196,10 @@ bool AIronveilItemPickup::TryGiveTo(AIronveilCharacter* Character, bool bAllowSw
 	{
 		return false;
 	}
+	if (Character == IgnoredCharacter.Get() && GetWorld()->GetTimeSeconds() < IgnoreUntil)
+	{
+		return false;
+	}
 
 	UInventoryComponent* Inventory = GetInventoryOf(*Character);
 	const UItemDefinition* Item = GetDefault<UItemDefinition>(Contents.Item);
@@ -201,6 +213,18 @@ bool AIronveilItemPickup::TryGiveTo(AIronveilCharacter* Character, bool bAllowSw
 	else if (const UWeaponDefinition* WeaponItem = Cast<UWeaponDefinition>(Item))
 	{
 		bTaken = Inventory && GiveWeapon(*Character, *Inventory, *WeaponItem, bAllowSwap);
+	}
+	else if (Item->IsA<UBackpackDefinition>())
+	{
+		// Worn, not carried: a better bag goes on and the old one is left here.
+		TSubclassOf<UBackpackDefinition> OldBag;
+		bTaken = Inventory && Inventory->WearBag(TSubclassOf<UBackpackDefinition>(Contents.Item.Get()), OldBag);
+		if (bTaken && OldBag)
+		{
+			FItemGrant Dropped;
+			Dropped.Item = OldBag;
+			SpawnDropped(GetWorld(), Character->GetActorLocation() - FVector(0.f, 0.f, PickupTriggerRadius * 0.5f), Dropped);
+		}
 	}
 	else
 	{
@@ -248,7 +272,7 @@ bool AIronveilItemPickup::GiveWeapon(AIronveilCharacter& Character, UInventoryCo
 
 bool AIronveilItemPickup::GiveCarried(UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item, int32 Count)
 {
-	const int32 Limit = GetDefault<UItemDefinition>(Item)->MaxCarried;
+	const int32 Limit = Inventory.GetCarryLimit(Item);
 	const int32 Room = Limit > 0 ? Limit - Inventory.GetItemCount(Item) : Count;
 	const int32 Amount = FMath::Min(Count, Room);
 	return Amount > 0 && Inventory.AddItem(Item, Amount) > 0;
@@ -280,6 +304,10 @@ bool AIronveilItemPickup::IsUsefulTo(const AIronveilCharacter* Character) const
 	{
 		return false;
 	}
+	if (const UBackpackDefinition* BagItem = Cast<UBackpackDefinition>(Item))
+	{
+		return BagItem->Level > Inventory->GetBagLevel();
+	}
 	if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Item))
 	{
 		if (Inventory->GetItemCount(Contents.Item) > 0)
@@ -308,7 +336,8 @@ AIronveilItemPickup* AIronveilItemPickup::FindNearestAvailable(const UWorld* Wor
 	return Nearest;
 }
 
-AIronveilItemPickup* AIronveilItemPickup::SpawnDropped(UWorld* World, const FVector& Location, const FItemGrant& InContents)
+AIronveilItemPickup* AIronveilItemPickup::SpawnDropped(UWorld* World, const FVector& Location, const FItemGrant& InContents,
+	const AIronveilCharacter* DroppedBy)
 {
 	if (!World || !InContents.Item)
 	{
@@ -319,6 +348,9 @@ AIronveilItemPickup* AIronveilItemPickup::SpawnDropped(UWorld* World, const FVec
 	if (Pickup)
 	{
 		Pickup->SetContents(InContents, /*InRespawnSeconds*/ 0.f);
+		// Before FinishSpawning, whose overlaps would otherwise hand it straight back.
+		Pickup->IgnoredCharacter = DroppedBy;
+		Pickup->IgnoreUntil = World->GetTimeSeconds() + DroppedIgnoreSeconds;
 		Pickup->FinishSpawning(Transform);
 		Pickup->SetLifeSpan(DroppedPickupLifeSpan);
 	}

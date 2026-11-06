@@ -82,6 +82,9 @@ struct FIronveilHUDViewData
 	int32 Throwables = 0;
 	bool bThrowAiming = false;
 
+	/** The backpack worn, 0 without one. */
+	int32 BagLevel = 0;
+
 	/** Negative when the match has no time limit. */
 	float MatchSecondsRemaining = -1.f;
 

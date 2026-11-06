@@ -796,7 +796,7 @@ void UTouchHUDWidget::BuildLayout()
 	ProneButton = AddButton(Canvas, IronveilIcons::Prone, TouchProneSpot.Anchor, TouchProneSpot.Diameter);
 	ProneButton->SetPlaceholder(true);
 	BackpackButton = AddButton(Canvas, IronveilIcons::Backpack, TouchBackpackSpot.Anchor, TouchBackpackSpot.Diameter);
-	BackpackButton->SetPlaceholder(true);
+	BindAction(BackpackButton, EIronveilTouchAction::Bag);
 	ReloadButton = AddButton(Canvas, IronveilIcons::Reload, TouchReloadSpot.Anchor, TouchReloadSpot.Diameter);
 	BindAction(ReloadButton, EIronveilTouchAction::Reload);
 	HealButton = AddButton(Canvas, IronveilIcons::Medkit, TouchHealSpot.Anchor, TouchHealSpot.Diameter);
@@ -943,6 +943,8 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	CrouchButton->SetShown(bFullSet);
 	ProneButton->SetShown(bFullSet);
 	BackpackButton->SetShown(bFullSet);
+	// The bag's level as its badge.
+	BackpackButton->SetBadge(Data.BagLevel);
 	CrouchButton->SetToggled(Data.bCrouched);
 	ReloadButton->SetShown(bFullSet);
 	ReloadButton->SetToggled(Data.bReloading);

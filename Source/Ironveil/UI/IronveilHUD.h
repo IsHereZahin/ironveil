@@ -8,7 +8,10 @@
 
 class AIronveilGameState;
 class AIronveilPlayerController;
+class UBagScreenWidget;
+class UItemDefinition;
 class UTouchHUDWidget;
+struct FBagView;
 struct FCombatFeedback;
 struct FIronveilControlSettings;
 struct FEliminationReport;
@@ -36,8 +39,12 @@ public:
 	void SetScoreboardHeld(bool bHeld);
 	void ToggleScoreboard();
 
-	/** True while an overlay (pre-match, menu, results) owns the screen. */
+	/** True while an overlay (pre-match, menu, results) or the bag screen owns the screen. */
 	bool IsBlockingGameplayInput() const;
+
+	/** The backpack screen: opens while alive in a match, closes on a second press. */
+	void ToggleBag();
+	bool IsBagOpen() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -57,6 +64,10 @@ private:
 	void UpdateOverlay();
 	void ShowResults();
 	void ApplyInputMode(bool bInteractive);
+	FBagView GatherBagView() const;
+	void CloseBag();
+	void HandleBagDrop(TSubclassOf<UItemDefinition> Item, int32 Count);
+	void HandleBagUse(TSubclassOf<UItemDefinition> Item);
 	void ShowTouchControls(APlayerController* PlayerController);
 
 	void HandleHitConfirmed(const FCombatFeedback& Feedback);
@@ -97,6 +108,9 @@ private:
 	/** Only on touch devices (see IronveilTouchControls::ShouldShow). */
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchHUDWidget> TouchWidget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBagScreenWidget> BagWidget;
 
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;

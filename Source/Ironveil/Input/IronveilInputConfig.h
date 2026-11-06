@@ -92,4 +92,8 @@ public:
 	/** Held: aims a grenade (the arc shows); released: throws it. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> Throw;
+
+	/** Opens or closes the backpack screen. */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Bag;
 };

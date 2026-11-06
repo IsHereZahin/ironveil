@@ -9,6 +9,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Items/ItemDefinition.h"
+#include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
 
@@ -64,6 +66,27 @@ namespace
 		TEXT("ironveil.PlaceTestTarget"),
 		TEXT("Development builds only. 'ironveil.PlaceTestTarget <cm ahead> <cm right>': parks the first hostile bot there, facing the local player, as a still aim-test target (single player or host)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PlaceTestTarget));
+
+	/**
+	 * 'ironveil.DropItem <item class> <count>': the local player's bag Drop for that item (a class name such as
+	 * AmmoDef_Rifle or WeaponDef_Pistol), sent to the server like the bag screen's button.
+	 */
+	void DropItem(const TArray<FString>& Args, UWorld* World)
+	{
+		AIronveilPlayerController* Player = World ? Cast<AIronveilPlayerController>(World->GetFirstPlayerController()) : nullptr;
+		UClass* Item = Args.IsValidIndex(0) ? FindFirstObject<UClass>(*Args[0], EFindFirstObjectOptions::NativeFirst) : nullptr;
+		if (!Player || !Item || !Item->IsChildOf(UItemDefinition::StaticClass()))
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.DropItem needs a local player and an item class name."));
+			return;
+		}
+		Player->RequestDropItem(Item, Args.IsValidIndex(1) ? FCString::Atoi(*Args[1]) : 1);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdDropItem(
+		TEXT("ironveil.DropItem"),
+		TEXT("Development builds only. 'ironveil.DropItem <item class> <count>': the bag screen's Drop for that item."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&DropItem));
 
 	TAutoConsoleVariable<FString> CVarTestCommands(
 		TEXT("ironveil.TestCommands"),

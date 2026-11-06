@@ -1,6 +1,7 @@
 #include "Inventory/InventoryComponent.h"
 
 #include "GameFramework/Actor.h"
+#include "Items/BackpackDefinition.h"
 #include "Net/UnrealNetwork.h"
 
 UInventoryComponent::UInventoryComponent()
@@ -15,6 +16,7 @@ void UInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 
 	// Explicit even though controllers only replicate to their owner, so moving the component cannot leak it.
 	DOREPLIFETIME_CONDITION(UInventoryComponent, Entries, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UInventoryComponent, Bag, COND_OwnerOnly);
 }
 
 int32 UInventoryComponent::AddItem(TSubclassOf<UItemDefinition> Item, int32 Count)
@@ -132,13 +134,42 @@ void UInventoryComponent::GrantItems(const TArray<FItemGrant>& Grants)
 
 void UInventoryComponent::Clear()
 {
-	if (!HasOwnerAuthority() || Entries.IsEmpty())
+	if (!HasOwnerAuthority() || (Entries.IsEmpty() && !Bag))
 	{
 		return;
 	}
 
 	Entries.Reset();
+	Bag = nullptr;
 	OnInventoryChanged.Broadcast(this);
+}
+
+int32 UInventoryComponent::GetCarryLimit(TSubclassOf<UItemDefinition> Item) const
+{
+	const int32 BaseLimit = Item ? GetDefault<UItemDefinition>(Item)->MaxCarried : 0;
+	// Only stacks grow with a backpack: one weapon per slot and one bag stay one.
+	if (BaseLimit <= 0 || !Bag || GetDefault<UItemDefinition>(Item)->MaxStackSize <= 1)
+	{
+		return BaseLimit;
+	}
+	return FMath::CeilToInt(BaseLimit * GetDefault<UBackpackDefinition>(Bag)->CapacityMultiplier);
+}
+
+int32 UInventoryComponent::GetBagLevel() const
+{
+	return Bag ? GetDefault<UBackpackDefinition>(Bag)->Level : 0;
+}
+
+bool UInventoryComponent::WearBag(TSubclassOf<UBackpackDefinition> NewBag, TSubclassOf<UBackpackDefinition>& OutOld)
+{
+	if (!HasOwnerAuthority() || !NewBag || GetDefault<UBackpackDefinition>(NewBag)->Level <= GetBagLevel())
+	{
+		return false;
+	}
+	OutOld = Bag;
+	Bag = NewBag;
+	OnInventoryChanged.Broadcast(this);
+	return true;
 }
 
 bool UInventoryComponent::HasOwnerAuthority() const

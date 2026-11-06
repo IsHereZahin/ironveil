@@ -16,4 +16,5 @@ namespace IronveilTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Armor, "Item.Type.Armor", "Armour, applied to the wearer when picked up rather than carried.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Healing, "Item.Type.Healing", "Consumables that restore health over a use time.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Throwable, "Item.Type.Throwable", "Thrown by hand: grenades.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Item_Type_Backpack, "Item.Type.Backpack", "Worn; raises how much can be carried.");
 }

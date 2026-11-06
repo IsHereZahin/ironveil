@@ -15,10 +15,14 @@
 #include "GameFramework/GameMode.h"
 #include "GameModes/IronveilGameState.h"
 #include "Inventory/InventoryComponent.h"
+#include "Items/AmmoDefinition.h"
+#include "Items/BackpackDefinition.h"
 #include "Items/HealingDefinition.h"
+#include "Items/ThrowableDefinition.h"
 #include "Items/ItemPickup.h"
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
+#include "UI/BagScreenWidget.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/MatchOverlayWidget.h"
 #include "UI/TouchHUDWidget.h"
@@ -40,6 +44,9 @@ namespace
 	constexpr float MarkerNameGap = 6.f;
 	constexpr float MarkerNameScale = 1.4f;
 	constexpr float MarkerAboveHead = 30.f;
+
+	/** The bag screen's Drop leaves a magazine's worth of ammo at a time (Drop all leaves the rest). */
+	constexpr int32 BagAmmoDropStep = 30;
 
 	// The grenade arc: the flight is stepped every ThrowArcStep seconds, for at most ThrowArcMaxSteps steps.
 	constexpr float ThrowArcStep = 0.05f;
@@ -434,6 +441,157 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	}
 	UpdateOverlay();
 	UpdateScoreboard(DeltaSeconds);
+
+	if (IsBagOpen())
+	{
+		// The bag shuts with the player's life, or when a menu or results take over.
+		const bool bOverlay = OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
+		if (!Data.bAlive || bOverlay)
+		{
+			CloseBag();
+		}
+		else
+		{
+			BagWidget->Refresh(GatherBagView());
+		}
+	}
+}
+
+bool AIronveilHUD::IsBagOpen() const
+{
+	return BagWidget && BagWidget->IsVisible();
+}
+
+void AIronveilHUD::ToggleBag()
+{
+	APlayerController* PlayerController = GetOwningPlayerController();
+	if (!PlayerController || !PlayerController->IsLocalController())
+	{
+		return;
+	}
+	if (IsBagOpen())
+	{
+		CloseBag();
+		return;
+	}
+	const AIronveilCharacter* Character = Cast<AIronveilCharacter>(PlayerController->GetPawn());
+	const bool bOverlay = OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
+	if (!Character || !Character->IsAlive() || bOverlay)
+	{
+		return;
+	}
+	if (!BagWidget)
+	{
+		BagWidget = CreateWidget<UBagScreenWidget>(PlayerController, UBagScreenWidget::StaticClass());
+		BagWidget->OnClosed.AddUObject(this, &ThisClass::CloseBag);
+		BagWidget->OnDrop.AddUObject(this, &ThisClass::HandleBagDrop);
+		BagWidget->OnUse.AddUObject(this, &ThisClass::HandleBagUse);
+		// Over the HUD and the touch controls, under the match menu.
+		BagWidget->AddToViewport(8);
+	}
+	BagWidget->Refresh(GatherBagView());
+	BagWidget->SetVisibility(ESlateVisibility::Visible);
+	UpdateOverlay();
+}
+
+void AIronveilHUD::CloseBag()
+{
+	if (IsBagOpen())
+	{
+		BagWidget->SetVisibility(ESlateVisibility::Collapsed);
+		UpdateOverlay();
+	}
+}
+
+void AIronveilHUD::HandleBagDrop(TSubclassOf<UItemDefinition> Item, int32 Count)
+{
+	if (AIronveilPlayerController* IronveilController = GetIronveilController())
+	{
+		IronveilController->RequestDropItem(Item, Count);
+	}
+}
+
+void AIronveilHUD::HandleBagUse(TSubclassOf<UItemDefinition> Item)
+{
+	// A medkit: the same use as its button, after the bag closes (input is blocked while it is open).
+	CloseBag();
+	AIronveilCharacter* Character = Cast<AIronveilCharacter>(GetOwningPawn());
+	if (Character && Item && Item->IsChildOf(UHealingDefinition::StaticClass()))
+	{
+		Character->StartHealing();
+	}
+}
+
+FBagView AIronveilHUD::GatherBagView() const
+{
+	FBagView View;
+	const APlayerController* PlayerController = GetOwningPlayerController();
+	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
+	const UInventoryComponent* Inventory = PlayerController ? PlayerController->FindComponentByClass<UInventoryComponent>() : nullptr;
+	if (!Character || !Inventory)
+	{
+		return View;
+	}
+
+	const UEquipmentComponent* Equipment = Character->GetEquipment();
+	int32 SlotIndex = 0;
+	for (const EWeaponSlot Slot : { EWeaponSlot::Primary, EWeaponSlot::Sidearm })
+	{
+		const AIronveilWeapon* Weapon = Equipment ? Equipment->GetWeaponInSlot(Slot) : nullptr;
+		const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
+		FBagWeaponView& WeaponView = View.Weapons[SlotIndex++];
+		if (Definition)
+		{
+			WeaponView.Item = Weapon->GetDefinitionClass();
+			WeaponView.Name = Definition->DisplayName;
+			WeaponView.Icon = IronveilIcons::ForWeapon(Definition->Presentation.HudIcon);
+			WeaponView.MagazineAmmo = Weapon->GetMagazineAmmo();
+			WeaponView.ReserveAmmo = Weapon->GetReserveAmmo();
+			WeaponView.bInHand = Weapon == Equipment->GetActiveWeapon();
+		}
+	}
+	if (const UArmorComponent* Armor = Character->GetArmor())
+	{
+		View.Armor = Armor->GetArmor();
+		View.MaxArmor = Armor->GetMaxArmor();
+	}
+	View.BagLevel = Inventory->GetBagLevel();
+	View.CapacityMultiplier = Inventory->GetBag() ? GetDefault<UBackpackDefinition>(Inventory->GetBag())->CapacityMultiplier : 1.f;
+
+	// Everything else carried, in a steady order: medkits, grenades, then ammo.
+	for (const FInventoryEntry& Entry : Inventory->GetEntries())
+	{
+		if (!Entry.Item || Entry.Count <= 0 || Entry.Item->IsChildOf(UWeaponDefinition::StaticClass()))
+		{
+			continue;
+		}
+		const UItemDefinition* Definition = GetDefault<UItemDefinition>(Entry.Item);
+		FBagItemView& Item = View.Items.AddDefaulted_GetRef();
+		Item.Item = Entry.Item;
+		Item.Name = Definition->DisplayName;
+		Item.Count = Entry.Count;
+		Item.Limit = Inventory->GetCarryLimit(Entry.Item);
+		if (Entry.Item->IsChildOf(UHealingDefinition::StaticClass()))
+		{
+			Item.Icon = IronveilIcons::Medkit;
+			Item.bUsable = true;
+		}
+		else if (Entry.Item->IsChildOf(UThrowableDefinition::StaticClass()))
+		{
+			Item.Icon = IronveilIcons::Grenade;
+		}
+		else if (Entry.Item->IsChildOf(UAmmoDefinition::StaticClass()))
+		{
+			Item.Icon = IronveilIcons::Fire;
+			Item.DropStep = BagAmmoDropStep;
+		}
+	}
+	auto Rank = [](const FBagItemView& Item)
+	{
+		return Item.Item->IsChildOf(UHealingDefinition::StaticClass()) ? 0 : (Item.Item->IsChildOf(UThrowableDefinition::StaticClass()) ? 1 : 2);
+	};
+	View.Items.StableSort([&Rank](const FBagItemView& A, const FBagItemView& B) { return Rank(A) < Rank(B); });
+	return View;
 }
 
 void AIronveilHUD::UpdateScoreboard(float DeltaSeconds)
@@ -611,6 +769,10 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Data.Throwables = Throw->GetCarriedCount();
 			Data.bThrowAiming = Throw->IsAiming();
 		}
+		if (const UInventoryComponent* Inventory = PlayerController->FindComponentByClass<UInventoryComponent>())
+		{
+			Data.BagLevel = Inventory->GetBagLevel();
+		}
 		Data.ScopeZoom = Character->GetScopeZoom();
 		if (const UHealthComponent* Health = Character->GetHealth())
 		{
@@ -769,7 +931,7 @@ void AIronveilHUD::UpdateOverlay()
 		HUDWidget->SetVisibility(OverlayWidget->GetMode() == EMatchOverlayMode::Hidden ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
-	const bool bInteractive = OverlayWidget->IsInteractive();
+	const bool bInteractive = OverlayWidget->IsInteractive() || IsBagOpen();
 	if (bInteractive != bInteractiveInputApplied)
 	{
 		ApplyInputMode(bInteractive);
@@ -862,7 +1024,7 @@ void AIronveilHUD::ApplyInputMode(bool bInteractive)
 
 bool AIronveilHUD::IsBlockingGameplayInput() const
 {
-	return OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
+	return (OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden) || IsBagOpen();
 }
 
 void AIronveilHUD::ToggleMatchMenu()

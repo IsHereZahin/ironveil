@@ -43,8 +43,12 @@ public:
 	/** The closest available pickup within MaxDistance of Location, or null. */
 	static AIronveilItemPickup* FindNearestAvailable(const UWorld* World, const FVector& Location, float MaxDistance);
 
-	/** Server: a weapon dropped by a swap. It never respawns and disappears after a while. */
-	static AIronveilItemPickup* SpawnDropped(UWorld* World, const FVector& Location, const FItemGrant& InContents);
+	/**
+	 * Server: an item left on the ground (a swap, the bag's Drop). It never respawns and disappears after a while.
+	 * DroppedBy, when given, cannot take it back for a moment, so a drop at the player's feet stays dropped.
+	 */
+	static AIronveilItemPickup* SpawnDropped(UWorld* World, const FVector& Location, const FItemGrant& InContents,
+		const AIronveilCharacter* DroppedBy = nullptr);
 
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -89,4 +93,8 @@ private:
 
 	FTimerHandle RespawnTimer;
 	double SpinTime = 0.0;
+
+	/** Who dropped it, and until when they cannot pick it up again. */
+	TWeakObjectPtr<const AIronveilCharacter> IgnoredCharacter;
+	double IgnoreUntil = 0.0;
 };

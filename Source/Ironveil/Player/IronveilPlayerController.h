@@ -9,6 +9,7 @@
 class AIronveilCharacter;
 class AIronveilHUD;
 class UInventoryComponent;
+class UItemDefinition;
 class UIronveilInputConfig;
 struct FDamageResult;
 struct FInputActionValue;
@@ -30,6 +31,8 @@ enum class EIronveilTouchAction : uint8
 	EquipSidearm,
 	/** Held to aim a grenade, released to throw it. */
 	Throw,
+	/** Opens or closes the backpack screen. */
+	Bag,
 	Scoreboard,
 	Menu
 };
@@ -72,6 +75,9 @@ public:
 
 	/** Releases held actions (fire, aim, sprint) when UI takes over input mid-press. */
 	void ReleaseCharacterInputs();
+
+	/** The bag screen's Drop: the server takes up to Count of Item out of the inventory and leaves it in front of the player. */
+	void RequestDropItem(TSubclassOf<UItemDefinition> Item, int32 Count);
 
 	/** True while this player has no living character of their own: eliminated, or waiting for the next match. */
 	bool IsWithoutLivingCharacter() const;
@@ -138,6 +144,7 @@ private:
 	void HandleZoom();
 	void HandleThrowStarted();
 	void HandleThrowCompleted();
+	void HandleBag();
 	/** The player's sensitivity, and slower turning through the scope so aim feels the same at every zoom. */
 	float GetLookScale() const;
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
@@ -159,6 +166,9 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestRestart();
+
+	UFUNCTION(Server, Reliable)
+	void ServerDropItem(TSubclassOf<UItemDefinition> Item, int32 Count);
 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UInventoryComponent> Inventory;
