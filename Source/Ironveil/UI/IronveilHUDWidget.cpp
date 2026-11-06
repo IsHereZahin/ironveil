@@ -1,5 +1,6 @@
 #include "UI/IronveilHUDWidget.h"
 
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Border.h"
@@ -48,6 +49,21 @@ namespace
 	constexpr float ScreenMargin = 40.f;
 	/** The match timer turns to the danger colour for the last stretch. */
 	constexpr int32 TimerWarningSeconds = 30;
+
+	// Damage numbers: each shot's damage pops up where it hit, rises and fades.
+	constexpr int32 DamageNumberPoolSize = 12;
+	constexpr float DamageNumberLifetime = 0.9f;
+	constexpr float DamageNumberPopTime = 0.12f;
+	constexpr float DamageNumberFadeTime = 0.3f;
+	constexpr float DamageNumberRise = 54.f;
+	constexpr float DamageNumberFontSize = 30.f;
+	/** Headshot numbers are drawn this much larger, so the hit zone reads at a glance as well as by colour. */
+	constexpr float DamageNumberHeadScale = 1.2f;
+	const FLinearColor HeadshotNumberColor = FLinearColor::FromSRGBColor(FColor(255, 52, 46));
+	const FLinearColor BodyNumberColor = FLinearColor::FromSRGBColor(FColor(255, 214, 36));
+	/** The crosshair on an enemy, and the hit marker for a headshot or a kill. */
+	const FLinearColor EnemyRedColor = FLinearColor::FromSRGBColor(FColor(255, 48, 48));
+	const FLinearColor CrosshairColor(1.f, 1.f, 1.f, 0.95f);
 
 	/** A light fill inside a one-unit dark outline, so thin shapes read on any background. */
 	UBorder* MakeOutlined(UWidgetTree* Tree, const FLinearColor& Fill, UBorder*& OutFill)
@@ -102,6 +118,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	HitMarker = BuildHitMarker();
 	AddToCanvas(Root, HitMarker, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
 	HitMarker->SetRenderOpacity(0.f);
+	BuildDamageNumbers(Root);
 
 	// Above the crosshair, where the player is already looking.
 	UBorder* PromptPill = MakePanel(WidgetTree, EPanelStyle::Pill);
@@ -388,7 +405,8 @@ void UIronveilHUDWidget::BuildCrosshair(UCanvasPanel* Root)
 		const bool bDot = Index == 4;
 		const bool bVertical = Index < 2;
 		UBorder* Fill = nullptr;
-		UBorder* Bar = MakeOutlined(WidgetTree, FLinearColor(1.f, 1.f, 1.f, 0.95f), Fill);
+		UBorder* Bar = MakeOutlined(WidgetTree, CrosshairColor, Fill);
+		CrosshairFills.Add(Fill);
 		UCanvasPanelSlot* BarSlot = Root->AddChildToCanvas(Bar);
 		BarSlot->SetAnchors(FAnchors(0.5f));
 		BarSlot->SetAlignment(FVector2D(0.5f));
@@ -429,6 +447,32 @@ void UIronveilHUDWidget::BuildScope(UCanvasPanel* Root)
 	ScopeZoomText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
 	AddToCanvas(Root, ScopeZoomText, FAnchors(0.5f), FVector2D(0.f, 0.f), FVector2D(36.f, 28.f));
 	ScopeZoomText->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UIronveilHUDWidget::BuildDamageNumbers(UCanvasPanel* Root)
+{
+	using namespace IronveilUIStyle;
+
+	// Bold figures with a dark outline, so yellow and red both read over sky, grass and walls.
+	FSlateFontInfo Font = UIronveilUIResources::GetFont(EIronveilFont::DisplayBold, DamageNumberFontSize);
+	Font.OutlineSettings.OutlineSize = 2;
+	Font.OutlineSettings.OutlineColor = FLinearColor(0.f, 0.f, 0.f, 0.85f);
+	for (int32 Index = 0; Index < DamageNumberPoolSize; ++Index)
+	{
+		UTextBlock* Number = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number, BodyNumberColor);
+		Number->SetFont(Font);
+		Number->SetShadowOffset(FVector2D(0.f, 2.f));
+		Number->SetRenderTransformPivot(FVector2D(0.5f));
+		Number->SetVisibility(ESlateVisibility::Collapsed);
+		// Placed in viewport units from the top left, where the projected hit lands.
+		UCanvasPanelSlot* NumberSlot = Root->AddChildToCanvas(Number);
+		NumberSlot->SetAnchors(FAnchors(0.f));
+		NumberSlot->SetAlignment(FVector2D(0.5f));
+		NumberSlot->SetAutoSize(true);
+		DamageNumberTexts.Add(Number);
+		DamageNumberSlots.Add(NumberSlot);
+	}
+	DamageNumbers.SetNum(DamageNumberPoolSize);
 }
 
 UWidget* UIronveilHUDWidget::BuildHitMarker()
@@ -514,9 +558,10 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	UpdateMatchTimer(Data.MatchSecondsRemaining);
 	UpdateSpectating(Data);
 
-	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon && !Data.bScoped);
+	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon && !Data.bScoped, Data.bAimOnEnemy);
 	UpdateScope(Data);
 	UpdateTransientEffects(Data, DeltaSeconds);
+	UpdateDamageNumbers(DeltaSeconds);
 	UpdateFeed(DeltaSeconds);
 }
 
@@ -750,8 +795,21 @@ FText UIronveilHUDWidget::GetWeaponStatus(const FIronveilHUDViewData& Data) cons
 	return FText::GetEmpty();
 }
 
-void UIronveilHUDWidget::UpdateCrosshair(float SpreadDegrees, bool bVisible)
+void UIronveilHUDWidget::UpdateCrosshair(float SpreadDegrees, bool bVisible, bool bOnEnemy)
 {
+	// White normally, red the moment the centre is on an enemy (and back as soon as it leaves).
+	if (bOnEnemy != bCrosshairOnEnemy)
+	{
+		bCrosshairOnEnemy = bOnEnemy;
+		for (UBorder* Fill : CrosshairFills)
+		{
+			if (Fill)
+			{
+				Fill->SetBrushColor(bOnEnemy ? EnemyRedColor : CrosshairColor);
+			}
+		}
+	}
+
 	const float Offset = CrosshairBaseGap + SpreadDegrees * CrosshairPixelsPerDegree + CrosshairBarLength * 0.5f;
 	const FVector2D Positions[5] = {
 		FVector2D(0.f, -Offset),
@@ -810,7 +868,8 @@ void UIronveilHUDWidget::ShowHitMarker(bool bKilled, bool bHeadshot)
 		return;
 	}
 
-	const FLinearColor Color = bKilled ? IronveilUIStyle::DangerColor : (bHeadshot ? IronveilUIStyle::AccentColor : FLinearColor::White);
+	// White for the body, red for the head; a kill is red and pops larger.
+	const FLinearColor Color = (bKilled || bHeadshot) ? EnemyRedColor : FLinearColor::White;
 	for (UBorder* Tick : HitMarkerTicks)
 	{
 		if (Tick)
@@ -821,6 +880,81 @@ void UIronveilHUDWidget::ShowHitMarker(bool bKilled, bool bHeadshot)
 	HitMarkerDuration = bKilled ? HitMarkerKillDuration : HitMarkerHitDuration;
 	HitMarkerPeakScale = bKilled ? 1.7f : 1.35f;
 	HitMarkerTimeLeft = HitMarkerDuration;
+}
+
+void UIronveilHUDWidget::ShowDamageNumber(const FVector& WorldLocation, float Amount, bool bHeadshot, bool bKilled)
+{
+	if (DamageNumbers.Num() == 0 || Amount <= 0.f)
+	{
+		return;
+	}
+
+	// A free slot, else the oldest number gives way.
+	int32 Chosen = 0;
+	for (int32 Index = 0; Index < DamageNumbers.Num(); ++Index)
+	{
+		if (!DamageNumbers[Index].bActive)
+		{
+			Chosen = Index;
+			break;
+		}
+		if (DamageNumbers[Index].Age > DamageNumbers[Chosen].Age)
+		{
+			Chosen = Index;
+		}
+	}
+
+	// Quick shots fan out over five places a little apart, so each bullet's number stays readable.
+	const int32 Sequence = DamageNumbersShown++;
+	FDamageNumberState& State = DamageNumbers[Chosen];
+	State.WorldLocation = WorldLocation;
+	State.Offset = FVector2D(((Sequence % 5) - 2) * 18.f, -18.f - ((Sequence / 5) % 3) * 12.f);
+	State.Age = 0.f;
+	State.PeakScale = bKilled ? 1.9f : (bHeadshot ? 1.7f : 1.45f);
+	State.bHeadshot = bHeadshot;
+	State.bActive = true;
+
+	UTextBlock* Number = DamageNumberTexts[Chosen];
+	Number->SetText(FText::AsNumber(FMath::Max(1, FMath::RoundToInt(Amount))));
+	Number->SetColorAndOpacity(FSlateColor(bHeadshot ? HeadshotNumberColor : BodyNumberColor));
+	Number->SetVisibility(ESlateVisibility::Hidden);
+}
+
+void UIronveilHUDWidget::UpdateDamageNumbers(float DeltaSeconds)
+{
+	APlayerController* Player = GetOwningPlayer();
+	for (int32 Index = 0; Index < DamageNumbers.Num(); ++Index)
+	{
+		FDamageNumberState& State = DamageNumbers[Index];
+		if (!State.bActive)
+		{
+			continue;
+		}
+		UTextBlock* Number = DamageNumberTexts[Index];
+		State.Age += DeltaSeconds;
+		FVector2D Position;
+		const bool bOnScreen = Player && UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, State.WorldLocation, Position, /*bPlayerViewportRelative*/ false);
+		if (State.Age >= DamageNumberLifetime)
+		{
+			State.bActive = false;
+			Number->SetVisibility(ESlateVisibility::Collapsed);
+			continue;
+		}
+		if (!bOnScreen)
+		{
+			Number->SetVisibility(ESlateVisibility::Hidden);
+			continue;
+		}
+
+		// Pops in large, settles, drifts up and fades at the end.
+		const float Life = State.Age / DamageNumberLifetime;
+		const float Settle = IronveilUIMotion::EaseOutCubic(FMath::Clamp(State.Age / DamageNumberPopTime, 0.f, 1.f));
+		const float Scale = FMath::Lerp(State.PeakScale, 1.f, Settle) * (State.bHeadshot ? DamageNumberHeadScale : 1.f);
+		DamageNumberSlots[Index]->SetPosition(Position + State.Offset - FVector2D(0.f, DamageNumberRise * IronveilUIMotion::EaseOutCubic(Life)));
+		Number->SetRenderScale(FVector2D(Scale));
+		Number->SetRenderOpacity(FMath::Clamp((DamageNumberLifetime - State.Age) / DamageNumberFadeTime, 0.f, 1.f));
+		Number->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UIronveilHUDWidget::ShowDamageTaken()

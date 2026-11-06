@@ -32,6 +32,9 @@ namespace
 	constexpr float DroppedItemDistance = 90.f;
 	constexpr float DroppedItemHeight = 40.f;
 
+	/** Without an impact point (a grenade), the damage number shows this far above the target's centre. */
+	constexpr float DamageNumberLiftOverTarget = 40.f;
+
 	FCombatFeedback MakeCombatFeedback(const FDamageResult& Result)
 	{
 		FCombatFeedback Feedback;
@@ -50,6 +53,18 @@ namespace
 		{
 			Feedback.SourceLocation = Causer->GetActorLocation();
 			Feedback.bHasSource = true;
+		}
+
+		if (Result.Spec.Hit.bBlockingHit)
+		{
+			Feedback.HitLocation = Result.Spec.Hit.ImpactPoint;
+			Feedback.bHasHitLocation = true;
+		}
+		else if (const AActor* Target = Result.Target.Get())
+		{
+			// Splash damage has no impact point: the number shows over the target's middle.
+			Feedback.HitLocation = Target->GetActorLocation() + FVector(0.f, 0.f, DamageNumberLiftOverTarget);
+			Feedback.bHasHitLocation = true;
 		}
 		return Feedback;
 	}

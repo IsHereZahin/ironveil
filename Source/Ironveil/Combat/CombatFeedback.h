@@ -31,6 +31,13 @@ struct IRONVEIL_API FCombatFeedback
 
 	UPROPERTY()
 	bool bHasSource = false;
+
+	/** Where the hit landed (a hitscan's impact point, else the target), for the shooter's floating damage number. */
+	UPROPERTY()
+	FVector_NetQuantize HitLocation = FVector::ZeroVector;
+
+	UPROPERTY()
+	bool bHasHitLocation = false;
 };
 
 UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))

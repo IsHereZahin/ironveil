@@ -6,6 +6,7 @@
 #include "Combat/HealthComponent.h"
 #include "CanvasItem.h"
 #include "Components/CapsuleComponent.h"
+#include "Core/IronveilCollision.h"
 #include "Core/IronveilSettings.h"
 #include "Core/IronveilTestCommands.h"
 #include "Engine/Canvas.h"
@@ -963,6 +964,7 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Data.bReloading = Weapon->GetWeaponState() == EWeaponState::Reloading;
 			Data.ReloadProgress = Weapon->GetReloadProgress();
 			Data.SpreadDegrees = Weapon->GetCurrentSpread();
+			Data.bAimOnEnemy = Data.bAlive && IsAimOnEnemy(*PlayerController, *Character, *Weapon);
 			if (const UWeaponDefinition* Definition = Weapon->GetDefinition())
 			{
 				Data.MagazineSize = Definition->Firing.MagazineSize;
@@ -1181,11 +1183,43 @@ void AIronveilHUD::ToggleMatchMenu()
 	UpdateOverlay();
 }
 
+bool AIronveilHUD::IsAimOnEnemy(const APlayerController& PlayerController, const AIronveilCharacter& Character, const AIronveilWeapon& Weapon) const
+{
+	const UWeaponDefinition* Definition = Weapon.GetDefinition();
+	if (!Definition)
+	{
+		return false;
+	}
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	PlayerController.GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector Direction = ViewRotation.Vector();
+	// From level with the character, as AIronveilWeapon aims, so nobody between the camera and the player counts.
+	const float AlongToEyes = FMath::Max(FVector::DotProduct(Character.GetPawnViewLocation() - ViewLocation, Direction), 0.f);
+	const FVector Start = ViewLocation + Direction * AlongToEyes;
+	const FVector End = ViewLocation + Direction * Definition->Firing.MaxRange;
+
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(IronveilHUDAimOnEnemy), /*bTraceComplex*/ false, &Character);
+	QueryParams.AddIgnoredActor(&Weapon);
+	FHitResult Hit;
+	if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, IronveilCollision::Weapon, QueryParams))
+	{
+		return false;
+	}
+	const AIronveilCharacter* Target = Cast<AIronveilCharacter>(Hit.GetActor());
+	return Target && Target->IsAlive() && AIronveilPlayerState::AreHostile(&Character, Target);
+}
+
 void AIronveilHUD::HandleHitConfirmed(const FCombatFeedback& Feedback)
 {
-	if (HUDWidget)
+	if (!HUDWidget)
 	{
-		HUDWidget->ShowHitMarker(Feedback.bKilled, Feedback.bHeadshot);
+		return;
+	}
+	HUDWidget->ShowHitMarker(Feedback.bKilled, Feedback.bHeadshot);
+	if (Feedback.bHasHitLocation)
+	{
+		HUDWidget->ShowDamageNumber(Feedback.HitLocation, Feedback.Amount, Feedback.bHeadshot, Feedback.bKilled);
 	}
 }
 

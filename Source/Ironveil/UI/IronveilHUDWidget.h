@@ -59,6 +59,8 @@ struct FIronveilHUDViewData
 	bool bReloading = false;
 	float ReloadProgress = 0.f;
 	float SpreadDegrees = 0.f;
+	/** The view's centre is on a living enemy within the weapon's range: the crosshair turns red. */
+	bool bAimOnEnemy = false;
 
 	bool bAiming = false;
 	bool bSprinting = false;
@@ -125,6 +127,8 @@ public:
 	void Refresh(const FIronveilHUDViewData& Data, float DeltaSeconds);
 
 	void ShowHitMarker(bool bKilled, bool bHeadshot);
+	/** One shot's damage, floating up from where it hit: red for the head, yellow for the body. */
+	void ShowDamageNumber(const FVector& WorldLocation, float Amount, bool bHeadshot, bool bKilled);
 	void ShowDamageTaken();
 	void AddFeedEntry(const FIronveilFeedEntry& Entry);
 	void ShowCenterMessage(const FText& Message, const FLinearColor& Color);
@@ -153,6 +157,7 @@ private:
 	/** The scope view: a red dot at low magnification, the full scope from ScopeLensMinZoom up, and the zoom level. */
 	void BuildScope(UCanvasPanel* Root);
 	UWidget* BuildHitMarker();
+	void BuildDamageNumbers(UCanvasPanel* Root);
 	UWidget* BuildSpectatePanel();
 
 	void UpdateHealth(const FIronveilHUDViewData& Data, float DeltaSeconds);
@@ -161,7 +166,8 @@ private:
 	void UpdateMatchTimer(float SecondsRemaining);
 	void UpdateSpectating(const FIronveilHUDViewData& Data);
 	void UpdateAmmo(const FIronveilHUDViewData& Data);
-	void UpdateCrosshair(float SpreadDegrees, bool bVisible);
+	void UpdateCrosshair(float SpreadDegrees, bool bVisible, bool bOnEnemy);
+	void UpdateDamageNumbers(float DeltaSeconds);
 	void UpdateScope(const FIronveilHUDViewData& Data);
 	void UpdateTransientEffects(const FIronveilHUDViewData& Data, float DeltaSeconds);
 	void UpdateFeed(float DeltaSeconds);
@@ -284,6 +290,29 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UCanvasPanelSlot>> CrosshairSlots;
 
+	/** The crosshair's light fills inside their outlines, recoloured while it is on an enemy. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UBorder>> CrosshairFills;
+
+	/** A small pool of damage numbers, reused oldest first. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextBlock>> DamageNumberTexts;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UCanvasPanelSlot>> DamageNumberSlots;
+
+	struct FDamageNumberState
+	{
+		FVector WorldLocation = FVector::ZeroVector;
+		/** Spreads numbers from quick shots apart so they do not cover each other. */
+		FVector2D Offset = FVector2D::ZeroVector;
+		float Age = 0.f;
+		float PeakScale = 1.f;
+		bool bHeadshot = false;
+		bool bActive = false;
+	};
+	TArray<FDamageNumberState> DamageNumbers;
+
 	/** The four ticks of the hit marker, recoloured for kills and headshots. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBorder>> HitMarkerTicks;
@@ -347,6 +376,8 @@ private:
 	float HitMarkerTimeLeft = 0.f;
 	float HitMarkerDuration = 0.f;
 	float HitMarkerPeakScale = 1.f;
+	int32 DamageNumbersShown = 0;
+	bool bCrosshairOnEnemy = false;
 	float DamageFlashTimeLeft = 0.f;
 	float DamageIndicatorTimeLeft = 0.f;
 	float CenterMessageTimeLeft = 0.f;

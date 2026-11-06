@@ -6,7 +6,9 @@
 #include "UI/MatchOverlayWidget.h"
 #include "IronveilHUD.generated.h"
 
+class AIronveilCharacter;
 class AIronveilGameState;
+class AIronveilWeapon;
 class AIronveilPlayerController;
 class AIronveilMapInfo;
 class UBagScreenWidget;
@@ -63,6 +65,8 @@ private:
 	AIronveilPlayerController* GetIronveilController() const;
 	void BindToGameState();
 	FIronveilHUDViewData GatherViewData() const;
+	/** Is the view's centre on a living enemy within the weapon's range (traced as the weapon aims)? */
+	bool IsAimOnEnemy(const APlayerController& PlayerController, const AIronveilCharacter& Character, const AIronveilWeapon& Weapon) const;
 	/** Every participant, grouped by team (or one ranked list in free-for-all); bLobby gives the roster style. */
 	FScoreboardView GatherScoreboard(bool bLobby) const;
 	FLobbyView GatherLobbyView() const;

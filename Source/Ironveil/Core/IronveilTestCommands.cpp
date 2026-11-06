@@ -126,6 +126,79 @@ namespace
 		TEXT("Development builds only. 'ironveil.ViewFrom <X> <Y> <Z> <pitch> <yaw>': look through a still camera there; no arguments to stop."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ViewFrom));
 
+	/**
+	 * 'ironveil.GoTo <X> <Y> [<yaw>]': stands the local player's pawn on whatever is under world X, Y (traced down from
+	 * high above), facing yaw, for walks and pictures on a map whose heights are not known by heart. Standalone only:
+	 * a client's server would put the pawn back.
+	 */
+	void GoTo(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		APawn* Pawn = Player ? Player->GetPawn() : nullptr;
+		if (!Pawn || Args.Num() < 2)
+		{
+			return;
+		}
+		const FVector2D Spot(FCString::Atof(*Args[0]), FCString::Atof(*Args[1]));
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(IronveilGoTo), /*bTraceComplex*/ false, Pawn);
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, FVector(Spot, 50000.f), FVector(Spot, -10000.f), ECC_Visibility, QueryParams))
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("GoTo: nothing to stand on at %s."), *Spot.ToString());
+			return;
+		}
+		const float Yaw = Args.Num() >= 3 ? FCString::Atof(*Args[2]) : Pawn->GetActorRotation().Yaw;
+		Pawn->SetActorLocationAndRotation(Hit.ImpactPoint + FVector(0.f, 0.f, Pawn->GetSimpleCollisionHalfHeight() + 5.f), FRotator(0.f, Yaw, 0.f),
+			/*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+		Player->SetControlRotation(FRotator(0.f, Yaw, 0.f));
+		UE_LOG(LogIronveil, Log, TEXT("GoTo: standing at %s."), *Hit.ImpactPoint.ToString());
+	}
+
+	/**
+	 * 'ironveil.AimAt [head|body]': turns the local player's view so the crosshair is on the nearest living enemy's head
+	 * (or chest). The camera swings with the view, so call it twice a moment apart for an exact aim.
+	 */
+	void AimAt(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Viewer = Player ? Player->GetPawn() : nullptr;
+		if (!Viewer)
+		{
+			return;
+		}
+		const AIronveilCharacter* Nearest = nullptr;
+		for (TActorIterator<AIronveilCharacter> It(World); It; ++It)
+		{
+			if (It->IsAlive() && AIronveilPlayerState::AreHostile(Viewer, *It)
+				&& (!Nearest || FVector::DistSquared(It->GetActorLocation(), Viewer->GetActorLocation()) < FVector::DistSquared(Nearest->GetActorLocation(), Viewer->GetActorLocation())))
+			{
+				Nearest = *It;
+			}
+		}
+		if (!Nearest)
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("AimAt: no living enemy."));
+			return;
+		}
+		const FName Bone = Args.IsValidIndex(0) && Args[0] == TEXT("body") ? FName(TEXT("spine_03")) : FName(TEXT("head"));
+		const FVector Target = Nearest->GetMesh()->GetSocketLocation(Bone);
+		FVector CameraLocation;
+		FRotator CameraRotation;
+		Player->GetPlayerViewPoint(CameraLocation, CameraRotation);
+		Player->SetControlRotation((Target - CameraLocation).Rotation());
+		UE_LOG(LogIronveil, Log, TEXT("AimAt: %s's %s."), *Nearest->GetName(), *Bone.ToString());
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdAimAt(
+		TEXT("ironveil.AimAt"),
+		TEXT("Development builds only. 'ironveil.AimAt [head|body]': put the crosshair on the nearest living enemy's head or chest."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AimAt));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdGoTo(
+		TEXT("ironveil.GoTo"),
+		TEXT("Development builds only. 'ironveil.GoTo <X> <Y> [<yaw>]': stand the local player on the ground there."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GoTo));
+
 	TAutoConsoleVariable<FString> CVarTestCommands(
 		TEXT("ironveil.TestCommands"),
 		TEXT(""),
