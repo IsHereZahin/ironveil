@@ -1,0 +1,102 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "SceneTypes.h"
+
+class UMaterial;
+class UMaterialExpression;
+class UTexture2D;
+
+/** A material graph pin: an expression and which of its outputs to use. */
+struct FIronveilMaterialPin
+{
+	UMaterialExpression* Expression = nullptr;
+	int32 Output = 0;
+};
+
+/**
+ * Builds a material's graph in code for the generated maps' art (IronveilMapArt, IronveilMapFoliage): constants,
+ * parameters, textures, maths and the outputs, laid out in columns so the graph can still be read in the editor.
+ */
+class FIronveilMaterialGraph
+{
+public:
+	using FPin = FIronveilMaterialPin;
+
+	explicit FIronveilMaterialGraph(UMaterial& InMaterial) : Material(InMaterial) {}
+
+	FPin Scalar(float Value);
+	FPin Color(const FLinearColor& Value);
+	FPin ScalarParameter(FName Name, float Default);
+	FPin ColorParameter(FName Name, const FLinearColor& Default);
+	/** A texture's RGB (output 0); its R, G, B, A are outputs 1 to 4. */
+	FPin Texture(UTexture2D* Texture, const FPin& UV, bool bNormalMap = false);
+	FPin TextureParameter(FName Name, UTexture2D* Default, const FPin& UV);
+	FPin TexCoord(int32 Index = 0);
+	FPin WorldPosition();
+	FPin VertexNormal();
+	FPin VertexColor();
+	FPin CameraPosition();
+	FPin Time();
+	/** 1 on a two-sided material's front faces, -1 on its back faces. */
+	FPin TwoSidedSign();
+	/**
+	 * A normal for two-sided leaves and grass: the vertex normal on both faces (instead of turned away on the back), so
+	 * a leaf or blade seen from behind is lit like its front rather than black.
+	 */
+	FPin BothSidesNormal();
+
+	FPin Mask(const FPin& In, bool R, bool G, bool B = false, bool A = false);
+	FPin Mul(const FPin& A, const FPin& B);
+	FPin Add(const FPin& A, const FPin& B);
+	FPin Sub(const FPin& A, const FPin& B);
+	FPin Div(const FPin& A, const FPin& B);
+	FPin Max(const FPin& A, const FPin& B);
+	FPin Append(const FPin& A, const FPin& B);
+	FPin Dot(const FPin& A, const FPin& B);
+	FPin Distance(const FPin& A, const FPin& B);
+	FPin Lerp(const FPin& A, const FPin& B, const FPin& Alpha);
+	/** 1 where X >= Y, else 0. */
+	FPin Step(const FPin& Y, const FPin& X);
+	FPin Abs(const FPin& In);
+	FPin Frac(const FPin& In);
+	FPin Saturate(const FPin& In);
+	FPin OneMinus(const FPin& In);
+	/** sin(In) with In in radians. */
+	FPin Sin(const FPin& In);
+	FPin Power(const FPin& Base, float Exponent);
+	FPin Panner(const FPin& Coordinate, float SpeedX, float SpeedY);
+	FPin Fresnel(float Exponent);
+
+	/** A slow variation in (1 - Strength)..(1 + Strength) from the macro texture, by world XY every 64 m. */
+	FPin MacroVariation(UTexture2D* Macro, float Strength);
+	/** Sway for leaves and grass: an offset along the wind (cm), Weight 0 (rooted) to 1, Amplitude at full weight. */
+	FPin Wind(const FPin& Weight, float Amplitude, float Speed, float Scale);
+
+	void Output(const FPin& Pin, EMaterialProperty Property);
+
+	bool bOk = true;
+
+private:
+	template <typename T>
+	T* New();
+
+	template <typename T>
+	FPin Binary(const FPin& A, const FPin& B);
+
+	template <typename T>
+	FPin Unary(const FPin& In);
+
+	UMaterial& Material;
+	int32 Cursor = 0;
+};
+
+namespace IronveilMapMaterials
+{
+	/** A fresh material asset at Root/Name, with full float precision (world-position maths on phones). */
+	UMaterial* New(const FString& Root, const FString& Name);
+	/** Marks a material for instanced meshes (cooked builds need it said up front). */
+	void UseOnInstances(UMaterial* Material);
+	/** Compiles and saves it; null if a connection failed. */
+	UMaterial* Finish(UMaterial* Material, const FIronveilMaterialGraph& Graph);
+}

@@ -50,6 +50,11 @@ int32 FIronveilMeshBuilder::AddVertex(const FVector3f& Position, const FVector3f
 	return Vertices.Num() - 1;
 }
 
+void FIronveilMeshBuilder::SetTangent(int32 Vertex, const FVector3f& Tangent)
+{
+	Vertices[Vertex].Tangent = Tangent;
+}
+
 void FIronveilMeshBuilder::AddTriangle(int32 Section, int32 A, int32 B, int32 C, const FVector3f& Facing)
 {
 	// The engine takes (C - A) x (B - A) as a triangle's front.
@@ -240,6 +245,7 @@ void FIronveilMeshBuilder::Append(const FIronveilMeshBuilder& Other, const FTran
 		FVertex& Copy = Vertices.Add_GetRef(Vertex);
 		Copy.Position = Transform.TransformPosition(Vertex.Position);
 		Copy.Normal = Transform.TransformVectorNoScale(Vertex.Normal);
+		Copy.Tangent = Transform.TransformVectorNoScale(Vertex.Tangent);
 	}
 	for (int32 Section = 0; Section < Other.SectionIndices.Num(); ++Section)
 	{
@@ -297,10 +303,19 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 		Positions[VertexID] = Vertex.Position;
 		const FVertexInstanceID Instance = Description.CreateVertexInstance(VertexID);
 		Normals[Instance] = Vertex.Normal;
-		// Any tangent square to the normal: the generated materials use no normal maps on these meshes.
-		const FVector3f Helper = FMath::Abs(Vertex.Normal.Z) < 0.9f ? FVector3f::UpVector : FVector3f::ForwardVector;
-		Tangents[Instance] = FVector3f::CrossProduct(Helper, Vertex.Normal).GetSafeNormal();
-		BinormalSigns[Instance] = 1.f;
+		if (!Vertex.Tangent.IsNearlyZero())
+		{
+			// The given direction made square to the normal; the bitangent follows the texture's V (DirectX-style maps).
+			Tangents[Instance] = (Vertex.Tangent - Vertex.Normal * FVector3f::DotProduct(Vertex.Tangent, Vertex.Normal)).GetSafeNormal();
+			BinormalSigns[Instance] = -1.f;
+		}
+		else
+		{
+			// Any tangent square to the normal, for meshes whose materials use no normal maps.
+			const FVector3f Helper = FMath::Abs(Vertex.Normal.Z) < 0.9f ? FVector3f::UpVector : FVector3f::ForwardVector;
+			Tangents[Instance] = FVector3f::CrossProduct(Helper, Vertex.Normal).GetSafeNormal();
+			BinormalSigns[Instance] = 1.f;
+		}
 		Colors[Instance] = FVector4f(Vertex.Color.R, Vertex.Color.G, Vertex.Color.B, Vertex.Color.A);
 		UVs.Set(Instance, 0, Vertex.UV);
 		Instances.Add(Instance);
@@ -319,7 +334,8 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 }
 
 UStaticMesh* IronveilMeshAssets::SaveStaticMesh(const FString& PackageName, const TArray<const FIronveilMeshBuilder*>& LODs, const TArray<float>& ScreenSizes,
-	const TArray<UMaterialInterface*>& SectionMaterials, EIronveilMeshCollision Collision, const FIronveilMeshCollisionShapes& Shapes, int32 CollisionSections)
+	const TArray<UMaterialInterface*>& SectionMaterials, EIronveilMeshCollision Collision, const FIronveilMeshCollisionShapes& Shapes, int32 CollisionSections,
+	bool bFullPrecisionUVs)
 {
 	UPackage* Package = LODs.Num() > 0 ? IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension()) : nullptr;
 	if (!Package)
@@ -340,7 +356,7 @@ UStaticMesh* IronveilMeshAssets::SaveStaticMesh(const FString& PackageName, cons
 		Source.BuildSettings.bRecomputeTangents = false;
 		Source.BuildSettings.bGenerateLightmapUVs = false;
 		Source.BuildSettings.bRemoveDegenerates = true;
-		Source.BuildSettings.bUseFullPrecisionUVs = false;
+		Source.BuildSettings.bUseFullPrecisionUVs = bFullPrecisionUVs;
 		Source.ScreenSize.Default = ScreenSizes.IsValidIndex(LOD) ? ScreenSizes[LOD] : 0.f;
 		FMeshDescription* Description = Mesh->CreateMeshDescription(LOD);
 		LODs[LOD]->ToMeshDescription(*Description);

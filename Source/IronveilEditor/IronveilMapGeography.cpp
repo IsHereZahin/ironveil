@@ -13,6 +13,8 @@
 namespace
 {
 	const FString TerrainRoot = TEXT("/Game/Maps/BengalDelta/Terrain");
+	/** The map picture's contour interval (cm). */
+	constexpr float MapContourStep = 500.f;
 
 	float Hash(int32 X, int32 Y, int32 Seed)
 	{
@@ -161,6 +163,22 @@ namespace
 		{ { 1620.0, 1890.0 }, 150.0, 2400.f },
 		{ { 1290.0, 1880.0 }, 140.0, 1900.f },
 		{ { 1150.0, 1760.0 }, 110.0, 1400.f },
+	};
+
+	/**
+	 * Hills over the open country between the places: the eastern ridge between the fort and the coast, a knoll south of
+	 * Old Town, one north-west of the Jamuna's bend and one between the brick fields and the Sundarbans.
+	 */
+	const FHill CountryHills[] = {
+		{ { 1735.0, 985.0 }, 120.0, 1900.f },
+		{ { 1800.0, 1090.0 }, 150.0, 2900.f },
+		{ { 1850.0, 1220.0 }, 135.0, 3200.f },
+		{ { 1790.0, 1345.0 }, 125.0, 2400.f },
+		{ { 1700.0, 1135.0 }, 95.0, 1500.f },
+		{ { 1350.0, 930.0 }, 135.0, 1700.f },
+		{ { 1440.0, 1010.0 }, 90.0, 1000.f },
+		{ { 715.0, 1880.0 }, 120.0, 2000.f },
+		{ { 760.0, 700.0 }, 80.0, 900.f },
 	};
 
 	struct FPaddy
@@ -380,11 +398,63 @@ void FIronveilMapGeography::BuildRoads()
 	};
 }
 
+double FIronveilMapGeography::ReliefWeight(const FVector2D& P, double PlaceReach) const
+{
+	// Full in the open country; nothing on the places' level ground, the river and channel banks, the coast, the
+	// swamp and the paddy fields, which stay flat as the delta is.
+	double Weight = 1.0;
+	for (const FLevelledArea& Area : Levelled)
+	{
+		const double DX = FMath::Max(FMath::Abs(P.X - Area.Center.X) - Area.HalfSize.X, 0.0);
+		const double DY = FMath::Max(FMath::Abs(P.Y - Area.Center.Y) - Area.HalfSize.Y, 0.0);
+		Weight *= SmoothStep(Area.Feather * 0.5, Area.Feather + PlaceReach, FMath::Sqrt(DX * DX + DY * DY));
+	}
+	Weight *= SmoothStep(20.0, 150.0, RiverDistance(P));
+	Weight *= SmoothStep(40.0, 230.0, -SeaDistance(P));
+	Weight *= 1.0 - RectangleWeight(P, FVector2D(375.0, 425.0), FVector2D(390.0, 240.0), 120.0);
+	for (const FPaddy& Field : PaddyFields)
+	{
+		Weight *= 1.0 - RectangleWeight(P, (Field.Min + Field.Max) * 0.5, (Field.Max - Field.Min) * 0.5, 45.0);
+	}
+	for (const FVector3d& Pond : Ponds)
+	{
+		Weight *= SmoothStep(Pond.Z, Pond.Z + 45.0, FVector2D::Distance(P, FVector2D(Pond.X, Pond.Y)));
+	}
+	return Weight;
+}
+
 float FIronveilMapGeography::RawHeight(const FVector2D& P) const
 {
 	const double X = P.X;
 	const double Y = P.Y;
 	double Height = 300.0 + 260.0 * (Fbm(X / 260.0, Y / 260.0, 4, 1) - 0.5) + 120.0 * FMath::Clamp(Y / MapSize, 0.0, 1.0);
+
+	// Rolling country: broad swells and hollows 300-400 m across (about 8 m either way), smaller rises on them and
+	// a little unevenness underfoot, faded out round the places and the water.
+	const double Relief = ReliefWeight(P, 110.0);
+	if (Relief > 0.0)
+	{
+		double Rolling = 1600.0 * (Fbm(X / 360.0, Y / 360.0, 3, 21) - 0.5) + 420.0 * (Fbm(X / 115.0, Y / 115.0, 3, 22) - 0.5)
+			+ 70.0 * (Fbm(X / 30.0, Y / 30.0, 2, 23) - 0.5);
+		// Hollows stay shallow (the land under them is low already), the swells keep their full height.
+		if (Rolling < 0.0)
+		{
+			Rolling *= 0.45;
+		}
+		Height += Relief * Rolling;
+	}
+	const double HillWeight = ReliefWeight(P, 40.0);
+	if (HillWeight > 0.0)
+	{
+		for (const FHill& Hill : CountryHills)
+		{
+			const double Distance = FVector2D::Distance(P, Hill.Center) / Hill.Radius;
+			if (Distance < 1.0)
+			{
+				Height += HillWeight * Hill.Height * (0.5 + 0.5 * FMath::Cos(PI * Distance)) * (0.8 + 0.4 * Fbm(X / 60.0, Y / 60.0, 2, 24));
+			}
+		}
+	}
 
 	// The Sundarbans lie just above the water.
 	const double Swamp = RectangleWeight(P, FVector2D(375.0, 425.0), FVector2D(390.0, 240.0), 90.0);
@@ -414,7 +484,8 @@ float FIronveilMapGeography::RawHeight(const FVector2D& P) const
 		Height += Ridge * (2000.0 + 1800.0 * Fbm(X / 140.0, Y / 140.0, 3, 4)) + FMath::Clamp(Beyond, 0.0, 500.0) * 9.0;
 	}
 
-	return static_cast<float>(Height);
+	// Dry land everywhere the rivers, ponds and sea are not cut in later: no puddles in the hollows.
+	return static_cast<float>(FMath::Max(Height, 60.0));
 }
 
 float FIronveilMapGeography::NaturalHeight(const FVector2D& P) const
@@ -606,7 +677,7 @@ void FIronveilMapGeography::BuildHeights()
 			Dirt = FMath::Max(Dirt, RectangleWeight(P, FVector2D(1525.0, 470.0), FVector2D(170.0, 170.0), 20.0) * 0.75);
 			Dirt = FMath::Max(Dirt, RectangleWeight(P, FVector2D(1240.0, 1275.0), FVector2D(210.0, 175.0), 20.0) * 0.65);
 			Dirt = FMath::Max(Dirt, RectangleWeight(P, FVector2D(1580.0, 1250.0), FVector2D(65.0, 55.0), 10.0) * 0.5);
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, FVector2D(1500.0, 1720.0), FVector2D(420.0, 230.0), 60.0) * 0.22);
+			Dirt = FMath::Max(Dirt, RectangleWeight(P, FVector2D(1500.0, 1720.0), FVector2D(420.0, 230.0), 60.0) * 0.07);
 			double RoadEdge = 0.0;
 			if (RoadIndex.Nearest(P, RoadEdge, T))
 			{
@@ -728,7 +799,12 @@ namespace
 				const float DNorth = (Geography.GridHeight(IX, IY + Stride) - Geography.GridHeight(IX, IY - Stride)) / static_cast<float>(2.0 * Stride * Spacing * 100.0);
 				const FVector3f Normal(-DNorth, -DEast, 1.f);
 				const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres) - CenterWorld;
-				Indices[Y * Side + X] = Mesh.AddVertex(FVector3f(World.X, World.Y, Height), Normal, Geography.GroundWeights(Metres));
+				// UVs and tangent along world X and Y (the material samples by world position), so ground normal maps
+				// light the right way; the UVs stay small for precision and only steer the tangents.
+				const int32 Vertex = Mesh.AddVertex(FVector3f(World.X, World.Y, Height), Normal, Geography.GroundWeights(Metres),
+					FVector2f(static_cast<float>(World.X / 10000.0), static_cast<float>(World.Y / 10000.0)));
+				Mesh.SetTangent(Vertex, FVector3f::ForwardVector);
+				Indices[Y * Side + X] = Vertex;
 			}
 		}
 		for (int32 Y = 0; Y < Quads; ++Y)
@@ -902,8 +978,18 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 				const float DX = (Geography.HeightAt(P + FVector2D(Step, 0.0)) - Geography.HeightAt(P - FVector2D(Step, 0.0))) / static_cast<float>(Step * 200.0) * 3.f;
 				const float DY = (Geography.HeightAt(P + FVector2D(0.0, Step)) - Geography.HeightAt(P - FVector2D(0.0, Step))) / static_cast<float>(Step * 200.0) * 3.f;
 				const FVector3f Normal = FVector3f(-DX, -DY, 1.f).GetSafeNormal();
-				const float Shade = FMath::Clamp(0.55f + 0.5f * FVector3f::DotProduct(Normal, Light), 0.55f, 1.15f);
+				const float Shade = FMath::Clamp(0.5f + 0.56f * FVector3f::DotProduct(Normal, Light), 0.5f, 1.18f);
 				Color = Color * Shade;
+				// Contour lines every 5 m, every fifth one stronger, where the height steps across one between pixels.
+				const float East = Geography.HeightAt(P + FVector2D(MetresPerPixel, 0.0));
+				const float South = Geography.HeightAt(P - FVector2D(0.0, MetresPerPixel));
+				const int32 Band = FMath::FloorToInt(Height / MapContourStep);
+				const int32 BandEast = FMath::FloorToInt(East / MapContourStep);
+				const int32 BandSouth = FMath::FloorToInt(South / MapContourStep);
+				if (BandEast != Band || BandSouth != Band)
+				{
+					Color = Color * ((FMath::Max3(Band, BandEast, BandSouth) % 5) == 0 ? 0.72f : 0.86f);
+				}
 				// A dark line along the water's edge.
 				if (Height < 25.f)
 				{

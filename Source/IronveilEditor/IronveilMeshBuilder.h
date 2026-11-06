@@ -19,11 +19,15 @@ public:
 		FVector3f Normal = FVector3f::UpVector;
 		FVector2f UV = FVector2f::ZeroVector;
 		FLinearColor Color = FLinearColor::White;
+		/** The direction the texture's U runs along the surface, for normal maps; zero picks any direction. */
+		FVector3f Tangent = FVector3f::ZeroVector;
 	};
 
 	explicit FIronveilMeshBuilder(int32 SectionCount = 1);
 
 	int32 AddVertex(const FVector3f& Position, const FVector3f& Normal, const FLinearColor& Color = FLinearColor::White, const FVector2f& UV = FVector2f::ZeroVector);
+	/** Sets a vertex's tangent (see FVertex::Tangent). */
+	void SetTangent(int32 Vertex, const FVector3f& Tangent);
 	/** A triangle seen from the side Facing points to (its winding is chosen to match). */
 	void AddTriangle(int32 Section, int32 A, int32 B, int32 C, const FVector3f& Facing);
 	/** A quad A-B-C-D (in order round its edge) seen from Facing. */
@@ -89,9 +93,9 @@ namespace IronveilMeshAssets
 	/**
 	 * Saves the builders as one static mesh asset (LODs[0] is the full detail), each section with its material, each
 	 * LOD shown from its screen size down. With Exact collision, only the first CollisionSections sections collide
-	 * (all of them when negative). Returns null on failure.
+	 * (all of them when negative). bFullPrecisionUVs keeps long UV runs exact (a road's markings). Returns null on failure.
 	 */
 	UStaticMesh* SaveStaticMesh(const FString& PackageName, const TArray<const FIronveilMeshBuilder*>& LODs, const TArray<float>& ScreenSizes,
 		const TArray<UMaterialInterface*>& SectionMaterials, EIronveilMeshCollision Collision, const FIronveilMeshCollisionShapes& Shapes = FIronveilMeshCollisionShapes(),
-		int32 CollisionSections = -1);
+		int32 CollisionSections = -1, bool bFullPrecisionUVs = false);
 }

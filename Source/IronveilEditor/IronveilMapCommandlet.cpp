@@ -10,6 +10,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "EditorWorldUtils.h"
 #include "Engine/CollisionProfile.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/TargetPoint.h"
@@ -20,14 +21,19 @@
 #include "GameFramework/WorldSettings.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
+#include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
+#include "IronveilMapPhotos.h"
 #include "IronveilMapPlaces.h"
 #include "IronveilMeshBuilder.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
+#include "World/IronveilGroundCover.h"
 #include "World/IronveilMapInfo.h"
 
 namespace
@@ -94,6 +100,33 @@ namespace
 		{
 			Settings->bForceNoPrecomputedLighting = true;
 		}
+	}
+
+	/**
+	 * A gentle grade over the whole map: a touch more contrast, a slightly warm sun and a soft vignette, so the
+	 * photographed ground and the generated plants sit together like one scene.
+	 */
+	void PlacePostProcess(UWorld& World)
+	{
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		APostProcessVolume* Volume = World.SpawnActor<APostProcessVolume>(APostProcessVolume::StaticClass(), FTransform::Identity, Parameters);
+		Volume->bUnbound = true;
+		FPostProcessSettings& Settings = Volume->Settings;
+		Settings.bOverride_ColorContrast = true;
+		Settings.ColorContrast = FVector4(1.06, 1.06, 1.06, 1.0);
+		Settings.bOverride_ColorSaturation = true;
+		Settings.ColorSaturation = FVector4(0.96, 0.96, 0.96, 1.0);
+		Settings.bOverride_WhiteTemp = true;
+		Settings.WhiteTemp = 6100.f;
+		Settings.bOverride_AutoExposureBias = true;
+		Settings.AutoExposureBias = -0.25f;
+		Settings.bOverride_VignetteIntensity = true;
+		Settings.VignetteIntensity = 0.32f;
+		Settings.bOverride_BloomIntensity = true;
+		Settings.BloomIntensity = 0.4f;
+		Volume->SetActorLabel(TEXT("BD_PostProcess"));
+		Volume->SetFolderPath(TEXT("BengalDelta"));
 	}
 
 	AStaticMeshActor* PlaceMesh(UWorld& World, UStaticMesh* Mesh, const FVector& Location, const FString& Label, const FString& Folder, bool bCollide)
@@ -319,6 +352,18 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 {
 	const bool bNavigation = !Params.Contains(TEXT("-NoNavigation"));
 	const double Start = FPlatformTime::Seconds();
+	// The photographs come from Epic's Starter Content where this machine has it (-StarterContent=<its Content
+	// folder>, or the engine's own samples); otherwise the copies already in the project are used.
+	FString StarterContent;
+	if (!FParse::Value(*Params, TEXT("StarterContent="), StarterContent))
+	{
+		StarterContent = FPaths::EngineDir() / TEXT("../Samples/StarterContent/Content");
+	}
+	IronveilMapPhotos::Mount(StarterContent);
+	ON_SCOPE_EXIT
+	{
+		IronveilMapPhotos::Unmount();
+	};
 	const FIronveilMapGeography Geography;
 	UE_LOG(LogIronveilContent, Display, TEXT("Bengal Delta: geography ready (%.1f s)."), FPlatformTime::Seconds() - Start);
 
@@ -397,13 +442,20 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		Info->WaterHeight = FIronveilMapGeography::WaterLevel;
 		Info->SetActorLabel(TEXT("BD_MapInfo"));
 
+		AIronveilGroundCover* GroundCover = World.SpawnActor<AIronveilGroundCover>(AIronveilGroundCover::StaticClass(), FTransform::Identity, Parameters);
+		IronveilMapFoliage::BakeGroundCover(Kit, Art.GroundCover, *GroundCover);
+		GroundCover->SetActorLabel(TEXT("BD_GroundCover"));
+		GroundCover->SetFolderPath(TEXT("BengalDelta"));
+		PlacePostProcess(World);
+
 		if (bNavigation)
 		{
-			ANavMeshBoundsVolume* Bounds = World.SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), FTransform(FVector(0.f, 0.f, 2000.f)), Parameters);
+			// From under the river beds to over the highest hilltops.
+			ANavMeshBoundsVolume* Bounds = World.SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), FTransform(FVector(0.f, 0.f, 3000.f)), Parameters);
 			UCubeBuilder* Builder = NewObject<UCubeBuilder>();
 			Builder->X = WorldSize;
 			Builder->Y = WorldSize;
-			Builder->Z = 7000.f;
+			Builder->Z = 9000.f;
 			UActorFactory::CreateBrushForVolumeActor(Bounds, Builder);
 			Bounds->SetActorLabel(TEXT("BD_NavBounds"));
 			BuildNavigation(World);

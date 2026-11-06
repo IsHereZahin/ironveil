@@ -3,32 +3,11 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilMapFoliage.h"
+#include "IronveilMapMaterialGraph.h"
+#include "IronveilMapPhotos.h"
 #include "IronveilMeshBuilder.h"
-#include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionAbs.h"
-#include "Materials/MaterialExpressionAdd.h"
-#include "Materials/MaterialExpressionAppendVector.h"
-#include "Materials/MaterialExpressionComponentMask.h"
-#include "Materials/MaterialExpressionConstant.h"
-#include "Materials/MaterialExpressionConstant3Vector.h"
-#include "Materials/MaterialExpressionDivide.h"
-#include "Materials/MaterialExpressionFresnel.h"
-#include "Materials/MaterialExpressionLinearInterpolate.h"
-#include "Materials/MaterialExpressionMax.h"
-#include "Materials/MaterialExpressionMultiply.h"
-#include "Materials/MaterialExpressionPanner.h"
-#include "Materials/MaterialExpressionPower.h"
-#include "Materials/MaterialExpressionSaturate.h"
-#include "Materials/MaterialExpressionScalarParameter.h"
-#include "Materials/MaterialExpressionStep.h"
-#include "Materials/MaterialExpressionSubtract.h"
-#include "Materials/MaterialExpressionTextureSample.h"
-#include "Materials/MaterialExpressionTextureSampleParameter2D.h"
-#include "Materials/MaterialExpressionVectorParameter.h"
-#include "Materials/MaterialExpressionVertexColor.h"
-#include "Materials/MaterialExpressionVertexNormalWS.h"
-#include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
@@ -263,6 +242,34 @@ namespace
 		return FLinearColor(Value, Value, Value);
 	}
 
+	/**
+	 * A paved road's markings across its width (U, edge to edge) and 9 m along it (V): R white paint (edge lines and a
+	 * 3 m centre dash every 9 m, flaking), G the darker worn wheel tracks, B the crumbled edges.
+	 */
+	FLinearColor RoadLinesPixel(float U, float V)
+	{
+		const bool bEdgeLine = (U > 0.035f && U < 0.065f) || (U > 0.935f && U < 0.965f);
+		const bool bCentreDash = FMath::Abs(U - 0.5f) < 0.013f && V < 0.34f;
+		const float Flake = TileNoise(U * 64.f, V * 64.f, 64, 161);
+		const float Paint = (bEdgeLine || bCentreDash) ? (Flake > 0.2f ? 1.f : 0.35f) : 0.f;
+		const float Wear = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.27f) / 0.09f, 1.f - FMath::Abs(U - 0.73f) / 0.09f), 0.f, 1.f);
+		const float Edge = FMath::Clamp(FMath::Max(1.f - U / 0.04f, (U - 0.96f) / 0.04f), 0.f, 1.f) * (0.55f + 0.45f * TileNoise(U * 32.f, V * 32.f, 32, 162));
+		return FLinearColor(Paint, Wear, Edge);
+	}
+
+	/** A dirt track across its width (U) and 9 m along it (V): R the wheel ruts, G grass down the middle and the verges, B puddles in the ruts. */
+	FLinearColor TrackPixel(float U, float V)
+	{
+		const float Wobble = (TileNoise(V * 8.f, 0.5f, 8, 171) - 0.5f) * 0.05f;
+		const float Rut = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.28f - Wobble) / 0.085f, 1.f - FMath::Abs(U - 0.72f - Wobble) / 0.085f), 0.f, 1.f);
+		const float Patchy = TileNoise(U * 16.f, V * 16.f, 16, 172);
+		const float Middle = 1.f - FMath::SmoothStep(0.05f, 0.11f, FMath::Abs(U - 0.5f - Wobble));
+		const float Verge = FMath::SmoothStep(0.86f, 0.98f, FMath::Abs(U - 0.5f) * 2.f);
+		const float Grass = FMath::Clamp(FMath::Max(Middle, Verge) * (0.5f + 0.65f * Patchy), 0.f, 1.f);
+		const float Puddle = FMath::SmoothStep(0.68f, 0.76f, TileNoise(U * 6.f, V * 6.f, 6, 173)) * FMath::Clamp(Rut * 1.5f, 0.f, 1.f);
+		return FLinearColor(Rut, Grass, Puddle);
+	}
+
 	/** 8 m: small waves, as a tangent-space normal map. */
 	TArray<FLinearColor> DrawWaterNormals(int32 Size)
 	{
@@ -295,213 +302,24 @@ namespace
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------
-	// Material graphs built in code. A pin is an expression and which of its outputs to use.
+	// Materials, built with FIronveilMaterialGraph.
 
-	struct FPin
-	{
-		UMaterialExpression* Expression = nullptr;
-		int32 Output = 0;
-	};
-
-	class FGraph
-	{
-	public:
-		explicit FGraph(UMaterial& InMaterial) : Material(InMaterial) {}
-
-		template <typename T>
-		T* New()
-		{
-			// Laid out in columns, so the graph can be read in the editor.
-			Cursor += 60;
-			return Cast<T>(UMaterialEditingLibrary::CreateMaterialExpression(&Material, T::StaticClass(), -600 - (Cursor / 1200) * 300, Cursor % 1200));
-		}
-
-		FPin Scalar(float Value)
-		{
-			auto* Node = New<UMaterialExpressionConstant>();
-			Node->R = Value;
-			return { Node };
-		}
-
-		FPin Color(const FLinearColor& Value)
-		{
-			auto* Node = New<UMaterialExpressionConstant3Vector>();
-			Node->Constant = Value;
-			return { Node };
-		}
-
-		FPin ScalarParameter(FName Name, float Default)
-		{
-			auto* Node = New<UMaterialExpressionScalarParameter>();
-			Node->ParameterName = Name;
-			Node->DefaultValue = Default;
-			return { Node };
-		}
-
-		FPin ColorParameter(FName Name, const FLinearColor& Default)
-		{
-			auto* Node = New<UMaterialExpressionVectorParameter>();
-			Node->ParameterName = Name;
-			Node->DefaultValue = Default;
-			return { Node };
-		}
-
-		/** A texture's RGB (output 0); its R, G, B, A are outputs 1 to 4. */
-		FPin Texture(UTexture2D* Texture, const FPin& UV, bool bNormalMap = false)
-		{
-			auto* Node = New<UMaterialExpressionTextureSample>();
-			Node->Texture = Texture;
-			Node->SamplerType = bNormalMap ? SAMPLERTYPE_Normal : (Texture && !Texture->SRGB ? SAMPLERTYPE_LinearColor : SAMPLERTYPE_Color);
-			Node->Coordinates.Connect(UV.Output, UV.Expression);
-			return { Node };
-		}
-
-		FPin TextureParameter(FName Name, UTexture2D* Default, const FPin& UV)
-		{
-			auto* Node = New<UMaterialExpressionTextureSampleParameter2D>();
-			Node->ParameterName = Name;
-			Node->Texture = Default;
-			Node->SamplerType = SAMPLERTYPE_Color;
-			Node->Coordinates.Connect(UV.Output, UV.Expression);
-			return { Node };
-		}
-
-		FPin WorldPosition() { return { New<UMaterialExpressionWorldPosition>() }; }
-		FPin VertexNormal() { return { New<UMaterialExpressionVertexNormalWS>() }; }
-		FPin VertexColor() { return { New<UMaterialExpressionVertexColor>() }; }
-
-		FPin Mask(const FPin& In, bool R, bool G, bool B = false, bool A = false)
-		{
-			auto* Node = New<UMaterialExpressionComponentMask>();
-			Node->Input.Connect(In.Output, In.Expression);
-			Node->R = R;
-			Node->G = G;
-			Node->B = B;
-			Node->A = A;
-			return { Node };
-		}
-
-		template <typename T>
-		FPin Binary(const FPin& A, const FPin& B)
-		{
-			auto* Node = New<T>();
-			Node->A.Connect(A.Output, A.Expression);
-			Node->B.Connect(B.Output, B.Expression);
-			return { Node };
-		}
-
-		FPin Mul(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionMultiply>(A, B); }
-		FPin Add(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionAdd>(A, B); }
-		FPin Sub(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionSubtract>(A, B); }
-		FPin Div(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionDivide>(A, B); }
-		FPin Max(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionMax>(A, B); }
-		FPin Append(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionAppendVector>(A, B); }
-
-		FPin Lerp(const FPin& A, const FPin& B, const FPin& Alpha)
-		{
-			auto* Node = New<UMaterialExpressionLinearInterpolate>();
-			Node->A.Connect(A.Output, A.Expression);
-			Node->B.Connect(B.Output, B.Expression);
-			Node->Alpha.Connect(Alpha.Output, Alpha.Expression);
-			return { Node };
-		}
-
-		/** 1 where X >= Y, else 0. */
-		FPin Step(const FPin& Y, const FPin& X)
-		{
-			auto* Node = New<UMaterialExpressionStep>();
-			Node->Y.Connect(Y.Output, Y.Expression);
-			Node->X.Connect(X.Output, X.Expression);
-			return { Node };
-		}
-
-		FPin Abs(const FPin& In)
-		{
-			auto* Node = New<UMaterialExpressionAbs>();
-			Node->Input.Connect(In.Output, In.Expression);
-			return { Node };
-		}
-
-		FPin Saturate(const FPin& In)
-		{
-			auto* Node = New<UMaterialExpressionSaturate>();
-			Node->Input.Connect(In.Output, In.Expression);
-			return { Node };
-		}
-
-		FPin Power(const FPin& Base, float Exponent)
-		{
-			auto* Node = New<UMaterialExpressionPower>();
-			Node->Base.Connect(Base.Output, Base.Expression);
-			Node->ConstExponent = Exponent;
-			return { Node };
-		}
-
-		FPin Panner(const FPin& Coordinate, float SpeedX, float SpeedY)
-		{
-			auto* Node = New<UMaterialExpressionPanner>();
-			Node->Coordinate.Connect(Coordinate.Output, Coordinate.Expression);
-			Node->SpeedX = SpeedX;
-			Node->SpeedY = SpeedY;
-			return { Node };
-		}
-
-		FPin Fresnel(float Exponent)
-		{
-			auto* Node = New<UMaterialExpressionFresnel>();
-			Node->Exponent = Exponent;
-			return { Node };
-		}
-
-		void Output(const FPin& Pin, EMaterialProperty Property)
-		{
-			const TArray<FExpressionOutput>& Outputs = Pin.Expression->GetOutputs();
-			const FString Name = Outputs.IsValidIndex(Pin.Output) ? Outputs[Pin.Output].OutputName.ToString() : FString();
-			bOk &= UMaterialEditingLibrary::ConnectMaterialProperty(Pin.Expression, Name, Property);
-		}
-
-		/** A slow variation in 0.85..1.15 from the macro texture, by world XY. */
-		FPin MacroVariation(UTexture2D* Macro, float Strength)
-		{
-			const FPin UV = Div(Mask(WorldPosition(), true, true), Scalar(6400.f));
-			const FPin Value = { Texture(Macro, UV).Expression, 1 };
-			return Add(Scalar(1.f - Strength), Mul(Value, Scalar(Strength * 2.f)));
-		}
-
-		bool bOk = true;
-
-	private:
-		UMaterial& Material;
-		int32 Cursor = 0;
-	};
+	using FPin = FIronveilMaterialPin;
+	using FGraph = FIronveilMaterialGraph;
 
 	UMaterial* NewMaterial(const FString& Name)
 	{
-		UPackage* Package = IronveilEditorAssets::MakeFreshPackage(IronveilMapArt::ArtRoot / Name, FPackageName::GetAssetPackageExtension());
-		UMaterial* Material = Package ? NewObject<UMaterial>(Package, *Name, RF_Public | RF_Standalone) : nullptr;
-		if (Material)
-		{
-			// World-position maths needs full precision on phones.
-			Material->FloatPrecisionMode = EMaterialFloatPrecisionMode::MFPM_Full;
-		}
-		return Material;
+		return IronveilMapMaterials::New(IronveilMapArt::ArtRoot, Name);
 	}
 
-	/** Marks a material for the instanced meshes the map is built from (cooked builds need it said up front). */
 	void UseOnInstances(UMaterial* Material)
 	{
-		Material->SetMaterialUsage(MATUSAGE_InstancedStaticMeshes);
+		IronveilMapMaterials::UseOnInstances(Material);
 	}
 
 	UMaterial* FinishMaterial(UMaterial* Material, const FGraph& Graph)
 	{
-		if (!Graph.bOk)
-		{
-			UE_LOG(LogIronveilContent, Error, TEXT("%s: a material connection failed."), *Material->GetName());
-			return nullptr;
-		}
-		UMaterialEditingLibrary::RecompileMaterial(Material);
-		return IronveilEditorAssets::SaveAsset(Material) ? Material : nullptr;
+		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
 	/**
@@ -535,8 +353,33 @@ namespace
 		return FinishMaterial(Material, Graph);
 	}
 
-	/** M_BD_Terrain: grass, overlaid by paddy (vertex alpha), dirt (red), mud (blue) and sand (green), seen from above. */
-	UMaterial* MakeTerrainMaterial(UTexture2D* Grass, UTexture2D* Dirt, UTexture2D* Sand, UTexture2D* Mud, UTexture2D* Field, UTexture2D* Macro)
+	/** What M_BD_Terrain blends: photographs where the project has them, else the drawn textures (normals may be null). */
+	struct FTerrainLayers
+	{
+		UTexture2D* Grass = nullptr;
+		UTexture2D* GrassNormal = nullptr;
+		UTexture2D* Moss = nullptr;
+		UTexture2D* Dirt = nullptr;
+		UTexture2D* DirtNormal = nullptr;
+		UTexture2D* Rock = nullptr;
+		UTexture2D* RockNormal = nullptr;
+		UTexture2D* Sand = nullptr;
+		UTexture2D* Mud = nullptr;
+		UTexture2D* Field = nullptr;
+		UTexture2D* Macro = nullptr;
+	};
+
+	/** The photographed grass and earth, warmed and greened toward the delta's colours. */
+	const FLinearColor TerrainGrassTint(0.44f, 0.57f, 0.29f);
+	const FLinearColor TerrainDirtTint(0.74f, 0.57f, 0.41f);
+
+	/**
+	 * M_BD_Terrain, seen from above in 4 m tiles: grass (with patches of moss green over tens of metres against the
+	 * repetition), overlaid by paddy (vertex alpha), dirt (red), rock where the ground is steep, mud (blue) and sand
+	 * (green); normal maps for the grass, the dirt and the rock. Eleven textures, so phones' sampler limit holds with
+	 * the renderer's own shadow and sky textures.
+	 */
+	UMaterial* MakeTerrainMaterial(const FTerrainLayers& Layers)
 	{
 		UMaterial* Material = NewMaterial(TEXT("M_BD_Terrain"));
 		if (!Material)
@@ -544,16 +387,86 @@ namespace
 			return nullptr;
 		}
 		FGraph Graph(*Material);
-		const FPin UV = Graph.Div(Graph.Mask(Graph.WorldPosition(), true, true), Graph.Scalar(400.f));
+		const FPin XY = Graph.Mask(Graph.WorldPosition(), true, true);
+		const FPin UV = Graph.Div(XY, Graph.Scalar(400.f));
 		const FPin Weights = Graph.VertexColor();
-		FPin Ground = Graph.Texture(Grass, UV);
-		Ground = Graph.Lerp(Ground, Graph.Texture(Field, UV), { Weights.Expression, 4 });
-		Ground = Graph.Lerp(Ground, Graph.Texture(Dirt, UV), { Weights.Expression, 1 });
-		Ground = Graph.Lerp(Ground, Graph.Texture(Mud, UV), { Weights.Expression, 3 });
-		Ground = Graph.Lerp(Ground, Graph.Texture(Sand, UV), { Weights.Expression, 2 });
-		Graph.Output(Graph.Mul(Ground, Graph.MacroVariation(Macro, 0.18f)), MP_BaseColor);
-		Graph.Output(Graph.Scalar(0.93f), MP_Roughness);
+		const FPin DirtWeight = { Weights.Expression, 1 };
+		// One macro sample gives both the moss patches and the slow light and dark variation.
+		const FPin Patches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(6400.f))).Expression, 1 };
+		const FPin Variation = Graph.Add(Graph.Scalar(0.84f), Graph.Mul(Patches, Graph.Scalar(0.32f)));
+
+		FPin Grass = Graph.Texture(Layers.Grass, UV);
+		const FPin MossPatch = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Patches, Graph.Scalar(0.4f)), Graph.Scalar(3.f))), Graph.Scalar(0.8f));
+		Grass = Graph.Mul(Graph.Lerp(Grass, Graph.Texture(Layers.Moss, Graph.Div(XY, Graph.Scalar(330.f))), MossPatch), Graph.Color(TerrainGrassTint));
+		const FPin Steep = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Scalar(0.84f), Graph.Mask(Graph.VertexNormal(), false, false, true)), Graph.Scalar(7.f)));
+
+		FPin Ground = Grass;
+		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Field, UV), { Weights.Expression, 4 });
+		Ground = Graph.Lerp(Ground, Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), DirtWeight);
+		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Rock, Graph.Div(XY, Graph.Scalar(300.f))), Steep);
+		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Mud, UV), { Weights.Expression, 3 });
+		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Sand, UV), { Weights.Expression, 2 });
+		Graph.Output(Graph.Mul(Ground, Variation), MP_BaseColor);
+
+		if (Layers.GrassNormal && Layers.DirtNormal && Layers.RockNormal)
+		{
+			FPin Normal = Graph.Texture(Layers.GrassNormal, UV, true);
+			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.DirtNormal, UV, true), DirtWeight);
+			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.RockNormal, Graph.Div(XY, Graph.Scalar(300.f)), true), Steep);
+			// Softened: the shapes come from the land itself, the maps only add grain.
+			Graph.Output(Graph.Lerp(Normal, Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Scalar(0.35f)), MP_Normal);
+		}
+		Graph.Output(Graph.Lerp(Graph.Scalar(0.94f), Graph.Scalar(0.55f), { Weights.Expression, 3 }), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.3f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/** M_BD_RoadPaved: asphalt by world position; the markings, worn wheel tracks and crumbled edges by the road's UVs. */
+	UMaterial* MakePavedRoadMaterial(UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Dirt, UTexture2D* Macro)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_RoadPaved"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		FGraph Graph(*Material);
+		const FPin XY = Graph.Mask(Graph.WorldPosition(), true, true);
+		const FPin UV = Graph.Div(XY, Graph.Scalar(400.f));
+		const FPin Marks = Graph.Texture(Lines, Graph.TexCoord(0));
+		const FPin Paint = { Marks.Expression, 1 };
+		const FPin Wear = { Marks.Expression, 2 };
+		const FPin Edge = { Marks.Expression, 3 };
+		FPin Color = Graph.Mul(Graph.Texture(Asphalt, UV), Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Wear, Graph.Scalar(0.3f))));
+		Color = Graph.Lerp(Color, Graph.Mul(Graph.Texture(Dirt, UV), Graph.Color(TerrainDirtTint)), Edge);
+		Color = Graph.Lerp(Color, Graph.Color(FLinearColor(0.72f, 0.72f, 0.68f)), Paint);
+		Graph.Output(Graph.Mul(Color, Graph.MacroVariation(Macro, 0.1f)), MP_BaseColor);
+		Graph.Output(Graph.Lerp(Graph.Lerp(Graph.Scalar(0.9f), Graph.Scalar(0.72f), Wear), Graph.Scalar(0.55f), Paint), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.4f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/** M_BD_RoadTrack: packed earth with darker ruts, grass down the middle and along the verges, puddles in the ruts. */
+	UMaterial* MakeTrackMaterial(UTexture2D* Dirt, UTexture2D* Grass, UTexture2D* Track, UTexture2D* Macro)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_RoadTrack"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		FGraph Graph(*Material);
+		const FPin XY = Graph.Mask(Graph.WorldPosition(), true, true);
+		const FPin UV = Graph.Div(XY, Graph.Scalar(400.f));
+		const FPin Mask = Graph.Texture(Track, Graph.TexCoord(0));
+		const FPin Rut = { Mask.Expression, 1 };
+		const FPin GrassCover = { Mask.Expression, 2 };
+		const FPin Puddle = { Mask.Expression, 3 };
+		const FPin Earth = Graph.Mul(Graph.Texture(Dirt, UV), Graph.Color(TerrainDirtTint));
+		FPin Color = Graph.Lerp(Earth, Graph.Mul(Earth, Graph.Scalar(0.62f)), Rut);
+		Color = Graph.Lerp(Color, Graph.Mul(Graph.Texture(Grass, UV), Graph.Color(TerrainGrassTint)), GrassCover);
+		Color = Graph.Lerp(Color, Graph.Mul(Color, Graph.Scalar(0.45f)), Puddle);
+		Graph.Output(Graph.Mul(Color, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
+		Graph.Output(Graph.Lerp(Graph.Scalar(0.95f), Graph.Scalar(0.12f), Puddle), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.35f), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
 
@@ -646,24 +559,6 @@ namespace
 		return IronveilMapArt::ArtRoot / Name;
 	}
 
-	FLinearColor Shade(const FLinearColor& Color, float Factor)
-	{
-		return FLinearColor(Color.R * Factor, Color.G * Factor, Color.B * Factor, 1.f);
-	}
-
-	/** Leaves lit from above: lighter on top, darker underneath, with a little random variation per corner. */
-	TFunction<FLinearColor(const FVector3f&)> LeafColors(const FLinearColor& Dark, const FLinearColor& Light, int32 Seed)
-	{
-		return [Dark, Light, Seed](const FVector3f& Direction)
-		{
-			const float Up = Direction.Z * 0.5f + 0.5f;
-			const float Jitter = Hash2(FMath::RoundToInt(Direction.X * 97.f), FMath::RoundToInt(Direction.Y * 89.f + Direction.Z * 53.f), Seed);
-			return Mix(Dark, Light, Up * 0.8f + Jitter * 0.3f);
-		};
-	}
-
-	const FLinearColor BarkColor(0.09f, 0.06f, 0.035f);
-
 	UStaticMesh* SaveMesh(const TCHAR* Name, const FIronveilMeshBuilder& LOD0, const FIronveilMeshBuilder* LOD1, UMaterialInterface* Material,
 		EIronveilMeshCollision Collision, const FIronveilMeshCollisionShapes& Shapes = FIronveilMeshCollisionShapes(), float LOD1ScreenSize = 0.12f)
 	{
@@ -675,196 +570,6 @@ namespace
 			Sizes.Add(LOD1ScreenSize);
 		}
 		return IronveilMeshAssets::SaveStaticMesh(MeshPath(Name), LODs, Sizes, { Material }, Collision, Shapes);
-	}
-
-	/** A broadleaf tree about 10 m tall: a trunk forking into three limbs under a crown of rounded clumps. */
-	void BuildBroadTree(FIronveilMeshBuilder& Mesh, bool bDetailed, float CrownWidth, float CrownHeight, float TrunkHeight, int32 Seed)
-	{
-		const int32 Sides = bDetailed ? 7 : 4;
-		const int32 Detail = bDetailed ? 2 : 1;
-		Mesh.AddTube(0, FVector3f::ZeroVector, FVector3f::UpVector, TrunkHeight, 38.f, 24.f, Sides, BarkColor, false);
-		const FLinearColor Dark(0.03f, 0.075f, 0.018f);
-		const FLinearColor Light(0.09f, 0.19f, 0.04f);
-		const int32 Clumps = bDetailed ? 6 : 3;
-		for (int32 Index = 0; Index < Clumps; ++Index)
-		{
-			const float Angle = 2.f * PI * (Index + Hash2(Index, Seed, 1) * 0.4f) / Clumps;
-			const float Out = (Index == 0 && bDetailed) ? 0.f : CrownWidth * 0.32f;
-			const FVector3f Center(FMath::Cos(Angle) * Out, FMath::Sin(Angle) * Out, TrunkHeight + CrownHeight * (0.35f + 0.25f * Hash2(Index, Seed, 2)));
-			if (bDetailed && Index > 0)
-			{
-				const FVector3f Fork(0.f, 0.f, TrunkHeight * 0.85f);
-				Mesh.AddTube(0, Fork, (Center - Fork).GetSafeNormal(), (Center - Fork).Size() * 0.8f, 16.f, 7.f, 4, BarkColor, false);
-			}
-			const float Radius = CrownWidth * (0.3f + 0.08f * Hash2(Index, Seed, 3));
-			Mesh.AddBlob(0, Center, FVector3f(Radius, Radius, Radius * CrownHeight / CrownWidth * 1.1f), Detail, 0.22f, Seed + Index, LeafColors(Dark, Light, Seed + Index));
-		}
-		if (!bDetailed)
-		{
-			Mesh.AddBlob(0, FVector3f(0.f, 0.f, TrunkHeight + CrownHeight * 0.5f), FVector3f(CrownWidth * 0.5f, CrownWidth * 0.5f, CrownHeight * 0.5f), 1, 0.15f, Seed,
-				LeafColors(Dark, Light, Seed));
-		}
-	}
-
-	/** A coconut palm: a leaning, curving trunk with a crown of drooping fronds and a few coconuts. */
-	void BuildPalm(FIronveilMeshBuilder& Mesh, bool bDetailed)
-	{
-		constexpr float Height = 900.f;
-		const int32 Segments = bDetailed ? 8 : 4;
-		auto TrunkAt = [](float T) { return FVector3f(120.f * T * T, 0.f, Height * T); };
-		const FLinearColor TrunkColor(0.16f, 0.12f, 0.08f);
-		for (int32 Segment = 0; Segment < Segments; ++Segment)
-		{
-			const FVector3f A = TrunkAt(static_cast<float>(Segment) / Segments);
-			const FVector3f B = TrunkAt(static_cast<float>(Segment + 1) / Segments);
-			const float RA = FMath::Lerp(22.f, 14.f, static_cast<float>(Segment) / Segments);
-			const float RB = FMath::Lerp(22.f, 14.f, static_cast<float>(Segment + 1) / Segments);
-			Mesh.AddTube(0, A, (B - A).GetSafeNormal(), (B - A).Size(), RA, RB, bDetailed ? 6 : 4, Shade(TrunkColor, 0.85f + 0.15f * (Segment % 2)), false);
-		}
-		const FVector3f Crown = TrunkAt(1.f);
-		const int32 Fronds = bDetailed ? 11 : 6;
-		const int32 Steps = bDetailed ? 7 : 3;
-		const FLinearColor FrondColor(0.08f, 0.17f, 0.03f);
-		const FLinearColor TipColor(0.17f, 0.2f, 0.05f);
-		for (int32 Frond = 0; Frond < Fronds; ++Frond)
-		{
-			const float Yaw = 2.f * PI * (Frond + 0.3f * Hash2(Frond, 5, 7)) / Fronds;
-			const FVector3f Out(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
-			const FVector3f Across(-Out.Y, Out.X, 0.f);
-			const float Length = 380.f + 80.f * Hash2(Frond, 5, 8);
-			const float Lift = 0.55f - 0.5f * Hash2(Frond, 5, 9);
-			int32 PrevLeft = INDEX_NONE;
-			int32 PrevRight = INDEX_NONE;
-			int32 PrevMiddle = INDEX_NONE;
-			for (int32 Step = 0; Step <= Steps; ++Step)
-			{
-				const float T = static_cast<float>(Step) / Steps;
-				// Up and out, then arching down toward the tip.
-				const FVector3f Rib = Crown + Out * Length * T + FVector3f(0.f, 0.f, Length * (Lift * T - 0.9f * T * T));
-				const float HalfWidth = 65.f * FMath::Sin(PI * FMath::Min(T * 1.1f, 1.f)) + 4.f;
-				const FLinearColor Color = Mix(FrondColor, TipColor, T);
-				// The leaflets droop either side of the rib, so the frond is a shallow V.
-				const FVector3f Droop(0.f, 0.f, -HalfWidth * 0.45f);
-				const int32 Middle = Mesh.AddVertex(Rib, FVector3f::UpVector, Color);
-				const int32 Left = Mesh.AddVertex(Rib - Across * HalfWidth + Droop, (FVector3f::UpVector - Across * 0.4f).GetSafeNormal(), Color);
-				const int32 Right = Mesh.AddVertex(Rib + Across * HalfWidth + Droop, (FVector3f::UpVector + Across * 0.4f).GetSafeNormal(), Color);
-				if (Step > 0)
-				{
-					Mesh.AddQuad(0, PrevMiddle, PrevLeft, Left, Middle, FVector3f::UpVector);
-					Mesh.AddQuad(0, PrevMiddle, Middle, Right, PrevRight, FVector3f::UpVector);
-				}
-				PrevLeft = Left;
-				PrevRight = Right;
-				PrevMiddle = Middle;
-			}
-		}
-		if (bDetailed)
-		{
-			for (int32 Nut = 0; Nut < 4; ++Nut)
-			{
-				const float Yaw = Nut * PI * 0.5f + 0.4f;
-				const FVector3f Center = Crown + FVector3f(FMath::Cos(Yaw) * 22.f, FMath::Sin(Yaw) * 22.f, -28.f);
-				Mesh.AddBlob(0, Center, FVector3f(13.f), 1, 0.05f, Nut, [](const FVector3f&) { return FLinearColor(0.12f, 0.12f, 0.03f); });
-			}
-		}
-	}
-
-	/** A banana plant: a short pseudo-stem and broad, arching leaves. */
-	void BuildBanana(FIronveilMeshBuilder& Mesh, bool bDetailed)
-	{
-		Mesh.AddTube(0, FVector3f::ZeroVector, FVector3f::UpVector, 140.f, 12.f, 9.f, bDetailed ? 6 : 4, FLinearColor(0.1f, 0.13f, 0.04f), false);
-		const int32 Leaves = bDetailed ? 7 : 4;
-		const int32 Steps = bDetailed ? 5 : 2;
-		for (int32 Leaf = 0; Leaf < Leaves; ++Leaf)
-		{
-			const float Yaw = 2.f * PI * Leaf / Leaves + 0.5f * Hash2(Leaf, 3, 3);
-			const FVector3f Out(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
-			const FVector3f Across(-Out.Y, Out.X, 0.f);
-			const FVector3f Root(0.f, 0.f, 130.f + 15.f * Leaf);
-			int32 PrevA = INDEX_NONE;
-			int32 PrevB = INDEX_NONE;
-			for (int32 Step = 0; Step <= Steps; ++Step)
-			{
-				const float T = static_cast<float>(Step) / Steps;
-				const FVector3f Rib = Root + Out * 170.f * T + FVector3f(0.f, 0.f, 120.f * T - 150.f * T * T);
-				const float HalfWidth = 30.f * FMath::Sin(PI * FMath::Clamp(T * 0.95f + 0.05f, 0.f, 1.f));
-				const FLinearColor Color = Mix(FLinearColor(0.07f, 0.2f, 0.02f), FLinearColor(0.16f, 0.3f, 0.05f), T);
-				const int32 A = Mesh.AddVertex(Rib - Across * HalfWidth, FVector3f::UpVector, Color);
-				const int32 B = Mesh.AddVertex(Rib + Across * HalfWidth, FVector3f::UpVector, Color);
-				if (Step > 0)
-				{
-					Mesh.AddQuad(0, PrevA, A, B, PrevB, FVector3f::UpVector);
-				}
-				PrevA = A;
-				PrevB = B;
-			}
-		}
-	}
-
-	/** A bamboo clump: tall, thin culms leaning out, feathery leaf sprays up high. */
-	void BuildBamboo(FIronveilMeshBuilder& Mesh, bool bDetailed)
-	{
-		const int32 Culms = bDetailed ? 14 : 7;
-		for (int32 Culm = 0; Culm < Culms; ++Culm)
-		{
-			const float Yaw = 2.f * PI * Culm / Culms + Hash2(Culm, 9, 1);
-			const float Spread = 35.f * Hash2(Culm, 9, 2);
-			const FVector3f Base(FMath::Cos(Yaw) * Spread, FMath::Sin(Yaw) * Spread, 0.f);
-			const FVector3f Axis = FVector3f(FMath::Cos(Yaw) * 0.12f, FMath::Sin(Yaw) * 0.12f, 1.f).GetSafeNormal();
-			const float Height = 850.f + 250.f * Hash2(Culm, 9, 3);
-			Mesh.AddTube(0, Base, Axis, Height, 5.f, 3.f, bDetailed ? 5 : 3, FLinearColor(0.2f, 0.22f, 0.06f), false);
-			const int32 Sprays = bDetailed ? 4 : 1;
-			for (int32 Spray = 0; Spray < Sprays; ++Spray)
-			{
-				const float T = 0.55f + 0.4f * (Spray + 0.5f) / Sprays;
-				const FVector3f Center = Base + Axis * Height * T + FVector3f(FMath::Cos(Yaw + Spray), FMath::Sin(Yaw + Spray), 0.f) * 60.f;
-				Mesh.AddBlob(0, Center, FVector3f(110.f, 110.f, 55.f), 1, 0.3f, Culm * 7 + Spray,
-					LeafColors(FLinearColor(0.07f, 0.13f, 0.025f), FLinearColor(0.15f, 0.25f, 0.05f), Culm + Spray));
-			}
-		}
-	}
-
-	/** A mangrove: a short trunk standing on arching prop roots in the mud, under a low, wide crown. */
-	void BuildMangrove(FIronveilMeshBuilder& Mesh, bool bDetailed)
-	{
-		const FLinearColor RootColor(0.08f, 0.065f, 0.045f);
-		Mesh.AddTube(0, FVector3f(0.f, 0.f, 90.f), FVector3f::UpVector, 260.f, 20.f, 13.f, bDetailed ? 6 : 4, RootColor, false);
-		const int32 Roots = bDetailed ? 8 : 4;
-		for (int32 Root = 0; Root < Roots; ++Root)
-		{
-			const float Yaw = 2.f * PI * Root / Roots + 0.3f * Hash2(Root, 4, 1);
-			const FVector3f Out(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
-			const FVector3f Top = FVector3f(0.f, 0.f, 120.f + 40.f * Hash2(Root, 4, 2));
-			const FVector3f Knee = Out * 90.f + FVector3f(0.f, 0.f, 110.f);
-			const FVector3f Foot = Out * (150.f + 30.f * Hash2(Root, 4, 3)) - FVector3f(0.f, 0.f, 20.f);
-			Mesh.AddTube(0, Top, (Knee - Top).GetSafeNormal(), (Knee - Top).Size(), 7.f, 6.f, 4, RootColor, false);
-			Mesh.AddTube(0, Knee, (Foot - Knee).GetSafeNormal(), (Foot - Knee).Size(), 6.f, 5.f, 4, RootColor, false);
-		}
-		const int32 Clumps = bDetailed ? 4 : 2;
-		for (int32 Clump = 0; Clump < Clumps; ++Clump)
-		{
-			const float Yaw = 2.f * PI * Clump / Clumps;
-			const FVector3f Center(FMath::Cos(Yaw) * 120.f, FMath::Sin(Yaw) * 120.f, 400.f + 40.f * Clump);
-			Mesh.AddBlob(0, Center, FVector3f(210.f, 210.f, 120.f), bDetailed ? 2 : 1, 0.25f, Clump + 40,
-				LeafColors(FLinearColor(0.025f, 0.06f, 0.02f), FLinearColor(0.07f, 0.14f, 0.04f), Clump));
-		}
-	}
-
-	/** A 10 m row of clipped tea bushes, about 1 m high: a crouching player hides behind it, a standing one does not. */
-	void BuildTeaRow(FIronveilMeshBuilder& Mesh, bool bDetailed)
-	{
-		const FLinearColor Dark(0.03f, 0.08f, 0.015f);
-		const FLinearColor Light(0.1f, 0.24f, 0.03f);
-		if (!bDetailed)
-		{
-			Mesh.AddBlob(0, FVector3f(0.f, 0.f, 50.f), FVector3f(500.f, 60.f, 48.f), 1, 0.1f, 3, LeafColors(Dark, Light, 3));
-			return;
-		}
-		for (int32 Bush = 0; Bush < 9; ++Bush)
-		{
-			const float X = -440.f + Bush * 110.f;
-			Mesh.AddBlob(0, FVector3f(X, 0.f, 52.f), FVector3f(72.f, 62.f, 50.f), 1, 0.25f, Bush, LeafColors(Dark, Light, Bush));
-		}
 	}
 
 	/**
@@ -1034,25 +739,54 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Container = SaveTexture(TEXT("T_BD_Container"), Size, Draw(Size, ContainerPixel), true, false, true);
 	UTexture2D* Macro = SaveTexture(TEXT("T_BD_Macro"), 256, Draw(256, MacroPixel), false, false, true);
 	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
-	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && Wood && Asphalt && Container && Macro && WaterNormals;
+	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
+	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
+	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && Wood && Asphalt && Container && Macro && WaterNormals
+		&& RoadLines && TrackMask;
 	if (!bTextures || !WaterMask)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("Bengal Delta art: a texture could not be made."));
 		return false;
 	}
 
+	// Photographs where the project has them (IronveilMapPhotos), each with a drawn texture standing in otherwise.
+	auto Photo = [](const TCHAR* Source, const TCHAR* Saved, int32 MaxSize, bool bNormalMap, UTexture2D* StandIn)
+	{
+		UTexture2D* Texture = IronveilMapPhotos::Import(Source, Saved, MaxSize, bNormalMap);
+		return Texture ? Texture : StandIn;
+	};
+	FTerrainLayers Ground;
+	Ground.Grass = Photo(TEXT("T_Ground_Grass_D"), TEXT("T_BD_Photo_Grass"), 1024, false, Grass);
+	Ground.GrassNormal = Photo(TEXT("T_Ground_Grass_N"), TEXT("T_BD_Photo_GrassNormal"), 512, true, nullptr);
+	Ground.Moss = Photo(TEXT("T_ground_Moss_D"), TEXT("T_BD_Photo_Moss"), 1024, false, Grass);
+	Ground.Dirt = Photo(TEXT("T_Ground_Gravel_D"), TEXT("T_BD_Photo_Gravel"), 1024, false, Dirt);
+	Ground.DirtNormal = Photo(TEXT("T_Ground_Gravel_N"), TEXT("T_BD_Photo_GravelNormal"), 512, true, nullptr);
+	Ground.Rock = Photo(TEXT("T_Rock_Slate_D"), TEXT("T_BD_Photo_Rock"), 1024, false, Concrete);
+	Ground.RockNormal = Photo(TEXT("T_Rock_Slate_N"), TEXT("T_BD_Photo_RockNormal"), 512, true, nullptr);
+	Ground.Sand = Sand;
+	Ground.Mud = Mud;
+	Ground.Field = Field;
+	Ground.Macro = Macro;
+	UTexture2D* PhotoBrick = Photo(TEXT("T_Brick_Clay_Old_D"), TEXT("T_BD_Photo_Brick"), 1024, false, Brick);
+	UTexture2D* PhotoConcrete = Photo(TEXT("T_Concrete_Poured_D"), TEXT("T_BD_Photo_Concrete"), 1024, false, Concrete);
+	UTexture2D* PhotoGrime = Photo(TEXT("T_Concrete_Grime_D"), TEXT("T_BD_Photo_Grime"), 1024, false, Concrete);
+	UTexture2D* PhotoWood = Photo(TEXT("T_Wood_Pine_D"), TEXT("T_BD_Photo_Wood"), 1024, false, Wood);
+	UTexture2D* PhotoSteel = Photo(TEXT("T_Metal_Steel_D"), TEXT("T_BD_Photo_Steel"), 512, false, Concrete);
+
 	UMaterial* Surface = MakeSurfaceMaterial(Plaster, Macro);
-	Out.Terrain = MakeTerrainMaterial(Grass, Dirt, Sand, Mud, Field, Macro);
+	Out.Terrain = MakeTerrainMaterial(Ground);
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
-	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water)
+	Out.Road = MakePavedRoadMaterial(Asphalt, RoadLines, Ground.Dirt, Macro);
+	Out.DirtRoad = MakeTrackMaterial(Ground.Dirt, Ground.Grass, TrackMask, Macro);
+	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.DirtRoad)
 	{
 		return false;
 	}
 
 	const FSurfaceLook Looks[] = {
-		{ EMapSurface::BrickRed, TEXT("BrickRed"), Brick, FLinearColor::White, 100.f, 0.88f, 0.f },
-		{ EMapSurface::BrickOld, TEXT("BrickOld"), Brick, FLinearColor(0.72f, 0.62f, 0.58f), 100.f, 0.92f, 0.f },
+		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.05f, 0.95f, 0.9f), 160.f, 0.88f, 0.f },
+		{ EMapSurface::BrickOld, TEXT("BrickOld"), PhotoBrick, FLinearColor(0.7f, 0.6f, 0.56f), 160.f, 0.92f, 0.f },
 		{ EMapSurface::PlasterOchre, TEXT("PlasterOchre"), Plaster, FLinearColor(0.78f, 0.5f, 0.17f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterPink, TEXT("PlasterPink"), Plaster, FLinearColor(0.8f, 0.45f, 0.45f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterBlue, TEXT("PlasterBlue"), Plaster, FLinearColor(0.35f, 0.55f, 0.75f), 200.f, 0.9f, 0.f },
@@ -1060,8 +794,9 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PlasterCream, TEXT("PlasterCream"), Plaster, FLinearColor(0.9f, 0.8f, 0.6f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.88f, 0.88f, 0.85f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Plaster, FLinearColor(0.7f, 0.32f, 0.18f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::Concrete, TEXT("Concrete"), Concrete, FLinearColor(0.95f, 0.95f, 0.93f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::ConcreteDark, TEXT("ConcreteDark"), Concrete, FLinearColor(0.55f, 0.55f, 0.55f), 200.f, 0.9f, 0.f },
+		// Concrete: the weathered photograph for the walls and the paving, darker than raw so sunlit squares do not glare.
+		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.75f, 0.75f, 0.73f), 400.f, 0.9f, 0.f },
+		{ EMapSurface::ConcreteDark, TEXT("ConcreteDark"), PhotoConcrete, FLinearColor(0.42f, 0.42f, 0.41f), 400.f, 0.9f, 0.f },
 		{ EMapSurface::TinBlue, TEXT("TinBlue"), Tin, FLinearColor(0.2f, 0.38f, 0.6f), 100.f, 0.5f, 0.45f },
 		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.6f, 0.16f, 0.12f), 100.f, 0.5f, 0.45f },
 		{ EMapSurface::TinGreen, TEXT("TinGreen"), Tin, FLinearColor(0.2f, 0.45f, 0.26f), 100.f, 0.5f, 0.45f },
@@ -1069,25 +804,26 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::TinGrey, TEXT("TinGrey"), Tin, FLinearColor(0.62f, 0.64f, 0.65f), 100.f, 0.45f, 0.55f },
 		{ EMapSurface::Rust, TEXT("Rust"), Rust, FLinearColor::White, 400.f, 0.75f, 0.3f },
 		{ EMapSurface::RustDark, TEXT("RustDark"), Rust, FLinearColor(0.6f, 0.58f, 0.56f), 400.f, 0.8f, 0.3f },
-		{ EMapSurface::Wood, TEXT("Wood"), Wood, FLinearColor::White, 100.f, 0.82f, 0.f },
-		{ EMapSurface::WoodDark, TEXT("WoodDark"), Wood, FLinearColor(0.55f, 0.48f, 0.42f), 100.f, 0.85f, 0.f },
-		{ EMapSurface::Bamboo, TEXT("Bamboo"), Wood, FLinearColor(1.3f, 1.15f, 0.6f), 100.f, 0.7f, 0.f },
+		{ EMapSurface::Wood, TEXT("Wood"), PhotoWood, FLinearColor(0.85f, 0.75f, 0.62f), 150.f, 0.82f, 0.f },
+		{ EMapSurface::WoodDark, TEXT("WoodDark"), PhotoWood, FLinearColor(0.45f, 0.38f, 0.32f), 150.f, 0.85f, 0.f },
+		{ EMapSurface::Bamboo, TEXT("Bamboo"), PhotoWood, FLinearColor(1.15f, 1.05f, 0.55f), 150.f, 0.7f, 0.f },
 		{ EMapSurface::ContainerRed, TEXT("ContainerRed"), Container, FLinearColor(0.55f, 0.1f, 0.07f), 200.f, 0.6f, 0.3f },
 		{ EMapSurface::ContainerBlue, TEXT("ContainerBlue"), Container, FLinearColor(0.07f, 0.2f, 0.45f), 200.f, 0.6f, 0.3f },
 		{ EMapSurface::ContainerGreen, TEXT("ContainerGreen"), Container, FLinearColor(0.1f, 0.33f, 0.16f), 200.f, 0.6f, 0.3f },
 		{ EMapSurface::ContainerOrange, TEXT("ContainerOrange"), Container, FLinearColor(0.8f, 0.35f, 0.06f), 200.f, 0.6f, 0.3f },
 		{ EMapSurface::ContainerGrey, TEXT("ContainerGrey"), Container, FLinearColor(0.45f, 0.47f, 0.5f), 200.f, 0.6f, 0.3f },
 		{ EMapSurface::Window, TEXT("Window"), Concrete, FLinearColor(0.03f, 0.045f, 0.06f), 200.f, 0.12f, 0.6f },
-		{ EMapSurface::Metal, TEXT("Metal"), Concrete, FLinearColor(0.35f, 0.37f, 0.4f), 200.f, 0.4f, 0.8f },
+		{ EMapSurface::Metal, TEXT("Metal"), PhotoSteel, FLinearColor(0.6f, 0.62f, 0.66f), 200.f, 0.4f, 0.8f },
 		{ EMapSurface::CraneYellow, TEXT("CraneYellow"), Concrete, FLinearColor(0.85f, 0.6f, 0.08f), 200.f, 0.5f, 0.4f },
 		{ EMapSurface::Sandbag, TEXT("Sandbag"), Plaster, FLinearColor(0.5f, 0.42f, 0.27f), 60.f, 1.f, 0.f },
-		{ EMapSurface::Earth, TEXT("Earth"), Dirt, FLinearColor::White, 400.f, 0.95f, 0.f },
+		{ EMapSurface::Earth, TEXT("Earth"), Ground.Dirt, TerrainDirtTint, 400.f, 0.95f, 0.f },
 		{ EMapSurface::Asphalt, TEXT("Asphalt"), Asphalt, FLinearColor::White, 400.f, 0.85f, 0.f },
 		{ EMapSurface::CanvasRed, TEXT("CanvasRed"), Plaster, FLinearColor(0.7f, 0.12f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasBlue, TEXT("CanvasBlue"), Plaster, FLinearColor(0.08f, 0.25f, 0.6f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(1.2f, 1.2f, 1.2f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
+		{ EMapSurface::Rock, TEXT("Rock"), Ground.Rock, FLinearColor(0.5f, 0.48f, 0.44f), 180.f, 0.85f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
@@ -1099,8 +835,6 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		}
 		Out.Surfaces[static_cast<int32>(Look.Look)] = Instance;
 	}
-	Out.Road = Out.Surface(EMapSurface::Asphalt);
-	Out.DirtRoad = Out.Surface(EMapSurface::Earth);
 
 	// Building parts: a unit cube and an upright cylinder, centred, placed scaled as instances.
 	UMaterialInterface* Plain = Out.Surface(EMapSurface::Concrete);
@@ -1128,39 +862,9 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Out.Meshes[static_cast<int32>(EMapMesh::Chimney)] = SaveMesh(TEXT("SM_BD_Chimney"), Chimney, &Low, Out.Surface(EMapSurface::BrickRed), EIronveilMeshCollision::Exact, {}, 0.04f);
 	}
 
-	auto SaveFoliage = [&](EMapMesh Kind, const TCHAR* Name, TFunctionRef<void(FIronveilMeshBuilder&, bool)> BuildIt, const FIronveilMeshCollisionShapes& Shapes, float LODSize)
-	{
-		FIronveilMeshBuilder Detailed;
-		BuildIt(Detailed, true);
-		FIronveilMeshBuilder Light;
-		BuildIt(Light, false);
-		const EIronveilMeshCollision Collision = (Shapes.Boxes.Num() + Shapes.Capsules.Num()) > 0 ? EIronveilMeshCollision::Simple : EIronveilMeshCollision::None;
-		Out.Meshes[static_cast<int32>(Kind)] = SaveMesh(Name, Detailed, &Light, Out.Foliage, Collision, Shapes, LODSize);
-		UE_LOG(LogIronveilContent, Display, TEXT("  %s: %d / %d triangles."), Name, Detailed.NumTriangles(), Light.NumTriangles());
-		return Out.Mesh(Kind) != nullptr;
-	};
-	auto Trunk = [](float Radius, float Height)
-	{
-		FIronveilMeshCollisionShapes Shapes;
-		Shapes.Capsules.Add({ FVector3f(0.f, 0.f, Height * 0.5f), Radius, FMath::Max(Height - Radius * 2.f, 0.f) });
-		return Shapes;
-	};
 	bool bOk = Out.Mesh(EMapMesh::Cube) && Out.Mesh(EMapMesh::Cylinder) && Out.Mesh(EMapMesh::Chimney);
-	bOk &= SaveFoliage(EMapMesh::TreeBroad, TEXT("SM_BD_TreeBroad"), [](FIronveilMeshBuilder& Mesh, bool bDetailed) { BuildBroadTree(Mesh, bDetailed, 700.f, 500.f, 420.f, 1); }, Trunk(35.f, 420.f), 0.15f);
-	bOk &= SaveFoliage(EMapMesh::TreeRain, TEXT("SM_BD_TreeRain"), [](FIronveilMeshBuilder& Mesh, bool bDetailed) { BuildBroadTree(Mesh, bDetailed, 1300.f, 450.f, 600.f, 2); }, Trunk(45.f, 600.f), 0.2f);
-	bOk &= SaveFoliage(EMapMesh::Palm, TEXT("SM_BD_Palm"), [](FIronveilMeshBuilder& Mesh, bool bDetailed) { BuildPalm(Mesh, bDetailed); }, Trunk(20.f, 450.f), 0.12f);
-	bOk &= SaveFoliage(EMapMesh::Banana, TEXT("SM_BD_Banana"), [](FIronveilMeshBuilder& Mesh, bool bDetailed) { BuildBanana(Mesh, bDetailed); }, {}, 0.08f);
-	bOk &= SaveFoliage(EMapMesh::Bamboo, TEXT("SM_BD_Bamboo"), [](FIronveilMeshBuilder& Mesh, bool bDetailed) { BuildBamboo(Mesh, bDetailed); }, Trunk(60.f, 500.f), 0.12f);
-	bOk &= SaveFoliage(EMapMesh::Mangrove, TEXT("SM_BD_Mangrove"), [](FIronveilMeshBuilder& Mesh, bool bDetailed) { BuildMangrove(Mesh, bDetailed); }, Trunk(25.f, 300.f), 0.12f);
-	bOk &= SaveFoliage(EMapMesh::Bush, TEXT("SM_BD_Bush"), [](FIronveilMeshBuilder& Mesh, bool bDetailed)
-	{
-		for (int32 Clump = 0; Clump < (bDetailed ? 3 : 1); ++Clump)
-		{
-			Mesh.AddBlob(0, FVector3f(Clump * 40.f - 40.f, (Clump % 2) * 30.f, 55.f), FVector3f(80.f, 75.f, 60.f), bDetailed ? 2 : 1, 0.25f, Clump,
-				LeafColors(FLinearColor(0.03f, 0.07f, 0.02f), FLinearColor(0.08f, 0.17f, 0.04f), Clump));
-		}
-	}, {}, 0.05f);
-	bOk &= SaveFoliage(EMapMesh::TeaRow, TEXT("SM_BD_TeaRow"), [](FIronveilMeshBuilder& Mesh, bool bDetailed) { BuildTeaRow(Mesh, bDetailed); }, {}, 0.1f);
+	bOk &= IronveilMapFoliage::BuildPlants(Macro, Out);
+	bOk &= IronveilMapFoliage::BuildGroundCover(Macro, Out.GroundCover);
 	{
 		FIronveilMeshBuilder Rock;
 		Rock.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 2, 0.3f, 77, [](const FVector3f& Direction)
@@ -1169,7 +873,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		});
 		FIronveilMeshBuilder Low;
 		Low.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 1, 0.3f, 77, [](const FVector3f&) { return FLinearColor(0.16f, 0.15f, 0.13f); });
-		Out.Meshes[static_cast<int32>(EMapMesh::Rock)] = SaveMesh(TEXT("SM_BD_Rock"), Rock, &Low, Out.Foliage, EIronveilMeshCollision::Exact, {}, 0.05f);
+		Out.Meshes[static_cast<int32>(EMapMesh::Rock)] = SaveMesh(TEXT("SM_BD_Rock"), Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
 		bOk &= Out.Mesh(EMapMesh::Rock) != nullptr;
 	}
 	for (const bool bOpen : { false, true })

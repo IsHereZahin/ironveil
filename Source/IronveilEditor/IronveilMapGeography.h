@@ -95,6 +95,11 @@ private:
 	void BuildHeights();
 	/** The land before any levelling, roads or water. */
 	float RawHeight(const FVector2D& Metres) const;
+	/**
+	 * How much of the countryside's relief a point gets, 0..1: none on the places' level ground (fading out over
+	 * PlaceReach metres past their feathered edges), near the water, in the swamp or on the paddy fields.
+	 */
+	double ReliefWeight(const FVector2D& Metres, double PlaceReach) const;
 	/** The land with building areas levelled. */
 	float NaturalHeight(const FVector2D& Metres) const;
 	double SouthShoreY(double X) const;

@@ -1283,8 +1283,8 @@ namespace
 		Rickshaw(Kit, FVector(FGeo::ToWorld2D(FVector2D(910.0, Bridge.Y + 1.0)), Bridge.DeckHeight), 30.f, 4810);
 	}
 
-	/** White dashes down the middle of paved roads. */
-	void BuildRoadMarkings(FIronveilMapKit& Kit)
+	/** Keeps trees and buildings off the roads and their verges (the markings are in the road material). */
+	void ReserveRoads(FIronveilMapKit& Kit)
 	{
 		for (const FGeo::FRoad& Road : Kit.Geography.GetRoads())
 		{
@@ -1292,18 +1292,6 @@ namespace
 			{
 				continue;
 			}
-			for (int32 Index = 0; Index + 1 < Road.Points.Num(); Index += 2)
-			{
-				const FVector2D A = Road.Points[Index];
-				const FVector2D B = Road.Points[Index + 1];
-				const FVector2D Along = (B - A).GetSafeNormal();
-				const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Along.X, Along.Y));
-				const FVector2D Middle = (A + B) * 0.5;
-				const float Height = (Road.Heights[Index] + Road.Heights[Index + 1]) * 0.5f;
-				const FVector2D World = FGeo::ToWorld2D(Middle);
-				Kit.Box(EMapSurface::PaintWhite, FVector(World.X, World.Y, Height + 3.f), FVector(260.f, 14.f, 2.f), FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw)), EMapCollision::None, EMapCull::Small);
-			}
-			// Keep trees off the road and its verges.
 			for (int32 Index = 0; Index + 1 < Road.Points.Num(); ++Index)
 			{
 				const FVector2D A = Road.Points[Index];
@@ -1353,7 +1341,14 @@ namespace
 
 				EMapMesh Kind = EMapMesh::Count;
 				float Scale = Random.FRandRange(0.8f, 1.2f);
-				if (bMangroves)
+				const bool bSlope = Geo.SlopeAt(P) > 0.035f && Height > 600.f;
+				if (bSlope && !bVillage && Roll > 0.93)
+				{
+					// Outcrops break through the turf on the hillsides.
+					Kind = EMapMesh::Rock;
+					Scale = Random.FRandRange(0.8f, 2.2f);
+				}
+				else if (bMangroves)
 				{
 					Kind = Roll < 0.8 ? EMapMesh::Mangrove : EMapMesh::Count;
 				}
@@ -1480,7 +1475,7 @@ namespace
 void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 {
 	// Roads and the bridge first so nothing is built on them; trees last, round everything else.
-	BuildRoadMarkings(Kit);
+	ReserveRoads(Kit);
 	BuildBigBridge(Kit);
 	BuildVillage(Kit);
 	BambooBridge(Kit, FVector2D(300.0, 1108.0), FVector2D(300.0, 1192.0));
@@ -1527,6 +1522,12 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 	return Places;
 }
 
+namespace
+{
+	/** The road materials' markings repeat every this many metres along a road (a 3 m dash and a 6 m gap). */
+	constexpr double RoadMarkingRepeat = 9.0;
+}
+
 bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Paved, UMaterialInterface* Track, TArray<IronveilMapTerrain::FTile>& OutMeshes)
 {
 	bool bOk = true;
@@ -1542,8 +1543,14 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 		const FVector2D Origin = FGeo::ToWorld2D(Road.Points[0]);
 		FIronveilMeshBuilder Mesh;
 		TArray<int32> Previous;
+		double Travelled = 0.0;
 		for (int32 Index = 0; Index < Road.Points.Num(); ++Index)
 		{
+			if (Index > 0)
+			{
+				Travelled += FVector2D::Distance(Road.Points[Index - 1], Road.Points[Index]);
+			}
+			const float V = static_cast<float>(Travelled / RoadMarkingRepeat);
 			const FVector2D Before = Road.Points[FMath::Max(Index - 1, 0)];
 			const FVector2D After = Road.Points[FMath::Min(Index + 1, Road.Points.Num() - 1)];
 			const FVector2D Along = (After - Before).GetSafeNormal();
@@ -1555,7 +1562,9 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 				const bool bEdge = FMath::Abs(Offset) > 0.6;
 				const FVector2D P = Road.Points[Index] + Across * (bEdge ? FMath::Sign(Offset) * (Road.Width * 0.5 + 0.35) : Offset * Road.Width);
 				const FVector2D World = FGeo::ToWorld2D(P) - Origin;
-				Row.Add(Mesh.AddVertex(FVector3f(World.X, World.Y, bEdge ? Height - 14.f : Height), FVector3f::UpVector));
+				// The verges dipping into the ground show the road's crumbled edge (U 0 and 1), not more road.
+				const float U = static_cast<float>(FMath::Clamp(Offset + 0.5, 0.0, 1.0));
+				Row.Add(Mesh.AddVertex(FVector3f(World.X, World.Y, bEdge ? Height - 14.f : Height), FVector3f::UpVector, FLinearColor::White, FVector2f(U, V)));
 			}
 			if (Previous.Num() == Row.Num())
 			{
@@ -1567,7 +1576,8 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 			Previous = Row;
 		}
 		const FString Name = FString::Printf(TEXT("/Game/Maps/BengalDelta/Roads/SM_BD_Road_%02d"), RoadIndex);
-		UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Name, { &Mesh }, { 1.f }, { Road.bPaved ? Paved : Track }, EIronveilMeshCollision::None);
+		UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Name, { &Mesh }, { 1.f }, { Road.bPaved ? Paved : Track }, EIronveilMeshCollision::None,
+			FIronveilMeshCollisionShapes(), -1, /*bFullPrecisionUVs*/ true);
 		bOk &= Saved != nullptr;
 		OutMeshes.Add({ Saved, FVector(Origin.X, Origin.Y, 0.0), true });
 	}

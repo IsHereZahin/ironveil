@@ -28,6 +28,7 @@ public class IronveilEditor : ModuleRules
 			"MeshDescription",
 			"StaticMeshDescription",
 			"PhysicsCore",
+			"ImageCore",
 			"AudioEditor",
 			"Ironveil"
 		});

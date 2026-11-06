@@ -46,6 +46,7 @@ enum class EMapSurface : uint8
 	CanvasYellow,
 	PaintWhite,
 	PaintBlack,
+	Rock,
 	Count
 };
 
@@ -71,16 +72,18 @@ enum class EMapMesh : uint8
 };
 
 /**
- * The Bengal Delta's art, all made in code (no imported or marketplace assets), under /Game/Maps/BengalDelta/Art:
- * - tiling textures drawn per pixel (grass, dirt, sand, mud, paddy, brick, plaster, concrete, corrugated tin, rust,
- *   wood, asphalt, container ribs) and a water normal map;
+ * The Bengal Delta's art, under /Game/Maps/BengalDelta/Art, made in code apart from the photographs:
+ * - photographic textures (grass, moss, gravel, rock, brick, concrete, rust, wood, steel) from Epic's Starter Content,
+ *   scaled down by IronveilMapPhotos, with drawn stand-ins should they be missing;
+ * - tiling textures drawn per pixel (sand, mud, paddy, plaster, corrugated tin, asphalt, container ribs, the road
+ *   markings and the tracks' ruts) and a water normal map;
  * - master materials: M_BD_Surface (a pattern projected in world space along the face's main axis, so boxes of any
- *   size show bricks at their real size; tinted per look by instances), M_BD_Terrain (five ground textures blended by
- *   the terrain's vertex colours), M_BD_Water (translucent, river-brown to sea-green by a mask), M_BD_Foliage (vertex
- *   colours, two-sided) and M_BD_Road;
- * - meshes: a unit cube and cylinder for instanced building parts, a brick-kiln chimney, trees (broadleaf, rain tree,
- *   coconut palm, banana, bamboo clump, mangrove on its roots), bushes, tea-bush rows, rocks, ship hulls (one cut
- *   open to fight inside) and a beach umbrella, with a lighter LOD each.
+ *   size show bricks at their real size; tinted per look by instances), M_BD_Terrain (photo grass and moss, gravel,
+ *   sand, mud, paddy and rock on steep ground, blended by the terrain's vertex colours and slope, with normal maps),
+ *   M_BD_Water (translucent, river-brown to sea-green by a mask), M_BD_Foliage (vertex colours, two-sided),
+ *   M_BD_RoadPaved (asphalt with painted edge and centre lines) and M_BD_RoadTrack (packed earth, ruts, grass between);
+ * - meshes: a unit cube and cylinder for instanced building parts, a brick-kiln chimney, rocks, ship hulls (one cut
+ *   open to fight inside) and a beach umbrella; the plants and ground cover come from IronveilMapFoliage.
  */
 namespace IronveilMapArt
 {
@@ -93,6 +96,8 @@ namespace IronveilMapArt
 		UMaterialInterface* Road = nullptr;
 		UMaterialInterface* DirtRoad = nullptr;
 		UMaterialInterface* Foliage = nullptr;
+		/** The ground cover clumps, one per IronveilMapFoliage::ECover. */
+		TArray<UStaticMesh*> GroundCover;
 
 		UMaterialInterface* Surface(EMapSurface Look) const { return Surfaces[static_cast<int32>(Look)]; }
 		UStaticMesh* Mesh(EMapMesh Kind) const { return Meshes[static_cast<int32>(Kind)]; }
