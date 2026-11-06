@@ -168,8 +168,13 @@ namespace
 		{ On(IronveilMapLayout::TeaGardens, { 1150.0, 1760.0 }), 110.0, 1400.f },
 	};
 
-	/** The eastern ridge between the fort and the coast, up to about 26 m. */
+	/**
+	 * The eastern ridge between the fort and the coast, up to about 26 m; a low rise above the crash site south of Old
+	 * Town and one between the village and the cantonment, so the open fields roll instead of lying flat.
+	 */
 	const FHill CountryHills[] = {
+		{ { 1010.0, 520.0 }, 70.0, 900.f },
+		{ { 470.0, 1090.0 }, 75.0, 1000.f },
 		{ { 1460.0, 700.0 }, 90.0, 1800.f },
 		{ { 1470.0, 840.0 }, 100.0, 2600.f },
 		{ { 1455.0, 980.0 }, 95.0, 2200.f },

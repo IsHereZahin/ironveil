@@ -5,6 +5,7 @@
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
+#include "IronveilMapStory.h"
 #include "IronveilMeshBuilder.h"
 #include "World/IronveilMapInfo.h"
 
@@ -413,6 +414,30 @@ namespace
 		Kit.Marks.AddRect((From + To) * 0.5, FVector2D(Length * 0.5, 0.8), 90.f - Yaw, FLinearColor(0.62f, 0.5f, 0.3f));
 	}
 
+	/** A bamboo footbridge across the water at Middle along Direction, from the first firm ground on each bank. */
+	void FootbridgeAcross(FIronveilMapKit& Kit, const FVector2D& Middle, const FVector2D& Direction)
+	{
+		if (!Kit.Geography.IsWater(Middle))
+		{
+			UE_LOG(LogIronveilContent, Warning, TEXT("Footbridge at (%.0f, %.0f) is not over water."), Middle.X, Middle.Y);
+			return;
+		}
+		const auto Bank = [&](double Sign)
+		{
+			FVector2D P = Middle;
+			for (int32 Step = 0; Step < 90 && Kit.Geography.IsWater(P, 60.f); ++Step)
+			{
+				P += Direction * Sign;
+			}
+			return P + Direction * Sign * 2.0;
+		};
+		const FVector2D From = Bank(-1.0);
+		const FVector2D To = Bank(1.0);
+		BambooBridge(Kit, From, To);
+		Kit.Reserve((From + To) * 0.5, FVector2D(FVector2D::Distance(From, To) * 0.5 + 3.0, 1.5), FMath::RadiansToDegrees(FMath::Atan2(Direction.X, Direction.Y)), 1.0);
+		UE_LOG(LogIronveilContent, Display, TEXT("Footbridge from (%.0f, %.0f) to (%.0f, %.0f), %.0f m."), From.X, From.Y, To.X, To.Y, FVector2D::Distance(From, To));
+	}
+
 	void BuildCantonment(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(1201);
@@ -788,13 +813,21 @@ namespace
 			}
 		}
 
-		// Blocks between lanes, packed with buildings of three to five floors, fronts on the lanes.
+		// The clock tower's square, kept open round it.
+		const FVector2D Square(1140.0, 1200.0);
+		IronveilMapStory::ClockTower(Kit, Square);
+		Kit.Reserve(Square, FVector2D(22.0, 22.0), 0.f, 0.0);
+
+		// Blocks between lanes, packed with buildings of three to five floors, fronts on the lanes. The surge came up
+		// from the sea, so the southern blocks are half in ruins; elsewhere a few lots stand open or wrecked.
 		const EMapSurface Walls[] = { EMapSurface::PlasterOchre, EMapSurface::PlasterPink, EMapSurface::PlasterBlue, EMapSurface::PlasterMint, EMapSurface::PlasterCream,
 			EMapSurface::PlasterWhite, EMapSurface::PlasterTerracotta, EMapSurface::BrickOld };
 		// The town's streets are paved: a slab just over the levelled ground (roads lie a little higher still).
 		Kit.Box(EMapSurface::ConcreteDark, FVector(FGeo::ToWorld2D(FVector2D(1240.0, 1275.0)), 400.f + 2.f - 10.f), FVector(35000.f, 42000.f, 20.f));
 		int32 Built = 0;
 		int32 Enterable = 0;
+		int32 Ruined = 0;
+		constexpr double SurgeReachY = 1190.0;
 		for (double BlockY = 1106.0; BlockY < 1440.0; BlockY += 36.0)
 		{
 			for (double BlockX = 1040.0; BlockX < 1445.0; BlockX += 56.0)
@@ -816,9 +849,15 @@ namespace
 						const FVector2D P(Cursor + Width * 0.5, RowY);
 						Cursor += Width + Random.FRandRange(1.2, 2.6);
 						const bool bInBazaar = FMath::Abs(P.X - Bazaar.X) < 38.0 && FMath::Abs(P.Y - Bazaar.Y) < 28.0;
-						// A few lots stay open: small yards and squares between the buildings.
-						if (bInBazaar || Random.FRand() < 0.08f || !CanBuild(Kit, P, Yaw, Width * 0.5 + 0.3, Depth * 0.5 + 0.3, 1.5))
+						// Some lots stay open: small yards and squares between the buildings.
+						if (bInBazaar || Random.FRand() < 0.13f || !CanBuild(Kit, P, Yaw, Width * 0.5 + 0.3, Depth * 0.5 + 0.3, 1.5))
 						{
+							continue;
+						}
+						if (Random.FRand() < (P.Y < SurgeReachY ? 0.4f : 0.07f))
+						{
+							IronveilMapStory::Ruin(Kit, P, Yaw, Width * 100.f, Depth * 100.f, 4800 + Ruined);
+							++Ruined;
 							continue;
 						}
 						FBuildingSpec Spec;
@@ -856,7 +895,7 @@ namespace
 				Kit.Reserve(P, FVector2D(1.2, 0.7), 0.f, 0.3);
 			}
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Old Town: %d buildings, %d of them enterable."), Built, Enterable);
+		UE_LOG(LogIronveilContent, Display, TEXT("Old Town: %d buildings, %d of them enterable, and %d ruins."), Built, Enterable, Ruined);
 	}
 
 	void BuildFort(FIronveilMapKit& Kit)
@@ -1085,7 +1124,7 @@ namespace
 			{
 				for (int32 Slot = 0; Slot < 8; ++Slot)
 				{
-				if (Random.FRand() < 0.2f)
+				if (Random.FRand() < 0.36f)
 				{
 					continue;
 				}
@@ -1097,7 +1136,7 @@ namespace
 				}
 				const FVector Base = Kit.Geography.GroundAt(P);
 				const float Stack = Random.FRand();
-				const int32 Height = Stack < 0.45f ? 1 : (Stack < 0.85f ? 2 : 3);
+				const int32 Height = Stack < 0.55f ? 1 : (Stack < 0.9f ? 2 : 3);
 				for (int32 Level = 0; Level < Height; ++Level)
 				{
 					Container(Kit, Base + FVector(0.f, 0.f, Level * 259.f), Yaw + (Level > 0 ? Random.FRandRange(-3.f, 3.f) : 0.f), Colors[Random.RandRange(0, 4)]);
@@ -1445,6 +1484,10 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	// Bamboo footbridges over the Padma (to the cantonment) and the Jamuna (to the tea gardens).
 	BambooBridge(Kit, FVector2D(180.0, 690.0), FVector2D(180.0, 750.0));
 	BambooBridge(Kit, FVector2D(622.0, 1240.0), FVector2D(702.0, 1240.0));
+	// Two more, so nobody walks the long way round: over the lower river by the ship-breaking yard (the Sundarbans to
+	// the coast) and over the Padma from the brick fields' north road to the cantonment.
+	FootbridgeAcross(Kit, FVector2D(648.0, 300.0), FVector2D(1.0, 0.0));
+	FootbridgeAcross(Kit, FVector2D(562.0, 713.0), FVector2D(0.0, 1.0));
 	{
 		const FGeo::FScopedShift Shift(Cantonment);
 		BuildCantonment(Kit);
@@ -1471,6 +1514,7 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 		BuildShipYard(Kit);
 		BuildPort(Kit);
 	}
+	IronveilMapStory::Build(Kit);
 	BuildSpawns(Kit);
 	BuildFoliage(Kit);
 	BuildBarrier(Kit);
@@ -1502,6 +1546,7 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 		Place.Radius = static_cast<float>(Entry.Radius * 100.0);
 		Place.bMajor = Entry.bMajor;
 	}
+	IronveilMapStory::AddPlaces(Places);
 	return Places;
 }
 
