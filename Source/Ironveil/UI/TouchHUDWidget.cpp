@@ -2,6 +2,7 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
@@ -18,6 +19,7 @@
 #include "UI/IronveilHUDWidget.h"
 #include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/MapWidgets.h"
 #include "Widgets/Input/SVirtualJoystick.h"
 
 #define LOCTEXT_NAMESPACE "IronveilTouchHUD"
@@ -48,6 +50,10 @@ namespace
 	const FTouchSpot TouchSettingsSpot{ FVector2D(0.885f, 0.075f), 76.f };
 	const FTouchSpot TouchScoreboardSpot{ FVector2D(0.927f, 0.075f), 76.f };
 	const FTouchSpot TouchMenuSpot{ FVector2D(0.969f, 0.075f), 76.f };
+	// With a minimap in the corner (the reference layout) the same three stand in a column beside it.
+	const FVector2D TouchSettingsBesideMap(0.835f, 0.06f);
+	const FVector2D TouchScoreboardBesideMap(0.835f, 0.135f);
+	const FVector2D TouchMenuBesideMap(0.835f, 0.21f);
 	const FVector2D TouchStickAnchor(0.14f, 0.73f);
 	constexpr float TouchStickBaseDiameter = 290.f;
 
@@ -716,6 +722,32 @@ UTouchButtonWidget* UTouchHUDWidget::AddButton(UCanvasPanel* Canvas, TCHAR Icon,
 	return Button;
 }
 
+void UTouchHUDWidget::SetMinimapShown(bool bShown)
+{
+	auto MoveTo = [](UWidget* Widget, const FVector2D& Anchor)
+	{
+		if (UCanvasPanelSlot* CanvasSlot = Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr)
+		{
+			CanvasSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
+		}
+	};
+	MoveTo(SettingsButton, bShown ? TouchSettingsBesideMap : TouchSettingsSpot.Anchor);
+	MoveTo(ScoreboardButton, bShown ? TouchScoreboardBesideMap : TouchScoreboardSpot.Anchor);
+	MoveTo(MenuButton, bShown ? TouchMenuBesideMap : TouchMenuSpot.Anchor);
+	if (MapTapArea && MapTapArea->GetParent())
+	{
+		MapTapArea->GetParent()->SetVisibility(bShown ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+}
+
+void UTouchHUDWidget::HandleMapTapped()
+{
+	if (AIronveilPlayerController* Controller = GetIronveilController())
+	{
+		Controller->HandleTouchAction(EIronveilTouchAction::Map, true);
+	}
+}
+
 void UTouchHUDWidget::BindAction(UTouchButtonWidget* Button, EIronveilTouchAction Action, bool bAimsWhileHeld)
 {
 	Button->OnPressChanged = [this, Action](bool bPressed)
@@ -802,6 +834,22 @@ void UTouchHUDWidget::BuildLayout()
 	BindAction(ScoreboardButton, EIronveilTouchAction::Scoreboard);
 	MenuButton = AddButton(Canvas, IronveilIcons::Pause, TouchMenuSpot.Anchor, TouchMenuSpot.Diameter);
 	BindAction(MenuButton, EIronveilTouchAction::Menu);
+
+	MapTapArea = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
+	FButtonStyle Invisible;
+	Invisible.Normal.DrawAs = ESlateBrushDrawType::NoDrawType;
+	Invisible.Hovered.DrawAs = ESlateBrushDrawType::NoDrawType;
+	Invisible.Pressed.DrawAs = ESlateBrushDrawType::NoDrawType;
+	Invisible.Disabled.DrawAs = ESlateBrushDrawType::NoDrawType;
+	MapTapArea->SetStyle(Invisible);
+	MapTapArea->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	MapTapArea->OnClicked.AddDynamic(this, &ThisClass::HandleMapTapped);
+	USizeBox* MapTapBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	MapTapBox->SetWidthOverride(UMapHUDWidget::MinimapSize);
+	MapTapBox->SetHeightOverride(UMapHUDWidget::MinimapSize);
+	MapTapBox->SetContent(MapTapArea);
+	IronveilUIStyle::AddToCanvas(Canvas, MapTapBox, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-UMapHUDWidget::MinimapOffset.X, UMapHUDWidget::MinimapOffset.Y));
+	MapTapBox->SetVisibility(ESlateVisibility::Collapsed);
 
 	BuildWeaponBar(Canvas);
 }

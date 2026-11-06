@@ -100,4 +100,8 @@ public:
 	/** Opens or closes the backpack screen. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> Bag;
+
+	/** Opens or closes the full map (on maps that have one). Fires once per press (the gamepad: once View is held). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> Map;
 };

@@ -8,8 +8,12 @@
 
 class AIronveilGameState;
 class AIronveilPlayerController;
+class AIronveilMapInfo;
 class UBagScreenWidget;
+class UFullMapWidget;
 class UItemDefinition;
+class UMapHUDWidget;
+struct FMapView;
 class UTouchHUDWidget;
 struct FBagView;
 struct FCombatFeedback;
@@ -46,6 +50,10 @@ public:
 	void ToggleBag();
 	bool IsBagOpen() const;
 
+	/** The full map, on maps that have one (AIronveilMapInfo): opens during a match, closes on a second press. */
+	void ToggleFullMap();
+	bool IsFullMapOpen() const;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -66,6 +74,9 @@ private:
 	void ApplyInputMode(bool bInteractive);
 	FBagView GatherBagView() const;
 	void CloseBag();
+	FMapView GatherMapView() const;
+	void CloseFullMap();
+	void ShowMapLayer(APlayerController* PlayerController);
 	void HandleBagDrop(TSubclassOf<UItemDefinition> Item, int32 Count);
 	void HandleBagUse(TSubclassOf<UItemDefinition> Item);
 	void ShowTouchControls(APlayerController* PlayerController);
@@ -111,6 +122,15 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UBagScreenWidget> BagWidget;
+
+	/** The minimap and compass, on maps with an AIronveilMapInfo. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMapHUDWidget> MapWidget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UFullMapWidget> FullMapWidget;
+
+	TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
 
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;

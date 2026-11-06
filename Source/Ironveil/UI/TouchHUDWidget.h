@@ -6,6 +6,7 @@
 
 class AIronveilPlayerController;
 class UBorder;
+class UButton;
 class UImage;
 class UProgressBar;
 class UTextBlock;
@@ -257,6 +258,8 @@ class IRONVEIL_API UTouchHUDWidget : public UUserWidget
 public:
 	/** Shows and fills the controls for this frame, and sends the stick's value to the controller. */
 	void Refresh(const FIronveilHUDViewData& Data);
+	/** A minimap in the top right corner: the settings, scoreboard and menu buttons move into a column beside it, and a tap on it opens the full map. */
+	void SetMinimapShown(bool bShown);
 	/** Lets go of every control (a menu is opening). */
 	void ReleaseAll();
 
@@ -323,6 +326,13 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> MenuButton;
+
+	/** An invisible button over the minimap (UMapHUDWidget draws it under this layer). */
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> MapTapArea;
+
+	UFUNCTION()
+	void HandleMapTapped();
 
 	/** Primary, then sidearm. */
 	UPROPERTY(Transient)

@@ -24,12 +24,14 @@
 #include "Player/IronveilPlayerState.h"
 #include "UI/BagScreenWidget.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/MapWidgets.h"
 #include "UI/MatchOverlayWidget.h"
 #include "UI/TouchHUDWidget.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
 #include "Weapons/ThrowComponent.h"
 #include "Weapons/WeaponDefinition.h"
+#include "World/IronveilMapInfo.h"
 
 #define LOCTEXT_NAMESPACE "IronveilHUD"
 
@@ -201,6 +203,7 @@ void AIronveilHUD::BeginPlay()
 	{
 		ShowTouchControls(PlayerController);
 	}
+	ShowMapLayer(PlayerController);
 
 	BindToGameState();
 	ApplyInputMode(false);
@@ -226,6 +229,32 @@ void AIronveilHUD::ShowTouchControls(APlayerController* PlayerController)
 	if (HUDWidget)
 	{
 		HUDWidget->SetTouchLayout(true);
+	}
+}
+
+void AIronveilHUD::ShowMapLayer(APlayerController* PlayerController)
+{
+	MapInfo = AIronveilMapInfo::Find(GetWorld());
+	if (!MapInfo.IsValid() || !MapInfo->MapTexture)
+	{
+		return;
+	}
+	// Over the HUD, under the touch controls (whose map button sits on the minimap).
+	MapWidget = CreateWidget<UMapHUDWidget>(PlayerController, UMapHUDWidget::StaticClass());
+	if (!MapWidget)
+	{
+		return;
+	}
+	MapWidget->AddToViewport(1);
+	MapWidget->SetMap(MapInfo.Get());
+	MapWidget->SetTouchLayout(TouchWidget != nullptr);
+	if (HUDWidget)
+	{
+		HUDWidget->SetMinimapShown(true);
+	}
+	if (TouchWidget)
+	{
+		TouchWidget->SetMinimapShown(true);
 	}
 }
 
@@ -442,6 +471,24 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	UpdateOverlay();
 	UpdateScoreboard(DeltaSeconds);
 
+	if (MapWidget)
+	{
+		const FMapView View = GatherMapView();
+		MapWidget->Refresh(View);
+		if (IsFullMapOpen())
+		{
+			// Like the bag, the map gives way to menus and results.
+			if (OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden)
+			{
+				CloseFullMap();
+			}
+			else
+			{
+				FullMapWidget->Refresh(View);
+			}
+		}
+	}
+
 	if (IsBagOpen())
 	{
 		// The bag shuts with the player's life, or when a menu or results take over.
@@ -492,6 +539,96 @@ void AIronveilHUD::ToggleBag()
 	BagWidget->Refresh(GatherBagView());
 	BagWidget->SetVisibility(ESlateVisibility::Visible);
 	UpdateOverlay();
+}
+
+bool AIronveilHUD::IsFullMapOpen() const
+{
+	return FullMapWidget && FullMapWidget->IsVisible();
+}
+
+void AIronveilHUD::ToggleFullMap()
+{
+	APlayerController* PlayerController = GetOwningPlayerController();
+	if (!PlayerController || !PlayerController->IsLocalController() || !MapInfo.IsValid() || !MapWidget)
+	{
+		return;
+	}
+	if (IsFullMapOpen())
+	{
+		CloseFullMap();
+		return;
+	}
+	if (OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden)
+	{
+		return;
+	}
+	CloseBag();
+	if (!FullMapWidget)
+	{
+		FullMapWidget = CreateWidget<UFullMapWidget>(PlayerController, UFullMapWidget::StaticClass());
+		FullMapWidget->OnClosed = [this]() { CloseFullMap(); };
+		// With the bag: over the HUD and the touch controls, under the match menu.
+		FullMapWidget->AddToViewport(8);
+		FullMapWidget->SetMap(MapInfo.Get());
+	}
+	FullMapWidget->Refresh(GatherMapView());
+	FullMapWidget->SetVisibility(ESlateVisibility::Visible);
+	UpdateOverlay();
+}
+
+void AIronveilHUD::CloseFullMap()
+{
+	if (IsFullMapOpen())
+	{
+		FullMapWidget->SetVisibility(ESlateVisibility::Collapsed);
+		UpdateOverlay();
+	}
+}
+
+FMapView AIronveilHUD::GatherMapView() const
+{
+	FMapView View;
+	APlayerController* Viewer = GetOwningPlayerController();
+	if (!Viewer)
+	{
+		return View;
+	}
+	// The player's own character, or whoever they are spectating.
+	const APawn* Watched = Cast<APawn>(Viewer->GetViewTarget());
+	if (Watched)
+	{
+		View.bHasPlayer = true;
+		View.PlayerLocation = Watched->GetActorLocation();
+		View.PlayerYaw = Watched->GetActorRotation().Yaw;
+	}
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	View.ViewYaw = ViewRotation.Yaw;
+	if (const AIronveilMapInfo* Info = MapInfo.Get())
+	{
+		if (const FIronveilMapPlace* Place = Info->FindPlaceAt(View.PlayerLocation))
+		{
+			View.PlaceName = Place->Name;
+		}
+	}
+
+	// Teammates (teams and co-op), as on the in-world markers.
+	const AIronveilGameState* GameState = GetWorld()->GetGameState<AIronveilGameState>();
+	const AIronveilPlayerState* ViewerState = Viewer->GetPlayerState<AIronveilPlayerState>();
+	if (GameState && ViewerState && GameState->GetTeamMode() != EIronveilTeamMode::FreeForAll && ViewerState->GetTeamId() != INDEX_NONE)
+	{
+		for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+		{
+			const AIronveilCharacter* Mate = *It;
+			const AIronveilPlayerState* MateState = Mate->GetPlayerState<AIronveilPlayerState>();
+			if (Mate != Watched && Mate->IsAlive() && MateState && MateState->GetTeamId() == ViewerState->GetTeamId())
+			{
+				View.Teammates.Add(Mate->GetActorLocation());
+			}
+		}
+	}
+	return View;
 }
 
 void AIronveilHUD::CloseBag()
@@ -931,8 +1068,12 @@ void AIronveilHUD::UpdateOverlay()
 	{
 		HUDWidget->SetVisibility(OverlayWidget->GetMode() == EMatchOverlayMode::Hidden ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
+	if (MapWidget)
+	{
+		MapWidget->SetVisibility(OverlayWidget->GetMode() == EMatchOverlayMode::Hidden ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 
-	const bool bInteractive = OverlayWidget->IsInteractive() || IsBagOpen();
+	const bool bInteractive = OverlayWidget->IsInteractive() || IsBagOpen() || IsFullMapOpen();
 	if (bInteractive != bInteractiveInputApplied)
 	{
 		ApplyInputMode(bInteractive);
@@ -1025,7 +1166,7 @@ void AIronveilHUD::ApplyInputMode(bool bInteractive)
 
 bool AIronveilHUD::IsBlockingGameplayInput() const
 {
-	return (OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden) || IsBagOpen();
+	return (OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden) || IsBagOpen() || IsFullMapOpen();
 }
 
 void AIronveilHUD::ToggleMatchMenu()

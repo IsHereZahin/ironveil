@@ -139,6 +139,8 @@ public:
 	 * designer layout places its own widgets.
 	 */
 	void SetTouchLayout(bool bTouch);
+	/** A minimap in the top right corner (UMapHUDWidget): on PC the kill feed moves down under it. */
+	void SetMinimapShown(bool bShown);
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -352,4 +354,5 @@ private:
 	float DisplayedScopeZoom = 0.f;
 	double PulseClock = 0.0;
 	bool bTouchLayout = false;
+	bool bMinimapShown = false;
 };

@@ -79,6 +79,7 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->Zoom = MakeAction(Config, TEXT("IA_Zoom"), EInputActionValueType::Boolean);
 	Config->Throw = MakeAction(Config, TEXT("IA_Throw"), EInputActionValueType::Boolean);
 	Config->Bag = MakeAction(Config, TEXT("IA_Bag"), EInputActionValueType::Boolean);
+	Config->Map = MakeAction(Config, TEXT("IA_Map"), EInputActionValueType::Boolean);
 
 	UInputMappingContext* Context = NewObject<UInputMappingContext>(Config, MakeUniqueObjectName(Config, UInputMappingContext::StaticClass(), TEXT("IMC_Gameplay")), RF_Transient);
 	Config->GameplayContext = Context;
@@ -118,7 +119,6 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 
 	// Escape ends Play-in-Editor sessions, so M is the editor-friendly alternative.
 	Context->MapKey(Config->Menu, EKeys::Escape);
-	Context->MapKey(Config->Menu, EKeys::M);
 	Context->MapKey(Config->Menu, EKeys::Gamepad_Special_Right);
 
 	// The touch controls press these (touch buttons send gamepad keys); on a gamepad they are Y and LB.
@@ -157,6 +157,10 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Context->MapKey(Config->Throw, EKeys::Gamepad_DPad_Left);
 	Context->MapKey(Config->Bag, EKeys::I);
 	Context->MapKey(Config->Bag, EKeys::Gamepad_DPad_Down);
+	AddTrigger<UInputTriggerPressed>(Context, Context->MapKey(Config->Map, EKeys::M));
+	UInputTriggerHold* MapHold = AddTrigger<UInputTriggerHold>(Context, Context->MapKey(Config->Map, EKeys::Gamepad_Special_Left));
+	MapHold->HoldTimeThreshold = GamepadProneHoldSeconds;
+	MapHold->bIsOneShot = true;
 
 	return Config;
 }

@@ -154,6 +154,10 @@ void AIronveilPlayerController::SetupInputComponent()
 	{
 		EnhancedInput->BindAction(Config->Bag, ETriggerEvent::Started, this, &ThisClass::HandleBag);
 	}
+	if (Config->Map)
+	{
+		EnhancedInput->BindAction(Config->Map, ETriggerEvent::Triggered, this, &ThisClass::HandleMap);
+	}
 	if (Config->Throw)
 	{
 		EnhancedInput->BindAction(Config->Throw, ETriggerEvent::Started, this, &ThisClass::HandleThrowStarted);
@@ -303,6 +307,7 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 	case EIronveilTouchAction::EquipSidearm: HandleEquipSidearm(); break;
 	case EIronveilTouchAction::Scoreboard:   HandleScoreboardToggle(); break;
 	case EIronveilTouchAction::Bag:          HandleBag(); break;
+	case EIronveilTouchAction::Map:          HandleMap(); break;
 	case EIronveilTouchAction::Menu:         HandleMenu(); break;
 	default: break;
 	}
@@ -418,10 +423,15 @@ void AIronveilPlayerController::HandleMenu()
 {
 	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
 	{
-		// The menu key closes the bag first, as it would any screen on top of the game.
+		// The menu key closes the bag or the map first, as it would any screen on top of the game.
 		if (IronveilHUD->IsBagOpen())
 		{
 			IronveilHUD->ToggleBag();
+			return;
+		}
+		if (IronveilHUD->IsFullMapOpen())
+		{
+			IronveilHUD->ToggleFullMap();
 			return;
 		}
 		IronveilHUD->ToggleMatchMenu();
@@ -433,6 +443,14 @@ void AIronveilPlayerController::HandleBag()
 	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
 	{
 		IronveilHUD->ToggleBag();
+	}
+}
+
+void AIronveilPlayerController::HandleMap()
+{
+	if (AIronveilHUD* IronveilHUD = GetIronveilHUD())
+	{
+		IronveilHUD->ToggleFullMap();
 	}
 }
 

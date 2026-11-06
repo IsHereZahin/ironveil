@@ -455,6 +455,12 @@ UWidget* UIronveilHUDWidget::BuildHitMarker()
 	return Marker;
 }
 
+void UIronveilHUDWidget::SetMinimapShown(bool bShown)
+{
+	bMinimapShown = bShown;
+	SetTouchLayout(bTouchLayout);
+}
+
 void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 {
 	bTouchLayout = bTouch;
@@ -482,7 +488,7 @@ void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 		Place(MatchStatsSlot, FVector2D(0.5f, 0.f), FVector2D(0.f, 20.f));
 		Place(HealthSlot, FVector2D(0.f, 1.f), FVector2D(ScreenMargin, -ScreenMargin));
 		Place(AmmoSlot, FVector2D(1.f, 1.f), FVector2D(-ScreenMargin, -ScreenMargin));
-		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-32.f, 24.f));
+		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-32.f, bMinimapShown ? 330.f : 24.f));
 	}
 	if (KillsPill)
 	{

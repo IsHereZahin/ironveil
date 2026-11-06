@@ -34,6 +34,8 @@ enum class EIronveilTouchAction : uint8
 	Throw,
 	/** Opens or closes the backpack screen. */
 	Bag,
+	/** Opens or closes the full map (the minimap's tap). */
+	Map,
 	Scoreboard,
 	Menu
 };
@@ -147,6 +149,7 @@ private:
 	void HandleThrowStarted();
 	void HandleThrowCompleted();
 	void HandleBag();
+	void HandleMap();
 	/** The player's sensitivity, and slower turning through the scope so aim feels the same at every zoom. */
 	float GetLookScale() const;
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
