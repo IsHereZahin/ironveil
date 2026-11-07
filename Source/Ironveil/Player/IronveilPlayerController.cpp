@@ -566,10 +566,23 @@ void AIronveilPlayerController::HandleEquipSidearm()
 
 void AIronveilPlayerController::HandleInteract()
 {
-	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
+	if (!IronveilCharacter)
 	{
-		IronveilCharacter->Interact();
+		return;
 	}
+	// A loot box opens here, on the player's own screen; everything else Interact does is decided by the server.
+	if (AIronveilHUD* IronveilHUD = GetHUD<AIronveilHUD>())
+	{
+		AIronveilLootBox* Box = nullptr;
+		FText Caption;
+		if (IronveilHUD->FindInteraction(*IronveilCharacter, Box, Caption) == AIronveilHUD::EInteraction::OpenLootBox)
+		{
+			IronveilHUD->OpenLootBox(Box);
+			return;
+		}
+	}
+	IronveilCharacter->Interact();
 }
 
 void AIronveilPlayerController::HandleHeal()

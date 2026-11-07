@@ -134,6 +134,27 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AddToCanvas(Root, PromptPill, FAnchors(0.5f), FVector2D(0.5f, 1.f), FVector2D(0.f, -64.f));
 	PromptPill->SetVisibility(ESlateVisibility::Collapsed);
 
+	// Knocked down, or reviving: a title, a bar and a line under it, low in the middle where the eye rests.
+	StatusPanel = MakePanel(WidgetTree, EPanelStyle::Card);
+	StatusPanel->SetPadding(FMargin(20.f, 10.f, 20.f, 12.f));
+	UVerticalBox* StatusColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	StatusPanel->SetContent(StatusColumn);
+	StatusTitle = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading, DangerColor);
+	StatusColumn->AddChildToVerticalBox(StatusTitle)->SetHorizontalAlignment(HAlign_Center);
+	StatusBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
+	StyleProgressBar(StatusBar);
+	USizeBox* StatusBarBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	StatusBarBox->SetWidthOverride(360.f);
+	StatusBarBox->SetHeightOverride(10.f);
+	StatusBarBox->SetContent(StatusBar);
+	UVerticalBoxSlot* StatusBarSlot = StatusColumn->AddChildToVerticalBox(StatusBarBox);
+	StatusBarSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 6.f));
+	StatusBarSlot->SetHorizontalAlignment(HAlign_Center);
+	StatusCaption = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
+	StatusColumn->AddChildToVerticalBox(StatusCaption)->SetHorizontalAlignment(HAlign_Center);
+	AddToCanvas(Root, StatusPanel, FAnchors(0.5f, 0.68f), FVector2D(0.5f), FVector2D::ZeroVector);
+	StatusPanel->SetVisibility(ESlateVisibility::Collapsed);
+
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
 
 	// Centre banner: an accent stripe and a message, under the alive count.
@@ -558,7 +579,8 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	UpdateMatchTimer(Data.MatchSecondsRemaining);
 	UpdateSpectating(Data);
 
-	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon && !Data.bScoped, Data.bAimOnEnemy);
+	UpdateStatus(Data);
+	UpdateCrosshair(Data.SpreadDegrees, Data.bAlive && Data.bHasWeapon && !Data.bScoped && !Data.bKnockedDown, Data.bAimOnEnemy);
 	UpdateScope(Data);
 	UpdateTransientEffects(Data, DeltaSeconds);
 	UpdateDamageNumbers(DeltaSeconds);
@@ -793,6 +815,39 @@ FText UIronveilHUDWidget::GetWeaponStatus(const FIronveilHUDViewData& Data) cons
 		return LOCTEXT("LowAmmo", "Low ammo");
 	}
 	return FText::GetEmpty();
+}
+
+void UIronveilHUDWidget::UpdateStatus(const FIronveilHUDViewData& Data)
+{
+	using namespace IronveilUIStyle;
+	if (!StatusPanel)
+	{
+		return;
+	}
+	const bool bShown = Data.bAlive && (Data.bKnockedDown || Data.bReviving);
+	StatusPanel->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (!bShown)
+	{
+		return;
+	}
+	if (Data.bKnockedDown)
+	{
+		// The red bar is the knock health bleeding away; a teammate's revive fills a white one instead.
+		StatusTitle->SetText(Data.bBeingRevived ? LOCTEXT("BeingRevived", "Being revived") : LOCTEXT("KnockedDown", "Knocked down"));
+		StatusTitle->SetColorAndOpacity(FSlateColor(Data.bBeingRevived ? TextColor : DangerColor));
+		StatusBar->SetPercent(Data.bBeingRevived ? Data.ReviveProgress : Data.KnockHealthNormalized);
+		StatusBar->SetFillColorAndOpacity(Data.bBeingRevived ? TextColor : DangerColor);
+		StatusCaption->SetText(Data.bBeingRevived ? LOCTEXT("StayDown", "Stay down, a teammate is on it")
+			: FText::Format(LOCTEXT("Bleeding", "{0} HP left: crawl to cover and wait for a teammate"), FText::AsNumber(FMath::CeilToInt(Data.KnockHealth))));
+	}
+	else
+	{
+		StatusTitle->SetText(FText::Format(LOCTEXT("Reviving", "Reviving {0}"), Data.ReviveName));
+		StatusTitle->SetColorAndOpacity(FSlateColor(AccentColor));
+		StatusBar->SetPercent(Data.ReviveProgress);
+		StatusBar->SetFillColorAndOpacity(AccentColor);
+		StatusCaption->SetText(LOCTEXT("StopRevive", "Interact again to stop"));
+	}
 }
 
 void UIronveilHUDWidget::UpdateCrosshair(float SpreadDegrees, bool bVisible, bool bOnEnemy)

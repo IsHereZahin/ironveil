@@ -47,6 +47,9 @@ public:
 	/** The blast radius of the carried throwable, for the landing ring; 0 without one. */
 	float GetBlastRadius() const;
 
+	/** Seconds from the throw to the blast, for the predicted flight. */
+	float GetFuseSeconds() const;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

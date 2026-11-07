@@ -201,81 +201,92 @@ bool AIronveilItemPickup::TryGiveTo(AIronveilCharacter* Character, bool bAllowSw
 		return false;
 	}
 
-	UInventoryComponent* Inventory = GetInventoryOf(*Character);
-	const UItemDefinition* Item = GetDefault<UItemDefinition>(Contents.Item);
-	bool bTaken = false;
-	if (const UArmorDefinition* ArmorItem = Cast<UArmorDefinition>(Item))
-	{
-		// Armour is put on, not carried.
-		UArmorComponent* Armor = Character->GetArmor();
-		bTaken = Armor && Armor->AddArmor(ArmorItem->ArmorAmount * Contents.Count) > 0.f;
-	}
-	else if (const UWeaponDefinition* WeaponItem = Cast<UWeaponDefinition>(Item))
-	{
-		bTaken = Inventory && GiveWeapon(*Character, *Inventory, *WeaponItem, bAllowSwap);
-	}
-	else if (Item->IsA<UBackpackDefinition>())
-	{
-		// Worn, not carried: a better bag goes on and the old one is left here.
-		TSubclassOf<UBackpackDefinition> OldBag;
-		bTaken = Inventory && Inventory->WearBag(TSubclassOf<UBackpackDefinition>(Contents.Item.Get()), OldBag);
-		if (bTaken && OldBag)
-		{
-			FItemGrant Dropped;
-			Dropped.Item = OldBag;
-			SpawnDropped(GetWorld(), Character->GetActorLocation() - FVector(0.f, 0.f, PickupTriggerRadius * 0.5f), Dropped);
-		}
-	}
-	else
-	{
-		bTaken = Inventory && GiveCarried(*Inventory, Contents.Item, Contents.Count);
-	}
-
-	if (bTaken)
-	{
-		UE_LOG(LogIronveil, Verbose, TEXT("Pickup: %s took %s."), *GetNameSafe(Character->GetController()), *GetNameSafe(Contents.Item.Get()));
-		Consume();
-	}
-	return bTaken;
-}
-
-bool AIronveilItemPickup::GiveWeapon(AIronveilCharacter& Character, UInventoryComponent& Inventory, const UWeaponDefinition& Weapon, bool bAllowSwap)
-{
-	// The same weapon again is worth a magazine of its ammo.
-	if (Inventory.GetItemCount(Contents.Item) > 0)
-	{
-		return Weapon.AmmoType && GiveCarried(Inventory, Weapon.AmmoType, Weapon.Firing.MagazineSize);
-	}
-
-	const UEquipmentComponent* Equipment = Character.GetEquipment();
-	const AIronveilWeapon* InSlot = Equipment ? Equipment->GetWeaponInSlot(Weapon.Slot) : nullptr;
-	if (!InSlot)
-	{
-		return Inventory.AddItem(Contents.Item, 1) > 0;
-	}
-	if (!bAllowSwap)
+	TArray<FItemGrant> Replaced;
+	if (GiveItem(*Character, Contents.Item, Contents.Count, bAllowSwap, Replaced) <= 0)
 	{
 		return false;
 	}
-
-	// Swapped in one change, so the new weapon takes the old one's place in hand; the old one is left here.
-	const TSubclassOf<UWeaponDefinition> Dropped = InSlot->GetDefinitionClass();
-	if (!Inventory.SwapItem(Dropped, Contents.Item, 1))
+	// A swapped weapon or a bag taken off is left here, at the character's feet.
+	for (const FItemGrant& Old : Replaced)
 	{
-		return false;
+		SpawnDropped(GetWorld(), Character->GetActorLocation() - FVector(0.f, 0.f, PickupTriggerRadius * 0.5f), Old);
 	}
-	FItemGrant DroppedGrant;
-	DroppedGrant.Item = Dropped;
-	SpawnDropped(GetWorld(), Character.GetActorLocation() - FVector(0.f, 0.f, PickupTriggerRadius * 0.5f), DroppedGrant);
+	UE_LOG(LogIronveil, Verbose, TEXT("Pickup: %s took %s."), *GetNameSafe(Character->GetController()), *GetNameSafe(Contents.Item.Get()));
+	Consume();
 	return true;
 }
 
-bool AIronveilItemPickup::GiveCarried(UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item, int32 Count)
+int32 AIronveilItemPickup::GiveItem(AIronveilCharacter& Character, TSubclassOf<UItemDefinition> ItemClass, int32 Count, bool bAllowSwap, TArray<FItemGrant>& OutReplaced)
+{
+	if (!ItemClass || Count <= 0 || !Character.IsAlive())
+	{
+		return 0;
+	}
+	const UItemDefinition* Item = GetDefault<UItemDefinition>(ItemClass);
+	if (const UArmorDefinition* ArmorItem = Cast<UArmorDefinition>(Item))
+	{
+		// Armour is put on, not carried.
+		UArmorComponent* Armor = Character.GetArmor();
+		return Armor && Armor->AddArmor(ArmorItem->ArmorAmount * Count) > 0.f ? Count : 0;
+	}
+	UInventoryComponent* Inventory = GetInventoryOf(Character);
+	if (!Inventory)
+	{
+		return 0;
+	}
+	if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Item))
+	{
+		// The same weapon again is worth a magazine of its ammo.
+		if (Inventory->GetItemCount(ItemClass) > 0)
+		{
+			return Weapon->AmmoType && GiveCarried(*Inventory, Weapon->AmmoType, Weapon->Firing.MagazineSize) > 0 ? 1 : 0;
+		}
+		const UEquipmentComponent* Equipment = Character.GetEquipment();
+		const AIronveilWeapon* InSlot = Equipment ? Equipment->GetWeaponInSlot(Weapon->Slot) : nullptr;
+		if (!InSlot)
+		{
+			return Inventory->AddItem(ItemClass, 1) > 0 ? 1 : 0;
+		}
+		if (!bAllowSwap)
+		{
+			return 0;
+		}
+		// Swapped in one change, so the new weapon takes the old one's place in hand.
+		const TSubclassOf<UWeaponDefinition> Old = InSlot->GetDefinitionClass();
+		if (!Inventory->SwapItem(Old, ItemClass, 1))
+		{
+			return 0;
+		}
+		FItemGrant& Replaced = OutReplaced.AddDefaulted_GetRef();
+		Replaced.Item = Old;
+		Replaced.Count = 1;
+		return 1;
+	}
+	if (Item->IsA<UBackpackDefinition>())
+	{
+		// Worn, not carried: a better bag goes on and the old one comes off.
+		TSubclassOf<UBackpackDefinition> OldBag;
+		if (!Inventory->WearBag(TSubclassOf<UBackpackDefinition>(ItemClass.Get()), OldBag))
+		{
+			return 0;
+		}
+		if (OldBag)
+		{
+			FItemGrant& Replaced = OutReplaced.AddDefaulted_GetRef();
+			Replaced.Item = OldBag;
+			Replaced.Count = 1;
+		}
+		return 1;
+	}
+	return GiveCarried(*Inventory, ItemClass, Count);
+}
+
+int32 AIronveilItemPickup::GiveCarried(UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item, int32 Count)
 {
 	const int32 Limit = Inventory.GetCarryLimit(Item);
 	const int32 Room = Limit > 0 ? Limit - Inventory.GetItemCount(Item) : Count;
 	const int32 Amount = FMath::Min(Count, Room);
-	return Amount > 0 && Inventory.AddItem(Item, Amount) > 0;
+	return Amount > 0 ? Inventory.AddItem(Item, Amount) : 0;
 }
 
 bool AIronveilItemPickup::NeedsSwapFor(const AIronveilCharacter* Character) const

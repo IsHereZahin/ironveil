@@ -10,6 +10,9 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
+#include "Inventory/InventoryComponent.h"
+#include "Items/BackpackDefinition.h"
+#include "Items/LootBox.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Player/IronveilPlayerController.h"
@@ -538,7 +541,8 @@ bool AIronveilGameMode::CanDamage(const FDamageSpec& Spec, const AActor* Target)
 	{
 		return false;
 	}
-	if (bFriendlyFire)
+	// Explosions hurt everyone in reach, the thrower and their team included; only bullets respect the teams.
+	if (bFriendlyFire || Spec.DamageType.MatchesTag(IronveilTags::Damage_Type_Explosive))
 	{
 		return true;
 	}
@@ -566,6 +570,103 @@ float AIronveilGameMode::ScaleDamage(const FDamageSpec& Spec, const AActor* Targ
 	const APawn* TargetPawn = Cast<APawn>(Target);
 	const bool bBotHitsHuman = InstigatorController && !InstigatorController->IsPlayerController() && TargetPawn && TargetPawn->IsPlayerControlled();
 	return bBotHitsHuman ? Spec.Amount * GetDefault<UIronveilSettings>()->BotPressure.DamageToHumansScale : Spec.Amount;
+}
+
+bool AIronveilGameMode::ShouldKnockDown(const AActor* Target) const
+{
+	const APawn* TargetPawn = Cast<APawn>(Target);
+	const int32 TeamId = AIronveilPlayerState::GetTeamIdOf(TargetPawn);
+	if (!IsMatchInProgress() || TeamId == INDEX_NONE)
+	{
+		return false;
+	}
+	for (const TWeakObjectPtr<AController>& Participant : Participants)
+	{
+		const AController* Controller = Participant.Get();
+		const AIronveilCharacter* Mate = Controller ? Cast<AIronveilCharacter>(Controller->GetPawn()) : nullptr;
+		if (Mate && Mate != TargetPawn && Mate->IsAlive() && !Mate->IsKnockedDown() && AIronveilPlayerState::GetTeamIdOf(Controller) == TeamId)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void AIronveilGameMode::HandleKnockdown(const FDamageResult& Result, const AActor* Target)
+{
+	const APawn* TargetPawn = Cast<APawn>(Target);
+	AIronveilPlayerState* VictimState = TargetPawn ? TargetPawn->GetPlayerState<AIronveilPlayerState>() : nullptr;
+	const AController* KnockerController = Result.Spec.Instigator.Get();
+	AIronveilPlayerState* KnockerState = KnockerController ? KnockerController->GetPlayerState<AIronveilPlayerState>() : nullptr;
+	if (AIronveilGameState* IronveilGameState = GetIronveilGameState(); IronveilGameState && VictimState)
+	{
+		FEliminationReport Report;
+		Report.Victim = VictimState;
+		Report.Eliminator = KnockerState != VictimState ? KnockerState : nullptr;
+		Report.bHeadshot = Result.IsHeadshot();
+		Report.bKnockdown = true;
+		IronveilGameState->ReportElimination(Report);
+	}
+}
+
+void AIronveilGameMode::FinishTeamIfNoneStanding(int32 TeamId)
+{
+	if (TeamId == INDEX_NONE)
+	{
+		return;
+	}
+	TArray<AIronveilCharacter*> Knocked;
+	for (const TWeakObjectPtr<AController>& Participant : Participants)
+	{
+		const AController* Controller = Participant.Get();
+		AIronveilCharacter* Member = Controller ? Cast<AIronveilCharacter>(Controller->GetPawn()) : nullptr;
+		if (!Member || !Member->IsAlive() || AIronveilPlayerState::GetTeamIdOf(Controller) != TeamId)
+		{
+			continue;
+		}
+		if (!Member->IsKnockedDown())
+		{
+			// Somebody is still standing: the knocked-down ones can still be revived.
+			return;
+		}
+		Knocked.Add(Member);
+	}
+	for (AIronveilCharacter* Member : Knocked)
+	{
+		UE_LOG(LogIronveil, Log, TEXT("%s's team has nobody standing: eliminated."), *GetNameSafe(Member));
+		Member->GetHealth()->FinishKnockedDown();
+	}
+}
+
+void AIronveilGameMode::DropLootBox(AController& Victim)
+{
+	UInventoryComponent* Inventory = Victim.FindComponentByClass<UInventoryComponent>();
+	const APawn* Body = Victim.GetPawn();
+	if (!Inventory || !Body || Inventory->GetEntries().Num() == 0)
+	{
+		return;
+	}
+	TArray<FItemGrant> Contents;
+	for (const FInventoryEntry& Entry : Inventory->GetEntries())
+	{
+		if (Entry.Item && Entry.Count > 0)
+		{
+			FItemGrant& Grant = Contents.AddDefaulted_GetRef();
+			Grant.Item = Entry.Item;
+			Grant.Count = Entry.Count;
+		}
+	}
+	if (const TSubclassOf<UBackpackDefinition> Bag = Inventory->GetBag())
+	{
+		FItemGrant& Grant = Contents.AddDefaulted_GetRef();
+		Grant.Item = Bag;
+		Grant.Count = 1;
+	}
+	if (Contents.Num() > 0)
+	{
+		AIronveilLootBox::SpawnAt(GetWorld(), Body->GetActorLocation(), Body->GetActorRotation().Yaw, Contents, Victim.GetPlayerState<APlayerState>());
+		Inventory->Clear();
+	}
 }
 
 void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim)
@@ -606,6 +707,9 @@ void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow,
 		IronveilGameState->ReportElimination(Report);
 	}
 
+	DropLootBox(*VictimController);
+	// The fallen's knocked-down teammates go too if nobody of their team is left standing.
+	FinishTeamIfNoneStanding(VictimState->GetTeamId());
 	EvaluateMatchEnd();
 	ScheduleSpectatorUpdates(VictimController);
 }

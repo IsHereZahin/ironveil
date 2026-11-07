@@ -11,7 +11,9 @@ class AIronveilGameState;
 class AIronveilWeapon;
 class AIronveilPlayerController;
 class AIronveilMapInfo;
+class AIronveilLootBox;
 class UBagScreenWidget;
+class ULootBoxWidget;
 class UFullMapWidget;
 class UItemDefinition;
 class UMapHUDWidget;
@@ -52,6 +54,22 @@ public:
 	void ToggleBag();
 	bool IsBagOpen() const;
 
+	/** What Interact does for Character here and now; OutBox is the loot box it would open. */
+	enum class EInteraction : uint8
+	{
+		None,
+		StopRevive,
+		Revive,
+		OpenLootBox,
+		SwapPickup
+	};
+	EInteraction FindInteraction(const AIronveilCharacter& Character, AIronveilLootBox*& OutBox, FText& OutCaption) const;
+
+	/** A fallen player's loot box, listed with Take buttons while it stays in reach. */
+	void OpenLootBox(AIronveilLootBox* Box);
+	void CloseLootBox();
+	bool IsLootOpen() const;
+
 	/** The full map, on maps that have one (AIronveilMapInfo): opens during a match, closes on a second press. */
 	void ToggleFullMap();
 	bool IsFullMapOpen() const;
@@ -78,6 +96,8 @@ private:
 	void ApplyInputMode(bool bInteractive);
 	FBagView GatherBagView() const;
 	void CloseBag();
+	void HandleLootTake(int32 Index);
+	void UpdateLootBox(const FIronveilHUDViewData& Data);
 	FMapView GatherMapView() const;
 	void CloseFullMap();
 	void ShowMapLayer(APlayerController* PlayerController);
@@ -126,6 +146,11 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UBagScreenWidget> BagWidget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ULootBoxWidget> LootWidget;
+
+	TWeakObjectPtr<AIronveilLootBox> OpenBox;
 
 	/** The minimap and compass, on maps with an AIronveilMapInfo. */
 	UPROPERTY(Transient)

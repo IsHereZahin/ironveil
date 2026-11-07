@@ -39,6 +39,10 @@ struct IRONVEIL_API FEliminationReport
 
 	UPROPERTY()
 	bool bHeadshot = false;
+
+	/** Knocked down, not eliminated: the victim can still be revived. */
+	UPROPERTY()
+	bool bKnockdown = false;
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FMatchStateChangedEvent, FName /*NewMatchState*/);

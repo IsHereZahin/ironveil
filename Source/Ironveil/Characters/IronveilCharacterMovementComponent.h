@@ -44,6 +44,12 @@ public:
 	/** On the ground with the feet under the map's water, deeper than WadingDepth. */
 	bool IsWading() const;
 
+	/**
+	 * Facing something vaultable within reach (a low wall, a window): a jump now goes over or through it. Run on the
+	 * owner for the HUD's vault icon; the jump finds the same obstacle the same way.
+	 */
+	bool CanVaultNow() const;
+
 	/** Climbing over or through something (see the class comment). */
 	bool IsVaulting() const;
 
@@ -72,6 +78,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float ProneSpeed = 100.f;
 
+	/** Knocked down: a slow crawl on the elbows. */
+	UPROPERTY(EditDefaultsOnly, Category = "Character Movement: Knockdown", meta = (ClampMin = "0", Units = "cm/s"))
+	float KnockedCrawlSpeed = 70.f;
+
 	/** Speeds are scaled by this in water (rivers are waist-deep, the beach's shallows knee-deep). */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.1", ClampMax = "1.0"))
 	float WadingSpeedScale = 0.5f;
@@ -90,13 +100,6 @@ public:
 	/** How far in front of the capsule the obstacle may be. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
 	float VaultReach = 80.f;
-
-	/**
-	 * The character must be running at it at least this fast, or pushing toward it, so a jump on the spot by a wall
-	 * stays a jump.
-	 */
-	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float VaultMinApproachSpeed = 120.f;
 
 	/** The tucked body passes this far over the obstacle's top. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))

@@ -104,6 +104,25 @@ namespace
 		});
 	}
 
+	/**
+	 * A ripple on water: a thin bright crest with a darker trough just inside it and broken, uneven edges, white so the
+	 * material tints it; seen from above it reads as water pushed up and spreading.
+	 */
+	UTexture2D* MakeRippleTexture()
+	{
+		return MakeTexture(TEXT("T_WaterRipple"), [](float U, float V, int32 X, int32 Y)
+		{
+			const float Radius = FMath::Sqrt(U * U + V * V);
+			const float Noise = SmoothNoise(static_cast<float>(X), static_cast<float>(Y), 9.f) * 0.6f + SmoothNoise(static_cast<float>(X), static_cast<float>(Y), 3.f) * 0.4f;
+			const float Crest = FMath::Exp(-FMath::Square((Radius - 0.86f) / 0.045f));
+			const float Trough = FMath::Exp(-FMath::Square((Radius - 0.74f) / 0.06f)) * 0.35f;
+			const float Inner = FMath::Exp(-FMath::Square((Radius - 0.5f) / 0.08f)) * 0.18f;
+			const float Alpha = FMath::Clamp((Crest + Trough + Inner) * (0.65f + 0.35f * Noise), 0.f, 1.f) * (Radius < 1.f ? 1.f : 0.f);
+			const float Shade = FMath::Clamp(0.75f + 0.25f * Crest, 0.f, 1.f);
+			return FLinearColor(Shade, Shade, Shade, Alpha);
+		});
+	}
+
 	/** A dark hole with a scorched, uneven ring that fades into the surface. */
 	UTexture2D* MakeBulletHoleTexture()
 	{
@@ -192,9 +211,9 @@ namespace
 	}
 
 	/** Translucent and unlit: a puff of Color, its texture's alpha times Opacity (faded out over its life). */
-	bool MakePuffMaterial(UTexture2D* Texture)
+	bool MakePuffMaterial(UTexture2D* Texture, const TCHAR* Name = TEXT("M_ImpactPuff"))
 	{
-		UMaterial* Material = NewMaterial(TEXT("M_ImpactPuff"));
+		UMaterial* Material = NewMaterial(Name);
 		if (!Material || !Texture)
 		{
 			return false;
@@ -252,6 +271,8 @@ bool IronveilWeaponEffectsContent::Build()
 	bool bOk = true;
 	bOk &= MakeFlashMaterial(MakeFlashTexture());
 	bOk &= MakePuffMaterial(MakePuffTexture());
+	// Water ripples use the puff's material on their ring texture, tinted at run time.
+	bOk &= MakePuffMaterial(MakeRippleTexture(), TEXT("M_WaterRipple"));
 	bOk &= MakeBulletHoleMaterial(MakeBulletHoleTexture());
 	bOk &= MakeBrassMaterial();
 	return bOk;

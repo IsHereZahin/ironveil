@@ -62,6 +62,22 @@ struct FIronveilHUDViewData
 	/** The view's centre is on a living enemy within the weapon's range: the crosshair turns red. */
 	bool bAimOnEnemy = false;
 
+	/** Knocked down: the knock health bleeding out, and a teammate's revive when one is under way. */
+	bool bKnockedDown = false;
+	float KnockHealth = 0.f;
+	float KnockHealthNormalized = 0.f;
+	bool bBeingRevived = false;
+	/** Reviving a teammate: their name and how far along it is. */
+	bool bReviving = false;
+	FText ReviveName;
+	float ReviveProgress = 0.f;
+
+	/** What Interact does here and now (revive, stop, open a loot box, swap), for the touch button's caption. */
+	FText InteractCaption;
+
+	/** Facing something vaultable within reach: a jump now goes over or through it. */
+	bool bCanVault = false;
+
 	bool bAiming = false;
 	bool bSprinting = false;
 	/** Crouched but not lying down. */
@@ -166,6 +182,7 @@ private:
 	void UpdateMatchTimer(float SecondsRemaining);
 	void UpdateSpectating(const FIronveilHUDViewData& Data);
 	void UpdateAmmo(const FIronveilHUDViewData& Data);
+	void UpdateStatus(const FIronveilHUDViewData& Data);
 	void UpdateCrosshair(float SpreadDegrees, bool bVisible, bool bOnEnemy);
 	void UpdateDamageNumbers(float DeltaSeconds);
 	void UpdateScope(const FIronveilHUDViewData& Data);
@@ -386,4 +403,17 @@ private:
 	double PulseClock = 0.0;
 	bool bTouchLayout = false;
 	bool bMinimapShown = false;
+
+	/** The knock-down and revive panel, low in the middle of the screen. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> StatusPanel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> StatusTitle;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UProgressBar> StatusBar;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> StatusCaption;
 };

@@ -28,6 +28,15 @@ public:
 	/** Rules gate for UDamagePipeline: no damage outside the match, no friendly fire unless enabled. */
 	bool CanDamage(const FDamageSpec& Spec, const AActor* Target) const;
 
+	/**
+	 * Battle-royale knock-downs: a blow that would kill Target knocks it down instead while a teammate of its is still
+	 * standing (alive and not knocked down). The last one standing of a team is eliminated outright.
+	 */
+	bool ShouldKnockDown(const AActor* Target) const;
+
+	/** A participant was knocked down: the kill feed shows it. */
+	void HandleKnockdown(const FDamageResult& Result, const AActor* Target);
+
 	/** The damage the rules let through: bots hit human players for a share of it (UIronveilSettings::BotPressure). */
 	float ScaleDamage(const FDamageSpec& Spec, const AActor* Target) const;
 
@@ -83,6 +92,12 @@ private:
 	void RegisterParticipant(AController* Participant, int32 TeamId);
 
 	void HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim);
+
+	/** A team with nobody left standing loses its knocked-down members too. */
+	void FinishTeamIfNoneStanding(int32 TeamId);
+
+	/** Leaves what the fallen carried in a loot box where they fell, and empties their inventory. */
+	void DropLootBox(AController& Victim);
 	void EvaluateMatchEnd();
 	void HandleTimeLimitReached();
 	/** The side with the most participants alive, then the most eliminations; INDEX_NONE on a tie. */

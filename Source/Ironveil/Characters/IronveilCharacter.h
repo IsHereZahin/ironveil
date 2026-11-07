@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "IronveilCharacter.generated.h"
 
+class AIronveilLootBox;
 class AIronveilWeapon;
 class UAnimInstance;
 class UAnimMontage;
@@ -79,6 +80,43 @@ public:
 	bool IsAlive() const;
 
 	/**
+	 * Free to fight: alive, not knocked down, not lying where a blast threw them, not busy reviving a teammate. Every
+	 * action (shooting, aiming, reloading, switching, throwing, healing, stance changes, sprint, jump) checks it.
+	 */
+	bool CanAct() const;
+
+	/** Down, crawling and bleeding out until a teammate revives them (UHealthComponent::IsKnockedDown). */
+	bool IsKnockedDown() const;
+
+	/** Thrown by a blast and not yet back on their feet. */
+	bool IsBlownOver() const { return bBlownOver; }
+
+	/** Reviving a knocked-down teammate (Interact next to them starts and stops it). */
+	bool IsReviving() const { return ReviveTarget != nullptr; }
+	AIronveilCharacter* GetReviveTarget() const { return ReviveTarget; }
+
+	/** 0 to 1 through the revive this character is giving, or (knocked down) receiving. */
+	float GetReviveProgress() const;
+
+	/** The knocked-down teammate within reach this character could revive now, or null. */
+	AIronveilCharacter* FindRevivable() const;
+
+	/** Whoever is reviving this knocked-down character, or null. */
+	AIronveilCharacter* FindReviver() const;
+
+	/**
+	 * Server: thrown by a blast with Velocity, through the movement (no teleport: the owner flies the same arc). With
+	 * bKnockOver the character lands lying down and gets up after BlastGetUpSeconds.
+	 */
+	void ApplyBlastLaunch(const FVector& Velocity, bool bKnockOver);
+
+	/** Asks the server for entry Index of a loot box in reach. */
+	void TakeLoot(AIronveilLootBox* Box, int32 Index);
+
+	/** Cosmetic: both hands planted and pushing through, as the vault carries the body over. */
+	void PlayVaultAnimation();
+
+	/**
 	 * The torso as a line from the hips to the top of the chest, along the body hitbox: where shot assistance bends
 	 * shots toward. It follows the stance with the hitbox, and the server's lag-compensation rewind moves it too.
 	 */
@@ -118,6 +156,7 @@ public:
 
 	/** Jumping while crouched stands up instead. */
 	virtual void Jump() override;
+	virtual void Landed(const FHitResult& Hit) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 
@@ -140,6 +179,24 @@ private:
 	/** Hitboxes follow the stance. They are fixed shapes, so the server never needs to animate the body. */
 	void ApplyHitboxStance();
 	void HandleDeath(const FDamageResult& KillingBlow);
+	void HandleKnockedDownChanged(UHealthComponent* HealthComponent, bool bKnockedDown);
+	void StartRevive(AIronveilCharacter& Target);
+	void StopRevive();
+	/** Server, every tick: the revive goes on while both stay put, and ends with the teammate back up. */
+	void UpdateRevive();
+	/** Server: up again after a blast threw this character over. */
+	void GetUpAfterBlast();
+	/** Cosmetic: rings spreading on the water round a wading character, more and wider the faster they go. */
+	void UpdateWaterRipples(float DeltaSeconds);
+
+	UFUNCTION(Client, Reliable)
+	void ClientBlastLaunch(FVector_NetQuantize10 Velocity, bool bKnockOver);
+
+	UFUNCTION(Server, Reliable)
+	void ServerTakeLoot(AIronveilLootBox* Box, int32 Index);
+
+	UFUNCTION()
+	void OnRep_BlownOver();
 	void HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead);
 	void PlayDeath();
 	/** Mannequin, team colour and starting animation. Skipped on a dedicated server, which draws nothing. */
@@ -246,6 +303,42 @@ private:
 	/** Set locally by the controlling machine; the server also learns it from saved moves and replicates it to others. */
 	UPROPERTY(Replicated)
 	bool bIsAiming = false;
+
+	/** The knocked-down teammate this character is reviving (server-set). */
+	UPROPERTY(Replicated)
+	TObjectPtr<AIronveilCharacter> ReviveTarget;
+
+	/** When the revive began, on the server's clock (AGameStateBase::GetServerWorldTimeSeconds). */
+	UPROPERTY(Replicated)
+	double ReviveStartTime = 0.0;
+
+	UPROPERTY(ReplicatedUsing = OnRep_BlownOver)
+	bool bBlownOver = false;
+
+	/** The blast's flight has ended on the ground; the character lies until GetUpTimer. */
+	bool bBlownOverLanded = false;
+	FTimerHandle GetUpTimer;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Knockdown", meta = (ClampMin = "0.5", Units = "s"))
+	float ReviveSeconds = 5.f;
+
+	/** How close a teammate must be to revive (and stay while reviving). */
+	UPROPERTY(EditDefaultsOnly, Category = "Knockdown", meta = (ClampMin = "50.0", Units = "cm"))
+	float ReviveRange = 220.f;
+
+	/** Health a revived player gets back up with. */
+	UPROPERTY(EditDefaultsOnly, Category = "Knockdown", meta = (ClampMin = "1.0"))
+	float ReviveHealth = 20.f;
+
+	/** How long a character a blast threw over lies before getting up. */
+	UPROPERTY(EditDefaultsOnly, Category = "Knockdown", meta = (ClampMin = "0.2", Units = "s"))
+	float BlastGetUpSeconds = 1.4f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Animation")
+	TSoftObjectPtr<UAnimMontage> VaultMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/Characters/Animations/AM_Vault.AM_Vault")));
+
+	/** Seconds until the next ring on the water. */
+	float RippleClock = 0.f;
 
 	UPROPERTY(Replicated)
 	bool bIsProneReplicated = false;

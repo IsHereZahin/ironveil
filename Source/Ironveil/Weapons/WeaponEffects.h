@@ -19,6 +19,8 @@ namespace IronveilWeaponEffects
 {
 	UMaterialInterface* MuzzleFlashMaterial();
 	UMaterialInterface* PuffMaterial();
+	/** The ring a wading character's movement spreads over the water (AWaterRipple). */
+	UMaterialInterface* RippleMaterial();
 	UMaterialInterface* BulletHoleMaterial();
 	UMaterialInterface* BrassMaterial();
 

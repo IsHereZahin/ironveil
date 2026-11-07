@@ -152,6 +152,11 @@ bool UIronveilCharacterMovementComponent::IsWading() const
 
 void UIronveilCharacterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
 {
+	// Knocked down stays down: every move (the owner's and the server's replay) lies the body down again.
+	if (const AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner); Owner && Owner->IsKnockedDown())
+	{
+		bWantsToProne = true;
+	}
 	// Nobody lies down in waist-deep water: wading in gets the character up onto the knees. Both the owner and the
 	// server run this from the same move, so it needs no message of its own.
 	if (bWantsToProne && IsWading())
@@ -209,9 +214,8 @@ bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& Ou
 	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
 	const float TuckedHalfHeight = GetCrouchedHalfHeight() * Capsule->GetShapeScale();
 	const FVector Forward = UpdatedComponent->GetForwardVector().GetSafeNormal2D();
-	// Running at it, or pushing toward it once already up against it (the wall has stopped the run).
-	const bool bPushing = FVector::DotProduct(Acceleration.GetSafeNormal2D(), Forward) > 0.7f;
-	if (Forward.IsNearlyZero() || (FVector::DotProduct(Velocity, Forward) < VaultMinApproachSpeed && !bPushing))
+	// Facing it is enough: the HUD shows the vault icon whenever this finds something, and Jump then takes it.
+	if (Forward.IsNearlyZero())
 	{
 		return false;
 	}
@@ -319,6 +323,15 @@ bool UIronveilCharacterMovementComponent::CanCrouchInCurrentState() const
 void UIronveilCharacterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
 {
 	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
+	// Into a vault, on every machine (proxies get the mode replicated): the hands go to the sill.
+	const bool bWasVaulting = PreviousMovementMode == MOVE_Custom && PreviousCustomMode == CustomMoveVault;
+	if (IsVaulting() && !bWasVaulting)
+	{
+		if (AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner))
+		{
+			Owner->PlayVaultAnimation();
+		}
+	}
 	// Feet on the ground (or the vault abandoned): the body comes out of its tuck.
 	if (IsMovingOnGround() || MovementMode == MOVE_None || MovementMode == MOVE_Swimming)
 	{
@@ -328,8 +341,21 @@ void UIronveilCharacterMovementComponent::OnMovementModeChanged(EMovementMode Pr
 
 float UIronveilCharacterMovementComponent::GetMaxSpeed() const
 {
-	const float Speed = GetStanceSpeed();
+	// Lying where a blast threw them, or kneeling over a teammate to revive them: no walking off.
+	const AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner);
+	if (Owner && (Owner->IsBlownOver() || Owner->IsReviving()) && IsMovingOnGround())
+	{
+		return 0.f;
+	}
+	const float Speed = Owner && Owner->IsKnockedDown() && IsMovingOnGround() ? KnockedCrawlSpeed : GetStanceSpeed();
 	return IsWading() ? Speed * WadingSpeedScale : Speed;
+}
+
+bool UIronveilCharacterMovementComponent::CanVaultNow() const
+{
+	FVector Top;
+	FVector End;
+	return CharacterOwner && IsMovingOnGround() && !IsProne() && !IsWading() && FindVault(Top, End);
 }
 
 float UIronveilCharacterMovementComponent::GetStanceSpeed() const

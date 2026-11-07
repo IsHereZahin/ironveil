@@ -1,6 +1,7 @@
 #include "UI/IronveilHUD.h"
 
 #include "Characters/IronveilCharacter.h"
+#include "Characters/IronveilCharacterMovementComponent.h"
 #include "Combat/ArmorComponent.h"
 #include "Combat/CombatFeedback.h"
 #include "Combat/HealthComponent.h"
@@ -21,15 +22,18 @@
 #include "Items/HealingDefinition.h"
 #include "Items/ThrowableDefinition.h"
 #include "Items/ItemPickup.h"
+#include "Items/LootBox.h"
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "UI/BagScreenWidget.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/LootBoxWidget.h"
 #include "UI/MapWidgets.h"
 #include "UI/MatchOverlayWidget.h"
 #include "UI/TouchHUDWidget.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
+#include "Weapons/IronveilGrenade.h"
 #include "Weapons/ThrowComponent.h"
 #include "Weapons/WeaponDefinition.h"
 #include "World/IronveilMapInfo.h"
@@ -51,10 +55,9 @@ namespace
 	/** The bag screen's Drop leaves a magazine's worth of ammo at a time (Drop all leaves the rest). */
 	constexpr int32 BagAmmoDropStep = 30;
 
-	// The grenade arc: the flight is stepped every ThrowArcStep seconds, for at most ThrowArcMaxSteps steps.
-	constexpr float ThrowArcStep = 0.05f;
-	constexpr int32 ThrowArcMaxSteps = 80;
-	constexpr float ThrowArcDotSize = 6.f;
+	// The grenade arc: a red line along the predicted flight, and a ring the blast's size where it goes off.
+	constexpr float ThrowArcThickness = 3.f;
+	const FLinearColor ThrowArcColor(0.92f, 0.16f, 0.12f, 0.95f);
 	constexpr int32 ThrowRingSegments = 40;
 	const FLinearColor ThrowRingColor(1.f, 0.36f, 0.25f, 0.9f);
 
@@ -312,21 +315,11 @@ void AIronveilHUD::DrawThrowArc()
 		return;
 	}
 
-	// The flight, stepped like the grenade's own until it meets the world (or has flown long enough).
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilThrowArc), /*bTraceComplex*/ false, Character);
-	const float Gravity = GetWorld()->GetGravityZ();
+	// The flight as the grenade will fly it: gravity, every bounce, to where it lies when the fuse runs out.
 	TArray<FVector> Points;
-	Points.Add(Position);
-	FHitResult Landing;
-	bool bLanded = false;
-	for (int32 Step = 0; Step < ThrowArcMaxSteps && !bLanded; ++Step)
-	{
-		const FVector Next = Position + Velocity * ThrowArcStep + FVector(0.f, 0.f, 0.5f * Gravity * ThrowArcStep * ThrowArcStep);
-		Velocity.Z += Gravity * ThrowArcStep;
-		bLanded = GetWorld()->LineTraceSingleByChannel(Landing, Position, Next, ECC_Visibility, Params);
-		Position = bLanded ? Landing.ImpactPoint : Next;
-		Points.Add(Position);
-	}
+	FVector Rest;
+	FVector RestNormal;
+	AIronveilGrenade::PredictFlight(GetWorld(), Character, Position, Velocity, Throw->GetFuseSeconds(), Points, Rest, RestNormal);
 
 	FVector ViewLocation;
 	FRotator ViewRotation;
@@ -343,55 +336,59 @@ void AIronveilHUD::DrawThrowArc()
 		return true;
 	};
 
-	// Dots along the path, fading toward its end.
+	// A red line along the path, a dark edge under it so it reads over sky and sand alike.
 	const float Scale = Canvas->ClipY / 1080.f;
-	for (int32 Index = 1; Index < Points.Num(); ++Index)
+	FVector2D Previous;
+	bool bHasPrevious = false;
+	for (int32 Index = 0; Index < Points.Num(); ++Index)
 	{
-		FVector2D Dot;
-		if (!OnScreen(Points[Index], Dot))
+		FVector2D Screen;
+		const bool bVisible = OnScreen(Points[Index], Screen);
+		if (bVisible && bHasPrevious && Index > 1)
 		{
-			continue;
+			const float Fade = 1.f - 0.45f * static_cast<float>(Index) / Points.Num();
+			FCanvasLineItem Edge(Previous, Screen);
+			Edge.SetColor(FLinearColor(0.f, 0.f, 0.f, 0.45f * Fade));
+			Edge.LineThickness = ThrowArcThickness * 2.2f * Scale;
+			Canvas->DrawItem(Edge);
+			FCanvasLineItem Line(Previous, Screen);
+			Line.SetColor(ThrowArcColor.CopyWithNewOpacity(ThrowArcColor.A * Fade));
+			Line.LineThickness = ThrowArcThickness * Scale;
+			Canvas->DrawItem(Line);
 		}
-		const float Fade = 1.f - 0.6f * static_cast<float>(Index) / Points.Num();
-		const float Size = ThrowArcDotSize * Scale;
-		FCanvasTileItem Tile(Dot - FVector2D(Size * 0.5f), GWhiteTexture, FVector2D(Size), FLinearColor(1.f, 1.f, 1.f, 0.85f * Fade));
-		Tile.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Tile);
+		Previous = Screen;
+		bHasPrevious = bVisible;
 	}
 
-	// Where it lands: a ring the size of the blast, lying on the ground.
-	if (bLanded)
+	// Where it goes off: a ring the size of the blast lying on the ground there, and a mark at its middle.
+	const FVector Normal = RestNormal.GetSafeNormal();
+	const FVector AxisA = FVector::CrossProduct(Normal, FMath::Abs(Normal.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+	const FVector AxisB = FVector::CrossProduct(Normal, AxisA);
+	const float Radius = Throw->GetBlastRadius();
+	bHasPrevious = false;
+	for (int32 Segment = 0; Segment <= ThrowRingSegments; ++Segment)
 	{
-		const FVector Normal = Landing.ImpactNormal.GetSafeNormal();
-		const FVector AxisA = FVector::CrossProduct(Normal, FMath::Abs(Normal.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
-		const FVector AxisB = FVector::CrossProduct(Normal, AxisA);
-		const float Radius = Throw->GetBlastRadius();
-		FVector2D Previous;
-		bool bHasPrevious = false;
-		for (int32 Segment = 0; Segment <= ThrowRingSegments; ++Segment)
+		const float Angle = UE_TWO_PI * Segment / ThrowRingSegments;
+		const FVector Point = Rest + Normal * 5.f + (AxisA * FMath::Cos(Angle) + AxisB * FMath::Sin(Angle)) * Radius;
+		FVector2D Screen;
+		const bool bVisible = OnScreen(Point, Screen);
+		if (bVisible && bHasPrevious)
 		{
-			const float Angle = UE_TWO_PI * Segment / ThrowRingSegments;
-			const FVector Point = Landing.ImpactPoint + Normal * 5.f + (AxisA * FMath::Cos(Angle) + AxisB * FMath::Sin(Angle)) * Radius;
-			FVector2D Screen;
-			const bool bVisible = OnScreen(Point, Screen);
-			if (bVisible && bHasPrevious)
-			{
-				FCanvasLineItem Line(Previous, Screen);
-				Line.SetColor(ThrowRingColor);
-				Line.LineThickness = 2.f * Scale;
-				Canvas->DrawItem(Line);
-			}
-			Previous = Screen;
-			bHasPrevious = bVisible;
+			FCanvasLineItem Line(Previous, Screen);
+			Line.SetColor(ThrowRingColor);
+			Line.LineThickness = 2.f * Scale;
+			Canvas->DrawItem(Line);
 		}
-		FVector2D Centre;
-		if (OnScreen(Landing.ImpactPoint, Centre))
-		{
-			const float Size = ThrowArcDotSize * 2.2f * Scale;
-			FCanvasTileItem Tile(Centre - FVector2D(Size * 0.5f), GWhiteTexture, FVector2D(Size), ThrowRingColor);
-			Tile.BlendMode = SE_BLEND_Translucent;
-			Canvas->DrawItem(Tile);
-		}
+		Previous = Screen;
+		bHasPrevious = bVisible;
+	}
+	FVector2D Centre;
+	if (OnScreen(Rest, Centre))
+	{
+		const float Size = ThrowArcThickness * 3.f * Scale;
+		FCanvasTileItem Tile(Centre - FVector2D(Size * 0.5f), GWhiteTexture, FVector2D(Size), ThrowArcColor);
+		Tile.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Tile);
 	}
 }
 
@@ -433,7 +430,8 @@ void AIronveilHUD::DrawTeammateMarkers()
 			FVector2D(Screen.X - MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
 			FVector2D(Screen.X + MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
 			FVector2D(Screen.X, Screen.Y), GWhiteTexture);
-		Marker.SetColor(Color);
+		// A knocked-down teammate is marked in red, so it is plain who needs a revive.
+		Marker.SetColor(Mate->IsKnockedDown() ? IronveilUIStyle::DangerColor : Color);
 		Marker.BlendMode = SE_BLEND_Translucent;
 		Canvas->DrawItem(Marker);
 
@@ -489,6 +487,8 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 			}
 		}
 	}
+
+	UpdateLootBox(Data);
 
 	if (IsBagOpen())
 	{
@@ -630,6 +630,107 @@ FMapView AIronveilHUD::GatherMapView() const
 		}
 	}
 	return View;
+}
+
+AIronveilHUD::EInteraction AIronveilHUD::FindInteraction(const AIronveilCharacter& Character, AIronveilLootBox*& OutBox, FText& OutCaption) const
+{
+	OutBox = nullptr;
+	OutCaption = FText::GetEmpty();
+	if (!Character.IsAlive() || Character.IsKnockedDown() || Character.IsBlownOver())
+	{
+		return EInteraction::None;
+	}
+	if (Character.IsReviving())
+	{
+		OutCaption = LOCTEXT("StopReviving", "Stop reviving");
+		return EInteraction::StopRevive;
+	}
+	if (const AIronveilCharacter* Mate = Character.FindRevivable())
+	{
+		const APlayerState* MateState = Mate->GetPlayerState();
+		OutCaption = FText::Format(LOCTEXT("ReviveCaption", "Revive {0}"), MateState ? FText::FromString(MateState->GetPlayerName()) : LOCTEXT("Teammate", "teammate"));
+		return EInteraction::Revive;
+	}
+	const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character.GetActorLocation(), Character.GetInteractRange());
+	if (Pickup && Pickup->NeedsSwapFor(&Character))
+	{
+		OutCaption = FText::Format(LOCTEXT("SwapCaption", "Swap for {0}"), GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName);
+		return EInteraction::SwapPickup;
+	}
+	if (AIronveilLootBox* Box = AIronveilLootBox::FindNearest(GetWorld(), Character.GetActorLocation(), Character.GetInteractRange() * 1.4f))
+	{
+		OutBox = Box;
+		OutCaption = LOCTEXT("OpenSupplies", "Open supplies");
+		return EInteraction::OpenLootBox;
+	}
+	return EInteraction::None;
+}
+
+void AIronveilHUD::OpenLootBox(AIronveilLootBox* Box)
+{
+	APlayerController* PlayerController = GetOwningPlayerController();
+	if (!Box || !PlayerController || IsBagOpen())
+	{
+		return;
+	}
+	if (!LootWidget)
+	{
+		LootWidget = CreateWidget<ULootBoxWidget>(PlayerController, ULootBoxWidget::StaticClass());
+		LootWidget->OnClosed.AddUObject(this, &ThisClass::CloseLootBox);
+		LootWidget->OnTake.AddUObject(this, &ThisClass::HandleLootTake);
+		// Over the HUD and the touch controls, under the match menu, like the bag.
+		LootWidget->AddToViewport(8);
+	}
+	OpenBox = Box;
+	LootWidget->Refresh(Box->GetFallenName(), Box->GetContents());
+	LootWidget->SetVisibility(ESlateVisibility::Visible);
+	UpdateOverlay();
+	LootWidget->SetKeyboardFocus();
+}
+
+void AIronveilHUD::CloseLootBox()
+{
+	OpenBox.Reset();
+	if (IsLootOpen())
+	{
+		LootWidget->SetVisibility(ESlateVisibility::Collapsed);
+		UpdateOverlay();
+	}
+}
+
+bool AIronveilHUD::IsLootOpen() const
+{
+	return LootWidget && LootWidget->IsVisible();
+}
+
+void AIronveilHUD::HandleLootTake(int32 Index)
+{
+	const APlayerController* PlayerController = GetOwningPlayerController();
+	AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
+	if (Character && OpenBox.IsValid())
+	{
+		Character->TakeLoot(OpenBox.Get(), Index);
+	}
+}
+
+void AIronveilHUD::UpdateLootBox(const FIronveilHUDViewData& Data)
+{
+	if (!IsLootOpen())
+	{
+		return;
+	}
+	const APlayerController* PlayerController = GetOwningPlayerController();
+	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
+	const AIronveilLootBox* Box = OpenBox.Get();
+	const bool bOverlay = OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
+	// It shuts when the box is empty or out of reach, the player cannot act, or a menu takes over.
+	if (!Character || !Box || Box->GetContents().Num() == 0 || !Character->CanAct() || bOverlay
+		|| FVector::DistSquared(Box->GetActorLocation(), Character->GetActorLocation()) > FMath::Square(Character->GetInteractRange() * 2.f))
+	{
+		CloseLootBox();
+		return;
+	}
+	LootWidget->Refresh(Box->GetFallenName(), Box->GetContents());
 }
 
 void AIronveilHUD::CloseBag()
@@ -926,12 +1027,39 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		Data.bHealing = Character->IsHealing();
 		Data.HealingProgress = Character->GetHealingProgress();
 
-		// A weapon pickup in reach that would replace a carried weapon needs Interact; the server checks again.
-		const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character->GetActorLocation(), Character->GetInteractRange());
-		if (Pickup && Pickup->NeedsSwapFor(Character))
+		// Knocked down, a revive under way, and what Interact would do here (the server checks it all again).
+		if (const UHealthComponent* KnockHealth = Character->GetHealth(); KnockHealth && KnockHealth->IsKnockedDown())
 		{
-			Data.SwapPickupName = GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName;
-			Data.PickupPrompt = FText::Format(LOCTEXT("SwapPrompt", "Press E to swap for {0}"), Data.SwapPickupName);
+			Data.bKnockedDown = true;
+			Data.KnockHealth = KnockHealth->GetKnockHealth();
+			Data.KnockHealthNormalized = KnockHealth->GetKnockHealthNormalized();
+			Data.bBeingRevived = Character->FindReviver() != nullptr;
+			Data.ReviveProgress = Character->GetReviveProgress();
+		}
+		if (const AIronveilCharacter* Patient = Character->GetReviveTarget())
+		{
+			Data.bReviving = true;
+			Data.ReviveProgress = Character->GetReviveProgress();
+			const APlayerState* PatientState = Patient->GetPlayerState();
+			Data.ReviveName = PatientState ? FText::FromString(PatientState->GetPlayerName()) : LOCTEXT("Teammate", "teammate");
+		}
+		AIronveilLootBox* Box = nullptr;
+		const EInteraction Interaction = FindInteraction(*Character, Box, Data.InteractCaption);
+		if (Interaction == EInteraction::SwapPickup)
+		{
+			const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character->GetActorLocation(), Character->GetInteractRange());
+			Data.SwapPickupName = Pickup ? GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName : FText::GetEmpty();
+		}
+		if (Interaction != EInteraction::None)
+		{
+			Data.PickupPrompt = FText::Format(LOCTEXT("InteractPrompt", "E: {0}"), Data.InteractCaption);
+		}
+		// Facing a window or a low wall within reach: Jump goes over or through it.
+		const UIronveilCharacterMovementComponent* Movement = Character->GetIronveilMovement();
+		Data.bCanVault = Character->CanAct() && Movement && Movement->CanVaultNow();
+		if (Data.bCanVault && Data.PickupPrompt.IsEmpty())
+		{
+			Data.PickupPrompt = LOCTEXT("VaultPrompt", "Space: vault");
 		}
 
 		const UEquipmentComponent* Equipment = Character->GetEquipment();
@@ -1075,7 +1203,7 @@ void AIronveilHUD::UpdateOverlay()
 		MapWidget->SetVisibility(OverlayWidget->GetMode() == EMatchOverlayMode::Hidden ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
-	const bool bInteractive = OverlayWidget->IsInteractive() || IsBagOpen() || IsFullMapOpen();
+	const bool bInteractive = OverlayWidget->IsInteractive() || IsBagOpen() || IsFullMapOpen() || IsLootOpen();
 	if (bInteractive != bInteractiveInputApplied)
 	{
 		ApplyInputMode(bInteractive);
@@ -1168,7 +1296,7 @@ void AIronveilHUD::ApplyInputMode(bool bInteractive)
 
 bool AIronveilHUD::IsBlockingGameplayInput() const
 {
-	return (OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden) || IsBagOpen() || IsFullMapOpen();
+	return (OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden) || IsBagOpen() || IsFullMapOpen() || IsLootOpen();
 }
 
 void AIronveilHUD::ToggleMatchMenu()
@@ -1258,10 +1386,23 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 
 	FIronveilFeedEntry Entry;
 	Entry.Eliminator = EliminatorName;
-	Entry.Victim = VictimName;
+	Entry.Victim = Report.bKnockdown ? FText::Format(LOCTEXT("KnockedFeed", "{0} (knocked down)"), VictimName) : VictimName;
 	Entry.bHeadshot = Report.bHeadshot;
 	Entry.bHighlight = bInvolvesOwner;
 	HUDWidget->AddFeedEntry(Entry);
+
+	if (Report.bKnockdown)
+	{
+		if (OwnState && Report.Victim == OwnState)
+		{
+			HUDWidget->ShowCenterMessage(LOCTEXT("YouAreDown", "Knocked down: crawl to cover"), IronveilUIStyle::DangerColor);
+		}
+		else if (OwnState && Report.Eliminator == OwnState)
+		{
+			HUDWidget->ShowCenterMessage(FText::Format(LOCTEXT("YouKnocked", "You knocked down {0}"), VictimName), IronveilUIStyle::AccentColor);
+		}
+		return;
+	}
 
 	if (OwnState && Report.Victim == OwnState)
 	{

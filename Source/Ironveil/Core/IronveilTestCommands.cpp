@@ -5,6 +5,9 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacter.h"
+#include "Combat/DamagePipeline.h"
+#include "Combat/DamageTypes.h"
+#include "Core/IronveilGameplayTags.h"
 #include "Core/IronveilLog.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -12,6 +15,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Items/ItemDefinition.h"
+#include "Items/LootBox.h"
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
@@ -196,6 +200,75 @@ namespace
 		TEXT("ironveil.AimAt"),
 		TEXT("Development builds only. 'ironveil.AimAt [head|body]': put the crosshair on the nearest living enemy's head or chest."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AimAt));
+
+	/**
+	 * 'ironveil.KnockDown self|teammate|enemy': a lethal blow, through the damage pipeline, to the local player or
+	 * the nearest bot on its side or the other: a knock-down where its team still has somebody standing. Single
+	 * player or the host only.
+	 */
+	void KnockDown(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		AIronveilCharacter* Viewer = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr;
+		if (!Viewer || !Viewer->HasAuthority())
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.KnockDown needs a local player with authority."));
+			return;
+		}
+		const FString Who = Args.IsValidIndex(0) ? Args[0] : TEXT("enemy");
+		AIronveilCharacter* Target = Who == TEXT("self") ? Viewer : nullptr;
+		const int32 Team = AIronveilPlayerState::GetTeamIdOf(Viewer);
+		float NearestDistanceSquared = TNumericLimits<float>::Max();
+		for (TActorIterator<AIronveilCharacter> It(World); It && Who != TEXT("self"); ++It)
+		{
+			const bool bMate = AIronveilPlayerState::GetTeamIdOf(*It) == Team;
+			const float DistanceSquared = FVector::DistSquared(It->GetActorLocation(), Viewer->GetActorLocation());
+			if (*It != Viewer && It->IsAlive() && !It->IsKnockedDown() && bMate == (Who == TEXT("teammate")) && DistanceSquared < NearestDistanceSquared)
+			{
+				Target = *It;
+				NearestDistanceSquared = DistanceSquared;
+			}
+		}
+		if (!Target)
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.KnockDown found no %s."), *Who);
+			return;
+		}
+		FDamageSpec Spec;
+		Spec.Amount = 1000.f;
+		Spec.DamageType = IronveilTags::Damage_Type_Ballistic;
+		Spec.HitZone = IronveilTags::HitZone_Body;
+		// A blow from the player only for an enemy: a teammate's is no blow at all with friendly fire off.
+		Spec.Instigator = Who == TEXT("enemy") ? Player : nullptr;
+		const FDamageResult Result = UDamagePipeline::ApplyDamage(Target, Spec);
+		UE_LOG(LogIronveil, Log, TEXT("KnockDown: %s is %s."), *Target->GetName(), Target->IsKnockedDown() ? TEXT("knocked down") : (Target->IsAlive() ? TEXT("standing") : TEXT("dead")));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdKnockDown(
+		TEXT("ironveil.KnockDown"),
+		TEXT("Development builds only. 'ironveil.KnockDown self|teammate|enemy': a lethal blow to the local player or the nearest bot of that side (a knock-down when its team has somebody standing)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&KnockDown));
+
+	/** 'ironveil.TakeLoot <index>': takes entry Index from the nearest loot box in reach, as the loot window's Take does. */
+	void TakeLoot(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		AIronveilCharacter* Viewer = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr;
+		AIronveilLootBox* Box = Viewer ? AIronveilLootBox::FindNearest(World, Viewer->GetActorLocation(), Viewer->GetInteractRange() * 1.4f) : nullptr;
+		if (!Box)
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.TakeLoot: no loot box in reach."));
+			return;
+		}
+		const int32 Index = Args.IsValidIndex(0) ? FCString::Atoi(*Args[0]) : 0;
+		UE_LOG(LogIronveil, Log, TEXT("TakeLoot: entry %d of %d."), Index, Box->GetContents().Num());
+		Viewer->TakeLoot(Box, Index);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTakeLoot(
+		TEXT("ironveil.TakeLoot"),
+		TEXT("Development builds only. 'ironveil.TakeLoot <index>': takes that entry from the nearest loot box in reach."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TakeLoot));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdGoTo(
 		TEXT("ironveil.GoTo"),

@@ -124,6 +124,12 @@ UMaterialInterface* IronveilWeaponEffects::PuffMaterial()
 	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_ImpactPuff.M_ImpactPuff"), bMissing);
 }
 
+UMaterialInterface* IronveilWeaponEffects::RippleMaterial()
+{
+	static bool bMissing = false;
+	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_WaterRipple.M_WaterRipple"), bMissing);
+}
+
 UMaterialInterface* IronveilWeaponEffects::BulletHoleMaterial()
 {
 	static bool bMissing = false;

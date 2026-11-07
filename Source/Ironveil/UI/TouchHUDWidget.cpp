@@ -809,6 +809,10 @@ void UTouchHUDWidget::BuildLayout()
 	BindAction(ZoomButton, EIronveilTouchAction::Zoom);
 	JumpButton = AddButton(Canvas, IronveilIcons::Jump, TouchJumpSpot.Anchor, TouchJumpSpot.Diameter);
 	BindAction(JumpButton, EIronveilTouchAction::Jump);
+	VaultButton = AddButton(Canvas, IronveilIcons::Jump, TouchJumpSpot.Anchor, TouchJumpSpot.Diameter, /*bWithCaption*/ true);
+	BindAction(VaultButton, EIronveilTouchAction::Jump);
+	VaultButton->SetCaption(LOCTEXT("VaultCaption", "Vault"));
+	VaultButton->SetToggled(true);
 	CrouchButton = AddButton(Canvas, IronveilIcons::Crouch, TouchCrouchSpot.Anchor, TouchCrouchSpot.Diameter);
 	BindAction(CrouchButton, EIronveilTouchAction::Crouch);
 	ProneButton = AddButton(Canvas, IronveilIcons::Prone, TouchProneSpot.Anchor, TouchProneSpot.Diameter);
@@ -967,7 +971,8 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	const bool bAlive = Data.bAlive;
 	const bool bScoped = bAlive && Data.bScoped;
 	// Through the scope only the stick, fire, scope and zoom stay, so the view is clear.
-	const bool bFullSet = bAlive && !bScoped;
+	// Knocked down, only the stick is left: no weapon, no stance, nothing to pick up.
+	const bool bFullSet = bAlive && !bScoped && !Data.bKnockedDown;
 
 	if (!bAlive && Stick)
 	{
@@ -992,7 +997,14 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 
 	SprintButton->SetShown(bFullSet);
 	SprintButton->SetToggled(Stick && Stick->IsSprintLocked());
-	JumpButton->SetShown(bFullSet);
+	JumpButton->SetShown(bFullSet && !Data.bCanVault);
+	// The vault button breathes a little, so the chance to vault catches the eye without shouting.
+	VaultButton->SetShown(bFullSet && Data.bCanVault);
+	if (Data.bCanVault && GetWorld())
+	{
+		const float Pulse = 1.f + 0.06f * FMath::Sin(GetWorld()->GetRealTimeSeconds() * 6.f);
+		VaultButton->SetRenderScale(FVector2D(Pulse));
+	}
 	CrouchButton->SetShown(bFullSet);
 	ProneButton->SetShown(bFullSet);
 	BackpackButton->SetShown(bFullSet);
@@ -1007,11 +1019,12 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	HealButton->SetBadge(Data.HealingItems);
 	HealButton->SetToggled(Data.bHealing);
 
-	PickUpButton->SetShown(bFullSet && !Data.SwapPickupName.IsEmpty());
-	if (!Data.SwapPickupName.EqualTo(ShownPickupName))
+	// The one context button: revive a teammate, stop reviving, open a loot box, swap for a weapon.
+	PickUpButton->SetShown((bFullSet || Data.bReviving) && !Data.InteractCaption.IsEmpty());
+	if (!Data.InteractCaption.EqualTo(ShownInteractCaption))
 	{
-		ShownPickupName = Data.SwapPickupName;
-		PickUpButton->SetCaption(FText::Format(LOCTEXT("PickUpCaption", "Pick up {0}"), Data.SwapPickupName));
+		ShownInteractCaption = Data.InteractCaption;
+		PickUpButton->SetCaption(Data.InteractCaption);
 	}
 
 	for (int32 Index = 0; Index < WeaponCards.Num(); ++Index)

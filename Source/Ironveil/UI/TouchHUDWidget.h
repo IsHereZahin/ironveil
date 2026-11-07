@@ -318,6 +318,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> PickUpButton;
 
+	/** In the jump button's place while a window or low wall is within reach: a jump there vaults it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchButtonWidget> VaultButton;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> SettingsButton;
 
@@ -362,5 +366,5 @@ private:
 	TArray<TObjectPtr<UTouchControlWidget>> AllControls;
 
 	FText ShownZoomLabel;
-	FText ShownPickupName;
+	FText ShownInteractCaption;
 };

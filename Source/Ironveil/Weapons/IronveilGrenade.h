@@ -28,6 +28,13 @@ public:
 	/** Server: arms the fuse and sets it flying. */
 	void Launch(TSubclassOf<UThrowableDefinition> InDefinition, AController* InThrower, const FVector& Velocity);
 
+	/**
+	 * Where a grenade thrown from Start at Velocity goes, by the same rules as its own movement: gravity, a sphere of
+	 * its size meeting the world, each bounce losing speed as its movement component does, until it comes to rest or
+	 * the fuse runs out. OutPath is its flight (with every bounce), OutRest where it explodes.
+	 */
+	static void PredictFlight(const UWorld* World, const AActor* Thrower, FVector Start, FVector Velocity, float FuseSeconds, TArray<FVector>& OutPath, FVector& OutRest, FVector& OutRestNormal);
+
 	virtual void TornOff() override;
 
 protected:

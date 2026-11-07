@@ -30,7 +30,8 @@ FDamageResult UDamagePipeline::ApplyDamage(AActor* Target, const FDamageSpec& Sp
 
 	// Game rules decide who may damage whom (friendly fire, pre-match immunity, ...) and how much (bots on humans).
 	float FinalAmount = Spec.Amount;
-	if (const AIronveilGameMode* GameMode = Target->GetWorld()->GetAuthGameMode<AIronveilGameMode>())
+	AIronveilGameMode* GameMode = Target->GetWorld()->GetAuthGameMode<AIronveilGameMode>();
+	if (GameMode)
 	{
 		if (!GameMode->CanDamage(Spec, Target))
 		{
@@ -45,6 +46,16 @@ FDamageResult UDamagePipeline::ApplyDamage(AActor* Target, const FDamageSpec& Sp
 	{
 		AbsorbedByArmor = Armor->Absorb(Spec, FinalAmount);
 		FinalAmount -= AbsorbedByArmor;
+	}
+
+	// A blow that would kill someone whose team still has somebody standing knocks them down instead.
+	if (GameMode && !Health->IsKnockedDown() && FinalAmount >= Health->GetHealth() && GameMode->ShouldKnockDown(Target))
+	{
+		Result = Health->ApplyKnockdown(Spec);
+		UE_LOG(LogIronveil, Log, TEXT("Knockdown on %s: %s knocked down by %s."), *ToString(Target->GetNetMode()), *GetNameSafe(Target), *GetNameSafe(Spec.Instigator.Get()));
+		NotifyFeedback(Result, Target);
+		GameMode->HandleKnockdown(Result, Target);
+		return Result;
 	}
 
 	Result = Health->ApplyResolvedDamage(Spec, FinalAmount);

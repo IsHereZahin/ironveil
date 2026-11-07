@@ -458,6 +458,48 @@ IronveilProceduralAnimations::FProneClips IronveilProceduralAnimations::BuildPro
 	return Clips;
 }
 
+/**
+ * The vault (AM_Vault), for the upper-body slot while the movement carries the body over the top: the chest pitches
+ * forward and both hands plant on the sill or wall top in front, the body passes over them as they push down and back,
+ * and the arms come back as the feet land. Hand and elbow offsets are from each shoulder, in component space.
+ */
+static bool BuildVault(USkeleton* Skeleton, const UAnimSequence& Base)
+{
+	const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
+	FPose Rest(Bones);
+	Rest.TakeFrom(Base, 0.0);
+	auto PoseAt = [&](float Lean, const FVector& Hand, const FVector& Elbow)
+	{
+		FPose Pose(Bones);
+		Pose.TakeFrom(Base, 0.0);
+		// The chest pitches forward over the top, the bend shared between the lower and upper back.
+		Pose.Turn(TEXT("spine_02"), Lift(-Lean * 0.5f));
+		Pose.Turn(TEXT("spine_04"), Lift(-Lean * 0.5f));
+		for (const bool bLeft : { true, false })
+		{
+			const FName Upper = bLeft ? TEXT("upperarm_l") : TEXT("upperarm_r");
+			const FName Lower = bLeft ? TEXT("lowerarm_l") : TEXT("lowerarm_r");
+			const FName HandBone = bLeft ? TEXT("hand_l") : TEXT("hand_r");
+			const FVector Shoulder = Pose.Position(Upper);
+			Pose.Reach(Upper, Lower, HandBone, Shoulder + Side(Hand, bLeft), Shoulder + Side(Elbow, bLeft));
+		}
+		return Pose.GetLocal();
+	};
+	const TArray<FKeyPose> Keys = {
+		{ 0.f, Rest.GetLocal() },
+		// Reaching for the top, hands out in front at waist height.
+		{ 0.12f, PoseAt(22.f, FVector(8.f, 42.f, -34.f), FVector(28.f, 10.f, -20.f)) },
+		// Planted: the body comes over the hands.
+		{ 0.32f, PoseAt(30.f, FVector(10.f, 16.f, -52.f), FVector(30.f, -6.f, -24.f)) },
+		// Pushing off, the hands now behind.
+		{ 0.5f, PoseAt(18.f, FVector(14.f, -12.f, -48.f), FVector(28.f, -24.f, -14.f)) },
+		{ 0.75f, Rest.GetLocal() },
+	};
+	UAnimSequence* Clip = WriteClip(TEXT("AM_Vault_Clip"), Skeleton, Keys);
+	const TArray<FMontageSection> Sections = { { TEXT("Vault"), 0.f, NAME_None } };
+	return MakeSectionedMontage(TEXT("AM_Vault"), Clip, Skeleton, Sections) != nullptr;
+}
+
 bool IronveilProceduralAnimations::Build(USkeleton* Skeleton)
 {
 	if (!Skeleton)
@@ -480,6 +522,14 @@ bool IronveilProceduralAnimations::Build(USkeleton* Skeleton)
 	{
 		const UAnimSequence* Base = LoadClip(Throw.BaseClip);
 		bOk &= Base && BuildThrow(Throw.Montage, Skeleton, *Base, Throw.bLeftHand);
+	}
+	if (const UAnimSequence* Standing = LoadClip(MannequinAnims / TEXT("Unarmed/MM_Idle")))
+	{
+		bOk &= BuildVault(Skeleton, *Standing);
+	}
+	else
+	{
+		bOk = false;
 	}
 	return bOk;
 }

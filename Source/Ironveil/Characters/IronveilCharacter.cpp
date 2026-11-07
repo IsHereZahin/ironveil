@@ -18,7 +18,14 @@
 #include "DrawDebugHelpers.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
+#include "Items/LootBox.h"
+#include "Player/IronveilPlayerState.h"
+#include "TimerManager.h"
+#include "Weapons/WeaponEffects.h"
+#include "World/IronveilMapInfo.h"
+#include "World/WaterRipple.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameModes/IronveilGameState.h"
@@ -228,6 +235,9 @@ void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsProneReplicated, COND_SkipOwner);
 	DOREPLIFETIME(AIronveilCharacter, HealEndTime);
 	DOREPLIFETIME(AIronveilCharacter, HealDuration);
+	DOREPLIFETIME(AIronveilCharacter, ReviveTarget);
+	DOREPLIFETIME(AIronveilCharacter, ReviveStartTime);
+	DOREPLIFETIME(AIronveilCharacter, bBlownOver);
 }
 
 void AIronveilCharacter::BeginPlay()
@@ -237,6 +247,7 @@ void AIronveilCharacter::BeginPlay()
 	ApplyHitboxStance();
 	LagCompensation->SetHitboxes({ BodyHitbox, HeadHitbox });
 	Health->OnDeath.AddUObject(this, &ThisClass::HandleDeath);
+	Health->OnKnockedDownChanged.AddUObject(this, &ThisClass::HandleKnockedDownChanged);
 	Health->OnDeathStateChanged.AddUObject(this, &ThisClass::HandleDeathStateChanged);
 	ApplyAppearance();
 	ApplyViewpoint();
@@ -296,6 +307,14 @@ void AIronveilCharacter::Tick(float DeltaSeconds)
 	if (IsLocallyControlled() && IsPlayerControlled())
 	{
 		UpdateLocalView(DeltaSeconds);
+	}
+	if (HasAuthority())
+	{
+		UpdateRevive();
+	}
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		UpdateWaterRipples(DeltaSeconds);
 	}
 
 	// The server learns a remote player's sprint from their saved moves, so it checks here rather than trusting a
@@ -431,7 +450,7 @@ bool AIronveilCharacter::IsProne() const
 void AIronveilCharacter::ToggleProne()
 {
 	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
-	if (!IsAlive() || !Movement)
+	if (!CanAct() || !Movement)
 	{
 		return;
 	}
@@ -493,7 +512,8 @@ bool AIronveilCharacter::IsSprinting() const
 
 void AIronveilCharacter::MoveInput(const FVector2D& Input)
 {
-	if (!IsAlive() || !Controller)
+	// Knocked down still crawls; lying where a blast threw them, or kneeling over a teammate, does not move.
+	if (!IsAlive() || !Controller || bBlownOver || IsReviving())
 	{
 		return;
 	}
@@ -506,7 +526,7 @@ void AIronveilCharacter::MoveInput(const FVector2D& Input)
 
 void AIronveilCharacter::StartSprint()
 {
-	if (!IsAlive())
+	if (!CanAct())
 	{
 		return;
 	}
@@ -531,7 +551,7 @@ void AIronveilCharacter::StopSprint()
 
 void AIronveilCharacter::ToggleCrouch()
 {
-	if (!IsAlive())
+	if (!CanAct())
 	{
 		return;
 	}
@@ -556,6 +576,10 @@ void AIronveilCharacter::ToggleCrouch()
 
 void AIronveilCharacter::Jump()
 {
+	if (!CanAct())
+	{
+		return;
+	}
 	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
 	if (Movement && Movement->WantsToProne())
 	{
@@ -573,7 +597,7 @@ void AIronveilCharacter::Jump()
 void AIronveilCharacter::StartAim()
 {
 	// No scope with the hands free.
-	if (!IsAlive() || !Equipment->GetActiveWeapon())
+	if (!CanAct() || !Equipment->GetActiveWeapon())
 	{
 		return;
 	}
@@ -588,7 +612,7 @@ void AIronveilCharacter::StopAim()
 
 void AIronveilCharacter::StartFire()
 {
-	if (!IsAlive())
+	if (!CanAct())
 	{
 		return;
 	}
@@ -604,7 +628,7 @@ void AIronveilCharacter::StopFire()
 
 void AIronveilCharacter::Reload()
 {
-	if (IsAlive())
+	if (CanAct())
 	{
 		Equipment->Reload();
 	}
@@ -612,7 +636,7 @@ void AIronveilCharacter::Reload()
 
 void AIronveilCharacter::EquipWeaponSlot(EWeaponSlot Slot)
 {
-	if (IsAlive())
+	if (CanAct())
 	{
 		Equipment->ToggleSlot(Slot);
 	}
@@ -620,7 +644,7 @@ void AIronveilCharacter::EquipWeaponSlot(EWeaponSlot Slot)
 
 void AIronveilCharacter::StartThrowAim()
 {
-	if (IsAlive())
+	if (CanAct())
 	{
 		Throw->StartAim();
 	}
@@ -638,7 +662,7 @@ void AIronveilCharacter::CancelThrowAim()
 
 void AIronveilCharacter::EquipNextWeapon()
 {
-	if (IsAlive())
+	if (CanAct())
 	{
 		Equipment->EquipNextWeapon();
 	}
@@ -647,7 +671,7 @@ void AIronveilCharacter::EquipNextWeapon()
 void AIronveilCharacter::Interact()
 {
 	// On the server (bots, the host) the RPC simply runs here.
-	if (IsAlive())
+	if (IsAlive() && !IsKnockedDown() && !bBlownOver)
 	{
 		ServerInteract();
 	}
@@ -655,6 +679,21 @@ void AIronveilCharacter::Interact()
 
 void AIronveilCharacter::ServerInteract_Implementation()
 {
+	if (!IsAlive() || IsKnockedDown())
+	{
+		return;
+	}
+	// Interact again stops a revive; next to a knocked-down teammate it starts one; otherwise it takes a pickup.
+	if (ReviveTarget)
+	{
+		StopRevive();
+		return;
+	}
+	if (AIronveilCharacter* Mate = FindRevivable())
+	{
+		StartRevive(*Mate);
+		return;
+	}
 	AIronveilItemPickup* Pickup = IsAlive() ? AIronveilItemPickup::FindNearestAvailable(GetWorld(), GetActorLocation(), InteractRange) : nullptr;
 	if (!Pickup || !Pickup->TryGiveTo(this, /*bAllowSwap*/ true))
 	{
@@ -665,7 +704,7 @@ void AIronveilCharacter::ServerInteract_Implementation()
 
 void AIronveilCharacter::StartHealing()
 {
-	if (!IsAlive() || IsHealing())
+	if (!CanAct() || IsHealing())
 	{
 		return;
 	}
@@ -929,4 +968,291 @@ void AIronveilCharacter::ApplyAppearance()
 	{
 		Material->SetVectorParameterValue(TeamTintParameter, TeamColor * TeamPaintBrightness);
 	}
+}
+
+bool AIronveilCharacter::CanAct() const
+{
+	return IsAlive() && !IsKnockedDown() && !bBlownOver && !ReviveTarget;
+}
+
+bool AIronveilCharacter::IsKnockedDown() const
+{
+	return Health && Health->IsKnockedDown();
+}
+
+void AIronveilCharacter::HandleKnockedDownChanged(UHealthComponent* HealthComponent, bool bKnockedDown)
+{
+	if (!IsAlive())
+	{
+		return;
+	}
+	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	// The one moving this body (its owner, or the server for a bot) changes its stance; the moves carry it.
+	const bool bMovesThisBody = IsLocallyControlled();
+	if (bKnockedDown)
+	{
+		StopSprint();
+		SetAiming(false);
+		Equipment->StopFire();
+		InterruptHealing();
+		Throw->Cancel();
+		if (HasAuthority())
+		{
+			StopRevive();
+		}
+		if (bMovesThisBody)
+		{
+			Equipment->HolsterActiveWeapon();
+			if (Movement)
+			{
+				Movement->SetWantsToProne(true);
+			}
+		}
+		UE_LOG(LogIronveil, Verbose, TEXT("%s is knocked down."), *GetName());
+	}
+	else
+	{
+		if (bMovesThisBody && Movement)
+		{
+			Movement->SetWantsToProne(false);
+		}
+		UE_LOG(LogIronveil, Verbose, TEXT("%s is back up."), *GetName());
+	}
+}
+
+AIronveilCharacter* AIronveilCharacter::FindRevivable() const
+{
+	const int32 Team = AIronveilPlayerState::GetTeamIdOf(this);
+	if (Team == INDEX_NONE || !CanAct())
+	{
+		return nullptr;
+	}
+	AIronveilCharacter* Nearest = nullptr;
+	float NearestDistanceSquared = FMath::Square(ReviveRange);
+	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+	{
+		AIronveilCharacter* Mate = *It;
+		if (Mate == this || !Mate->IsAlive() || !Mate->IsKnockedDown() || AIronveilPlayerState::GetTeamIdOf(Mate) != Team)
+		{
+			continue;
+		}
+		const AIronveilCharacter* Reviver = Mate->FindReviver();
+		const float DistanceSquared = FVector::DistSquared(Mate->GetActorLocation(), GetActorLocation());
+		if ((!Reviver || Reviver == this) && DistanceSquared < NearestDistanceSquared)
+		{
+			Nearest = Mate;
+			NearestDistanceSquared = DistanceSquared;
+		}
+	}
+	return Nearest;
+}
+
+AIronveilCharacter* AIronveilCharacter::FindReviver() const
+{
+	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->ReviveTarget == this)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+float AIronveilCharacter::GetReviveProgress() const
+{
+	const AIronveilCharacter* Reviver = ReviveTarget ? this : (IsKnockedDown() ? FindReviver() : nullptr);
+	const AGameStateBase* GameState = GetWorld()->GetGameState();
+	if (!Reviver || !GameState || Reviver->ReviveSeconds <= 0.f)
+	{
+		return 0.f;
+	}
+	return FMath::Clamp(static_cast<float>((GameState->GetServerWorldTimeSeconds() - Reviver->ReviveStartTime) / Reviver->ReviveSeconds), 0.f, 1.f);
+}
+
+void AIronveilCharacter::StartRevive(AIronveilCharacter& Target)
+{
+	const AGameStateBase* GameState = GetWorld()->GetGameState();
+	ReviveTarget = &Target;
+	ReviveStartTime = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+	StopSprint();
+	SetAiming(false);
+	Equipment->StopFire();
+	InterruptHealing();
+	Target.GetHealth()->SetBleedPaused(true);
+	UE_LOG(LogIronveil, Log, TEXT("%s is reviving %s."), *GetName(), *Target.GetName());
+}
+
+void AIronveilCharacter::StopRevive()
+{
+	if (AIronveilCharacter* Target = ReviveTarget)
+	{
+		Target->GetHealth()->SetBleedPaused(false);
+		ReviveTarget = nullptr;
+	}
+}
+
+void AIronveilCharacter::UpdateRevive()
+{
+	AIronveilCharacter* Target = ReviveTarget;
+	if (!Target)
+	{
+		return;
+	}
+	const bool bStillValid = IsAlive() && !IsKnockedDown() && Target->IsAlive() && Target->IsKnockedDown()
+		&& FVector::DistSquared(Target->GetActorLocation(), GetActorLocation()) <= FMath::Square(ReviveRange * 1.3f);
+	if (!bStillValid)
+	{
+		StopRevive();
+		return;
+	}
+	if (GetReviveProgress() >= 1.f)
+	{
+		ReviveTarget = nullptr;
+		Target->GetHealth()->Revive(ReviveHealth);
+		UE_LOG(LogIronveil, Log, TEXT("%s revived %s with %.0f health."), *GetName(), *Target->GetName(), ReviveHealth);
+	}
+}
+
+void AIronveilCharacter::ApplyBlastLaunch(const FVector& Velocity, bool bKnockOver)
+{
+	if (!HasAuthority() || !IsAlive())
+	{
+		return;
+	}
+	const bool bThrowOver = bKnockOver && !IsKnockedDown();
+	if (bThrowOver)
+	{
+		bBlownOver = true;
+		bBlownOverLanded = false;
+		StopSprint();
+		SetAiming(false);
+		Equipment->StopFire();
+		InterruptHealing();
+		Throw->Cancel();
+		StopRevive();
+		GetWorldTimerManager().ClearTimer(GetUpTimer);
+	}
+	LaunchCharacter(Velocity, /*bXYOverride*/ true, /*bZOverride*/ true);
+	// The owner flies the same arc in its own simulation, so the blast reads as movement, not a correction.
+	if (!IsLocallyControlled())
+	{
+		ClientBlastLaunch(Velocity, bThrowOver);
+	}
+	UE_LOG(LogIronveil, Verbose, TEXT("%s thrown by a blast at %.0f cm/s%s."), *GetName(), Velocity.Size(), bThrowOver ? TEXT(", over") : TEXT(""));
+}
+
+void AIronveilCharacter::ClientBlastLaunch_Implementation(FVector_NetQuantize10 Velocity, bool bKnockOver)
+{
+	if (bKnockOver)
+	{
+		bBlownOver = true;
+		bBlownOverLanded = false;
+		StopSprint();
+		SetAiming(false);
+	}
+	LaunchCharacter(Velocity, true, true);
+}
+
+void AIronveilCharacter::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	if (!bBlownOver || bBlownOverLanded)
+	{
+		return;
+	}
+	// Down where the blast dropped them: lying flat, then up again.
+	bBlownOverLanded = true;
+	if (IsLocallyControlled())
+	{
+		if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
+		{
+			Movement->SetWantsToProne(true);
+		}
+	}
+	if (HasAuthority())
+	{
+		GetWorldTimerManager().SetTimer(GetUpTimer, this, &ThisClass::GetUpAfterBlast, BlastGetUpSeconds, false);
+	}
+}
+
+void AIronveilCharacter::GetUpAfterBlast()
+{
+	bBlownOver = false;
+	OnRep_BlownOver();
+}
+
+void AIronveilCharacter::OnRep_BlownOver()
+{
+	if (!bBlownOver && IsLocallyControlled() && IsAlive() && !IsKnockedDown())
+	{
+		if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
+		{
+			Movement->SetWantsToProne(false);
+		}
+	}
+}
+
+void AIronveilCharacter::TakeLoot(AIronveilLootBox* Box, int32 Index)
+{
+	if (Box && CanAct())
+	{
+		ServerTakeLoot(Box, Index);
+	}
+}
+
+void AIronveilCharacter::ServerTakeLoot_Implementation(AIronveilLootBox* Box, int32 Index)
+{
+	// The box must be in reach of this character; the box applies the pickups' rules.
+	constexpr float LootReachScale = 2.f;
+	if (!Box || !CanAct() || FVector::DistSquared(Box->GetActorLocation(), GetActorLocation()) > FMath::Square(InteractRange * LootReachScale))
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("Loot from %s refused: out of reach."), *GetNameSafe(Controller));
+		return;
+	}
+	Box->GiveEntry(*this, Index);
+}
+
+void AIronveilCharacter::PlayVaultAnimation()
+{
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (UAnimMontage* Montage = VaultMontage.LoadSynchronous(); Montage && Anim)
+	{
+		Anim->Montage_Play(Montage);
+	}
+}
+
+void AIronveilCharacter::UpdateWaterRipples(float DeltaSeconds)
+{
+	constexpr float MinRippleDepth = 15.f;
+	constexpr float RippleViewDistance = 6000.f;
+	RippleClock -= DeltaSeconds;
+	if (RippleClock > 0.f || !IsAlive())
+	{
+		return;
+	}
+	const AIronveilMapInfo* Info = AIronveilMapInfo::Find(GetWorld());
+	if (!Info || !Info->bHasWater)
+	{
+		RippleClock = 1.f;
+		return;
+	}
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	const float FeetZ = GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight();
+	const float Depth = Info->WaterHeight - FeetZ;
+	if (Depth < MinRippleDepth || Depth > Capsule->GetScaledCapsuleHalfHeight() * 2.f || !IronveilWeaponEffects::IsNearLocalView(GetWorld(), GetActorLocation(), RippleViewDistance))
+	{
+		RippleClock = 0.25f;
+		return;
+	}
+	// More rings, wider and stronger, the faster the body pushes through the water; a slow wade barely stirs it.
+	const FVector Velocity = GetVelocity();
+	const float Pace = FMath::Clamp(Velocity.Size2D() / 600.f, 0.f, 1.f);
+	RippleClock = FMath::Lerp(0.6f, 0.1f, Pace);
+	const FVector Surface(GetActorLocation().X, GetActorLocation().Y, Info->WaterHeight + 1.f);
+	AWaterRipple::Spawn(GetWorld(), Surface, Velocity, Pace);
 }

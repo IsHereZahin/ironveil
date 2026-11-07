@@ -125,6 +125,12 @@ float UThrowComponent::GetBlastRadius() const
 	return Throwable ? GetDefault<UThrowableDefinition>(Throwable)->Radius : 0.f;
 }
 
+float UThrowComponent::GetFuseSeconds() const
+{
+	const TSubclassOf<UThrowableDefinition> Throwable = GetCarriedThrowable();
+	return Throwable ? GetDefault<UThrowableDefinition>(Throwable)->FuseSeconds : 3.f;
+}
+
 bool UThrowComponent::IsThrowPoseActive() const
 {
 	return bAiming || bAimingReplicated || GetWorld()->GetTimeSeconds() < ThrowPoseUntil;

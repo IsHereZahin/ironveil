@@ -40,6 +40,13 @@ public:
 	/** Walking over it now would give the character something (no swap needed): what a bot heads for. */
 	bool IsUsefulTo(const AIronveilCharacter* Character) const;
 
+	/**
+	 * Server: gives Count of Item to Character by the pickups' rules (armour put on, a weapon into a free slot or, with
+	 * bAllowSwap, in place of the slot's weapon, a better bag worn, the rest up to the carry limit). Returns how many
+	 * were taken; a weapon or bag it replaced is added to OutReplaced for the caller to leave somewhere.
+	 */
+	static int32 GiveItem(AIronveilCharacter& Character, TSubclassOf<UItemDefinition> Item, int32 Count, bool bAllowSwap, TArray<FItemGrant>& OutReplaced);
+
 	/** The closest available pickup within MaxDistance of Location, or null. */
 	static AIronveilItemPickup* FindNearestAvailable(const UWorld* World, const FVector& Location, float MaxDistance);
 
@@ -61,9 +68,8 @@ private:
 	void HandleBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
 		int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
 
-	bool GiveWeapon(AIronveilCharacter& Character, UInventoryComponent& Inventory, const UWeaponDefinition& Weapon, bool bAllowSwap);
-	/** Adds up to the item's MaxCarried. */
-	static bool GiveCarried(UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item, int32 Count);
+	/** Adds up to the item's carry limit; returns how many were added. */
+	static int32 GiveCarried(UInventoryComponent& Inventory, TSubclassOf<UItemDefinition> Item, int32 Count);
 	void Consume();
 	void Respawn();
 	void ApplyAppearance();
