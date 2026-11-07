@@ -115,6 +115,27 @@ struct FIronveilHUDViewData
 	int32 SpectatedEliminations = 0;
 	float SpectatedHealthNormalized = 0.f;
 	float SpectatedArmorNormalized = 0.f;
+
+	/** Inspection: this player's place among those that can be inspected (1-based), and how many there are. */
+	int32 SpectateIndex = 0;
+	int32 SpectateCount = 0;
+	/** A teammate gets the team's detail; anyone else only what could be seen of them in the field. */
+	bool bSpectatingTeammate = false;
+	float SpectatedHealth = 0.f;
+	bool bSpectatedKnockedDown = false;
+	float SpectatedKnockHealth = 0.f;
+	float SpectatedKnockNormalized = 0.f;
+	/** The weapon in their hands (anyone can see it). */
+	FText SpectatedWeapon;
+	/** Armour worn, as anyone can see it on the body (its exact state is the team's business). */
+	bool bSpectatedArmored = false;
+	/** Teammates only, from the server's team status: their weapon's ammo and what they carry. */
+	bool bSpectatedTeamDetail = false;
+	int32 SpectatedMagazineAmmo = 0;
+	int32 SpectatedReserveAmmo = 0;
+	int32 SpectatedHealingItems = 0;
+	int32 SpectatedThrowables = 0;
+	int32 SpectatedBagLevel = 0;
 };
 
 /** One kill-feed line. */
@@ -416,4 +437,33 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StatusCaption;
+
+	// The inspection panel (spectating): who, where in the list, their state and what may be shown of them.
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectTag;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> InspectTagBack;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectCounter;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectStatus;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectHealthText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectTeamText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> InspectBody;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> InspectHints;
+
+	/** When the inspected player last changed (on PulseClock), for the panel's short fade and slide. */
+	float InspectChangedAt = -1.f;
+	FText InspectShownName;
 };

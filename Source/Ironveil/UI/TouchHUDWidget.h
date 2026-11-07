@@ -318,6 +318,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> PickUpButton;
 
+	/** Beside the inspection panel while spectating: the previous and the next player. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchButtonWidget> InspectPreviousButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchButtonWidget> InspectNextButton;
+
 	/** In the jump button's place while a window or low wall is within reach: a jump there vaults it. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> VaultButton;

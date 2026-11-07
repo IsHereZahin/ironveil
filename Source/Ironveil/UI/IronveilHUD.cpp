@@ -1142,10 +1142,58 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		if (const UHealthComponent* WatchedHealth = WatchedCharacter ? WatchedCharacter->GetHealth() : nullptr)
 		{
 			Data.SpectatedHealthNormalized = WatchedHealth->GetHealthNormalized();
+			Data.SpectatedHealth = WatchedHealth->GetHealth();
+			Data.bSpectatedKnockedDown = WatchedHealth->IsKnockedDown();
+			Data.SpectatedKnockHealth = WatchedHealth->GetKnockHealth();
+			Data.SpectatedKnockNormalized = WatchedHealth->GetKnockHealthNormalized();
 		}
 		if (const UArmorComponent* WatchedArmor = WatchedCharacter ? WatchedCharacter->GetArmor() : nullptr)
 		{
 			Data.SpectatedArmorNormalized = WatchedArmor->GetArmorNormalized();
+			Data.bSpectatedArmored = WatchedArmor->GetArmor() > 0.f;
+		}
+		// The weapon in their hands is in plain sight; what they carry is not.
+		const UEquipmentComponent* WatchedEquipment = WatchedCharacter ? WatchedCharacter->GetEquipment() : nullptr;
+		const AIronveilWeapon* WatchedWeapon = WatchedEquipment ? WatchedEquipment->GetActiveWeapon() : nullptr;
+		Data.SpectatedWeapon = WatchedWeapon && WatchedWeapon->GetDefinition() ? WatchedWeapon->GetDefinition()->DisplayName : FText::GetEmpty();
+
+		// Teammate or not, and where this player is among those that can be inspected: the server's own order (by
+		// player id, teammates only while any of them is up), rebuilt from the player states.
+		const AIronveilPlayerState* OwnState = PlayerController->GetPlayerState<AIronveilPlayerState>();
+		const int32 OwnTeam = OwnState ? OwnState->GetTeamId() : INDEX_NONE;
+		Data.bSpectatingTeammate = Watched && OwnTeam != INDEX_NONE && Watched->GetTeamId() == OwnTeam;
+		if (GameState)
+		{
+			TArray<const AIronveilPlayerState*> Mates;
+			TArray<const AIronveilPlayerState*> Everyone;
+			for (const APlayerState* Member : GameState->PlayerArray)
+			{
+				const AIronveilPlayerState* IronveilMember = Cast<AIronveilPlayerState>(Member);
+				if (!IronveilMember || IronveilMember == OwnState || !IronveilMember->IsAlive() || !IronveilMember->GetPawn())
+				{
+					continue;
+				}
+				Everyone.Add(IronveilMember);
+				if (OwnTeam != INDEX_NONE && IronveilMember->GetTeamId() == OwnTeam)
+				{
+					Mates.Add(IronveilMember);
+				}
+			}
+			TArray<const AIronveilPlayerState*>& Candidates = Mates.Num() > 0 ? Mates : Everyone;
+			Candidates.Sort([](const AIronveilPlayerState& A, const AIronveilPlayerState& B) { return A.GetPlayerId() < B.GetPlayerId(); });
+			Data.SpectateCount = Candidates.Num();
+			Data.SpectateIndex = Candidates.IndexOfByKey(Watched) + 1;
+		}
+		// A teammate's supplies come from the server's team status, sent to the team only.
+		const AIronveilPlayerController* IronveilController = Cast<AIronveilPlayerController>(PlayerController);
+		if (const FTeammateStatus* Status = Data.bSpectatingTeammate && IronveilController ? IronveilController->FindTeammateStatus(Watched) : nullptr)
+		{
+			Data.bSpectatedTeamDetail = true;
+			Data.SpectatedMagazineAmmo = Status->MagazineAmmo;
+			Data.SpectatedReserveAmmo = Status->ReserveAmmo;
+			Data.SpectatedHealingItems = Status->HealingItems;
+			Data.SpectatedThrowables = Status->Throwables;
+			Data.SpectatedBagLevel = Status->BagLevel;
 		}
 	}
 	return Data;

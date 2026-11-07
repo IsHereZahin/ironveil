@@ -93,6 +93,10 @@ private:
 
 	void HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim);
 
+	/** Every second: each human gets their teammates' supplies (and nobody else's) for the inspection screen. */
+	void SendTeamStatus();
+	FTimerHandle TeamStatusTimer;
+
 	/** A team with nobody left standing loses its knocked-down members too. */
 	void FinishTeamIfNoneStanding(int32 TeamId);
 

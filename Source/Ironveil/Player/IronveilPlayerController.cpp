@@ -324,6 +324,8 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 	case EIronveilTouchAction::Bag:          HandleBag(); break;
 	case EIronveilTouchAction::Map:          HandleMap(); break;
 	case EIronveilTouchAction::Menu:         HandleMenu(); break;
+	case EIronveilTouchAction::InspectPrevious: RequestSpectateCycle(-1); break;
+	case EIronveilTouchAction::InspectNext:  RequestSpectateCycle(1); break;
 	default: break;
 	}
 }
@@ -671,6 +673,16 @@ void AIronveilPlayerController::RequestSpectateCycle(int32 Direction)
 	{
 		ServerSpectateCycle(Direction >= 0 ? 1 : -1);
 	}
+}
+
+void AIronveilPlayerController::ClientTeamStatus_Implementation(const TArray<FTeammateStatus>& Statuses)
+{
+	TeamStatuses = Statuses;
+}
+
+const FTeammateStatus* AIronveilPlayerController::FindTeammateStatus(const APlayerState* Member) const
+{
+	return Member ? TeamStatuses.FindByPredicate([Member](const FTeammateStatus& Status) { return Status.Member == Member; }) : nullptr;
 }
 
 void AIronveilPlayerController::ServerSpectateCycle_Implementation(int8 Direction)

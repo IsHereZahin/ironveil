@@ -12,7 +12,12 @@
 #include "GameFramework/PlayerStart.h"
 #include "Inventory/InventoryComponent.h"
 #include "Items/BackpackDefinition.h"
+#include "Items/HealingDefinition.h"
 #include "Items/LootBox.h"
+#include "Items/ThrowableDefinition.h"
+#include "Weapons/EquipmentComponent.h"
+#include "Weapons/IronveilWeapon.h"
+#include "Weapons/WeaponDefinition.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
 #include "Player/IronveilPlayerController.h"
@@ -22,6 +27,9 @@
 
 namespace
 {
+	/** The camera's move from one inspected player to the next. */
+	constexpr float SpectateBlendSeconds = 0.45f;
+
 	/** Teams mode always plays two sides. */
 	constexpr int32 TeamCount = 2;
 
@@ -173,6 +181,7 @@ void AIronveilGameMode::InitGameState()
 void AIronveilGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+	GetWorldTimerManager().SetTimer(TeamStatusTimer, this, &ThisClass::SendTeamStatus, 1.f, true);
 
 	if (IsDedicatedServer())
 	{
@@ -609,6 +618,57 @@ void AIronveilGameMode::HandleKnockdown(const FDamageResult& Result, const AActo
 	}
 }
 
+void AIronveilGameMode::SendTeamStatus()
+{
+	for (const TWeakObjectPtr<AController>& Receiver : Participants)
+	{
+		AIronveilPlayerController* Human = Cast<AIronveilPlayerController>(Receiver.Get());
+		const int32 Team = AIronveilPlayerState::GetTeamIdOf(Human);
+		if (!Human || Team == INDEX_NONE)
+		{
+			continue;
+		}
+		TArray<FTeammateStatus> Statuses;
+		for (const TWeakObjectPtr<AController>& Participant : Participants)
+		{
+			const AController* Mate = Participant.Get();
+			if (!Mate || Mate == Human || AIronveilPlayerState::GetTeamIdOf(Mate) != Team)
+			{
+				continue;
+			}
+			FTeammateStatus& Status = Statuses.AddDefaulted_GetRef();
+			Status.Member = Mate->PlayerState;
+			const UInventoryComponent* Inventory = Mate->FindComponentByClass<UInventoryComponent>();
+			const AIronveilCharacter* Body = Cast<AIronveilCharacter>(Mate->GetPawn());
+			const AIronveilWeapon* Weapon = Body && Body->GetEquipment() ? Body->GetEquipment()->GetActiveWeapon() : nullptr;
+			if (Weapon)
+			{
+				Status.MagazineAmmo = Weapon->GetMagazineAmmo();
+				Status.ReserveAmmo = Body->GetEquipment()->GetReserveAmmo(Weapon->GetDefinition() ? Weapon->GetDefinition()->AmmoType : nullptr);
+			}
+			if (Inventory)
+			{
+				Status.BagLevel = Inventory->GetBagLevel();
+				for (const FInventoryEntry& Entry : Inventory->GetEntries())
+				{
+					if (Entry.Item && Entry.Item->IsChildOf(UHealingDefinition::StaticClass()))
+					{
+						Status.HealingItems += Entry.Count;
+					}
+					else if (Entry.Item && Entry.Item->IsChildOf(UThrowableDefinition::StaticClass()))
+					{
+						Status.Throwables += Entry.Count;
+					}
+				}
+			}
+		}
+		if (Statuses.Num() > 0)
+		{
+			Human->ClientTeamStatus(Statuses);
+		}
+	}
+}
+
 void AIronveilGameMode::FinishTeamIfNoneStanding(int32 TeamId)
 {
 	if (TeamId == INDEX_NONE)
@@ -901,7 +961,12 @@ void AIronveilGameMode::CycleSpectator(APlayerController* Spectator, int32 Direc
 	}
 	if (APawn* Target = FindSpectateTarget(Spectator, Spectator->GetViewTarget(), Direction >= 0 ? 1 : -1))
 	{
-		Spectator->SetViewTarget(Target);
+		// A short blend carries the camera from one player to the next instead of cutting.
+		FViewTargetTransitionParams Blend;
+		Blend.BlendTime = SpectateBlendSeconds;
+		Blend.BlendFunction = VTBlend_EaseInOut;
+		Blend.BlendExp = 2.f;
+		Spectator->SetViewTarget(Target, Blend);
 		UE_LOG(LogIronveil, Verbose, TEXT("Spectating: %s now watches %s."),
 			Spectator->PlayerState ? *Spectator->PlayerState->GetPlayerName() : TEXT("unknown"),
 			Target->GetPlayerState() ? *Target->GetPlayerState()->GetPlayerName() : *Target->GetName());
@@ -933,6 +998,15 @@ APawn* AIronveilGameMode::FindSpectateTarget(const APlayerController* Spectator,
 		}
 	}
 
+	// In player order, which every client can rebuild from the player states, so the HUD's "2 / 4" matches.
+	auto ByPlayerId = [](const APawn& A, const APawn& B)
+	{
+		const APlayerState* StateA = A.GetPlayerState();
+		const APlayerState* StateB = B.GetPlayerState();
+		return (StateA ? StateA->GetPlayerId() : 0) < (StateB ? StateB->GetPlayerId() : 0);
+	};
+	Teammates.Sort(ByPlayerId);
+	Everyone.Sort(ByPlayerId);
 	const TArray<APawn*>& Candidates = Teammates.Num() > 0 ? Teammates : Everyone;
 	if (Candidates.Num() == 0)
 	{

@@ -16,6 +16,34 @@ struct FInputActionValue;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FCombatFeedbackEvent, const FCombatFeedback& /*Feedback*/);
 
+/**
+ * A teammate's supplies, which their inventory (replicated to its owner only) does not show anyone else. The server
+ * sends these to the members of the same team only, so an enemy's client never receives them.
+ */
+USTRUCT()
+struct FTeammateStatus
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TObjectPtr<APlayerState> Member = nullptr;
+
+	UPROPERTY()
+	int32 MagazineAmmo = 0;
+
+	UPROPERTY()
+	int32 ReserveAmmo = 0;
+
+	UPROPERTY()
+	int32 HealingItems = 0;
+
+	UPROPERTY()
+	int32 Throwables = 0;
+
+	UPROPERTY()
+	int32 BagLevel = 0;
+};
+
 /** What an on-screen touch button asks for (see UTouchHUDWidget). */
 enum class EIronveilTouchAction : uint8
 {
@@ -37,7 +65,10 @@ enum class EIronveilTouchAction : uint8
 	/** Opens or closes the full map (the minimap's tap). */
 	Map,
 	Scoreboard,
-	Menu
+	Menu,
+	/** While inspecting (spectating): the previous or next player. */
+	InspectPrevious,
+	InspectNext
 };
 
 /**
@@ -102,6 +133,13 @@ public:
 
 	/** The player's saved control preferences, loaded on first use. */
 	const FIronveilControlSettings& GetControlSettings() const;
+
+	/** Server: the team's supplies, for this player's inspection screen (teammates only). */
+	UFUNCTION(Client, Unreliable)
+	void ClientTeamStatus(const TArray<FTeammateStatus>& Statuses);
+
+	/** The last supplies the server sent for Member, or null if Member is not a teammate. */
+	const FTeammateStatus* FindTeammateStatus(const APlayerState* Member) const;
 	/** Applies new preferences at once (a slider being dragged); SaveControlSettings keeps them. */
 	void SetControlSettings(const FIronveilControlSettings& NewSettings);
 	void SaveControlSettings() const;
@@ -210,4 +248,7 @@ private:
 
 	/** The pawn ironveil.TestCommands last ran for; possession can be acknowledged more than once per pawn. */
 	TWeakObjectPtr<APawn> TestCommandsPawn;
+
+	/** The team's supplies as the server last sent them. */
+	TArray<FTeammateStatus> TeamStatuses;
 };

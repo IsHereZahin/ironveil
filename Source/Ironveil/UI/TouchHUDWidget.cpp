@@ -809,6 +809,11 @@ void UTouchHUDWidget::BuildLayout()
 	BindAction(ZoomButton, EIronveilTouchAction::Zoom);
 	JumpButton = AddButton(Canvas, IronveilIcons::Jump, TouchJumpSpot.Anchor, TouchJumpSpot.Diameter);
 	BindAction(JumpButton, EIronveilTouchAction::Jump);
+	// Either side of the inspection panel (bottom middle) while spectating.
+	InspectPreviousButton = AddButton(Canvas, IronveilIcons::Previous, FVector2D(0.335f, 0.86f), 104.f);
+	BindAction(InspectPreviousButton, EIronveilTouchAction::InspectPrevious);
+	InspectNextButton = AddButton(Canvas, IronveilIcons::Next, FVector2D(0.665f, 0.86f), 104.f);
+	BindAction(InspectNextButton, EIronveilTouchAction::InspectNext);
 	VaultButton = AddButton(Canvas, IronveilIcons::Jump, TouchJumpSpot.Anchor, TouchJumpSpot.Diameter, /*bWithCaption*/ true);
 	BindAction(VaultButton, EIronveilTouchAction::Jump);
 	VaultButton->SetCaption(LOCTEXT("VaultCaption", "Vault"));
@@ -998,6 +1003,8 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	SprintButton->SetShown(bFullSet);
 	SprintButton->SetToggled(Stick && Stick->IsSprintLocked());
 	JumpButton->SetShown(bFullSet && !Data.bCanVault);
+	InspectPreviousButton->SetShown(Data.bSpectating && Data.SpectateCount > 1);
+	InspectNextButton->SetShown(Data.bSpectating && Data.SpectateCount > 1);
 	// The vault button breathes a little, so the chance to vault catches the eye without shouting.
 	VaultButton->SetShown(bFullSet && Data.bCanVault);
 	if (Data.bCanVault && GetWorld())

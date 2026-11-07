@@ -246,56 +246,104 @@ UWidget* UIronveilHUDWidget::BuildSpectatePanel()
 {
 	using namespace IronveilUIStyle;
 
+	// A slim panel low in the middle: an accent edge on the left, then the header, the name and state, the health,
+	// what can be seen of them, and (teammates only) what they carry. Square, flat, no pills.
 	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
-	Card->SetPadding(FMargin(28.f, 12.f, 28.f, 14.f));
+	Card->SetPadding(FMargin(0.f));
+	UHorizontalBox* Frame = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	Card->SetContent(Frame);
+	Frame->AddChildToHorizontalBox(MakeSized(WidgetTree, MakeFill(WidgetTree, AccentColor), FVector2D(3.f, 10.f)))->SetVerticalAlignment(VAlign_Fill);
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Card->SetContent(Column);
-	auto AddCentered = [Column](UWidget* Child, float TopPadding)
-	{
-		UVerticalBoxSlot* ChildSlot = Column->AddChildToVerticalBox(Child);
-		ChildSlot->SetHorizontalAlignment(HAlign_Center);
-		ChildSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
-	};
+	UHorizontalBoxSlot* ColumnSlot = Frame->AddChildToHorizontalBox(Column);
+	ColumnSlot->SetPadding(FMargin(18.f, 12.f, 20.f, 14.f));
+	ColumnSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	InspectBody = Column;
 
-	UHorizontalBox* CaptionRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UHorizontalBoxSlot* EyeSlot = CaptionRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Spectate, 18.f, MutedTextColor));
+	// Header: "INSPECTING", the relation tag (teammate or enemy) and the place in the list.
+	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBoxSlot* EyeSlot = Header->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Spectate, 16.f, MutedTextColor));
 	EyeSlot->SetVerticalAlignment(VAlign_Center);
 	EyeSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
-	CaptionRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Spectating", "Spectating"), ETextStyle::Caption, MutedTextColor))->SetVerticalAlignment(VAlign_Center);
-	AddCentered(CaptionRow, 0.f);
+	Header->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Inspecting", "Inspecting"), ETextStyle::Caption, MutedTextColor))->SetVerticalAlignment(VAlign_Center);
+	InspectTagBack = MakeFill(WidgetTree, AccentColor);
+	InspectTagBack->SetPadding(FMargin(8.f, 1.f, 8.f, 1.f));
+	InspectTag = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, OnAccentColor);
+	InspectTagBack->SetContent(InspectTag);
+	UHorizontalBoxSlot* TagSlot = Header->AddChildToHorizontalBox(InspectTagBack);
+	TagSlot->SetVerticalAlignment(VAlign_Center);
+	TagSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
+	UHorizontalBoxSlot* GapSlot = Header->AddChildToHorizontalBox(MakeSized(WidgetTree, MakeFill(WidgetTree, FLinearColor::Transparent), FVector2D(20.f, 1.f)));
+	GapSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	InspectCounter = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, TextColor);
+	Header->AddChildToHorizontalBox(InspectCounter)->SetVerticalAlignment(VAlign_Center);
+	Column->AddChildToVerticalBox(Header);
 
+	// The name, in the team's colour, and their state on the right.
+	UHorizontalBox* NameRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	SpectatedNameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
-	AddCentered(SpectatedNameText, 2.f);
+	UHorizontalBoxSlot* NameSlot = NameRow->AddChildToHorizontalBox(SpectatedNameText);
+	NameSlot->SetVerticalAlignment(VAlign_Bottom);
+	NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	InspectStatus = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, HealthColor);
+	NameRow->AddChildToHorizontalBox(InspectStatus)->SetVerticalAlignment(VAlign_Center);
+	UVerticalBoxSlot* NameRowSlot = Column->AddChildToVerticalBox(NameRow);
+	NameRowSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 
+	// Health: a bar and the number beside it (the knock health in red while knocked down), armour under it.
+	UHorizontalBox* HealthRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	UProgressBar* Bar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(Bar);
 	Bar->SetFillColorAndOpacity(HealthColor);
 	SpectatedHealthBar = Bar;
-	AddCentered(MakeSized(WidgetTree, Bar, FVector2D(260.f, 6.f)), 8.f);
-
+	UHorizontalBoxSlot* BarSlot = HealthRow->AddChildToHorizontalBox(MakeSized(WidgetTree, Bar, FVector2D(380.f, 8.f)));
+	BarSlot->SetVerticalAlignment(VAlign_Center);
+	BarSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	InspectHealthText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, TextColor);
+	UHorizontalBoxSlot* HealthTextSlot = HealthRow->AddChildToHorizontalBox(MakeSized(WidgetTree, InspectHealthText, FVector2D(64.f, 30.f)));
+	HealthTextSlot->SetVerticalAlignment(VAlign_Center);
+	HealthTextSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
+	UVerticalBoxSlot* HealthRowSlot = Column->AddChildToVerticalBox(HealthRow);
+	HealthRowSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 	UProgressBar* WatchedArmorBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(WatchedArmorBar);
 	WatchedArmorBar->SetFillColorAndOpacity(InfoColor);
 	SpectatedArmorBar = WatchedArmorBar;
-	AddCentered(MakeSized(WidgetTree, WatchedArmorBar, FVector2D(260.f, 4.f)), 4.f);
+	UVerticalBoxSlot* ArmorSlot = Column->AddChildToVerticalBox(MakeSized(WidgetTree, WatchedArmorBar, FVector2D(380.f, 3.f)));
+	ArmorSlot->SetPadding(FMargin(0.f, 3.f, 78.f, 0.f));
 
-	SpectatedDetailText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-	AddCentered(SpectatedDetailText, 6.f);
+	// What anyone could see: the weapon in hand, armour worn, eliminations.
+	SpectatedDetailText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
+	UVerticalBoxSlot* DetailSlot = Column->AddChildToVerticalBox(SpectatedDetailText);
+	DetailSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
+	// The team's detail for a teammate, or a quiet note that the rest stays with them for anyone else.
+	InspectTeamText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
+	InspectTeamText->SetAutoWrapText(true);
+	UVerticalBoxSlot* TeamSlot = Column->AddChildToVerticalBox(InspectTeamText);
+	TeamSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 
-	// The controls that change who is watched: Aim goes back, Fire goes on.
-	UHorizontalBox* HintRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	auto AddHint = [HintRow](UWidget* Child, const FMargin& ChildPadding)
+	// How to move along, on a keyboard and gamepad (the phone has its own buttons beside the panel; see Update).
 	{
-		UHorizontalBoxSlot* ChildSlot = HintRow->AddChildToHorizontalBox(Child);
-		ChildSlot->SetVerticalAlignment(VAlign_Center);
-		ChildSlot->SetPadding(ChildPadding);
-	};
-	AddHint(MakeIcon(WidgetTree, IronveilIcons::Previous, 20.f, AccentColor), FMargin(0.f));
-	AddHint(MakeText(WidgetTree, LOCTEXT("SpectatePrevious", "Aim"), ETextStyle::Caption, TextColor), FMargin(2.f, 0.f, 26.f, 0.f));
-	AddHint(MakeText(WidgetTree, LOCTEXT("SpectateNext", "Fire"), ETextStyle::Caption, TextColor), FMargin(0.f, 0.f, 2.f, 0.f));
-	AddHint(MakeIcon(WidgetTree, IronveilIcons::Next, 20.f, AccentColor), FMargin(0.f));
-	AddCentered(HintRow, 10.f);
-	return Card;
+		UHorizontalBox* HintRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		auto AddHint = [HintRow](UWidget* Child, const FMargin& ChildPadding)
+		{
+			UHorizontalBoxSlot* ChildSlot = HintRow->AddChildToHorizontalBox(Child);
+			ChildSlot->SetVerticalAlignment(VAlign_Center);
+			ChildSlot->SetPadding(ChildPadding);
+		};
+		AddHint(MakeIcon(WidgetTree, IronveilIcons::Previous, 18.f, AccentColor), FMargin(0.f));
+		AddHint(MakeText(WidgetTree, LOCTEXT("InspectPrevious", "Previous (aim)"), ETextStyle::Caption, TextColor), FMargin(2.f, 0.f, 24.f, 0.f));
+		AddHint(MakeText(WidgetTree, LOCTEXT("InspectNext", "Next (fire)"), ETextStyle::Caption, TextColor), FMargin(0.f, 0.f, 2.f, 0.f));
+		AddHint(MakeIcon(WidgetTree, IronveilIcons::Next, 18.f, AccentColor), FMargin(0.f));
+		UVerticalBoxSlot* HintSlot = Column->AddChildToVerticalBox(HintRow);
+		HintSlot->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
+		HintSlot->SetHorizontalAlignment(HAlign_Right);
+		InspectHints = HintRow;
+	}
+	// A fixed width so the panel does not jump as names and numbers change; its height follows the content.
+	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Width->SetWidthOverride(560.f);
+	Width->SetContent(Card);
+	return Width;
 }
 
 UWidget* UIronveilHUDWidget::BuildHealthCard()
@@ -695,32 +743,94 @@ void UIronveilHUDWidget::UpdateMatchTimer(float SecondsRemaining)
 
 void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 {
+	using namespace IronveilUIStyle;
 	if (SpectatePanel)
 	{
 		SpectatePanel->SetVisibility(Data.bSpectating ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	if (!Data.bSpectating)
 	{
+		InspectShownName = FText::GetEmpty();
 		return;
 	}
 
+	// A new player: the panel's contents fade and slide in over a moment, the panel itself stays.
+	if (!Data.SpectatedName.EqualTo(InspectShownName))
+	{
+		InspectShownName = Data.SpectatedName;
+		InspectChangedAt = PulseClock;
+	}
+	if (InspectBody)
+	{
+		const float In = FMath::Clamp((PulseClock - InspectChangedAt) / 0.3f, 0.f, 1.f);
+		const float Eased = 1.f - FMath::Square(1.f - In);
+		InspectBody->SetRenderOpacity(Eased);
+		InspectBody->SetRenderTranslation(FVector2D((1.f - Eased) * 18.f, 0.f));
+	}
+
+	if (InspectHints)
+	{
+		InspectHints->SetVisibility(bTouchLayout ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (InspectTag && InspectTagBack)
+	{
+		InspectTag->SetText(Data.bSpectatingTeammate ? LOCTEXT("InspectTeammate", "Teammate") : LOCTEXT("InspectEnemy", "Enemy"));
+		InspectTagBack->SetBrushColor(Data.bSpectatingTeammate ? InfoColor : DangerColor);
+	}
+	if (InspectCounter)
+	{
+		InspectCounter->SetText(Data.SpectateCount > 1
+			? FText::Format(LOCTEXT("InspectCounter", "{0} / {1}"), FText::AsNumber(Data.SpectateIndex), FText::AsNumber(Data.SpectateCount))
+			: FText::GetEmpty());
+	}
 	if (SpectatedNameText)
 	{
 		SpectatedNameText->SetText(Data.SpectatedName);
 		SpectatedNameText->SetColorAndOpacity(FSlateColor(Data.SpectatedColor));
 	}
-	if (SpectatedDetailText)
+	if (InspectStatus)
 	{
-		SpectatedDetailText->SetText(FText::Format(LOCTEXT("SpectatedEliminations", "{0} {0}|plural(one=elimination,other=eliminations)"), Data.SpectatedEliminations));
+		InspectStatus->SetText(Data.bSpectatedKnockedDown ? LOCTEXT("InspectKnocked", "Knocked down") : LOCTEXT("InspectAlive", "Alive"));
+		InspectStatus->SetColorAndOpacity(FSlateColor(Data.bSpectatedKnockedDown ? DangerColor : HealthColor));
 	}
+	// Health always shows; knocked down, the bar is the knock health bleeding away, in red.
 	if (SpectatedHealthBar)
 	{
-		SpectatedHealthBar->SetPercent(Data.SpectatedHealthNormalized);
+		SpectatedHealthBar->SetPercent(Data.bSpectatedKnockedDown ? Data.SpectatedKnockNormalized : Data.SpectatedHealthNormalized);
+		SpectatedHealthBar->SetFillColorAndOpacity(Data.bSpectatedKnockedDown || Data.SpectatedHealthNormalized < 0.3f ? DangerColor : HealthColor);
 	}
+	if (InspectHealthText)
+	{
+		InspectHealthText->SetText(FText::AsNumber(FMath::CeilToInt(Data.bSpectatedKnockedDown ? Data.SpectatedKnockHealth : Data.SpectatedHealth)));
+		InspectHealthText->SetColorAndOpacity(FSlateColor(Data.bSpectatedKnockedDown ? DangerColor : TextColor));
+	}
+	// Armour: a teammate's exact level shows as a bar; anyone else's only as worn or not.
 	if (SpectatedArmorBar)
 	{
 		SpectatedArmorBar->SetPercent(Data.SpectatedArmorNormalized);
-		SpectatedArmorBar->SetVisibility(Data.SpectatedArmorNormalized > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		SpectatedArmorBar->SetVisibility(Data.bSpectatingTeammate && Data.SpectatedArmorNormalized > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	}
+	if (SpectatedDetailText)
+	{
+		const FText Weapon = Data.SpectatedWeapon.IsEmpty() ? LOCTEXT("InspectUnarmed", "Hands free") : Data.SpectatedWeapon;
+		const FText Armour = Data.bSpectatedArmored ? LOCTEXT("InspectArmour", "Armour worn") : LOCTEXT("InspectNoArmour", "No armour");
+		SpectatedDetailText->SetText(FText::Format(LOCTEXT("InspectVisible", "{0}   ·   {1}   ·   {2} {2}|plural(one=elimination,other=eliminations)"),
+			Weapon, Armour, Data.SpectatedEliminations));
+	}
+	if (InspectTeamText)
+	{
+		if (Data.bSpectatedTeamDetail)
+		{
+			InspectTeamText->SetText(FText::Format(LOCTEXT("InspectTeamDetail", "Ammo {0} | {1}  ·  Healing {2}  ·  Grenades {3}  ·  Backpack {4}"),
+				FText::AsNumber(Data.SpectatedMagazineAmmo), FText::AsNumber(Data.SpectatedReserveAmmo), FText::AsNumber(Data.SpectatedHealingItems),
+				FText::AsNumber(Data.SpectatedThrowables), Data.SpectatedBagLevel > 0 ? FText::Format(LOCTEXT("InspectBag", "Lv{0}"), FText::AsNumber(Data.SpectatedBagLevel)) : LOCTEXT("InspectNoBag", "none")));
+			InspectTeamText->SetColorAndOpacity(FSlateColor(TextColor));
+		}
+		else
+		{
+			InspectTeamText->SetText(Data.bSpectatingTeammate ? LOCTEXT("InspectTeamWaiting", "Team details arriving") : LOCTEXT("InspectHidden", "Supplies and ammunition are not visible"));
+			InspectTeamText->SetColorAndOpacity(FSlateColor(MutedTextColor));
+		}
 	}
 }
 
