@@ -343,9 +343,8 @@ namespace
 
 		// Homes round the lanes, square to them, with gardens and a field's width between neighbours: cottages,
 		// farmhouses, family houses, bungalows, a barn house, a pair of semis and one villa.
-		const EHouseDesign VillageDesigns[] = { EHouseDesign::Cottage, EHouseDesign::Farmhouse, EHouseDesign::FamilyHouse, EHouseDesign::Bungalow, EHouseDesign::Cottage,
-			EHouseDesign::BarnHouse, EHouseDesign::FamilyHouse, EHouseDesign::SemiDetached, EHouseDesign::Farmhouse, EHouseDesign::Cottage, EHouseDesign::Villa, EHouseDesign::Bungalow,
-			EHouseDesign::FamilyHouse };
+		const EHouseDesign VillageDesigns[] = { EHouseDesign::Cottage, EHouseDesign::Farmhouse, EHouseDesign::FamilyHouse, EHouseDesign::Bungalow,
+			EHouseDesign::BarnHouse, EHouseDesign::Villa, EHouseDesign::Cottage, EHouseDesign::Farmhouse };
 		int32 Built = 0;
 		for (int32 Attempt = 0; Attempt < 500 && Built < UE_ARRAY_COUNT(VillageDesigns); ++Attempt)
 		{
@@ -353,7 +352,8 @@ namespace
 			const FVector2D Half = IronveilMapHouses::HalfSize(Design);
 			const FVector2D P(Random.FRandRange(150.0, 560.0), Random.FRandRange(1500.0, 1810.0));
 			const float Yaw = Random.RandRange(0, 3) * 90.f;
-			bool bClear = CanBuild(Kit, P, Yaw, Half.X + 7.0, Half.Y + 7.0, 4.0) && !FGeo::IsPaddy(P);
+			// A field's width between neighbours: homes are farms and cottages apart, not a street.
+			bool bClear = CanBuild(Kit, P, Yaw, Half.X + 14.0, Half.Y + 14.0, 4.0) && !FGeo::IsPaddy(P);
 			for (const FVector3d& Pond : Kit.Geography.GetPonds())
 			{
 				bClear &= FVector2D::Distance(FGeo::Shifted(P), FVector2D(Pond.X, Pond.Y)) > Pond.Z + 12.0;
@@ -810,11 +810,11 @@ namespace
 		IronveilMapStory::ClockTower(Kit, Square);
 		Kit.Reserve(Square, FVector2D(TownBlockW * 0.5 - 2.0, TownBlockD * 0.5 - 2.0), 0.f, 0.0);
 		const FVector2D TownCenter(TownX0 + TownBlockW * TownBlocks * 0.5, TownY0 + TownBlockD * TownBlocks * 0.5);
-		// Cobbles over the town's ground (world X runs north, along the map's Y).
-		Kit.Box(EMapSurface::Cobble, FVector(FGeo::ToWorld2D(TownCenter), 400.f + 2.f - 10.f), FVector(TownBlockD * TownBlocks * 100.f + 1200.f, TownBlockW * TownBlocks * 100.f + 1200.f, 20.f));
+		// Cobbles over the town's four middle blocks (world X runs north, along the map's Y).
+		Kit.Box(EMapSurface::Cobble, FVector(FGeo::ToWorld2D(TownCenter), 400.f + 2.f - 10.f), FVector(TownBlockD * 2.f * 100.f + 1200.f, TownBlockW * 2.f * 100.f + 1200.f, 20.f));
 		int32 Built = 0;
 		int32 Ruined = 0;
-		const double SurgeReachY = TownY0 + TownBlockD;
+		const double SurgeReachY = TownY0 + TownBlockD * 2.0;
 		constexpr double HalfStreet = 5.0;
 		for (int32 BlockY = 0; BlockY < TownBlocks; ++BlockY)
 		{
@@ -824,7 +824,12 @@ namespace
 				const double X1 = TownX0 + (BlockX + 1) * TownBlockW - HalfStreet;
 				const double Y0 = TownY0 + BlockY * TownBlockD + HalfStreet;
 				const double Y1 = TownY0 + (BlockY + 1) * TownBlockD - HalfStreet;
+				// Only the four blocks round the square are built on: a small town, the country all round it.
 				const bool bInner = BlockX >= 1 && BlockX <= 2 && BlockY >= 1 && BlockY <= 2;
+				if (!bInner)
+				{
+					continue;
+				}
 				for (const int32 Row : { 0, 1 })
 				{
 					// The south row's fronts face the street to the south, the north row's the street to the north.
@@ -839,13 +844,13 @@ namespace
 							break;
 						}
 						const FVector2D P(Cursor + Half.X, Row == 0 ? Y0 + Half.Y : Y1 - Half.Y);
-						Cursor += 2.0 * Half.X + Random.FRandRange(7.0, 12.0);
-						// Gardens, yards and the odd empty lot keep the blocks open.
-						if (Random.FRand() < 0.18f || !CanBuild(Kit, P, Yaw, Half.X + 0.5, Half.Y + 0.5, 1.5))
+						Cursor += 2.0 * Half.X + Random.FRandRange(9.0, 15.0);
+						// Gardens, yards and empty lots keep the blocks open, so no street is a wall of houses.
+						if (Random.FRand() < 0.25f || !CanBuild(Kit, P, Yaw, Half.X + 0.5, Half.Y + 0.5, 1.5))
 						{
 							continue;
 						}
-						if (P.Y < SurgeReachY && Random.FRand() < 0.45f)
+						if (P.Y < SurgeReachY && Random.FRand() < 0.25f)
 						{
 							IronveilMapStory::Ruin(Kit, P, Yaw, FMath::Max(Half.X * 200.f - 200.f, 600.f), FMath::Max(Half.Y * 200.f - 200.f, 600.f), 4800 + Ruined);
 							++Ruined;
@@ -1510,7 +1515,7 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 		{ TEXT("Brick Fields"), On(BrickFields, { 420.0, 900.0 }), 220.0, true },
 		{ TEXT("Sundarbans"), { 280.0, 195.0 }, 230.0, true },
 		{ TEXT("Tea Gardens"), On(TeaGardens, { 1460.0, 1700.0 }), 320.0, true },
-		{ TEXT("Old Town"), On(OldTown, { 1201.0, 1234.0 }), 120.0, true },
+		{ TEXT("Old Town"), On(OldTown, { 1201.0, 1240.0 }), 95.0, true },
 		{ TEXT("Manor"), On(TeaGardens, { 1452.0, 1745.0 }), 40.0, false },
 		{ TEXT("Fort"), On(OldTown, { 1580.0, 1250.0 }), 90.0, false },
 		{ TEXT("Ship-Breaking Yard"), On(Coast, { 1140.0, 450.0 }), 200.0, true },
