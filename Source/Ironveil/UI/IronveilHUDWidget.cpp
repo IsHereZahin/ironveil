@@ -821,9 +821,10 @@ void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 	{
 		if (Data.bSpectatedTeamDetail)
 		{
-			InspectTeamText->SetText(FText::Format(LOCTEXT("InspectTeamDetail", "Ammo {0} | {1}  ·  Healing {2}  ·  Grenades {3}  ·  Backpack {4}"),
+			// No-break spaces hold each label to its value, so a narrow panel wraps only between items.
+			InspectTeamText->SetText(FText::Format(LOCTEXT("InspectTeamDetail", "Ammo {0} | {1}  ·  Heals {2}  ·  Throwables {3}  ·  {4}"),
 				FText::AsNumber(Data.SpectatedMagazineAmmo), FText::AsNumber(Data.SpectatedReserveAmmo), FText::AsNumber(Data.SpectatedHealingItems),
-				FText::AsNumber(Data.SpectatedThrowables), Data.SpectatedBagLevel > 0 ? FText::Format(LOCTEXT("InspectBag", "Lv{0}"), FText::AsNumber(Data.SpectatedBagLevel)) : LOCTEXT("InspectNoBag", "none")));
+				FText::AsNumber(Data.SpectatedThrowables), Data.SpectatedBagLevel > 0 ? FText::Format(LOCTEXT("InspectBag", "Bag Lv{0}"), FText::AsNumber(Data.SpectatedBagLevel)) : LOCTEXT("InspectNoBag", "No bag")));
 			InspectTeamText->SetColorAndOpacity(FSlateColor(TextColor));
 		}
 		else
