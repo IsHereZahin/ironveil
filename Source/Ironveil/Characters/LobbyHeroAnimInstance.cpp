@@ -203,7 +203,7 @@ void FLobbyHeroAnimInstanceProxy::PoseArm(FCSPose<FCompactPose>& Body, const FAr
 		// A fist: every finger joint turns toward the palm, knuckle first, so the curl adds up along each finger.
 		const FVector PalmOut = FVector::CrossProduct(Goal.Fingers, Goal.Thumb).GetSafeNormal() * Arm.Side;
 		const FQuat Curl(FVector::CrossProduct(Goal.Fingers, PalmOut).GetSafeNormal(), FMath::DegreesToRadians(Goal.FingerCurl));
-		for (const FCompactPoseBoneIndex Joint : Arm.Fingers)
+		for (const FCompactPoseBoneIndex& Joint : Arm.Fingers)
 		{
 			FTransform JointTransform = Body.GetComponentSpaceTransform(Joint);
 			JointTransform.SetRotation(Curl * JointTransform.GetRotation());
