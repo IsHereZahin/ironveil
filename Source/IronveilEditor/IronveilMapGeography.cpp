@@ -462,7 +462,8 @@ void FIronveilMapGeography::BuildRoads()
 		{ On(Cantonment, { 450.0, 1330.0 }), { 155.0, 115.0 }, 420.f, 30.0 },
 		{ On(BrickFields, { 420.0, 900.0 }), { 205.0, 155.0 }, 370.f, 35.0 },
 		{ On(BrickFields, { 680.0, 930.0 }), { 40.0, 30.0 }, 375.f, 20.0 },
-		{ On(OldTown, { 1240.0, 1275.0 }), { 215.0, 180.0 }, 400.f, 30.0 },
+		// Old Town's ground: just the compact town and its bazaar, the country rolling right up to it.
+		{ On(OldTown, { 1203.0, 1242.0 }), { 110.0, 100.0 }, 400.f, 30.0 },
 		{ On(OldTown, { 1580.0, 1250.0 }), { 72.0, 62.0 }, 520.f, 30.0 },
 		{ On(Coast, { 1525.0, 470.0 }), { 175.0, 175.0 }, 300.f, 30.0 },
 		{ On(TeaGardens, { 1420.0, 1672.0 }), { 42.0, 32.0 }, NaturalLevel, 25.0 },

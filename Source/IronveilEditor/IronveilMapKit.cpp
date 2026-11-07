@@ -484,8 +484,12 @@ void IronveilMapBuild::Stairs(FIronveilMapKit& Kit, const FMapFrame& Frame, cons
 	}
 }
 
-void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec)
+void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpec)
 {
+	// No building over three floors: towns stay low enough to see across and to tell where shots come from.
+	constexpr int32 MaxFloors = 3;
+	FBuildingSpec Spec = InSpec;
+	Spec.Floors = FMath::Clamp(Spec.Floors, 1, MaxFloors);
 	FRandomStream Random(Spec.Seed);
 	const float W = Spec.Width;
 	const float D = Spec.Depth;
@@ -501,7 +505,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec)
 	// Plinth down into the ground, and a step at the door when it stands high.
 	const float PlinthDepth = Floor0 - (Lowest - 60.f);
 	Kit.Box(Frame, Spec.FloorLook, FVector(0.f, 0.f, -PlinthDepth * 0.5f), FVector(W + 20.f, D + 20.f, PlinthDepth));
-	const float DoorCenter = FMath::Clamp(W * (0.35f + 0.3f * Random.FRand()), 160.f, W - 160.f);
+	const float DoorCenter = FMath::Clamp(Spec.DoorAt >= 0.f ? W * Spec.DoorAt : W * (0.35f + 0.3f * Random.FRand()), 160.f, W - 160.f);
 	if (Floor0 - Lowest > 40.f)
 	{
 		Kit.Box(Frame, Spec.FloorLook, FVector(DoorCenter - W * 0.5f, -D * 0.5f - 50.f, -(Floor0 - Lowest) * 0.5f - 12.f), FVector(180.f, 80.f, Floor0 - Lowest), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
@@ -544,14 +548,57 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec)
 			{
 				FrontKeep.Add({ DoorCenter, 130.f, 0.f, 235.f, false });
 			}
-			if (W > 900.f)
+			if (W > 900.f && Spec.bBackDoor)
 			{
 				BackKeep.Add({ W - DoorCenter, 120.f, 0.f, 235.f, false });
 			}
 		}
 		const float WindowTop = FMath::Min(WindowHead, FH - 45.f);
-		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, -D * 0.5f + T * 0.5f, Z0, FH, WindowRow(W, WindowSill, WindowTop, WindowWidth, FrontKeep), -1.f);
-		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, D * 0.5f - T * 0.5f, Z0, FH, WindowRow(W, WindowSill, WindowTop, WindowWidth, BackKeep), 1.f);
+		const TArray<FOpening> FrontOpenings = WindowRow(W, WindowSill, WindowTop, WindowWidth, FrontKeep);
+		const TArray<FOpening> BackOpenings = WindowRow(W, WindowSill, WindowTop, WindowWidth, BackKeep);
+		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, -D * 0.5f + T * 0.5f, Z0, FH, FrontOpenings, -1.f);
+		Wall(Kit, Frame, Spec.Wall, Spec.Trim, -W * 0.5f, W, D * 0.5f - T * 0.5f, Z0, FH, BackOpenings, 1.f);
+		if (Spec.bShutters)
+		{
+			// A pair of shutters folded back beside each window, on the front and the back.
+			for (const float Face : { -1.f, 1.f })
+			{
+				for (const FOpening& Window : Face < 0.f ? FrontOpenings : BackOpenings)
+				{
+					if (!Window.bWindow)
+					{
+						continue;
+					}
+					const float Leaf = Window.Width * 0.5f;
+					for (const float Side : { -1.f, 1.f })
+					{
+						const float X = -W * 0.5f + Window.Center + Side * (Window.Width * 0.5f + Leaf * 0.5f + 6.f);
+						Kit.Box(Frame, Spec.ShutterLook, FVector(X, Face * (D * 0.5f + 4.f), Z0 + (Window.Bottom + Window.Top) * 0.5f), FVector(Leaf, 5.f, Window.Top - Window.Bottom),
+							FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+					}
+				}
+			}
+		}
+		if (Floor == 0 && !Spec.bShopFront)
+		{
+			// The front door's frame, and a canopy over it on brackets.
+			const float X = DoorCenter - W * 0.5f;
+			for (const float Side : { -1.f, 1.f })
+			{
+				Kit.Box(Frame, Spec.Trim, FVector(X + Side * 73.f, -D * 0.5f - 4.f, Z0 + 120.f), FVector(16.f, 10.f, 240.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+			Kit.Box(Frame, Spec.Trim, FVector(X, -D * 0.5f - 4.f, Z0 + 243.f), FVector(162.f, 10.f, 16.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			if (Spec.bDoorCanopy)
+			{
+				Kit.Box(Frame, Spec.Roof, FVector(X, -D * 0.5f - 50.f, Z0 + 290.f), FVector(200.f, 110.f, 8.f), FQuat(FVector::ForwardVector, FMath::DegreesToRadians(18.f)),
+					EMapCollision::Block, EMapCull::Prop);
+				for (const float Side : { -1.f, 1.f })
+				{
+					Kit.Box(Frame, Spec.Trim, FVector(X + Side * 90.f, -D * 0.5f - 40.f, Z0 + 262.f), FVector(8.f, 80.f, 8.f), FQuat(FVector::ForwardVector, FMath::DegreesToRadians(-35.f)),
+						EMapCollision::None, EMapCull::Small);
+				}
+			}
+		}
 		// Turned 90 degrees, local X runs along the building's depth and local Y toward the building's -X, so the
 		// left wall (-W/2) is at local Y = +W/2 and faces +Y.
 		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
@@ -593,10 +640,25 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec)
 			}
 			else
 			{
+				// A table, and a sofa downstairs or a bed upstairs against the back wall: furniture a home has, not
+				// boxes for cover.
 				const FVector Table = RandomSpot(120.f);
-				Kit.Box(Frame, EMapSurface::Wood, Table + FVector(0.f, 0.f, 38.f), FVector(140.f, 80.f, 76.f), FQuat(FVector::UpVector, Random.FRand() * PI), EMapCollision::Block, EMapCull::Prop);
-				const FVector Crate = RandomSpot(80.f);
-				Kit.Box(Frame, EMapSurface::WoodDark, Crate + FVector(0.f, 0.f, 45.f), FVector(90.f, 90.f, 90.f), FQuat(FVector::UpVector, Random.FRand() * PI), EMapCollision::Block, EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::Wood, Table + FVector(0.f, 0.f, 72.f), FVector(140.f, 80.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				for (const FVector2D& Leg : { FVector2D(-62, -32), FVector2D(62, -32), FVector2D(-62, 32), FVector2D(62, 32) })
+				{
+					Kit.Box(Frame, EMapSurface::Wood, Table + FVector(Leg.X, Leg.Y, 35.f), FVector(6.f, 6.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+				}
+				const FVector Against(Random.FRandRange(FreeMinX + 120.f, FMath::Max(FreeMinX + 121.f, FreeMaxX - 120.f)), InnerMax.Y - 60.f, Z0);
+				if (Floor == 0)
+				{
+					Kit.Box(Frame, EMapSurface::CanvasBlue, Against + FVector(0.f, -10.f, 22.f), FVector(200.f, 85.f, 44.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					Kit.Box(Frame, EMapSurface::CanvasBlue, Against + FVector(0.f, 28.f, 55.f), FVector(200.f, 20.f, 66.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				}
+				else
+				{
+					Kit.Box(Frame, EMapSurface::PaintWhite, Against + FVector(0.f, -60.f, 25.f), FVector(150.f, 200.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					Kit.Box(Frame, EMapSurface::WoodDark, Against + FVector(0.f, 45.f, 50.f), FVector(160.f, 8.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				}
 				if (D > 700.f)
 				{
 					// A tall cupboard against the back wall.
@@ -724,33 +786,66 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec)
 		break;
 	}
 	case FBuildingSpec::ERoof::Gable:
-	case FBuildingSpec::ERoof::Shed:
+	case FBuildingSpec::ERoof::Gambrel:
 	{
-		const bool bGable = Spec.RoofKind == FBuildingSpec::ERoof::Gable;
-		const float Pitch = FMath::DegreesToRadians(bGable ? 20.f : 9.f);
-		const float Overhang = 50.f;
-		if (bGable)
+		// The ridge runs along the roof frame's X: side to side, or front to back when the gable faces the street.
+		const FMapFrame RoofFrame = Spec.bRidgeAlongDepth ? Frame.Child(FVector::ZeroVector, 90.f) : Frame;
+		const float Length = Spec.bRidgeAlongDepth ? D : W;
+		const float Span = Spec.bRidgeAlongDepth ? W : D;
+		const EMapSurface RoofLook = RoofLookAlong(Spec.Roof, RoofFrame);
+		float RidgeHeight = 0.f;
+		if (Spec.RoofKind == FBuildingSpec::ERoof::Gable)
 		{
-			const float Rise = D * 0.5f * FMath::Tan(Pitch);
-			const float Half = D * 0.5f + Overhang;
-			const float PanelLength = Half / FMath::Cos(Pitch);
-			for (const float SideSign : { -1.f, 1.f })
-			{
-				const FVector Center(0.f, SideSign * Half * 0.5f, Top + Rise - Half * 0.5f * FMath::Tan(Pitch) + 4.f);
-				Kit.Box(Frame, Spec.Roof, Center, FVector(W + 2.f * Overhang, PanelLength, 8.f), FQuat(FVector::ForwardVector, -SideSign * Pitch));
-			}
-			// Stepped gable ends filling the triangles.
-			for (const float EndSign : { -1.f, 1.f })
-			{
-				for (int32 Step = 0; Step < 3; ++Step)
-				{
-					const float Bottom = Top + Rise * Step / 3.f;
-					const float HalfWidth = (D * 0.5f - T) * (1.f - (Step + 0.5f) / 3.f);
-					Kit.Box(Frame, Spec.Wall, FVector(EndSign * (W * 0.5f - T * 0.5f), 0.f, Bottom + Rise / 6.f), FVector(T, HalfWidth * 2.f, Rise / 3.f));
-				}
-			}
+			PitchedRoof(Kit, RoofFrame, Length, Span, Top, Spec.RoofPitch, RoofLook, Spec.Wall, T);
+			RidgeHeight = Span * 0.5f * FMath::Tan(FMath::DegreesToRadians(Spec.RoofPitch));
 		}
 		else
+		{
+			// Steep lower slopes over the outer 30% of each half, then the shallow upper roof: the end walls are a
+			// rectangle with a triangle at each side (a prism half hidden in the rectangle) and one on top.
+			const float Half = Span * 0.5f;
+			const float Lower = Half * 0.3f;
+			const float LowerRise = Lower * FMath::Tan(FMath::DegreesToRadians(62.f));
+			const float UpperRise = (Half - Lower) * FMath::Tan(FMath::DegreesToRadians(Spec.RoofPitch));
+			const float LowerLength = Lower / FMath::Cos(FMath::DegreesToRadians(62.f));
+			const float UpperLength = (Half - Lower) / FMath::Cos(FMath::DegreesToRadians(Spec.RoofPitch));
+			UMaterialInterface* WallMaterial = Kit.Art.Surface(Spec.Wall);
+			for (const float SideSign : { -1.f, 1.f })
+			{
+				Kit.Box(RoofFrame, RoofLook, FVector(0.f, SideSign * (Half - Lower * 0.5f + 12.f), Top + LowerRise * 0.5f), FVector(Length + 60.f, LowerLength + 30.f, 10.f),
+					FQuat(FVector::ForwardVector, -SideSign * FMath::DegreesToRadians(62.f)));
+				Kit.Box(RoofFrame, RoofLook, FVector(0.f, SideSign * (Half - Lower) * 0.5f, Top + LowerRise + UpperRise * 0.5f + 4.f), FVector(Length + 60.f, UpperLength + 14.f, 10.f),
+					FQuat(FVector::ForwardVector, -SideSign * FMath::DegreesToRadians(Spec.RoofPitch)));
+			}
+			for (const float EndSign : { -1.f, 1.f })
+			{
+				const float X = EndSign * (Length * 0.5f - T * 0.5f);
+				Kit.Box(RoofFrame, Spec.Wall, FVector(X, 0.f, Top + LowerRise * 0.5f), FVector(T, 2.f * (Half - Lower), LowerRise));
+				for (const float SideSign : { -1.f, 1.f })
+				{
+					Kit.Mesh(EMapMesh::Prism, FTransform(RoofFrame.Rotation(), RoofFrame.World(FVector(X, SideSign * (Half - Lower), Top)), FVector(T / 100.f, 2.f * Lower / 100.f, LowerRise / 100.f)),
+						EMapCollision::Block, EMapCull::Building, WallMaterial);
+				}
+				Kit.Mesh(EMapMesh::Prism, FTransform(RoofFrame.Rotation(), RoofFrame.World(FVector(X, 0.f, Top + LowerRise)), FVector(T / 100.f, 2.f * (Half - Lower) / 100.f, UpperRise / 100.f)),
+					EMapCollision::Block, EMapCull::Building, WallMaterial);
+			}
+			Kit.Box(RoofFrame, RoofLook, FVector(0.f, 0.f, Top + LowerRise + UpperRise + 8.f), FVector(Length + 60.f, 26.f, 14.f));
+			RidgeHeight = LowerRise + UpperRise;
+		}
+		// Chimneys at the ends of the ridge, standing a little clear of it, with a capping slab.
+		for (int32 Chimney = 0; Chimney < FMath::Min(Spec.Chimneys, 2); ++Chimney)
+		{
+			const float X = (Chimney == 0 ? 1.f : -1.f) * (Length * 0.5f - 90.f);
+			const float Height = RidgeHeight + 130.f;
+			Kit.Box(RoofFrame, EMapSurface::BrickRed, FVector(X, Span * 0.12f, Top + Height * 0.5f - 20.f), FVector(70.f, 70.f, Height + 40.f));
+			Kit.Box(RoofFrame, EMapSurface::ConcreteDark, FVector(X, Span * 0.12f, Top + Height + 6.f), FVector(90.f, 90.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		}
+		break;
+	}
+	case FBuildingSpec::ERoof::Shed:
+	{
+		const float Pitch = FMath::DegreesToRadians(9.f);
+		const float Overhang = 50.f;
 		{
 			const float Rise = D * FMath::Tan(Pitch);
 			const float PanelLength = (D + 2.f * Overhang) / FMath::Cos(Pitch);
@@ -761,6 +856,45 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec)
 		}
 		break;
 	}
+	}
+}
+
+EMapSurface IronveilMapBuild::RoofLookAlong(EMapSurface Roof, const FMapFrame& Frame)
+{
+	const FVector Ridge = Frame.Rotation().RotateVector(FVector::ForwardVector);
+	if (FMath::Abs(Ridge.Y) <= FMath::Abs(Ridge.X))
+	{
+		return Roof;
+	}
+	switch (Roof)
+	{
+	case EMapSurface::RoofTile: return EMapSurface::RoofTileTurned;
+	case EMapSurface::RoofSlate: return EMapSurface::RoofSlateTurned;
+	default: return Roof;
+	}
+}
+
+void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThicknessCm)
+{
+	constexpr float Overhang = 45.f;
+	constexpr float PanelThickness = 12.f;
+	const float Pitch = FMath::DegreesToRadians(PitchDegrees);
+	const float Rise = Span * 0.5f * FMath::Tan(Pitch);
+	const float Half = Span * 0.5f + Overhang;
+	const float PanelLength = Half / FMath::Cos(Pitch);
+	for (const float SideSign : { -1.f, 1.f })
+	{
+		// Each slope's top edge meets the ridge over the middle; the eaves hang Overhang past the wall.
+		const FVector Center(0.f, SideSign * Half * 0.5f, Top + Rise - Half * 0.5f * FMath::Tan(Pitch) + PanelThickness * 0.5f);
+		Kit.Box(Frame, RoofLook, Center, FVector(Length + 2.f * Overhang, PanelLength + 6.f, PanelThickness), FQuat(FVector::ForwardVector, -SideSign * Pitch));
+	}
+	Kit.Box(Frame, RoofLook, FVector(0.f, 0.f, Top + Rise + PanelThickness), FVector(Length + 2.f * Overhang, 26.f, 16.f));
+	// The gable ends: solid triangles as thick as the wall, in the wall's own look.
+	UMaterialInterface* WallMaterial = Kit.Art.Surface(WallLook);
+	for (const float EndSign : { -1.f, 1.f })
+	{
+		const FVector Base = Frame.World(FVector(EndSign * (Length * 0.5f - WallThicknessCm * 0.5f), 0.f, Top));
+		Kit.Mesh(EMapMesh::Prism, FTransform(Frame.Rotation(), Base, FVector(WallThicknessCm / 100.f, Span / 100.f, Rise / 100.f)), EMapCollision::Block, EMapCull::Building, WallMaterial);
 	}
 }
 

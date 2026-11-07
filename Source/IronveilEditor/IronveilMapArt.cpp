@@ -154,6 +154,58 @@ namespace
 		return Brick * (0.85f + 0.3f * Grain);
 	}
 
+	/**
+	 * 1 m: clay roof tiles, three courses of five, each tile rounded across and shadowed under the course above, its
+	 * colour varied tile by tile (the material tints the whole). Courses run along U; bTurned runs them along V.
+	 */
+	FLinearColor RoofTilePixel(float U, float V, bool bTurned)
+	{
+		if (bTurned)
+		{
+			Swap(U, V);
+		}
+		constexpr float Courses = 3.f;
+		constexpr float Across = 5.f;
+		const float RowF = V * Courses;
+		const int32 Row = FMath::FloorToInt(RowF);
+		const float InRow = RowF - Row;
+		const float ColumnF = U * Across + (Row % 2) * 0.5f;
+		const int32 Column = FMath::FloorToInt(ColumnF);
+		const float InColumn = ColumnF - Column;
+		const float Round = 0.72f + 0.28f * FMath::Sin(PI * InColumn);
+		const float UnderLap = 1.f - 0.55f * FMath::SmoothStep(0.8f, 1.f, InRow);
+		const float Tone = Hash2((Column % 5 + 5) % 5, Row % 3, 91);
+		const float Grain = TileNoise(U * 160.f, V * 160.f, 160, 92);
+		const FLinearColor Clay = Mix(FLinearColor(0.42f, 0.13f, 0.06f), FLinearColor(0.55f, 0.24f, 0.1f), Tone);
+		return Clay * Round * UnderLap * (0.88f + 0.24f * Grain);
+	}
+
+	/** 1 m: slates, four courses of staggered rectangles with dark joints, each slate a slightly different grey. */
+	FLinearColor SlatePixel(float U, float V, bool bTurned)
+	{
+		if (bTurned)
+		{
+			Swap(U, V);
+		}
+		constexpr float Courses = 4.f;
+		constexpr float Across = 4.f;
+		const float RowF = V * Courses;
+		const int32 Row = FMath::FloorToInt(RowF);
+		const float InRow = RowF - Row;
+		const float ColumnF = U * Across + (Row % 2) * 0.5f;
+		const int32 Column = FMath::FloorToInt(ColumnF);
+		const float InColumn = ColumnF - Column;
+		const bool bJoint = InRow > 0.93f || InColumn < 0.025f;
+		const float Tone = Hash2((Column % 4 + 4) % 4, Row % 4, 93);
+		const float Grain = TileFbm(U, V, 16, 2, 94);
+		if (bJoint)
+		{
+			return FLinearColor(0.03f, 0.035f, 0.04f);
+		}
+		const float Shade = (0.16f + 0.08f * Tone) * (0.85f + 0.3f * Grain) * (1.f - 0.25f * FMath::SmoothStep(0.7f, 0.93f, InRow));
+		return FLinearColor(Shade, Shade * 1.04f, Shade * 1.12f);
+	}
+
 	/** 2 m: lime plaster, near white (the material tints it), mottled and streaked with damp. */
 	FLinearColor PlasterPixel(float U, float V)
 	{
@@ -737,12 +789,16 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Wood = SaveTexture(TEXT("T_BD_Wood"), Size, Draw(Size, WoodPixel), true, false, true);
 	UTexture2D* Asphalt = SaveTexture(TEXT("T_BD_Asphalt"), Size, Draw(Size, AsphaltPixel), true, false, true);
 	UTexture2D* Container = SaveTexture(TEXT("T_BD_Container"), Size, Draw(Size, ContainerPixel), true, false, true);
+	UTexture2D* RoofTile = SaveTexture(TEXT("T_BD_RoofTile"), Size, Draw(Size, [](float U, float V) { return RoofTilePixel(U, V, false); }), true, false, true);
+	UTexture2D* RoofTileTurned = SaveTexture(TEXT("T_BD_RoofTileTurned"), Size, Draw(Size, [](float U, float V) { return RoofTilePixel(U, V, true); }), true, false, true);
+	UTexture2D* Slate = SaveTexture(TEXT("T_BD_Slate"), Size, Draw(Size, [](float U, float V) { return SlatePixel(U, V, false); }), true, false, true);
+	UTexture2D* SlateTurned = SaveTexture(TEXT("T_BD_SlateTurned"), Size, Draw(Size, [](float U, float V) { return SlatePixel(U, V, true); }), true, false, true);
 	UTexture2D* Macro = SaveTexture(TEXT("T_BD_Macro"), 256, Draw(256, MacroPixel), false, false, true);
 	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
 	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && Wood && Asphalt && Container && Macro && WaterNormals
-		&& RoadLines && TrackMask;
+		&& RoadLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned;
 	if (!bTextures || !WaterMask)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("Bengal Delta art: a texture could not be made."));
@@ -772,6 +828,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* PhotoGrime = Photo(TEXT("T_Concrete_Grime_D"), TEXT("T_BD_Photo_Grime"), 1024, false, Concrete);
 	UTexture2D* PhotoWood = Photo(TEXT("T_Wood_Pine_D"), TEXT("T_BD_Photo_Wood"), 1024, false, Wood);
 	UTexture2D* PhotoSteel = Photo(TEXT("T_Metal_Steel_D"), TEXT("T_BD_Photo_Steel"), 512, false, Concrete);
+	UTexture2D* PhotoStone = Photo(TEXT("T_Brick_Cut_Stone_D"), TEXT("T_BD_Photo_Stone"), 1024, false, Brick);
+	UTexture2D* PhotoCobble = Photo(TEXT("T_CobbleStone_Smooth_D"), TEXT("T_BD_Photo_Cobble"), 1024, false, Concrete);
 
 	UMaterial* Surface = MakeSurfaceMaterial(Plaster, Macro);
 	Out.Terrain = MakeTerrainMaterial(Ground);
@@ -824,6 +882,14 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(1.2f, 1.2f, 1.2f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
 		{ EMapSurface::Rock, TEXT("Rock"), Ground.Rock, FLinearColor(0.5f, 0.48f, 0.44f), 180.f, 0.85f, 0.f },
+		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
+		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
+		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
+		{ EMapSurface::RoofSlateTurned, TEXT("RoofSlateTurned"), SlateTurned, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
+		{ EMapSurface::Stone, TEXT("Stone"), PhotoStone, FLinearColor(0.95f, 0.9f, 0.82f), 220.f, 0.9f, 0.f },
+		{ EMapSurface::Cobble, TEXT("Cobble"), PhotoCobble, FLinearColor(0.7f, 0.68f, 0.64f), 300.f, 0.9f, 0.f },
+		{ EMapSurface::PaintGreen, TEXT("PaintGreen"), PhotoWood, FLinearColor(0.16f, 0.3f, 0.2f), 150.f, 0.6f, 0.f },
+		{ EMapSurface::PaintBlue, TEXT("PaintBlue"), PhotoWood, FLinearColor(0.16f, 0.24f, 0.36f), 150.f, 0.6f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
@@ -875,6 +941,38 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Low.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 1, 0.3f, 77, [](const FVector3f&) { return FLinearColor(0.16f, 0.15f, 0.13f); });
 		Out.Meshes[static_cast<int32>(EMapMesh::Rock)] = SaveMesh(TEXT("SM_BD_Rock"), Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
 		bOk &= Out.Mesh(EMapMesh::Rock) != nullptr;
+	}
+	{
+		// The gable prism: two sloping faces from a 100 cm base up to a ridge 100 cm high, closed at both ends.
+		FIronveilMeshBuilder Prism;
+		const FVector3f LeftFoot(0.f, -50.f, 0.f);
+		const FVector3f RightFoot(0.f, 50.f, 0.f);
+		const FVector3f Apex(0.f, 0.f, 100.f);
+		const FVector3f Front(-50.f, 0.f, 0.f);
+		const FVector3f Back(50.f, 0.f, 0.f);
+		const FVector3f LeftNormal = FVector3f(0.f, -1.f, 0.5f).GetSafeNormal();
+		const FVector3f RightNormal = FVector3f(0.f, 1.f, 0.5f).GetSafeNormal();
+		auto Quad = [&Prism](const FVector3f& A, const FVector3f& B, const FVector3f& C, const FVector3f& D, const FVector3f& Normal)
+		{
+			const int32 IA = Prism.AddVertex(A, Normal);
+			const int32 IB = Prism.AddVertex(B, Normal);
+			const int32 IC = Prism.AddVertex(C, Normal);
+			const int32 ID = Prism.AddVertex(D, Normal);
+			Prism.AddQuad(0, IA, IB, IC, ID, Normal);
+		};
+		Quad(LeftFoot + Front, LeftFoot + Back, Apex + Back, Apex + Front, LeftNormal);
+		Quad(RightFoot + Back, RightFoot + Front, Apex + Front, Apex + Back, RightNormal);
+		Quad(LeftFoot + Back, LeftFoot + Front, RightFoot + Front, RightFoot + Back, FVector3f(0.f, 0.f, -1.f));
+		for (const FVector3f& End : { Front, Back })
+		{
+			const FVector3f Normal(End.X < 0.f ? -1.f : 1.f, 0.f, 0.f);
+			const int32 IA = Prism.AddVertex(LeftFoot + End, Normal);
+			const int32 IB = Prism.AddVertex(RightFoot + End, Normal);
+			const int32 IC = Prism.AddVertex(Apex + End, Normal);
+			Prism.AddTriangle(0, IA, IB, IC, Normal);
+		}
+		Out.Meshes[static_cast<int32>(EMapMesh::Prism)] = SaveMesh(TEXT("SM_BD_Prism"), Prism, nullptr, Plain, EIronveilMeshCollision::Exact);
+		bOk &= Out.Mesh(EMapMesh::Prism) != nullptr;
 	}
 	for (const bool bOpen : { false, true })
 	{

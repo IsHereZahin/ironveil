@@ -513,10 +513,17 @@ namespace
 	}
 
 	/** A bark-textured tube from Base to Top (UV: once round, every 1.5 m up). */
-	void AddBarkTube(FIronveilMeshBuilder& Mesh, const FVector3f& Base, const FVector3f& Top, float BaseRadius, float TopRadius, int32 Sides,
-		const FLinearColor& Tint, float WindBase, float WindTop)
+	/**
+	 * A bark tube from Base to Top. Its ends run on past the joint by Overlap of their radius, into the piece before
+	 * and after it, so a trunk or branch that bends shows no wedge of sky at the joint; the top is closed with a low
+	 * dome, so a cut-off limb or the trunk's fork never shows an open hole.
+	 */
+	void AddBarkTube(FIronveilMeshBuilder& Mesh, const FVector3f& InBase, const FVector3f& InTop, float BaseRadius, float TopRadius, int32 Sides,
+		const FLinearColor& Tint, float WindBase, float WindTop, float Overlap = 0.45f)
 	{
-		const FVector3f Axis = (Top - Base).GetSafeNormal();
+		const FVector3f Axis = (InTop - InBase).GetSafeNormal();
+		const FVector3f Base = InBase - Axis * BaseRadius * Overlap;
+		const FVector3f Top = InTop + Axis * TopRadius * Overlap;
 		const FVector3f Side = (FMath::Abs(Axis.Z) < 0.95f ? FVector3f::CrossProduct(Axis, FVector3f::UpVector) : FVector3f::CrossProduct(Axis, FVector3f::ForwardVector)).GetSafeNormal();
 		const FVector3f Other = FVector3f::CrossProduct(Axis, Side);
 		const float Length = (Top - Base).Size();
@@ -536,6 +543,17 @@ namespace
 		{
 			Mesh.AddQuad(BarkSection, Bottom[Index], Bottom[Index + 1], Upper[Index + 1], Upper[Index], (Outs[Index] + Outs[Index + 1]).GetSafeNormal());
 		}
+		const int32 Cap = Mesh.AddVertex(Top + Axis * TopRadius * 0.35f, Axis, WithWind(Tint, WindTop), FVector2f(0.5f, Length / 150.f));
+		for (int32 Index = 0; Index < Sides; ++Index)
+		{
+			Mesh.AddTriangle(BarkSection, Upper[Index], Upper[Index + 1], Cap, Axis);
+		}
+	}
+
+	/** A knot of bark where limbs leave the trunk or branches leave a limb, closing the joint from every side. */
+	void AddBarkKnot(FIronveilMeshBuilder& Mesh, const FVector3f& Center, float Radius, const FLinearColor& Tint, float Wind, int32 Seed)
+	{
+		Mesh.AddBlob(BarkSection, Center, FVector3f(Radius, Radius, Radius * 0.8f), 1, 0.08f, Seed, [&Tint, Wind](const FVector3f&) { return WithWind(Tint, Wind); });
 	}
 
 	/**
@@ -626,6 +644,10 @@ namespace
 		AddBarkTube(Mesh, Foot, Flare, R * 1.4f, R, Sides, Shape.Bark * 0.8f, 0.f, 0.f);
 		AddBarkTube(Mesh, Flare, Bend, R, R * 0.86f, Sides, Shape.Bark, 0.f, 0.03f);
 		AddBarkTube(Mesh, Bend, Fork, R * 0.86f, R * 0.7f, Sides, Shape.Bark, 0.03f, 0.06f);
+		if (LOD < 2)
+		{
+			AddBarkKnot(Mesh, Fork - FVector3f(0.f, 0.f, 10.f), R * 0.82f, Shape.Bark, 0.06f, Shape.Seed + 11);
+		}
 		const FVector3f CrownCenter(Fork.X, Fork.Y, Shape.TrunkHeight + Shape.CrownHeight * 0.45f);
 		const FVector3f Radii(Shape.CrownWidth * 0.5f, Shape.CrownWidth * 0.5f, Shape.CrownHeight * 0.5f);
 		const FLinearColor Dark = Shape.Dark;
@@ -650,6 +672,7 @@ namespace
 			const FVector3f Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
 			const FVector3f LimbEnd = CrownCenter + (Out * Random.FRandRange(0.32f, 0.5f) + FVector3f(0.f, 0.f, Random.FRandRange(-0.2f, 0.3f))) * Radii;
 			AddBarkTube(Mesh, Fork - FVector3f(0.f, 0.f, 15.f), LimbEnd, R * 0.58f, R * 0.3f, FMath::Max(Sides - 2, 3), Shape.Bark, 0.05f, 0.4f);
+			AddBarkKnot(Mesh, LimbEnd, R * 0.36f, Shape.Bark, 0.4f, Shape.Seed + Limb);
 			Clumps.Add({ LimbEnd + FVector3f(0.f, 0.f, Radii.Z * 0.15f), Shape.CrownWidth * Shape.ClumpSize * 0.9f });
 			for (int32 Branch = 0; Branch < Branches; ++Branch)
 			{

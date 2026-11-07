@@ -688,15 +688,6 @@ namespace
 		Kit.Marks.AddRect(P, FVector2D(2.2, 0.9), 90.f - Yaw, WreckMark);
 	}
 
-	/** A sandbag firing position left by the army in the fields. */
-	void SandbagNest(FIronveilMapKit& Kit, const FVector2D& P, float Yaw)
-	{
-		const FMapFrame Frame(Kit.Geography.GroundAt(P, -5.f), Yaw);
-		SandbagArc(Kit, Frame, FVector::ZeroVector, 230.f, 8, 0.f);
-		Kit.Reserve(P, FVector2D(3.0, 3.0), Yaw, 0.5);
-		Kit.Marks.AddDot(P, 2.2f, ArmyMark);
-	}
-
 	/**
 	 * Cover over the open ground, one chance a 46 m square, only where nothing stands within 14 m: outcrops on slopes
 	 * and hills, wrecks and sandbags by the roads, broken walls, pump houses, haystacks and fallen trees in the fields.
@@ -716,7 +707,7 @@ namespace
 				const float Chance = Random.FRand();
 				const float Yaw = Random.FRandRange(0.f, 360.f);
 				const float Kind = Random.FRand();
-				if (Chance > 0.55f || P.X < 30.0 || P.Y < 30.0 || P.X > FGeo::MapSize - 30.0 || P.Y > FGeo::MapSize - 30.0)
+				if (Chance > 0.3f || P.X < 30.0 || P.Y < 30.0 || P.X > FGeo::MapSize - 30.0 || P.Y > FGeo::MapSize - 30.0)
 				{
 					continue;
 				}
@@ -737,17 +728,13 @@ namespace
 				}
 				else if (Road < 30.0)
 				{
-					if (Kind < 0.4f)
+					if (Kind < 0.5f)
 					{
 						BurntCar(Kit, P, Yaw);
 					}
-					else if (Kind < 0.7f)
-					{
-						BrokenWall(Kit, P, Yaw, Random);
-					}
 					else
 					{
-						SandbagNest(Kit, P, Yaw);
+						BrokenWall(Kit, P, Yaw, Random);
 					}
 				}
 				else if (Kind < 0.3f)
@@ -791,7 +778,7 @@ void IronveilMapStory::Ruin(FIronveilMapKit& Kit, const FVector2D& Center, float
 	Kit.Footprint(Center, FVector2D(W, D) / 200.0, Yaw, RubbleMark);
 	const float Plinth = Highest + 20.f - Lowest + 50.f;
 	Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, -Plinth * 0.5f), FVector(W + 20.f, D + 20.f, Plinth));
-	const EMapSurface Looks[] = { EMapSurface::PlasterOchre, EMapSurface::PlasterCream, EMapSurface::BrickOld, EMapSurface::PlasterPink, EMapSurface::PlasterWhite };
+	const EMapSurface Looks[] = { EMapSurface::Stone, EMapSurface::PlasterCream, EMapSurface::BrickOld, EMapSurface::BrickRed, EMapSurface::PlasterWhite };
 	const EMapSurface Look = Looks[Random.RandRange(0, 4)];
 	constexpr float T = 25.f;
 	// Each wall broken into pieces about 2.5 m wide at uneven heights (a corner standing two floors high, the rest

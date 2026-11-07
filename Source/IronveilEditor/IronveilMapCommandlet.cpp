@@ -23,6 +23,7 @@
 #include "IronveilMapArt.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
+#include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
 #include "IronveilMapPhotos.h"
@@ -41,6 +42,8 @@ namespace
 {
 	const FString MapPackage = TEXT("/Game/Maps/L_BengalDelta");
 	const FString LobbyPackage = TEXT("/Game/Maps/L_Lobby");
+	/** A development level: every house design side by side on flat ground, to inspect them (not shipped). */
+	const FString HouseCatalogPackage = TEXT("/Game/Maps/Dev/L_HouseCatalog");
 	const TCHAR* TemplateMapPath = TEXT("/Engine/Maps/Templates/Template_Default.Template_Default");
 
 	UWorld* CopyTemplateWorld(const FString& PackageName)
@@ -321,6 +324,71 @@ namespace
 		return true;
 	}
 
+	/** The middle of Old Town's levelled ground, in map metres: the catalog's flat ground. */
+	FVector2D HouseCatalogOrigin()
+	{
+		return IronveilMapLayout::On(IronveilMapLayout::OldTown, FVector2D(1203.0, 1242.0));
+	}
+
+	/** Design Index's spot: rows of six 40 m apart, facing south; the manor 60 m behind the middle. */
+	FVector2D HouseCatalogSpot(int32 Index)
+	{
+		if (Index >= static_cast<int32>(EHouseDesign::Manor))
+		{
+			return HouseCatalogOrigin() + FVector2D(0.0, 75.0);
+		}
+		return HouseCatalogOrigin() + FVector2D(-100.0 + (Index % 6) * 40.0, Index < 6 ? -20.0 : 20.0);
+	}
+
+	/**
+	 * L_HouseCatalog: the house designs in two rows of six, 40 m apart, on the flat ground Old Town is levelled to
+	 * (the designs read the map's heights), the manor alone behind them. For pictures with ironveil.ViewFrom.
+	 */
+	bool BuildHouseCatalog(const IronveilMapArt::FLibrary& Art, const FIronveilMapGeography& Geography)
+	{
+		UWorld* Catalog = CopyTemplateWorld(HouseCatalogPackage);
+		if (!Catalog)
+		{
+			return false;
+		}
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Geography, Art, Marks);
+		const FVector2D Origin = HouseCatalogOrigin();
+		const float GroundHeight = Geography.HeightAt(Origin);
+		// World X runs along the map's metres Y and world Y along its X: 160 m north-south by 320 m east-west.
+		Kit.Box(EMapSurface::Earth, FVector(FIronveilMapGeography::ToWorld2D(Origin + FVector2D(0.0, 30.0)), GroundHeight - 30.f), FVector(16000.f, 32000.f, 60.f),
+			FQuat::Identity, EMapCollision::Block, EMapCull::Never);
+		for (int32 Index = 0; Index < static_cast<int32>(EHouseDesign::Manor); ++Index)
+		{
+			IronveilMapHouses::Build(Kit, static_cast<EHouseDesign>(Index), HouseCatalogSpot(Index), -90.f, ELootTier::Basic, 9000 + Index * 7);
+		}
+		IronveilMapHouses::Build(Kit, EHouseDesign::Manor, HouseCatalogSpot(static_cast<int32>(EHouseDesign::Manor)), -90.f, ELootTier::Best, 9100);
+		{
+			UWorld::InitializationValues WorldValues;
+			WorldValues.RequiresHitProxies(false);
+			WorldValues.ShouldSimulatePhysics(false);
+			WorldValues.EnableTraceCollision(false);
+			WorldValues.CreateNavigation(false);
+			WorldValues.CreateAISystem(false);
+			WorldValues.AllowAudioPlayback(false);
+			WorldValues.CreatePhysicsScene(true);
+			FScopedEditorWorld EditorWorld(Catalog, WorldValues);
+			UWorld& World = *EditorWorld.GetWorld();
+			PrepareTemplate(World, FRotator(-38.f, 140.f, 0.f));
+			Kit.Place(World);
+			FActorSpawnParameters Parameters;
+			Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			const FVector2D Spawn = FIronveilMapGeography::ToWorld2D(Origin + FVector2D(0.0, -30.0));
+			World.SpawnActor<APlayerStart>(APlayerStart::StaticClass(), FTransform(FRotator(0.f, 0.f, 0.f), FVector(Spawn.X, Spawn.Y, GroundHeight + 120.f)), Parameters);
+			if (!IronveilEditorAssets::SaveAsset(&World))
+			{
+				return false;
+			}
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("House catalog: %d designs, %d instances."), static_cast<int32>(EHouseDesign::Count), Kit.NumInstances());
+		return true;
+	}
+
 	bool CheckNavigation(UWorld& World, const FIronveilMapGeography& Geography)
 	{
 		struct FRoute { const TCHAR* Name; FVector2D From; FVector2D To; };
@@ -377,6 +445,13 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("IronveilMap FAILED: the art could not be made."));
 		return 1;
+	}
+	// -CatalogOnly builds just the house catalog, for inspecting the designs quickly.
+	if (Params.Contains(TEXT("-CatalogOnly")))
+	{
+		const bool bCatalog = BuildHouseCatalog(Art, Geography);
+		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap catalog %s in %.0f s."), bCatalog ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
+		return bCatalog ? 0 : 1;
 	}
 	TArray<IronveilMapTerrain::FTile> Tiles;
 	bool bOk = IronveilMapTerrain::BuildTiles(Geography, Art.Terrain, Tiles);

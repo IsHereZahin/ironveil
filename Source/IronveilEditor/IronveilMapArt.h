@@ -47,6 +47,21 @@ enum class EMapSurface : uint8
 	PaintWhite,
 	PaintBlack,
 	Rock,
+	/**
+	 * Clay roof tiles and slates, with their courses along world X; the Turned ones run along world Y, for a ridge
+	 * that runs that way (roof patterns are projected from above, so a roof picks the one whose rows follow its eaves).
+	 */
+	RoofTile,
+	RoofTileTurned,
+	RoofSlate,
+	RoofSlateTurned,
+	/** Cut stone blocks: farmhouses and the manor. */
+	Stone,
+	/** Old cobbles: the town square and its lanes. */
+	Cobble,
+	/** Painted timber: shutters and doors. */
+	PaintGreen,
+	PaintBlue,
 	Count
 };
 
@@ -75,6 +90,8 @@ enum class EMapMesh : uint8
 	TreeRain2,
 	Palm2,
 	Bush2,
+	/** A triangular prism (base 100 cm wide along Y, 100 cm tall, 100 cm along X): gable ends and pediments. */
+	Prism,
 	Count
 };
 

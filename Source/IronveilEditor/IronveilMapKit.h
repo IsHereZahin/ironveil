@@ -160,7 +160,9 @@ struct FBuildingSpec
 	{
 		Flat,
 		Gable,
-		Shed
+		Shed,
+		/** Two pitches each side, steep below and shallow above (a Dutch barn's roof). */
+		Gambrel
 	};
 
 	FVector2D Center;
@@ -174,6 +176,21 @@ struct FBuildingSpec
 	EMapSurface Roof = EMapSurface::Concrete;
 	EMapSurface FloorLook = EMapSurface::ConcreteDark;
 	ERoof RoofKind = ERoof::Flat;
+	/** Pitch of a gable roof (or a gambrel's upper slopes), in degrees: European houses run 35 to 45. */
+	float RoofPitch = 20.f;
+	/** The ridge runs front to back, so a gable end faces the street, instead of side to side. */
+	bool bRidgeAlongDepth = false;
+	/** Brick chimneys standing through a pitched roof at the ends of its ridge (0 to 2). */
+	int32 Chimneys = 0;
+	/** Painted shutters beside the windows on the front and back. */
+	bool bShutters = false;
+	EMapSurface ShutterLook = EMapSurface::PaintGreen;
+	/** A small pitched canopy over the front door, and a frame round it. */
+	bool bDoorCanopy = false;
+	/** Where the front door stands, as a share of the width; below 0 it is chosen at random. */
+	float DoorAt = -1.f;
+	/** A back door on wide buildings (off for a terrace house or half of a pair, whose back is shared). */
+	bool bBackDoor = true;
 	bool bEnterable = true;
 	/** Stairs on to a flat roof (a little stair house on top). */
 	bool bRoofAccess = false;
@@ -217,8 +234,20 @@ namespace IronveilMapBuild
 	/** The highest ground under a footprint (and the lowest, in OutLowest). */
 	float GroundUnder(const FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Width, float Depth, float& OutLowest);
 
-	/** A building on the ground at Spec.Center: plinth, walls with doors and windows, floors and stairs, roof, contents. */
+	/**
+	 * A building on the ground at Spec.Center: plinth, walls with doors and windows, floors and stairs, roof, contents.
+	 * Never more than three floors, so a town stays low enough to see across.
+	 */
 	void Building(FIronveilMapKit& Kit, const FBuildingSpec& Spec);
+
+	/**
+	 * A pitched roof over a box Length along the frame's X and Span across it, from walls topped at Top: two slopes
+	 * meeting at a ridge along X, overhanging the walls, with triangular gable ends in WallLook filling the ends.
+	 */
+	void PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThickness);
+
+	/** The roof look whose tile courses follow a ridge along Frame's X (see EMapSurface::RoofTileTurned). */
+	EMapSurface RoofLookAlong(EMapSurface Roof, const FMapFrame& Frame);
 
 	/**
 	 * A square tower Height tall with stairs climbing round its inside to a lookout with a parapet and a roof
