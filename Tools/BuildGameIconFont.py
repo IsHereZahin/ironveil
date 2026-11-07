@@ -304,12 +304,210 @@ def backpack():
     return icon(shapes, holes)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# The lobby's icons: currencies, the menus, the social buttons and the emotes.
+
+def regular_polygon(cx, cy, r, sides, start=-90):
+    return [[(cx + r * math.cos(math.radians(start + 360 * i / sides)), cy + r * math.sin(math.radians(start + 360 * i / sides)))
+             for i in range(sides)]]
+
+
+def iron():
+    # The everyday currency: a hex nut, flat on top, its bore through the middle.
+    return icon(regular_polygon(256, 256, 214, 6, 0), circle(256, 256, 92))
+
+
+def veil():
+    # The premium currency: a cut shard, table on top, facets meeting at the point.
+    shapes = poly((150, 96), (362, 96), (452, 206), (256, 452), (60, 206))
+    holes = poly((172, 128), (232, 128), (200, 190), (104, 190)) + poly((280, 128), (340, 128), (408, 190), (312, 190))
+    holes += poly((236, 140), (276, 140), (300, 190), (212, 190)) + poly((126, 222), (220, 222), (248, 380))
+    holes += poly((292, 222), (386, 222), (264, 380))
+    return icon(shapes, holes)
+
+
+def mail():
+    shapes = box(52, 112, 460, 400, 22)
+    holes = poly((92, 146), (420, 146), (256, 272)) + poly((84, 184), (226, 292), (84, 366)) + poly((428, 184), (428, 366), (286, 292))
+    holes += poly((116, 368), (246, 300), (256, 308), (266, 300), (396, 368))
+    return icon(shapes, holes)
+
+
+def bust(cx, cy, scale=1.0):
+    """A person from the chest up, facing the viewer: head and rounded shoulders."""
+    head = circle(cx, cy - 92 * scale, 70 * scale)
+    body = [[(cx + 132 * scale * math.cos(a), cy + 110 * scale + 120 * scale * math.sin(a)) for a in angles(180, 360, 28)]
+            + [(cx + 132 * scale, cy + 140 * scale), (cx - 132 * scale, cy + 140 * scale)]]
+    return head + body
+
+
+def friends():
+    # Two people side by side, the second a step behind and higher, a clear gap between them.
+    return icon(bust(188, 282, 0.86) + bust(374, 210, 0.66))
+
+
+def store():
+    # A shopping bag: the body widening down, two handles, a fold along the top.
+    shapes = poly((110, 170), (402, 170), (436, 452), (76, 452))
+    shapes += arc(206, 172, 56, 180, 360, 30) + arc(306, 172, 56, 180, 360, 30)
+    holes = box(132, 196, 380, 214, 6)
+    return icon(shapes, holes)
+
+
+def armory():
+    # A rifle racked over an ammunition case: the loadout.
+    shapes = box(70, 300, 442, 468, 16) + box(196, 270, 316, 304, 10)
+    holes = box(100, 354, 412, 372, 8) + box(236, 396, 276, 440, 6)
+    gun = turned(rifle()[0], -12, 256, 220)
+    return icon(gun + shapes, holes)
+
+
+def operator():
+    # A soldier's bust, facing the viewer: helmet with its brim and strap, shoulders with a collar.
+    shapes = [[(256 + 118 * math.cos(a), 176 + 112 * math.sin(a)) for a in angles(180, 360, 32)] + [(374, 186), (138, 186)]]
+    shapes += box(118, 176, 394, 206, 14)
+    shapes += circle(256, 236, 74)
+    shapes += [[(256 + 196 * math.cos(a), 470 + 150 * math.sin(a)) for a in angles(180, 360, 32)] + [(452, 490), (60, 490)]]
+    holes = poly((222, 336), (290, 336), (256, 398))
+    return icon(shapes, holes)
+
+
+def veil_pass():
+    # The season pass: a pennant hanging from a bar, two chevrons cut through it.
+    shapes = box(96, 64, 416, 104, 12) + poly((128, 96), (384, 96), (384, 448), (256, 372), (128, 448))
+    holes = poly((172, 168), (256, 222), (340, 168), (340, 210), (256, 264), (172, 210))
+    holes += poly((172, 258), (256, 312), (340, 258), (340, 300), (256, 354), (172, 300))
+    return icon(shapes, holes)
+
+
+def missions():
+    # A clipboard of orders, the first two ticked.
+    shapes = box(96, 92, 416, 468, 26) + box(186, 52, 326, 128, 18)
+    holes = box(130, 150, 382, 436, 10)
+    shapes += path([(156, 214), (184, 244), (230, 188)], 26) + box(256, 202, 356, 226, 10)
+    shapes += path([(156, 308), (184, 338), (230, 282)], 26) + box(256, 296, 356, 320, 10)
+    shapes += box(160, 386, 230, 410, 10) + box(256, 386, 356, 410, 10)
+    return icon(shapes, holes)
+
+
+def event():
+    # A calendar page with a star: a limited-time event.
+    shapes = box(60, 100, 452, 456, 26) + box(132, 52, 172, 140, 14) + box(340, 52, 380, 140, 14)
+    holes = box(96, 188, 416, 420, 8)
+    star = []
+    for i in range(10):
+        r = 104 if i % 2 == 0 else 44
+        a = math.radians(-90 + i * 36)
+        star.append((256 + r * math.cos(a), 314 + r * math.sin(a)))
+    return icon(shapes + [star], holes)
+
+
+def rank():
+    # Three stacked chevrons: the player's rank insignia.
+    shapes = []
+    for top in (96, 210, 324):
+        shapes += poly((76, top), (256, top + 92), (436, top), (436, top + 74), (256, top + 166), (76, top + 74))
+    return icon(shapes)
+
+
+def clan():
+    # A shield bearing a star: the player's clan.
+    shapes = poly((256, 40), (436, 104), (424, 268), (256, 474), (88, 268), (76, 104))
+    star = []
+    for i in range(10):
+        r = 110 if i % 2 == 0 else 46
+        a = math.radians(-90 + i * 36)
+        star.append((256 + r * math.cos(a), 242 + r * math.sin(a)))
+    return icon(shapes, [star])
+
+
+def turntable():
+    # Turn the hero round: a flattened arrow circling a standing figure.
+    shapes = circle(256, 96, 44) + line(256, 156, 256, 300, 66) + path([(232, 296), (220, 420)], 44) + path([(280, 296), (292, 420)], 44)
+    shapes += line(222, 172, 182, 274, 36) + line(290, 172, 330, 274, 36)
+    rx, ry, cy = 220, 60, 410
+    ring = [(256 + rx * math.cos(a), cy + ry * math.sin(a)) for a in angles(200, 500, 64)]
+    shapes += path(ring, 30)
+    # The arrowhead at the ring's end, pointing on round the ellipse.
+    end = math.radians(500)
+    ex, ey = 256 + rx * math.cos(end), cy + ry * math.sin(end)
+    tx, ty = -rx * math.sin(end), ry * math.cos(end)
+    length = math.hypot(tx, ty)
+    tx, ty = tx / length, ty / length
+    nx, ny = -ty, tx
+    shapes += poly((ex + tx * 62, ey + ty * 62), (ex + nx * 40, ey + ny * 40), (ex - nx * 40, ey - ny * 40))
+    return icon(shapes)
+
+
+def wave():
+    # An open hand raised in greeting, fingers spread, tilted as it waves.
+    shapes = box(150, 236, 356, 450, 84)
+    for x, top, lean in ((176, 104, -22), (230, 64, -8), (284, 70, 6), (334, 116, 18)):
+        shapes += line(x, 300, x + lean, top, 48)
+    shapes += line(170, 352, 74, 258, 52)
+    return icon(turned(shapes, -14))
+
+
+def salute():
+    # A soldier at attention, side on, saluting: the hand at the helmet's brim, elbow out.
+    shapes = helmeted_head(222, 120)
+    shapes += line(222, 200, 222, 330, TORSO) + path([(212, 330), (206, 470)], LIMB) + path([(236, 330), (246, 470)], LIMB)
+    shapes += path([(232, 212), (352, 196), (286, 104)], 44)
+    shapes += line(206, 214, 196, 338, 40)
+    return icon(shapes)
+
+
+def cheer():
+    # Arms thrown up in a V: a win, a cheer.
+    shapes = circle(256, 172, 54) + line(256, 248, 256, 356, TORSO)
+    shapes += path([(232, 254), (168, 168), (130, 64)], 46) + path([(280, 254), (344, 168), (382, 64)], 46)
+    shapes += circle(124, 56, 34) + circle(388, 56, 34)
+    shapes += path([(240, 356), (218, 480)], LIMB) + path([(272, 356), (294, 480)], LIMB)
+    return icon(shapes)
+
+
+def spar():
+    # A clenched fist, knuckles forward, thumb across: a fighting stance.
+    shapes = box(108, 150, 404, 392, 70) + box(160, 360, 352, 470, 26)
+    holes = box(196, 186, 212, 262, 8) + box(268, 186, 284, 262, 8) + box(340, 194, 356, 262, 8)
+    holes += box(140, 286, 330, 304, 9)
+    return icon(shapes, holes)
+
+
+def invite():
+    # A person with a plus: add to the squad.
+    shapes = bust(214, 270, 0.92)
+    shapes += box(352, 196, 392, 356, 10) + box(292, 256, 452, 296, 10)
+    return icon(shapes)
+
+
+def chat():
+    # A speech bubble with three dots.
+    shapes = box(52, 84, 460, 376, 54) + poly((132, 360), (220, 360), (112, 460))
+    holes = circle(166, 230, 30) + circle(256, 230, 30) + circle(346, 230, 30)
+    return icon(shapes, holes)
+
+
+def manual():
+    # A field manual: a closed book with a strap and a cross on the cover.
+    shapes = box(108, 52, 412, 460, 22)
+    holes = box(132, 76, 160, 436)
+    holes += poly((242, 186), (290, 186), (290, 234), (338, 234), (338, 282), (290, 282), (290, 330), (242, 330),
+                  (242, 282), (194, 282), (194, 234), (242, 234))
+    shapes += box(400, 220, 440, 292, 8)
+    return icon(shapes, holes)
+
+
 # Codepoints follow this order from U+F300; append new icons at the end so existing codepoints never move.
 ICONS = [
     ("fire", fire), ("scope", scope), ("crouch", crouch), ("jump", jump), ("reload", reload), ("medkit", medkit),
     ("pick_up", pick_up), ("swap", swap), ("health", health), ("armor", armor), ("sprint", sprint),
     ("rifle", rifle), ("pistol", pistol), ("smg", smg), ("headshot", headshot), ("kill", kill),
     ("prone", prone), ("grenade", grenade), ("backpack", backpack),
+    ("iron", iron), ("veil", veil), ("mail", mail), ("friends", friends), ("store", store), ("armory", armory),
+    ("operator", operator), ("veil_pass", veil_pass), ("missions", missions), ("event", event), ("rank", rank),
+    ("clan", clan), ("turntable", turntable), ("wave", wave), ("salute", salute), ("cheer", cheer), ("spar", spar),
+    ("invite", invite), ("chat", chat), ("manual", manual),
 ]
 
 

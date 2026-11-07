@@ -142,3 +142,33 @@ private:
 	TSharedPtr<const FCompositeFont> IconFamily;
 	bool bFontsLoaded = false;
 };
+
+namespace IronveilIcons
+{
+	// The lobby's icons (GameIcons.ttf, U+F313 up, drawn by Tools/BuildGameIconFont.py).
+	inline constexpr TCHAR Iron = 0xF313;        // a hex nut: the everyday currency
+	inline constexpr TCHAR Veil = 0xF314;        // a cut shard: the premium currency
+	inline constexpr TCHAR Mail = 0xF315;        // an envelope
+	inline constexpr TCHAR Friends = 0xF316;     // two people
+	inline constexpr TCHAR Store = 0xF317;       // a shopping bag
+	inline constexpr TCHAR Armory = 0xF318;      // a rifle over an ammunition case
+	inline constexpr TCHAR Operator = 0xF319;    // a soldier's bust in a helmet
+	inline constexpr TCHAR VeilPass = 0xF31A;    // a pennant with chevrons
+	inline constexpr TCHAR Missions = 0xF31B;    // a clipboard of orders
+	inline constexpr TCHAR Event = 0xF31C;       // a calendar with a star
+	inline constexpr TCHAR Rank = 0xF31D;        // three chevrons
+	inline constexpr TCHAR Clan = 0xF31E;        // a shield with a star
+	inline constexpr TCHAR Turntable = 0xF31F;   // a figure with an arrow circling it
+	inline constexpr TCHAR EmoteWave = 0xF320;   // a raised open hand
+	inline constexpr TCHAR EmoteSalute = 0xF321; // a soldier saluting
+	inline constexpr TCHAR EmoteCheer = 0xF322;  // arms up in a V
+	inline constexpr TCHAR EmoteSpar = 0xF323;   // a fist
+	inline constexpr TCHAR Invite = 0xF324;      // a person with a plus
+	inline constexpr TCHAR Chat = 0xF325;        // a speech bubble
+	inline constexpr TCHAR Manual = 0xF326;      // a field manual
+
+	// Menus (Material Icons).
+	inline constexpr TCHAR Add = 0xE145;         // add
+	inline constexpr TCHAR Close = 0xE5CD;       // close
+	inline constexpr TCHAR Check = 0xE5CA;       // check
+}

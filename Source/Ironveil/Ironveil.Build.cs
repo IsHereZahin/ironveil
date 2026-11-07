@@ -29,5 +29,8 @@ public class Ironveil : ModuleRules
 
 		// GWhiteTexture, for the HUD's canvas shapes (teammate markers).
 		PrivateDependencyModuleNames.Add("RenderCore");
+
+		// The deploy screen drawn while a map loads (UI/IronveilLoadingScreen), and two-bone IK for the lobby hero's emotes.
+		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "AnimationCore" });
 	}
 }
