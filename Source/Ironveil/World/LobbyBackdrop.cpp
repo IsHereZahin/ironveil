@@ -20,6 +20,11 @@ namespace
 	constexpr float BackdropRimHeight = 330.f;
 	constexpr float BackdropShoulderHeight = 140.f;
 
+	/** The lens: an aperture that keeps the hero's depth sharp, the sharp band past the hero, and the ramp to full blur. */
+	constexpr float LobbyFstop = 4.f;
+	constexpr float LobbySharpBehind = 450.f;
+	constexpr float LobbyBlurRamp = 900.f;
+
 	/** Dark planks this high over the sand are the pleasure boat's deck (the stage's own step lies on the ground). */
 	constexpr float BackdropDeckHeight = 60.f;
 }
@@ -35,8 +40,10 @@ USpotLightComponent* ALobbyBackdrop::MakeRim(AActor* Owner, const TCHAR* Name, c
 	Light->SetAttenuationRadius(900.f);
 	Light->SetInnerConeAngle(14.f);
 	Light->SetOuterConeAngle(28.f);
-	// No shadows: a lobby light costs next to nothing on a phone this way.
+	// No shadows: a lobby light costs next to nothing on a phone this way. A low specular share keeps the rim a soft
+	// edge of light: at full strength the phone drew it as a white outline round the hero.
 	Light->SetCastShadows(false);
+	Light->SetSpecularScale(0.2f);
 	return Light;
 }
 
@@ -45,8 +52,8 @@ ALobbyBackdrop::ALobbyBackdrop()
 	PrimaryActorTick.bCanEverTick = false;
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Stage")));
 	// Cool against the warm low sun in front; a fainter warm kick from the other side.
-	CoolRim = MakeRim(this, TEXT("CoolRim"), FLinearColor(0.7f, 0.83f, 1.f), 420.f);
-	WarmRim = MakeRim(this, TEXT("WarmRim"), FLinearColor(1.f, 0.76f, 0.52f), 240.f);
+	CoolRim = MakeRim(this, TEXT("CoolRim"), FLinearColor(0.7f, 0.83f, 1.f), 170.f);
+	WarmRim = MakeRim(this, TEXT("WarmRim"), FLinearColor(1.f, 0.76f, 0.52f), 100.f);
 }
 
 void ALobbyBackdrop::SetUp(const FVector& HeroSpot, const FVector& CameraDirection)
@@ -114,29 +121,33 @@ void ALobbyBackdrop::ApplyLens(UCameraComponent& Camera, float FocusDistance)
 	Camera.PostProcessBlendWeight = 1.f;
 	FPostProcessSettings& Lens = Camera.PostProcessSettings;
 
-	// Depth of field, a portrait lens: on PC a fast aperture on a large sensor (the distance blurs by about one percent
-	// of the screen's width, the hero's own depth by a tenth of that), on phones a gaussian blur with the same
-	// in-focus band round the hero.
+	// Depth of field that blurs only the background: everything from the camera to a few metres behind the hero (the
+	// stage, the floor round the feet, the hero mid-emote) stays sharp, and the beach beyond goes soft. No near blur
+	// at all. On PC a moderate aperture does it; on phones the gaussian blur uses the same sharp band.
 	Lens.bOverride_DepthOfFieldFocalDistance = true;
 	Lens.DepthOfFieldFocalDistance = FocusDistance;
 	Lens.bOverride_DepthOfFieldFstop = true;
-	Lens.DepthOfFieldFstop = 1.2f;
+	Lens.DepthOfFieldFstop = LobbyFstop;
 	Lens.bOverride_DepthOfFieldMinFstop = true;
-	Lens.DepthOfFieldMinFstop = 1.f;
+	Lens.DepthOfFieldMinFstop = LobbyFstop;
 	Lens.bOverride_DepthOfFieldSensorWidth = true;
-	Lens.DepthOfFieldSensorWidth = 80.f;
+	Lens.DepthOfFieldSensorWidth = 36.f;
 	Lens.bOverride_DepthOfFieldScale = true;
 	Lens.DepthOfFieldScale = 1.f;
+	// The sharp band reaches from the camera (no near region) to LobbySharpBehind past the hero.
 	Lens.bOverride_DepthOfFieldFocalRegion = true;
-	Lens.DepthOfFieldFocalRegion = 160.f;
+	Lens.DepthOfFieldFocalRegion = LobbySharpBehind;
 	Lens.bOverride_DepthOfFieldNearTransitionRegion = true;
-	Lens.DepthOfFieldNearTransitionRegion = 250.f;
+	Lens.DepthOfFieldNearTransitionRegion = 0.f;
 	Lens.bOverride_DepthOfFieldFarTransitionRegion = true;
-	Lens.DepthOfFieldFarTransitionRegion = 1200.f;
+	Lens.DepthOfFieldFarTransitionRegion = LobbyBlurRamp;
 	Lens.bOverride_DepthOfFieldFarBlurSize = true;
-	Lens.DepthOfFieldFarBlurSize = 7.f;
+	Lens.DepthOfFieldFarBlurSize = 5.f;
 	Lens.bOverride_DepthOfFieldNearBlurSize = true;
-	Lens.DepthOfFieldNearBlurSize = 4.f;
+	Lens.DepthOfFieldNearBlurSize = 0.f;
+	// No motion blur: an emote's quick moves (and the camera's slow drift) must not smear the hero.
+	Lens.bOverride_MotionBlurAmount = true;
+	Lens.MotionBlurAmount = 0.f;
 	Lens.bOverride_MobileHQGaussian = true;
 	Lens.bMobileHQGaussian = true;
 
@@ -151,6 +162,7 @@ void ALobbyBackdrop::ApplyLens(UCameraComponent& Camera, float FocusDistance)
 	Lens.ColorGainHighlights = FVector4(1.05f, 1.f, 0.93f, 1.f);
 	Lens.bOverride_VignetteIntensity = true;
 	Lens.VignetteIntensity = 0.55f;
+	// Low bloom: on phones a strong one turned the rim lights into a white halo round the hero.
 	Lens.bOverride_BloomIntensity = true;
-	Lens.BloomIntensity = 0.5f;
+	Lens.BloomIntensity = 0.15f;
 }
