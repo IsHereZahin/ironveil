@@ -494,16 +494,22 @@ namespace
 		const FVector Parade = Kit.Geography.GroundAt(FVector2D(440.0, 1300.0));
 		Kit.Box(EMapSurface::ConcreteDark, Parade + FVector(0.f, 0.f, -10.f), FVector(4000.f, 6000.f, 40.f));
 		Kit.Footprint(FVector2D(440.0, 1300.0), FVector2D(30.0, 20.0), FaceNorth, FLinearColor(0.62f, 0.62f, 0.6f));
-		for (int32 Index = 0; Index < 3; ++Index)
+		// Two barracks of different ages, not a row of copies: the old brick block and a shorter concrete one.
+		struct FBarracks { FVector2D Center; float Width; EMapSurface Wall; EMapSurface Trim; EMapSurface Roof; };
+		const FBarracks Barracks[] = {
+			{ { 370.0, 1405.0 }, 3000.f, EMapSurface::BrickRed, EMapSurface::PlasterWhite, EMapSurface::TinGreen },
+			{ { 370.0, 1353.0 }, 2200.f, EMapSurface::Concrete, EMapSurface::PaintGreen, EMapSurface::TinRust },
+		};
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Barracks); ++Index)
 		{
 			FBuildingSpec Spec;
-			Spec.Center = FVector2D(370.0, 1405.0 - Index * 26.0);
+			Spec.Center = Barracks[Index].Center;
 			Spec.Yaw = FaceSouth;
-			Spec.Width = 3000.f;
+			Spec.Width = Barracks[Index].Width;
 			Spec.Depth = 900.f;
-			Spec.Wall = EMapSurface::BrickRed;
-			Spec.Trim = EMapSurface::PlasterWhite;
-			Spec.Roof = EMapSurface::TinGreen;
+			Spec.Wall = Barracks[Index].Wall;
+			Spec.Trim = Barracks[Index].Trim;
+			Spec.Roof = Barracks[Index].Roof;
 			Spec.RoofKind = FBuildingSpec::ERoof::Gable;
 			Spec.Loot = ELootTier::Good;
 			Spec.LootSpotsPerFloor = 3;
@@ -530,15 +536,10 @@ namespace
 		BigShed(Kit, FVector2D(530.0, 1262.0), FaceNorth, 4000.f, 2500.f, 1000.f, EMapSurface::TinGrey, EMapSurface::TinGrey, 1400.f, 750.f, true, ELootTier::Best, 4, 3200);
 		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(520.0, 1262.0)), 0.f, false, 3201);
 		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(420.0, 1290.0)), 75.f, false, 3202);
-		const FVector2D Bunkers[] = { { 330.0, 1245.0 }, { 400.0, 1238.0 }, { 590.0, 1330.0 }, { 320.0, 1330.0 } };
-		const float BunkerYaws[] = { FaceSouth, FaceSouth, FaceEast, FaceWest };
-		for (int32 Index = 0; Index < 4; ++Index)
-		{
-			Bunker(Kit, Bunkers[Index], BunkerYaws[Index], 3300 + Index);
-		}
+		Bunker(Kit, FVector2D(330.0, 1245.0), FaceSouth, 3300);
+		Bunker(Kit, FVector2D(590.0, 1330.0), FaceEast, 3302);
 		StairTower(Kit, FVector2D(312.0, 1428.0), 0.f, 1100.f, EMapSurface::Concrete, EMapSurface::TinGreen, ELootTier::Best, 3401);
-		StairTower(Kit, FVector2D(588.0, 1432.0), 0.f, 1100.f, EMapSurface::Concrete, EMapSurface::TinGreen, ELootTier::Good, 3402);
-		StairTower(Kit, FVector2D(588.0, 1232.0), 0.f, 1200.f, EMapSurface::Concrete, EMapSurface::TinGreen, ELootTier::Good, 3403);
+		StairTower(Kit, FVector2D(588.0, 1232.0), 0.f, 1200.f, EMapSurface::Concrete, EMapSurface::TinRust, ELootTier::Good, 3403);
 		for (int32 Crate = 0; Crate < 6; ++Crate)
 		{
 			const FVector2D P(Random.FRandRange(330.0, 570.0), Random.FRandRange(1240.0, 1320.0));
@@ -553,17 +554,19 @@ namespace
 	{
 		FRandomStream Random(1301);
 		// Bull's-trench kilns: a long oval of brick round a tall chimney.
-		const FVector2D Kilns[] = { { 300.0, 820.0 }, { 470.0, 818.0 }, { 545.0, 1012.0 }, { 320.0, 1010.0 } };
-		for (int32 Index = 0; Index < 4; ++Index)
+		// Two, one a size smaller: a pair of the same kiln would read as a copy.
+		struct FKiln { FVector2D Center; float Width; float Depth; };
+		const FKiln Kilns[] = { { { 300.0, 820.0 }, 5000.f, 2000.f }, { { 545.0, 1012.0 }, 3600.f, 1600.f } };
+		for (const FKiln& Kiln : Kilns)
 		{
-			const FVector2D P = Kilns[Index];
+			const FVector2D P = Kiln.Center;
 			const float Yaw = FaceNorth;
+			const float W = Kiln.Width;
+			const float D = Kiln.Depth;
 			float Lowest = 0.f;
-			const float Highest = GroundUnder(Kit, P, Yaw, 5200.f, 2200.f, Lowest);
+			const float Highest = GroundUnder(Kit, P, Yaw, W + 200.f, D + 200.f, Lowest);
 			const FVector2D World = FGeo::ToWorld2D(P);
 			const FMapFrame Frame(FVector(World.X, World.Y, Highest), Yaw);
-			const float W = 5000.f;
-			const float D = 2000.f;
 			const float H = 260.f;
 			TArray<FMapOpening> Arches;
 			for (float X = 400.f; X < W - 300.f; X += 800.f)
@@ -582,26 +585,46 @@ namespace
 			Kit.Loot(Frame.World(FVector(-W * 0.3f, -D * 0.25f, 0.f)), ELootTier::Medium, Random);
 			Kit.Loot(Frame.World(FVector(W * 0.3f, D * 0.25f, 0.f)), ELootTier::Medium, Random);
 		}
-		// Green bricks drying in long, waist-high rows, 12 m apart with a lane every 30 m: cover to crouch behind that
-		// can be seen and shot over, not a maze.
+		// Green bricks drying in waist-high rows and fired bricks in square stacks, scattered with wide lanes between:
+		// cover to crouch behind that can be seen and shot over. Every row has its own length and height and only some
+		// are roofed, so the yard reads as a working yard rather than a grid of copies.
 		int32 Rows = 0;
-		for (double Y = 852.0; Y < 985.0; Y += 12.0)
+		int32 Stacks = 0;
+		for (double Y = 852.0; Y < 985.0; Y += 22.0)
 		{
-			for (double X = 370.0; X < 625.0; X += 30.0)
+			for (double X = 372.0; X < 620.0; X += 42.0)
 			{
-				const FVector2D P(X + 11.0, Y);
-				if (Random.FRand() < 0.25f || !CanPlace(Kit, P, FaceNorth, 1.0, 11.0, 3.0))
+				const FVector2D P(X + Random.FRandRange(6.0, 18.0), Y + Random.FRandRange(-4.0, 4.0));
+				const bool bStack = Random.FRand() < 0.4f;
+				const float Length = bStack ? Random.FRandRange(200.f, 380.f) : Random.FRandRange(800.f, 2000.f);
+				const float Width = bStack ? Random.FRandRange(160.f, 260.f) : 110.f;
+				const float Height = bStack ? Random.FRandRange(120.f, 180.f) : Random.FRandRange(70.f, 120.f);
+				const float Yaw = bStack ? Random.FRandRange(0.f, 180.f) : FaceNorth + Random.FRandRange(-5.f, 5.f);
+				if (Random.FRand() < 0.45f || !CanPlace(Kit, P, Yaw, Length / 200.0, Width / 200.0, 3.0))
 				{
 					continue;
 				}
-				Kit.Box(EMapSurface::BrickRed, Kit.Geography.GroundAt(P, 50.f), FVector(110.f, 2200.f, 110.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-				Kit.Box(EMapSurface::TinGrey, Kit.Geography.GroundAt(P, 112.f), FVector(150.f, 2240.f, 4.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-				Kit.Marks.AddRect(P, FVector2D(11.0, 0.55), 90.f, FLinearColor(0.66f, 0.38f, 0.3f));
-				Kit.Reserve(P, FVector2D(1.0, 11.0), FaceNorth, 0.4);
-				++Rows;
+				const FMapFrame Frame(Kit.Geography.GroundAt(P), Yaw);
+				const EMapSurface Look = bStack && Random.FRand() < 0.5f ? EMapSurface::BrickOld : EMapSurface::BrickRed;
+				Kit.Box(Frame, Look, FVector(0.f, 0.f, Height * 0.5f - 5.f), FVector(Length, Width, Height), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				if (!bStack && Random.FRand() < 0.4f)
+				{
+					// A tin sheet over some rows against the rain.
+					Kit.Box(Frame, EMapSurface::TinGrey, FVector(0.f, 0.f, Height + 2.f), FVector(Length + 40.f, 150.f, 4.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+				}
+				Kit.Marks.AddRect(P, FVector2D(Length, Width) / 200.0, 90.f - Yaw, FLinearColor(0.66f, 0.38f, 0.3f));
+				Kit.Reserve(P, FVector2D(Length, Width) / 200.0, Yaw, 0.4);
+				if (bStack)
+				{
+					++Stacks;
+				}
+				else
+				{
+					++Rows;
+				}
 			}
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Brick fields: %d drying rows."), Rows);
+		UE_LOG(LogIronveilContent, Display, TEXT("Brick fields: %d drying rows and %d stacks."), Rows, Stacks);
 		// Open workers' sheds.
 		for (const FVector2D& P : { FVector2D(250.0, 940.0), FVector2D(600.0, 870.0) })
 		{
@@ -687,23 +710,29 @@ namespace
 		// The planter's manor on its hill: the largest house on the map and the only one of its design.
 		IronveilMapHouses::Build(Kit, EHouseDesign::Manor, FVector2D(1452.0, 1745.0), FaceSouth, ELootTier::Best, 3701);
 
-		// Workers' lines below the factory.
-		for (int32 Index = 0; Index < 5; ++Index)
+		// Workers' homes below the factory: three, each its own size and limewash.
+		struct FWorkersHome { FVector2D Center; float Width; EMapSurface Wall; EMapSurface Roof; };
+		const FWorkersHome Homes[] = {
+			{ { 1330.0, 1612.0 }, 800.f, EMapSurface::PlasterMint, EMapSurface::TinRust },
+			{ { 1354.0, 1616.0 }, 1000.f, EMapSurface::PlasterOchre, EMapSurface::TinBlue },
+			{ { 1380.0, 1611.0 }, 700.f, EMapSurface::PlasterWhite, EMapSurface::TinRed },
+		};
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Homes); ++Index)
 		{
-			const FVector2D P(1330.0 + Index * 16.0, 1612.0 + (Index % 2) * 3.0);
-			if (!CanBuild(Kit, P, FaceSouth, 4.5, 3.0, 2.0))
+			const FVector2D P = Homes[Index].Center;
+			if (!CanBuild(Kit, P, FaceSouth, Homes[Index].Width / 200.0 + 0.5, 3.0, 2.0))
 			{
 				continue;
 			}
 			FBuildingSpec Spec;
 			Spec.Center = P;
 			Spec.Yaw = FaceSouth;
-			Spec.Width = 800.f;
+			Spec.Width = Homes[Index].Width;
 			Spec.Depth = 550.f;
 			Spec.FloorHeight = 300.f;
-			Spec.Wall = EMapSurface::PlasterMint;
+			Spec.Wall = Homes[Index].Wall;
 			Spec.Trim = EMapSurface::WoodDark;
-			Spec.Roof = EMapSurface::TinRust;
+			Spec.Roof = Homes[Index].Roof;
 			Spec.RoofKind = FBuildingSpec::ERoof::Shed;
 			Spec.Loot = ELootTier::Basic;
 			Spec.Seed = 3710 + Index;
@@ -722,8 +751,9 @@ namespace
 				{
 					continue;
 				}
+				// Bare and fallow patches between the planted blocks, so the slopes are not one carpet of the same row.
 				const double Patch = FMath::PerlinNoise2D(FVector2D(X / 120.0, Y / 120.0));
-				if (Patch < -0.18)
+				if (Patch < -0.02)
 				{
 					continue;
 				}
@@ -737,7 +767,7 @@ namespace
 					const FVector2D Contour = FVector2D(-DY, DX).GetSafeNormal();
 					Yaw = FMath::RadiansToDegrees(FMath::Atan2(Contour.X, Contour.Y));
 				}
-				Kit.Mesh(EMapMesh::TeaRow, FTransform(FRotator(0.f, Yaw, 0.f), Kit.Geography.GroundAt(P, -8.f), FVector(1.f, Random.FRandRange(0.9f, 1.1f), Random.FRandRange(0.9f, 1.1f))),
+				Kit.Mesh(EMapMesh::TeaRow, FTransform(FRotator(0.f, Yaw, 0.f), Kit.Geography.GroundAt(P, -8.f), FVector(Random.FRandRange(0.8f, 1.3f), Random.FRandRange(0.85f, 1.15f), Random.FRandRange(0.8f, 1.15f))),
 					EMapCollision::None, EMapCull::Small, nullptr, false);
 				Kit.Marks.AddDot(P, 1.3f, FLinearColor(0.32f, 0.5f, 0.24f));
 				++Rows;
@@ -748,7 +778,7 @@ namespace
 			for (double X = 1120.0; X < 1810.0; X += 28.0)
 			{
 				const FVector2D P(X + Random.FRandRange(-8.0, 8.0), Y + Random.FRandRange(-8.0, 8.0));
-				if (Random.FRand() < 0.35f && Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 4.0 && !Kit.Geography.IsWater(P, 60.f))
+				if (Random.FRand() < 0.22f && Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 4.0 && !Kit.Geography.IsWater(P, 60.f))
 				{
 					Kit.Mesh(EMapMesh::TreeRain, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -10.f), FVector(Random.FRandRange(0.7f, 1.f))),
 						EMapCollision::Block, EMapCull::Tree);
@@ -774,10 +804,13 @@ namespace
 			const FMapFrame Frame(FVector(World.X, World.Y, Floor), FaceSouth);
 			Kit.Footprint(Bazaar, FVector2D(W, D) / 200.0, FaceSouth, FLinearColor(0.66f, 0.6f, 0.52f));
 			Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, -(Floor - Lowest + 50.f) * 0.5f), FVector(W + 20.f, D + 20.f, Floor - Lowest + 50.f));
-			for (float X = -W * 0.5f + 100.f; X <= W * 0.5f - 99.f; X += 600.f)
+			// Columns about 10 m apart: enough to carry the roof without a forest of them.
+			for (int32 ColumnX = 0; ColumnX <= 6; ++ColumnX)
 			{
-				for (float Y = -D * 0.5f + 100.f; Y <= D * 0.5f - 99.f; Y += 600.f)
+				for (int32 ColumnY = 0; ColumnY <= 4; ++ColumnY)
 				{
+					const float X = -W * 0.5f + 100.f + (W - 200.f) * ColumnX / 6.f;
+					const float Y = -D * 0.5f + 100.f + (D - 200.f) * ColumnY / 4.f;
 					Kit.Box(Frame, EMapSurface::Concrete, FVector(X, Y, 350.f), FVector(50.f, 50.f, 700.f));
 				}
 			}
@@ -789,12 +822,25 @@ namespace
 			// A stair up to the roof at one end.
 			Stairs(Kit, Frame.Child(FVector(W * 0.5f - 1200.f, D * 0.5f - 150.f, 0.f), 0.f), FVector(0.f, 0.f, 0.f), 740.f, 140.f, EMapSurface::Concrete);
 			const EMapSurface Canvas[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::CanvasYellow };
+			// Stalls left behind, some gone: each its own length, height and awning.
 			for (float Y = -D * 0.25f; Y < D * 0.3f; Y += D * 0.5f)
 			{
 				for (float X = -W * 0.5f + 700.f; X < W * 0.5f - 600.f; X += 800.f)
 				{
-					Kit.Box(Frame, EMapSurface::Wood, FVector(X, Y, 45.f), FVector(380.f, 140.f, 90.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-					Kit.Box(Frame, Canvas[Random.RandRange(0, 2)], FVector(X, Y + 30.f, 250.f), FVector(400.f, 220.f, 6.f), FQuat(FVector::ForwardVector, 0.15f), EMapCollision::None, EMapCull::Prop);
+					if (Random.FRand() < 0.4f)
+					{
+						continue;
+					}
+					const float Length = Random.FRandRange(260.f, 460.f);
+					const float Height = Random.FRandRange(80.f, 110.f);
+					const float Shift = Random.FRandRange(-150.f, 150.f);
+					Kit.Box(Frame, Random.FRand() < 0.5f ? EMapSurface::Wood : EMapSurface::WoodDark, FVector(X + Shift, Y, Height * 0.5f), FVector(Length, 140.f, Height), FQuat::Identity,
+						EMapCollision::Block, EMapCull::Prop);
+					if (Random.FRand() < 0.7f)
+					{
+						Kit.Box(Frame, Canvas[Random.RandRange(0, 2)], FVector(X + Shift, Y + 30.f, Random.FRandRange(230.f, 270.f)), FVector(Length + 20.f, 220.f, 6.f),
+							FQuat(FVector::ForwardVector, Random.FRandRange(0.08f, 0.2f)), EMapCollision::None, EMapCull::Prop);
+					}
 				}
 			}
 			for (int32 Spot = 0; Spot < 6; ++Spot)
@@ -805,7 +851,7 @@ namespace
 
 		// A compact old town round its square: four by four blocks of 48 by 42 m with streets between, houses along
 		// the streets with gardens and gaps between them, none over three floors, so a street can be seen down and
-		// the square across. The surge came up from the sea, so the southern blocks are half in ruins.
+		// the square across. The surge came up from the sea, so a southern lot can be a ruin.
 		const FVector2D Square(TownX0 + TownBlockW * 1.5, TownY0 + TownBlockD * 1.5);
 		IronveilMapStory::ClockTower(Kit, Square);
 		Kit.Reserve(Square, FVector2D(TownBlockW * 0.5 - 2.0, TownBlockD * 0.5 - 2.0), 0.f, 0.0);
@@ -864,7 +910,7 @@ namespace
 		}
 		// Cars parked along the streets, square to the kerb.
 		int32 Cars = 0;
-		for (int32 Attempt = 0; Attempt < 60 && Cars < 10; ++Attempt)
+		for (int32 Attempt = 0; Attempt < 60 && Cars < 4; ++Attempt)
 		{
 			const bool bNorthSouth = Random.FRand() < 0.5f;
 			const int32 Line = Random.RandRange(1, TownBlocks - 1);
@@ -972,7 +1018,6 @@ namespace
 		FRandomStream Random(1801);
 		struct FHull { FVector2D Center; float Yaw; float Roll; bool bOpen; float Scale; };
 		const FHull Hulls[] = {
-			{ { 1060.0, 305.0 }, -8.f, 7.f, false, 0.9f },
 			{ { 1142.0, 300.0 }, 4.f, -5.f, true, 1.f },
 			{ { 1225.0, 312.0 }, 12.f, 9.f, false, 1.1f },
 			{ { 1305.0, 298.0 }, -3.f, -6.f, true, 1.f },
@@ -1012,7 +1057,7 @@ namespace
 			}
 		}
 		// Scrap: cut plates in heaps, a few big hull sections standing on the mud, winch sheds.
-		for (int32 Heap = 0; Heap < 14; ++Heap)
+		for (int32 Heap = 0; Heap < 8; ++Heap)
 		{
 			const FVector2D P(Random.FRandRange(1020.0, 1340.0), Random.FRandRange(390.0, 660.0));
 			if (!CanBuild(Kit, P, 0.f, 5.0, 5.0, 3.0))
@@ -1028,7 +1073,7 @@ namespace
 			Kit.Footprint(P, FVector2D(3.5), 0.f, FLinearColor(0.5f, 0.35f, 0.25f));
 		}
 		// Cut-off slabs of hull plating stood on edge, waiting for the cutters: cover across the mud.
-		for (int32 Slab = 0; Slab < 10; ++Slab)
+		for (int32 Slab = 0; Slab < 6; ++Slab)
 		{
 			const FVector2D P(Random.FRandRange(1030.0, 1330.0), Random.FRandRange(400.0, 560.0));
 			if (CanBuild(Kit, P, 0.f, 5.0, 2.0, 3.0))
@@ -1038,9 +1083,10 @@ namespace
 				Kit.Footprint(P, FVector2D(4.0, 0.6), Yaw, FLinearColor(0.45f, 0.3f, 0.22f));
 			}
 		}
-		for (int32 Shed = 0; Shed < 3; ++Shed)
+		// Two winch sheds, one rusted tin and one painted, so they do not read as copies.
+		for (int32 Shed = 0; Shed < 2; ++Shed)
 		{
-			const FVector2D P(1060.0 + Shed * 110.0, 600.0);
+			const FVector2D P(1060.0 + Shed * 160.0, 600.0);
 			if (!CanBuild(Kit, P, FaceSouth, 6.0, 4.0, 3.0))
 			{
 				continue;
@@ -1048,11 +1094,11 @@ namespace
 			FBuildingSpec Spec;
 			Spec.Center = P;
 			Spec.Yaw = FaceSouth;
-			Spec.Width = 1100.f;
+			Spec.Width = Shed == 0 ? 1100.f : 1400.f;
 			Spec.Depth = 700.f;
-			Spec.Wall = EMapSurface::TinRust;
+			Spec.Wall = Shed == 0 ? EMapSurface::TinRust : EMapSurface::TinGrey;
 			Spec.Trim = EMapSurface::RustDark;
-			Spec.Roof = EMapSurface::TinRust;
+			Spec.Roof = Shed == 0 ? EMapSurface::TinRust : EMapSurface::TinBlue;
 			Spec.RoofKind = FBuildingSpec::ERoof::Shed;
 			Spec.Loot = ELootTier::Good;
 			Spec.LootSpotsPerFloor = 2;
@@ -1101,14 +1147,19 @@ namespace
 		Kit.Box(EMapSurface::Concrete, FVector(FGeo::ToWorld2D(FVector2D(1525.0, 465.0)), 300.f + 2.f - 10.f), FVector(36000.f, 34000.f, 20.f));
 		const EMapSurface Colors[] = { EMapSurface::ContainerRed, EMapSurface::ContainerBlue, EMapSurface::ContainerGreen, EMapSurface::ContainerOrange, EMapSurface::ContainerGrey };
 		int32 Containers = 0;
-		// Blocks of two rows of four end to end with lanes between them: a maze of stacks one to three high.
+		// Blocks of two rows of four end to end, stacks one to three high, about a third of the blocks in use: the
+		// yard keeps its lanes and open aprons between the blocks instead of a sea of boxes.
 		for (double BandY = 335.0; BandY < 525.0; BandY += 30.0)
 		{
 			for (double BlockX = 1400.0; BlockX < 1650.0; BlockX += 50.0)
 			{
+				if (Random.FRand() < 0.62f)
+				{
+					continue;
+				}
 				for (int32 Slot = 0; Slot < 8; ++Slot)
 				{
-				if (Random.FRand() < 0.5f)
+				if (Random.FRand() < 0.25f)
 				{
 					continue;
 				}
@@ -1120,7 +1171,7 @@ namespace
 				}
 				const FVector Base = Kit.Geography.GroundAt(P);
 				const float Stack = Random.FRand();
-				const int32 Height = Stack < 0.55f ? 1 : (Stack < 0.9f ? 2 : 3);
+				const int32 Height = Stack < 0.65f ? 1 : (Stack < 0.93f ? 2 : 3);
 				for (int32 Level = 0; Level < Height; ++Level)
 				{
 					Container(Kit, Base + FVector(0.f, 0.f, Level * 259.f), Yaw + (Level > 0 ? Random.FRandRange(-3.f, 3.f) : 0.f), Colors[Random.RandRange(0, 4)]);

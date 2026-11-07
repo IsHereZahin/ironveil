@@ -381,7 +381,7 @@ namespace
 		Kit.Footprint(P, FVector2D(3.2, 3.2), 0.f, LandmarkMark);
 	}
 
-	/** The army's relief camp: rows of blue-tarp tents, a water tank, supply crates and two sandbag posts. */
+	/** The army's relief camp: a handful of tarp and army tents, a water tank, supply crates and two sandbag posts. */
 	void ReliefCamp(FIronveilMapKit& Kit)
 	{
 		FVector2D P;
@@ -391,28 +391,29 @@ namespace
 		}
 		FRandomStream Random(7501);
 		const FMapFrame Camp(Kit.Geography.GroundAt(P), 0.f);
-		for (int32 Row = 0; Row < 3; ++Row)
+		// Pitched where there was room, each its own size, cloth and turn: blue relief tarps, a white one, an army tent.
+		struct FTent { FVector Middle; float Turn; float Length; EMapSurface Cloth; };
+		const FTent Tents[] = {
+			{ { -1100.f, -950.f, 0.f }, 4.f, 520.f, EMapSurface::CanvasBlue },
+			{ { 150.f, -1050.f, 0.f }, -9.f, 680.f, EMapSurface::PaintWhite },
+			{ { 1150.f, -700.f, 0.f }, 82.f, 460.f, EMapSurface::CanvasBlue },
+			{ { -1000.f, 900.f, 0.f }, 12.f, 760.f, EMapSurface::PaintGreen },
+			{ { 1050.f, 1000.f, 0.f }, -4.f, 560.f, EMapSurface::CanvasYellow },
+		};
+		for (const FTent& Spec : Tents)
 		{
-			for (int32 Column = 0; Column < 3; ++Column)
+			const FVector Ground = Kit.Geography.GroundAt(FGeo::FromWorld2D(FVector2D(Camp.World(Spec.Middle))));
+			const FMapFrame Tent(Ground, Spec.Turn);
+			// Two sheets leaning together to a ridge 2.6 m up, open at both ends.
+			for (const float Side : { -1.f, 1.f })
 			{
-				if (Row == 1 && Column == 1)
-				{
-					continue;
-				}
-				const FVector Middle((Column - 1) * 1100.f, (Row - 1) * 950.f, 0.f);
-				const FVector Ground = Kit.Geography.GroundAt(FGeo::FromWorld2D(FVector2D(Camp.World(Middle))));
-				const FMapFrame Tent(Ground, 0.f);
-				// Two tarps leaning together to a ridge 2.6 m up, open at both ends.
-				for (const float Side : { -1.f, 1.f })
-				{
-					Kit.Box(Tent, EMapSurface::CanvasBlue, FVector(0.f, Side * 115.f, 130.f), FVector(520.f, 8.f, 320.f), FQuat(FVector::ForwardVector, Side * FMath::DegreesToRadians(-38.f)),
-						EMapCollision::Block, EMapCull::Prop);
-				}
-				Kit.Box(Tent, EMapSurface::Wood, FVector(0.f, 0.f, 262.f), FVector(560.f, 10.f, 10.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-				if (Random.FRand() < 0.6f)
-				{
-					Kit.Loot(Tent.World(FVector(Random.FRandRange(-150.f, 150.f), 0.f, 0.f)), ELootTier::Medium, Random);
-				}
+				Kit.Box(Tent, Spec.Cloth, FVector(0.f, Side * 115.f, 130.f), FVector(Spec.Length, 8.f, 320.f), FQuat(FVector::ForwardVector, Side * FMath::DegreesToRadians(-38.f)),
+					EMapCollision::Block, EMapCull::Prop);
+			}
+			Kit.Box(Tent, EMapSurface::Wood, FVector(0.f, 0.f, 262.f), FVector(Spec.Length + 40.f, 10.f, 10.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			if (Random.FRand() < 0.6f)
+			{
+				Kit.Loot(Tent.World(FVector(Random.FRandRange(-150.f, 150.f), 0.f, 0.f)), ELootTier::Medium, Random);
 			}
 		}
 		Kit.Cylinder(EMapSurface::PaintWhite, Camp.World(FVector(0.f, 0.f, 90.f)), 260.f, 180.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
@@ -502,9 +503,11 @@ namespace
 		return Index;
 	}
 
-	/** Wooden power poles along every road, every 38 m; the storm left one in five leaning and some down across the verge. */
+	/** Wooden power poles along every road, every 60 m; the storm left one in five leaning and some down across the verge. */
 	int32 PowerLines(FIronveilMapKit& Kit)
 	{
+		// Far enough apart that a road is not lined with copies of the same pole.
+		constexpr double PoleSpacing = 60.0;
 		FRandomStream Random(7601);
 		int32 Poles = 0;
 		for (const FIronveilMapGeography::FRoad& Road : Kit.Geography.GetRoads())
@@ -517,7 +520,7 @@ namespace
 				const double Length = FVector2D::Distance(A, B);
 				const FVector2D Along = (B - A) / FMath::Max(Length, 0.01);
 				const FVector2D Across(Along.Y, -Along.X);
-				for (double At = 38.0 - Carried; At < Length; At += 38.0)
+				for (double At = PoleSpacing - Carried; At < Length; At += PoleSpacing)
 				{
 					// Just beyond the strip kept clear along a paved road (ReserveRoads keeps 3 m past its edge).
 					const FVector2D P = A + Along * At + Across * (Road.Width * 0.5 + 4.0);
@@ -538,7 +541,7 @@ namespace
 					Kit.Reserve(P, FVector2D(0.4, 0.4), 0.f, 0.6);
 					++Poles;
 				}
-				Carried = FMath::Fmod(Carried + Length, 38.0);
+				Carried = FMath::Fmod(Carried + Length, PoleSpacing);
 			}
 		}
 		return Poles;
@@ -707,7 +710,7 @@ namespace
 				const float Chance = Random.FRand();
 				const float Yaw = Random.FRandRange(0.f, 360.f);
 				const float Kind = Random.FRand();
-				if (Chance > 0.3f || P.X < 30.0 || P.Y < 30.0 || P.X > FGeo::MapSize - 30.0 || P.Y > FGeo::MapSize - 30.0)
+				if (Chance > 0.22f || P.X < 30.0 || P.Y < 30.0 || P.X > FGeo::MapSize - 30.0 || P.Y > FGeo::MapSize - 30.0)
 				{
 					continue;
 				}
@@ -871,11 +874,10 @@ void IronveilMapStory::Build(FIronveilMapKit& Kit)
 	RadioMast(Kit);
 	WaterTower(Kit);
 	ReliefCamp(Kit);
-	// The army's cordon: the Big Bridge's east end, the road north out of Old Town, the village road and the west road.
+	// The army's cordon: the Big Bridge's east end, the road north out of Old Town and the village road.
 	Checkpoint(Kit, FVector2D(790.0, 563.0), 7011);
 	Checkpoint(Kit, FVector2D(952.0, 990.0), 7012);
 	Checkpoint(Kit, FVector2D(286.0, 1000.0), 7013);
-	Checkpoint(Kit, FVector2D(150.0, 475.0), 7014);
 	// The evacuation's last jam along the coast road east of the bridge, on the west road and up toward the hills.
 	int32 Vehicles = AbandonedTraffic(Kit, { { 860.0, 600.0 }, { 935.0, 602.0 }, { 1010.0, 600.0 }, { 1095.0, 598.0 }, { 1180.0, 600.0 }, { 1265.0, 600.0 }, { 1345.0, 600.0 } }, 7020);
 	Vehicles += AbandonedTraffic(Kit, { { 120.0, 472.0 }, { 250.0, 487.0 }, { 400.0, 530.0 } }, 7030);
@@ -883,7 +885,7 @@ void IronveilMapStory::Build(FIronveilMapKit& Kit)
 	StrandedBoats(Kit);
 	const int32 Poles = PowerLines(Kit);
 	const int32 Cover = OpenGroundCover(Kit);
-	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, four landmarks, four checkpoints, %d abandoned vehicles, %d power poles and %d pieces of cover in the open."),
+	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, four landmarks, three checkpoints, %d abandoned vehicles, %d power poles and %d pieces of cover in the open."),
 		Vehicles, Poles, Cover);
 }
 
