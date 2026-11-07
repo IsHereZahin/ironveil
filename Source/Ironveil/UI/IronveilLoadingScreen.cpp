@@ -104,9 +104,10 @@ namespace
 			const FText Tip = Tips[FMath::RandHelper(UE_ARRAY_COUNT(Tips))];
 
 			const FSlateFontInfo CaptionFont = GetFont(ETextStyle::Caption);
-			FSlateFontInfo NameFont = GetFont(ETextStyle::Hero);
-			// The wordmark's spacing is too wide for a long place name; a little tighter reads as one name.
-			NameFont.LetterSpacing = 140;
+			// The display size, not the wordmark's: a long place name has to fit beside the picture on a phone, whose
+			// safe zone pushes the text in from the edge.
+			FSlateFontInfo NameFont = GetFont(ETextStyle::Display);
+			NameFont.Size = 72.f;
 			const FSlateFontInfo DetailFont = GetFont(ETextStyle::Label);
 			const FSlateFontInfo BodyFont = GetFont(ETextStyle::Body);
 
