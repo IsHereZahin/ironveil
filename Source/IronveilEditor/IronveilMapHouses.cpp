@@ -160,7 +160,8 @@ namespace
 		const EMapSurface Roof = Random.FRand() < 0.5f ? EMapSurface::RoofTile : EMapSurface::RoofSlate;
 		for (const float Side : { -1.f, 1.f })
 		{
-			FBuildingSpec Half = BaseSpec(Offset(Center, Yaw, Side * 325.f, 0.f), Yaw, 650.f, 900.f, 2, Loot, Seed + (Side > 0.f ? 1 : 0));
+			// Each half 7.2 m wide: room for a stair two players wide, clear of its side walls.
+			FBuildingSpec Half = BaseSpec(Offset(Center, Yaw, Side * 360.f, 0.f), Yaw, 720.f, 900.f, 2, Loot, Seed + (Side > 0.f ? 1 : 0));
 			// One half rendered, the other in brick or a darker render, as two families would have it.
 			Half.Wall = Side < 0.f ? Pick(Random, { EMapSurface::PlasterCream, EMapSurface::PlasterWhite, EMapSurface::PlasterPink })
 				: Pick(Random, { EMapSurface::BrickRed, EMapSurface::BrickOld, EMapSurface::PlasterOchre, EMapSurface::PlasterTerracotta });
@@ -185,7 +186,8 @@ namespace
 		const int32 First = Random.RandRange(0, 4);
 		for (int32 Unit = 0; Unit < 3; ++Unit)
 		{
-			FBuildingSpec Home = BaseSpec(Offset(Center, Yaw, (Unit - 1) * 600.f, 0.f), Yaw, 600.f, 950.f, 2, Loot, Seed + Unit);
+			// Each home 7.2 m wide: room for a stair two players wide, clear of its party walls.
+			FBuildingSpec Home = BaseSpec(Offset(Center, Yaw, (Unit - 1) * 720.f, 0.f), Yaw, 720.f, 950.f, 2, Loot, Seed + Unit);
 			Home.Wall = Fronts[(First + Unit * 2) % 5];
 			Home.Roof = EMapSurface::RoofSlate;
 			Home.RoofPitch = 35.f;
@@ -414,8 +416,8 @@ FVector2D IronveilMapHouses::HalfSize(EHouseDesign Design)
 	case EHouseDesign::Cottage: return FVector2D(5.0, 5.5);
 	case EHouseDesign::Farmhouse: return FVector2D(9.75, 3.75);
 	case EHouseDesign::FamilyHouse: return FVector2D(6.0, 6.0);
-	case EHouseDesign::SemiDetached: return FVector2D(6.5, 4.5);
-	case EHouseDesign::TerraceRow: return FVector2D(9.0, 4.75);
+	case EHouseDesign::SemiDetached: return FVector2D(7.2, 4.5);
+	case EHouseDesign::TerraceRow: return FVector2D(10.8, 4.75);
 	case EHouseDesign::Townhouse: return FVector2D(3.8, 5.5);
 	case EHouseDesign::Apartments: return FVector2D(9.0, 6.0);
 	case EHouseDesign::Bungalow: return FVector2D(6.5, 5.75);

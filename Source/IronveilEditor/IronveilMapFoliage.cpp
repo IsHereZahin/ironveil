@@ -1233,66 +1233,70 @@ bool IronveilMapFoliage::BuildPlants(UTexture2D* Macro, IronveilMapArt::FLibrary
 
 	// The mango: a short trunk under a dense, rounded dome of broad dark leaves, full to the ground; a young one.
 	FTreeShape Mango;
-	Mango.CrownWidth = 940.f;
-	Mango.CrownHeight = 680.f;
-	Mango.TrunkHeight = 240.f;
-	Mango.TrunkRadius = 34.f;
+	// A grown mango: about 11 m tall and as wide, a short stout trunk under a dense dome.
+	Mango.CrownWidth = 1150.f;
+	Mango.CrownHeight = 800.f;
+	Mango.TrunkHeight = 300.f;
+	Mango.TrunkRadius = 40.f;
 	Mango.Limbs = 5;
-	Mango.Cards = 260;
-	Mango.CardSize = 175.f;
+	Mango.Cards = 300;
+	Mango.CardSize = 205.f;
 	Mango.ClumpSize = 0.24f;
 	Mango.TipHeight = FVector2f(-0.55f, 0.75f);
 	Mango.Dark = FLinearColor(0.34f, 0.42f, 0.32f);
 	Mango.Light = FLinearColor(0.86f, 0.94f, 0.8f);
-	Save(EMapMesh::TreeBroad, TEXT("SM_BD_TreeBroad"), [&Mango](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Mango, LOD); }, TrunkShape(36.f, 300.f), TreeLODs);
+	Save(EMapMesh::TreeBroad, TEXT("SM_BD_TreeBroad"), [&Mango](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Mango, LOD); }, TrunkShape(42.f, 360.f), TreeLODs);
+	// A younger mango, not a sapling: about 8.5 m tall, 8.5 m across.
 	FTreeShape YoungMango = Mango;
-	YoungMango.CrownWidth = 540.f;
-	YoungMango.CrownHeight = 430.f;
-	YoungMango.TrunkHeight = 160.f;
-	YoungMango.TrunkRadius = 20.f;
+	YoungMango.CrownWidth = 850.f;
+	YoungMango.CrownHeight = 620.f;
+	YoungMango.TrunkHeight = 230.f;
+	YoungMango.TrunkRadius = 30.f;
 	YoungMango.Limbs = 4;
-	YoungMango.Cards = 130;
-	YoungMango.CardSize = 135.f;
+	YoungMango.Cards = 210;
+	YoungMango.CardSize = 170.f;
 	YoungMango.Seed = 3;
-	Save(EMapMesh::TreeBroad2, TEXT("SM_BD_TreeBroad2"), [&YoungMango](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, YoungMango, LOD); }, TrunkShape(22.f, 200.f), TreeLODs);
+	Save(EMapMesh::TreeBroad2, TEXT("SM_BD_TreeBroad2"), [&YoungMango](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, YoungMango, LOD); }, TrunkShape(32.f, 280.f), TreeLODs);
 
 	// The mast tree: tall and narrow as a cypress, drooping leaves; a young one.
-	Save(EMapMesh::TreeBroad3, TEXT("SM_BD_TreeBroad3"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildColumnTree(Mesh, 1500.f, 330.f, 5, LOD); }, TrunkShape(26.f, 1300.f), TreeLODs);
-	Save(EMapMesh::TreeColumn2, TEXT("SM_BD_TreeColumn2"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildColumnTree(Mesh, 880.f, 220.f, 7, LOD); }, TrunkShape(17.f, 760.f), TreeLODs);
+	Save(EMapMesh::TreeBroad3, TEXT("SM_BD_TreeBroad3"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildColumnTree(Mesh, 1500.f, 430.f, 5, LOD); }, TrunkShape(30.f, 1300.f), TreeLODs);
+	Save(EMapMesh::TreeColumn2, TEXT("SM_BD_TreeColumn2"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildColumnTree(Mesh, 1150.f, 350.f, 7, LOD); }, TrunkShape(24.f, 1000.f), TreeLODs);
 
 	// The rain tree: a tall bare trunk under a wide, flat umbrella of fine leaves; a young one, half the spread.
 	FTreeShape Rain;
-	Rain.CrownWidth = 1450.f;
-	Rain.CrownHeight = 430.f;
-	Rain.TrunkHeight = 620.f;
-	Rain.TrunkRadius = 44.f;
+	// A rain tree: a wide umbrella about 18 m across on a tall trunk, some 13 m up.
+	Rain.CrownWidth = 1800.f;
+	Rain.CrownHeight = 560.f;
+	Rain.TrunkHeight = 720.f;
+	Rain.TrunkRadius = 52.f;
 	Rain.Limbs = 6;
-	Rain.Cards = 250;
-	Rain.CardSize = 260.f;
+	Rain.Cards = 320;
+	Rain.CardSize = 300.f;
 	Rain.TipHeight = FVector2f(-0.1f, 0.4f);
 	Rain.ClumpSize = 0.17f;
 	Rain.Region = AtlasFine;
 	Rain.Dark = FLinearColor(0.48f, 0.53f, 0.43f);
 	Rain.Light = FLinearColor(1.f, 1.f, 0.85f);
 	Rain.Seed = 2;
-	Save(EMapMesh::TreeRain, TEXT("SM_BD_TreeRain"), [&Rain](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Rain, LOD); }, TrunkShape(46.f, 620.f), TreeLODs);
+	Save(EMapMesh::TreeRain, TEXT("SM_BD_TreeRain"), [&Rain](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Rain, LOD); }, TrunkShape(54.f, 720.f), TreeLODs);
+	// A younger rain tree, about 10 m tall and 12.5 m across.
 	FTreeShape YoungRain = Rain;
-	YoungRain.CrownWidth = 820.f;
-	YoungRain.CrownHeight = 320.f;
-	YoungRain.TrunkHeight = 400.f;
-	YoungRain.TrunkRadius = 26.f;
+	YoungRain.CrownWidth = 1250.f;
+	YoungRain.CrownHeight = 460.f;
+	YoungRain.TrunkHeight = 540.f;
+	YoungRain.TrunkRadius = 36.f;
 	YoungRain.Limbs = 5;
-	YoungRain.Cards = 150;
-	YoungRain.CardSize = 200.f;
+	YoungRain.Cards = 230;
+	YoungRain.CardSize = 250.f;
 	YoungRain.Seed = 6;
-	Save(EMapMesh::TreeRain2, TEXT("SM_BD_TreeRain2"), [&YoungRain](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, YoungRain, LOD); }, TrunkShape(28.f, 400.f), TreeLODs);
+	Save(EMapMesh::TreeRain2, TEXT("SM_BD_TreeRain2"), [&YoungRain](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, YoungRain, LOD); }, TrunkShape(38.f, 540.f), TreeLODs);
 
 	// The west island's garden trees: a cherry in blossom, a Japanese maple in red, a Japanese black pine.
 	FTreeShape Cherry;
-	Cherry.CrownWidth = 960.f;
-	Cherry.CrownHeight = 470.f;
-	Cherry.TrunkHeight = 230.f;
-	Cherry.TrunkRadius = 24.f;
+	Cherry.CrownWidth = 1000.f;
+	Cherry.CrownHeight = 520.f;
+	Cherry.TrunkHeight = 260.f;
+	Cherry.TrunkRadius = 26.f;
 	Cherry.Limbs = 5;
 	Cherry.Cards = 240;
 	Cherry.CardSize = 150.f;
@@ -1303,12 +1307,12 @@ bool IronveilMapFoliage::BuildPlants(UTexture2D* Macro, IronveilMapArt::FLibrary
 	Cherry.Light = FLinearColor(1.f, 0.88f, 0.92f);
 	Cherry.Bark = FLinearColor(0.52f, 0.42f, 0.4f);
 	Cherry.Seed = 21;
-	Save(EMapMesh::Cherry, TEXT("SM_BD_Cherry"), [&Cherry](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Cherry, LOD); }, TrunkShape(25.f, 260.f), TreeLODs);
+	Save(EMapMesh::Cherry, TEXT("SM_BD_Cherry"), [&Cherry](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Cherry, LOD); }, TrunkShape(27.f, 290.f), TreeLODs);
 	FTreeShape Maple;
-	Maple.CrownWidth = 720.f;
-	Maple.CrownHeight = 540.f;
-	Maple.TrunkHeight = 200.f;
-	Maple.TrunkRadius = 20.f;
+	Maple.CrownWidth = 800.f;
+	Maple.CrownHeight = 600.f;
+	Maple.TrunkHeight = 230.f;
+	Maple.TrunkRadius = 22.f;
 	Maple.Limbs = 5;
 	Maple.Cards = 220;
 	Maple.CardSize = 140.f;
@@ -1318,8 +1322,8 @@ bool IronveilMapFoliage::BuildPlants(UTexture2D* Macro, IronveilMapArt::FLibrary
 	Maple.Light = FLinearColor(1.f, 0.52f, 0.17f);
 	Maple.Bark = FLinearColor(0.5f, 0.45f, 0.42f);
 	Maple.Seed = 23;
-	Save(EMapMesh::Maple, TEXT("SM_BD_Maple"), [&Maple](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Maple, LOD); }, TrunkShape(21.f, 230.f), TreeLODs);
-	Save(EMapMesh::Pine, TEXT("SM_BD_Pine"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildPineTree(Mesh, 1.f, 25, LOD); }, TrunkShape(28.f, 500.f), TreeLODs);
+	Save(EMapMesh::Maple, TEXT("SM_BD_Maple"), [&Maple](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardTree(Mesh, Maple, LOD); }, TrunkShape(23.f, 260.f), TreeLODs);
+	Save(EMapMesh::Pine, TEXT("SM_BD_Pine"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildPineTree(Mesh, 1.25f, 25, LOD); }, TrunkShape(34.f, 620.f), TreeLODs);
 
 	Save(EMapMesh::Palm, TEXT("SM_BD_Palm"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardPalm(Mesh, LOD); }, TrunkShape(20.f, 450.f), TreeLODs);
 	Save(EMapMesh::Palm2, TEXT("SM_BD_Palm2"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardPalm(Mesh, LOD, /*bTall*/ true); }, TrunkShape(20.f, 560.f), TreeLODs);
@@ -1328,6 +1332,27 @@ bool IronveilMapFoliage::BuildPlants(UTexture2D* Macro, IronveilMapArt::FLibrary
 	Save(EMapMesh::Bush, TEXT("SM_BD_Bush"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardBush(Mesh, LOD); }, {}, BushLODs);
 	Save(EMapMesh::Bush2, TEXT("SM_BD_Bush2"), [](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildCardBush(Mesh, LOD, /*bWide*/ true); }, {}, BushLODs);
 	return bOk;
+}
+
+double IronveilMapFoliage::CrownRadius(EMapMesh Kind)
+{
+	switch (Kind)
+	{
+	case EMapMesh::TreeBroad: return 5.75;
+	case EMapMesh::TreeBroad2: return 4.25;
+	case EMapMesh::TreeBroad3: return 2.15;
+	case EMapMesh::TreeColumn2: return 1.75;
+	case EMapMesh::TreeRain: return 9.0;
+	case EMapMesh::TreeRain2: return 6.25;
+	case EMapMesh::Cherry: return 5.0;
+	case EMapMesh::Maple: return 4.0;
+	case EMapMesh::Pine: return 3.8;
+	case EMapMesh::Palm:
+	case EMapMesh::Palm2: return 3.5;
+	case EMapMesh::Bamboo: return 2.0;
+	case EMapMesh::Mangrove: return 2.5;
+	default: return 1.0;
+	}
 }
 
 bool IronveilMapFoliage::BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*>& OutMeshes)

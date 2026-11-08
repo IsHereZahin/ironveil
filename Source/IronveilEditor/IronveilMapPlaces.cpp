@@ -3,6 +3,7 @@
 #include "Engine/StaticMesh.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapCompounds.h"
+#include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
@@ -578,7 +579,7 @@ namespace
 			}
 		}
 		const FVector2D BigTree(247.0, 1272.0);
-		Kit.Mesh(EMapMesh::TreeRain, FTransform(FRotator(0.f, 40.f, 0.f), Kit.Geography.GroundAt(BigTree, -15.f), FVector(1.45f)), EMapCollision::Block, EMapCull::Tree);
+		Kit.Mesh(EMapMesh::TreeRain, FTransform(FRotator(0.f, 40.f, 0.f), Kit.Geography.GroundAt(BigTree, -15.f), FVector(1.12f)), EMapCollision::Block, EMapCull::Tree);
 		Kit.Marks.AddDot(BigTree, 9.f, TreeMark);
 		Kit.Reserve(BigTree, FVector2D(1.5), 0.f, 0.5);
 
@@ -587,7 +588,7 @@ namespace
 		School.Center = FVector2D(214.0, 1208.0);
 		School.Yaw = FaceNorth;
 		School.Width = 2000.f;
-		School.Depth = 800.f;
+		School.Depth = 900.f;
 		School.Floors = 2;
 		School.Wall = EMapSurface::PlasterOchre;
 		School.Trim = EMapSurface::PlasterWhite;
@@ -658,10 +659,11 @@ namespace
 			{
 				const double Angle = UE_TWO_PI * (Index + Random.FRandRange(0.f, 0.6f)) / UE_ARRAY_COUNT(Grove) + ParaIndex;
 				const FVector2D Tree = Para.Yard + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Random.FRandRange(34.0, 42.0);
-				if (Kit.IsFree(Tree, 1.5) && !Kit.Geography.IsWater(Tree, 20.f) && Kit.Geography.RoadDistance(Tree) > 2.5 && !FGeo::IsPaddy(Tree))
+				if (Kit.IsFree(Tree, 1.5) && !Kit.Geography.IsWater(Tree, 20.f) && Kit.Geography.RoadDistance(Tree) > 2.5 && !FGeo::IsPaddy(Tree)
+					&& Kit.ClearOfStructures(Tree, IronveilMapFoliage::CrownRadius(Grove[Index]) * 0.8))
 				{
 					const bool bSolid = Grove[Index] != EMapMesh::Bush2;
-					Kit.Mesh(Grove[Index], FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(Tree, -15.f), FVector(Random.FRandRange(0.85f, 1.1f))),
+					Kit.Mesh(Grove[Index], FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(Tree, -15.f), FVector(Random.FRandRange(0.95f, 1.12f))),
 						bSolid ? EMapCollision::Block : EMapCollision::None, bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
 					Kit.Marks.AddDot(Tree, 3.5f, TreeMark);
 					Kit.Reserve(Tree, FVector2D(1.0, 1.0), 0.f, 0.5);
@@ -731,8 +733,8 @@ namespace
 			{ { 490.0, 1395.0 }, FaceSouth, 2200.f, 900.f, 1, EMapSurface::Concrete, EMapSurface::PaintGreen, EMapSurface::TinRust, FBuildingSpec::ERoof::Gable, ELootTier::Good, 3 },
 			{ { 455.0, 1430.0 }, FaceSouth, 1800.f, 1000.f, 2, EMapSurface::PlasterCream, EMapSurface::PlasterWhite, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Medium, 2 },
 			{ { 492.0, 1430.0 }, FaceSouth, 1600.f, 1000.f, 2, EMapSurface::PlasterWhite, EMapSurface::PaintGreen, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Best, 2 },
-			{ { 545.0, 1385.0 }, FaceSouth, 900.f, 720.f, 1, EMapSurface::PlasterCream, EMapSurface::PaintGreen, EMapSurface::TinRed, FBuildingSpec::ERoof::Flat, ELootTier::Good, 1 },
-			{ { 548.0, 1420.0 }, FaceWest, 1000.f, 800.f, 1, EMapSurface::ConcreteDark, EMapSurface::PaintGreen, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Best, 2 },
+			{ { 545.0, 1385.0 }, FaceSouth, 900.f, 900.f, 1, EMapSurface::PlasterCream, EMapSurface::PaintGreen, EMapSurface::TinRed, FBuildingSpec::ERoof::Flat, ELootTier::Good, 1 },
+			{ { 548.0, 1420.0 }, FaceWest, 1000.f, 900.f, 1, EMapSurface::ConcreteDark, EMapSurface::PaintGreen, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Best, 2 },
 		};
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Blocks); ++Index)
 		{
@@ -821,10 +823,11 @@ namespace
 			for (const double Y : { 1364.0, 1382.0 })
 			{
 				const FVector2D P(X + Random.FRandRange(-1.0, 1.0), Y);
-				if (Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 2.0)
+				const EMapMesh Kind = Y < Center.Y ? EMapMesh::TreeRain2 : EMapMesh::TreeBroad;
+				if (Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 2.0 && Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Kind) * 0.8))
 				{
-					Kit.Mesh(Y < Center.Y ? EMapMesh::TreeRain : EMapMesh::TreeBroad, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f),
-						FVector(Random.FRandRange(0.75f, 0.9f))), EMapCollision::Block, EMapCull::Tree);
+					Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f),
+						FVector(Random.FRandRange(0.92f, 1.05f))), EMapCollision::Block, EMapCull::Tree);
 					Kit.Marks.AddDot(P, 4.f, TreeMark);
 					Kit.Reserve(P, FVector2D(1.0), 0.f, 0.5);
 				}
@@ -833,9 +836,10 @@ namespace
 		for (int32 Index = 0; Index < 5; ++Index)
 		{
 			const FVector2D P(352.0 + Index * 14.0 + Random.FRandRange(-2.0, 2.0), 1423.0 + Random.FRandRange(-2.0, 2.0));
-			if (Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 2.0)
+			const EMapMesh Kind = Index % 2 ? EMapMesh::TreeBroad2 : EMapMesh::TreeBroad;
+			if (Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 2.0 && Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Kind) * 0.8))
 			{
-				Kit.Mesh(Index % 2 ? EMapMesh::TreeBroad2 : EMapMesh::TreeBroad, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f)),
+				Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f)),
 					EMapCollision::Block, EMapCull::Tree);
 				Kit.Marks.AddDot(P, 4.f, TreeMark);
 				Kit.Reserve(P, FVector2D(1.0), 0.f, 0.5);
@@ -979,10 +983,10 @@ namespace
 		Office.MapColor = RoofColor(Office.Roof);
 		Building(Kit, Office);
 		StairTower(Kit, FVector2D(350.0, 505.0), 15.f, 1500.f, EMapSurface::Wood, EMapSurface::TinGreen, ELootTier::Medium, 3601);
-		const TArray<FVector> MainWalk = Walkway(Kit, { { 420.0, 552.0 }, { 395.0, 535.0 }, { 370.0, 515.0 }, { 358.0, 511.0 } }, 160.f, 110.f, EMapSurface::Wood, EMapSurface::WoodDark, -1.f,
+		const TArray<FVector> MainWalk = Walkway(Kit, { { 420.0, 549.0 }, { 395.0, 535.0 }, { 370.0, 515.0 }, { 358.0, 511.0 } }, 200.f, 110.f, EMapSurface::Wood, EMapSurface::WoodDark, -1.f,
 			{ { 395.0, 535.0 } });
-		const TArray<FVector> EastWalk = Walkway(Kit, { { 430.0, 552.0 }, { 470.0, 530.0 }, { 505.0, 505.0 } }, 160.f, 110.f, EMapSurface::Wood, EMapSurface::WoodDark);
-		const TArray<FVector> SouthWalk = Walkway(Kit, { { 395.0, 535.0 }, { 405.0, 483.0 } }, 140.f, 100.f, EMapSurface::Wood, EMapSurface::WoodDark, DeckNear(MainWalk, FVector2D(395.0, 535.0)));
+		const TArray<FVector> EastWalk = Walkway(Kit, { { 431.0, 549.0 }, { 470.0, 530.0 }, { 505.0, 505.0 } }, 200.f, 110.f, EMapSurface::Wood, EMapSurface::WoodDark);
+		const TArray<FVector> SouthWalk = Walkway(Kit, { { 395.0, 535.0 }, { 405.0, 483.0 } }, 180.f, 100.f, EMapSurface::Wood, EMapSurface::WoodDark, DeckNear(MainWalk, FVector2D(395.0, 535.0)));
 		// Loot on the walkways' decks: the middle of the west one, the far ends of the others.
 		for (const FVector& Deck : { MainWalk[MainWalk.Num() / 3], EastWalk.Last(), SouthWalk.Last() })
 		{
@@ -1078,10 +1082,12 @@ namespace
 			for (double X = 1365.0; X < 1545.0; X += 28.0)
 			{
 				const FVector2D P(X + Random.FRandRange(-8.0, 8.0), Y + Random.FRandRange(-8.0, 8.0));
-				if (Random.FRand() < 0.22f && Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 4.0 && !Kit.Geography.IsWater(P, 60.f))
+				const EMapMesh Kind = Random.FRand() < 0.5f ? EMapMesh::TreeRain : EMapMesh::TreeRain2;
+				if (Random.FRand() < 0.22f && Kit.IsFree(P, 2.0) && Kit.Geography.RoadDistance(P) > 4.0 && !Kit.Geography.IsWater(P, 60.f)
+					&& Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Kind) * 0.8))
 				{
-					Kit.Mesh(Random.FRand() < 0.5f ? EMapMesh::TreeRain : EMapMesh::TreeRain2, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -10.f),
-						FVector(Random.FRandRange(0.8f, 1.05f))), EMapCollision::Block, EMapCull::Tree);
+					Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -10.f),
+						FVector(Random.FRandRange(0.95f, 1.12f))), EMapCollision::Block, EMapCull::Tree);
 					Kit.Marks.AddDot(P, 6.f, TreeMark);
 					Kit.Reserve(P, FVector2D(1.0), 0.f, 0.0);
 				}
@@ -1121,7 +1127,7 @@ namespace
 			constexpr float Roof = 740.f;
 			constexpr float StairY = 1450.f;
 			constexpr float StairX = 1600.f;
-			constexpr float StairWide = 140.f;
+			constexpr float StairWide = 180.f;
 			const float Run = StairRun(Roof);
 			Stairs(Kit, Frame.Child(FVector(StairX, StairY, 0.f), 0.f), FVector::ZeroVector, Roof, StairWide, EMapSurface::Concrete, 20.f, 28.f, EStairRail::Both, EMapSurface::Metal);
 			const float OpenFrom = StairX + 20.f * 28.f;
@@ -1312,8 +1318,8 @@ namespace
 		// The stairs up to the wall-walk: against the north and south walls, each arriving on a landing level with the
 		// walk, where the walk's inner lip is left open.
 		const float StairRun = IronveilMapBuild::StairRun(H);
-		constexpr float StairWide = 150.f;
-		constexpr float LandingLength = 160.f;
+		constexpr float StairWide = 180.f;
+		constexpr float LandingLength = 180.f;
 		auto FortWall = [&](const FMapFrame& Along, float Start, float Length, float Y, const TArray<FMapOpening>& Openings, float Outward, float LipGapAt = -1.f)
 		{
 			Wall(Kit, Along, EMapSurface::BrickRed, EMapSurface::BrickRed, Start, Length, Y, -60.f, H + 60.f, Openings, Outward, T);
@@ -1605,11 +1611,12 @@ namespace
 				constexpr float DeckTop = 800.f;
 				constexpr float DeckEdge = 194.f;
 				// Clear of the end bulkhead at the cut's start (X = -1000), with a landing before the first step.
-				constexpr float StairX = -870.f;
-				constexpr float StairY = 255.f;
-				constexpr float StairWide = 110.f;
+				constexpr float StairX = -800.f;
+				constexpr float StairY = DeckEdge + 6.f + 90.f;
+				constexpr float StairWide = 180.f;
 				const float Top = StairX + Stairs(Kit, Frame, FVector(StairX, StairY, 60.f), DeckTop - 60.f, StairWide, EMapSurface::RustDark, 20.f, 28.f, EStairRail::Both, EMapSurface::RustDark);
-				constexpr float Landing = 120.f;
+				// As long as the stair is wide, so two can turn off it on to the deck together.
+				constexpr float Landing = 200.f;
 				Kit.Box(Frame, EMapSurface::RustDark, FVector(Top + Landing * 0.5f, (DeckEdge + StairY + StairWide * 0.5f) * 0.5f, DeckTop - 15.f),
 					FVector(Landing, StairY + StairWide * 0.5f - DeckEdge + 10.f, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 				Railing(Kit, Frame, FVector(Top, StairY + StairWide * 0.5f - 4.f, DeckTop), FVector(Top + Landing, StairY + StairWide * 0.5f - 4.f, DeckTop), EMapSurface::RustDark);
@@ -1619,7 +1626,8 @@ namespace
 				// Steps up from the mud on the cut side to the floor (its edge at Y = 824), where the ground falls away
 				// from under the hull; then in, up the stair and out on to the deck.
 				const FMapFrame FloorFrame = Frame.Child(FVector(0.f, 0.f, 60.f), 0.f);
-				const float InX = StairX - 60.f;
+				// In through the cut well clear of the end bulkhead (X = -1000), two abreast.
+				const float InX = StairX - 70.f;
 				const float StepsRun = DoorSteps(Kit, FloorFrame, InX, 830.f, 1.f, 300.f, EMapSurface::RustDark);
 				Kit.Route(FString::Printf(TEXT("Ship hull (%.0f, %.0f): in through the cut and up to the half deck"), Hull.Center.X, Hull.Center.Y),
 					{ OutsideDoor(Kit, FloorFrame, InX, 830.f, 1.f, StepsRun), FloorFrame.World(FVector(InX, StairY, 0.f)), FloorFrame.World(FVector(StairX - 40.f, StairY, 0.f)),
@@ -2210,9 +2218,15 @@ namespace
 							Kind = Roll < 0.35f ? EMapMesh::TreeBroad : (Roll < 0.65f ? EMapMesh::TreeRain : (Roll < 0.88f ? EMapMesh::TreeBroad3 : EMapMesh::Palm));
 						}
 						const bool bTree = true;
-						Kit.Mesh(PlantVariant(Kind, P), FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f), FVector(Random.FRandRange(0.8f, 1.15f))),
+						const EMapMesh Variant = PlantVariant(Kind, P);
+						const float Scale = Random.FRandRange(0.92f, 1.12f);
+						if (!Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8))
+						{
+							continue;
+						}
+						Kit.Mesh(Variant, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f), FVector(Scale)),
 							bTree ? EMapCollision::Block : EMapCollision::None, bTree ? EMapCull::Tree : EMapCull::Small, nullptr, bTree);
-						Kit.Marks.AddDot(P, Kind == EMapMesh::TreeRain ? 6.f : 4.f, TreeMark);
+						Kit.Marks.AddDot(P, static_cast<float>(IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8), TreeMark);
 						Kit.Reserve(P, FVector2D(1.0), 0.f, 1.0);
 						++Planted;
 					}
@@ -2264,7 +2278,7 @@ namespace
 				const bool bMountain = P.X > 1130.0 && P.Y > 430.0 && P.Y < 1120.0 && Height > 1500.f;
 
 				EMapMesh Kind = EMapMesh::Count;
-				float Scale = Random.FRandRange(0.85f, 1.15f);
+				float Scale = Random.FRandRange(0.92f, 1.15f);
 				const bool bSlope = Geo.SlopeAt(P) > 0.1f;
 				if ((bSlope || bMountain) && !bVillage && Roll > 0.93)
 				{
@@ -2326,11 +2340,15 @@ namespace
 				const bool bSolid = bTree || Kind == EMapMesh::Rock;
 				const float Tilt = Kind == EMapMesh::Palm ? Random.FRandRange(-6.f, 6.f) : 0.f;
 				const float Sink = Kind == EMapMesh::Mangrove ? -10.f : -15.f;
+				const EMapMesh Variant = PlantVariant(Kind, P);
+				if (bTree && !Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8))
+				{
+					continue;
+				}
 				const FVector Base(FGeo::ToWorld2D(P), (Kind == EMapMesh::Mangrove ? FMath::Max(Height, -50.f) : Height) + Sink);
-				Kit.Mesh(PlantVariant(Kind, P), FTransform(FRotator(Tilt, Random.FRandRange(0.f, 360.f), 0.f), Base, FVector(Scale)), bSolid ? EMapCollision::Block : EMapCollision::None,
+				Kit.Mesh(Variant, FTransform(FRotator(Tilt, Random.FRandRange(0.f, 360.f), 0.f), Base, FVector(Scale)), bSolid ? EMapCollision::Block : EMapCollision::None,
 					bTree ? EMapCull::Tree : EMapCull::Small, nullptr, bTree);
-				const float Crown = Kind == EMapMesh::TreeRain ? 7.f : (Kind == EMapMesh::TreeBroad || Kind == EMapMesh::Cherry ? 4.5f : (Kind == EMapMesh::Mangrove || Kind == EMapMesh::Maple
-					|| Kind == EMapMesh::Pine ? 3.f : (Kind == EMapMesh::Palm ? 3.f : (Kind == EMapMesh::TreeBroad3 ? 1.8f : 1.5f))));
+				const float Crown = bTree ? static_cast<float>(IronveilMapFoliage::CrownRadius(Variant) * 0.8) : (Kind == EMapMesh::Rock ? 1.5f : 1.2f);
 				Kit.Marks.AddDot(P, Crown * Scale, Kind == EMapMesh::Rock ? FLinearColor(0.5f, 0.5f, 0.48f) : TreeMark);
 				++Placed;
 			}

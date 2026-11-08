@@ -1,6 +1,7 @@
 #include "IronveilMapPalace.h"
 
 #include "IronveilEditorAssets.h"
+#include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
@@ -381,12 +382,13 @@ namespace IronveilMapPalaceDetail
 				for (int32 Tree = 0; Tree < Trees; ++Tree)
 				{
 					const FVector2D T = P + FVector2D(Random.FRandRange(-4.5, 4.5), Random.FRandRange(-4.5, 4.5));
-					if (!Kit.IsFree(T, 1.5) || Kit.Geography.RoadDistance(T) < 4.0)
+					const EMapMesh Kind = Kinds[Random.RandRange(0, 3)];
+					if (!Kit.IsFree(T, 1.5) || Kit.Geography.RoadDistance(T) < 4.0 || !Kit.ClearOfStructures(T, IronveilMapFoliage::CrownRadius(Kind) * 0.8))
 					{
 						continue;
 					}
-					Kit.Mesh(Kinds[Random.RandRange(0, 3)], FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(T, -15.f),
-						FVector(Random.FRandRange(0.8f, 1.05f))), EMapCollision::Block, EMapCull::Tree, nullptr, true);
+					Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(T, -15.f),
+						FVector(Random.FRandRange(0.95f, 1.12f))), EMapCollision::Block, EMapCull::Tree, nullptr, true);
 					Kit.Marks.AddDot(T, 4.f, FLinearColor(0.3f, 0.45f, 0.25f));
 					Kit.Reserve(T, FVector2D(1.0), 0.f, 0.5);
 				}
@@ -556,7 +558,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 	struct FStaff { FVector2D Offset; float Width; float Depth; int32 Floors; FBuildingSpec::ERoof Roof; EMapSurface Wall; EMapSurface RoofLook; };
 	const FStaff Staff[] = {
 		{ { -60.0, 40.0 }, 1200.f, 850.f, 2, FBuildingSpec::ERoof::Flat, EMapSurface::PlasterCream, EMapSurface::Concrete },
-		{ { -62.0, -4.0 }, 1000.f, 800.f, 2, FBuildingSpec::ERoof::Gable, EMapSurface::PlasterWhite, EMapSurface::RoofTile },
+		{ { -62.0, -4.0 }, 1000.f, 900.f, 2, FBuildingSpec::ERoof::Gable, EMapSurface::PlasterWhite, EMapSurface::RoofTile },
 		{ { -60.0, -44.0 }, 1100.f, 750.f, 1, FBuildingSpec::ERoof::Gable, EMapSurface::PlasterOchre, EMapSurface::RoofTile },
 	};
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Staff); ++Index)

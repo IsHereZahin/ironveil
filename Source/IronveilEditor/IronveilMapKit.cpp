@@ -436,6 +436,53 @@ void FIronveilMapKit::Footprint(const FVector2D& CenterMetres, const FVector2D& 
 {
 	Reserve(CenterMetres, HalfSizeMetres, Yaw);
 	Marks.AddRect(CenterMetres, HalfSizeMetres, 90.f - Yaw, MapColor);
+	FReserved Entry;
+	Entry.Center = FIronveilMapGeography::Shifted(CenterMetres);
+	Entry.HalfSize = HalfSizeMetres;
+	const FVector2D Axis = YawToMetres(Yaw);
+	Entry.Cos = Axis.X;
+	Entry.Sin = Axis.Y;
+	const int32 Index = Structures.Add(Entry);
+	const double Reach = Entry.HalfSize.Size();
+	const FIntPoint Min = ReserveCellOf(Entry.Center - FVector2D(Reach));
+	const FIntPoint Max = ReserveCellOf(Entry.Center + FVector2D(Reach));
+	for (int32 X = Min.X; X <= Max.X; ++X)
+	{
+		for (int32 Y = Min.Y; Y <= Max.Y; ++Y)
+		{
+			StructureCells.FindOrAdd(FIntPoint(X, Y)).Add(Index);
+		}
+	}
+}
+
+bool FIronveilMapKit::ClearOfStructures(const FVector2D& Design, double Clearance) const
+{
+	const FVector2D Metres = FIronveilMapGeography::Shifted(Design);
+	const FIntPoint Min = ReserveCellOf(Metres - FVector2D(Clearance));
+	const FIntPoint Max = ReserveCellOf(Metres + FVector2D(Clearance));
+	for (int32 X = Min.X; X <= Max.X; ++X)
+	{
+		for (int32 Y = Min.Y; Y <= Max.Y; ++Y)
+		{
+			const TArray<int32>* Candidates = StructureCells.Find(FIntPoint(X, Y));
+			if (!Candidates)
+			{
+				continue;
+			}
+			for (const int32 Index : *Candidates)
+			{
+				const FReserved& Entry = Structures[Index];
+				const FVector2D Offset = Metres - Entry.Center;
+				const double Along = FMath::Max(FMath::Abs(Offset.X * Entry.Cos + Offset.Y * Entry.Sin) - Entry.HalfSize.X, 0.0);
+				const double Across = FMath::Max(FMath::Abs(-Offset.X * Entry.Sin + Offset.Y * Entry.Cos) - Entry.HalfSize.Y, 0.0);
+				if (Along * Along + Across * Across < Clearance * Clearance)
+				{
+					return false;
+				}
+			}
+		}
+	}
+	return true;
 }
 
 int32 FIronveilMapKit::NumInstances() const
@@ -845,15 +892,17 @@ namespace IronveilMapKitDetail
 		/** The first flight climbs on the -X side (else on the +X side). */
 		bool bFirstOnLeft = true;
 
-		static constexpr float FlightWidth = 110.f;
+		/** Wide enough for two players abreast, up or down, or passing each other. */
+		static constexpr float FlightWidth = 180.f;
 		static constexpr float Spine = 20.f;
 		static constexpr float SideWall = 15.f;
-		static constexpr float HalfLanding = 120.f;
+		/** As deep as a flight is wide, so two can turn on it together. */
+		static constexpr float HalfLanding = 180.f;
 		static constexpr float Tread = 28.f;
-		/** Clear floor kept in front of the core on every storey: room to turn from one flight to the next. */
-		static constexpr float Approach = 150.f;
+		/** Clear floor kept in front of the core on every storey: room for two to turn from one flight to the next. */
+		static constexpr float Approach = 200.f;
 		/** Never closer than this to a side wall, so the core never stands in a corner. */
-		static constexpr float SideClearance = 110.f;
+		static constexpr float SideClearance = 120.f;
 
 		float InnerHalf() const { return FlightWidth + Spine * 0.5f; }
 		float OuterHalf() const { return InnerHalf() + SideWall; }
@@ -1261,6 +1310,15 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			Way.Add(FVector(Core.FirstX(), Core.LandingY(), Z + FH * 0.5f));
 			Way.Add(FVector(Core.SecondX(), Core.LandingY(), Z + FH * 0.5f));
 			Way.Add(FVector(Core.SecondX(), Core.FrontY - 70.f, Z + FH));
+		}
+		for (int32 Floor = 0; Floor < StairFloors; ++Floor)
+		{
+			const float Z = Floor * FH;
+			const float Out = Core.FrontY - FStairCore::Approach * 0.5f;
+			Kit.Route(FString::Printf(TEXT("%s: stairs from floor %d, two abreast"), *Name, Floor),
+				{ Frame.World(FVector(Core.FirstX(), Out, Z)), Frame.World(FVector(Core.FirstX(), Core.FrontY - 10.f, Z)), Frame.World(FVector(Core.FirstX(), Core.LandingY(), Z + FH * 0.5f)),
+				  Frame.World(FVector(Core.SecondX(), Core.LandingY(), Z + FH * 0.5f)), Frame.World(FVector(Core.SecondX(), Core.FrontY - 10.f, Z + FH)),
+				  Frame.World(FVector(Core.SecondX(), Out, Z + FH)) });
 		}
 		if (bRoofHut)
 		{
@@ -1809,11 +1867,12 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 {
 	using namespace IronveilMapKitDetail;
 	FRandomStream Random(Seed);
-	constexpr float Outer = 520.f;
 	constexpr float T = WallThickness;
-	constexpr float Inner = Outer * 0.5f - T;
-	constexpr float Lane = 100.f;
+	/** Each flight two players wide, a corner landing as wide again at each end of it. */
+	constexpr float Lane = 180.f;
 	constexpr int32 StepsPerFlight = 10;
+	constexpr float Inner = Lane + StepsPerFlight * StepDepth * 0.5f;
+	constexpr float Outer = (Inner + T) * 2.f;
 	constexpr float FlightRise = StepsPerFlight * StepRise;
 	float Lowest = 0.f;
 	const float Highest = GroundUnder(Kit, CenterMetres, Yaw, Outer, Outer, Lowest);
@@ -1848,7 +1907,7 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 	};
 	const float DoorFace = Outer * 0.5f + 10.f;
 	const float DoorRise = -GroundAt(Side, FVector2D(0.f, DoorFace + 100.f));
-	const float DoorSteps = EntranceSteps(Kit, Side, 0.f, DoorFace, 1.f, 170.f, DoorRise, EMapSurface::ConcreteDark);
+	const float DoorSteps = EntranceSteps(Kit, Side, 0.f, DoorFace, 1.f, 230.f, DoorRise, EMapSurface::ConcreteDark);
 
 	// Flights round the inside along the walls, each a lane wide, with a landing in each corner. Flight N runs along
 	// side N % 4 from one corner to the next; Inward points from that wall toward the middle, open down the shaft,
@@ -1928,6 +1987,9 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 		Way.Add(Frame.World(FVector(Off.X, Off.Y, Deck)));
 	}
 	Way.Add(Frame.World(FVector(0.f, 0.f, Deck)));
+	// Inside, from the foot of the first flight to the lookout: two abreast (the door is one player wide).
+	TArray<FVector> Abreast(Way.GetData() + 1, Way.Num() - 1);
+	Kit.Route(PlaceName(TEXT("Stair tower"), CenterMetres) + TEXT(": up to the lookout, two abreast"), MoveTemp(Abreast));
 	Kit.Route(PlaceName(TEXT("Stair tower"), CenterMetres) + TEXT(": in and up to the lookout"), MoveTemp(Way));
 }
 

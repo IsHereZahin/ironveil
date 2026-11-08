@@ -10,11 +10,12 @@ class UTexture2D;
 
 /**
  * The Bengal Delta's plants, made in code under ArtRoot:
- * - T_BD_LeafAtlas: leaves drawn per pixel with alpha (a broadleaf cluster, fine rain-tree leaflets, bamboo sprays, a
- *   palm frond and a banana leaf) and T_BD_Bark;
+ * - T_BD_LeafAtlas: leaves drawn per pixel with alpha (broadleaf clusters, blossom, maple leaves, fine rain-tree
+ *   leaflets, bamboo sprays, a palm frond) and T_BD_Bark;
  * - M_BD_Leaves (masked, two-sided), M_BD_Bark and M_BD_Grass (vertex colours), all swaying in one wind, and the grass
  *   fading into the ground at the edge of its ring;
- * - trees, bushes, palms, bamboo, mangroves, banana plants and tea rows as branches under leaf cards, three LODs each;
+ * - trees (three designs grown and younger, and the island's cherry, maple and pine), bushes, palms, bamboo and
+ *   mangroves as branches under leaf cards, three LODs each;
  * - the ground cover clumps (short grass, tall grass, flowers, reeds) scattered at run time by AIronveilGroundCover.
  */
 namespace IronveilMapFoliage
@@ -29,8 +30,14 @@ namespace IronveilMapFoliage
 		Count
 	};
 
-	/** Builds the textures, materials and plant meshes into Out.Meshes (trees, palm, banana, bamboo, mangrove, bush, tea rows). */
+	/** Builds the textures, materials and plant meshes into Out.Meshes (trees, palms, bamboo, mangrove, bushes). */
 	bool BuildPlants(UTexture2D* Macro, IronveilMapArt::FLibrary& Out);
+
+	/**
+	 * How far a plant's crown reaches from its trunk at scale 1 (metres): placing a tree, its trunk keeps most of this
+	 * from any building (FIronveilMapKit::ClearOfStructures), so the crown does not grow through a wall or a roof.
+	 */
+	double CrownRadius(EMapMesh Kind);
 
 	/** The ground cover clumps, one per ECover, with their own material instances. */
 	bool BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*>& OutMeshes);

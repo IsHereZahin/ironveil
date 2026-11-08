@@ -1,6 +1,7 @@
 #include "IronveilMapCompounds.h"
 
 #include "IronveilEditorAssets.h"
+#include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
@@ -37,11 +38,12 @@ namespace IronveilMapCompoundsDetail
 
 	void Tree(FIronveilMapKit& Kit, EMapMesh Kind, const FVector2D& P, float Scale, FRandomStream& Random)
 	{
-		if (!Kit.IsFree(P, 1.5) || Kit.Geography.IsWater(P, 20.f) || Kit.Geography.RoadDistance(P) < 2.5)
+		const bool bSolid = Kind != EMapMesh::Bush && Kind != EMapMesh::Bush2;
+		if (!Kit.IsFree(P, 1.5) || Kit.Geography.IsWater(P, 20.f) || Kit.Geography.RoadDistance(P) < 2.5
+			|| (bSolid && !Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Kind) * Scale * 0.8)))
 		{
 			return;
 		}
-		const bool bSolid = Kind != EMapMesh::Bush && Kind != EMapMesh::Bush2;
 		Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f), FVector(Scale)),
 			bSolid ? EMapCollision::Block : EMapCollision::None, bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
 		Kit.Marks.AddDot(P, Kind == EMapMesh::Palm || Kind == EMapMesh::Palm2 ? 3.f : 4.f, TreeDot);
@@ -57,7 +59,7 @@ namespace IronveilMapCompoundsDetail
 		{
 			const double Angle = Start + UE_TWO_PI * Index / Count + Random.FRandRange(-0.25, 0.25);
 			const FVector2D P = Center + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius * Random.FRandRange(0.85, 1.15);
-			Tree(Kit, Kinds[(Index + Random.RandRange(0, 7)) % UE_ARRAY_COUNT(Kinds)], P, Random.FRandRange(0.8f, 1.1f), Random);
+			Tree(Kit, Kinds[(Index + Random.RandRange(0, 7)) % UE_ARRAY_COUNT(Kinds)], P, Random.FRandRange(0.95f, 1.12f), Random);
 		}
 	}
 
@@ -544,7 +546,7 @@ namespace IronveilMapCompoundsDetail
 		Kit.Loot(Stall.World(FVector(60.f, 40.f, 0.f)), ELootTier::Basic, Random, ELootTheme::Commercial);
 		Rickshaw(Kit, Kit.Geography.GroundAt(FVector2D(708.0, 751.5)), 5.f, 8803);
 		Rickshaw(Kit, Kit.Geography.GroundAt(FVector2D(711.0, 750.5)), 172.f, 8804);
-		Tree(Kit, EMapMesh::TreeRain, FVector2D(718.0, 774.0), 1.25f, Random);
+		Tree(Kit, EMapMesh::TreeRain, FVector2D(718.0, 774.0), 1.f, Random);
 	}
 
 	/**

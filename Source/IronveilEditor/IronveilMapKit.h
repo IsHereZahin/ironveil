@@ -120,8 +120,13 @@ public:
 	/** Keeps trees and scattered props out of a footprint (map metres; Yaw as for parts). */
 	void Reserve(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, double Clearance = 2.0);
 	bool IsFree(const FVector2D& Metres, double Clearance = 0.0) const;
-	/** Reserves the footprint and draws it on the map picture. */
+	/** Reserves the footprint, draws it on the map picture and remembers it as a structure's. */
 	void Footprint(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, const FLinearColor& MapColor);
+	/**
+	 * Whether a point (design metres) is at least Clearance metres from every structure's footprint (buildings, sheds,
+	 * towers, stalls): where a tree's crown can spread without growing through a wall or a roof.
+	 */
+	bool ClearOfStructures(const FVector2D& Metres, double Clearance) const;
 
 	/**
 	 * A way a player must be able to walk, through Points on the floor (world cm) in order: a building's entrance and
@@ -204,6 +209,9 @@ private:
 	TArray<FIronveilWalkRoute> Routes;
 	/** Reserved footprints bucketed by 50 m cell. */
 	TMap<FIntPoint, TArray<int32>> ReservedCells;
+	/** Structures' footprints (Footprint), bucketed the same way. */
+	TArray<FReserved> Structures;
+	TMap<FIntPoint, TArray<int32>> StructureCells;
 };
 
 /** What a building generator needs; sizes in cm. */

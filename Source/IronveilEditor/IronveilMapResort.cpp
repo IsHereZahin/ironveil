@@ -158,8 +158,8 @@ namespace IronveilMapResortDetail
 		Railing(Kit, Frame, FVector(-152.f, -152.f, Deck), FVector(152.f, -152.f, Deck), EMapSurface::WoodDark);
 		Railing(Kit, Frame, FVector(-152.f, -152.f, Deck), FVector(-152.f, 152.f, Deck), EMapSurface::WoodDark);
 		Railing(Kit, Frame, FVector(152.f, -152.f, Deck), FVector(152.f, 152.f, Deck), EMapSurface::WoodDark);
-		Railing(Kit, Frame, FVector(-152.f, 152.f, Deck), FVector(-62.f, 152.f, Deck), EMapSurface::WoodDark);
-		Railing(Kit, Frame, FVector(62.f, 152.f, Deck), FVector(152.f, 152.f, Deck), EMapSurface::WoodDark);
+		Railing(Kit, Frame, FVector(-152.f, 152.f, Deck), FVector(-96.f, 152.f, Deck), EMapSurface::WoodDark);
+		Railing(Kit, Frame, FVector(96.f, 152.f, Deck), FVector(152.f, 152.f, Deck), EMapSurface::WoodDark);
 		const float Base = Frame.World(FVector::ZeroVector).Z;
 		float Rise = Deck;
 		float Run = StairRun(Rise, 20.f, 26.f);
@@ -170,7 +170,7 @@ namespace IronveilMapResortDetail
 			Run = StairRun(Rise, 20.f, 26.f);
 		}
 		const FMapFrame Flight = Frame.Child(FVector(0.f, 160.f + Run, Deck - Rise), -90.f);
-		Stairs(Kit, Flight, FVector::ZeroVector, Rise, 110.f, EMapSurface::Wood, 20.f, 26.f, EStairRail::Both, EMapSurface::WoodDark);
+		Stairs(Kit, Flight, FVector::ZeroVector, Rise, 180.f, EMapSurface::Wood, 20.f, 26.f, EStairRail::Both, EMapSurface::WoodDark);
 		Kit.Route(TEXT("Lifeguard tower: up the steps on to its platform"), { Flight.World(FVector(-150.f, 0.f, 0.f)), Frame.World(FVector(0.f, 0.f, Deck)) });
 		Kit.Loot(Frame.World(FVector(0.f, -40.f, Deck)), ELootTier::Medium, Random);
 		Kit.Footprint(P, FVector2D(2.0, 2.0 + Run / 200.0), ToWest, FLinearColor(0.7f, 0.3f, 0.25f));
