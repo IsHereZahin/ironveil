@@ -151,9 +151,9 @@ namespace IronveilMapRiverDetail
 		}
 		Abutments(Kit, Frame, Length, Width, 600.f, EMapSurface::Concrete);
 
-		// The evacuation's last cars, stalled across the lanes: cover on the way over, and what they carried.
-		struct FStall { float X; float Y; float Turn; bool bBus; };
-		const FStall Stalls[] = { { -3200.f, -230.f, 6.f, false }, { -1100.f, 260.f, -9.f, true }, { 900.f, -200.f, 14.f, false }, { 3000.f, 240.f, -4.f, false } };
+		// The evacuation's last bus, stalled across the lanes (the map's one): cover on the way over, and what it carried.
+		struct FStall { float X; float Y; float Turn; };
+		const FStall Stalls[] = { { -1100.f, 260.f, -9.f } };
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Stalls); ++Index)
 		{
 			const FStall& Stall = Stalls[Index];
@@ -161,7 +161,7 @@ namespace IronveilMapRiverDetail
 			{
 				continue;
 			}
-			Vehicle(Kit, Frame.World(FVector(Stall.X, Stall.Y, 0.f)), Frame.Rotation().Rotator().Yaw + Stall.Turn, Stall.bBus, Seed + 10 + Index);
+			Bus(Kit, Frame.World(FVector(Stall.X, Stall.Y, 0.f)), Frame.Rotation().Rotator().Yaw + Stall.Turn, Seed + 10 + Index);
 			Kit.Loot(Frame.World(FVector(Stall.X + 300.f, -Stall.Y * 0.4f, 0.f)), ELootTier::Medium, Random);
 		}
 		Kit.Route(FString::Printf(TEXT("%s: across"), Bridge.Name), { Frame.World(FVector(-Length * 0.5f + 150.f, 0.f, 0.f)), Frame.World(FVector(-Length * 0.25f, -60.f, 0.f)),

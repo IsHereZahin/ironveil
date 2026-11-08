@@ -145,40 +145,6 @@ namespace IronveilMapResortDetail
 		Kit.Marks.AddRect(P, FVector2D(4.0, 10.0), 0.f, FLinearColor(0.45f, 0.7f, 0.85f));
 	}
 
-	/** The lifeguard's tower on the sand: a timber platform on posts, a roof, steps up the back, a view of the bay. */
-	void LifeguardTower(FIronveilMapKit& Kit, const FVector2D& P, FRandomStream& Random)
-	{
-		const FMapFrame Frame = OnGround(Kit, P, ToWest);
-		constexpr float Deck = 300.f;
-		for (const FVector2D& Post : { FVector2D(-140.f, -140.f), FVector2D(140.f, -140.f), FVector2D(-140.f, 140.f), FVector2D(140.f, 140.f) })
-		{
-			Kit.Box(Frame, EMapSurface::WoodDark, FVector(Post.X, Post.Y, (Deck + 280.f) * 0.5f - 30.f), FVector(16.f, 16.f, Deck + 280.f + 60.f), FQuat::Identity, EMapCollision::Block,
-				EMapCull::Prop);
-		}
-		Kit.Box(Frame, EMapSurface::Wood, FVector(0.f, 0.f, Deck - 8.f), FVector(320.f, 320.f, 16.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::CanvasRed, FVector(0.f, 0.f, Deck + 270.f), FVector(380.f, 380.f, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		// Rails on three sides; the steps arrive at the back (local +Y), down to the sand behind the tower.
-		Railing(Kit, Frame, FVector(-152.f, -152.f, Deck), FVector(152.f, -152.f, Deck), EMapSurface::WoodDark);
-		Railing(Kit, Frame, FVector(-152.f, -152.f, Deck), FVector(-152.f, 152.f, Deck), EMapSurface::WoodDark);
-		Railing(Kit, Frame, FVector(152.f, -152.f, Deck), FVector(152.f, 152.f, Deck), EMapSurface::WoodDark);
-		Railing(Kit, Frame, FVector(-152.f, 152.f, Deck), FVector(-96.f, 152.f, Deck), EMapSurface::WoodDark);
-		Railing(Kit, Frame, FVector(96.f, 152.f, Deck), FVector(152.f, 152.f, Deck), EMapSurface::WoodDark);
-		const float Base = Frame.World(FVector::ZeroVector).Z;
-		float Rise = Deck;
-		float Run = StairRun(Rise, 20.f, 26.f);
-		for (int32 Pass = 0; Pass < 2; ++Pass)
-		{
-			const FVector Foot = Frame.World(FVector(0.f, 160.f + Run + 60.f, 0.f));
-			Rise = FMath::Max(Deck + Base - Kit.Geography.HeightAt(FGeo::FromWorld2D(FVector2D(Foot))), 60.f);
-			Run = StairRun(Rise, 20.f, 26.f);
-		}
-		const FMapFrame Flight = Frame.Child(FVector(0.f, 160.f + Run, Deck - Rise), -90.f);
-		Stairs(Kit, Flight, FVector::ZeroVector, Rise, 180.f, EMapSurface::Wood, 20.f, 26.f, EStairRail::Both, EMapSurface::WoodDark);
-		Kit.Route(TEXT("Lifeguard tower: up the steps on to its platform"), { Flight.World(FVector(-150.f, 0.f, 0.f)), Frame.World(FVector(0.f, 0.f, Deck)) });
-		Kit.Loot(Frame.World(FVector(0.f, -40.f, Deck)), ELootTier::Medium, Random);
-		Kit.Footprint(P, FVector2D(2.0, 2.0 + Run / 200.0), ToWest, FLinearColor(0.7f, 0.3f, 0.25f));
-	}
-
 	/** A plank jetty from the beach out over the shallows, on posts. */
 	void BeachJetty(FIronveilMapKit& Kit, const FVector2D& From, double Length)
 	{
@@ -230,7 +196,7 @@ void IronveilMapResort::Build(FIronveilMapKit& Kit)
 	FRandomStream Random(13000);
 	const FVector2D Center = IronveilMapLayout::ResortCenter;
 
-	// The hotel: three floors facing the sunset over the bay, balconies on every floor, a dark tiled roof.
+	// The hotel: two floors facing the sunset over the bay, balconies on both, a dark tiled roof.
 	{
 		FBuildingSpec Hotel;
 		Hotel.Center = Center + FVector2D(33.0, 0.0);
@@ -238,7 +204,7 @@ void IronveilMapResort::Build(FIronveilMapKit& Kit)
 		Hotel.Yaw = ToWest;
 		Hotel.Width = 3600.f;
 		Hotel.Depth = 1300.f;
-		Hotel.Floors = 3;
+		Hotel.Floors = 2;
 		Hotel.FloorHeight = 320.f;
 		Hotel.Wall = EMapSurface::PlasterWhite;
 		Hotel.Trim = EMapSurface::WoodDark;
@@ -259,38 +225,30 @@ void IronveilMapResort::Build(FIronveilMapKit& Kit)
 		Hotel.MapColor = FLinearColor(0.36f, 0.38f, 0.42f);
 		Building(Kit, Hotel);
 	}
-	// Cottages along the sand, each its own colour.
-	Cottage(Kit, Center + FVector2D(4.0, -64.0), EMapSurface::PlasterPink, EMapSurface::RoofTile, 13011);
-	Cottage(Kit, Center + FVector2D(6.0, -42.0), EMapSurface::PlasterBlue, EMapSurface::RoofSlate, 13012);
-	Cottage(Kit, Center + FVector2D(6.0, 42.0), EMapSurface::PlasterMint, EMapSurface::RoofTile, 13013);
-	Cottage(Kit, Center + FVector2D(4.0, 64.0), EMapSurface::PlasterCream, EMapSurface::RoofSlate, 13014);
+	// A cottage on the sand south of the hotel.
+	Cottage(Kit, Center + FVector2D(6.0, -42.0), EMapSurface::PlasterPink, EMapSurface::RoofTile, 13011);
 	Pool(Kit, Center + FVector2D(8.0, 0.0), Random);
 
-	// The beach: the bar under its thatch, the lifeguard's tower, umbrellas and loungers in loose groups, boats drawn
-	// up, the jetty.
+	// The beach: the bar under its thatch, an umbrella over its loungers, the jetty.
 	const FVector2D BarAt(Center.X - 30.0, Center.Y + 22.0);
 	const float BarFloor = OpenShed(Kit, BarAt, ToWest, 800.f, 500.f, 270.f, EMapSurface::Bamboo, EMapSurface::Bamboo, EShedUse::Stall, 13020);
 	Kit.Loot(FVector(FGeo::ToWorld2D(BarAt + FVector2D(1.0, 0.5)), BarFloor), ELootTier::Medium, Random, ELootTheme::Commercial);
-	LifeguardTower(Kit, FVector2D(Center.X - 42.0, Center.Y - 12.0), Random);
 	BeachJetty(Kit, FVector2D(Center.X - 54.0, Center.Y - 30.0), 30.0);
 	for (int32 Index = 0; Index < 7; ++Index)
 	{
-		const FVector2D P(Center.X - 38.0 - Random.FRandRange(0.0, 10.0), Center.Y - 75.0 + Index * 25.0 + Random.FRandRange(-5.0, 5.0));
-		if (!Kit.IsFree(P, 2.0) || Kit.Geography.IsWater(P, 0.f))
+		const FVector2D P(Center.X - 38.0 - Random.FRandRange(0.0, 10.0), Center.Y - 25.0 + Index * 8.0 + Random.FRandRange(-2.0, 2.0));
+		if (Kit.IsFree(P, 2.0) && !Kit.Geography.IsWater(P, 0.f))
 		{
-			continue;
+			UmbrellaPair(Kit, P, Random);
+			break;
 		}
-		UmbrellaPair(Kit, P, Random);
 	}
 
-	// The garden north of the hotel: a pavilion, stone lanterns along a gravel path, rocks set in raked gravel.
+	// The garden north of the hotel: a pavilion, a stone lantern, rocks set in raked gravel.
 	const FVector2D Garden(Center.X + 5.0, Center.Y + 95.0);
 	Kit.Box(EMapSurface::Cobble, Kit.Geography.GroundAt(Garden, 2.f), FVector(1600.f, 1600.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 	Pavilion(Kit, Garden + FVector2D(2.0, 3.0));
-	for (const FVector2D& Offset : { FVector2D(-6.0, -6.0), FVector2D(7.0, -5.0), FVector2D(-7.0, 7.0), FVector2D(8.0, 8.0) })
-	{
-		StoneLantern(Kit, Garden + Offset, Random.FRandRange(0.f, 90.f));
-	}
+	StoneLantern(Kit, Garden + FVector2D(-6.0, -6.0), Random.FRandRange(0.f, 90.f));
 	for (int32 Rock = 0; Rock < 3; ++Rock)
 	{
 		const FVector2D P = Garden + FVector2D(Random.FRandRange(-6.0, -2.0), Random.FRandRange(-1.0, 4.0)) + FVector2D(Rock * 2.5, 0.0);
@@ -299,7 +257,7 @@ void IronveilMapResort::Build(FIronveilMapKit& Kit)
 	}
 	Kit.Marks.AddRect(Garden, FVector2D(8.0, 8.0), 0.f, FLinearColor(0.72f, 0.7f, 0.64f));
 	Kit.Reserve(Garden, FVector2D(8.5, 8.5), 0.f, 0.5);
-	UE_LOG(LogIronveilContent, Display, TEXT("Blossom Bay: the hotel, four cottages, the pool, the beach bar, the lifeguard tower, the jetty and the garden."));
+	UE_LOG(LogIronveilContent, Display, TEXT("Blossom Bay: the hotel, the cottage, the pool, the beach bar, the jetty and the garden."));
 }
 
 void IronveilMapResort::AddShowcaseItems(FIronveilShowcaseList& Out)
@@ -313,11 +271,6 @@ void IronveilMapResort::AddShowcaseItems(FIronveilShowcaseList& Out)
 	{
 		FRandomStream Random(6502);
 		Pool(Kit, Center, Random);
-	} });
-	Out.Add({ TEXT("Towers and masts"), TEXT("Lifeguard tower"), FVector2D(5.0, 5.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
-	{
-		FRandomStream Random(6503);
-		LifeguardTower(Kit, Center, Random);
 	} });
 	Out.Add({ TEXT("Bridges and waterside"), TEXT("Beach jetty"), FVector2D(24.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{

@@ -359,11 +359,8 @@ namespace IronveilMapCommandletDetail
 	{
 		struct FPlant { EMapMesh Kind; const TCHAR* Name; };
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeBroad, TEXT("mango") }, { EMapMesh::TreeBroad2, TEXT("young mango") }, { EMapMesh::TreeRain, TEXT("rain tree") },
-			{ EMapMesh::TreeRain2, TEXT("young rain tree") }, { EMapMesh::TreeBroad3, TEXT("mast tree") }, { EMapMesh::TreeColumn2, TEXT("young mast tree") },
-			{ EMapMesh::Cherry, TEXT("cherry") }, { EMapMesh::Maple, TEXT("maple") }, { EMapMesh::Pine, TEXT("pine") }, { EMapMesh::Palm, TEXT("palm") },
-			{ EMapMesh::Palm2, TEXT("tall palm") }, { EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Mangrove, TEXT("mangrove") }, { EMapMesh::Bush, TEXT("bush") },
-			{ EMapMesh::Bush2, TEXT("wide bush") } };
+			{ EMapMesh::TreeRain, TEXT("rain tree") }, { EMapMesh::TreeRain2, TEXT("young rain tree") }, { EMapMesh::Pine, TEXT("casuarina") },
+			{ EMapMesh::Palm, TEXT("coconut palm") }, { EMapMesh::Palm2, TEXT("tall coconut palm") }, { EMapMesh::Bush, TEXT("bush") }, { EMapMesh::Bush2, TEXT("wide bush") } };
 		constexpr double Gap = 3.0;
 		double Total = 0.0;
 		for (const FPlant& Plant : Plants)
@@ -583,6 +580,18 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		// Every building the places raise from a spec of their own is recorded for the showcase.
 		IronveilMapShowcase::FScopedRecording Recording;
 		IronveilMapPlaces::Build(Kit);
+	}
+	// What the map holds of each kind held to a number (FIronveilMapKit::Allow): houses and buildings by design, the
+	// one-of-a-kind objects, the bushes. A design over its number was left out where it was asked for again.
+	{
+		TArray<FString> Kinds;
+		Kit.GetAllowed().GetKeys(Kinds);
+		Kinds.Sort();
+		for (const FString& Kind : Kinds)
+		{
+			const int32* Refused = Kit.GetRefused().Find(Kind);
+			UE_LOG(LogIronveilContent, Display, TEXT("Map holds|%s|%d|left out %d"), *Kind, Kit.GetAllowed()[Kind], Refused ? *Refused : 0);
+		}
 	}
 	// -ShowcaseOnly builds just the asset showcase (from the map's builders, the map itself not saved).
 	if (Params.Contains(TEXT("-ShowcaseOnly")))

@@ -59,7 +59,6 @@ namespace
 		return Spec;
 	}
 
-	int32 GGardens = 0;
 	/** Garden walls are only built while this is on (IronveilMapHouses::Build's bGarden). */
 	bool GGardenWanted = true;
 
@@ -74,7 +73,6 @@ namespace
 		{
 			return;
 		}
-		++GGardens;
 		const float HalfW = Width * 0.5f + 100.f;
 		const float FrontY = -Depth * 0.5f - GardenDepth;
 		const float CornerGap = DoorX > 0.f ? 160.f : 2.f * HalfW - 160.f;
@@ -122,7 +120,7 @@ namespace
 
 	void Farmhouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
-		FBuildingSpec Spec = BaseSpec(Offset(Center, Yaw, -225.f, 0.f), Yaw, 1500.f, 700.f, 1, Loot, Seed);
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1500.f, 700.f, 1, Loot, Seed);
 		Spec.FloorHeight = 330.f;
 		Spec.Wall = EMapSurface::Stone;
 		Spec.Roof = EMapSurface::RoofSlate;
@@ -134,29 +132,13 @@ namespace
 		Spec.LootSpotsPerFloor = 2;
 		Spec.MapColor = SlateMark;
 		Spec.FrontageLook = EMapSurface::Stone;
-		// The lean-to store stands against the east end.
-		Spec.bFlushRight = true;
 		Building(Kit, Spec);
-		// The lean-to store against the east end: timber under a single slope.
-		FBuildingSpec Store = BaseSpec(Offset(Center, Yaw, 750.f, 40.f), Yaw, 450.f, 600.f, 1, ELootTier::Basic, Seed + 1);
-		Store.FloorHeight = 280.f;
-		Store.Wall = EMapSurface::WoodDark;
-		Store.Trim = EMapSurface::WoodDark;
-		Store.Roof = EMapSurface::RoofSlate;
-		Store.RoofKind = FBuildingSpec::ERoof::Shed;
-		Store.FloorLook = EMapSurface::Earth;
-		Store.Plan = FBuildingSpec::EPlan::Open;
-		Store.Use = FBuildingSpec::EUse::Store;
-		Store.LootSpotsPerFloor = 0;
-		Store.MapColor = SlateMark;
-		Store.bFlushLeft = true;
-		Building(Kit, Store);
 	}
 
 	void FamilyHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
 		const FVector2D House = Offset(Center, Yaw, 0.f, 175.f);
-		FBuildingSpec Spec = BaseSpec(House, Yaw, 1000.f, 850.f, 2, Loot, Seed);
+		FBuildingSpec Spec = BaseSpec(House, Yaw, 1200.f, 900.f, 2, Loot, Seed);
 		Spec.FrontageLook = EMapSurface::BrickOld;
 		Spec.Wall = Pick(Random, Plasters);
 		Spec.Roof = Random.FRand() < 0.7f ? EMapSurface::RoofTile : EMapSurface::RoofSlate;
@@ -178,69 +160,17 @@ namespace
 		FrontGarden(Kit, FloorFrame(Kit, House, Yaw, Spec.Width, Spec.Depth), Spec.Width, Spec.Depth, 350.f, Spec.Width * (Spec.DoorAt - 0.5f), EMapSurface::BrickOld, 70.f);
 	}
 
-	void SemiDetached(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
-	{
-		const EMapSurface Roof = Random.FRand() < 0.5f ? EMapSurface::RoofTile : EMapSurface::RoofSlate;
-		for (const float Side : { -1.f, 1.f })
-		{
-			// Each half 7.2 m wide: room for a stair two players wide, clear of its side walls.
-			FBuildingSpec Half = BaseSpec(Offset(Center, Yaw, Side * 360.f, 0.f), Yaw, 720.f, 900.f, 2, Loot, Seed + (Side > 0.f ? 1 : 0));
-			// One half rendered, the other in brick or a darker render, as two families would have it.
-			Half.Wall = Side < 0.f ? Pick(Random, { EMapSurface::PlasterCream, EMapSurface::PlasterWhite, EMapSurface::PlasterPink })
-				: Pick(Random, { EMapSurface::BrickRed, EMapSurface::BrickOld, EMapSurface::PlasterOchre, EMapSurface::PlasterTerracotta });
-			Half.Roof = Roof;
-			Half.RoofPitch = 36.f;
-			// The doors sit by the shared wall; each half's chimney stands on it.
-			Half.DoorAt = Side < 0.f ? 0.72f : 0.28f;
-			Half.Chimneys = Side < 0.f ? 1 : 0;
-			Half.bDoorCanopy = true;
-			// The stair along the shared wall, a hall beside it, the front room and the kitchen off the hall.
-			Half.Plan = FBuildingSpec::EPlan::SideHall;
-			Half.bBackDoor = false;
-			// The halves share the wall between them; neither roof hangs over the other.
-			Half.bFlushRight = Side < 0.f;
-			Half.bFlushLeft = Side > 0.f;
-			Half.MapColor = Roof == EMapSurface::RoofTile ? TileMark : SlateMark;
-			Building(Kit, Half);
-		}
-	}
-
-	void TerraceRow(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
-	{
-		const EMapSurface Fronts[] = { EMapSurface::BrickRed, EMapSurface::PlasterCream, EMapSurface::BrickOld, EMapSurface::PlasterWhite, EMapSurface::PlasterPink };
-		const int32 First = Random.RandRange(0, 4);
-		for (int32 Unit = 0; Unit < 3; ++Unit)
-		{
-			// Each home 7.2 m wide: room for a stair two players wide, clear of its party walls.
-			FBuildingSpec Home = BaseSpec(Offset(Center, Yaw, (Unit - 1) * 720.f, 0.f), Yaw, 720.f, 950.f, 2, Loot, Seed + Unit);
-			Home.Wall = Fronts[(First + Unit * 2) % 5];
-			Home.Roof = EMapSurface::RoofSlate;
-			Home.RoofPitch = 35.f;
-			Home.Chimneys = 1;
-			Home.DoorAt = 0.3f;
-			Home.bDoorCanopy = Unit != 1;
-			// Two up, two down: the stair along the party wall, the parlour and the back room off the hall beside it.
-			Home.Plan = FBuildingSpec::EPlan::SideHall;
-			Home.bBackDoor = false;
-			// Each home shares its walls with its neighbours in the row.
-			Home.bFlushLeft = Unit > 0;
-			Home.bFlushRight = Unit < 2;
-			Home.MapColor = SlateMark;
-			Building(Kit, Home);
-		}
-	}
-
 	void Townhouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
-		FBuildingSpec Spec = BaseSpec(Center, Yaw, 760.f, 1100.f, 3, Loot, Seed);
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 760.f, 1100.f, 2, Loot, Seed);
 		Spec.Wall = Pick(Random, Plasters);
 		Spec.Roof = EMapSurface::RoofTile;
 		Spec.RoofPitch = 45.f;
 		Spec.bRidgeAlongDepth = true;
-		// One balcony, on the middle floor in the middle of the front.
+		// One balcony, on the upper floor in the middle of the front.
 		Spec.bBalconies = true;
 		Spec.bSingleMiddleBalcony = true;
-		// A narrow town house: a hall and the stair down one side, a front room and a back room off it on every floor.
+		// A narrow town house: a hall and the stair down one side, a front room and a back room off it on both floors.
 		Spec.Plan = FBuildingSpec::EPlan::SideHall;
 		Spec.bShutters = Random.FRand() < 0.6f;
 		Spec.ShutterLook = Pick(Random, Shutters);
@@ -253,7 +183,7 @@ namespace
 
 	void Apartments(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
-		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1800.f, 1100.f, 3, Loot, Seed);
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1800.f, 1100.f, 2, Loot, Seed);
 		Spec.FrontageLook = EMapSurface::Concrete;
 		Spec.FloorHeight = 310.f;
 		Spec.Wall = Pick(Random, { EMapSurface::PlasterWhite, EMapSurface::PlasterCream, EMapSurface::BrickRed });
@@ -307,7 +237,7 @@ namespace
 	{
 		const EMapSurface Walls = Pick(Random, { EMapSurface::PlasterWhite, EMapSurface::PlasterCream });
 		const EMapSurface Shutter = Pick(Random, { EMapSurface::PaintBlue, EMapSurface::PaintGreen });
-		FBuildingSpec Main = BaseSpec(Offset(Center, Yaw, -325.f, 0.f), Yaw, 1100.f, 1000.f, 2, Loot, Seed);
+		FBuildingSpec Main = BaseSpec(Center, Yaw, 1100.f, 1000.f, 2, Loot, Seed);
 		Main.FrontageLook = EMapSurface::Cobble;
 		Main.Wall = Walls;
 		Main.Roof = EMapSurface::RoofSlate;
@@ -320,22 +250,7 @@ namespace
 		Main.DoorAt = 0.5f;
 		Main.LootSpotsPerFloor = 2;
 		Main.MapColor = SlateMark;
-		// The wing stands against the main house's east end.
-		Main.bFlushRight = true;
 		Building(Kit, Main);
-		// The wing on the east side, its gable end two metres ahead of the house's front.
-		FBuildingSpec Wing = BaseSpec(Offset(Center, Yaw, 550.f, -300.f), Yaw, 650.f, 800.f, 1, Loot, Seed + 1);
-		Wing.FrontageLook = EMapSurface::Cobble;
-		Wing.Wall = Walls;
-		Wing.Roof = EMapSurface::RoofSlate;
-		Wing.RoofPitch = 35.f;
-		Wing.bRidgeAlongDepth = true;
-		Wing.bShutters = true;
-		Wing.ShutterLook = Shutter;
-		Wing.DoorAt = 0.5f;
-		Wing.MapColor = SlateMark;
-		Wing.bFlushLeft = true;
-		Building(Kit, Wing);
 		// A stone terrace wall across the front of the house, open at the steps.
 		const FMapFrame Frame = FloorFrame(Kit, Main.Center, Yaw, Main.Width, Main.Depth);
 		Wall(Kit, Frame, EMapSurface::Stone, EMapSurface::Stone, -Main.Width * 0.5f, Main.Width, -Main.Depth * 0.5f - 300.f, -45.f, 115.f, { { Main.Width * Main.DoorAt, 180.f, 0.f, 115.f, false } }, -1.f, 30.f);
@@ -343,7 +258,7 @@ namespace
 
 	void CornerShop(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
-		FBuildingSpec Spec = BaseSpec(Offset(Center, Yaw, 0.f, 80.f), Yaw, 1000.f, 900.f, 2, Loot, Seed);
+		FBuildingSpec Spec = BaseSpec(Offset(Center, Yaw, 0.f, 80.f), Yaw, 1200.f, 900.f, 2, Loot, Seed);
 		Spec.FrontageLook = EMapSurface::Concrete;
 		Spec.FloorHeight = 320.f;
 		Spec.Wall = Pick(Random, { EMapSurface::BrickRed, EMapSurface::PlasterOchre, EMapSurface::PlasterCream });
@@ -382,6 +297,59 @@ namespace
 		Building(Kit, Spec);
 	}
 
+	/**
+	 * A small two-storey village house, its upper floor a home of its own reached by a stair outside: the flight runs
+	 * up the front from beside the front door to a landing at the upper floor's door, railed on its open side. Each
+	 * floor a living room across the front, the kitchen and a bedroom behind it.
+	 */
+	void OutsideStairHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		constexpr float W = 1100.f;
+		constexpr float D = 800.f;
+		constexpr float FH = 300.f;
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, W, D, 2, Loot, Seed);
+		Spec.FloorHeight = FH;
+		Spec.Wall = Pick(Random, { EMapSurface::PlasterOchre, EMapSurface::PlasterMint, EMapSurface::PlasterCream });
+		Spec.Trim = EMapSurface::PlasterWhite;
+		Spec.RoofKind = FBuildingSpec::ERoof::Flat;
+		Spec.bRoofTanks = true;
+		Spec.bOutsideStair = true;
+		Spec.bDoorCanopy = true;
+		Spec.DoorAt = 0.2f;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = FLinearColor(0.72f, 0.7f, 0.66f);
+		// The stair against the front wall, from beside the front door's steps up to the landing at the east end; built
+		// first and marked as standing there, so the windows behind it are left out.
+		const FMapFrame Frame = FloorFrame(Kit, Center, Yaw, W, D);
+		constexpr float StairWidth = 160.f;
+		const float StairY = -D * 0.5f - StairWidth * 0.5f;
+		constexpr float StartX = -150.f;
+		const FVector FootWorld = Frame.World(FVector(StartX - 40.f, StairY, 0.f));
+		const float Foot = Kit.Geography.HeightAt(FGeo::FromWorld2D(FVector2D(FootWorld))) - Frame.World(FVector::ZeroVector).Z;
+		const float Run = Stairs(Kit, Frame, FVector(StartX, StairY, Foot), FH - Foot, StairWidth, EMapSurface::Concrete, 20.f, 28.f, EStairRail::Right, EMapSurface::Metal,
+			ERailStyle::Posts);
+		const float LandingStart = StartX + Run;
+		const float LandingEnd = W * 0.5f;
+		Kit.Box(Frame, EMapSurface::Concrete, FVector((LandingStart + LandingEnd) * 0.5f, StairY, FH - 10.f), FVector(LandingEnd - LandingStart, StairWidth, 20.f));
+		// Posts under the landing's outer corners down into the ground.
+		for (const float X : { LandingStart + 15.f, LandingEnd - 15.f })
+		{
+			const float Height = FH - Foot + 40.f;
+			Kit.Box(Frame, EMapSurface::Concrete, FVector(X, StairY - StairWidth * 0.5f + 15.f, FH - 20.f - Height * 0.5f), FVector(24.f, 24.f, Height));
+		}
+		const float Edge = StairY - StairWidth * 0.5f + 4.f;
+		Railing(Kit, Frame, FVector(LandingStart, Edge, FH), FVector(LandingEnd - 3.f, Edge, FH), EMapSurface::Metal);
+		Railing(Kit, Frame, FVector(LandingEnd - 3.f, Edge, FH), FVector(LandingEnd - 3.f, -D * 0.5f - 2.f, FH), EMapSurface::Metal);
+		const FVector2D StairMiddle = FGeo::FromWorld2D(FVector2D(Frame.World(FVector((StartX + LandingEnd) * 0.5f, StairY, 0.f))));
+		Kit.Footprint(StairMiddle, FVector2D((LandingEnd - StartX) / 200.0, StairWidth / 200.0), Yaw, FLinearColor(0.7f, 0.7f, 0.68f));
+		const float DoorX = (LandingStart + LandingEnd) * 0.5f;
+		Kit.Route(FString::Printf(TEXT("House with an outside stair (%.0f, %.0f): up the stair to the upper floor"), Center.X, Center.Y),
+			{ Frame.World(FVector(StartX - 60.f, StairY, Foot)), Frame.World(FVector(StartX + Run * 0.5f, StairY, (Foot + FH) * 0.5f)), Frame.World(FVector(DoorX, StairY, FH)),
+			  Frame.World(FVector(DoorX, -D * 0.5f + 160.f, FH)) });
+		Spec.UpperDoors.Add({ 1, DoorX, StairWidth });
+		Building(Kit, Spec);
+	}
+
 	void Manor(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
 		constexpr float W = 2600.f;
@@ -401,9 +369,8 @@ namespace
 		Spec.Label = TEXT("Manor");
 		// A double-height hall behind the portico, a gallery round it upstairs, the formal rooms either side.
 		Spec.Plan = FBuildingSpec::EPlan::GreatHall;
-		// The wings stand against both end walls: no windows there, and the gables stop flush over them.
-		Spec.bFlushLeft = true;
-		Spec.bFlushRight = true;
+		// One of the map's two landmarks: three floors.
+		Spec.bLandmark = true;
 		// The portico's stone floor reaches 3.4 m out; the steps up to it, as wide as the portico, go down from there.
 		Spec.Porch = 340.f;
 		Spec.FrontStepsWidth = 500.f;
@@ -415,25 +382,6 @@ namespace
 		// A door from the top floor out on to the portico's roof, level with it (two floors up, 6.8 m).
 		Spec.UpperDoors.Add({ 2, 0.f, 300.f });
 		Building(Kit, Spec);
-		// Two wings at the ends, gables forward, a metre ahead of the main front.
-		for (const float Side : { -1.f, 1.f })
-		{
-			FBuildingSpec Wing = BaseSpec(Offset(House, Yaw, Side * (W * 0.5f + 500.f), -D * 0.5f + 600.f - 100.f), Yaw, 1000.f, 1200.f, 2, ELootTier::Good, Seed + (Side > 0.f ? 2 : 1));
-			Wing.FrontageLook = EMapSurface::Cobble;
-			Wing.FloorHeight = 340.f;
-			Wing.Wall = EMapSurface::Stone;
-			Wing.Roof = EMapSurface::RoofSlate;
-			Wing.RoofPitch = 40.f;
-			Wing.bRidgeAlongDepth = true;
-			Wing.Chimneys = 1;
-			Wing.DoorAt = 0.5f;
-			Wing.LootSpotsPerFloor = 2;
-			Wing.MapColor = SlateMark;
-			// Against the manor's end wall: its roof stops there instead of reaching into the manor.
-			Wing.bFlushRight = Side < 0.f;
-			Wing.bFlushLeft = Side > 0.f;
-			Building(Kit, Wing);
-		}
 		// The portico: four white columns, an entablature and a pediment over the door, and steps up to it.
 		const FMapFrame Frame = FloorFrame(Kit, House, Yaw, W, D);
 		const float PorchY = -D * 0.5f - 300.f;
@@ -468,17 +416,16 @@ FVector2D IronveilMapHouses::HalfSize(EHouseDesign Design)
 	switch (Design)
 	{
 	case EHouseDesign::Cottage: return FVector2D(5.0, 5.5);
-	case EHouseDesign::Farmhouse: return FVector2D(9.75, 3.75);
-	case EHouseDesign::FamilyHouse: return FVector2D(6.0, 6.0);
-	case EHouseDesign::SemiDetached: return FVector2D(7.2, 4.5);
-	case EHouseDesign::TerraceRow: return FVector2D(10.8, 4.75);
+	case EHouseDesign::Farmhouse: return FVector2D(7.75, 3.75);
+	case EHouseDesign::FamilyHouse: return FVector2D(7.0, 6.25);
 	case EHouseDesign::Townhouse: return FVector2D(3.8, 5.5);
 	case EHouseDesign::Apartments: return FVector2D(9.0, 6.0);
 	case EHouseDesign::Bungalow: return FVector2D(6.5, 5.75);
-	case EHouseDesign::Villa: return FVector2D(8.75, 6.5);
-	case EHouseDesign::CornerShop: return FVector2D(5.0, 5.3);
+	case EHouseDesign::Villa: return FVector2D(5.75, 6.5);
+	case EHouseDesign::CornerShop: return FVector2D(6.0, 5.3);
 	case EHouseDesign::BarnHouse: return FVector2D(6.0, 5.0);
-	case EHouseDesign::Manor: return FVector2D(23.0, 8.7);
+	case EHouseDesign::Manor: return FVector2D(13.5, 8.7);
+	case EHouseDesign::OutsideStairHouse: return FVector2D(5.75, 5.75);
 	default: return FVector2D(5.0);
 	}
 }
@@ -490,8 +437,6 @@ const TCHAR* IronveilMapHouses::Name(EHouseDesign Design)
 	case EHouseDesign::Cottage: return TEXT("Cottage");
 	case EHouseDesign::Farmhouse: return TEXT("Farmhouse");
 	case EHouseDesign::FamilyHouse: return TEXT("Family House");
-	case EHouseDesign::SemiDetached: return TEXT("Semi-Detached Pair");
-	case EHouseDesign::TerraceRow: return TEXT("Terrace Row");
 	case EHouseDesign::Townhouse: return TEXT("Townhouse");
 	case EHouseDesign::Apartments: return TEXT("Apartments");
 	case EHouseDesign::Bungalow: return TEXT("Bungalow");
@@ -499,17 +444,18 @@ const TCHAR* IronveilMapHouses::Name(EHouseDesign Design)
 	case EHouseDesign::CornerShop: return TEXT("Corner Shop");
 	case EHouseDesign::BarnHouse: return TEXT("Barn House");
 	case EHouseDesign::Manor: return TEXT("Manor");
+	case EHouseDesign::OutsideStairHouse: return TEXT("House with an Outside Stair");
 	default: return TEXT("House");
 	}
 }
 
-int32 IronveilMapHouses::GardensBuilt()
-{
-	return GGardens;
-}
-
 void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const FVector2D& Center, float Yaw, ELootTier Loot, int32 Seed, bool bGarden)
 {
+	// One of each design on the map: the first place to build it keeps it.
+	if (!Kit.Allow(FString::Printf(TEXT("House %s"), Name(Design))))
+	{
+		return;
+	}
 	// A house design is one object: its buildings are not recorded on their own for the showcase.
 	IronveilMapShowcase::FScopedPartOf PartOfDesign;
 	FRandomStream Random(Seed);
@@ -523,8 +469,6 @@ void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const F
 	case EHouseDesign::Cottage: Cottage(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::Farmhouse: Farmhouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::FamilyHouse: FamilyHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
-	case EHouseDesign::SemiDetached: SemiDetached(Kit, Center, Yaw, Loot, Random, Seed); break;
-	case EHouseDesign::TerraceRow: TerraceRow(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::Townhouse: Townhouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::Apartments: Apartments(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::Bungalow: Bungalow(Kit, Center, Yaw, Loot, Random, Seed); break;
@@ -532,24 +476,21 @@ void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const F
 	case EHouseDesign::CornerShop: CornerShop(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::BarnHouse: BarnHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::Manor: Manor(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::OutsideStairHouse: OutsideStairHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	default: break;
 	}
 }
 
 void IronveilMapHouses::AddShowcaseItems(FIronveilShowcaseList& Out)
 {
-	// Every design in two looks (its colours and fittings follow its seed); the manor, built once on the map, once.
+	// Every design once, as it stands on the map.
 	for (int32 Index = 0; Index < static_cast<int32>(EHouseDesign::Count); ++Index)
 	{
 		const EHouseDesign Design = static_cast<EHouseDesign>(Index);
-		const int32 Looks = Design == EHouseDesign::Manor ? 1 : 2;
-		for (int32 Look = 0; Look < Looks; ++Look)
+		const FVector2D Size = HalfSize(Design) * 2.0 + FVector2D(2.0, 4.0);
+		Out.Add({ TEXT("Houses"), Name(Design), Size, [Design, Index](FIronveilMapKit& Kit, const FVector2D& Center)
 		{
-			const FVector2D Size = HalfSize(Design) * 2.0 + FVector2D(2.0, 4.0);
-			Out.Add({ TEXT("Houses"), FString::Printf(TEXT("%s%s"), Name(Design), Look ? TEXT(", second look") : TEXT("")), Size, [Design, Index, Look](FIronveilMapKit& Kit, const FVector2D& Center)
-			{
-				Build(Kit, Design, Center, IronveilMapShowcase::FaceWalk, Design == EHouseDesign::Manor ? ELootTier::Best : ELootTier::Basic, 9000 + Index * 7 + Look * 101);
-			} });
-		}
+			Build(Kit, Design, Center, IronveilMapShowcase::FaceWalk, Design == EHouseDesign::Manor ? ELootTier::Best : ELootTier::Basic, 9000 + Index * 7);
+		} });
 	}
 }

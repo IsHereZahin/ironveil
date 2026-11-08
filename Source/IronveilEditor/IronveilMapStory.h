@@ -27,9 +27,6 @@ namespace IronveilMapStory
 	 */
 	void Ruin(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Width, float Depth, int32 Seed);
 
-	/** Old Town's clock tower in the middle of its square (the square's centre, in the place's metres). */
-	void ClockTower(FIronveilMapKit& Kit, const FVector2D& CenterMetres);
-
 	/** The landmarks' names for the map (minor labels), world space. */
 	void AddPlaces(TArray<FIronveilMapPlace>& Places);
 	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */

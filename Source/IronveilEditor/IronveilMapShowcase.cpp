@@ -104,7 +104,7 @@ namespace IronveilMapShowcaseDetail
 		}
 	}
 
-	/** Every tree, palm, bamboo, mangrove and bush the map plants, at full size, and each one's young form. */
+	/** Every tree, palm and bush the map plants (FIronveilMapKit::ApprovedPlant), at full size. */
 	void AddPlants(FIronveilShowcaseList& Out)
 	{
 		struct FPlant
@@ -113,11 +113,8 @@ namespace IronveilMapShowcaseDetail
 			const TCHAR* Name;
 		};
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeBroad, TEXT("Mango") }, { EMapMesh::TreeBroad2, TEXT("Young mango") }, { EMapMesh::TreeRain, TEXT("Rain tree") },
-			{ EMapMesh::TreeRain2, TEXT("Young rain tree") }, { EMapMesh::TreeBroad3, TEXT("Mast tree") }, { EMapMesh::TreeColumn2, TEXT("Young mast tree") },
-			{ EMapMesh::Cherry, TEXT("Cherry") }, { EMapMesh::Maple, TEXT("Maple") }, { EMapMesh::Pine, TEXT("Black pine") }, { EMapMesh::Palm, TEXT("Palm") },
-			{ EMapMesh::Palm2, TEXT("Tall palm") }, { EMapMesh::Bamboo, TEXT("Bamboo clump") }, { EMapMesh::Mangrove, TEXT("Mangrove") }, { EMapMesh::Bush, TEXT("Bush") },
-			{ EMapMesh::Bush2, TEXT("Wide bush") },
+			{ EMapMesh::TreeRain, TEXT("Rain tree") }, { EMapMesh::TreeRain2, TEXT("Young rain tree") }, { EMapMesh::Pine, TEXT("Casuarina (jhau)") },
+			{ EMapMesh::Palm, TEXT("Coconut palm") }, { EMapMesh::Palm2, TEXT("Tall coconut palm") }, { EMapMesh::Bush, TEXT("Bush") }, { EMapMesh::Bush2, TEXT("Wide bush") },
 		};
 		for (const FPlant& Plant : Plants)
 		{
@@ -246,6 +243,11 @@ IronveilMapShowcase::FScopedPartOf::FScopedPartOf()
 IronveilMapShowcase::FScopedPartOf::~FScopedPartOf()
 {
 	--GPartOfDepth;
+}
+
+bool IronveilMapShowcase::IsPartOfBigger()
+{
+	return GPartOfDepth > 0;
 }
 
 void IronveilMapShowcase::RecordBuilding(const FBuildingSpec& Spec, const FString& Name)
@@ -388,6 +390,8 @@ void IronveilMapShowcase::Build(FIronveilMapKit& Kit, const FPlan& Plan, const F
 	for (const FPlan::FPlaced& Placed : Plan.Placed)
 	{
 		const FIronveilShowcaseItem& Item = Items[Placed.Item];
+		// Each object whole, as if it stood alone: the map's one-of-each counts do not carry from one to the next.
+		Kit.ResetAllowed();
 		Item.Build(Kit, Placed.Center);
 		UE_LOG(LogIronveilContent, Display, TEXT("Showcase|%s|%s|%.1f|%.1f|%.1f|%.1f"), *Item.Section, *Item.Name, Placed.Center.X, Placed.Center.Y, Item.Size.X, Item.Size.Y);
 	}

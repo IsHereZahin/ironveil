@@ -42,6 +42,8 @@ namespace IronveilMapShowcase
 	};
 	/** Called by IronveilMapBuild::Building for every building it raises. */
 	void RecordBuilding(const FBuildingSpec& Spec, const FString& Name);
+	/** Whether a building raised now is part of a bigger object (FScopedPartOf): counted with it, not on its own. */
+	bool IsPartOfBigger();
 
 	/** Where everything stands: the items' middles, the ground and roads under them, where a player starts. */
 	struct FPlan

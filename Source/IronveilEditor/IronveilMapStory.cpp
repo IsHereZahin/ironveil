@@ -23,8 +23,6 @@ namespace
 	const FVector2D CrashSiteSpot(820.0, 1010.0);
 	/** On the west island's northern point, over the river's mouth and the sea. */
 	const FVector2D LighthouseSpot = IronveilMapLayout::LighthouseCenter;
-	const FVector2D RadioMastSpot(1000.0, 1280.0);
-	const FVector2D WaterTowerSpot(690.0, 1050.0);
 	/** Between the river and the palace, where the paddy was: tents for the families the storm left homeless. */
 	const FVector2D ReliefCampSpot(540.0, 775.0);
 
@@ -296,102 +294,7 @@ namespace
 		}
 	}
 
-	/** A 48 m lattice radio mast, red and white, on the tea gardens' highest hill, fenced round its equipment hut. */
-	void RadioMast(FIronveilMapKit& Kit, const FVector2D* At = nullptr)
-	{
-		// Where it stands on the map, or At (the showcase).
-		FVector2D P = At ? *At : FVector2D::ZeroVector;
-		if (!At && !FindNear(Kit, TEXT("radio mast"), RadioMastSpot, 0.f, 7.0, 7.0, 3.0, 70.0, P, 0.45f))
-		{
-			return;
-		}
-		float Lowest = 0.f;
-		const float Highest = GroundUnder(Kit, P, 0.f, 1400.f, 1400.f, Lowest);
-		const FVector2D World = FGeo::ToWorld2D(P);
-		const FMapFrame Frame(FVector(World.X, World.Y, Highest), 0.f);
-		Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, -(Highest - Lowest + 60.f) * 0.5f + 10.f), FVector(1400.f, 1400.f, Highest - Lowest + 60.f));
-		constexpr int32 Sections = 8;
-		constexpr float SectionHeight = 600.f;
-		for (int32 Section = 0; Section < Sections; ++Section)
-		{
-			const float Bottom = Section * SectionHeight;
-			const float HalfLow = FMath::Lerp(180.f, 45.f, Section / static_cast<float>(Sections));
-			const float HalfHigh = FMath::Lerp(180.f, 45.f, (Section + 1) / static_cast<float>(Sections));
-			const EMapSurface Paint = Section % 2 ? EMapSurface::PaintWhite : EMapSurface::CanvasRed;
-			for (const FVector2D& Corner : { FVector2D(-1, -1), FVector2D(1, -1), FVector2D(1, 1), FVector2D(-1, 1) })
-			{
-				const FVector From(Corner.X * HalfLow, Corner.Y * HalfLow, Bottom);
-				const FVector To(Corner.X * HalfHigh, Corner.Y * HalfHigh, Bottom + SectionHeight);
-				const FVector Leg = To - From;
-				Kit.Box(Frame, Paint, (From + To) * 0.5f, FVector(14.f, 14.f, Leg.Size() + 4.f), FRotationMatrix::MakeFromZ(Leg.GetSafeNormal()).ToQuat(), EMapCollision::Block, EMapCull::Never);
-			}
-			// A cross brace on each face.
-			for (int32 Face = 0; Face < 4; ++Face)
-			{
-				const float Half = (HalfLow + HalfHigh) * 0.5f;
-				const FQuat FaceTurn(FVector::UpVector, Face * UE_HALF_PI);
-				const FVector Middle = FaceTurn.RotateVector(FVector(Half, 0.f, Bottom + SectionHeight * 0.5f));
-				const float Diagonal = FMath::Sqrt(FMath::Square(Half * 2.f) + FMath::Square(SectionHeight));
-				const float Angle = FMath::Atan2(Half * 2.f, SectionHeight);
-				Kit.Box(Frame, Paint, Middle, FVector(8.f, 8.f, Diagonal), FaceTurn * FQuat(FVector::ForwardVector, Angle), EMapCollision::None, EMapCull::Building);
-			}
-		}
-		const float Top = Sections * SectionHeight;
-		for (int32 Dish = 0; Dish < 3; ++Dish)
-		{
-			const FQuat Facing = FQuat(FVector::UpVector, Dish * UE_TWO_PI / 3.f) * FQuat(FVector::RightVector, UE_HALF_PI);
-			Kit.Cylinder(EMapSurface::PaintWhite, Frame.World(FQuat(FVector::UpVector, Dish * UE_TWO_PI / 3.f).RotateVector(FVector(90.f, 0.f, Top - 500.f - Dish * 300.f))), 170.f, 30.f, Facing,
-				EMapCollision::None, EMapCull::Never);
-		}
-		Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, 0.f, Top + 300.f), FVector(16.f, 16.f, 600.f), FQuat::Identity, EMapCollision::None, EMapCull::Never);
-		Kit.Box(Frame, EMapSurface::CanvasRed, FVector(0.f, 0.f, Top + 620.f), FVector(40.f, 40.f, 40.f), FQuat::Identity, EMapCollision::None, EMapCull::Never);
-		// The equipment hut and a fence round the compound with a gate on the south.
-		Kit.Box(Frame, EMapSurface::Concrete, FVector(380.f, 380.f, 130.f), FVector(360.f, 280.f, 260.f));
-		Kit.Box(Frame, EMapSurface::TinGrey, FVector(380.f, 380.f, 270.f), FVector(400.f, 320.f, 20.f));
-		for (int32 Side = 0; Side < 4; ++Side)
-		{
-			const FQuat Turn(FVector::UpVector, Side * UE_HALF_PI);
-			const bool bGate = Side == 3;
-			for (const float Along : { -400.f, 0.f, 400.f })
-			{
-				if (bGate && Along == 0.f)
-				{
-					continue;
-				}
-				Kit.Box(Frame, EMapSurface::Metal, Turn.RotateVector(FVector(Along, 640.f, 100.f)), FVector(400.f, 6.f, 200.f), Turn, EMapCollision::Block, EMapCull::Prop);
-			}
-		}
-		FRandomStream Random(7401);
-		Kit.Loot(Frame.World(FVector(380.f, 170.f, 0.f)), ELootTier::Good, Random);
-		Kit.Footprint(P, FVector2D(7.0, 7.0), 0.f, LandmarkMark);
-	}
-
-	/** The village's water tower on four concrete legs, 19 m to the top of its tank. */
-	void WaterTower(FIronveilMapKit& Kit, const FVector2D* At = nullptr)
-	{
-		// Where it stands on the map, or At (the showcase).
-		FVector2D P = At ? *At : FVector2D::ZeroVector;
-		if (!At && !FindNear(Kit, TEXT("water tower"), WaterTowerSpot, 0.f, 5.0, 5.0, 4.0, 50.0, P))
-		{
-			return;
-		}
-		const FMapFrame Frame(Kit.Geography.GroundAt(P), 0.f);
-		for (const FVector2D& Leg : { FVector2D(-260, -260), FVector2D(260, -260), FVector2D(260, 260), FVector2D(-260, 260) })
-		{
-			Kit.Box(Frame, EMapSurface::Concrete, FVector(Leg.X, Leg.Y, 700.f), FVector(55.f, 55.f, 1440.f), FQuat::Identity, EMapCollision::Block, EMapCull::Never);
-		}
-		for (const float Height : { 450.f, 950.f })
-		{
-			Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, -260.f, Height), FVector(520.f, 30.f, 30.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
-			Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 260.f, Height), FVector(520.f, 30.f, 30.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
-		}
-		Kit.Cylinder(EMapSurface::Concrete, Frame.World(FVector(0.f, 0.f, 1680.f)), 860.f, 480.f, FQuat::Identity, EMapCollision::Block, EMapCull::Never);
-		Kit.Cylinder(EMapSurface::ConcreteDark, Frame.World(FVector(0.f, 0.f, 1940.f)), 900.f, 40.f, FQuat::Identity, EMapCollision::Block, EMapCull::Never);
-		Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(0.f, 0.f, 1700.f)), 870.f, 60.f, FQuat::Identity, EMapCollision::None, EMapCull::Building);
-		Kit.Footprint(P, FVector2D(3.2, 3.2), 0.f, LandmarkMark);
-	}
-
-	/** The army's relief camp: a handful of tarp and army tents, a water tank, supply crates and two sandbag posts. */
+	/** The army's relief camp: a relief tent, a water tank and supply crates. */
 	void ReliefCamp(FIronveilMapKit& Kit, const FVector2D* At = nullptr)
 	{
 		// Where it stands on the map, or At (the showcase).
@@ -402,14 +305,10 @@ namespace
 		}
 		FRandomStream Random(7501);
 		const FMapFrame Camp(Kit.Geography.GroundAt(P), 0.f);
-		// Pitched where there was room, each its own size, cloth and turn: blue relief tarps, a white one, an army tent.
+		// The relief tent, pitched by the water tank.
 		struct FTent { FVector Middle; float Turn; float Length; EMapSurface Cloth; };
 		const FTent Tents[] = {
-			{ { -1100.f, -950.f, 0.f }, 4.f, 520.f, EMapSurface::CanvasBlue },
 			{ { 150.f, -1050.f, 0.f }, -9.f, 680.f, EMapSurface::PaintWhite },
-			{ { 1150.f, -700.f, 0.f }, 82.f, 460.f, EMapSurface::CanvasBlue },
-			{ { -1000.f, 900.f, 0.f }, 12.f, 760.f, EMapSurface::PaintGreen },
-			{ { 1050.f, 1000.f, 0.f }, -4.f, 560.f, EMapSurface::CanvasYellow },
 		};
 		for (const FTent& Spec : Tents)
 		{
@@ -429,18 +328,16 @@ namespace
 			}
 		}
 		Kit.Cylinder(EMapSurface::PaintWhite, Camp.World(FVector(0.f, 0.f, 90.f)), 260.f, 180.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		for (int32 Crate = 0; Crate < 5; ++Crate)
+		for (int32 Crate = 0; Crate < 2; ++Crate)
 		{
 			const FVector Spot(Random.FRandRange(-300.f, 300.f), Random.FRandRange(250.f, 400.f), 55.f);
 			Kit.Box(Camp, Crate % 2 ? EMapSurface::TinGreen : EMapSurface::Wood, Spot, FVector(110.f), FQuat(FVector::UpVector, Random.FRandRange(-0.3f, 0.3f)), EMapCollision::Block, EMapCull::Prop);
 		}
-		SandbagArc(Kit, Camp, FVector(-1700.f, -1300.f, 0.f), 220.f, 7, -135.f);
-		SandbagArc(Kit, Camp, FVector(1700.f, 1300.f, 0.f), 220.f, 7, 45.f);
 		Kit.Reserve(P, FVector2D(19.0, 16.0), 0.f, 1.0);
 		Kit.Marks.AddRect(P, FVector2D(15.0, 12.0), 0.f, FLinearColor(0.42f, 0.52f, 0.62f));
 	}
 
-	/** An army checkpoint across a road: staggered concrete barriers, sandbag posts on both shoulders, a booth. */
+	/** An army checkpoint across a road: staggered concrete barriers, a raised boom, a booth. */
 	void Checkpoint(FIronveilMapKit& Kit, const FVector2D& Near, int32 Seed)
 	{
 		FVector2D P;
@@ -472,7 +369,6 @@ namespace
 			  Frame.World(FVector(950.f, 0.f, 5.f)) });
 		for (const float Side : { -1.f, 1.f })
 		{
-			SandbagArc(Kit, Frame, FVector(Side * 350.f, Side * (Half + 320.f), 0.f), 200.f, 6, Side > 0.f ? 0.f : 180.f);
 			Kit.Box(Frame, EMapSurface::PaintWhite, FVector(-1100.f, Side * (Half + 40.f), 50.f), FVector(20.f, 20.f, 100.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
 		}
 		// The boom: red and white, raised on its post.
@@ -497,39 +393,12 @@ namespace
 		Kit.Marks.AddRect(P, FVector2D(9.0, Half / 100.0 + 3.0), 90.f - Yaw, ArmyMark);
 	}
 
-	/** The evacuation that never got out: trucks and buses left at angles across a road. */
-	int32 AbandonedTraffic(FIronveilMapKit& Kit, const TArray<FVector2D>& Spots, int32 Seed)
-	{
-		FRandomStream Random(Seed);
-		int32 Index = 0;
-		for (const FVector2D& Near : Spots)
-		{
-			FVector2D P;
-			FVector2D Along;
-			double Width = 8.0;
-			if (!NearestRoad(Kit.Geography, Near, P, Along, Width))
-			{
-				continue;
-			}
-			const FVector2D Across(Along.Y, -Along.X);
-			// On the road itself, which is kept clear of everything else, so only the water needs checking.
-			const FVector2D Spot = P + Across * Width * Random.FRandRange(0.15, 0.3) * (Index % 2 ? 1.0 : -1.0);
-			if (Kit.Geography.IsWater(Spot, 40.f))
-			{
-				continue;
-			}
-			const float Yaw = YawAlong(Along) + Random.FRandRange(-32.f, 32.f) + (Random.FRand() < 0.5f ? 180.f : 0.f);
-			Vehicle(Kit, Kit.Geography.GroundAt(Spot), Yaw, Random.FRand() < 0.3f, Seed + Index);
-			Kit.Reserve(Spot, FVector2D(4.5, 1.6), Yaw, 0.5);
-			++Index;
-		}
-		return Index;
-	}
-
-	/** Wooden power poles along every road, every 60 m; the storm left one in five leaning and some down across the verge. */
+	/**
+	 * A wooden power pole by a road, the first spot along the roads with room for it (the map has one, not a line of
+	 * copies); the storm may have left it leaning, or down across the verge.
+	 */
 	int32 PowerLines(FIronveilMapKit& Kit)
 	{
-		// Far enough apart that a road is not lined with copies of the same pole.
 		constexpr double PoleSpacing = 60.0;
 		FRandomStream Random(7601);
 		int32 Poles = 0;
@@ -582,38 +451,12 @@ namespace
 						Kit.Box(Pole, EMapSurface::PaintWhite, FVector(0.f, Side, 862.f), FVector(10.f, 10.f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
 					}
 					Kit.Reserve(P, FVector2D(0.4, 0.4), 0.f, 0.6);
-					++Poles;
+					return ++Poles;
 				}
 				Carried = FMath::Fmod(Carried + Length, PoleSpacing);
 			}
 		}
 		return Poles;
-	}
-
-	/** Fishing boats the flood left in the fields, heeled over in the mud. */
-	void StrandedBoats(FIronveilMapKit& Kit)
-	{
-		FRandomStream Random(7701);
-		const FVector2D Spots[] = { { 470.0, 1050.0 }, { 1040.0, 1060.0 }, { 975.0, 230.0 }, { 620.0, 280.0 }, { 360.0, 700.0 } };
-		for (const FVector2D& Near : Spots)
-		{
-			for (int32 Attempt = 0; Attempt < 25; ++Attempt)
-			{
-				const FVector2D P = Near + FVector2D(Random.FRandRange(-25.0, 25.0), Random.FRandRange(-25.0, 25.0));
-				const float Yaw = Random.FRandRange(0.f, 360.f);
-				if (Kit.Geography.IsWater(P, -40.f) || !Kit.IsFree(P, 8.0) || Kit.Geography.RoadDistance(P) < 4.0)
-				{
-					continue;
-				}
-				const FVector2D World = FGeo::ToWorld2D(P);
-				const FTransform Boat(FRotator(Random.FRandRange(-4.f, 4.f), Yaw, Random.FRandRange(14.f, 26.f) * (Random.FRand() < 0.5f ? 1.f : -1.f)),
-					FVector(World.X, World.Y, Kit.Geography.HeightAt(P) - 50.f), FVector(0.11f, 0.12f, 0.13f));
-				Kit.Mesh(EMapMesh::Hull, Boat, EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(EMapSurface::WoodDark));
-				Kit.Reserve(P, FVector2D(7.0, 1.6), Yaw, 1.0);
-				Kit.Marks.AddRect(P, FVector2D(6.5, 1.2), 90.f - Yaw, FLinearColor(0.45f, 0.34f, 0.24f));
-				break;
-			}
-		}
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------
@@ -633,9 +476,16 @@ namespace
 		Kit.Reserve(P, FVector2D(4.5, 4.5), 0.f, 1.0);
 	}
 
-	/** What is left of a brick boundary wall: two broken runs at a corner, some low enough to vault, rubble at the end. */
-	void BrokenWall(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
+	/**
+	 * What is left of a brick boundary wall: two broken runs at a corner, some low enough to vault, rubble at the end.
+	 * The map has one; false when it already stands.
+	 */
+	bool BrokenWall(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
 	{
+		if (!Kit.Allow(TEXT("Broken wall")))
+		{
+			return false;
+		}
 		const FMapFrame Frame(Kit.Geography.GroundAt(P, -10.f), Yaw);
 		const float Lengths[] = { Random.FRandRange(420.f, 650.f), Random.FRandRange(250.f, 400.f) };
 		for (int32 Run = 0; Run < 2; ++Run)
@@ -656,11 +506,16 @@ namespace
 		Rubble(Kit, Frame, FVector(Lengths[0] + 80.f, 60.f, 0.f), 160.f, EMapSurface::BrickOld, Random);
 		Kit.Reserve(P + AlongYaw(Yaw) * 2.5, FVector2D(4.0, 3.0), Yaw, 1.0);
 		Kit.Marks.AddRect(P + AlongYaw(Yaw) * Lengths[0] / 200.0, FVector2D(Lengths[0] / 200.0, 0.3), 90.f - Yaw, RubbleMark);
+		return true;
 	}
 
-	/** A field's brick pump house: a door, a window, a flat roof and sometimes something worth having inside. */
-	void PumpHouse(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
+	/** A field's brick pump house (the map has one): a door, a window, a flat roof, sometimes something inside. */
+	bool PumpHouse(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
 	{
+		if (!Kit.Allow(TEXT("Pump house")))
+		{
+			return false;
+		}
 		constexpr float W = 320.f;
 		constexpr float D = 280.f;
 		constexpr float H = 240.f;
@@ -682,24 +537,29 @@ namespace
 			Kit.Loot(Frame.World(FVector(0.f, 40.f, 0.f)), ELootTier::Basic, Random);
 		}
 		Kit.Footprint(P, FVector2D(W, D) / 200.0, Yaw, FLinearColor(0.62f, 0.36f, 0.28f));
+		return true;
 	}
 
-	void Haystacks(FIronveilMapKit& Kit, const FVector2D& P, FRandomStream& Random)
+	/** A haystack in a field, if the map does not have its one already. */
+	bool FieldHaystack(FIronveilMapKit& Kit, const FVector2D& P, FRandomStream& Random)
 	{
-		const int32 Stacks = Random.RandRange(2, 3);
-		for (int32 Stack = 0; Stack < Stacks; ++Stack)
+		const float Size = Random.FRandRange(260.f, 340.f);
+		if (!Haystack(Kit, Kit.Geography.GroundAt(P, -10.f), Size))
 		{
-			const FVector2D Spot = P + FVector2D(Random.FRandRange(-3.5, 3.5), Random.FRandRange(-3.5, 3.5));
-			const float Size = Random.FRandRange(260.f, 340.f);
-			Haystack(Kit, Kit.Geography.GroundAt(Spot, -10.f), Size);
-			Kit.Marks.AddDot(Spot, Size / 200.f, FLinearColor(0.7f, 0.62f, 0.4f));
+			return false;
 		}
-		Kit.Reserve(P, FVector2D(5.0, 5.0), 0.f, 0.5);
+		Kit.Marks.AddDot(P, Size / 200.f, FLinearColor(0.7f, 0.62f, 0.4f));
+		Kit.Reserve(P, FVector2D(2.5, 2.5), 0.f, 0.5);
+		return true;
 	}
 
-	/** A tree the storm brought down: the trunk lying in the grass, its root plate standing up, a broken stump. */
-	void FallenTree(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
+	/** A tree the storm brought down (the map has one): the trunk in the grass, its root plate standing up. */
+	bool FallenTree(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
 	{
+		if (!Kit.Allow(TEXT("Fallen tree")))
+		{
+			return false;
+		}
 		const FMapFrame Frame(Kit.Geography.GroundAt(P, -15.f), Yaw);
 		const float Length = Random.FRandRange(900.f, 1300.f);
 		const float Girth = Random.FRandRange(70.f, 95.f);
@@ -715,26 +575,12 @@ namespace
 		}
 		Kit.Reserve(P + AlongYaw(Yaw) * Length / 200.0, FVector2D(Length / 200.0 + 1.0, 2.0), Yaw, 0.5);
 		Kit.Marks.AddRect(P + AlongYaw(Yaw) * Length / 200.0, FVector2D(Length / 200.0, 0.5), 90.f - Yaw, FLinearColor(0.32f, 0.26f, 0.2f));
-	}
-
-	/** A car burnt out at the roadside, wheels and glass gone. */
-	void BurntCar(FIronveilMapKit& Kit, const FVector2D& P, float Yaw)
-	{
-		const FMapFrame Frame(Kit.Geography.GroundAt(P, -8.f), Yaw);
-		Kit.Box(Frame, EMapSurface::RustDark, FVector(0.f, 0.f, 70.f), FVector(430.f, 180.f, 90.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::PaintBlack, FVector(-30.f, 0.f, 145.f), FVector(230.f, 165.f, 60.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		for (const FVector2D& Wheel : { FVector2D(-140, -88), FVector2D(140, -88), FVector2D(-140, 88), FVector2D(140, 88) })
-		{
-			Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(Wheel.X, Wheel.Y, 25.f)), 60.f, 22.f, Frame.Rotation(FQuat(FVector::ForwardVector, UE_HALF_PI)), EMapCollision::None, EMapCull::Small);
-		}
-		Kit.Reserve(P, FVector2D(2.4, 1.2), Yaw, 0.8);
-		Kit.Marks.AddRect(P, FVector2D(2.2, 0.9), 90.f - Yaw, WreckMark);
+		return true;
 	}
 
 	/**
 	 * Cover over the open ground, one chance a 46 m square, only where nothing stands within 14 m: outcrops on slopes
-	 * and hills, wrecks and sandbags by the roads, broken walls, pump houses, haystacks and fallen trees in the fields.
-	 * About half the squares get something, so the fields stay open between pieces.
+	 * and hills; the broken wall, the pump house and the fallen tree (one of each on the map) where each first fits.
 	 */
 	int32 OpenGroundCover(FIronveilMapKit& Kit)
 	{
@@ -766,46 +612,32 @@ namespace
 					continue;
 				}
 				// Rock on the hillsides and up the eastern upland.
+				bool bPlaced = true;
 				if (bTea || Slope > 0.1f || Kit.Geography.HeightAt(P) > 2200.f)
 				{
 					RockOutcrop(Kit, P, Random);
 				}
-				else if (Road < 30.0)
+				else if (Road < 30.0 || Kind < 0.3f)
 				{
-					if (Kind < 0.5f)
-					{
-						BurntCar(Kit, P, Yaw);
-					}
-					else
-					{
-						BrokenWall(Kit, P, Yaw, Random);
-					}
-				}
-				else if (Kind < 0.3f)
-				{
-					BrokenWall(Kit, P, Yaw, Random);
+					bPlaced = BrokenWall(Kit, P, Yaw, Random);
 				}
 				else if (Kind < 0.48f)
 				{
-					if (!IsOpenGround(Kit, P, Yaw, 2.2, 2.0, 5.0, 0.2f))
-					{
-						continue;
-					}
-					PumpHouse(Kit, P, Yaw, Random);
+					bPlaced = IsOpenGround(Kit, P, Yaw, 2.2, 2.0, 5.0, 0.2f) && PumpHouse(Kit, P, Yaw, Random);
 				}
 				else if (Kind < 0.66f)
 				{
-					Haystacks(Kit, P, Random);
+					bPlaced = FieldHaystack(Kit, P, Random);
 				}
 				else if (Kind < 0.88f)
 				{
-					FallenTree(Kit, P, Yaw, Random);
+					bPlaced = FallenTree(Kit, P, Yaw, Random);
 				}
 				else
 				{
 					RockOutcrop(Kit, P, Random);
 				}
-				++Pieces;
+				Pieces += bPlaced ? 1 : 0;
 			}
 		}
 		return Pieces;
@@ -858,77 +690,18 @@ void IronveilMapStory::Ruin(FIronveilMapKit& Kit, const FVector2D& Center, float
 	Kit.Loot(Frame.World(FVector(-W * 0.3f, D * 0.25f, 0.f)), ELootTier::Medium, Random);
 }
 
-void IronveilMapStory::ClockTower(FIronveilMapKit& Kit, const FVector2D& Center)
-{
-	const FVector Ground = Kit.Geography.GroundAt(Center);
-	const FMapFrame Frame(Ground, 0.f);
-	Kit.Footprint(Center, FVector2D(4.0, 4.0), 0.f, LandmarkMark);
-	Kit.Box(Frame, EMapSurface::BrickOld, FVector(0.f, 0.f, 10.f), FVector(760.f, 760.f, 140.f), FQuat::Identity, EMapCollision::Block, EMapCull::Never);
-	Kit.Box(Frame, EMapSurface::BrickRed, FVector(0.f, 0.f, 80.f + 1000.f), FVector(560.f, 560.f, 2000.f), FQuat::Identity, EMapCollision::Block, EMapCull::Never);
-	for (const float Band : { 700.f, 1400.f })
-	{
-		Kit.Box(Frame, EMapSurface::PlasterCream, FVector(0.f, 0.f, Band), FVector(600.f, 600.f, 40.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
-	}
-	// The clock stage, its four faces stopped at ten past four, the hour the surge came.
-	Kit.Box(Frame, EMapSurface::PlasterCream, FVector(0.f, 0.f, 2330.f), FVector(640.f, 640.f, 500.f), FQuat::Identity, EMapCollision::Block, EMapCull::Never);
-	for (int32 Face = 0; Face < 4; ++Face)
-	{
-		const FQuat Turn(FVector::UpVector, Face * UE_HALF_PI);
-		const FVector Out = Turn.RotateVector(FVector(325.f, 0.f, 0.f));
-		const FVector Middle = FVector(0.f, 0.f, 2330.f) + Out;
-		Kit.Cylinder(EMapSurface::PaintWhite, Frame.World(Middle), 400.f, 10.f, Turn * FQuat(FVector::RightVector, UE_HALF_PI), EMapCollision::None, EMapCull::Never);
-		const FVector Front = Out.GetSafeNormal() * 10.f;
-		// Hour hand at four (120 degrees round from twelve), minute hand at two (60 degrees).
-		for (const TPair<float, float>& Hand : { TPair<float, float>(120.f, 110.f), TPair<float, float>(60.f, 170.f) })
-		{
-			const float Angle = FMath::DegreesToRadians(Hand.Key);
-			const FVector Pointing = Turn.RotateVector(FVector(0.f, FMath::Sin(Angle), FMath::Cos(Angle)));
-			Kit.Box(Frame, EMapSurface::PaintBlack, Middle + Front + Pointing * Hand.Value * 0.5f, FVector(16.f, 16.f, Hand.Value), FRotationMatrix::MakeFromZX(Pointing, Out).ToQuat(),
-				EMapCollision::None, EMapCull::Building);
-		}
-	}
-	// A stepped roof in weathered copper and a spire.
-	for (int32 Step = 0; Step < 4; ++Step)
-	{
-		const float Size = 680.f - Step * 150.f;
-		Kit.Box(Frame, EMapSurface::TinGreen, FVector(0.f, 0.f, 2600.f + Step * 130.f), FVector(Size, Size, 130.f), FQuat::Identity, EMapCollision::Block, EMapCull::Never);
-	}
-	Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, 0.f, 3300.f), FVector(20.f, 20.f, 420.f), FQuat::Identity, EMapCollision::None, EMapCull::Never);
-	// Low planters round the square with gaps between them: cover in the open, and seats.
-	FRandomStream Random(7901);
-	for (int32 Planter = 0; Planter < 8; ++Planter)
-	{
-		const float Angle = UE_TWO_PI * (Planter + 0.5f) / 8.f;
-		const FVector Spot(FMath::Cos(Angle) * 1300.f, FMath::Sin(Angle) * 1300.f, 0.f);
-		const FVector Floor = Kit.Geography.GroundAt(FGeo::FromWorld2D(FVector2D(Frame.World(Spot))));
-		Kit.Box(EMapSurface::Concrete, Floor + FVector(0.f, 0.f, 45.f), FVector(380.f, 110.f, 90.f), FQuat(FVector::UpVector, Angle + UE_HALF_PI), EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(EMapSurface::Earth, Floor + FVector(0.f, 0.f, 92.f), FVector(350.f, 80.f, 8.f), FQuat(FVector::UpVector, Angle + UE_HALF_PI), EMapCollision::None, EMapCull::Small);
-	}
-	Kit.Loot(Frame.World(FVector(500.f, 500.f, 0.f)), ELootTier::Good, Random, ELootTheme::Commercial);
-}
-
 void IronveilMapStory::Build(FIronveilMapKit& Kit)
 {
 	StrandedShip(Kit);
 	CrashSite(Kit);
 	Lighthouse(Kit);
-	RadioMast(Kit);
-	WaterTower(Kit);
 	ReliefCamp(Kit);
-	// The army's cordon holds the two bridges to the island, one end each, on the straight just off the deck, and the
-	// highway east of the palace.
+	// The army's checkpoint holds the Arch Bridge's island end, on the straight just off the deck.
 	Checkpoint(Kit, FVector2D(249.0, 905.0), 7011);
-	Checkpoint(Kit, FVector2D(398.0, 598.0), 7012);
-	Checkpoint(Kit, FVector2D(845.0, 881.0), 7013);
-	// The evacuation's last jam along the highway past the palace, on the south road and toward Old Town.
-	int32 Vehicles = AbandonedTraffic(Kit, { { 545.0, 868.0 }, { 625.0, 880.0 }, { 800.0, 888.0 } }, 7020);
-	Vehicles += AbandonedTraffic(Kit, { { 545.0, 586.0 }, { 700.0, 587.0 } }, 7030);
-	Vehicles += AbandonedTraffic(Kit, { { 950.0, 840.0 }, { 990.0, 820.0 }, { 850.0, 1101.0 } }, 7040);
-	StrandedBoats(Kit);
 	const int32 Poles = PowerLines(Kit);
 	const int32 Cover = OpenGroundCover(Kit);
-	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, four landmarks, three checkpoints, %d abandoned vehicles, %d power poles and %d pieces of cover in the open."),
-		Vehicles, Poles, Cover);
+	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, the lighthouse, the relief camp, the checkpoint, %d power pole and %d pieces of cover in the open."),
+		Poles, Cover);
 }
 
 void IronveilMapStory::AddPlaces(TArray<FIronveilMapPlace>& Places)
@@ -938,7 +711,6 @@ void IronveilMapStory::AddPlaces(TArray<FIronveilMapPlace>& Places)
 		{ TEXT("Stranded Ship"), StrandedShipSpot, 60.0 },
 		{ TEXT("Crash Site"), CrashSiteSpot, 40.0 },
 		{ TEXT("Lighthouse"), LighthouseSpot, 40.0 },
-		{ TEXT("Radio Hill"), RadioMastSpot, 60.0 },
 		{ TEXT("Relief Camp"), ReliefCampSpot, 40.0 },
 	};
 	for (const FEntry& Entry : Entries)
@@ -954,10 +726,7 @@ void IronveilMapStory::AddPlaces(TArray<FIronveilMapPlace>& Places)
 void IronveilMapStory::AddShowcaseItems(FIronveilShowcaseList& Out)
 {
 	using IronveilMapShowcase::FaceWalk;
-	Out.Add({ TEXT("Landmarks"), TEXT("Clock tower and its planters"), FVector2D(20.0, 20.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { ClockTower(Kit, Center); } });
 	Out.Add({ TEXT("Towers and masts"), TEXT("Lighthouse and keeper's house"), FVector2D(24.0, 20.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Lighthouse(Kit, &Center); } });
-	Out.Add({ TEXT("Towers and masts"), TEXT("Radio mast"), FVector2D(18.0, 18.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { RadioMast(Kit, &Center); } });
-	Out.Add({ TEXT("Towers and masts"), TEXT("Water tower"), FVector2D(10.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { WaterTower(Kit, &Center); } });
 	Out.Add({ TEXT("Landmarks"), TEXT("Relief camp"), FVector2D(38.0, 34.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { ReliefCamp(Kit, &Center); } });
 	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Crashed helicopter"), FVector2D(26.0, 16.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { CrashSite(Kit, &Center); } });
 	Out.Add({ TEXT("Landmarks"), TEXT("Stranded coaster"), FVector2D(80.0, 40.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { StrandedShip(Kit, &Center); } });
@@ -967,7 +736,6 @@ void IronveilMapStory::AddShowcaseItems(FIronveilShowcaseList& Out)
 		FRandomStream Random(6702);
 		PumpHouse(Kit, Center, FaceWalk, Random);
 	} });
-	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Burnt-out car"), FVector2D(6.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { BurntCar(Kit, Center, 0.f); } });
 	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Broken brick wall"), FVector2D(8.0, 5.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		FRandomStream Random(6703);

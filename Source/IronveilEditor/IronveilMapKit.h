@@ -111,10 +111,25 @@ public:
 	/** An upright cylinder Diameter across and Height tall, centred at Center (turned by Rotation). */
 	void Cylinder(EMapSurface Look, const FVector& Center, float Diameter, float Height, const FQuat& Rotation = FQuat::Identity,
 		EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
-	/** A generated mesh with its own material (or Look's), at Transform. */
-	void Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
+	/**
+	 * A generated mesh with its own material (or Look's), at Transform. A plant stands as its approved kind
+	 * (ApprovedPlant), and a bush past the map's few is left out: false when nothing was placed.
+	 */
+	bool Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
+	/**
+	 * The map's palette of plants: coconut palms, casuarinas (the pine) and rain trees, two bushes of each size; every
+	 * other kind stands as the nearest of them.
+	 */
+	static EMapMesh ApprovedPlant(EMapMesh Kind);
 
 	void Pickup(const FVector& FloorLocation, TSubclassOf<UItemDefinition> Item, int32 Count);
+
+	/**
+	 * Whether the map has room for one more object of Kind: it holds at most Limit of each (one of every design, as the
+	 * user asked; one bus, two cars). Counts it when it does. Every builder asks before it builds, so the first place
+	 * to build a design keeps it and no copy of it stands anywhere else.
+	 */
+	bool Allow(const FString& Kind, int32 Limit = 1);
 	/**
 	 * One to three items for the tier and the kind of place, up to Spread cm round FloorLocation along the world's axes,
 	 * a weapon's ammunition Spread beyond it.
@@ -145,10 +160,18 @@ public:
 	 * crowns, so woods stand as groves a player can see and move through rather than one wall of leaves.
 	 */
 	bool HasRoomForTree(const FVector2D& Metres, double Crown, double MinGap = MinTreeGap) const;
-	/** The least distance between two trees' trunks (metres); a mangrove thicket's stand closer (MinMangroveGap). */
+	/** The least distance between two trees' trunks (metres). */
 	static constexpr double MinTreeGap = 7.5;
-	static constexpr double MinMangroveGap = 5.0;
 	int32 TreeCount() const { return Trees.Num(); }
+	/** How many of each kind of object the map holds (Allow), and how many more were asked for and left out. */
+	const TMap<FString, int32>& GetAllowed() const { return Allowed; }
+	const TMap<FString, int32>& GetRefused() const { return Refused; }
+	/** Starts the counts again (the showcase builds each object as if it stood alone). */
+	void ResetAllowed()
+	{
+		Allowed.Reset();
+		Refused.Reset();
+	}
 
 	/**
 	 * A way a player must be able to walk, through Points on the floor (world cm) in order: a building's entrance and
@@ -229,6 +252,8 @@ private:
 	TArray<FSpawnPlacement> Spawns;
 	TArray<FReserved> Reserved;
 	TArray<FIronveilWalkRoute> Routes;
+	TMap<FString, int32> Allowed;
+	TMap<FString, int32> Refused;
 	/** Reserved footprints bucketed by 50 m cell. */
 	TMap<FIntPoint, TArray<int32>> ReservedCells;
 	/** Structures' footprints (Footprint), bucketed the same way. */
@@ -364,6 +389,10 @@ struct FBuildingSpec
 	bool bRoofAccess = false;
 	/** Ground floor opened to the street with a shutter (Old Town shops). */
 	bool bShopFront = false;
+	/** One of the map's two tall landmarks (the palace, the manor): the only buildings allowed a third floor. */
+	bool bLandmark = false;
+	/** Its upper floor reached by a stair outside, built by its design (a small village house): no stair core inside. */
+	bool bOutsideStair = false;
 	/**
 	 * Balconies on the upper floors' front: one to a floor, each with a door from the room behind it level with the
 	 * floor, their places along the front staggered floor by floor so none is ever over another.
@@ -435,12 +464,6 @@ namespace IronveilMapBuild
 	/** The roof look whose tile courses follow a ridge along Frame's X (see EMapSurface::RoofTileTurned). */
 	EMapSurface RoofLookAlong(EMapSurface Roof, const FMapFrame& Frame);
 
-	/**
-	 * A square tower Height tall with stairs climbing round its inside to a lookout with a parapet and a roof
-	 * (cantonment watchtowers, the Sundarbans tower).
-	 */
-	void StairTower(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Height, EMapSurface Walls, EMapSurface Roof, ELootTier Loot, int32 Seed);
-
 	/** Which long sides of a flight get a railing: the open side of a stair against a wall, or both of one standing free. */
 	enum class EStairRail : uint8
 	{
@@ -509,10 +532,8 @@ namespace IronveilMapBuild
 	 */
 	float OpenShed(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Width, float Depth, float Height, EMapSurface Roof, EMapSurface Posts, EShedUse Use, int32 Seed);
 
-	/** A stalled truck or bus (box-built, for cover) at Location facing Yaw. */
-	void Vehicle(FIronveilMapKit& Kit, const FVector& Location, float Yaw, bool bBus, int32 Seed);
-	/** A cycle rickshaw. */
-	void Rickshaw(FIronveilMapKit& Kit, const FVector& Location, float Yaw, int32 Seed);
+	/** The map's one bus (box-built, for cover) at Location facing Yaw; false when the map already has it. */
+	bool Bus(FIronveilMapKit& Kit, const FVector& Location, float Yaw, int32 Seed);
 	/** A shipping container (6 m) at Center, its base at Center.Z. */
 	void Container(FIronveilMapKit& Kit, const FVector& Base, float Yaw, EMapSurface Look);
 
@@ -527,9 +548,12 @@ namespace IronveilMapBuild
 	void SandbagArc(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float Radius, int32 Bags, float FacingYaw);
 	/** A flagpole Height cm tall at the frame's origin, its flag of FlagLook flying toward local -Y. */
 	void FlagPole(FIronveilMapKit& Kit, const FMapFrame& At, float Height, EMapSurface FlagLook);
-	/** A haystack Size cm across standing on Ground (world): its mound, its shoulder and the pole through its top. */
-	void Haystack(FIronveilMapKit& Kit, const FVector& Ground, float Size);
-	/** A hand-pumped tube well on its little concrete apron, on Ground (world). */
+	/**
+	 * The map's haystack, Size cm across, standing on Ground (world): its mound, its shoulder and the pole through its
+	 * top. False when the map already has it.
+	 */
+	bool Haystack(FIronveilMapKit& Kit, const FVector& Ground, float Size);
+	/** The map's hand-pumped tube well on its little concrete apron, on Ground (world); one on the map. */
 	void TubeWell(FIronveilMapKit& Kit, const FVector& Ground);
 
 	/** Furniture, each piece in its own frame with its back (local +Y) to the wall it stands against. */

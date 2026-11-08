@@ -45,16 +45,19 @@ namespace IronveilMapCompoundsDetail
 		{
 			return;
 		}
-		Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f), FVector(Scale)),
-			bSolid ? EMapCollision::Block : EMapCollision::None, bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
+		if (!Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f), FVector(Scale)),
+			bSolid ? EMapCollision::Block : EMapCollision::None, bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid))
+		{
+			return;
+		}
 		Kit.Marks.AddDot(P, Kind == EMapMesh::Palm || Kind == EMapMesh::Palm2 ? 3.f : 4.f, TreeDot);
 		Kit.Reserve(P, FVector2D(1.0), 0.f, 0.5);
 	}
 
-	/** A homestead's grove round it: areca palms, a bamboo clump, bushes and a shade tree or two, never a ring of one kind. */
+	/** A homestead's grove round it: coconut palms, a casuarina and a shade tree or two, never a ring of one kind. */
 	void Grove(FIronveilMapKit& Kit, const FVector2D& Center, double Radius, int32 Count, FRandomStream& Random)
 	{
-		const EMapMesh Kinds[] = { EMapMesh::Bush2, EMapMesh::Palm, EMapMesh::Bamboo, EMapMesh::TreeBroad2, EMapMesh::Palm2, EMapMesh::TreeRain2, EMapMesh::TreeColumn2, EMapMesh::TreeBroad };
+		const EMapMesh Kinds[] = { EMapMesh::Palm, EMapMesh::Pine, EMapMesh::TreeRain2, EMapMesh::Palm2, EMapMesh::TreeRain };
 		const double Start = Random.FRandRange(0.0, UE_TWO_PI);
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
@@ -84,32 +87,17 @@ namespace IronveilMapCompoundsDetail
 		}
 	}
 
-	/** A grain silo 11 m tall at P, its cap on top. */
-	void Silo(FIronveilMapKit& Kit, const FVector2D& P)
-	{
-		const FVector Ground = Kit.Geography.GroundAt(P);
-		Kit.Cylinder(EMapSurface::Metal, Ground + FVector(0.f, 0.f, 550.f), 460.f, 1100.f);
-		Kit.Cylinder(EMapSurface::TinGrey, Ground + FVector(0.f, 0.f, 1160.f), 300.f, 120.f);
-		Kit.Footprint(P, FVector2D(2.4), 0.f, FLinearColor(0.7f, 0.7f, 0.68f));
-	}
-
-	/** Two or three haystacks round a pole, the shape they are built in across the delta. */
+	/** A haystack round its pole, the shape they are built in across the delta (the map has one: Haystack). */
 	void Haystacks(FIronveilMapKit& Kit, const FVector2D& Center, FRandomStream& Random)
 	{
-		const int32 Count = Random.RandRange(2, 3);
-		for (int32 Index = 0; Index < Count; ++Index)
+		const float Size = Random.FRandRange(240.f, 320.f);
+		// Never on the track into the yard or beside it.
+		if (Kit.Geography.RoadDistance(Center) < Size / 200.0 + 1.0 || !Haystack(Kit, Kit.Geography.GroundAt(Center, -10.f), Size))
 		{
-			const FVector2D P = Center + FVector2D(Index * 4.2, Random.FRandRange(-1.5, 1.5));
-			const float Size = Random.FRandRange(240.f, 320.f);
-			// Never on the track into the yard or beside it.
-			if (Kit.Geography.RoadDistance(P) < Size / 200.0 + 1.0)
-			{
-				continue;
-			}
-			Haystack(Kit, Kit.Geography.GroundAt(P, -10.f), Size);
-			Kit.Marks.AddDot(P, Size / 200.f, FLinearColor(0.7f, 0.62f, 0.4f));
+			return;
 		}
-		Kit.Reserve(Center + FVector2D(4.0, 0.0), FVector2D(6.0, 3.0), 0.f, 0.5);
+		Kit.Marks.AddDot(Center, Size / 200.f, FLinearColor(0.7f, 0.62f, 0.4f));
+		Kit.Reserve(Center, FVector2D(2.0, 2.0), 0.f, 0.5);
 	}
 
 	/**
@@ -286,40 +274,14 @@ namespace IronveilMapCompoundsDetail
 		Haystacks(Kit, LocalPoint(Center, Yaw, 6.0, -12.0), Random);
 		TubeWell(Kit, Kit.Geography.GroundAt(LocalPoint(Center, Yaw, -2.0, -6.0)));
 		YardWall(Kit, Center, Yaw, 22.0, 18.0, WallLook, Random, -15.0 + Half.X * 0.5);
-		Grove(Kit, Center, 27.0, 7, Random);
+		Grove(Kit, Center, 27.0, 4, Random);
 	}
 
-	/**
-	 * The nearest spot to Wanted (searched outward to 30 m) that keeps Clearance metres off every road and clear of
-	 * buildings: a parked vehicle never stands across a road or a track's mouth.
-	 */
-	FVector2D OffTheRoad(const FIronveilMapKit& Kit, const FVector2D& Wanted, double Clearance)
-	{
-		auto Fits = [&](const FVector2D& P) { return Kit.Geography.RoadDistance(P) >= Clearance && Kit.ClearOfStructures(P, 2.0) && !Kit.Geography.IsWater(P, 20.f); };
-		if (Fits(Wanted))
-		{
-			return Wanted;
-		}
-		for (int32 Ring = 1; Ring <= 12; ++Ring)
-		{
-			for (int32 Step = 0; Step < 12; ++Step)
-			{
-				const double Angle = UE_TWO_PI * Step / 12.0;
-				const FVector2D Try = Wanted + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (Ring * 2.5);
-				if (Fits(Try))
-				{
-					return Try;
-				}
-			}
-		}
-		return Wanted;
-	}
-
-	/** The fuel station, stalls and bus stop where the coast road meets Old Town's main street. */
+	/** The fuel station, a stall and the bus stop where the coast road meets Old Town's main street. */
 	void BridgeMarket(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(8101);
-		// The fuel station: a canopy on four columns over two pump islands, the kiosk behind, a tanker filling up.
+		// The fuel station: a canopy on four columns over two pump islands, the kiosk behind.
 		const FVector2D Canopy(826.0, 600.0);
 		const FMapFrame Frame(Kit.Geography.GroundAt(Canopy), ToSouth);
 		FuelCanopy(Kit, Frame);
@@ -339,25 +301,19 @@ namespace IronveilMapCompoundsDetail
 		Kiosk.LootSpotsPerFloor = 2;
 		Kiosk.Seed = 8102;
 		Building(Kit, Kiosk);
-		Vehicle(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(810.0, 597.0), 4.5)), 6.f, false, 8103);
-		// A row of stalls facing the main street, each in its own cloth and tin.
-		const EMapSurface Roofs[] = { EMapSurface::TinBlue, EMapSurface::TinRust, EMapSurface::TinGreen };
-		for (int32 Stall = 0; Stall < 3; ++Stall)
+		// A tea stall facing the main street (the map's one).
 		{
-			const FVector2D P(857.0 + (Stall % 2) * 2.0, 600.0 + Stall * 9.5);
-			const float Floor = OpenShed(Kit, P, ToEast, 480.f + Stall * 60.f, 360.f, 240.f, Roofs[Stall], Stall == 1 ? EMapSurface::WoodDark : EMapSurface::Bamboo, EShedUse::Stall, 8110 + Stall);
+			const FVector2D P(857.0, 609.5);
+			const float Floor = OpenShed(Kit, P, ToEast, 540.f, 360.f, 240.f, EMapSurface::TinBlue, EMapSurface::Bamboo, EShedUse::Stall, 8111);
 			const FMapFrame Stand(FVector(FGeo::ToWorld2D(P), Floor), ToEast);
 			Kit.Loot(Stand.World(FVector(60.f, 40.f, 0.f)), ELootTier::Basic, Random, ELootTheme::Commercial);
 		}
-		// The bus stop on the highway, a bus waiting and rickshaws for hire.
+		// The bus stop's shelter on the highway.
 		OpenShed(Kit, FVector2D(870.0, 587.0), ToSouth, 600.f, 220.f, 240.f, EMapSurface::TinGrey, EMapSurface::Metal, EShedUse::Shelter, 8119);
-		Vehicle(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(808.0, 576.0), 6.5)), 92.f, true, 8104);
-		Rickshaw(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(836.0, 589.0), 1.5)), 30.f, 8105);
-		Rickshaw(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(838.0, 592.5), 1.5)), 210.f, 8106);
-		Grove(Kit, FVector2D(830.0, 612.0), 30.0, 4, Random);
+		Grove(Kit, FVector2D(830.0, 612.0), 30.0, 3, Random);
 	}
 
-	/** The rice mill: a tall shed, two silos, a drying yard with sacks, and its ghat on the lower river. */
+	/** The rice mill: a tall shed, a drying yard with its sacks, and its ghat on the lower river. */
 	void RiceMill(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(8201);
@@ -377,13 +333,9 @@ namespace IronveilMapCompoundsDetail
 		Mill.Seed = 8202;
 		Mill.MapColor = FLinearColor(0.6f, 0.42f, 0.3f);
 		Building(Kit, Mill);
-		for (const FVector2D& At : { FVector2D(560.0, 414.0), FVector2D(567.0, 403.0) })
-		{
-			Silo(Kit, At);
-		}
-		// The drying yard and the sacks waiting for the boats.
+		// The drying yard and the sacks waiting for the boat.
 		Kit.Box(EMapSurface::Concrete, Kit.Geography.GroundAt(FVector2D(546.0, 382.0), -4.f), FVector(1300.f, 2400.f, 16.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
-		for (int32 Stack = 0; Stack < 3; ++Stack)
+		for (int32 Stack = 0; Stack < 1; ++Stack)
 		{
 			const FVector2D P(560.0 + Stack * 4.0, 382.0 + (Stack % 2) * 5.0);
 			const FMapFrame Frame(Kit.Geography.GroundAt(P), Random.FRandRange(-15.f, 15.f));
@@ -397,20 +349,18 @@ namespace IronveilMapCompoundsDetail
 		GhatSteps(Kit, FVector2D(594.0, 381.0), FVector2D(1.0, 0.0), 6.0);
 		const FVector2D Edge = WaterEdge(Kit, FVector2D(596.0, 390.0), FVector2D(1.0, 0.0));
 		Jetty(Kit, Edge - FVector2D(1.0, 0.0), FVector2D(1.0, 0.0), 12.0);
+		// The map's one country boat, moored by the jetty.
 		Boat(Kit, Edge + FVector2D(13.0, -4.0), 0.f, 6.f, -10.f);
-		Boat(Kit, Edge + FVector2D(12.0, 6.0), 180.f, -8.f, -10.f);
-		Grove(Kit, FVector2D(530.0, 395.0), 32.0, 5, Random);
+		Grove(Kit, FVector2D(530.0, 395.0), 32.0, 3, Random);
 	}
 
-	/** The fishing hamlet on the east beach: huts, fish drying on bamboo racks, boats drawn up on the sand. */
+	/** The fishing hamlet on the east beach: a hut and fish drying on a bamboo rack. */
 	void FishingHamlet(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(8301);
 		struct FHut { FVector2D Center; float Yaw; float Width; EMapSurface Wall; EMapSurface Roof; };
 		const FHut Huts[] = {
-			{ { 1392.0, 620.0 }, ToEast, 620.f, EMapSurface::TinRust, EMapSurface::TinBlue },
-			{ { 1400.0, 604.0 }, ToEast, 540.f, EMapSurface::Bamboo, EMapSurface::TinRust },
-			{ { 1388.0, 600.0 }, ToSouth, 700.f, EMapSurface::PlasterMint, EMapSurface::TinGrey },
+			{ { 1392.0, 612.0 }, ToEast, 620.f, EMapSurface::TinRust, EMapSurface::TinBlue },
 		};
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Huts); ++Index)
 		{
@@ -430,8 +380,8 @@ namespace IronveilMapCompoundsDetail
 			Hut.MapColor = FLinearColor(0.55f, 0.48f, 0.4f);
 			Building(Kit, Hut);
 		}
-		// Fish drying on bamboo racks, waist to head high.
-		for (int32 Rack = 0; Rack < 2; ++Rack)
+		// Fish drying on a bamboo rack, waist to head high.
+		for (int32 Rack = 0; Rack < 1; ++Rack)
 		{
 			const FVector2D P(1415.0, 616.0 - Rack * 9.0);
 			const FMapFrame Frame(Kit.Geography.GroundAt(P), ToNorth + Random.FRandRange(-8.f, 8.f));
@@ -444,14 +394,11 @@ namespace IronveilMapCompoundsDetail
 				Kit.Box(Frame, EMapSurface::Bamboo, FVector(0.f, 0.f, Z), FVector(640.f, 120.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
 			}
 		}
-		Boat(Kit, FVector2D(1438.0, 612.0), 95.f, 12.f, -30.f);
-		Boat(Kit, FVector2D(1442.0, 600.0), 80.f, -14.f, -30.f);
-		Boat(Kit, FVector2D(1434.0, 590.0), 110.f, 9.f, -30.f);
 		Kit.Loot(Kit.Geography.GroundAt(FVector2D(1420.0, 598.0)), ELootTier::Basic, Random, ELootTheme::Residential);
-		Grove(Kit, FVector2D(1395.0, 612.0), 22.0, 4, Random);
+		Grove(Kit, FVector2D(1395.0, 612.0), 22.0, 3, Random);
 	}
 
-	/** The clinic on the road north of Old Town: two floors, a red cross on its front, an ambulance outside. */
+	/** The clinic on the road north of Old Town: two floors, a red cross on its front. */
 	void Clinic(FIronveilMapKit& Kit)
 	{
 		FBuildingSpec Spec;
@@ -474,12 +421,11 @@ namespace IronveilMapCompoundsDetail
 		const FMapFrame Front(Kit.Geography.GroundAt(Spec.Center), Spec.Yaw);
 		Kit.Box(Front, EMapSurface::CanvasRed, FVector(0.f, -Spec.Depth * 0.5f - 6.f, 560.f), FVector(160.f, 6.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		Kit.Box(Front, EMapSurface::CanvasRed, FVector(0.f, -Spec.Depth * 0.5f - 6.f, 560.f), FVector(50.f, 6.f, 160.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(935.0, 981.0)), 90.f, false, 8402);
 		FRandomStream Random(8403);
-		Grove(Kit, Spec.Center, 20.0, 4, Random);
+		Grove(Kit, Spec.Center, 20.0, 3, Random);
 	}
 
-	/** The police post on the road east out of Old Town: one floor, a sandbagged front, a jeep. */
+	/** The police post on the road east out of Old Town: one floor, sandbags beside its door. */
 	void PolicePost(FIronveilMapKit& Kit)
 	{
 		FBuildingSpec Spec;
@@ -503,32 +449,23 @@ namespace IronveilMapCompoundsDetail
 		Spec.FrontageLook = EMapSurface::Concrete;
 		Building(Kit, Spec);
 		const FMapFrame Front(Kit.Geography.GroundAt(Spec.Center), Spec.Yaw);
-		// Sandbags either side of the way in, clear of the door and the way out of it, and the flag at the corner.
-		for (const float Side : { -1.f, 1.f })
-		{
-			SandbagWall(Kit, Front, FVector(Side * 125.f, -Spec.Depth * 0.5f - 160.f, 0.f), FVector(Side * 475.f, -Spec.Depth * 0.5f - 160.f, 0.f));
-		}
-		FlagPole(Kit, Front.Child(FVector(Spec.Width * 0.5f + 150.f, -Spec.Depth * 0.5f, 0.f), 0.f), 900.f, EMapSurface::PaintGreen);
-		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(1058.0, 798.0)), 4.f, false, 8502);
+		// A sandbag wall beside the way in, clear of the door and the way out of it.
+		SandbagWall(Kit, Front, FVector(-125.f, -Spec.Depth * 0.5f - 160.f, 0.f), FVector(-475.f, -Spec.Depth * 0.5f - 160.f, 0.f));
 	}
 
-	/** The Jamuna ghat: a tea stall at the top of the bank, a jetty and boats where the footbridge crosses. */
+	/** The Jamuna ghat: steps down the bank and a jetty where the footbridge crosses. */
 	void JamunaGhat(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(8601);
-		const float Floor = OpenShed(Kit, FVector2D(596.0, 1410.0), ToEast, 500.f, 360.f, 240.f, EMapSurface::TinBlue, EMapSurface::Bamboo, EShedUse::Stall, 8602);
-		const FMapFrame Stall(FVector(FGeo::ToWorld2D(FVector2D(596.0, 1410.0)), Floor), ToEast);
-		Kit.Loot(Stall.World(FVector(60.f, 40.f, 0.f)), ELootTier::Basic, Random, ELootTheme::Commercial);
+		Kit.Loot(Kit.Geography.GroundAt(FVector2D(596.0, 1410.0)), ELootTier::Basic, Random, ELootTheme::Commercial);
 		GhatSteps(Kit, FVector2D(602.0, 1420.0), FVector2D(1.0, 0.0), 4.0);
 		const FVector2D Edge = WaterEdge(Kit, FVector2D(604.0, 1412.0), FVector2D(1.0, 0.0));
 		Jetty(Kit, Edge - FVector2D(1.0, 0.0), FVector2D(1.0, 0.0), 10.0);
-		Boat(Kit, Edge + FVector2D(11.0, -6.0), 2.f, 7.f, -10.f);
-		Boat(Kit, Edge + FVector2D(9.0, 13.0), 176.f, -6.f, -10.f);
 	}
 
 	/**
 	 * The launch ghat where Old Town's cross street comes down to the river: the landing the road ends on, steps down
-	 * the bank, a pontoon out to the river launch moored alongside, the ticket office, a tea stall and rickshaws.
+	 * the bank, a pontoon out to the river launch moored alongside and the ticket office.
 	 */
 	void LaunchGhat(FIronveilMapKit& Kit)
 	{
@@ -571,17 +508,13 @@ namespace IronveilMapCompoundsDetail
 		Office.LootTheme = ELootTheme::Commercial;
 		Office.Seed = 8802;
 		Building(Kit, Office);
-		const float Floor = OpenShed(Kit, FVector2D(699.0, 750.0), ToNorth, 500.f, 360.f, 240.f, EMapSurface::TinRust, EMapSurface::Bamboo, EShedUse::Stall, 8805);
-		const FMapFrame Stall(FVector(FGeo::ToWorld2D(FVector2D(699.0, 750.0)), Floor), ToNorth);
-		Kit.Loot(Stall.World(FVector(60.f, 40.f, 0.f)), ELootTier::Basic, Random, ELootTheme::Commercial);
-		Rickshaw(Kit, Kit.Geography.GroundAt(FVector2D(708.0, 751.5)), 5.f, 8803);
-		Rickshaw(Kit, Kit.Geography.GroundAt(FVector2D(711.0, 750.5)), 172.f, 8804);
+		Kit.Loot(Kit.Geography.GroundAt(FVector2D(699.0, 750.0)), ELootTier::Basic, Random, ELootTheme::Commercial);
 		Tree(Kit, EMapMesh::TreeRain, FVector2D(718.0, 774.0), 1.f, Random);
 	}
 
 	/**
-	 * The ship-breaking yard's loading apron, where its road ends and the track from the footbridge comes in: the yard
-	 * office, a gantry over the loading bay, a truck taking on plate, cut plate waiting.
+	 * The ship-breaking yard's loading apron, where its road ends and the track from the footbridge comes in: cut plate
+	 * waiting to be loaded.
 	 */
 	void ShipyardApron(FIronveilMapKit& Kit)
 	{
@@ -589,38 +522,8 @@ namespace IronveilMapCompoundsDetail
 		const FVector2D Apron(893.0, 400.0);
 		Kit.Box(EMapSurface::ConcreteDark, Kit.Geography.GroundAt(Apron, -14.f), FVector(2800.f, 4400.f, 40.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
 		Kit.Footprint(Apron, FVector2D(22.0, 14.0), ToNorth, FLinearColor(0.5f, 0.42f, 0.36f));
-		FBuildingSpec Office;
-		Office.Center = FVector2D(908.0, 392.0);
-		Office.Yaw = ToWest;
-		Office.Width = 900.f;
-		Office.Depth = 600.f;
-		Office.Wall = EMapSurface::TinGrey;
-		Office.Trim = EMapSurface::RustDark;
-		Office.Roof = EMapSurface::TinRust;
-		Office.RoofKind = FBuildingSpec::ERoof::Shed;
-		Office.Loot = ELootTier::Good;
-		Office.LootTheme = ELootTheme::Industrial;
-		Office.LootSpotsPerFloor = 2;
-		Office.Seed = 8902;
-		Office.MapColor = FLinearColor(0.6f, 0.42f, 0.3f);
-		Building(Kit, Office);
-		// The gantry: four legs and two beams over the bay, a hoist on its rail.
-		const FVector Base = Kit.Geography.GroundAt(FVector2D(888.0, 398.0));
-		const FMapFrame Gantry(Base, ToNorth);
-		for (const FVector2D& Leg : { FVector2D(-1000, -800), FVector2D(1000, -800), FVector2D(-1000, 800), FVector2D(1000, 800) })
 		{
-			Kit.Box(Gantry, EMapSurface::CraneYellow, FVector(Leg.X, Leg.Y, 500.f), FVector(60.f, 60.f, 1000.f));
-		}
-		for (const float Y : { -800.f, 800.f })
-		{
-			Kit.Box(Gantry, EMapSurface::CraneYellow, FVector(0.f, Y, 1030.f), FVector(2120.f, 80.f, 80.f));
-		}
-		Kit.Box(Gantry, EMapSurface::CraneYellow, FVector(300.f, 0.f, 1000.f), FVector(160.f, 1700.f, 70.f));
-		Kit.Box(Gantry, EMapSurface::Metal, FVector(300.f, 0.f, 700.f), FVector(10.f, 10.f, 560.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-		Vehicle(Kit, Gantry.World(FVector(-100.f, 0.f, 0.f)), 0.f, false, 8903);
-		for (int32 Pile = 0; Pile < 2; ++Pile)
-		{
-			const FVector2D P(873.0, 393.0 + Pile * 14.0);
+			const FVector2D P(885.0, 398.0);
 			for (int32 Plate = 0; Plate < 5; ++Plate)
 			{
 				Kit.Box(EMapSurface::RustDark, Kit.Geography.GroundAt(P, 20.f + Plate * 22.f), FVector(Random.FRandRange(300.f, 500.f), Random.FRandRange(220.f, 320.f), 20.f),
@@ -673,12 +576,9 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 		const FShift Shift(FVector2D(-385.0, 290.0));
 		BridgeMarket(Kit);
 	}
-	// Five farmsteads, each a different house and wall, the yard's way in facing the track to it.
+	// Two farmsteads, each its own house design and wall, the yard's way in facing the track to it.
 	Farmstead(Kit, FVector2D(630.0, 1295.0), ToSouth, EHouseDesign::Farmhouse, false, EMapSurface::BrickOld, 8701);
-	Farmstead(Kit, FVector2D(545.0, 970.0), ToWest, EHouseDesign::Cottage, true, EMapSurface::Bamboo, 8702);
-	Farmstead(Kit, FVector2D(455.0, 668.0), ToSouth, EHouseDesign::Bungalow, false, EMapSurface::BrickRed, 8703);
 	Farmstead(Kit, FVector2D(1100.0, 1010.0), ToWest, EHouseDesign::BarnHouse, true, EMapSurface::Stone, 8704);
-	Farmstead(Kit, FVector2D(880.0, 500.0), ToNorth, EHouseDesign::FamilyHouse, false, EMapSurface::PlasterCream, 8705);
 	{
 		// On the west island's bank, its ghat down into the river.
 		const FShift Shift(FVector2D(-306.5, 131.0));
@@ -709,18 +609,13 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 		const FShift Shift(FVector2D(-93.0, -28.0));
 		ShipyardApron(Kit);
 	}
-	UE_LOG(LogIronveilContent, Display, TEXT("Compounds: the market, five farmsteads, the rice mill, the island ghat, the fishing hamlet, the clinic, the police post, the launch ghat and the ship-breaking yard's apron."));
+	UE_LOG(LogIronveilContent, Display, TEXT("Compounds: the market, two farmsteads, the rice mill, the island ghat, the fishing hamlet, the clinic, the police post, the launch ghat and the ship-breaking yard's apron."));
 }
 
 void IronveilMapCompounds::AddShowcaseItems(FIronveilShowcaseList& Out)
 {
 	using namespace IronveilMapCompoundsDetail;
 	using IronveilMapShowcase::FaceWalk;
-	Out.Add({ TEXT("Props"), TEXT("Haystacks round a pole"), FVector2D(8.0, 8.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
-	{
-		FRandomStream Random(6301);
-		Haystacks(Kit, Center, Random);
-	} });
 	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Farm yard wall"), FVector2D(24.0, 18.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		FRandomStream Random(6302);
@@ -731,7 +626,6 @@ void IronveilMapCompounds::AddShowcaseItems(FIronveilShowcaseList& Out)
 		Kit.Box(EMapSurface::Concrete, Kit.Geography.GroundAt(Center, -6.f), FVector(1300.f, 1900.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
 		FuelCanopy(Kit, FMapFrame(Kit.Geography.GroundAt(Center), FaceWalk));
 	} });
-	Out.Add({ TEXT("Towers and masts"), TEXT("Grain silo"), FVector2D(6.0, 6.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Silo(Kit, Center); } });
 	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Country boat"), FVector2D(14.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Boat(Kit, Center, 0.f, 0.f, 10.f); } });
 	Out.Add({ TEXT("Bridges and waterside"), TEXT("River jetty"), FVector2D(4.0, 14.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{

@@ -24,10 +24,10 @@ namespace IronveilMapPalaceDetail
 	const FVector2D CompoundHalf(75.0, 65.0);
 	/** The podium the palace stands on: how high its terrace is over the compound (cm). */
 	constexpr float PodiumRise = 165.f;
-	constexpr float PalaceWidth = 4600.f;
-	constexpr float PalaceDepth = 2400.f;
+	constexpr float PalaceWidth = 3200.f;
+	constexpr float PalaceDepth = 1800.f;
 	/** The terrace round the palace on its podium (cm). */
-	constexpr float Terrace = 700.f;
+	constexpr float Terrace = 500.f;
 
 	const FLinearColor PavingMark(0.74f, 0.73f, 0.7f);
 
@@ -150,7 +150,9 @@ namespace IronveilMapPalaceDetail
 		Spec.Yaw = ToNorth;
 		Spec.Width = W;
 		Spec.Depth = D;
+		// One of the map's two buildings of three floors (bLandmark).
 		Spec.Floors = 3;
+		Spec.bLandmark = true;
 		Spec.FloorHeight = 400.f;
 		Spec.FloorZ = Ground + PodiumRise;
 		Spec.Wall = EMapSurface::PlasterOchre;
@@ -262,17 +264,8 @@ namespace IronveilMapPalaceDetail
 		}
 		Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, H + 12.f), FVector(W + 40.f, D + 40.f, 24.f));
 		Kit.Box(Frame, EMapSurface::Trim, FVector(0.f, -D * 0.5f - 12.f, H + 30.f), FVector(W + 50.f, 10.f, 26.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		// The left bay's shutter is half down; the others were left open.
+		// The left bay's shutter is half down; the others were left open, the cars gone.
 		Kit.Box(Frame, EMapSurface::TinGrey, FVector(-Bay, -D * 0.5f - 4.f, 240.f), FVector(760.f, 6.f, 160.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		const EMapSurface Paints[] = { EMapSurface::PaintBlack, EMapSurface::ContainerRed, EMapSurface::PaintWhite };
-		for (int32 Index = 0; Index < 3; ++Index)
-		{
-			if (Index == 2)
-			{
-				continue;
-			}
-			PalaceCar(Kit, Frame.World(FVector(Bay * (Index - 1), D * 0.08f, 0.f)), Frame.Rotation().Rotator().Yaw + 90.f + Random.FRandRange(-4.f, 4.f), Paints[Index]);
-		}
 		// The empty bay: the work bench along its back wall, drums, a jack.
 		Kit.Box(Frame, EMapSurface::WoodDark, FVector(Bay, D * 0.5f - 60.f, 80.f), FVector(500.f, 70.f, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		Kit.Box(Frame, EMapSurface::Metal, FVector(Bay, D * 0.5f - 60.f, 38.f), FVector(480.f, 60.f, 76.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
@@ -359,14 +352,14 @@ namespace IronveilMapPalaceDetail
 	}
 
 	/**
-	 * The palace's old outer gardens on the flanks of its raised ground, long gone wild: clumps of mango and rain trees,
-	 * overgrown hedges and broken stretches of garden wall, all round, so the compound can be reached under cover from
-	 * every side and no one holds it unchallenged.
+	 * The palace's old outer gardens on the flanks of its raised ground, long gone wild: rain trees and casuarinas round
+	 * it and a broken stretch of the old garden wall, so the compound can be reached under cover from more than one
+	 * side.
 	 */
 	int32 OuterGrounds(FIronveilMapKit& Kit, const FVector2D& Center, FRandomStream& Random)
 	{
 		int32 Placed = 0;
-		for (int32 Attempt = 0; Attempt < 200 && Placed < 26; ++Attempt)
+		for (int32 Attempt = 0; Attempt < 200 && Placed < 12; ++Attempt)
 		{
 			// Somewhere in the band 6 to 38 m outside the compound wall, on one of its four sides.
 			const double Out = Random.FRandRange(6.0, 38.0);
@@ -407,18 +400,9 @@ namespace IronveilMapPalaceDetail
 					Kit.Reserve(T, FVector2D(1.0), 0.f, 0.5);
 				}
 			}
-			else if (Roll < 0.72f)
+			else if (!Kit.Allow(TEXT("Palace garden wall")))
 			{
-				// An overgrown hedge, waist to head high: hides a crouching player, stops nothing.
-				const int32 Bushes = Random.RandRange(4, 7);
-				for (int32 Bush = 0; Bush < Bushes; ++Bush)
-				{
-					const FVector2D B = P + Dir * ((Bush - (Bushes - 1) * 0.5) * 1.6) + FVector2D(Random.FRandRange(-0.3, 0.3), Random.FRandRange(-0.3, 0.3));
-					Kit.Mesh(Random.FRand() < 0.5f ? EMapMesh::Bush : EMapMesh::Bush2, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(B, -8.f),
-						FVector(Random.FRandRange(1.0f, 1.3f))), EMapCollision::None, EMapCull::Small, nullptr, false);
-					Kit.Marks.AddDot(B, 1.2f, FLinearColor(0.32f, 0.47f, 0.26f));
-				}
-				Kit.Reserve(P, FVector2D(Bushes * 0.8 + 0.5, 1.2), Yaw, 0.5);
+				continue;
 			}
 			else
 			{
@@ -491,46 +475,24 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 	const FVector2D PalaceAt = Center + FVector2D(0.0, -4.0);
 	Palace(Kit, PalaceAt, Ground + 5.f);
 
-	// The forecourt: the dry fountain on the way from the north gate, planters either side, lamp posts (one down),
-	// and the cars left when the household fled.
+	// The forecourt: the dry fountain on the way from the north gate, a planter, a lamp post and the car left when the
+	// household fled.
 	Fountain(Kit, Center + FVector2D(0.0, 36.0));
-	for (const double Side : { -1.0, 1.0 })
+	Planter(Kit, Center + FVector2D(-22.0, 30.0), 0.f, 900.f, Random);
 	{
-		Planter(Kit, Center + FVector2D(Side * 22.0, 30.0), 0.f, 900.f, Random);
-		Planter(Kit, Center + FVector2D(Side * 22.0, 48.0), 0.f, 700.f, Random);
-		for (const double Y : { 24.0, 40.0, 54.0 })
-		{
-			const bool bDown = Side > 0.0 && Y > 50.0;
-			const FMapFrame Lamp = OnPaving(Kit, Center + FVector2D(Side * 11.0, Y), bDown ? 20.f : 0.f);
-			if (bDown)
-			{
-				Kit.Box(Lamp, EMapSurface::PaintBlack, FVector(0.f, 230.f, 12.f), FVector(14.f, 460.f, 14.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-				continue;
-			}
-			Kit.Box(Lamp, EMapSurface::PaintBlack, FVector(0.f, 0.f, 230.f), FVector(14.f, 14.f, 460.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(Lamp, EMapSurface::PaintWhite, FVector(0.f, 0.f, 470.f), FVector(40.f, 40.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-		}
+		const FMapFrame Lamp = OnPaving(Kit, Center + FVector2D(-11.0, 24.0), 0.f);
+		Kit.Box(Lamp, EMapSurface::PaintBlack, FVector(0.f, 0.f, 230.f), FVector(14.f, 14.f, 460.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Lamp, EMapSurface::PaintWhite, FVector(0.f, 0.f, 470.f), FVector(40.f, 40.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
 	}
 	PalaceCar(Kit, Kit.Geography.GroundAt(Center + FVector2D(-13.0, 22.0), 5.f), 70.f, EMapSurface::PaintBlack);
-	PalaceCar(Kit, Kit.Geography.GroundAt(Center + FVector2D(14.0, 56.0), 5.f), 196.f, EMapSurface::PaintWhite);
 	Debris(Kit, Center + FVector2D(-30.0, 18.0), Random);
-	Debris(Kit, Center + FVector2D(32.0, -30.0), Random);
-	Debris(Kit, Center + FVector2D(-46.0, -52.0), Random);
-	Debris(Kit, Center + FVector2D(40.0, 54.0), Random);
-	// The open ground either side of the palace and behind it: statues on their plinths (two fallen), a broken
-	// pergola, a lorry and a staff car left behind, and sandbags where the guard made a last stand at the south gate.
-	for (const FVector2D& Offset : { FVector2D(-42.0, 8.0), FVector2D(42.0, 8.0), FVector2D(-42.0, -26.0), FVector2D(42.0, -22.0), FVector2D(-18.0, -48.0), FVector2D(22.0, -52.0) })
+	// The open ground beside the palace and behind it: a statue on its plinth, a broken pergola, and sandbags where the
+	// guard made a last stand at the south gate.
 	{
+		const FVector2D Offset(-42.0, 8.0);
 		const FMapFrame Plinth = OnPaving(Kit, Center + Offset, 0.f);
 		Kit.Box(Plinth, EMapSurface::Stone, FVector(0.f, 0.f, 70.f), FVector(160.f, 160.f, 140.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		Kit.Box(Plinth, EMapSurface::Trim, FVector(0.f, 0.f, 145.f), FVector(180.f, 180.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-		if (Offset.Y < -45.0)
-		{
-			// Fallen: the figure lies broken beside its plinth.
-			Kit.Cylinder(EMapSurface::PlasterWhite, Plinth.World(FVector(150.f, 80.f, 35.f)), 70.f, 200.f, Plinth.Rotation(FQuat(FVector::RightVector, UE_HALF_PI)), EMapCollision::Block,
-				EMapCull::Prop);
-			continue;
-		}
 		Kit.Cylinder(EMapSurface::PlasterWhite, Plinth.World(FVector(0.f, 0.f, 250.f)), 60.f, 200.f, Plinth.Rotation(), EMapCollision::Block, EMapCull::Prop);
 		Kit.Mesh(EMapMesh::Sphere, FTransform(FRotator::ZeroRotator, Plinth.World(FVector(0.f, 0.f, 370.f)), FVector(0.5f)), EMapCollision::Block, EMapCull::Prop,
 			Kit.Art.Surface(EMapSurface::PlasterWhite));
@@ -553,18 +515,14 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Kit.Box(Pergola, EMapSurface::WoodDark, FVector(320.f, 60.f, 140.f), FVector(24.f, 440.f, 20.f), FQuat(FRotator(38.f, 10.f, 0.f)), EMapCollision::Block, EMapCull::Prop);
 		Kit.Reserve(Center + FVector2D(0.0, -36.0), FVector2D(5.5, 2.5), 0.f, 0.3);
 	}
-	IronveilMapBuild::Vehicle(Kit, Kit.Geography.GroundAt(Center + FVector2D(-33.0, -55.0), 5.f), 15.f, false, 12040);
-	PalaceCar(Kit, Kit.Geography.GroundAt(Center + FVector2D(44.0, -6.0), 5.f), 160.f, EMapSurface::ContainerRed);
 	SandbagArc(Kit, OnPaving(Kit, Center + FVector2D(10.0, -CompoundHalf.Y + 14.0), 0.f), FVector::ZeroVector, 320.f, 7, 260.f);
 	Kit.Loot(Kit.Geography.GroundAt(Center + FVector2D(4.0, 46.0), 5.f), ELootTier::Good, Random);
 
-	// The staff's quarters along the west side, each its own build, facing the forecourt; the kitchen block on the
-	// east; a gatehouse at each gate.
+	// The staff's quarters on the west side facing the forecourt, the kitchen block on the east, the gatehouse at the
+	// north gate.
 	struct FStaff { FVector2D Offset; float Width; float Depth; int32 Floors; FBuildingSpec::ERoof Roof; EMapSurface Wall; EMapSurface RoofLook; };
 	const FStaff Staff[] = {
-		{ { -60.0, 40.0 }, 1200.f, 850.f, 2, FBuildingSpec::ERoof::Flat, EMapSurface::PlasterCream, EMapSurface::Concrete },
-		{ { -62.0, -4.0 }, 1000.f, 900.f, 2, FBuildingSpec::ERoof::Gable, EMapSurface::PlasterWhite, EMapSurface::RoofTile },
-		{ { -60.0, -44.0 }, 1100.f, 750.f, 1, FBuildingSpec::ERoof::Gable, EMapSurface::PlasterOchre, EMapSurface::RoofTile },
+		{ { -60.0, 20.0 }, 1200.f, 850.f, 2, FBuildingSpec::ERoof::Flat, EMapSurface::PlasterCream, EMapSurface::Concrete },
 	};
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Staff); ++Index)
 	{
@@ -611,7 +569,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Kitchen.Use = FBuildingSpec::EUse::Store;
 		Building(Kit, Kitchen);
 	}
-	for (const double GateY : { -1.0, 1.0 })
+	for (const double GateY : { 1.0 })
 	{
 		FBuildingSpec Gatehouse;
 		Gatehouse.Center = Center + FVector2D(-14.0, GateY * (CompoundHalf.Y - 9.0));
@@ -640,7 +598,7 @@ void IronveilMapPalace::AddShowcaseItems(FIronveilShowcaseList& Out)
 {
 	using namespace IronveilMapPalaceDetail;
 	using IronveilMapShowcase::FaceWalk;
-	Out.Add({ TEXT("Landmarks"), TEXT("Palace on its podium"), FVector2D(66.0, 52.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	Out.Add({ TEXT("Landmarks"), TEXT("Palace on its podium"), FVector2D(50.0, 38.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		Palace(Kit, Center, Kit.Geography.HeightAt(Center));
 	} });
@@ -661,7 +619,7 @@ void IronveilMapPalace::AddShowcaseItems(FIronveilShowcaseList& Out)
 		Debris(Kit, Center, Random);
 	} });
 	Out.Add({ TEXT("Props"), TEXT("Roof pavilion"), FVector2D(5.0, 5.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { RoofPavilion(Kit, Kit.Geography.GroundAt(Center), 320.f); } });
-	for (const EMapSurface Paint : { EMapSurface::PaintBlack, EMapSurface::PaintWhite, EMapSurface::ContainerRed })
+	for (const EMapSurface Paint : { EMapSurface::PaintBlack })
 	{
 		Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Saloon car"), FVector2D(6.0, 3.0), [Paint](FIronveilMapKit& Kit, const FVector2D& Center)
 		{

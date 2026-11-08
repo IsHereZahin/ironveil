@@ -36,25 +36,6 @@ namespace IronveilMapQuarryDetail
 		return Kit.Geography.HeightAt(FGeo::FromWorld2D(FVector2D(World))) - Frame.World(FVector::ZeroVector).Z;
 	}
 
-	/** A tracked excavator, its arm raised over the floor. */
-	void Excavator(FIronveilMapKit& Kit, const FMapFrame& Frame)
-	{
-		for (const float Side : { -1.f, 1.f })
-		{
-			Kit.Box(Frame, EMapSurface::PaintBlack, FVector(0.f, Side * 140.f, 50.f), FVector(460.f, 80.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		}
-		const FMapFrame Body = Frame.Child(FVector(0.f, 0.f, 100.f), 25.f);
-		Kit.Box(Body, EMapSurface::CraneYellow, FVector(-40.f, 0.f, 80.f), FVector(340.f, 260.f, 160.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Body, EMapSurface::CraneYellow, FVector(90.f, 80.f, 230.f), FVector(150.f, 100.f, 140.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Body, EMapSurface::Window, FVector(90.f, 80.f, 240.f), FVector(156.f, 104.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		const FVector Shoulder(140.f, -40.f, 190.f);
-		const FVector Elbow(520.f, -40.f, 520.f);
-		const FVector Wrist(700.f, -40.f, 160.f);
-		Beam(Kit, Body, EMapSurface::CraneYellow, Shoulder, Elbow, 50.f, 60.f, EMapCollision::Block);
-		Beam(Kit, Body, EMapSurface::CraneYellow, Elbow, Wrist, 40.f, 45.f, EMapCollision::Block);
-		Kit.Box(Body, EMapSurface::RustDark, Wrist + FVector(20.f, 0.f, -40.f), FVector(110.f, 120.f, 90.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	}
-
 	/** A gravel heap: stacked rings of earth, wide at the foot, rounded on top. */
 	void Heap(FIronveilMapKit& Kit, const FVector& Base, float Radius, float Height)
 	{
@@ -147,11 +128,10 @@ void IronveilMapQuarry::Build(FIronveilMapKit& Kit)
 		}
 	}
 
-	// The crusher in the floor's south half, its gravel heap toward the floor's west edge; a second heap.
+	// The crusher in the floor's south half, its gravel heap toward the floor's west edge.
 	Crusher(Kit, Frame.Child(FVector(-1600.f, 600.f, 0.f), -90.f));
-	Heap(Kit, Frame.World(FVector(-2900.f, -700.f, -20.f)), 420.f, 380.f);
 
-	// Cut blocks waiting to go: some single, some stacked two high (cover to crouch and stand behind).
+	// A cut block waiting to go, a second stacked on it (cover to crouch and stand behind), clear of the crusher.
 	for (int32 Index = 0; Index < 9; ++Index)
 	{
 		const FVector Spot(Random.FRandRange(-2600.f, 1800.f), Random.FRandRange(-3000.f, 1800.f), 0.f);
@@ -162,13 +142,9 @@ void IronveilMapQuarry::Build(FIronveilMapKit& Kit)
 		const FVector Size(Random.FRandRange(160.f, 300.f), Random.FRandRange(120.f, 200.f), Random.FRandRange(110.f, 160.f));
 		const FQuat Turn(FVector::UpVector, Random.FRandRange(-0.4f, 0.4f));
 		Kit.Box(Frame, EMapSurface::Stone, Spot + FVector(0.f, 0.f, Size.Z * 0.5f - 5.f), Size, Turn, EMapCollision::Block, EMapCull::Prop);
-		if (Index % 3 == 0)
-		{
-			Kit.Box(Frame, EMapSurface::Stone, Spot + FVector(30.f, -10.f, Size.Z + 50.f), Size * FVector(0.7f, 0.8f, 0.7f), Turn, EMapCollision::Block, EMapCull::Prop);
-		}
+		Kit.Box(Frame, EMapSurface::Stone, Spot + FVector(30.f, -10.f, Size.Z + 50.f), Size * FVector(0.7f, 0.8f, 0.7f), Turn, EMapCollision::Block, EMapCull::Prop);
+		break;
 	}
-	Excavator(Kit, Frame.Child(FVector(800.f, 2200.f, 0.f), 200.f));
-	Vehicle(Kit, Frame.World(FVector(-200.f, -1200.f, 0.f)), Frame.Rotation().Rotator().Yaw + 70.f, false, 14001);
 
 	// The site office: a cabin by the way in.
 	FBuildingSpec Office;
@@ -190,14 +166,13 @@ void IronveilMapQuarry::Build(FIronveilMapKit& Kit)
 	Building(Kit, Office);
 	Kit.Loot(Frame.World(FVector(-400.f, 1400.f, 0.f)), ELootTier::Good, Random, ELootTheme::Industrial);
 	Kit.Loot(Frame.World(FVector(1800.f, -900.f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
-	UE_LOG(LogIronveilContent, Display, TEXT("Quarry: floor at %.1f m under its face, the ramp, the crusher, the excavator and the office."), Ground.Z / 100.f);
+	UE_LOG(LogIronveilContent, Display, TEXT("Quarry: floor at %.1f m under its face, the ramp, the crusher, a cut block and the office."), Ground.Z / 100.f);
 }
 
 void IronveilMapQuarry::AddShowcaseItems(FIronveilShowcaseList& Out)
 {
 	using namespace IronveilMapQuarryDetail;
 	auto Frame = [](const FIronveilMapKit& Kit, const FVector2D& Center) { return FMapFrame(Kit.Geography.GroundAt(Center), IronveilMapShowcase::FaceWalk); };
-	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Tracked excavator"), FVector2D(10.0, 6.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { Excavator(Kit, Frame(Kit, Center)); } });
 	Out.Add({ TEXT("Landmarks"), TEXT("Stone crusher and conveyors"), FVector2D(24.0, 12.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { Crusher(Kit, Frame(Kit, Center)); } });
 	Out.Add({ TEXT("Rocks"), TEXT("Gravel heap"), FVector2D(10.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Heap(Kit, Kit.Geography.GroundAt(Center), 450.f, 300.f); } });
 }

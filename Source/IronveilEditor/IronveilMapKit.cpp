@@ -115,8 +115,47 @@ void FIronveilMapKit::Cylinder(EMapSurface Look, const FVector& Center, float Di
 	Add(Key, FTransform(Rotation, Center, FVector(Diameter, Diameter, Height) / 100.f));
 }
 
-void FIronveilMapKit::Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material, bool bCastShadow)
+bool FIronveilMapKit::Allow(const FString& Kind, int32 Limit)
 {
+	int32& Count = Allowed.FindOrAdd(Kind);
+	if (Count >= Limit)
+	{
+		++Refused.FindOrAdd(Kind);
+		return false;
+	}
+	++Count;
+	return true;
+}
+
+EMapMesh FIronveilMapKit::ApprovedPlant(EMapMesh Kind)
+{
+	switch (Kind)
+	{
+	case EMapMesh::TreeBroad:
+	case EMapMesh::Cherry:
+	case EMapMesh::Maple:
+		return EMapMesh::TreeRain;
+	case EMapMesh::TreeBroad2:
+		return EMapMesh::TreeRain2;
+	case EMapMesh::TreeBroad3:
+	case EMapMesh::TreeColumn2:
+		return EMapMesh::Pine;
+	case EMapMesh::Bamboo:
+	case EMapMesh::Mangrove:
+		return EMapMesh::Palm;
+	default:
+		return Kind;
+	}
+}
+
+bool FIronveilMapKit::Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material, bool bCastShadow)
+{
+	Kind = ApprovedPlant(Kind);
+	// Two big bushes and two small ones on the whole map.
+	if ((Kind == EMapMesh::Bush2 && !Allow(TEXT("Big bush"), 2)) || (Kind == EMapMesh::Bush && !Allow(TEXT("Small bush"), 2)))
+	{
+		return false;
+	}
 	FGroupKey Key;
 	Key.Mesh = Art.Mesh(Kind);
 	Key.Material = Material;
@@ -131,6 +170,7 @@ void FIronveilMapKit::Mesh(EMapMesh Kind, const FTransform& Transform, EMapColli
 		const int32 Index = Trees.Add({ World, static_cast<float>(IronveilMapFoliage::CrownRadius(Kind) * Transform.GetScale3D().X) });
 		TreeCells.FindOrAdd(FIntPoint(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm))).Add(Index);
 	}
+	return true;
 }
 
 bool FIronveilMapKit::HasRoomForTree(const FVector2D& Metres, double Crown, double MinGap) const
@@ -862,7 +902,7 @@ namespace IronveilMapKitDetail
 			Kit.Box(Frame, Look, Foot + FVector(0.f, 0.f, (RailHeight - Sink) * 0.5f), FVector(RailPost, RailPost, RailHeight + Sink), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
 		Beam(Kit, Frame, Look, From + Up, To + Up, 6.f, 5.f, EMapCollision::Block);
-		Beam(Kit, Frame, Look, From + Up * 0.5f, To + Up * 0.5f, 3.f, 3.f, EMapCollision::None, EMapCull::Small);
+		Beam(Kit, Frame, Look, From + Up * 0.5f, To + Up * 0.5f, 4.f, 4.f, EMapCollision::None, EMapCull::Prop);
 		// The panel reaches from just above the floor to the top rail, so nothing walks under or between.
 		Beam(Kit, Frame, Look, From + FVector(0.f, 0.f, RailHeight * 0.5f + 5.f), To + FVector(0.f, 0.f, RailHeight * 0.5f + 5.f), 4.f, RailHeight - 10.f, EMapCollision::Railing);
 	}
@@ -1195,7 +1235,7 @@ namespace IronveilMapKitDetail
 	void Handrail(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, EMapSurface Look)
 	{
 		const FVector Up(0.f, 0.f, 90.f);
-		Beam(Kit, Frame, Look, From + Up, To + Up, 5.f, 5.f, EMapCollision::None, EMapCull::Small);
+		Beam(Kit, Frame, Look, From + Up, To + Up, 7.f, 7.f, EMapCollision::None, EMapCull::Prop);
 	}
 
 	/**
@@ -1228,11 +1268,12 @@ namespace IronveilMapKitDetail
 		const FMapFrame Back = Frame.Child(FVector(Core.SecondX(), Core.FrontY + Core.Run, 0.f), -90.f);
 		SoffitFlight(Kit, Back, FVector(0.f, 0.f, Z0 + Half), Half, Core.Steps, FStairCore::Tread, FStairCore::FlightWidth, StairLook);
 		// Handrails on the side walls, following each flight.
-		const float FirstWall = Core.CenterX + (Core.bFirstOnLeft ? -1.f : 1.f) * (Core.InnerHalf() - 4.f);
-		const float SecondWall = Core.CenterX + (Core.bFirstOnLeft ? 1.f : -1.f) * (Core.InnerHalf() - 4.f);
-		Beam(Kit, Frame, RailLook, FVector(FirstWall, Core.FrontY, Z0 + 90.f), FVector(FirstWall, Core.FrontY + Core.Run, Z0 + Half + 90.f), 5.f, 5.f, EMapCollision::None, EMapCull::Small);
-		Beam(Kit, Frame, RailLook, FVector(SecondWall, Core.FrontY + Core.Run, Z0 + Half + 90.f), FVector(SecondWall, Core.FrontY, Z0 + FloorHeight + 90.f), 5.f, 5.f, EMapCollision::None,
-			EMapCull::Small);
+		// Clear of the wall's face (no flicker where they would meet it), thick enough to read from across the room.
+		const float FirstWall = Core.CenterX + (Core.bFirstOnLeft ? -1.f : 1.f) * (Core.InnerHalf() - 9.f);
+		const float SecondWall = Core.CenterX + (Core.bFirstOnLeft ? 1.f : -1.f) * (Core.InnerHalf() - 9.f);
+		Beam(Kit, Frame, RailLook, FVector(FirstWall, Core.FrontY, Z0 + 90.f), FVector(FirstWall, Core.FrontY + Core.Run, Z0 + Half + 90.f), 7.f, 7.f, EMapCollision::None, EMapCull::Prop);
+		Beam(Kit, Frame, RailLook, FVector(SecondWall, Core.FrontY + Core.Run, Z0 + Half + 90.f), FVector(SecondWall, Core.FrontY, Z0 + FloorHeight + 90.f), 7.f, 7.f, EMapCollision::None,
+			EMapCull::Prop);
 	}
 
 	/** A piece of furniture's spot against a wall: its middle and turn (local), and its footprint. */
@@ -1294,8 +1335,6 @@ namespace IronveilMapKitDetail
 		Classroom,
 		Office,
 		Guest,
-		/** A walk-in wardrobe off a suite's bedroom. */
-		Dressing,
 		/** Shelving and open floor. */
 		Store
 	};
@@ -1308,7 +1347,7 @@ namespace IronveilMapKitDetail
 	const TCHAR* RoomName(ERoom Kind)
 	{
 		static const TCHAR* const Names[] = { TEXT("Hall"), TEXT("Corridor"), TEXT("GreatHall"), TEXT("Living"), TEXT("Dining"), TEXT("Kitchen"), TEXT("Bedroom"), TEXT("Bath"),
-			TEXT("Study"), TEXT("Shop"), TEXT("Workshop"), TEXT("Classroom"), TEXT("Office"), TEXT("Guest"), TEXT("Dressing"), TEXT("Store") };
+			TEXT("Study"), TEXT("Shop"), TEXT("Workshop"), TEXT("Classroom"), TEXT("Office"), TEXT("Guest"), TEXT("Store") };
 		static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(ERoom::Store) + 1, "a name for every room");
 		return Names[static_cast<int32>(Kind)];
 	}
@@ -1348,12 +1387,12 @@ namespace IronveilMapKitDetail
 	constexpr float CorridorWidth = 180.f;
 	/** Upstairs round a great hall's void: room for two to pass. */
 	constexpr float GalleryWidth = 220.f;
-	/** Narrower than this beside the hall, a strip stays part of the hall rather than becoming a room. */
-	constexpr float MinRoomWidth = 250.f;
+	/** Narrower than this beside the hall, a strip stays part of the hall rather than becoming a room: rooms big enough to fight in. */
+	constexpr float MinRoomWidth = 300.f;
 	/** The stretch of wall a doorway needs: its width and a little wall either side. */
 	constexpr float DoorStretch = InnerDoorWidth + 50.f;
 	/** A bath carved from a bedroom: as deep as a bath and a basin. */
-	constexpr float BathDepth = 240.f;
+	constexpr float BathDepth = 280.f;
 
 	struct FPlanInputs
 	{
@@ -1367,6 +1406,8 @@ namespace IronveilMapKitDetail
 		FBuildingSpec::EUse Use = FBuildingSpec::EUse::Home;
 		bool bShopFront = false;
 		bool bWorkTables = false;
+		/** Each floor a flat of its own, the upper ones reached by a stair outside (FBuildingSpec::bOutsideStair). */
+		bool bOutsideStair = false;
 	};
 
 	/** Where a room stands in a plan: what it is for follows from it. */
@@ -1499,48 +1540,6 @@ namespace IronveilMapKitDetail
 	}
 
 	/**
-	 * A large bedroom against a side wall becomes a suite: the outer half of it a dressing room (to the front) and a bath
-	 * (behind), each through a doorway from the bedroom, which keeps the inner half and its own doorway. The split falls
-	 * between the room's two windows, so the front keeps its rhythm.
-	 */
-	void AddSuites(FFloorPlan& Plan, const FPlanInputs& In)
-	{
-		const int32 Count = Plan.Rooms.Num();
-		for (int32 Index = 0; Index < Count; ++Index)
-		{
-			FRoom Room = Plan.Rooms[Index];
-			const FVector2D Size = Room.Box.GetSize();
-			const bool bOuterLeft = Room.Box.Min.X <= In.Min.X + 1.f;
-			const bool bOuterRight = Room.Box.Max.X >= In.Max.X - 1.f;
-			if (Room.Kind != ERoom::Bedroom || Size.X < 600.f || Size.Y < 500.f || bOuterLeft == bOuterRight)
-			{
-				continue;
-			}
-			const float Half = static_cast<float>(Room.Box.GetCenter().X);
-			if (Room.bHasDoor && (bOuterLeft ? Room.DoorInside.X < Half + 70.f : Room.DoorInside.X > Half - 70.f))
-			{
-				continue;
-			}
-			const float X0 = bOuterLeft ? static_cast<float>(Room.Box.Min.X) : Half;
-			const float X1 = bOuterLeft ? Half : static_cast<float>(Room.Box.Max.X);
-			const float Y0 = static_cast<float>(Room.Box.Min.Y);
-			const float Y1 = static_cast<float>(Room.Box.Max.Y);
-			const float MidY = (Y0 + Y1) * 0.5f;
-			const float Toward = bOuterLeft ? -1.f : 1.f;
-			FRoom Dressing = MakeRoom(X0, Y0, X1, MidY, ERoom::Dressing);
-			FRoom Bath = MakeRoom(X0, MidY, X1, Y1, ERoom::Bath);
-			const int32 Between = AddInnerWall(Plan, false, Half, Y0, Y1);
-			AddDoorway(Plan, Between, (Y0 + MidY) * 0.5f, Dressing, Toward);
-			AddDoorway(Plan, Between, (MidY + Y1) * 0.5f, Bath, Toward);
-			AddInnerWall(Plan, true, MidY, X0, X1);
-			Room.Box = bOuterLeft ? FBox2D(FVector2D(Half, Y0), FVector2D(Room.Box.Max)) : FBox2D(FVector2D(Room.Box.Min), FVector2D(Half, Y1));
-			Plan.Rooms[Index] = Room;
-			Plan.Rooms.Add(Dressing);
-			Plan.Rooms.Add(Bath);
-		}
-	}
-
-	/**
 	 * A floor of bedrooms with no bath gets one, entered from a bedroom: the back of the largest bedroom against the back
 	 * wall, else the outer end of a long one against a side wall, else the smallest bedroom becomes it.
 	 */
@@ -1552,7 +1551,7 @@ namespace IronveilMapKitDetail
 		{
 			return;
 		}
-		constexpr float MinBedroom = 280.f;
+		constexpr float MinBedroom = 320.f;
 		int32 Best = INDEX_NONE;
 		bool bAtBack = true;
 		for (int32 Index = 0; Index < Plan.Rooms.Num(); ++Index)
@@ -1679,7 +1678,9 @@ namespace IronveilMapKitDetail
 		// wider than the core, as a great hall is).
 		const float CoreFront = In.bStairs ? In.Core.FrontY : Max.Y;
 		const bool bCoreFillsHall = In.bStairs && !bGreat;
-		const bool bCottage = bHome && !In.bStairs && Width < 1000.f && Plan != EPlan::Open && Plan != EPlan::GreatRoom && Plan != EPlan::Corridor;
+		// A cottage, or a flat on each floor of a house with an outside stair (whose door, up the stair, opens on to the
+		// living room across the front).
+		const bool bCottage = bHome && !In.bStairs && (Width < 1000.f || In.bOutsideStair) && Plan != EPlan::Open && Plan != EPlan::GreatRoom && Plan != EPlan::Corridor;
 
 		TArray<FFloorPlan> Plans;
 		Plans.SetNum(In.Floors);
@@ -1709,22 +1710,40 @@ namespace IronveilMapKitDetail
 				Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, Kind));
 				continue;
 			}
+			if (bCottage && Depth < 2.f * MinRoomWidth)
+			{
+				// Too shallow for rooms behind rooms (a hut): the living room by the front door and the bedroom beside it
+				// through a doorway, each the whole depth; one too narrow for two rooms is one room.
+				if (Width < 2.f * MinRoomWidth)
+				{
+					Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, ERoom::Living));
+					continue;
+				}
+				const float Mid = Min.X + Width * 0.5f;
+				const bool bDoorLeft = In.DoorX < Mid;
+				const int32 Between = AddInnerWall(Out, false, Mid, Min.Y, Max.Y);
+				FRoom Living = MakeRoom(bDoorLeft ? Min.X : Mid, Min.Y, bDoorLeft ? Mid : Max.X, Max.Y, ERoom::Living);
+				FRoom Bedroom = MakeRoom(bDoorLeft ? Mid : Min.X, Min.Y, bDoorLeft ? Max.X : Mid, Max.Y, ERoom::Bedroom);
+				AddDoorway(Out, Between, (Min.Y + Max.Y) * 0.5f, Bedroom, bDoorLeft ? 1.f : -1.f);
+				Out.Rooms.Add(Living);
+				Out.Rooms.Add(Bedroom);
+				continue;
+			}
 			if (bCottage)
 			{
-				// A cottage: the living room across the front; behind it a kitchen, a narrow bath and a bedroom, each off
-				// it. A small one (an annex, a hut whose kitchen stands apart) has just the bath and the bedroom.
-				const float Split = Min.Y + Depth * 0.55f;
+				// A cottage: the living room across the front, behind it the kitchen and the bedroom, each off it; a small
+				// one (an annex) the bedroom alone. No room narrower than three metres.
+				const float Split = Min.Y + Depth * 0.5f;
 				Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Split, ERoom::Living));
 				const int32 Across = AddInnerWall(Out, true, Split, Min.X, Max.X);
-				constexpr float CottageBath = 200.f;
 				TArray<TPair<float, ERoom>> Row;
-				if (Width >= 740.f)
+				if (Width >= 2.f * MinRoomWidth)
 				{
-					Row = { { (Width - CottageBath) * 0.5f, ERoom::Kitchen }, { CottageBath, ERoom::Bath }, { (Width - CottageBath) * 0.5f, ERoom::Bedroom } };
+					Row = { { Width * 0.5f, ERoom::Kitchen }, { Width * 0.5f, ERoom::Bedroom } };
 				}
 				else
 				{
-					Row = { { CottageBath, ERoom::Bath }, { Width - CottageBath, ERoom::Bedroom } };
+					Row = { { Width, ERoom::Bedroom } };
 				}
 				float X0 = static_cast<float>(Min.X);
 				for (int32 Index = 0; Index < Row.Num(); ++Index)
@@ -1778,17 +1797,10 @@ namespace IronveilMapKitDetail
 				Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, RoomFor(In, Plan, Whole)));
 				continue;
 			}
-			// Upstairs in a home deep enough for it, a bedroom across the front of the hall (over the front door), the
-			// landing in front of the core behind it; the stair arrives at its doorway.
-			const bool bBoxRoom = !bGround && bHome && bCoreFillsHall && Plan != EPlan::Corridor && CoreFront - FStairCore::Approach - Min.Y >= 250.f;
-			const float Landing = bBoxRoom ? CoreFront - FStairCore::Approach : static_cast<float>(Min.Y);
-			Out.Rooms.Add(MakeRoom(HallLo, Landing, HallHi, Max.Y, bGreat ? ERoom::GreatHall : ERoom::Hall));
-			if (bBoxRoom)
-			{
-				FRoom BoxRoom = MakeRoom(HallLo, Min.Y, HallHi, Landing, ERoom::Bedroom);
-				AddDoorway(Out, AddInnerWall(Out, true, Landing, HallLo, HallHi), In.Core.SecondX(), BoxRoom, -1.f);
-				Out.Rooms.Add(BoxRoom);
-			}
+			// The hall from the front wall back to the core; upstairs the landing. Its rooms open off its sides, so a player
+			// coming up the stair never faces a doorway straight ahead.
+			const float Landing = static_cast<float>(Min.Y);
+			Out.Rooms.Add(MakeRoom(HallLo, Min.Y, HallHi, Max.Y, bGreat ? ERoom::GreatHall : ERoom::Hall));
 			if (bGreat && !bGround)
 			{
 				// Upstairs the great hall is a gallery round its void, its back the landing in front of the stair.
@@ -1883,16 +1895,11 @@ namespace IronveilMapKitDetail
 					}
 					continue;
 				}
-				// A front room and a back room. The front one's doorway is off the hall (upstairs over a box room, off the
-				// landing, so it reaches back to it); the back one's too where the hall wall in front of the core leaves
-				// room for it with the front room keeping two fifths of the depth, else it is entered through the front
-				// room (a kitchen behind the dining room, a bath behind a bedroom).
+				// A front room and a back room. The front one's doorway is off the hall; the back one's too where the hall
+				// wall in front of the core leaves room for it with the front room keeping two fifths of the depth, else it
+				// is entered through the front room (a kitchen behind the dining room, a bath behind a bedroom).
 				float Split = Min.Y + Depth * 0.5f;
-				if (bBoxRoom)
-				{
-					Split = FMath::Max(Split, Landing + DoorStretch);
-				}
-				else if (bCoreFillsHall && Split > HallWallEnd - DoorStretch && HallWallEnd - DoorStretch >= Min.Y + Depth * 0.4f)
+				if (bCoreFillsHall && Split > HallWallEnd - DoorStretch && HallWallEnd - DoorStretch >= Min.Y + Depth * 0.4f)
 				{
 					Split = HallWallEnd - DoorStretch;
 				}
@@ -1909,39 +1916,22 @@ namespace IronveilMapKitDetail
 				if (!DoorOffHall(Split, FMath::Min(HallWallEnd, Split + 420.f), BackRoom))
 				{
 					AddDoorway(Out, Between, Boundary + IntoZone * 100.f, BackRoom, 1.f);
-					// A room upstairs reached only through a bedroom: the first on the floor its en-suite (a dressing room
-					// with the bath behind it, where there is the depth), any other its dressing room.
-					if (BackRoom.Kind == ERoom::Bedroom && RoomArea(BackRoom) <= 18.f)
+					// A room upstairs reached only through a bedroom: the first on the floor its bath, any other a second
+					// bedroom.
+					const bool bFirstBath = !Out.Rooms.ContainsByPredicate([](const FRoom& Room) { return Room.Kind == ERoom::Bath; });
+					if (BackRoom.Kind == ERoom::Bedroom && RoomArea(BackRoom) <= 18.f && bFirstBath)
 					{
-						const bool bFirst = !Out.Rooms.ContainsByPredicate([](const FRoom& Room) { return Room.Kind == ERoom::Bath; });
-						if (!bFirst)
-						{
-							BackRoom.Kind = ERoom::Dressing;
-						}
-						else if (Max.Y - Split >= 440.f && RoomArea(BackRoom) > 12.f)
-						{
-							BackRoom.Kind = ERoom::Dressing;
-							const float BathFront = static_cast<float>(Max.Y) - BathDepth;
-							FRoom Bath = MakeRoom(Zone.X0, BathFront, Zone.X1, Max.Y, ERoom::Bath);
-							AddDoorway(Out, AddInnerWall(Out, true, BathFront, Zone.X0, Zone.X1), (Zone.X0 + Zone.X1) * 0.5f, Bath, 1.f);
-							BackRoom.Box.Max.Y = BathFront;
-							Out.Rooms.Add(Bath);
-						}
-						else
-						{
-							BackRoom.Kind = ERoom::Bath;
-						}
+						BackRoom.Kind = ERoom::Bath;
 					}
 				}
 				Out.Rooms.Add(BackRoom);
 			}
 		}
-		// A home's bedrooms: the large ones made suites, and a bath on every floor of bedrooms.
+		// A home's floors of bedrooms: a bath on each.
 		if (bHome)
 		{
 			for (FFloorPlan& FloorPlan : Plans)
 			{
-				AddSuites(FloorPlan, In);
 				AddBath(FloorPlan, In);
 			}
 		}
@@ -2066,7 +2056,7 @@ namespace IronveilMapKitDetail
 	 * for the front and back, -D/2 + T for the sides). The front and the back are laid out in bays: the windows of the
 	 * first floor of rooms (over a shop, the floor above it) fix them, the front door's line is one, and every floor above
 	 * puts its windows in them, so they stand over one another however the rooms above are divided. A room with no bay
-	 * over it keeps its own window (a bath its small one); a dressing room or a store goes without. Every window has at
+	 * over it keeps its own window (a bath its small one); a store goes without. Every window has at
 	 * least 40 cm of wall between it and the room's inner walls.
 	 */
 	TArray<FMapOpening> RoomWindows(const TArray<FFloorPlan>& Plans, int32 Floor, int32 Face, const FVector2D& Min, const FVector2D& Max, float W, float D, float T, float Sill,
@@ -2097,7 +2087,7 @@ namespace IronveilMapKitDetail
 				TArray<float> Free = Bays.FilterByPredicate([&](float Bay) { return Bay >= Lo && Bay <= Hi; });
 				if (Free.IsEmpty())
 				{
-					if (Light.Kind == ERoom::Dressing || Light.Kind == ERoom::Store)
+					if (Light.Kind == ERoom::Store)
 					{
 						Light.Centers.Reset();
 					}
@@ -2206,8 +2196,17 @@ namespace IronveilMapKitDetail
 void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpec)
 {
 	using namespace IronveilMapKitDetail;
-	// No building over three floors: towns stay low enough to see across and to tell where shots come from.
-	constexpr int32 MaxFloors = 3;
+	// Two floors at most (towns stay low enough to see across and to tell where shots come from); three for the map's
+	// two landmarks, the palace and the manor.
+	const int32 MaxFloors = InSpec.bLandmark ? 3 : 2;
+	// One of every design on the map: a design built once stands nowhere else (a house design's or the palace's own
+	// buildings are parts of it, counted with it).
+	if (!IronveilMapShowcase::IsPartOfBigger()
+		&& !Kit.Allow(FString::Printf(TEXT("Building %s %.0fx%.0f %d %.0f %d %d %d %d %d"), *InSpec.Label, InSpec.Width, InSpec.Depth, FMath::Min(InSpec.Floors, MaxFloors),
+			InSpec.FloorHeight, static_cast<int32>(InSpec.RoofKind), static_cast<int32>(InSpec.Plan), static_cast<int32>(InSpec.Use), InSpec.bShopFront ? 1 : 0, InSpec.bEnterable ? 1 : 0)))
+	{
+		return;
+	}
 	FBuildingSpec Spec = InSpec;
 	Spec.Floors = FMath::Clamp(Spec.Floors, 1, MaxFloors);
 	// A building that is not a home, left to choose, gets rooms for what it is: an open floor for work, offices for a
@@ -2263,7 +2262,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	const FVector2D InnerMax(W * 0.5f - T, D * 0.5f - T);
 
 	// The stair core, when there is an upper floor or a roof to reach.
-	const bool bWantsStairs = Spec.bEnterable && (Spec.Floors > 1 || Spec.bRoofAccess);
+	const bool bWantsStairs = Spec.bEnterable && !Spec.bOutsideStair && (Spec.Floors > 1 || Spec.bRoofAccess);
 	// A side hall: the stair against the party wall (or the right-hand wall), the front door into the hall beside it.
 	const bool bSideHall = Spec.Plan == FBuildingSpec::EPlan::SideHall && !Spec.bShopFront;
 	FStairCore Core = bWantsStairs ? PlanStairCore(InnerMin, InnerMax, FH, DoorX, bSideHall ? (Spec.bFlushLeft && !Spec.bFlushRight ? -1.f : 1.f) : 0.f) : FStairCore();
@@ -2315,6 +2314,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	PlanIn.Use = Spec.Use;
 	PlanIn.bShopFront = Spec.bShopFront;
 	PlanIn.bWorkTables = Spec.bWorkTables;
+	PlanIn.bOutsideStair = Spec.bOutsideStair;
 	const TArray<FFloorPlan> Plans = Spec.bEnterable ? PlanFloors(PlanIn) : TArray<FFloorPlan>();
 	// A back door on wide buildings, into the hall or the kitchen (one household's) or another day room against the back
 	// wall, never a bedroom or a bath, and clear of the core: opposite the front door where that room allows, else in the
@@ -2528,18 +2528,13 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		TArray<FOpening> Back = bPlanned ? Compose(BackKeep, FaceWindows(1)) : WindowRow(W, WindowSill, WindowTop, WindowWidth, BackKeep);
 		if (bStairs)
 		{
-			// No window where the core stands against the back wall; a small one lights each half landing instead.
+			// No window where the core stands against the back wall, nor on the stair.
 			const float CoreMin = Core.CenterX - Core.OuterHalf() - 30.f + W * 0.5f;
 			const float CoreMax = Core.CenterX + Core.OuterHalf() + 30.f + W * 0.5f;
 			Back.RemoveAll([&](const FOpening& Window)
 			{
 				return Window.bWindow && Window.Center + Window.Width * 0.5f > CoreMin && Window.Center - Window.Width * 0.5f < CoreMax;
 			});
-			if (Floor < StairFloors)
-			{
-				const float Landing = FH * 0.5f;
-				Back.Add({ Core.CenterX + W * 0.5f, 80.f, Landing + 70.f, FH - 30.f, true });
-			}
 		}
 		FrontOpenings.Add(bPlanned ? Compose(FrontKeep, FaceWindows(0)) : WindowRow(W, WindowSill, WindowTop, WindowWidth, FrontKeep));
 		BackOpenings.Add(Back);
@@ -2967,6 +2962,11 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					continue;
 				}
 				const FBox2D Inner(RoomMin, RoomMax);
+				// A big room (16 m2 and over 3.2 m each way) takes a bed and up to two wardrobes against its walls, as
+				// cover; a small one at most one wardrobe and no bed, so every room keeps its floor to move and fight on.
+				const FVector2D InnerSize = RoomMax - RoomMin;
+				const bool bBigRoom = RoomArea(Room) >= 16.f && FMath::Min(InnerSize.X, InnerSize.Y) >= 320.f;
+				const int32 MaxCupboards = bBigRoom ? 2 : 1;
 				auto Against = [&](float SizeX, float SizeY, float Gap) { return AgainstWall(Random, RoomMin, RoomMax, Z0, SizeX, SizeY, Gap); };
 				auto Free = [&](float SizeX, float SizeY, float Margin)
 				{
@@ -2986,14 +2986,8 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 						TryPlace([&] { return Free(200.f, 100.f, 150.f); }, [&](const FMapFrame& At) { Table(At, 200.f, 100.f); });
 					}
 					break;
-				case ERoom::Dressing:
-					for (int32 Wardrobe = 0; Wardrobe < 2; ++Wardrobe)
-					{
-						TryPlace([&] { return Against(120.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 120.f, 200.f); });
-					}
-					break;
 				case ERoom::Store:
-					for (int32 Shelf = 0; Shelf < 3; ++Shelf)
+					for (int32 Shelf = 0; Shelf < MaxCupboards; ++Shelf)
 					{
 						TryPlace([&] { return Against(240.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 240.f, 200.f); });
 					}
@@ -3008,7 +3002,10 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					break;
 				case ERoom::Bedroom:
 				case ERoom::Guest:
-					TryPlace([&] { return Against(160.f, 210.f, 2.f); }, Bed);
+					if (bBigRoom)
+					{
+						TryPlace([&] { return Against(160.f, 210.f, 2.f); }, Bed);
+					}
 					TryPlace([&] { return Against(110.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 110.f, 190.f); });
 					break;
 				case ERoom::Bath:
@@ -3031,7 +3028,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					TryPlace([&] { return Against(140.f, 70.f, 4.f); }, Desk);
 					break;
 				case ERoom::Shop:
-					for (int32 Shelf = 0; Shelf < 2; ++Shelf)
+					for (int32 Shelf = 0; Shelf < MaxCupboards; ++Shelf)
 					{
 						TryPlace([&] { return Against(220.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 220.f, 180.f); });
 					}
@@ -3396,15 +3393,24 @@ void IronveilMapBuild::FlagPole(FIronveilMapKit& Kit, const FMapFrame& At, float
 	Kit.Box(At, FlagLook, FVector(0.f, -66.f, Height - 70.f), FVector(4.f, 120.f, 76.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 }
 
-void IronveilMapBuild::Haystack(FIronveilMapKit& Kit, const FVector& Ground, float Size)
+bool IronveilMapBuild::Haystack(FIronveilMapKit& Kit, const FVector& Ground, float Size)
 {
+	if (!Kit.Allow(TEXT("Haystack")))
+	{
+		return false;
+	}
 	Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.4f), Size, Size * 0.8f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 	Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.95f), Size * 0.65f, Size * 0.3f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 	Kit.Cylinder(EMapSurface::WoodDark, Ground + FVector(0.f, 0.f, Size * 1.15f), 12.f, 120.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	return true;
 }
 
 void IronveilMapBuild::TubeWell(FIronveilMapKit& Kit, const FVector& Ground)
 {
+	if (!Kit.Allow(TEXT("Tube well")))
+	{
+		return;
+	}
 	Kit.Box(EMapSurface::Concrete, Ground + FVector(0.f, 0.f, 4.f), FVector(160.f, 160.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
 	Kit.Cylinder(EMapSurface::PaintGreen, Ground + FVector(0.f, 0.f, 50.f), 14.f, 90.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
 	Kit.Box(EMapSurface::PaintGreen, Ground + FVector(0.f, 25.f, 92.f), FVector(10.f, 60.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
@@ -3485,136 +3491,6 @@ void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame,
 		const FVector Base = Frame.World(FVector(EndSign * (Length * 0.5f - WallThicknessCm * 0.5f), 0.f, Top));
 		Kit.Mesh(EMapMesh::Prism, FTransform(Frame.Rotation(), Base, FVector(WallThicknessCm / 100.f, Span / 100.f, Rise / 100.f)), EMapCollision::Block, EMapCull::Building, WallMaterial);
 	}
-}
-
-void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Height, EMapSurface Walls, EMapSurface Roof, ELootTier Loot, int32 Seed)
-{
-	using namespace IronveilMapKitDetail;
-	FRandomStream Random(Seed);
-	constexpr float T = WallThickness;
-	/** Each flight two players wide, a corner landing as wide again at each end of it. */
-	constexpr float Lane = 180.f;
-	constexpr int32 StepsPerFlight = 10;
-	constexpr float Inner = Lane + StepsPerFlight * StepDepth * 0.5f;
-	constexpr float Outer = (Inner + T) * 2.f;
-	constexpr float FlightRise = StepsPerFlight * StepRise;
-	float Lowest = 0.f;
-	const float Highest = GroundUnder(Kit, CenterMetres, Yaw, Outer, Outer, Lowest);
-	const float Floor0 = Highest + 15.f;
-	const FVector2D CenterWorld = FIronveilMapGeography::ToWorld2D(CenterMetres);
-	const FMapFrame Frame(FVector(CenterWorld.X, CenterWorld.Y, Floor0), Yaw);
-	Kit.Footprint(CenterMetres, FVector2D(Outer / 200.f), Yaw, FLinearColor(0.55f, 0.52f, 0.48f));
-	const EMapSurface RailLook = Walls == EMapSurface::Wood ? EMapSurface::WoodDark : EMapSurface::Metal;
-
-	const int32 Flights = FMath::Max(2, FMath::CeilToInt(Height / FlightRise));
-	const float Deck = Flights * FlightRise;
-	Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, (Lowest - 60.f - Floor0) * 0.5f), FVector(Outer + 20.f, Outer + 20.f, Floor0 - Lowest + 60.f));
-
-	// Walls with a door low on the left (-X) side and slit windows up each side. The side frame's Y runs toward -X.
-	const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
-	for (int32 Level = 0; Level * FlightRise * 2.f < Deck; ++Level)
-	{
-		const float Z0 = Level * FlightRise * 2.f;
-		const float Span = FMath::Min(FlightRise * 2.f, Deck - Z0);
-		const TArray<FOpening> Slit = { { Outer * 0.5f, 60.f, Span * 0.4f, Span * 0.4f + 90.f, false } };
-		const TArray<FOpening> Door = { { Outer * 0.5f - T, 130.f, 0.f, 235.f, false } };
-		Wall(Kit, Frame, Walls, Walls, -Outer * 0.5f, Outer, -Outer * 0.5f + T * 0.5f, Z0, Span, Slit, -1.f);
-		Wall(Kit, Frame, Walls, Walls, -Outer * 0.5f, Outer, Outer * 0.5f - T * 0.5f, Z0, Span, Slit, 1.f);
-		Wall(Kit, Side, Walls, Walls, -Outer * 0.5f + T, Outer - 2.f * T, Outer * 0.5f - T * 0.5f, Z0, Span, Level == 0 ? Door : Slit, 1.f);
-		Wall(Kit, Side, Walls, Walls, -Outer * 0.5f + T, Outer - 2.f * T, -Outer * 0.5f + T * 0.5f, Z0, Span, Slit, -1.f);
-	}
-	// Steps up to the door from the ground outside it.
-	auto GroundAt = [&](const FMapFrame& In, const FVector2D& Local)
-	{
-		const FVector World = In.World(FVector(Local.X, Local.Y, 0.f));
-		return Kit.Geography.HeightAt(FIronveilMapGeography::FromWorld2D(FVector2D(World))) - Floor0;
-	};
-	const float DoorFace = Outer * 0.5f + 10.f;
-	const float DoorRise = -GroundAt(Side, FVector2D(0.f, DoorFace + 100.f));
-	const float DoorSteps = EntranceSteps(Kit, Side, 0.f, DoorFace, 1.f, 230.f, DoorRise, EMapSurface::ConcreteDark);
-
-	// Flights round the inside along the walls, each a lane wide, with a landing in each corner. Flight N runs along
-	// side N % 4 from one corner to the next; Inward points from that wall toward the middle, open down the shaft,
-	// so a railing runs along every flight's inner edge (the railings of one flight and the next meet at the inner
-	// corner of the landing between them).
-	const FVector2D Corners[4] = { FVector2D(-Inner, -Inner), FVector2D(Inner, -Inner), FVector2D(Inner, Inner), FVector2D(-Inner, Inner) };
-	auto SideOf = [&](int32 Flight, FVector2D& OutFrom, FVector2D& OutAlong, FVector2D& OutInward)
-	{
-		const int32 SideIndex = Flight % 4;
-		OutFrom = Corners[SideIndex];
-		OutAlong = (Corners[(SideIndex + 1) % 4] - OutFrom).GetSafeNormal();
-		OutInward = FVector2D(-OutAlong.Y, OutAlong.X);
-	};
-	TArray<FVector> Way;
-	const float WayOut = DoorFace + DoorSteps + 70.f;
-	Way.Add(Side.World(FVector(0.f, WayOut, GroundAt(Side, FVector2D(0.f, WayOut)))));
-	Way.Add(Frame.World(FVector(-Inner + Lane * 0.5f, 0.f, 0.f)));
-	Way.Add(Frame.World(FVector(-Inner + Lane * 0.5f, -Inner + Lane * 0.5f, 0.f)));
-	for (int32 Flight = 0; Flight < Flights; ++Flight)
-	{
-		FVector2D From;
-		FVector2D Along;
-		FVector2D Inward;
-		SideOf(Flight, From, Along, Inward);
-		const float Base = Flight * FlightRise;
-		const FVector Size(FMath::Abs(Along.X) > 0.5f ? StepDepth : Lane, FMath::Abs(Along.X) > 0.5f ? Lane : StepDepth, 40.f);
-		for (int32 Step = 1; Step <= StepsPerFlight; ++Step)
-		{
-			const FVector2D Spot = From + Along * (Lane + StepDepth * (Step - 0.5f)) + Inward * (Lane * 0.5f);
-			Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(Spot.X, Spot.Y, Base + StepRise * Step - 20.f), Size, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		}
-		// In a frame turned along the flight (its Y being Inward), from the foot of the first step to the head of the last.
-		const FMapFrame Run = Frame.Child(FVector(From.X, From.Y, Base), FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)));
-		Railing(Kit, Run, FVector(Lane, Lane - 4.f, StepRise), FVector(Lane + StepsPerFlight * StepDepth, Lane - 4.f, FlightRise), RailLook);
-		const FVector2D To = From + Along * (Inner * 2.f);
-		const FVector2D Landing = To - Along * (Lane * 0.5f) + Inward * (Lane * 0.5f);
-		if (Flight < Flights - 1)
-		{
-			// The corner the flight arrives in.
-			Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(Landing.X, Landing.Y, Base + FlightRise - 15.f), FVector(Lane, Lane, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		}
-		Way.Add(Frame.World(FVector(Landing.X, Landing.Y, Base + FlightRise)));
-	}
-
-	// The lookout: a deck open over the last flight (but not the corner it arrives in), railed along the opening's
-	// edge, a parapet, corner posts and a roof.
-	FVector2D From;
-	FVector2D Along;
-	FVector2D Inward;
-	SideOf(Flights - 1, From, Along, Inward);
-	FBox2D Well(ForceInit);
-	Well += From;
-	Well += From + Inward * Lane;
-	Well += From + Along * (Inner * 2.f - Lane);
-	Well += From + Along * (Inner * 2.f - Lane) + Inward * Lane;
-	Slab(Kit, Frame, EMapSurface::ConcreteDark, FVector2D(-Inner), FVector2D(Inner), Deck, Well);
-	{
-		const FMapFrame Top = Frame.Child(FVector(From.X, From.Y, Deck), FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)));
-		Railing(Kit, Top, FVector(0.f, Lane + 3.f, 0.f), FVector(Inner * 2.f - Lane, Lane + 3.f, 0.f), RailLook);
-	}
-	const float Parapet = 100.f;
-	Kit.Box(Frame, Walls, FVector(0.f, -Outer * 0.5f + T * 0.5f, Deck + Parapet * 0.5f), FVector(Outer, T, Parapet));
-	Kit.Box(Frame, Walls, FVector(0.f, Outer * 0.5f - T * 0.5f, Deck + Parapet * 0.5f), FVector(Outer, T, Parapet));
-	Kit.Box(Frame, Walls, FVector(-Outer * 0.5f + T * 0.5f, 0.f, Deck + Parapet * 0.5f), FVector(T, Outer - 2.f * T, Parapet));
-	Kit.Box(Frame, Walls, FVector(Outer * 0.5f - T * 0.5f, 0.f, Deck + Parapet * 0.5f), FVector(T, Outer - 2.f * T, Parapet));
-	for (const FVector2D& Corner : { FVector2D(-1.f, -1.f), FVector2D(1.f, -1.f), FVector2D(1.f, 1.f), FVector2D(-1.f, 1.f) })
-	{
-		Kit.Box(Frame, Walls, FVector(Corner.X * (Outer * 0.5f - 15.f), Corner.Y * (Outer * 0.5f - 15.f), Deck + 150.f), FVector(30.f, 30.f, 300.f));
-	}
-	Kit.Box(Frame, Roof, FVector(0.f, 0.f, Deck + 310.f), FVector(Outer + 80.f, Outer + 80.f, 20.f));
-	Kit.Loot(Frame.World(FVector(0.f, 0.f, Deck)), Loot, Random);
-	Kit.Loot(Frame.World(FVector(60.f, 0.f, 0.f)), Loot, Random);
-	{
-		// Off the last landing straight in from its wall to the middle line, then along it to the middle: never over
-		// the well beside the last flight.
-		const FVector2D Off = From + Along * (Inner * 2.f - Lane * 0.5f) + Inward * Inner;
-		Way.Add(Frame.World(FVector(Off.X, Off.Y, Deck)));
-	}
-	Way.Add(Frame.World(FVector(0.f, 0.f, Deck)));
-	// Inside, from the foot of the first flight to the lookout: two abreast (the door is one player wide).
-	TArray<FVector> Abreast(Way.GetData() + 1, Way.Num() - 1);
-	Kit.Route(PlaceName(TEXT("Stair tower"), CenterMetres) + TEXT(": up to the lookout, two abreast"), MoveTemp(Abreast));
-	Kit.Route(PlaceName(TEXT("Stair tower"), CenterMetres) + TEXT(": in and up to the lookout"), MoveTemp(Way));
 }
 
 float IronveilMapBuild::OpenShed(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Width, float Depth, float Height, EMapSurface Roof, EMapSurface Posts,
@@ -3746,62 +3622,30 @@ float IronveilMapBuild::OpenShed(FIronveilMapKit& Kit, const FVector2D& CenterMe
 	return Frame.World(FVector::ZeroVector).Z;
 }
 
-void IronveilMapBuild::Vehicle(FIronveilMapKit& Kit, const FVector& Location, float Yaw, bool bBus, int32 Seed)
+bool IronveilMapBuild::Bus(FIronveilMapKit& Kit, const FVector& Location, float Yaw, int32 Seed)
 {
+	if (!Kit.Allow(TEXT("Bus")))
+	{
+		return false;
+	}
 	FRandomStream Random(Seed);
 	const FMapFrame Frame(Location, Yaw);
 	// Where it stands on a road, the road walks go round it.
-	Kit.AddRoadObstacle(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), bBus ? FVector2D(6.0, 1.6) : FVector2D(3.5, 1.4), Yaw);
+	Kit.AddRoadObstacle(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(6.0, 1.6), Yaw);
 	const FQuat WheelTurn(FVector::ForwardVector, PI * 0.5f);
-	auto Wheel = [&](float X, float Y)
+	const EMapSurface Bodies[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::TinGreen, EMapSurface::PlasterCream };
+	Kit.Box(Frame, Bodies[Random.RandRange(0, 3)], FVector(0.f, 0.f, 175.f), FVector(1100.f, 250.f, 250.f));
+	Kit.Box(Frame, EMapSurface::Window, FVector(0.f, 0.f, 215.f), FVector(1060.f, 254.f, 80.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+	Kit.Box(Frame, EMapSurface::Window, FVector(552.f, 0.f, 210.f), FVector(6.f, 220.f, 110.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+	for (const float X : { -380.f, 380.f })
 	{
-		Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(X, Y, 50.f)), 100.f, 30.f, Frame.Rotation(WheelTurn), EMapCollision::Block, EMapCull::Prop);
-	};
-	if (bBus)
-	{
-		const EMapSurface Bodies[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::TinGreen, EMapSurface::PlasterCream };
-		const EMapSurface Body = Bodies[Random.RandRange(0, 3)];
-		Kit.Box(Frame, Body, FVector(0.f, 0.f, 175.f), FVector(1100.f, 250.f, 250.f));
-		Kit.Box(Frame, EMapSurface::Window, FVector(0.f, 0.f, 215.f), FVector(1060.f, 254.f, 80.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::Window, FVector(552.f, 0.f, 210.f), FVector(6.f, 220.f, 110.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		for (const float X : { -380.f, 380.f })
+		for (const float Y : { -110.f, 110.f })
 		{
-			Wheel(X, -110.f);
-			Wheel(X, 110.f);
+			Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(X, Y, 50.f)), 100.f, 30.f, Frame.Rotation(WheelTurn), EMapCollision::Block, EMapCull::Prop);
 		}
-		Kit.Marks.AddRect(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(5.5, 1.25), 90.f - Yaw, FLinearColor(0.75f, 0.35f, 0.25f));
-		return;
 	}
-	const EMapSurface Cabs[] = { EMapSurface::CanvasYellow, EMapSurface::CanvasBlue, EMapSurface::TinRed, EMapSurface::TinGreen };
-	Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(-40.f, 0.f, 70.f), FVector(680.f, 220.f, 40.f));
-	Kit.Box(Frame, Cabs[Random.RandRange(0, 3)], FVector(240.f, 0.f, 175.f), FVector(160.f, 230.f, 180.f));
-	Kit.Box(Frame, EMapSurface::Window, FVector(322.f, 0.f, 205.f), FVector(6.f, 200.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-	const EMapSurface Loads[] = { EMapSurface::CanvasYellow, EMapSurface::TinRust, EMapSurface::WoodDark, EMapSurface::CanvasRed };
-	Kit.Box(Frame, Loads[Random.RandRange(0, 3)], FVector(-130.f, 0.f, 200.f), FVector(440.f, 236.f, 220.f));
-	for (const float X : { -260.f, -120.f, 240.f })
-	{
-		Wheel(X, -100.f);
-		Wheel(X, 100.f);
-	}
-	Kit.Marks.AddRect(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(3.4, 1.15), 90.f - Yaw, FLinearColor(0.7f, 0.62f, 0.3f));
-}
-
-void IronveilMapBuild::Rickshaw(FIronveilMapKit& Kit, const FVector& Location, float Yaw, int32 Seed)
-{
-	FRandomStream Random(Seed);
-	const FMapFrame Frame(Location, Yaw);
-	const FQuat WheelTurn(FVector::ForwardVector, PI * 0.5f);
-	const EMapSurface Hoods[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::CanvasYellow };
-	Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, 0.f, 45.f), FVector(220.f, 12.f, 10.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-	Kit.Box(Frame, EMapSurface::CanvasRed, FVector(-50.f, 0.f, 85.f), FVector(70.f, 110.f, 25.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
-	// Its frame, wheels and hood are thin, but no one walks through a rickshaw.
-	Kit.Box(Frame, EMapSurface::Metal, FVector(10.f, 0.f, 100.f), FVector(240.f, 120.f, 200.f), FQuat::Identity, EMapCollision::Railing, EMapCull::Small);
-	Kit.Reserve(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(1.3, 0.7), Yaw, 0.3);
-	Kit.Box(Frame, Hoods[Random.RandRange(0, 2)], FVector(-60.f, 0.f, 160.f), FVector(60.f, 116.f, 90.f), FQuat(FVector::RightVector, 0.25f), EMapCollision::None, EMapCull::Small);
-	for (const FVector& Hub : { FVector(-50.f, -60.f, 35.f), FVector(-50.f, 60.f, 35.f), FVector(100.f, 0.f, 35.f) })
-	{
-		Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(Hub), 70.f, 6.f, Frame.Rotation(WheelTurn), EMapCollision::None, EMapCull::Small);
-	}
+	Kit.Marks.AddRect(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(5.5, 1.25), 90.f - Yaw, FLinearColor(0.75f, 0.35f, 0.25f));
+	return true;
 }
 
 void IronveilMapBuild::Container(FIronveilMapKit& Kit, const FVector& Base, float Yaw, EMapSurface Look)
@@ -3842,39 +3686,14 @@ void IronveilMapBuild::AddShowcaseItems(FIronveilShowcaseList& Out)
 			OpenShed(Kit, Center, FaceWalk, Shed.Width, Shed.Depth, Shed.Height, Shed.Roof, Shed.Posts, Shed.Use, 6100);
 		} });
 	}
-	Out.Add({ TEXT("Towers and masts"), TEXT("Stair tower, concrete"), FVector2D(8.0, 8.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Bus"), FVector2D(12.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
-		StairTower(Kit, Center, 0.f, 1200.f, EMapSurface::Concrete, EMapSurface::TinRust, ELootTier::Good, 6110);
+		Bus(Kit, Kit.Geography.GroundAt(Center), 0.f, 6130);
 	} });
-	Out.Add({ TEXT("Towers and masts"), TEXT("Stair tower, timber"), FVector2D(8.0, 8.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	Out.Add({ TEXT("Props"), TEXT("Shipping container"), FVector2D(7.0, 3.5), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
-		StairTower(Kit, Center, 0.f, 1500.f, EMapSurface::Wood, EMapSurface::TinGreen, ELootTier::Medium, 6111);
+		Container(Kit, Kit.Geography.GroundAt(Center), 0.f, EMapSurface::ContainerGreen);
 	} });
-	for (int32 Seed = 0; Seed < 3; ++Seed)
-	{
-		Out.Add({ TEXT("Vehicles, boats and aircraft"), FString::Printf(TEXT("Truck, look %d"), Seed + 1), FVector2D(10.0, 4.0), [Seed](FIronveilMapKit& Kit, const FVector2D& Center)
-		{
-			Vehicle(Kit, Kit.Geography.GroundAt(Center), 0.f, false, 6120 + Seed);
-		} });
-	}
-	for (int32 Seed = 0; Seed < 2; ++Seed)
-	{
-		Out.Add({ TEXT("Vehicles, boats and aircraft"), FString::Printf(TEXT("Bus, look %d"), Seed + 1), FVector2D(12.0, 4.0), [Seed](FIronveilMapKit& Kit, const FVector2D& Center)
-		{
-			Vehicle(Kit, Kit.Geography.GroundAt(Center), 0.f, true, 6130 + Seed);
-		} });
-	}
-	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Cycle rickshaw"), FVector2D(3.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
-	{
-		Rickshaw(Kit, Kit.Geography.GroundAt(Center), 0.f, 6140);
-	} });
-	for (const EMapSurface Look : { EMapSurface::ContainerRed, EMapSurface::ContainerBlue, EMapSurface::ContainerGreen, EMapSurface::ContainerOrange, EMapSurface::ContainerGrey })
-	{
-		Out.Add({ TEXT("Props"), TEXT("Shipping container"), FVector2D(7.0, 3.5), [Look](FIronveilMapKit& Kit, const FVector2D& Center)
-		{
-			Container(Kit, Kit.Geography.GroundAt(Center), 0.f, Look);
-		} });
-	}
 	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Stair, railed both sides"), FVector2D(7.0, 4.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		Stairs(Kit, Frame(Kit, Center), FVector(-250.f, 0.f, 0.f), 300.f, 180.f, EMapSurface::Concrete, 20.f, 28.f, EStairRail::Both, EMapSurface::Metal, ERailStyle::Posts);
