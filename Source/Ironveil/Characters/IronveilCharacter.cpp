@@ -502,6 +502,11 @@ void AIronveilCharacter::GetTorsoLine(FVector& OutLow, FVector& OutHigh) const
 	OutHigh = Centre + Up * TorsoHighShare;
 }
 
+FVector AIronveilCharacter::GetHeadCentre() const
+{
+	return HeadHitbox->GetComponentLocation();
+}
+
 bool AIronveilCharacter::IsSprinting() const
 {
 	const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();

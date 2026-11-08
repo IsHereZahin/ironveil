@@ -171,14 +171,14 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Damage.FalloffEndRange = 7000.f;
 	Damage.MinFalloffMultiplier = 0.7f;
 
-	Accuracy.HipSpread = 1.3f;
-	Accuracy.AimSpread = 0.15f;
-	Accuracy.BloomPerShot = 0.14f;
-	Accuracy.MaxBloom = 1.4f;
-	Accuracy.BloomRecoveryPerSecond = 7.f;
+	Accuracy.HipSpread = 0.85f;
+	Accuracy.AimSpread = 0.1f;
+	Accuracy.BloomPerShot = 0.08f;
+	Accuracy.MaxBloom = 0.8f;
+	Accuracy.BloomRecoveryPerSecond = 9.f;
 
-	Recoil.PitchPerShot = 0.3f;
-	Recoil.YawRange = 0.08f;
+	Recoil.PitchPerShot = 0.18f;
+	Recoil.YawRange = 0.06f;
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
@@ -211,14 +211,14 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Damage.FalloffEndRange = 4500.f;
 	Damage.MinFalloffMultiplier = 0.65f;
 
-	Accuracy.HipSpread = 0.9f;
-	Accuracy.AimSpread = 0.12f;
-	Accuracy.BloomPerShot = 0.4f;
-	Accuracy.MaxBloom = 1.8f;
-	Accuracy.BloomRecoveryPerSecond = 8.f;
+	Accuracy.HipSpread = 0.6f;
+	Accuracy.AimSpread = 0.08f;
+	Accuracy.BloomPerShot = 0.22f;
+	Accuracy.MaxBloom = 1.f;
+	Accuracy.BloomRecoveryPerSecond = 10.f;
 
-	Recoil.PitchPerShot = 0.8f;
-	Recoil.YawRange = 0.18f;
+	Recoil.PitchPerShot = 0.55f;
+	Recoil.YawRange = 0.12f;
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.32f, 0.32f, 0.36f);
@@ -251,14 +251,14 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Damage.FalloffEndRange = 3500.f;
 	Damage.MinFalloffMultiplier = 0.6f;
 
-	Accuracy.HipSpread = 1.8f;
-	Accuracy.AimSpread = 0.4f;
-	Accuracy.BloomPerShot = 0.12f;
-	Accuracy.MaxBloom = 1.8f;
-	Accuracy.BloomRecoveryPerSecond = 8.f;
+	Accuracy.HipSpread = 1.f;
+	Accuracy.AimSpread = 0.25f;
+	Accuracy.BloomPerShot = 0.07f;
+	Accuracy.MaxBloom = 0.9f;
+	Accuracy.BloomRecoveryPerSecond = 10.f;
 
-	Recoil.PitchPerShot = 0.22f;
-	Recoil.YawRange = 0.12f;
+	Recoil.PitchPerShot = 0.14f;
+	Recoil.YawRange = 0.08f;
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.36f, 0.26f, 0.12f);
@@ -300,8 +300,10 @@ UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 	Accuracy.BloomRecoveryPerSecond = 4.f;
 	Accuracy.MovingMultiplier = 1.3f;
 	Accuracy.SprintMultiplier = 1.6f;
+	// The spread is the pellets' pattern: every shot keeps it.
+	Accuracy.FirstShotSpreadScale = 1.f;
 
-	Recoil.PitchPerShot = 1.6f;
+	Recoil.PitchPerShot = 1.2f;
 	Recoil.YawRange = 0.3f;
 	Recoil.AimMultiplier = 0.7f;
 
@@ -334,14 +336,14 @@ UWeaponDef_DMR::UWeaponDef_DMR()
 	Damage.FalloffEndRange = 14000.f;
 	Damage.MinFalloffMultiplier = 0.75f;
 
-	Accuracy.HipSpread = 1.6f;
-	Accuracy.AimSpread = 0.08f;
-	Accuracy.BloomPerShot = 0.35f;
-	Accuracy.MaxBloom = 1.5f;
-	Accuracy.BloomRecoveryPerSecond = 4.f;
-	Accuracy.ShotAssistScale = 0.5f;
+	Accuracy.HipSpread = 0.9f;
+	Accuracy.AimSpread = 0.05f;
+	Accuracy.BloomPerShot = 0.22f;
+	Accuracy.MaxBloom = 0.9f;
+	Accuracy.BloomRecoveryPerSecond = 6.f;
+	Accuracy.ShotAssistScale = 0.7f;
 
-	Recoil.PitchPerShot = 0.9f;
+	Recoil.PitchPerShot = 0.6f;
 	Recoil.YawRange = 0.12f;
 	Recoil.AimMultiplier = 0.6f;
 
@@ -375,7 +377,9 @@ UWeaponDef_Sniper::UWeaponDef_Sniper()
 	Damage.FalloffEndRange = 30000.f;
 	Damage.MinFalloffMultiplier = 0.85f;
 
-	Accuracy.HipSpread = 3.5f;
+	Accuracy.HipSpread = 2.4f;
+	// Unscoped, even a settled first shot keeps half its spread: a no-scope stays a gamble.
+	Accuracy.FirstShotSpreadScale = 0.5f;
 	Accuracy.AimSpread = 0.02f;
 	Accuracy.BloomPerShot = 2.f;
 	Accuracy.MaxBloom = 3.f;

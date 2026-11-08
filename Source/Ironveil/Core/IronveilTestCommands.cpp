@@ -244,8 +244,9 @@ namespace
 	}
 
 	/**
-	 * 'ironveil.AimAt [head|body]': turns the local player's view so the crosshair is on the nearest living enemy's head
-	 * (or chest). The camera swings with the view, so call it twice a moment apart for an exact aim.
+	 * 'ironveil.AimAt [head|body] [up cm] [right cm]': turns the local player's view so the crosshair is on the nearest
+	 * living enemy's head (or chest), or that far above and to the right of it (a near miss, to test shot assistance).
+	 * The camera swings with the view, so call it twice a moment apart for an exact aim.
 	 */
 	void AimAt(const TArray<FString>& Args, UWorld* World)
 	{
@@ -270,17 +271,20 @@ namespace
 			return;
 		}
 		const FName Bone = Args.IsValidIndex(0) && Args[0] == TEXT("body") ? FName(TEXT("spine_03")) : FName(TEXT("head"));
-		const FVector Target = Nearest->GetMesh()->GetSocketLocation(Bone);
 		FVector CameraLocation;
 		FRotator CameraRotation;
 		Player->GetPlayerViewPoint(CameraLocation, CameraRotation);
+		const FVector Right = FRotator(0.f, CameraRotation.Yaw, 0.f).RotateVector(FVector::RightVector);
+		const float Up = Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.f;
+		const float Aside = Args.IsValidIndex(2) ? FCString::Atof(*Args[2]) : 0.f;
+		const FVector Target = Nearest->GetMesh()->GetSocketLocation(Bone) + FVector::UpVector * Up + Right * Aside;
 		Player->SetControlRotation((Target - CameraLocation).Rotation());
 		UE_LOG(LogIronveil, Log, TEXT("AimAt: %s's %s."), *Nearest->GetName(), *Bone.ToString());
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs CmdAimAt(
 		TEXT("ironveil.AimAt"),
-		TEXT("Development builds only. 'ironveil.AimAt [head|body]': put the crosshair on the nearest living enemy's head or chest."),
+		TEXT("Development builds only. 'ironveil.AimAt [head|body] [up cm] [right cm]': put the crosshair on (or beside) the nearest living enemy's head or chest."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AimAt));
 
 	/**

@@ -6,8 +6,10 @@
 
 /**
  * Free Fire-style shot assistance ("bullet magnetism"): a human player's shot that would just miss a visible enemy
- * bends a little toward the enemy's torso. Only the shot bends; the camera and crosshair never move and nothing locks
- * on. The pull is strongest near the crosshair and fades smoothly toward the edge of the capture cone and with range.
+ * bends toward the body: the torso, or the head when the miss is high (over the shoulders), so aiming at the upper body
+ * and dragging up while firing finds headshots, as Free Fire players expect. Only the shot bends; the camera and
+ * crosshair never move and nothing locks on. The pull is strongest near the crosshair and fades smoothly toward the
+ * edge of the capture cone and with range.
  */
 USTRUCT()
 struct IRONVEIL_API FShotAssistSettings
@@ -17,37 +19,41 @@ struct IRONVEIL_API FShotAssistSettings
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance")
 	bool bEnabled = true;
 
-	/** How much of the angle from the shot to the torso is taken out where the pull is full (0 to 1). */
+	/** How much of the angle from the shot to the body is taken out where the pull is full (0 to 1). */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float Strength = 0.7f;
+	float Strength = 0.85f;
 
-	/** A torso within this distance of the shot's line (at the torso's range) is in the capture cone. */
+	/** A body within this distance of the shot's line (at the body's range) is in the capture cone. */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "cm"))
-	float CaptureRadius = 100.f;
+	float CaptureRadius = 140.f;
 
 	/** The widest the capture cone gets, for enemies close by. */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", ClampMax = "45.0", Units = "deg"))
-	float MaxAngle = 9.f;
+	float MaxAngle = 12.f;
 
 	/** Smoothing: the share of the cone, from its edge inward, over which the pull fades in (0 = full pull to the edge). */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float EdgeSmoothing = 0.5f;
+	float EdgeSmoothing = 0.45f;
 
 	/** Full pull up to this range... */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "cm"))
-	float FullStrengthRange = 1500.f;
+	float FullStrengthRange = 2500.f;
 
 	/** ...fading to none at this range. */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "cm"))
-	float MaxRange = 4500.f;
+	float MaxRange = 6000.f;
 
 	/** The most a shot is ever bent. */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "deg"))
-	float MaxCorrection = 3.f;
+	float MaxCorrection = 5.f;
+
+	/** A shot missing over the shoulders bends to the head's middle instead of the top of the chest. */
+	UPROPERTY(EditAnywhere, Category = "Shot Assistance")
+	bool bHeadPull = true;
 
 	/** The enemy assisted last stays preferred this long, so the pull does not flick between two enemies. */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "s"))
-	float StickySeconds = 0.6f;
+	float StickySeconds = 0.8f;
 };
 
 /**

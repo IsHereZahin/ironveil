@@ -162,8 +162,12 @@ public:
 	float GetEquipDuration() const;
 	float GetHolsterDuration() const;
 
-	/** Current spread half-angle in degrees, including stance and bloom. */
-	float GetCurrentSpread() const;
+	/**
+	 * Current spread half-angle in degrees, including stance and bloom, for a shot fired now. SecondsSinceLastShot is
+	 * the shooter's own gap since the previous shot (the server passes the gap between the shooter's timestamps); left
+	 * negative, it is taken from this machine's clock. A settled weapon's first shot gets FirstShotSpreadScale.
+	 */
+	float GetCurrentSpread(double SecondsSinceLastShot = -1.0) const;
 
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -258,6 +262,8 @@ private:
 	double GetLagCompensationSeconds() const;
 	void AddBloom();
 	void ApplyRecoil();
+	/** Eases the shooter's view back by the part of the recoil that settles (FWeaponRecoilStats::RecoveryShare). */
+	void SettleRecoil(const UWeaponDefinition& Definition, float DeltaSeconds);
 	void BeginReload(float AlreadyElapsed);
 	void FinishReload();
 	void FinishEquip();
@@ -340,6 +346,8 @@ private:
 	/** The enemy shot assistance last bent toward, on the machine resolving or predicting the shots. */
 	FShotAssistMemory ShotAssistMemory;
 	float CurrentBloom = 0.f;
+	/** On the shooter's own machine: how much of the recoil's kick is still to settle back (degrees). */
+	FRotator RecoilToSettle = FRotator::ZeroRotator;
 	int32 ShotCounter = 0;
 	int32 BurstShotsRemaining = 0;
 	bool bTriggerHeld = false;

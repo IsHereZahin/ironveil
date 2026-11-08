@@ -121,18 +121,29 @@ struct IRONVEIL_API FWeaponAccuracyStats
 	float BloomRecoveryPerSecond = 5.f;
 
 	/**
+	 * Free Fire's first round: once the weapon has settled (no bloom left and SettleSeconds since the last shot), the
+	 * first shot's spread is scaled by this, so a tap goes where the crosshair is and only a held burst spreads. 1 for a
+	 * shotgun, whose spread is its pellets' pattern.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float FirstShotSpreadScale = 0.2f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.0", Units = "s"))
+	float SettleSeconds = 0.3f;
+
+	/**
 	 * Spread multiplier at a run (the character's walk-speed cap). Slower movement gets proportionally less, so
-	 * stepping or walking while aiming costs little and running a lot.
+	 * stepping or walking while aiming costs little; as in Free Fire, a running player still hits at close range.
 	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1.0"))
-	float MovingMultiplier = 2.2f;
+	float MovingMultiplier = 1.4f;
 
 	/** Spread multiplier at a full sprint; between a run and a sprint it climbs on from MovingMultiplier. */
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1.0"))
-	float SprintMultiplier = 3.5f;
+	float SprintMultiplier = 1.9f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1.0"))
-	float AirborneMultiplier = 3.f;
+	float AirborneMultiplier = 2.2f;
 
 	/** Crouching steadies the weapon. */
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.1", ClampMax = "1.0"))
@@ -162,6 +173,17 @@ struct IRONVEIL_API FWeaponRecoilStats
 
 	UPROPERTY(EditDefaultsOnly, Category = "Recoil", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float AimMultiplier = 0.6f;
+
+	/**
+	 * The share of each kick the view settles back by itself, as Free Fire's guns do: a held burst stays near where it
+	 * began instead of climbing over the target. The rest stays, so a long burst still rises a little.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Recoil", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float RecoveryShare = 0.85f;
+
+	/** How fast it settles: the share of what is left that returns each second (as a rate). */
+	UPROPERTY(EditDefaultsOnly, Category = "Recoil", meta = (ClampMin = "0.0"))
+	float RecoverySpeed = 10.f;
 };
 
 /** Cosmetic references. Soft so a dedicated server never loads them. */

@@ -80,8 +80,8 @@ void AHitscanWeapon::ExecuteShot(const FWeaponFireContext& Context)
 		const bool bHit = TracePellet(*World, GetOwner(), Context.ViewOrigin, TraceEnd, QueryParams, Hit);
 
 		// Lines with the same seed are the same shot, so a shooter's log and the server's show whether they agreed.
-		UE_LOG(LogIronveil, VeryVerbose, TEXT("%s shot %d traced %s on the %s."), *GetName(), Context.Seed,
-			bHit ? *GetNameSafe(Hit.GetActor()) : TEXT("nothing"), HasAuthority() ? TEXT("server") : TEXT("client"));
+		UE_LOG(LogIronveil, VeryVerbose, TEXT("%s shot %d traced %s (%s) on the %s."), *GetName(), Context.Seed,
+			bHit ? *GetNameSafe(Hit.GetActor()) : TEXT("nothing"), bHit ? *GetNameSafe(Hit.GetComponent()) : TEXT("-"), HasAuthority() ? TEXT("server") : TEXT("client"));
 
 		// Only the server's trace counts; clients trace for cosmetics. The server traces against lag-compensated
 		// hitboxes (FLagCompensationScope in ServerFireShot).

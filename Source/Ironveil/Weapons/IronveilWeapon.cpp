@@ -811,13 +811,15 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	}
 	UE_LOG(LogIronveil, VeryVerbose, TEXT("%s accepted shot %d (stamped %.3f, server time %.3f)."), *GetName(), Request.ShotId, Request.Timestamp, GetServerTime());
 
+	// The server's own spread for this shot, judged by the gap between the shooter's own timestamps (so a first round
+	// after a pause is settled here too, however the packets bunched on the way).
+	const float ServerSpread = GetCurrentSpread(Request.Timestamp - LastAcceptedShotTimestamp);
 	LastAcceptedShotTimestamp = Request.Timestamp;
 	SetMagazineAmmo(MagazineAmmo - Definition->Firing.AmmoPerShot);
 	LastShotTime = GetWorld()->GetTimeSeconds();
 
 	// The shooter's spread, so the server's bullet follows the one the shooter saw; never much tighter than the server's
 	// own (a client cannot shoot straighter than its weapon), and any larger spread only hurts the sender.
-	const float ServerSpread = GetCurrentSpread();
 	const float ClaimedSpread = FMath::IsFinite(Request.SpreadDegrees) ? Request.SpreadDegrees : ServerSpread;
 	FWeaponFireContext Context;
 	Context.ViewOrigin = Request.ViewOrigin;
@@ -953,7 +955,7 @@ void AIronveilWeapon::OnRep_ServerAmmo()
 	MagazineAmmo = FMath::Max(ServerAmmo.MagazineAmmo - UnconfirmedShots * AmmoPerShot, 0);
 }
 
-float AIronveilWeapon::GetCurrentSpread() const
+float AIronveilWeapon::GetCurrentSpread(double SecondsSinceLastShot) const
 {
 	const UWeaponDefinition* Definition = GetDefinition();
 	if (!Definition)
@@ -987,6 +989,16 @@ float AIronveilWeapon::GetCurrentSpread() const
 			Spread *= Accuracy.CrouchMultiplier;
 		}
 	}
+
+	// A settled weapon's first round goes (almost) where the crosshair is; the burst after it spreads and blooms.
+	if (SecondsSinceLastShot < 0.0)
+	{
+		SecondsSinceLastShot = GetWorld() ? GetWorld()->GetTimeSeconds() - LastShotTime : 0.0;
+	}
+	if (CurrentBloom <= UE_KINDA_SMALL_NUMBER && SecondsSinceLastShot >= Accuracy.SettleSeconds)
+	{
+		Spread *= Accuracy.FirstShotSpreadScale;
+	}
 	return Spread + CurrentBloom;
 }
 
@@ -1017,9 +1029,11 @@ void AIronveilWeapon::ApplyRecoil()
 	FRotator ControlRotation = PlayerController->GetControlRotation();
 	const float Pitch = Recoil.PitchPerShot * AttachmentProduct(&UAttachmentDefinition::RecoilPitchMultiplier);
 	const float YawRange = Recoil.YawRange * AttachmentProduct(&UAttachmentDefinition::RecoilYawMultiplier);
-	ControlRotation.Pitch += Pitch * Scale;
-	ControlRotation.Yaw += FMath::FRandRange(-YawRange, YawRange) * Scale;
+	const FRotator Kick(Pitch * Scale, FMath::FRandRange(-YawRange, YawRange) * Scale, 0.f);
+	ControlRotation += Kick;
 	PlayerController->SetControlRotation(ControlRotation);
+	// Most of the kick settles back by itself over the next moments (Tick).
+	RecoilToSettle += Kick * Recoil.RecoveryShare;
 
 	// The view's kick follows the weapon's: the pistol's jump is a full kick, the rifle's about two thirds.
 	Character->AddFireKick(FMath::Clamp(Pitch * FireKickPerRecoilDegree, 0.f, 1.f) * Scale);
@@ -1176,6 +1190,29 @@ void AIronveilWeapon::Tick(float DeltaSeconds)
 	{
 		CurrentBloom = FMath::Max(CurrentBloom - Definition->Accuracy.BloomRecoveryPerSecond * DeltaSeconds, 0.f);
 	}
+	SettleRecoil(*Definition, DeltaSeconds);
+}
+
+void AIronveilWeapon::SettleRecoil(const UWeaponDefinition& Definition, float DeltaSeconds)
+{
+	if (RecoilToSettle.IsNearlyZero(0.001f))
+	{
+		RecoilToSettle = FRotator::ZeroRotator;
+		return;
+	}
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	APlayerController* PlayerController = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	if (!PlayerController || !PlayerController->IsLocalController())
+	{
+		RecoilToSettle = FRotator::ZeroRotator;
+		return;
+	}
+	// The view eases back toward where the shooter aimed, a share of what is left each frame, while firing too: a held
+	// burst finds a balance close to its first shot.
+	const float Share = 1.f - FMath::Exp(-Definition.Recoil.RecoverySpeed * DeltaSeconds);
+	const FRotator Step = RecoilToSettle * Share;
+	RecoilToSettle -= Step;
+	PlayerController->SetControlRotation(PlayerController->GetControlRotation() - Step);
 }
 
 void AIronveilWeapon::PlayShotCosmetics(const FVector& Start, const FVector& End, const FHitResult* Hit) const

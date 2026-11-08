@@ -135,6 +135,8 @@ public:
 	 * shots toward. It follows the stance with the hitbox, and the server's lag-compensation rewind moves it too.
 	 */
 	void GetTorsoLine(FVector& OutLow, FVector& OutHigh) const;
+	/** The middle of the head hitbox, where shot assistance bends a shot that just misses high (rewound like the torso). */
+	FVector GetHeadCentre() const;
 	bool IsAiming() const { return bIsAiming; }
 	bool IsSprinting() const;
 	/** Lying down. The owner and the server know it from the moves; other machines from bIsProneReplicated. */

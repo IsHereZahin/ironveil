@@ -4,6 +4,7 @@
 #include "Combat/ArmorComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Core/IronveilCollision.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Engine/StaticMesh.h"
@@ -107,6 +108,9 @@ AIronveilItemPickup::AIronveilItemPickup()
 	Trigger = CreateDefaultSubobject<USphereComponent>(TEXT("Trigger"));
 	Trigger->InitSphereRadius(PickupTriggerRadius);
 	Trigger->SetCollisionProfileName(TEXT("OverlapAllDynamic"));
+	// The profile leaves the project's own Weapon channel at its default (block): bullets would stop on every item
+	// lying between a shooter and the target.
+	Trigger->SetCollisionResponseToChannel(IronveilCollision::Weapon, ECR_Ignore);
 	Trigger->SetGenerateOverlapEvents(true);
 	Trigger->SetCanEverAffectNavigation(false);
 	SetRootComponent(Trigger);

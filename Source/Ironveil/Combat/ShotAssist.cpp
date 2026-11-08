@@ -129,7 +129,22 @@ FVector IronveilShotAssist::BendAim(const AIronveilCharacter& Shooter, const FVe
 
 		FCandidate Candidate;
 		Candidate.Target = Target;
-		Candidate.Point = ClosestPointOnSegmentToLine(TorsoLow, TorsoHigh, Origin, AimDirection);
+		if (Settings.bHeadPull)
+		{
+			// The body as one line from the hips up through the chest to the head: a miss that passes nearest the line
+			// above the top of the chest (over the shoulders, beside the neck) goes to the head's middle.
+			const FVector Head = Target->GetHeadCentre();
+			const FVector Body = Head - TorsoLow;
+			const double BodySquared = FMath::Max(Body.SizeSquared(), 1.0);
+			const FVector Nearest = ClosestPointOnSegmentToLine(TorsoLow, Head, Origin, AimDirection);
+			const double NearestShare = ((Nearest - TorsoLow) | Body) / BodySquared;
+			const double ChestTopShare = ((TorsoHigh - TorsoLow) | Body) / BodySquared;
+			Candidate.Point = NearestShare > ChestTopShare ? Head : Nearest;
+		}
+		else
+		{
+			Candidate.Point = ClosestPointOnSegmentToLine(TorsoLow, TorsoHigh, Origin, AimDirection);
+		}
 		const FVector ToPoint = Candidate.Point - Origin;
 		Candidate.Distance = ToPoint.Size();
 		const double Along = ToPoint | AimDirection;
