@@ -419,6 +419,8 @@ namespace
 		const EMapSurface Paints[] = { EMapSurface::PaintWhite, EMapSurface::PaintBlack, EMapSurface::CanvasRed, EMapSurface::PaintBlue, EMapSurface::ContainerGrey };
 		const EMapSurface Paint = Paints[Random.RandRange(0, 4)];
 		const FMapFrame Frame(Kit.Geography.GroundAt(P), Yaw);
+		// Parked at the kerb, part of the street: the road walks go round it.
+		Kit.AddRoadObstacle(P, FVector2D(2.3, 1.0), Yaw);
 		Kit.Box(Frame, Paint, FVector(0.f, 0.f, 62.f), FVector(410.f, 175.f, 70.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		Kit.Box(Frame, Paint, FVector(-20.f, 0.f, 120.f), FVector(230.f, 160.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		Kit.Box(Frame, EMapSurface::Window, FVector(-20.f, 0.f, 122.f), FVector(236.f, 150.f, 36.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
@@ -490,6 +492,7 @@ namespace
 	void GateBoom(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, float Span)
 	{
 		const FMapFrame Frame(Kit.Geography.GroundAt(Center), Yaw);
+		Kit.AddRoadObstacle(Center, FVector2D(Span / 200.0 + 0.6, 0.6), Yaw);
 		Kit.Box(Frame, EMapSurface::Concrete, FVector(-Span * 0.5f - 30.f, 0.f, 60.f), FVector(40.f, 40.f, 120.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		Kit.Box(Frame, EMapSurface::Concrete, FVector(Span * 0.5f + 25.f, 0.f, 45.f), FVector(30.f, 30.f, 90.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		const int32 Stripes = FMath::Max(2, FMath::RoundToInt(Span / 100.f));
@@ -1291,12 +1294,14 @@ namespace
 			const bool bNorthSouth = Random.FRand() < 0.5f;
 			const double Line = bNorthSouth ? Streets[Random.RandRange(0, 2)] : TownY0 + TownBlockD * Random.RandRange(1, 3);
 			const double Along = Random.FRandRange(6.0, (bNorthSouth ? TownBlockD : TownBlockW) * TownBlocks - 6.0);
-			const double Kerb = (Random.FRand() < 0.5f ? -1.0 : 1.0) * 1.4;
+			const double Kerb = (Random.FRand() < 0.5f ? -1.0 : 1.0) * Random.FRandRange(0.6, 2.2);
 			const FVector2D P = bNorthSouth ? FVector2D(Line + Kerb, TownY0 + Along) : FVector2D(TownX0 + Along, Line + Kerb);
 			// On the street itself, clear of the junctions.
 			const double ToJunction = FMath::Abs(FMath::Fmod(Along, bNorthSouth ? TownBlockD : TownBlockW) - (bNorthSouth ? TownBlockD : TownBlockW) * 0.5);
-			// Never across a house's door.
-			if (Kit.Geography.RoadDistance(P) > -0.4 || ToJunction > 14.0 || Kit.NearKeepClear(P, 2.5))
+			// Parked at the kerb (its middle 0.5 to 1.2 m in from the street's edge, the lane beside it clear), never across a
+			// house's door.
+			const double InFromEdge = -Kit.Geography.RoadDistance(P);
+			if (InFromEdge < 0.5 || InFromEdge > 1.2 || ToJunction > 14.0 || Kit.NearKeepClear(P, 2.5))
 			{
 				continue;
 			}
@@ -2246,41 +2251,92 @@ namespace
 	}
 
 	/**
-	 * Every road end to end as a walk route along its middle (a point every 10 m or so), so the walk check runs each one
-	 * as a player would: never held up by a lip, a kink or a step anywhere along it, at its ends or where it meets
-	 * another.
+	 * Every road end to end as walk routes along its middle (a point every 10 m or so, on its surface), so the walk check
+	 * runs each one as a player would: never held up by a lip, a kink or a step anywhere along it, at its ends or where
+	 * it meets another. What stands on a road on purpose and keeps its ground (abandoned traffic, a checkpoint's
+	 * barriers) splits it into stretches, walked on either side; it stops 3 m short of a yard's gate at a pad end.
 	 */
 	void BuildRoadRoutes(FIronveilMapKit& Kit)
 	{
 		const TArray<FGeo::FRoad>& Roads = Kit.Geography.GetRoads();
 		static const TCHAR* const Kinds[] = { TEXT("highway"), TEXT("local road"), TEXT("street"), TEXT("track") };
+		int32 Stretches = 0;
+		double Walked = 0.0;
+		double Total = 0.0;
+		TArray<FString> Blocked;
 		for (int32 Index = 0; Index < Roads.Num(); ++Index)
 		{
 			const FGeo::FRoad& Road = Roads[Index];
-			TArray<FVector> Points;
-			double Since = 0.0;
-			for (int32 Point = 0; Point < Road.Points.Num(); ++Point)
+			if (Road.Points.Num() < 2)
 			{
-				if (Point > 0)
+				continue;
+			}
+			TArray<double> Along;
+			Along.Add(0.0);
+			for (int32 Point = 1; Point < Road.Points.Num(); ++Point)
+			{
+				Along.Add(Along.Last() + FVector2D::Distance(Road.Points[Point - 1], Road.Points[Point]));
+			}
+			auto PointAt = [&](double S)
+			{
+				int32 Segment = 0;
+				while (Segment + 2 < Road.Points.Num() && Along[Segment + 1] < S)
 				{
-					Since += FVector2D::Distance(Road.Points[Point], Road.Points[Point - 1]);
+					++Segment;
 				}
-				if (Point == 0 || Point == Road.Points.Num() - 1 || Since >= 10.0)
+				const double T = FMath::Clamp((S - Along[Segment]) / FMath::Max(Along[Segment + 1] - Along[Segment], 1.0e-6), 0.0, 1.0);
+				return FMath::Lerp(Road.Points[Segment], Road.Points[Segment + 1], T);
+			};
+			const int32 Kind = FMath::Clamp(static_cast<int32>(Road.Kind), 0, static_cast<int32>(UE_ARRAY_COUNT(Kinds)) - 1);
+			const double From = Road.Start.Kind == FGeo::FRoad::EEnd::Pad ? 3.0 : 0.0;
+			const double To = Along.Last() - (Road.End.Kind == FGeo::FRoad::EEnd::Pad ? 3.0 : 0.0);
+			TArray<FVector> Points;
+			int32 Stretch = 0;
+			double LastAdded = -1.0e9;
+			bool bHaveFree = false;
+			FVector LastFree = FVector::ZeroVector;
+			auto Flush = [&]()
+			{
+				if (bHaveFree && (Points.IsEmpty() || !Points.Last().Equals(LastFree, 1.0)))
 				{
-					FVector OnRoad = Kit.Geography.GroundAt(Road.Points[Point]);
-					double Edge = 0.0;
-					float Surface = 0.f;
-					if (Kit.Geography.RoadSurfaceAt(Road.Points[Point], Edge, Surface))
+					Points.Add(LastFree);
+				}
+				if (Points.Num() >= 2)
+				{
+					Kit.Route(FString::Printf(TEXT("Road %d (%s, %.1f m wide), stretch %d"), Index, Road.bPaved ? Kinds[Kind] : TEXT("track"), Road.Width, ++Stretch), MoveTemp(Points));
+					++Stretches;
+				}
+				Points.Reset();
+				bHaveFree = false;
+				LastAdded = -1.0e9;
+			};
+			for (double S = From; S <= To + 0.01; S += 1.0)
+			{
+				const FVector2D P = PointAt(FMath::Min(S, To));
+				Total += 1.0;
+				if (Kit.IsRoadObstacle(P, 0.8))
+				{
+					if (bHaveFree)
 					{
-						OnRoad.Z = FMath::Max(static_cast<float>(OnRoad.Z), Surface);
+						const FVector2D World = FGeo::ToWorld2D(P);
+						Blocked.Add(FString::Printf(TEXT("road %d at world (%.0f, %.0f)"), Index, World.X, World.Y));
 					}
-					Points.Add(OnRoad);
-					Since = 0.0;
+					Flush();
+					continue;
+				}
+				Walked += 1.0;
+				LastFree = Kit.Geography.GroundAt(P);
+				bHaveFree = true;
+				if (S - LastAdded >= 10.0)
+				{
+					Points.Add(LastFree);
+					LastAdded = S;
 				}
 			}
-			const int32 Kind = FMath::Clamp(static_cast<int32>(Road.Kind), 0, static_cast<int32>(UE_ARRAY_COUNT(Kinds)) - 1);
-			Kit.Route(FString::Printf(TEXT("Road %d (%s, %.1f m wide): end to end"), Index, Road.bPaved ? Kinds[Kind] : TEXT("track"), Road.Width), MoveTemp(Points));
+			Flush();
 		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Road walks: %d stretches over %.0f of %.0f m of road; it stands on the road at %d places: %s."), Stretches, Walked, Total, Blocked.Num(),
+			*FString::Join(Blocked, TEXT(", ")));
 	}
 
 	/**

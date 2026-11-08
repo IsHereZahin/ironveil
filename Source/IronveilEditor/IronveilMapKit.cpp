@@ -447,6 +447,33 @@ void FIronveilMapKit::Reserve(const FVector2D& DesignCenter, const FVector2D& Ha
 	}
 }
 
+void FIronveilMapKit::AddRoadObstacle(const FVector2D& DesignCenter, const FVector2D& HalfSizeMetres, float Yaw)
+{
+	FReserved Entry;
+	Entry.Center = FIronveilMapGeography::Shifted(DesignCenter);
+	Entry.HalfSize = HalfSizeMetres;
+	const FVector2D Axis = YawToMetres(Yaw);
+	Entry.Cos = Axis.X;
+	Entry.Sin = Axis.Y;
+	RoadObstacles.Add(Entry);
+}
+
+bool FIronveilMapKit::IsRoadObstacle(const FVector2D& Design, double Clearance) const
+{
+	const FVector2D Metres = FIronveilMapGeography::Shifted(Design);
+	for (const FReserved& Entry : RoadObstacles)
+	{
+		const FVector2D Offset = Metres - Entry.Center;
+		const double LocalX = Offset.X * Entry.Cos + Offset.Y * Entry.Sin;
+		const double LocalY = -Offset.X * Entry.Sin + Offset.Y * Entry.Cos;
+		if (FMath::Abs(LocalX) < Entry.HalfSize.X + Clearance && FMath::Abs(LocalY) < Entry.HalfSize.Y + Clearance)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool FIronveilMapKit::IsFree(const FVector2D& Design, double Clearance) const
 {
 	const FVector2D Metres = FIronveilMapGeography::Shifted(Design);
@@ -2386,6 +2413,8 @@ void IronveilMapBuild::Vehicle(FIronveilMapKit& Kit, const FVector& Location, fl
 {
 	FRandomStream Random(Seed);
 	const FMapFrame Frame(Location, Yaw);
+	// Where it stands on a road, the road walks go round it.
+	Kit.AddRoadObstacle(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), bBus ? FVector2D(6.0, 1.6) : FVector2D(3.5, 1.4), Yaw);
 	const FQuat WheelTurn(FVector::ForwardVector, PI * 0.5f);
 	auto Wheel = [&](float X, float Y)
 	{

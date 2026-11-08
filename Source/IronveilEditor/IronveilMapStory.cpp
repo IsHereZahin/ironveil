@@ -44,12 +44,18 @@ namespace
 	{
 		const FVector2D AxisX = AlongYaw(Yaw);
 		const FVector2D AxisY(AxisX.Y, -AxisX.X);
-		for (const FVector2D& Corner : { FVector2D(0, 0), FVector2D(-1, -1), FVector2D(1, -1), FVector2D(1, 1), FVector2D(-1, 1) })
+		// The whole footprint every 1.5 m, not only its corners: a long piece must not lie across a narrow track.
+		const int32 StepsX = FMath::Max(1, FMath::CeilToInt(HalfX * 2.0 / 1.5));
+		const int32 StepsY = FMath::Max(1, FMath::CeilToInt(HalfY * 2.0 / 1.5));
+		for (int32 IX = 0; IX <= StepsX; ++IX)
 		{
-			const FVector2D P = Center + AxisX * HalfX * Corner.X + AxisY * HalfY * Corner.Y;
-			if (Kit.Geography.IsWater(P, 60.f) || Kit.Geography.RoadDistance(P) < RoadClearance || !Kit.IsFree(P, 1.0) || Kit.Geography.SlopeAt(P) > MaxSlope)
+			for (int32 IY = 0; IY <= StepsY; ++IY)
 			{
-				return false;
+				const FVector2D P = Center + AxisX * HalfX * (-1.0 + 2.0 * IX / StepsX) + AxisY * HalfY * (-1.0 + 2.0 * IY / StepsY);
+				if (Kit.Geography.IsWater(P, 60.f) || Kit.Geography.RoadDistance(P) < RoadClearance || !Kit.IsFree(P, 1.0) || Kit.Geography.SlopeAt(P) > MaxSlope)
+				{
+					return false;
+				}
 			}
 		}
 		return true;
@@ -495,6 +501,8 @@ namespace
 		Kit.Box(EMapSurface::TinGreen, OnGround(Kit, Booth, FVector(260.f, 60.f, 0.f), 41.f), FVector(110.f, 70.f, 90.f), Booth.Rotation(), EMapCollision::Block, EMapCull::Prop);
 		Kit.Loot(OnGround(Kit, Booth, FVector(260.f, -80.f, 0.f)), ELootTier::Good, Random);
 		Kit.Reserve(P, FVector2D(13.0, Half / 100.0 + 7.0), Yaw, 0.5);
+		// Its barriers across the road: the road walks go round it (the chicane has a walk of its own).
+		Kit.AddRoadObstacle(P, FVector2D(13.0, Half / 100.0 + 7.0), Yaw);
 		Kit.Marks.AddRect(P, FVector2D(9.0, Half / 100.0 + 3.0), 90.f - Yaw, ArmyMark);
 	}
 

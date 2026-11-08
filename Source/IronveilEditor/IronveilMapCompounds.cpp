@@ -71,6 +71,11 @@ namespace IronveilMapCompoundsDetail
 		{
 			const FVector2D P = Center + FVector2D(Index * 4.2, Random.FRandRange(-1.5, 1.5));
 			const float Size = Random.FRandRange(240.f, 320.f);
+			// Never on the track into the yard or beside it.
+			if (Kit.Geography.RoadDistance(P) < Size / 200.0 + 1.0)
+			{
+				continue;
+			}
 			const FVector Ground = Kit.Geography.GroundAt(P, -10.f);
 			Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.4f), Size, Size * 0.8f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 			Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.95f), Size * 0.65f, Size * 0.3f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
@@ -264,6 +269,32 @@ namespace IronveilMapCompoundsDetail
 		Grove(Kit, Center, 27.0, 7, Random);
 	}
 
+	/**
+	 * The nearest spot to Wanted (searched outward to 30 m) that keeps Clearance metres off every road and clear of
+	 * buildings: a parked vehicle never stands across a road or a track's mouth.
+	 */
+	FVector2D OffTheRoad(const FIronveilMapKit& Kit, const FVector2D& Wanted, double Clearance)
+	{
+		auto Fits = [&](const FVector2D& P) { return Kit.Geography.RoadDistance(P) >= Clearance && Kit.ClearOfStructures(P, 2.0) && !Kit.Geography.IsWater(P, 20.f); };
+		if (Fits(Wanted))
+		{
+			return Wanted;
+		}
+		for (int32 Ring = 1; Ring <= 12; ++Ring)
+		{
+			for (int32 Step = 0; Step < 12; ++Step)
+			{
+				const double Angle = UE_TWO_PI * Step / 12.0;
+				const FVector2D Try = Wanted + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (Ring * 2.5);
+				if (Fits(Try))
+				{
+					return Try;
+				}
+			}
+		}
+		return Wanted;
+	}
+
 	/** The fuel station, stalls and bus stop where the coast road meets Old Town's main street. */
 	void BridgeMarket(FIronveilMapKit& Kit)
 	{
@@ -302,7 +333,7 @@ namespace IronveilMapCompoundsDetail
 		Kiosk.LootSpotsPerFloor = 2;
 		Kiosk.Seed = 8102;
 		Building(Kit, Kiosk);
-		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(810.0, 597.0)), 6.f, false, 8103);
+		Vehicle(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(810.0, 597.0), 4.5)), 6.f, false, 8103);
 		// A row of stalls facing the main street, each in its own cloth and tin.
 		const EMapSurface Roofs[] = { EMapSurface::TinBlue, EMapSurface::TinRust, EMapSurface::TinGreen };
 		for (int32 Stall = 0; Stall < 3; ++Stall)
@@ -314,9 +345,9 @@ namespace IronveilMapCompoundsDetail
 		}
 		// The bus stop on the highway, a bus waiting and rickshaws for hire.
 		OpenShed(Kit, FVector2D(870.0, 587.0), ToSouth, 600.f, 220.f, 240.f, EMapSurface::TinGrey, EMapSurface::Metal, EShedUse::Shelter, 8119);
-		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(808.0, 576.0)), 92.f, true, 8104);
-		Rickshaw(Kit, Kit.Geography.GroundAt(FVector2D(836.0, 589.0)), 30.f, 8105);
-		Rickshaw(Kit, Kit.Geography.GroundAt(FVector2D(838.0, 592.5)), 210.f, 8106);
+		Vehicle(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(808.0, 576.0), 6.5)), 92.f, true, 8104);
+		Rickshaw(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(836.0, 589.0), 1.5)), 30.f, 8105);
+		Rickshaw(Kit, Kit.Geography.GroundAt(OffTheRoad(Kit, FVector2D(838.0, 592.5), 1.5)), 210.f, 8106);
 		Grove(Kit, FVector2D(830.0, 612.0), 30.0, 4, Random);
 	}
 

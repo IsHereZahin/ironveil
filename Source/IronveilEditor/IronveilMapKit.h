@@ -120,6 +120,12 @@ public:
 	/** Keeps trees and scattered props out of a footprint (map metres; Yaw as for parts). */
 	void Reserve(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, double Clearance = 2.0);
 	bool IsFree(const FVector2D& Metres, double Clearance = 0.0) const;
+	/**
+	 * Something standing on a road on purpose (a vehicle, a gate's boom, a checkpoint's barriers), which the road walks go
+	 * round: footprints in map metres, Yaw as for parts.
+	 */
+	void AddRoadObstacle(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw);
+	bool IsRoadObstacle(const FVector2D& Metres, double Clearance) const;
 	/** Reserves the footprint, draws it on the map picture and remembers it as a structure's. */
 	void Footprint(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, const FLinearColor& MapColor);
 	/**
@@ -222,6 +228,7 @@ private:
 	/** Structures' footprints (Footprint), bucketed the same way. */
 	TArray<FReserved> Structures;
 	TMap<FIntPoint, TArray<int32>> StructureCells;
+	TArray<FReserved> RoadObstacles;
 	/** Every tree planted (world cm, and its crown's reach in metres at its scale), bucketed by 20 m cell. */
 	struct FTreeSpot
 	{
