@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerStart.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "Items/ItemPickup.h"
 
@@ -15,6 +16,9 @@ namespace
 {
 	constexpr double CellMetres = 200.0;
 	constexpr double ReserveCellMetres = 50.0;
+	constexpr double TreeCellCm = 2000.0;
+	/** How much of two neighbouring crowns' reach their trunks keep apart: in a copse their crowns meet, never merge. */
+	constexpr double TreeCrownShare = 0.65;
 	// Windows run from 85 cm to 2.5 m and are 1.3 m wide, so a player can vault in and out through them (tucked, the
 	// body is 1.2 m tall; see UIronveilCharacterMovementComponent's vault).
 	constexpr float WindowSill = 85.f;
@@ -120,6 +124,40 @@ void FIronveilMapKit::Mesh(EMapMesh Kind, const FTransform& Transform, EMapColli
 	Key.bCastShadow = bCastShadow;
 	Key.Cell = CellOf(Transform.GetLocation());
 	Add(Key, Transform);
+	if (Cull == EMapCull::Tree)
+	{
+		const FVector2D World(Transform.GetLocation());
+		const int32 Index = Trees.Add({ World, static_cast<float>(IronveilMapFoliage::CrownRadius(Kind) * Transform.GetScale3D().X) });
+		TreeCells.FindOrAdd(FIntPoint(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm))).Add(Index);
+	}
+}
+
+bool FIronveilMapKit::HasRoomForTree(const FVector2D& Metres, double Crown, double MinGap) const
+{
+	const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres);
+	const FIntPoint Cell(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm));
+	// The biggest crowns (rain trees, about 10 m) side by side keep 15 m apart: always within the next cell.
+	for (int32 DY = -1; DY <= 1; ++DY)
+	{
+		for (int32 DX = -1; DX <= 1; ++DX)
+		{
+			const TArray<int32>* Found = TreeCells.Find(Cell + FIntPoint(DX, DY));
+			if (!Found)
+			{
+				continue;
+			}
+			for (const int32 Index : *Found)
+			{
+				const FTreeSpot& Other = Trees[Index];
+				const double Gap = FMath::Max(MinGap, (Crown + Other.Crown) * TreeCrownShare);
+				if (FVector2D::DistSquared(World, Other.World) < FMath::Square(Gap * 100.0))
+				{
+					return false;
+				}
+			}
+		}
+	}
+	return true;
 }
 
 void FIronveilMapKit::Route(const FString& Name, TArray<FVector> Points)

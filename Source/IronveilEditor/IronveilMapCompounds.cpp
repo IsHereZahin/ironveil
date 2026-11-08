@@ -40,7 +40,7 @@ namespace IronveilMapCompoundsDetail
 	{
 		const bool bSolid = Kind != EMapMesh::Bush && Kind != EMapMesh::Bush2;
 		if (!Kit.IsFree(P, 1.5) || Kit.Geography.IsWater(P, 20.f) || Kit.Geography.RoadDistance(P) < 2.5
-			|| (bSolid && !Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Kind) * Scale * 0.8)))
+			|| (bSolid && (!Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Kind) * Scale * 0.8) || !Kit.HasRoomForTree(P, IronveilMapFoliage::CrownRadius(Kind) * Scale))))
 		{
 			return;
 		}

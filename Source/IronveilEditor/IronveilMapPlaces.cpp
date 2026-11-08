@@ -2175,7 +2175,7 @@ namespace
 	 * Trees along the roads, as the delta plants them: mangoes, rain trees and mast trees at intervals on both verges of
 	 * the paved roads, palms nearer the sea, a palm, a bamboo clump or a mast tree now and then along the tracks; on the
 	 * west island its pines, cherries and maples. Not in the built-up places, on the bridges, in the water or on the
-	 * fields.
+	 * fields, and never crowding a tree already there.
 	 */
 	int32 BuildRoadsideTrees(FIronveilMapKit& Kit, FRandomStream& Random)
 	{
@@ -2183,7 +2183,7 @@ namespace
 		for (const FGeo::FRoad& Road : Kit.Geography.GetRoads())
 		{
 			const double Spacing = Road.bPaved ? 19.0 : 27.0;
-			const float Chance = Road.bPaved ? 0.7f : 0.4f;
+			const float Chance = Road.bPaved ? 0.6f : 0.35f;
 			double Carried = Random.FRandRange(0.0, Spacing);
 			for (int32 Index = 0; Index + 1 < Road.Points.Num(); ++Index)
 			{
@@ -2224,7 +2224,7 @@ namespace
 						const bool bTree = true;
 						const EMapMesh Variant = PlantVariant(Kind, P);
 						const float Scale = Random.FRandRange(0.92f, 1.12f);
-						if (!Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8))
+						if (!Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8) || !Kit.HasRoomForTree(P, IronveilMapFoliage::CrownRadius(Variant) * Scale))
 						{
 							continue;
 						}
@@ -2245,12 +2245,20 @@ namespace
 		return Planted;
 	}
 
-	/** Trees, palms, bamboo, mangroves, bushes and rocks over the open land, by region. */
+	/**
+	 * Trees, palms, bamboo, mangroves, bushes and rocks over the open land, by region. Woods are laid out for play, not as
+	 * a carpet: copses of three to six trees whose crowns meet (a noise at about 32 m, a quarter of a wood's ground), open
+	 * ground between them with a lone tree or a bush, so there is cover to fight from, sight lines and ground to cross
+	 * under fire. Every tree keeps at least FIronveilMapKit::MinTreeGap from the next (more between big crowns). Fewer
+	 * overlapping leaf cards also keeps phones fast.
+	 */
 	void BuildFoliage(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(2201);
+		const int32 TreesBefore = Kit.TreeCount();
 		const int32 Roadside = BuildRoadsideTrees(Kit, Random);
 		int32 Placed = 0;
+		int32 Crowded = 0;
 		const FGeo& Geo = Kit.Geography;
 		for (double Y = 4.0; Y < FGeo::MapSize - 4.0; Y += 8.0)
 		{
@@ -2278,6 +2286,9 @@ namespace
 				const double Sea = Geo.SeaDistance(P);
 				const double River = Geo.RiverDistance(P);
 				const float Patch = FMath::PerlinNoise2D(FVector2D(P.X / 160.0, P.Y / 160.0));
+				// The copses in every wood, and the open ground between them.
+				const float Copse = FMath::PerlinNoise2D(FVector2D(P.X / 32.0 + 31.7, P.Y / 32.0 - 12.9));
+				const bool bClearing = Copse < 0.15f;
 				// The eastern mountains: their forest thins toward the tops, outcrops on the slopes.
 				const bool bMountain = P.X > 1130.0 && P.Y > 430.0 && P.Y < 1120.0 && Height > 1500.f;
 
@@ -2292,43 +2303,46 @@ namespace
 				}
 				else if (bMangroves)
 				{
-					Kind = Roll < 0.8 ? EMapMesh::Mangrove : EMapMesh::Count;
+					// Clumps on the mud, with open flats and channels between them.
+					Kind = Roll < (Copse < -0.05f ? 0.03 : 0.6) ? EMapMesh::Mangrove : EMapMesh::Count;
 				}
 				else if (IsOnIsland(P))
 				{
 					// The west island: black pines along the beach and its bluffs, cherries and maples in groves inland.
 					if (Sea > -70.0)
 					{
-						Kind = Roll < 0.22 ? EMapMesh::Pine : (Roll < 0.27 ? EMapMesh::Bush : EMapMesh::Count);
+						Kind = Roll < 0.12 ? EMapMesh::Pine : (Roll < 0.17 ? EMapMesh::Bush : EMapMesh::Count);
 					}
-					else if (Patch > 0.05f)
+					else if (Patch > 0.05f && !bClearing)
 					{
-						Kind = Roll < 0.18 ? EMapMesh::Cherry : (Roll < 0.3 ? EMapMesh::Maple : (Roll < 0.4 ? EMapMesh::Pine : (Roll < 0.47 ? EMapMesh::Bush : EMapMesh::Count)));
+						Kind = Roll < 0.15 ? EMapMesh::Cherry : (Roll < 0.27 ? EMapMesh::Maple : (Roll < 0.38 ? EMapMesh::Pine : (Roll < 0.45 ? EMapMesh::Bush : EMapMesh::Count)));
 					}
 					else
 					{
-						Kind = Roll < 0.04 ? EMapMesh::Cherry : (Roll < 0.07 ? EMapMesh::Pine : (Roll < 0.09 ? EMapMesh::Maple : (Roll < 0.13 ? EMapMesh::Bush : EMapMesh::Count)));
+						Kind = Roll < 0.02 ? EMapMesh::Cherry : (Roll < 0.04 ? EMapMesh::Pine : (Roll < 0.05 ? EMapMesh::Maple : (Roll < 0.09 ? EMapMesh::Bush : EMapMesh::Count)));
 					}
 				}
 				else if (bMountain)
 				{
-					Kind = Roll < 0.2 ? EMapMesh::TreeBroad3 : (Roll < 0.34 ? EMapMesh::TreeBroad : (Roll < 0.42 ? EMapMesh::TreeRain : (Roll < 0.5 ? EMapMesh::Bush : EMapMesh::Count)));
+					Kind = bClearing ? (Roll < 0.015 ? EMapMesh::TreeBroad3 : (Roll < 0.07 ? EMapMesh::Bush : EMapMesh::Count))
+						: (Roll < 0.18 ? EMapMesh::TreeBroad3 : (Roll < 0.3 ? EMapMesh::TreeBroad : (Roll < 0.38 ? EMapMesh::TreeRain : (Roll < 0.46 ? EMapMesh::Bush : EMapMesh::Count))));
 				}
 				else if (bVillage)
 				{
-					Kind = Roll < 0.08 ? EMapMesh::Bamboo : (Roll < 0.14 ? EMapMesh::TreeBroad3 : (Roll < 0.22 ? EMapMesh::Palm : (Roll < 0.3 ? EMapMesh::TreeBroad : EMapMesh::Count)));
+					Kind = Roll < 0.05 ? EMapMesh::Bamboo : (Roll < 0.09 ? EMapMesh::TreeBroad3 : (Roll < 0.14 ? EMapMesh::Palm : (Roll < 0.18 ? EMapMesh::TreeBroad : EMapMesh::Count)));
 				}
 				else if (Sea > -120.0)
 				{
-					Kind = Roll < 0.16 ? EMapMesh::Palm : (Roll < 0.21 ? EMapMesh::Bush : EMapMesh::Count);
+					Kind = Roll < 0.1 ? EMapMesh::Palm : (Roll < 0.15 ? EMapMesh::Bush : EMapMesh::Count);
 				}
 				else if (River < 30.0)
 				{
-					Kind = Roll < 0.1 ? EMapMesh::Bamboo : (Roll < 0.18 ? EMapMesh::TreeBroad : (Roll < 0.24 ? EMapMesh::TreeBroad3 : (Roll < 0.3 ? EMapMesh::Bush : EMapMesh::Count)));
+					Kind = Roll < 0.06 ? EMapMesh::Bamboo : (Roll < 0.11 ? EMapMesh::TreeBroad : (Roll < 0.15 ? EMapMesh::TreeBroad3 : (Roll < 0.21 ? EMapMesh::Bush : EMapMesh::Count)));
 				}
 				else if (Patch > 0.15f)
 				{
-					Kind = Roll < 0.3 ? EMapMesh::TreeBroad : (Roll < 0.48 ? EMapMesh::TreeRain : (Roll < 0.62 ? EMapMesh::TreeBroad3 : (Roll < 0.7 ? EMapMesh::Bush : EMapMesh::Count)));
+					Kind = bClearing ? (Roll < 0.015 ? EMapMesh::TreeRain : (Roll < 0.09 ? EMapMesh::Bush : EMapMesh::Count))
+						: (Roll < 0.2 ? EMapMesh::TreeBroad : (Roll < 0.32 ? EMapMesh::TreeRain : (Roll < 0.42 ? EMapMesh::TreeBroad3 : (Roll < 0.5 ? EMapMesh::Bush : EMapMesh::Count))));
 				}
 				else
 				{
@@ -2349,6 +2363,12 @@ namespace
 				{
 					continue;
 				}
+				if (bTree && !Kit.HasRoomForTree(P, IronveilMapFoliage::CrownRadius(Variant) * Scale,
+					Kind == EMapMesh::Mangrove ? FIronveilMapKit::MinMangroveGap : FIronveilMapKit::MinTreeGap))
+				{
+					++Crowded;
+					continue;
+				}
 				const FVector Base(FGeo::ToWorld2D(P), (Kind == EMapMesh::Mangrove ? FMath::Max(Height, -50.f) : Height) + Sink);
 				Kit.Mesh(Variant, FTransform(FRotator(Tilt, Random.FRandRange(0.f, 360.f), 0.f), Base, FVector(Scale)), bSolid ? EMapCollision::Block : EMapCollision::None,
 					bTree ? EMapCull::Tree : EMapCull::Small, nullptr, bTree);
@@ -2357,7 +2377,8 @@ namespace
 				++Placed;
 			}
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Foliage: %d trees along the roads, %d plants and rocks over the land."), Roadside, Placed);
+		UE_LOG(LogIronveilContent, Display, TEXT("Foliage: %d trees planted by the places, %d along the roads, %d plants and rocks over the land (%d trees left out, too close to another); %d trees in all."),
+			TreesBefore, Roadside, Placed, Crowded, Kit.TreeCount());
 	}
 
 	/** Invisible walls 32 m out to sea all round the island's shore. */

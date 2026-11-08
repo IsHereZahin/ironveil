@@ -127,6 +127,16 @@ public:
 	 * towers, stalls): where a tree's crown can spread without growing through a wall or a roof.
 	 */
 	bool ClearOfStructures(const FVector2D& Metres, double Clearance) const;
+	/**
+	 * Whether a tree whose crown reaches Crown metres can stand at Metres (design metres) and keep its distance from
+	 * every tree already planted (every Mesh with EMapCull::Tree): at least MinTreeGap trunk to trunk, more for big
+	 * crowns, so woods stand as groves a player can see and move through rather than one wall of leaves.
+	 */
+	bool HasRoomForTree(const FVector2D& Metres, double Crown, double MinGap = MinTreeGap) const;
+	/** The least distance between two trees' trunks (metres); a mangrove thicket's stand closer (MinMangroveGap). */
+	static constexpr double MinTreeGap = 7.5;
+	static constexpr double MinMangroveGap = 5.0;
+	int32 TreeCount() const { return Trees.Num(); }
 
 	/**
 	 * A way a player must be able to walk, through Points on the floor (world cm) in order: a building's entrance and
@@ -212,6 +222,14 @@ private:
 	/** Structures' footprints (Footprint), bucketed the same way. */
 	TArray<FReserved> Structures;
 	TMap<FIntPoint, TArray<int32>> StructureCells;
+	/** Every tree planted (world cm, and its crown's reach in metres at its scale), bucketed by 20 m cell. */
+	struct FTreeSpot
+	{
+		FVector2D World;
+		float Crown;
+	};
+	TArray<FTreeSpot> Trees;
+	TMap<FIntPoint, TArray<int32>> TreeCells;
 };
 
 /** What a building generator needs; sizes in cm. */

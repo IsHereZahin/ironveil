@@ -376,19 +376,21 @@ namespace IronveilMapPalaceDetail
 			const float Roll = Random.FRand();
 			if (Roll < 0.45f)
 			{
-				// Two or three trees together, each its own kind and size.
+				// One or two trees together, each its own kind and size, never crowding another.
 				const EMapMesh Kinds[] = { EMapMesh::TreeBroad, EMapMesh::TreeBroad2, EMapMesh::TreeRain2, EMapMesh::TreeBroad3 };
-				const int32 Trees = Random.RandRange(2, 3);
+				const int32 Trees = Random.RandRange(1, 2);
 				for (int32 Tree = 0; Tree < Trees; ++Tree)
 				{
-					const FVector2D T = P + FVector2D(Random.FRandRange(-4.5, 4.5), Random.FRandRange(-4.5, 4.5));
+					const FVector2D T = P + Dir * (Tree * 10.0) + FVector2D(Random.FRandRange(-1.5, 1.5), Random.FRandRange(-1.5, 1.5));
 					const EMapMesh Kind = Kinds[Random.RandRange(0, 3)];
-					if (!Kit.IsFree(T, 1.5) || Kit.Geography.RoadDistance(T) < 4.0 || !Kit.ClearOfStructures(T, IronveilMapFoliage::CrownRadius(Kind) * 0.8))
+					const float Scale = Random.FRandRange(0.95f, 1.12f);
+					if (!Kit.IsFree(T, 1.5) || Kit.Geography.RoadDistance(T) < 4.0 || !Kit.ClearOfStructures(T, IronveilMapFoliage::CrownRadius(Kind) * 0.8)
+						|| !Kit.HasRoomForTree(T, IronveilMapFoliage::CrownRadius(Kind) * Scale))
 					{
 						continue;
 					}
 					Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(T, -15.f),
-						FVector(Random.FRandRange(0.95f, 1.12f))), EMapCollision::Block, EMapCull::Tree, nullptr, true);
+						FVector(Scale)), EMapCollision::Block, EMapCull::Tree, nullptr, true);
 					Kit.Marks.AddDot(T, 4.f, FLinearColor(0.3f, 0.45f, 0.25f));
 					Kit.Reserve(T, FVector2D(1.0), 0.f, 0.5);
 				}
