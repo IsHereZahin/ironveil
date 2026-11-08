@@ -54,7 +54,8 @@ public:
 		struct FEnd
 		{
 			EEnd Kind = EEnd::Cap;
-			/** Join: the other road's half-width, and the sine of the angle the two meet at (0.5 to 1). */
+			/** Join: the road it ends on, its half-width, and the sine of the angle the two meet at (0.5 to 1). */
+			int32 JoinRoad = INDEX_NONE;
 			double JoinHalfWidth = 0.0;
 			double JoinSine = 1.0;
 			/** Bridge: the deck's width between its parapets (metres). */
@@ -200,6 +201,13 @@ private:
 	void BuildHeights();
 	/** Where roads meet or cross, the one giving way takes the other's height and blends back to its own. */
 	void MatchJunctionHeights();
+	/** Logs every road end (its kind, where it is and which way the road runs from it), for checking each one. */
+	void LogRoadEnds() const;
+	/**
+	 * The surface (cm) under road RoadNumber at P eased toward the road it joins, near its mouth, as the road meshes
+	 * ease (IronveilMapPlaces), so the ground meets both roads there. Height is that road's own surface at P.
+	 */
+	float JunctionSurface(const FVector2D& P, int32 RoadNumber, float Height) const;
 	/** HeightAt in map metres, whatever the shift. */
 	float MapHeightAt(const FVector2D& Metres) const;
 	/** The land before any levelling, roads or water. */

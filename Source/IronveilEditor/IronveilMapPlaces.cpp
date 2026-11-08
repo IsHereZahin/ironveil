@@ -2551,7 +2551,9 @@ namespace
 		FVector2D Point;
 		FVector2D Direction;
 		float Height = 0.f;
-		double Half = 0.0;
+		/** Half-widths to the left (-Across) and right (+Across) of the middle. */
+		double Left = 0.0;
+		double Right = 0.0;
 		double V = 0.0;
 		/** On the tarmac of a road with right of way over this one, which is drawn there instead. */
 		bool bBuried = false;
@@ -2577,13 +2579,14 @@ namespace
 	}
 
 	/**
-	 * How far P lies outside the tarmac of the nearest road with right of way over Road (metres, negative on it), or a
-	 * large number if there is none near.
+	 * The nearest road with right of way over Road at P: how far P lies outside its tarmac (metres, negative on it,
+	 * a large number if there is none near) and the height of its surface there (cm, its lift included).
 	 */
-	double DepthUnderRightOfWay(const TArray<FGeo::FRoad>& Roads, const FGeo::FRoad& Road, const FVector2D& P)
+	double RightOfWayAt(const TArray<FGeo::FRoad>& Roads, const FGeo::FRoad& Road, const FVector2D& P, float& OutSurface)
 	{
 		using EEnd = FGeo::FRoad::EEnd;
 		double Nearest = 1.0e6;
+		OutSurface = 0.f;
 		for (const FGeo::FRoad& Other : Roads)
 		{
 			if (Other.Rank >= Road.Rank)
@@ -2605,11 +2608,83 @@ namespace
 				{
 					continue;
 				}
-				Nearest = FMath::Min(Nearest, Outside);
+				if (Outside < Nearest)
+				{
+					Nearest = Outside;
+					OutSurface = FMath::Lerp(Other.Heights[Segment], Other.Heights[Segment + 1], static_cast<float>(T)) + RoadLift(Other, Roads.Num());
+				}
 			}
 		}
 		return Nearest;
 	}
+
+	double DepthUnderRightOfWay(const TArray<FGeo::FRoad>& Roads, const FGeo::FRoad& Road, const FVector2D& P)
+	{
+		float Surface = 0.f;
+		return RightOfWayAt(Roads, Road, P, Surface);
+	}
+
+	/**
+	 * Where two roads meet at a narrow angle, the sliver of ground left between the edge of the one giving way and the
+	 * other's tarmac: how far that side widens to reach under the other road's edge (fully where the gap is under a
+	 * metre, easing back to the road's own edge as it opens to two, at most a metre and a half). Only between paved
+	 * roads, and only where the other road comes in steeply from that side, so it is soon reached sideways; beside a
+	 * road met square on, sideways runs along it and nothing is filled.
+	 */
+	double CloseTheGap(const TArray<FGeo::FRoad>& Roads, const FGeo::FRoad& Road, const FVector2D& Point, const FVector2D& Outward, double Half)
+	{
+		// An earth track beside a road keeps its strip of grass; a lane's tarmac does not leave a sliver.
+		if (!Road.bPaved)
+		{
+			return 0.0;
+		}
+		const double Gap = DepthUnderRightOfWay(Roads, Road, Point + Outward * Half);
+		if (Gap < -0.3 || Gap > 2.0)
+		{
+			return 0.0;
+		}
+		const double Limit = FMath::Min(1.6 * FMath::Max(Gap, 0.0) + 0.5, 1.5);
+		for (double Extra = 0.25; Extra <= Limit; Extra += 0.25)
+		{
+			if (DepthUnderRightOfWay(Roads, Road, Point + Outward * (Half + Extra)) < -0.3)
+			{
+				return Extra * (1.0 - FMath::SmoothStep(1.0, 2.0, Gap));
+			}
+		}
+		return 0.0;
+	}
+
+	/** A road's tarmac as drawn (quads between its rows), to find where another road's verge would lie on it. */
+	struct FTarmac
+	{
+		int32 Rank = 0;
+		FBox2D Bounds = FBox2D(ForceInit);
+		TArray<FVector2D> Corners;
+
+		/** Corners holds four per quad: left and right at one row, right and left at the next. */
+		bool Covers(const FVector2D& P) const
+		{
+			if (!Bounds.IsInside(P))
+			{
+				return false;
+			}
+			for (int32 Quad = 0; Quad + 3 < Corners.Num(); Quad += 4)
+			{
+				bool bInside = true;
+				for (int32 Edge = 0; Edge < 4 && bInside; ++Edge)
+				{
+					const FVector2D& A = Corners[Quad + Edge];
+					const FVector2D& B = Corners[Quad + (Edge + 1) % 4];
+					bInside = FVector2D::CrossProduct(B - A, P - A) >= 0.0;
+				}
+				if (bInside)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	};
 
 	/**
 	 * The half-width a road gains where it ends on a road it gives way to, Distance metres from that road's middle: a
@@ -2711,19 +2786,66 @@ namespace
 		};
 		Densify(Road.Start, true);
 		Densify(Road.End, false);
+		// Where another road ends on this one: rows every 0.75 m across its mouth and flare, so this road's verge is
+		// left out exactly where the other's tarmac lies.
+		const int32 Self = static_cast<int32>(&Road - Roads.GetData());
+		for (const FGeo::FRoad& Other : Roads)
+		{
+			for (const bool bStart : { true, false })
+			{
+				const FGeo::FRoad::FEnd& End = bStart ? Other.Start : Other.End;
+				if (End.Kind != EEnd::Join || End.JoinRoad != Self || Other.Points.Num() < 2)
+				{
+					continue;
+				}
+				const FVector2D& At = bStart ? Other.Points[0] : Other.Points.Last();
+				double Best = TNumericLimits<double>::Max();
+				double Middle = 0.0;
+				for (int32 Segment = 0; Segment + 1 < Points.Num(); ++Segment)
+				{
+					double T = 0.0;
+					const double Distance = RoadLineDistance(At, Points[Segment], Points[Segment + 1], T);
+					if (Distance < Best)
+					{
+						Best = Distance;
+						Middle = FMath::Lerp(Along[Segment], Along[Segment + 1], T);
+					}
+				}
+				const double OtherRadius = Other.bPaved ? FMath::Clamp(Other.Width * 0.6, 2.5, 5.0) : 2.0;
+				const double Zone = Other.Width * 0.5 / End.JoinSine + OtherRadius + 2.0;
+				for (double S = Middle - Zone; S <= Middle + Zone; S += 0.75)
+				{
+					if (S <= 0.0 || S >= Length)
+					{
+						continue;
+					}
+					bool bNearPoint = false;
+					for (const double Existing : Stations)
+					{
+						bNearPoint |= FMath::Abs(Existing - S) < 0.3;
+					}
+					if (!bNearPoint)
+					{
+						Stations.Add(S);
+					}
+				}
+			}
+		}
 		Stations.Sort();
 
 		TArray<FRoadRow> Rows;
 		auto AddRow = [&](const FVector2D& Point, const FVector2D& Direction, float Height, double Half, double V)
 		{
-			// On the other road's tarmac this one is left out; just off it, it dips 2 cm so that where the two overlap
-			// (a flare's edge, a crossing's side) the road with right of way is always the one on top.
+			// On the other road's tarmac this one is left out (the vertices just off it are matched to the other
+			// road's surface, a little under it, in BuildRoadMeshes); each side widens to meet a road it runs into.
 			const double Depth = DepthUnderRightOfWay(Roads, Road, Point);
+			const FVector2D Across(-Direction.Y, Direction.X);
 			FRoadRow& Row = Rows.AddDefaulted_GetRef();
 			Row.Point = Point;
 			Row.Direction = Direction;
-			Row.Height = Height - 2.f * static_cast<float>(1.0 - FMath::SmoothStep(1.0, 4.0, Depth));
-			Row.Half = Half;
+			Row.Height = Height;
+			Row.Left = Half + CloseTheGap(Roads, Road, Point, -Across, Half);
+			Row.Right = Half + CloseTheGap(Roads, Road, Point, Across, Half);
 			Row.V = V;
 			Row.bBuried = Depth < -0.6;
 		};
@@ -2772,6 +2894,50 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 {
 	bool bOk = true;
 	const TArray<FGeo::FRoad>& Roads = Geography.GetRoads();
+	TArray<TArray<FRoadRow>> AllRows;
+	TArray<FTarmac> Tarmacs;
+	for (const FGeo::FRoad& Road : Roads)
+	{
+		TArray<FRoadRow>& Rows = AllRows.AddDefaulted_GetRef();
+		FTarmac& Tarmac = Tarmacs.AddDefaulted_GetRef();
+		Tarmac.Rank = Road.Rank;
+		if (Road.Points.Num() < 2)
+		{
+			continue;
+		}
+		Rows = RoadRows(Roads, Road);
+		for (int32 Index = 0; Index + 1 < Rows.Num(); ++Index)
+		{
+			const FRoadRow& A = Rows[Index];
+			const FRoadRow& B = Rows[Index + 1];
+			if (A.bBuried && B.bBuried)
+			{
+				continue;
+			}
+			const FVector2D AcrossA(-A.Direction.Y, A.Direction.X);
+			const FVector2D AcrossB(-B.Direction.Y, B.Direction.X);
+			// Counter-clockwise: right then left at the near row, left then right at the far one.
+			const FVector2D Quad[] = { A.Point + AcrossA * A.Right, B.Point + AcrossB * B.Right, B.Point - AcrossB * B.Left, A.Point - AcrossA * A.Left };
+			const bool bFlipped = FVector2D::CrossProduct(Quad[1] - Quad[0], Quad[2] - Quad[0]) < 0.0;
+			for (int32 Corner = 0; Corner < 4; ++Corner)
+			{
+				const FVector2D& Point = Quad[bFlipped ? 3 - Corner : Corner];
+				Tarmac.Corners.Add(Point);
+				Tarmac.Bounds += Point;
+			}
+		}
+	}
+	auto UnderGivingWay = [&](const FGeo::FRoad& Road, const FVector2D& P)
+	{
+		for (const FTarmac& Tarmac : Tarmacs)
+		{
+			if (Tarmac.Rank > Road.Rank && Tarmac.Covers(P))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
 	for (int32 RoadIndex = 0; RoadIndex < Roads.Num(); ++RoadIndex)
 	{
 		const FGeo::FRoad& Road = Roads[RoadIndex];
@@ -2781,24 +2947,56 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 		}
 		// A ribbon a few centimetres over the levelled ground, its edges dipping into it so no gap shows. Where it lies
 		// on a road with the right of way it is left out, so only one surface and one set of markings shows there.
-		const TArray<FRoadRow> Rows = RoadRows(Roads, Road);
+		const TArray<FRoadRow>& Rows = AllRows[RoadIndex];
 		const FVector2D Origin = FGeo::ToWorld2D(Road.Points[0]);
 		const float Lift = RoadLift(Road, Roads.Num());
 		FIronveilMeshBuilder Mesh;
 		TArray<int32> Previous;
 		bool bPreviousBuried = true;
+		// Within this far of a road with right of way, the surface eases to that road's (metres).
+		const double MatchReach = Road.bPaved ? 6.0 : 4.0;
 		for (const FRoadRow& Row : Rows)
 		{
 			const FVector2D Across(-Row.Direction.Y, Row.Direction.X);
 			// The verges (U 0 and 1) show the road's crumbled edge, not more road.
-			const double Offsets[] = { -(Row.Half + 0.35), -Row.Half, 0.0, Row.Half, Row.Half + 0.35 };
-			const float Us[] = { 0.f, 0.f, 0.5f, 1.f, 1.f };
+			double Offsets[] = { -(Row.Left + 0.35), -Row.Left, 0.0, Row.Right, Row.Right + 0.35 };
+			float Us[] = { 0.f, 0.f, 0.5f, 1.f, 1.f };
+			// Where a side road's mouth meets this edge, the texture starts inside its crumbled band (a highway keeps
+			// its edge line), so the two surfaces meet clean.
+			const float MouthInset = Road.Kind == FGeo::FRoad::EKind::Highway ? 0.04f : (Road.bPaved ? 0.12f : 0.f);
+			// No verge where it would lie on a road giving way to this one: across a side road's mouth the two meet
+			// edge to edge instead of a strip of crumbled verge showing between them.
+			bool bNoVerge[] = { false, false, false, false, false };
+			for (const int32 Column : { 0, 4 })
+			{
+				if (UnderGivingWay(Road, Row.Point + Across * Offsets[Column]))
+				{
+					const int32 Edge = Column == 0 ? 1 : 3;
+					Offsets[Column] = Offsets[Edge];
+					bNoVerge[Column] = true;
+					Us[Edge] = Column == 0 ? MouthInset : 1.f - MouthInset;
+					Us[Column] = Us[Edge];
+				}
+			}
 			TArray<int32> Vertices;
 			for (int32 Column = 0; Column < UE_ARRAY_COUNT(Offsets); ++Column)
 			{
-				const bool bVerge = Column == 0 || Column == UE_ARRAY_COUNT(Offsets) - 1;
-				const FVector2D World = FGeo::ToWorld2D(Row.Point + Across * Offsets[Column]) - Origin;
-				Vertices.Add(Mesh.AddVertex(FVector3f(World.X, World.Y, Row.Height + Lift - (bVerge ? 14.f : 0.f)), FVector3f::UpVector, FLinearColor::White,
+				const bool bVerge = (Column == 0 || Column == UE_ARRAY_COUNT(Offsets) - 1) && !bNoVerge[Column];
+				const FVector2D Metres = Row.Point + Across * Offsets[Column];
+				float Height = Row.Height + Lift;
+				// Near a road with right of way, meet its surface where it is (it may slope along, or across this
+				// road's mouth): a few millimetres under it at its edge, a little more on it, so it always lies on top
+				// and no lip, step or gap shows between the two.
+				float Surface = 0.f;
+				const double Outside = RightOfWayAt(Roads, Road, Metres, Surface);
+				if (Outside < MatchReach)
+				{
+					const float Under = 0.6f + 1.9f * static_cast<float>(1.0 - FMath::SmoothStep(-0.6, 0.0, Outside));
+					const float Weight = static_cast<float>(1.0 - FMath::SmoothStep(0.0, MatchReach, Outside));
+					Height = FMath::Lerp(Height, Surface - Under, Weight);
+				}
+				const FVector2D World = FGeo::ToWorld2D(Metres) - Origin;
+				Vertices.Add(Mesh.AddVertex(FVector3f(World.X, World.Y, Height - (bVerge ? 14.f : 0.f)), FVector3f::UpVector, FLinearColor::White,
 					FVector2f(Us[Column], static_cast<float>(Row.V))));
 			}
 			if (Previous.Num() == Vertices.Num() && !(bPreviousBuried && Row.bBuried))
