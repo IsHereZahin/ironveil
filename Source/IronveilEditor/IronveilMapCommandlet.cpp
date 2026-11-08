@@ -332,12 +332,15 @@ namespace IronveilMapCommandletDetail
 		return IronveilMapLayout::PalaceCenter;
 	}
 
-	/** Design Index's spot: rows of six 40 m apart, facing south; the manor 60 m behind the middle. */
+	/**
+	 * Design Index's spot: rows of six 40 m apart, facing south; the manor behind the middle, all on the flat top of the
+	 * palace's raised ground (the catalog's own ground stands at its height, and routes take the land's).
+	 */
 	FVector2D HouseCatalogSpot(int32 Index)
 	{
 		if (Index >= static_cast<int32>(EHouseDesign::Manor))
 		{
-			return HouseCatalogOrigin() + FVector2D(0.0, 75.0);
+			return HouseCatalogOrigin() + FVector2D(0.0, 55.0);
 		}
 		return HouseCatalogOrigin() + FVector2D(-85.0 + (Index % 6) * 34.0, Index < 6 ? -20.0 : 20.0);
 	}
