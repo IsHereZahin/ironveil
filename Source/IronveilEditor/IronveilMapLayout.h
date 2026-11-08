@@ -4,7 +4,7 @@
 
 /**
  * Where the Bengal Delta's places stand on the map: a compact, roughly round island about 1.2 km across in the sea,
- * mountains along its east coast, and a small island in the west cut off by a deep river. Each place's builder
+ * a low upland along its east coast, and a small island in the west cut off by a deep river. Each place's builder
  * (IronveilMapPlaces) and the ground made for it are written in the coordinates of its own design; the place is moved
  * onto the map whole, by its shift, so its streets and buildings keep their sizes and layout.
  */
@@ -17,7 +17,7 @@ namespace IronveilMapLayout
 	inline const FVector2D Sundarbans(50.0, -225.0);
 	inline const FVector2D TeaGardens(-352.0, -517.0);
 	inline const FVector2D OldTown(-186.0, -550.0);
-	/** The fort, on the saddle of the eastern mountains above Old Town. */
+	/** The fort, on the saddle of the eastern upland above Old Town. */
 	inline const FVector2D Fort(-318.0, -390.0);
 	/** The ship-breaking yard on the south beach, and the port on the south-east coast. */
 	inline const FVector2D ShipYard(-415.0, -67.0);
@@ -27,7 +27,7 @@ namespace IronveilMapLayout
 	inline const FVector2D PalaceCenter(750.0, 760.0);
 	/** The resort on the west island's beach. */
 	inline const FVector2D ResortCenter(205.0, 760.0);
-	/** The stone quarry cut into the mountains' southern flank. */
+	/** The stone quarry cut into the upland's southern flank. */
 	inline const FVector2D QuarryCenter(1240.0, 540.0);
 	/** The lighthouse on the west island's northern point. */
 	inline const FVector2D LighthouseCenter(255.0, 1022.0);

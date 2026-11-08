@@ -28,6 +28,7 @@
 #include "IronveilMapLayout.h"
 #include "IronveilMapPhotos.h"
 #include "IronveilMapPlaces.h"
+#include "IronveilMapShowcase.h"
 #include "IronveilMeshBuilder.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -46,6 +47,8 @@ namespace IronveilMapCommandletDetail
 	const FString LobbyPackage = TEXT("/Game/Maps/L_Lobby");
 	/** A development level: every house design side by side on flat ground, to inspect them (not shipped). */
 	const FString HouseCatalogPackage = TEXT("/Game/Maps/Dev/L_HouseCatalog");
+	/** Every reusable object of the map in rows on flat ground, to review and approve them (IronveilMapShowcase). */
+	const FString ShowcasePackage = TEXT("/Game/Maps/Dev/L_AssetShowcase");
 	const TCHAR* TemplateMapPath = TEXT("/Engine/Maps/Templates/Template_Default.Template_Default");
 
 	UWorld* CopyTemplateWorld(const FString& PackageName)
@@ -439,6 +442,66 @@ namespace IronveilMapCommandletDetail
 		return true;
 	}
 
+	/**
+	 * L_AssetShowcase: every reusable object the map is built from, in rows by kind on flat ground (IronveilMapShowcase),
+	 * the roads and their junctions south of them, a patch of each ground cover. For reviewing an object without
+	 * crossing the map: the same builders make it here and there.
+	 */
+	bool BuildShowcase(const IronveilMapArt::FLibrary& Art)
+	{
+		const FIronveilShowcaseList Items = IronveilMapShowcase::Items();
+		const IronveilMapShowcase::FPlan Plan = IronveilMapShowcase::Lay(Items);
+		const FIronveilMapGeography Ground(Plan.Ground);
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Ground, Art, Marks);
+		IronveilMapShowcase::Build(Kit, Plan, Items);
+		TArray<IronveilMapTerrain::FTile> Roads;
+		bool bOk = IronveilMapPlaces::BuildRoadMeshes(Ground, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads, TEXT("/Game/Maps/Dev/Showcase/SM_SC_Road_"));
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		UWorld* Showcase = CopyTemplateWorld(ShowcasePackage);
+		if (!Showcase || !bOk)
+		{
+			return false;
+		}
+		UWorld::InitializationValues WorldValues;
+		WorldValues.RequiresHitProxies(false);
+		WorldValues.ShouldSimulatePhysics(false);
+		WorldValues.EnableTraceCollision(false);
+		WorldValues.CreateNavigation(false);
+		WorldValues.CreateAISystem(false);
+		WorldValues.AllowAudioPlayback(false);
+		WorldValues.CreatePhysicsScene(true);
+		FScopedEditorWorld EditorWorld(Showcase, WorldValues);
+		UWorld& World = *EditorWorld.GetWorld();
+		PrepareTemplate(World, FRotator(-38.f, 140.f, 0.f));
+		for (int32 Index = 0; Index < Roads.Num(); ++Index)
+		{
+			PlaceMesh(World, Roads[Index].Mesh, Roads[Index].Location, FString::Printf(TEXT("SC_Road_%02d"), Index), TEXT("Showcase/Roads"), true);
+		}
+		Kit.Place(World);
+		for (int32 Cover = 0; Cover < Plan.CoverPatches.Num() && Cover < Art.GroundCover.Num(); ++Cover)
+		{
+			for (int32 Clump = 0; Clump < Plan.CoverPatches[Cover].Num(); ++Clump)
+			{
+				AStaticMeshActor* Actor = PlaceMesh(World, Art.GroundCover[Cover], Ground.GroundAt(Plan.CoverPatches[Cover][Clump]), FString::Printf(TEXT("SC_Cover_%d_%02d"), Cover, Clump),
+					TEXT("Showcase/GroundCover"), false);
+				Actor->GetStaticMeshComponent()->SetCastShadow(false);
+			}
+		}
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		// The player starts at the west end of the first row's walk, looking along it (world yaw 90 is map east).
+		World.SpawnActor<APlayerStart>(APlayerStart::StaticClass(), FTransform(FRotator(0.f, 90.f, 0.f), Ground.GroundAt(Plan.Spawn, 120.f)), Parameters);
+		AIronveilMapInfo* Info = World.SpawnActor<AIronveilMapInfo>(AIronveilMapInfo::StaticClass(), FTransform::Identity, Parameters);
+		Info->MapName = FText::FromString(TEXT("Asset Showcase"));
+		Info->WorldMin = FIronveilMapGeography::ToWorld2D(Plan.Bounds.Min);
+		Info->WorldSize = static_cast<float>(FMath::Max(Plan.Bounds.GetSize().X, Plan.Bounds.GetSize().Y) * 100.0);
+		// Every object's ways in and up, for the walk check (ironveil.WalkRoutes) on this level.
+		Info->WalkRoutes = Kit.GetRoutes();
+		PlacePostProcess(World);
+		return IronveilEditorAssets::SaveAsset(&World);
+	}
+
 	bool CheckNavigation(UWorld& World, const FIronveilMapGeography& Geography)
 	{
 		struct FRoute { const TCHAR* Name; FVector2D From; FVector2D To; };
@@ -516,7 +579,18 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 
 	FIronveilMapMarks Marks;
 	FIronveilMapKit Kit(Geography, Art, Marks);
-	IronveilMapPlaces::Build(Kit);
+	{
+		// Every building the places raise from a spec of their own is recorded for the showcase.
+		IronveilMapShowcase::FScopedRecording Recording;
+		IronveilMapPlaces::Build(Kit);
+	}
+	// -ShowcaseOnly builds just the asset showcase (from the map's builders, the map itself not saved).
+	if (Params.Contains(TEXT("-ShowcaseOnly")))
+	{
+		const bool bShowcase = BuildShowcase(Art);
+		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap showcase %s in %.0f s."), bShowcase ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
+		return bShowcase ? 0 : 1;
+	}
 	UTexture2D* Picture = IronveilMapPicture::Build(Geography, Marks, 2048);
 	bOk &= Picture != nullptr;
 	UE_LOG(LogIronveilContent, Display, TEXT("Bengal Delta: %d instances, %d pickups, map picture ready (%.1f s)."), Kit.NumInstances(), Kit.NumPickups(), FPlatformTime::Seconds() - Start);
@@ -597,6 +671,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		bOk &= IronveilEditorAssets::SaveAsset(&World);
 	}
 	bOk &= BuildLobby(Art, Geography, Water);
+	bOk &= BuildShowcase(Art);
 	UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap %s in %.0f s."), bOk ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
 	return bOk ? 0 : 1;
 }

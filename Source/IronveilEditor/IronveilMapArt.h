@@ -94,8 +94,8 @@ enum class EMapMesh : uint8
 	Bush2,
 	/** A triangular prism (base 100 cm wide along Y, 100 cm tall, 100 cm along X): gable ends and pediments. */
 	Prism,
-	/** A sphere 100 cm across centred on its origin: sunk to its middle in a roof or a drum, a dome. */
-	Dome,
+	/** A sphere 100 cm across centred on its origin (a statue's head). */
+	Sphere,
 	/**
 	 * A right-angled wedge 100 cm along X and Y and 100 cm tall: its upright face at Y = -50, its slope falling to the
 	 * floor at Y = +50. Fills the gap between a side wall and a single-pitch roof.

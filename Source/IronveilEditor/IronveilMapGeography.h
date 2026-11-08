@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 /**
- * The Bengal Delta's land and water, as functions and a heightfield: a roughly round island in the sea, mountains
+ * The Bengal Delta's land and water, as functions and a heightfield: a roughly round island in the sea, an upland
  * along its east coast, a deep river with high banks cutting a small island off in the west, the land rolling
  * everywhere between.
  *
@@ -88,6 +88,8 @@ public:
 		FVector2D Tilt = FVector2D::ZeroVector;
 		/** Where (metres from Center) a NaturalLevel area takes the land's height: a quarry cut level with its foot. */
 		FVector2D LevelFrom = FVector2D::ZeroVector;
+		/** How far under that height (cm) a NaturalLevel area is cut: a quarry's pit, its banks the feather. */
+		float Sink = 0.f;
 	};
 
 	/**
@@ -121,6 +123,18 @@ public:
 	};
 
 	FIronveilMapGeography();
+
+	/**
+	 * Flat ground at Height (cm) everywhere, with no sea, river or ponds, carrying only the given roads, laid flat on it:
+	 * the asset showcase's ground, where every builder stands as it does on the map.
+	 */
+	struct FFlatGround
+	{
+		float Height = 0.f;
+		TArray<FRoad> Roads;
+	};
+	explicit FIronveilMapGeography(const FFlatGround& Flat);
+	bool IsFlat() const { return bFlat; }
 
 	/**
 	 * The places are built in the coordinates of the original 2 km design (IronveilMapLayout); while one is built, its
@@ -210,6 +224,8 @@ private:
 	/** Ranks the roads and decides how each end finishes (EEnd), moving ends that give way onto the other road. */
 	void FinishRoads();
 	void BuildHeights();
+	/** The roads' surface heights, their junctions met flush, and the index of their segments. */
+	void BuildRoadProfiles();
 	/**
 	 * Fairs every road's height profile in right-of-way order: pinned where it lies on or within a shared shoulder of a
 	 * road with right of way over it (that road's height) and at an end on a pad or a bridge's ramp (the land's), the
@@ -241,6 +257,9 @@ private:
 	TArray<FVector2D> WaterwayBeds;
 	TArray<FVector3d> Ponds;
 	TArray<FRoad> Roads;
+	/** Flat ground (FFlatGround): every height is FlatHeight. */
+	bool bFlat = false;
+	float FlatHeight = 0.f;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 

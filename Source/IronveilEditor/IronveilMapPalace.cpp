@@ -1,4 +1,5 @@
 #include "IronveilMapPalace.h"
+#include "IronveilMapShowcase.h"
 
 #include "IronveilEditorAssets.h"
 #include "IronveilMapFoliage.h"
@@ -55,24 +56,31 @@ namespace IronveilMapPalaceDetail
 		Kit.Marks.AddRect(FGeo::FromWorld2D(FVector2D(Location)), FVector2D(2.6, 0.95), 90.f - Yaw, FLinearColor(0.35f, 0.32f, 0.3f));
 	}
 
-	/** A small dome on a drum on a roof whose top is at Base (world), with a finial. */
-	void Cupola(FIronveilMapKit& Kit, const FVector& Base, float Diameter)
+	/**
+	 * A roof pavilion on a roof whose top is at Base (world): four square piers and a flat slab with a moulded edge,
+	 * Size cm square, shade and cover on the roof terrace.
+	 */
+	void RoofPavilion(FIronveilMapKit& Kit, const FVector& Base, float Size)
 	{
-		const float Drum = Diameter * 0.6f;
-		Kit.Cylinder(EMapSurface::PlasterCream, Base + FVector(0.f, 0.f, Drum * 0.5f), Diameter * 1.04f, Drum, FQuat::Identity, EMapCollision::Block, EMapCull::Building);
-		Kit.Cylinder(EMapSurface::Trim, Base + FVector(0.f, 0.f, Drum - 8.f), Diameter * 1.12f, 16.f, FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Mesh(EMapMesh::Dome, FTransform(FRotator::ZeroRotator, Base + FVector(0.f, 0.f, Drum), FVector(Diameter / 100.f)), EMapCollision::Block, EMapCull::Building,
-			Kit.Art.Surface(EMapSurface::TinGreen));
-		Kit.Cylinder(EMapSurface::Metal, Base + FVector(0.f, 0.f, Drum + Diameter * 0.5f + 45.f), 10.f, 110.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		constexpr float Height = 260.f;
+		const float Post = Size * 0.5f - 25.f;
+		for (const FVector2D& Corner : { FVector2D(-1, -1), FVector2D(1, -1), FVector2D(1, 1), FVector2D(-1, 1) })
+		{
+			Kit.Box(EMapSurface::PlasterCream, Base + FVector(Corner.X * Post, Corner.Y * Post, Height * 0.5f), FVector(40.f, 40.f, Height));
+		}
+		Kit.Box(EMapSurface::Concrete, Base + FVector(0.f, 0.f, Height + 10.f), FVector(Size + 30.f, Size + 30.f, 20.f));
+		Kit.Box(EMapSurface::Trim, Base + FVector(0.f, 0.f, Height + 26.f), FVector(Size + 40.f, Size + 40.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 	}
 
 	/**
 	 * The palace: three storeys on a stone podium with a terrace all round, a portico of six columns two storeys tall
-	 * over the front door carrying a balcony and a pediment, a cornice, a cupola at each corner of the roof, and stairs
+	 * over the front door carrying a balcony and a pediment, a cornice, a roof pavilion at each corner, and stairs
 	 * up to the terrace on all four sides (the grand one at the front).
 	 */
 	void Palace(FIronveilMapKit& Kit, const FVector2D& Center, float Ground)
 	{
+		// The palace is one object: its building is not recorded on its own for the showcase.
+		IronveilMapShowcase::FScopedPartOf PartOfPalace;
 		const FVector2D World = FGeo::ToWorld2D(Center);
 		// Local X along the palace's width (east), its front (local -Y) facing north over the forecourt.
 		const FMapFrame Base(FVector(World.X, World.Y, Ground), ToNorth);
@@ -191,12 +199,12 @@ namespace IronveilMapPalaceDetail
 		}
 		Kit.Mesh(EMapMesh::Prism, FTransform(Floor.Rotation(FQuat(FVector::UpVector, UE_HALF_PI)), Floor.World(FVector(0.f, -D * 0.5f - 20.f, Top + 80.f)), FVector(0.6f, 9.f, 2.2f)),
 			EMapCollision::Block, EMapCull::Building, Kit.Art.Surface(EMapSurface::PlasterCream));
-		// A cupola at each corner of the roof, clear of the parapet.
+		// A roof pavilion at each corner of the roof terrace, clear of the parapet.
 		for (const float SideX : { -1.f, 1.f })
 		{
 			for (const float SideY : { -1.f, 1.f })
 			{
-				Cupola(Kit, Floor.World(FVector(SideX * (W * 0.5f - 260.f), SideY * (D * 0.5f - 260.f), Top)), 320.f);
+				RoofPavilion(Kit, Floor.World(FVector(SideX * (W * 0.5f - 260.f), SideY * (D * 0.5f - 260.f), Top)), 320.f);
 			}
 		}
 		Kit.Marks.AddDot(Center, 3.5f, FLinearColor(0.45f, 0.55f, 0.48f));
@@ -330,8 +338,8 @@ namespace IronveilMapPalaceDetail
 				const FMapFrame Pier = OnPaving(Kit, Center + FVector2D(Side * 6.6, GateY), 0.f);
 				Kit.Box(Pier, EMapSurface::Stone, FVector(0.f, 0.f, 150.f), FVector(110.f, 110.f, 300.f));
 				Kit.Box(Pier, EMapSurface::Trim, FVector(0.f, 0.f, 310.f), FVector(130.f, 130.f, 20.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-				Kit.Mesh(EMapMesh::Dome, FTransform(FRotator::ZeroRotator, Pier.World(FVector(0.f, 0.f, 320.f)), FVector(0.9f)), EMapCollision::Block, EMapCull::Prop,
-					Kit.Art.Surface(EMapSurface::Stone));
+				Kit.Box(Pier, EMapSurface::Stone, FVector(0.f, 0.f, 335.f), FVector(90.f, 90.f, 30.f));
+				Kit.Box(Pier, EMapSurface::Stone, FVector(0.f, 0.f, 360.f), FVector(60.f, 60.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 			}
 		}
 	}
@@ -524,7 +532,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 			continue;
 		}
 		Kit.Cylinder(EMapSurface::PlasterWhite, Plinth.World(FVector(0.f, 0.f, 250.f)), 60.f, 200.f, Plinth.Rotation(), EMapCollision::Block, EMapCull::Prop);
-		Kit.Mesh(EMapMesh::Dome, FTransform(FRotator::ZeroRotator, Plinth.World(FVector(0.f, 0.f, 370.f)), FVector(0.5f)), EMapCollision::Block, EMapCull::Prop,
+		Kit.Mesh(EMapMesh::Sphere, FTransform(FRotator::ZeroRotator, Plinth.World(FVector(0.f, 0.f, 370.f)), FVector(0.5f)), EMapCollision::Block, EMapCull::Prop,
 			Kit.Art.Surface(EMapSurface::PlasterWhite));
 		Kit.Reserve(Center + Offset, FVector2D(1.2), 0.f, 0.3);
 	}
@@ -547,16 +555,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 	}
 	IronveilMapBuild::Vehicle(Kit, Kit.Geography.GroundAt(Center + FVector2D(-33.0, -55.0), 5.f), 15.f, false, 12040);
 	PalaceCar(Kit, Kit.Geography.GroundAt(Center + FVector2D(44.0, -6.0), 5.f), 160.f, EMapSurface::ContainerRed);
-	for (int32 Bag = 0; Bag < 7; ++Bag)
-	{
-		const float Angle = FMath::DegreesToRadians(200.f + Bag * 20.f);
-		const FMapFrame Gate = OnPaving(Kit, Center + FVector2D(10.0, -CompoundHalf.Y + 14.0), 0.f);
-		for (int32 Row = 0; Row < 3; ++Row)
-		{
-			Kit.Box(Gate, EMapSurface::Sandbag, FVector(FMath::Cos(Angle) * 320.f, FMath::Sin(Angle) * 320.f, 15.f + Row * 30.f), FVector(80.f, 45.f, 30.f), FQuat(FVector::UpVector, Angle + UE_HALF_PI),
-				EMapCollision::Block, EMapCull::Prop);
-		}
-	}
+	SandbagArc(Kit, OnPaving(Kit, Center + FVector2D(10.0, -CompoundHalf.Y + 14.0), 0.f), FVector::ZeroVector, 320.f, 7, 260.f);
 	Kit.Loot(Kit.Geography.GroundAt(Center + FVector2D(4.0, 46.0), 5.f), ELootTier::Good, Random);
 
 	// The staff's quarters along the west side, each its own build, facing the forecourt; the kitchen block on the
@@ -635,4 +634,38 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 	const int32 Grounds = OuterGrounds(Kit, Center, Random);
 	UE_LOG(LogIronveilContent, Display, TEXT("Palace: on its raised ground at (%.0f, %.0f), %.1f m up, paved, the palace on its podium, staff quarters, kitchens, gatehouses and garage; %d tree clumps, hedges and broken walls round it."),
 		Center.X, Center.Y, Ground / 100.f, Grounds);
+}
+
+void IronveilMapPalace::AddShowcaseItems(FIronveilShowcaseList& Out)
+{
+	using namespace IronveilMapPalaceDetail;
+	using IronveilMapShowcase::FaceWalk;
+	Out.Add({ TEXT("Landmarks"), TEXT("Palace on its podium"), FVector2D(66.0, 52.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Palace(Kit, Center, Kit.Geography.HeightAt(Center));
+	} });
+	Out.Add({ TEXT("Sheds and huts"), TEXT("Palace garage"), FVector2D(18.0, 12.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6401);
+		Garage(Kit, Center, FaceWalk, Random);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Dry fountain"), FVector2D(16.0, 16.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Fountain(Kit, Center); } });
+	Out.Add({ TEXT("Props"), TEXT("Stone planter"), FVector2D(10.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6402);
+		Planter(Kit, Center, 0.f, 900.f, Random);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Masonry debris"), FVector2D(6.0, 6.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6403);
+		Debris(Kit, Center, Random);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Roof pavilion"), FVector2D(5.0, 5.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { RoofPavilion(Kit, Kit.Geography.GroundAt(Center), 320.f); } });
+	for (const EMapSurface Paint : { EMapSurface::PaintBlack, EMapSurface::PaintWhite, EMapSurface::ContainerRed })
+	{
+		Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Saloon car"), FVector2D(6.0, 3.0), [Paint](FIronveilMapKit& Kit, const FVector2D& Center)
+		{
+			PalaceCar(Kit, Kit.Geography.GroundAt(Center, 5.f), 0.f, Paint);
+		} });
+	}
 }

@@ -1,4 +1,5 @@
 #include "IronveilMapQuarry.h"
+#include "IronveilMapShowcase.h"
 
 #include "IronveilEditorAssets.h"
 #include "IronveilMapGeography.h"
@@ -190,4 +191,13 @@ void IronveilMapQuarry::Build(FIronveilMapKit& Kit)
 	Kit.Loot(Frame.World(FVector(-400.f, 1400.f, 0.f)), ELootTier::Good, Random, ELootTheme::Industrial);
 	Kit.Loot(Frame.World(FVector(1800.f, -900.f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
 	UE_LOG(LogIronveilContent, Display, TEXT("Quarry: floor at %.1f m under its face, the ramp, the crusher, the excavator and the office."), Ground.Z / 100.f);
+}
+
+void IronveilMapQuarry::AddShowcaseItems(FIronveilShowcaseList& Out)
+{
+	using namespace IronveilMapQuarryDetail;
+	auto Frame = [](const FIronveilMapKit& Kit, const FVector2D& Center) { return FMapFrame(Kit.Geography.GroundAt(Center), IronveilMapShowcase::FaceWalk); };
+	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Tracked excavator"), FVector2D(10.0, 6.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { Excavator(Kit, Frame(Kit, Center)); } });
+	Out.Add({ TEXT("Landmarks"), TEXT("Stone crusher and conveyors"), FVector2D(24.0, 12.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { Crusher(Kit, Frame(Kit, Center)); } });
+	Out.Add({ TEXT("Rocks"), TEXT("Gravel heap"), FVector2D(10.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Heap(Kit, Kit.Geography.GroundAt(Center), 450.f, 300.f); } });
 }

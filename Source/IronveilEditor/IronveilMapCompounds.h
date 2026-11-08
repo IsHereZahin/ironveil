@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+struct FIronveilShowcaseItem;
+
 class FIronveilMapKit;
 
 /**
@@ -23,4 +25,7 @@ namespace IronveilMapCompounds
 
 	/** The raised earth paths between every paddy field's plots. */
 	void BuildPaddyPaths(FIronveilMapKit& Kit);
+	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */
+	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
+
 }

@@ -1,4 +1,5 @@
 #include "IronveilMapResort.h"
+#include "IronveilMapShowcase.h"
 
 #include "IronveilEditorAssets.h"
 #include "IronveilMapGeography.h"
@@ -63,6 +64,8 @@ namespace IronveilMapResortDetail
 	/** One of the cottages along the sand: one floor, a timber deck before it toward the sea, a pitched roof. */
 	void Cottage(FIronveilMapKit& Kit, const FVector2D& P, EMapSurface Wall, EMapSurface Roof, int32 Seed)
 	{
+		// The cottage and its deck are one object for the showcase.
+		IronveilMapShowcase::FScopedPartOf PartOfCottage;
 		constexpr float W = 800.f;
 		constexpr float D = 650.f;
 		constexpr float Deck = 220.f;
@@ -297,4 +300,35 @@ void IronveilMapResort::Build(FIronveilMapKit& Kit)
 	Kit.Marks.AddRect(Garden, FVector2D(8.0, 8.0), 0.f, FLinearColor(0.72f, 0.7f, 0.64f));
 	Kit.Reserve(Garden, FVector2D(8.5, 8.5), 0.f, 0.5);
 	UE_LOG(LogIronveilContent, Display, TEXT("Blossom Bay: the hotel, four cottages, the pool, the beach bar, the lifeguard tower, the jetty and the garden."));
+}
+
+void IronveilMapResort::AddShowcaseItems(FIronveilShowcaseList& Out)
+{
+	using namespace IronveilMapResortDetail;
+	Out.Add({ TEXT("Buildings"), TEXT("Resort cottage with its deck"), FVector2D(12.0, 12.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Cottage(Kit, Center, EMapSurface::PlasterWhite, EMapSurface::RoofTile, 6501);
+	} });
+	Out.Add({ TEXT("Landmarks"), TEXT("Drained pool on its deck"), FVector2D(22.0, 14.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6502);
+		Pool(Kit, Center, Random);
+	} });
+	Out.Add({ TEXT("Towers and masts"), TEXT("Lifeguard tower"), FVector2D(5.0, 5.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6503);
+		LifeguardTower(Kit, Center, Random);
+	} });
+	Out.Add({ TEXT("Bridges and waterside"), TEXT("Beach jetty"), FVector2D(24.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		BeachJetty(Kit, Center + FVector2D(11.0, 0.0), 22.0);
+	} });
+	Out.Add({ TEXT("Sheds and huts"), TEXT("Garden pavilion"), FVector2D(7.0, 7.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Pavilion(Kit, Center); } });
+	Out.Add({ TEXT("Props"), TEXT("Beach umbrella and loungers"), FVector2D(5.0, 5.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6504);
+		UmbrellaPair(Kit, Center, Random);
+	} });
+	Out.Add({ TEXT("Furniture"), TEXT("Lounger"), FVector2D(2.5, 1.5), [](FIronveilMapKit& Kit, const FVector2D& Center) { Lounger(Kit, Center, 0.f); } });
+	Out.Add({ TEXT("Props"), TEXT("Stone lantern"), FVector2D(2.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { StoneLantern(Kit, Center, 0.f); } });
 }

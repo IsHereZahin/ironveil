@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "IronveilMapKit.h"
 
+struct FIronveilShowcaseItem;
+
 /**
  * The map's homes: twelve European designs that differ in plan, size, floors and roof, not only in paint. Each is
  * built from the kit's building generator (walls with real door and window openings, floors and stairs) plus what
@@ -54,4 +56,7 @@ namespace IronveilMapHouses
 	int32 GardensBuilt();
 
 	const TCHAR* Name(EHouseDesign Design);
+	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */
+	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
+
 }

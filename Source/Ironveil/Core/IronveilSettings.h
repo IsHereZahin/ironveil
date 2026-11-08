@@ -109,6 +109,10 @@ struct IRONVEIL_API FIronveilPlayableMap
 	/** Bots against the humans in co-op (the map needs that many "Bot" spawns). */
 	UPROPERTY(config, EditAnywhere, Category = "Map", meta = (ClampMin = "1"))
 	int32 CoopBots = 6;
+
+	/** A map to walk round alone (the asset showcase): it always opens in co-op with no bots, whatever mode is chosen. */
+	UPROPERTY(config, EditAnywhere, Category = "Map")
+	bool bFreeRoam = false;
 };
 
 /** Project-wide game settings (Project Settings > Game > Ironveil, stored in DefaultGame.ini). */

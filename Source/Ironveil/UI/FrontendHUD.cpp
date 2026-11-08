@@ -349,10 +349,21 @@ void AFrontendHUD::OpenMatch()
 		IronveilTravel::OpenMatch(this);
 		return;
 	}
-	// Co-op sets the bots against the players; the other modes fill the match with bots up to its size.
-	const FString Options = Mode == EIronveilTeamMode::Coop
-		? FString::Printf(TEXT("?Mode=%s?Bots=%d"), IronveilTeamMode::ToString(Mode), Map->CoopBots)
-		: FString::Printf(TEXT("?Mode=%s?MatchSize=%d"), IronveilTeamMode::ToString(Mode), Map->MatchSize);
+	// Co-op sets the bots against the players; the other modes fill the match with bots up to its size. A free-roam
+	// map (the asset showcase) is walked alone.
+	FString Options;
+	if (Map->bFreeRoam)
+	{
+		Options = FString::Printf(TEXT("?Mode=%s?Bots=0"), IronveilTeamMode::ToString(EIronveilTeamMode::Coop));
+	}
+	else if (Mode == EIronveilTeamMode::Coop)
+	{
+		Options = FString::Printf(TEXT("?Mode=%s?Bots=%d"), IronveilTeamMode::ToString(Mode), Map->CoopBots);
+	}
+	else
+	{
+		Options = FString::Printf(TEXT("?Mode=%s?MatchSize=%d"), IronveilTeamMode::ToString(Mode), Map->MatchSize);
+	}
 	UE_LOG(LogIronveil, Log, TEXT("Lobby: starting %s on %s."), *Options, *Map->Name);
 	IronveilTravel::OpenMatchOn(this, Map->Map, Options);
 }

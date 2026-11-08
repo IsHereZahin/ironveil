@@ -4,6 +4,8 @@
 #include "IronveilMapArt.h"
 #include "World/IronveilMapInfo.h"
 
+struct FIronveilShowcaseItem;
+
 class FIronveilMapGeography;
 class UItemDefinition;
 class UMaterialInterface;
@@ -330,7 +332,7 @@ struct FBuildingSpec
 		Corridor,
 		/** A double-height hall at the centre, galleries round its void upstairs, formal rooms either side. */
 		GreatHall,
-		/** One room a floor (a barn, a warehouse, a prayer hall). */
+		/** One room a floor (a barn, a warehouse, a store). */
 		Open,
 		/** One great room through the ground floor (a barn conversion's living, dining and kitchen), bedrooms off a landing above. */
 		GreatRoom
@@ -346,9 +348,7 @@ struct FBuildingSpec
 		/** An office at the front of the ground floor, bunk rooms behind and upstairs (barracks, a police post). */
 		Barracks,
 		/** Shelves along the walls and the floor left open (a warehouse, a barn, a store, a palace's kitchen block). */
-		Store,
-		/** A bare hall (a mosque's prayer hall, a tomb). */
-		Worship
+		Store
 	};
 	EUse Use = EUse::Home;
 	/**
@@ -515,4 +515,36 @@ namespace IronveilMapBuild
 	void Rickshaw(FIronveilMapKit& Kit, const FVector& Location, float Yaw, int32 Seed);
 	/** A shipping container (6 m) at Center, its base at Center.Z. */
 	void Container(FIronveilMapKit& Kit, const FVector& Base, float Yaw, EMapSurface Look);
+
+	/** A stack of sandbags Rows high (each bag 100 x 50 x 30 cm) standing at Local in Frame, turned by LocalYaw (degrees). */
+	void SandbagStack(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float LocalYaw, int32 Rows = 3);
+	/** A straight sandbag wall Rows high from From to To (local, on the floor), its bags end to end, every other row offset. */
+	void SandbagWall(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, int32 Rows = 3);
+	/**
+	 * Bags three high in an arc Radius round Local (a firing position), spanning 140 degrees about FacingYaw (local
+	 * degrees), each stack on the ground where it stands.
+	 */
+	void SandbagArc(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float Radius, int32 Bags, float FacingYaw);
+	/** A flagpole Height cm tall at the frame's origin, its flag of FlagLook flying toward local -Y. */
+	void FlagPole(FIronveilMapKit& Kit, const FMapFrame& At, float Height, EMapSurface FlagLook);
+	/** A haystack Size cm across standing on Ground (world): its mound, its shoulder and the pole through its top. */
+	void Haystack(FIronveilMapKit& Kit, const FVector& Ground, float Size);
+	/** A hand-pumped tube well on its little concrete apron, on Ground (world). */
+	void TubeWell(FIronveilMapKit& Kit, const FVector& Ground);
+
+	/** Furniture, each piece in its own frame with its back (local +Y) to the wall it stands against. */
+	void FurnitureTable(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Width);
+	void FurnitureSofa(FIronveilMapKit& Kit, const FMapFrame& At);
+	void FurnitureBed(FIronveilMapKit& Kit, const FMapFrame& At);
+	/** A wardrobe, shelves or a sideboard, Length long and Height tall. */
+	void FurnitureCupboard(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Height);
+	void FurnitureCounter(FIronveilMapKit& Kit, const FMapFrame& At, float Length);
+	void FurnitureTub(FIronveilMapKit& Kit, const FMapFrame& At);
+	void FurnitureDesk(FIronveilMapKit& Kit, const FMapFrame& At);
+
+	/**
+	 * The objects above, for the asset showcase (IronveilMapShowcase): sheds, towers, vehicles, containers, stairs,
+	 * railings, walls and furniture.
+	 */
+	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
 }

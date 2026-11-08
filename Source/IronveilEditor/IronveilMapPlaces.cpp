@@ -1,4 +1,5 @@
 #include "IronveilMapPlaces.h"
+#include "IronveilMapShowcase.h"
 
 #include "Engine/StaticMesh.h"
 #include "IronveilEditorAssets.h"
@@ -235,10 +236,7 @@ namespace
 		{
 			const float Angle = FMath::DegreesToRadians(-70.f + 140.f * Bag / 13.f);
 			const FVector Spot(FMath::Sin(Angle) * 520.f, -D * 0.5f - FMath::Cos(Angle) * 220.f - 80.f, 0.f);
-			for (int32 Row = 0; Row < 3; ++Row)
-			{
-				Kit.Box(Frame, EMapSurface::Sandbag, Spot + FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(70.f, 40.f, 30.f), FQuat(FVector::UpVector, -Angle), EMapCollision::Block, EMapCull::Prop);
-			}
+			SandbagStack(Kit, Frame, Spot, FMath::RadiansToDegrees(-Angle));
 		}
 		Kit.Loot(Frame.World(FVector(0.f, 40.f, 0.f)), ELootTier::Good, Random);
 	}
@@ -505,16 +503,49 @@ namespace
 	}
 
 	/**
-	 * A dome Diameter cm across on a drum, set on a roof whose top is at Base: the drum is tall enough to hold the lower
-	 * half of the sphere, so nothing of it shows inside the building. A finial on top.
+	 * A bull's-trench brick kiln at P: a long oval of brick round a tall chimney, arches along both sides where the fired
+	 * bricks are drawn out, a middle wall the fire runs round with gaps to cross through, loot by its ends.
 	 */
-	void DomeOn(FIronveilMapKit& Kit, const FVector& Base, float Diameter, EMapSurface Look)
+	void BrickKiln(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
 	{
-		const float Drum = Diameter * 0.55f;
-		Kit.Cylinder(Look, Base + FVector(0.f, 0.f, Drum * 0.5f), Diameter * 1.03f, Drum);
-		Kit.Cylinder(EMapSurface::BrickRed, Base + FVector(0.f, 0.f, Drum - 10.f), Diameter * 1.08f, 20.f, FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Mesh(EMapMesh::Dome, FTransform(FRotator::ZeroRotator, Base + FVector(0.f, 0.f, Drum), FVector(Diameter / 100.f)), EMapCollision::Block, EMapCull::Building, Kit.Art.Surface(Look));
-		Kit.Cylinder(EMapSurface::Metal, Base + FVector(0.f, 0.f, Drum + Diameter * 0.5f + 50.f), 14.f, 120.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		const float W = 5000.f;
+		const float D = 2000.f;
+		float Lowest = 0.f;
+		const float Highest = GroundUnder(Kit, P, Yaw, W + 200.f, D + 200.f, Lowest);
+		const FVector2D World = FGeo::ToWorld2D(P);
+		const FMapFrame Frame(FVector(World.X, World.Y, Highest), Yaw);
+		const float H = 260.f;
+		TArray<FMapOpening> Arches;
+		for (float X = 400.f; X < W - 300.f; X += 800.f)
+		{
+			Arches.Add({ X, 160.f, 0.f, 200.f, false });
+		}
+		Wall(Kit, Frame, EMapSurface::BrickOld, EMapSurface::BrickOld, -W * 0.5f, W, -D * 0.5f, -40.f, H + 40.f, Arches, -1.f, 120.f);
+		Wall(Kit, Frame, EMapSurface::BrickOld, EMapSurface::BrickOld, -W * 0.5f, W, D * 0.5f, -40.f, H + 40.f, Arches, 1.f, 120.f);
+		Kit.Box(Frame, EMapSurface::BrickOld, FVector(-W * 0.5f, 0.f, H * 0.5f - 20.f), FVector(120.f, D, H + 40.f));
+		Kit.Box(Frame, EMapSurface::BrickOld, FVector(W * 0.5f, 0.f, H * 0.5f - 20.f), FVector(120.f, D, H + 40.f));
+		// The middle wall the fire runs round, with gaps to cross through.
+		Wall(Kit, Frame, EMapSurface::BrickOld, EMapSurface::BrickOld, -W * 0.5f + 300.f, W - 600.f, 0.f, -40.f, H, { { (W - 600.f) * 0.3f, 200.f, 0.f, H + 10.f, false }, { (W - 600.f) * 0.7f, 200.f, 0.f, H + 10.f, false } }, 1.f, 150.f);
+		Kit.Mesh(EMapMesh::Chimney, FTransform(FRotator::ZeroRotator, Frame.World(FVector(0.f, 0.f, -40.f))), EMapCollision::Block, EMapCull::Never);
+		Kit.Footprint(P, FVector2D(W, D) / 200.0, Yaw, FLinearColor(0.58f, 0.34f, 0.26f));
+		Kit.Marks.AddDot(P, 2.5f, FLinearColor(0.3f, 0.15f, 0.1f));
+		Kit.Loot(Frame.World(FVector(-W * 0.3f, -D * 0.25f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
+		Kit.Loot(Frame.World(FVector(W * 0.3f, D * 0.25f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
+	}
+
+	/** A quay's gantry crane at P: four legs 30 m tall, its boom out toward Yaw's front (local -Y), the cab under it. */
+	void GantryCrane(FIronveilMapKit& Kit, const FVector2D& P, float Yaw)
+	{
+		const FMapFrame Frame(Kit.Geography.GroundAt(P), Yaw);
+		for (const FVector2D& Leg : { FVector2D(-800, -600), FVector2D(800, -600), FVector2D(-800, 600), FVector2D(800, 600) })
+		{
+			Kit.Box(Frame, EMapSurface::CraneYellow, FVector(Leg.X, Leg.Y, 1500.f), FVector(120.f, 120.f, 3000.f));
+		}
+		Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, -600.f, 3050.f), FVector(1720.f, 160.f, 200.f));
+		Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, 600.f, 3050.f), FVector(1720.f, 160.f, 200.f));
+		Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, -1500.f, 3200.f), FVector(400.f, 4400.f, 180.f));
+		Kit.Box(Frame, EMapSurface::PaintWhite, FVector(0.f, -300.f, 2800.f), FVector(300.f, 300.f, 260.f));
+		Kit.Footprint(P, FVector2D(8.6, 6.6), Yaw, FLinearColor(0.85f, 0.7f, 0.25f));
 	}
 
 	/** An old muzzle-loading cannon on its wooden carriage, the barrel toward the frame's -Y. */
@@ -552,8 +583,8 @@ namespace
 	void BuildVillage(FIronveilMapKit& Kit)
 	{
 		// In map metres. A Bengal village is homesteads in clusters (paras), each round a shared yard on its raised
-		// ground with a pond and a grove, the haat (market) where the lanes cross, a school and a mosque, and the
-		// paddy fields all round.
+		// ground with a pond and a grove, the haat (market) where the lanes cross, a school, a two-storey pakka house,
+		// and the paddy fields all round.
 		FRandomStream Random(1101);
 		const EMapSurface Roofs[] = { EMapSurface::TinRust, EMapSurface::TinGrey, EMapSurface::TinRed, EMapSurface::TinGreen, EMapSurface::TinBlue };
 		const EMapSurface Goods[] = { EMapSurface::CanvasYellow, EMapSurface::CanvasRed, EMapSurface::PlasterMint, EMapSurface::PlasterOchre };
@@ -605,30 +636,28 @@ namespace
 		School.LootSpotsPerFloor = 2;
 		School.Seed = 1102;
 		Building(Kit, School);
-		const FVector FlagFoot = Kit.Geography.GroundAt(FVector2D(214.0, 1222.0));
-		Kit.Box(EMapSurface::Metal, FlagFoot + FVector(0.f, 0.f, 400.f), FVector(10.f, 10.f, 800.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(EMapSurface::PaintGreen, FlagFoot + FVector(0.f, 60.f, 740.f), FVector(4.f, 110.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		FlagPole(Kit, FMapFrame(Kit.Geography.GroundAt(FVector2D(214.0, 1222.0)), 180.f), 800.f, EMapSurface::PaintGreen);
 
-		// The mosque: a prayer hall with a slender minaret at its corner.
-		FBuildingSpec Mosque;
-		Mosque.Center = FVector2D(312.0, 1213.0);
-		Mosque.Yaw = FaceNorth;
-		Mosque.Width = 1300.f;
-		Mosque.Depth = 1000.f;
-		Mosque.FloorHeight = 420.f;
-		Mosque.Wall = EMapSurface::PlasterWhite;
-		Mosque.Trim = EMapSurface::PaintGreen;
-		Mosque.RoofKind = FBuildingSpec::ERoof::Flat;
-		Mosque.Loot = ELootTier::Basic;
-		Mosque.LootTheme = ELootTheme::Residential;
-		Mosque.Seed = 1103;
-		Mosque.Plan = FBuildingSpec::EPlan::Open;
-		Mosque.Use = FBuildingSpec::EUse::Worship;
-		Building(Kit, Mosque);
-		const FVector Minaret = Kit.Geography.GroundAt(FVector2D(319.0, 1219.0));
-		Kit.Cylinder(EMapSurface::PlasterWhite, Minaret + FVector(0.f, 0.f, 750.f), 220.f, 1500.f);
-		Kit.Cylinder(EMapSurface::PaintGreen, Minaret + FVector(0.f, 0.f, 1540.f), 260.f, 80.f);
-		Kit.Cylinder(EMapSurface::PlasterWhite, Minaret + FVector(0.f, 0.f, 1680.f), 120.f, 200.f);
+		// A two-storey village home in brick and render, a roof terrace with its water tanks over it.
+		FBuildingSpec VillageHome;
+		VillageHome.Label = TEXT("Village pakka house");
+		VillageHome.Center = FVector2D(312.0, 1213.0);
+		VillageHome.Yaw = FaceNorth;
+		VillageHome.Width = 1200.f;
+		VillageHome.Depth = 950.f;
+		VillageHome.Floors = 2;
+		VillageHome.FloorHeight = 310.f;
+		VillageHome.Wall = EMapSurface::PlasterMint;
+		VillageHome.Trim = EMapSurface::PlasterWhite;
+		VillageHome.RoofKind = FBuildingSpec::ERoof::Flat;
+		VillageHome.bRoofAccess = true;
+		VillageHome.bRoofTanks = true;
+		VillageHome.bDoorCanopy = true;
+		VillageHome.DoorAt = 0.5f;
+		VillageHome.Loot = ELootTier::Basic;
+		VillageHome.LootTheme = ELootTheme::Residential;
+		VillageHome.Seed = 1103;
+		Building(Kit, VillageHome);
 
 		// The paras: each a few homes of different designs facing their shared yard, a grove round them.
 		struct FHome { FVector2D Offset; float Yaw; EHouseDesign Design; };
@@ -656,11 +685,8 @@ namespace
 				++Built;
 			}
 			// The yard between them: a tube well and a haystack.
-			const FVector Well = Kit.Geography.GroundAt(Para.Yard + FVector2D(-3.0, -6.0));
-			Kit.Cylinder(EMapSurface::PaintGreen, Well + FVector(0.f, 0.f, 50.f), 14.f, 90.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
-			const FVector Hay = Kit.Geography.GroundAt(Para.Yard + FVector2D(6.0, -9.0), -10.f);
-			Kit.Cylinder(EMapSurface::Bamboo, Hay + FVector(0.f, 0.f, 120.f), 300.f, 240.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Cylinder(EMapSurface::Bamboo, Hay + FVector(0.f, 0.f, 280.f), 190.f, 90.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			TubeWell(Kit, Kit.Geography.GroundAt(Para.Yard + FVector2D(-3.0, -6.0)));
+			Haystack(Kit, Kit.Geography.GroundAt(Para.Yard + FVector2D(6.0, -9.0), -10.f), 300.f);
 			const EMapMesh Grove[] = { EMapMesh::Bamboo, EMapMesh::TreeColumn2, EMapMesh::Palm, EMapMesh::TreeBroad2, EMapMesh::Bush2, EMapMesh::Palm2, EMapMesh::TreeBroad, EMapMesh::Bamboo };
 			for (int32 Index = 0; Index < UE_ARRAY_COUNT(Grove); ++Index)
 			{
@@ -677,7 +703,7 @@ namespace
 				}
 			}
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Village: %d homes in three paras, the haat, the school and the mosque."), Built);
+		UE_LOG(LogIronveilContent, Display, TEXT("Village: %d homes in three paras, the haat, the school and the pakka house."), Built);
 	}
 
 	void BuildCantonment(FIronveilMapKit& Kit)
@@ -715,8 +741,7 @@ namespace
 				Kit.Box(Dais, EMapSurface::PaintWhite, FVector(Post.X, Post.Y, 200.f), FVector(16.f, 16.f, 280.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 			}
 			Kit.Box(Dais, EMapSurface::TinGreen, FVector(0.f, 0.f, 346.f), FVector(680.f, 380.f, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(Dais, EMapSurface::Metal, FVector(420.f, 0.f, 600.f), FVector(12.f, 12.f, 1200.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(Dais, EMapSurface::PaintGreen, FVector(420.f, -70.f, 1130.f), FVector(4.f, 130.f, 80.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			FlagPole(Kit, Dais.Child(FVector(420.f, 0.f, 0.f), 0.f), 1200.f, EMapSurface::PaintGreen);
 		}
 
 		// North of the avenue: two barracks of different ages (the old brick block and a shorter concrete one), the
@@ -818,10 +843,7 @@ namespace
 		for (const FVector2D& Nest : { FVector2D(552.0, 1360.0), FVector2D(552.0, 1386.0), FVector2D(508.0, 1442.0) })
 		{
 			const FMapFrame Frame(Kit.Geography.GroundAt(Nest), Nest.Y > 1440.0 ? FaceNorth : FaceWest);
-			for (int32 Row = 0; Row < 3; ++Row)
-			{
-				Kit.Box(Frame, EMapSurface::Sandbag, FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(420.f, 60.f, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			}
+			SandbagWall(Kit, Frame, FVector(-210.f, 0.f, 0.f), FVector(210.f, 0.f, 0.f));
 			Kit.Reserve(Nest, FVector2D(2.2, 0.5), Nest.Y > 1440.0 ? FaceNorth : FaceWest, 0.5);
 		}
 		// Rain trees along the avenue and mango trees round the officers' houses.
@@ -860,33 +882,7 @@ namespace
 		// One working yard round one bull's-trench kiln: a long oval of brick round a tall chimney, the fired bricks
 		// stacked by its arches waiting for the trucks, the clay pit the earth is dug from (flooded now, a pond), the
 		// workers' sheds and the tailoring workshop their families worked in. Nothing laid out for its own sake.
-		{
-			const FVector2D P(495.0, 898.0);
-			const float Yaw = FaceNorth;
-			const float W = 5000.f;
-			const float D = 2000.f;
-			float Lowest = 0.f;
-			const float Highest = GroundUnder(Kit, P, Yaw, W + 200.f, D + 200.f, Lowest);
-			const FVector2D World = FGeo::ToWorld2D(P);
-			const FMapFrame Frame(FVector(World.X, World.Y, Highest), Yaw);
-			const float H = 260.f;
-			TArray<FMapOpening> Arches;
-			for (float X = 400.f; X < W - 300.f; X += 800.f)
-			{
-				Arches.Add({ X, 160.f, 0.f, 200.f, false });
-			}
-			Wall(Kit, Frame, EMapSurface::BrickOld, EMapSurface::BrickOld, -W * 0.5f, W, -D * 0.5f, -40.f, H + 40.f, Arches, -1.f, 120.f);
-			Wall(Kit, Frame, EMapSurface::BrickOld, EMapSurface::BrickOld, -W * 0.5f, W, D * 0.5f, -40.f, H + 40.f, Arches, 1.f, 120.f);
-			Kit.Box(Frame, EMapSurface::BrickOld, FVector(-W * 0.5f, 0.f, H * 0.5f - 20.f), FVector(120.f, D, H + 40.f));
-			Kit.Box(Frame, EMapSurface::BrickOld, FVector(W * 0.5f, 0.f, H * 0.5f - 20.f), FVector(120.f, D, H + 40.f));
-			// The middle wall the fire runs round, with gaps to cross through.
-			Wall(Kit, Frame, EMapSurface::BrickOld, EMapSurface::BrickOld, -W * 0.5f + 300.f, W - 600.f, 0.f, -40.f, H, { { (W - 600.f) * 0.3f, 200.f, 0.f, H + 10.f, false }, { (W - 600.f) * 0.7f, 200.f, 0.f, H + 10.f, false } }, 1.f, 150.f);
-			Kit.Mesh(EMapMesh::Chimney, FTransform(FRotator::ZeroRotator, Frame.World(FVector(0.f, 0.f, -40.f))), EMapCollision::Block, EMapCull::Never);
-			Kit.Footprint(P, FVector2D(W, D) / 200.0, Yaw, FLinearColor(0.58f, 0.34f, 0.26f));
-			Kit.Marks.AddDot(P, 2.5f, FLinearColor(0.3f, 0.15f, 0.1f));
-			Kit.Loot(Frame.World(FVector(-W * 0.3f, -D * 0.25f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
-			Kit.Loot(Frame.World(FVector(W * 0.3f, D * 0.25f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
-		}
+		BrickKiln(Kit, FVector2D(495.0, 898.0), FaceNorth, Random);
 		// Fired bricks in head-high stacks by the kiln's arches, where they were drawn out and wait to be loaded: cover
 		// to stand behind, each stack its own size, none in a row with the next.
 		const FVector2D StackSpots[] = { { 453.0, 872.0 }, { 476.0, 866.0 }, { 501.0, 873.0 }, { 525.0, 867.0 }, { 541.0, 887.0 }, { 547.0, 907.0 }, { 448.0, 900.0 } };
@@ -1205,33 +1201,29 @@ namespace
 		Kit.Box(EMapSurface::Cobble, FVector(FGeo::ToWorld2D(Square), 400.f + 2.f - 10.f), FVector(TownBlockD * 100.f - 480.f, TownBlockW * 100.f - 480.f, 20.f));
 		Kit.Marks.AddRect(Square, FVector2D(TownBlockW * 0.5 - 3.0, TownBlockD * 0.5 - 3.0), 0.f, FLinearColor(0.7f, 0.66f, 0.6f));
 
-		// The town mosque fills the block west of the square, its front to the square's street.
-		FBuildingSpec Mosque;
-		Mosque.Center = FVector2D(TownX0 + TownBlockW * 0.5 + 2.0, TownY0 + TownBlockD * 1.5);
-		Mosque.Yaw = FaceEast;
-		Mosque.Width = 2000.f;
-		Mosque.Depth = 1500.f;
-		Mosque.FloorHeight = 520.f;
-		Mosque.Wall = EMapSurface::PlasterWhite;
-		Mosque.Trim = EMapSurface::PaintGreen;
-		Mosque.RoofKind = FBuildingSpec::ERoof::Flat;
-		Mosque.Loot = ELootTier::Medium;
-		Mosque.LootTheme = ELootTheme::Commercial;
-		Mosque.LootSpotsPerFloor = 2;
-		Mosque.Seed = 4700;
-		Mosque.Plan = FBuildingSpec::EPlan::Open;
-		Mosque.Use = FBuildingSpec::EUse::Worship;
-		// Its two minarets first, standing before its front corners, so its windows keep clear of them.
-		for (const float Side : { -1.f, 1.f })
-		{
-			const FVector2D At = Mosque.Center + FVector2D(8.5, Side * 6.0);
-			const FVector Foot = Kit.Geography.GroundAt(At);
-			Kit.Cylinder(EMapSurface::PlasterWhite, Foot + FVector(0.f, 0.f, 900.f), 240.f, 1800.f);
-			Kit.Cylinder(EMapSurface::PaintGreen, Foot + FVector(0.f, 0.f, 1840.f), 280.f, 80.f);
-			Kit.Cylinder(EMapSurface::PlasterWhite, Foot + FVector(0.f, 0.f, 1990.f), 130.f, 220.f);
-			Kit.Footprint(At, FVector2D(1.2), 0.f, FLinearColor(0.92f, 0.92f, 0.9f));
-		}
-		Building(Kit, Mosque);
+		// A block of flats fills the block west of the square, its front to the square's street: three floors, a flat
+		// either side of the stair on each, balconies staggered along the front, a roof terrace.
+		FBuildingSpec Flats;
+		Flats.Label = TEXT("Old Town flats");
+		Flats.Center = FVector2D(TownX0 + TownBlockW * 0.5 + 2.0, TownY0 + TownBlockD * 1.5);
+		Flats.Yaw = FaceEast;
+		Flats.Width = 2000.f;
+		Flats.Depth = 1200.f;
+		Flats.Floors = 3;
+		Flats.FloorHeight = 310.f;
+		Flats.Wall = EMapSurface::PlasterOchre;
+		Flats.Trim = EMapSurface::PlasterCream;
+		Flats.RoofKind = FBuildingSpec::ERoof::Flat;
+		Flats.bRoofAccess = true;
+		Flats.bBalconies = true;
+		Flats.bShutters = true;
+		Flats.ShutterLook = EMapSurface::PaintBlue;
+		Flats.DoorAt = 0.5f;
+		Flats.Loot = ELootTier::Medium;
+		Flats.LootTheme = ELootTheme::Residential;
+		Flats.LootSpotsPerFloor = 2;
+		Flats.Seed = 4700;
+		Building(Kit, Flats);
 
 		int32 Built = 0;
 		int32 Ruined = 0;
@@ -1245,7 +1237,7 @@ namespace
 			{
 				const bool bOuterX = BlockX == 0 || BlockX == TownBlocks - 1;
 				const bool bOuterY = BlockY == 0 || BlockY == TownBlocks - 1;
-				// The square and the mosque's block are taken.
+				// The square and the flats' block are taken.
 				if ((BlockX == 1 && BlockY == 1) || (BlockX == 0 && BlockY == 1))
 				{
 					continue;
@@ -1317,7 +1309,7 @@ namespace
 			ParkedCar(Kit, P, (bNorthSouth ? FaceNorth : FaceEast) + (Random.FRand() < 0.5f ? 0.f : 180.f), Random);
 			++Cars;
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Old Town: %d buildings, %d ruins, the mosque, the bazaar and the clock tower square, %d parked cars."), Built, Ruined, Cars);
+		UE_LOG(LogIronveilContent, Display, TEXT("Old Town: %d buildings, %d ruins, the flats, the bazaar and the clock tower square, %d parked cars."), Built, Ruined, Cars);
 	}
 
 	void BuildFort(FIronveilMapKit& Kit)
@@ -1514,60 +1506,55 @@ namespace
 			Kit.Cylinder(EMapSurface::BrickOld, Well + FVector(0.f, 0.f, 40.f), 320.f, 80.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 			Kit.Cylinder(EMapSurface::PaintBlack, Well + FVector(0.f, 0.f, 70.f), 250.f, 4.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
 		}
-		// The tomb in the north-east: a closed block with a turret at each corner and a dome on a drum, the fort's mark on
-		// the skyline.
+		// The commandant's house in the north-east: two floors of brick under a tiled roof, a chimney at each end.
 		{
-			FBuildingSpec Tomb;
-			Tomb.Center = FVector2D(1622.0, 1280.0);
-			Tomb.Yaw = FaceWest;
-			Tomb.Width = 1000.f;
-			Tomb.Depth = 1000.f;
-			Tomb.FloorHeight = 650.f;
-			Tomb.Wall = EMapSurface::PlasterCream;
-			Tomb.Trim = EMapSurface::BrickRed;
-			Tomb.RoofKind = FBuildingSpec::ERoof::Flat;
-			Tomb.bEnterable = false;
-			Tomb.Loot = ELootTier::Basic;
-			Tomb.Seed = 3810;
-			Tomb.MapColor = FLinearColor(0.85f, 0.8f, 0.7f);
-			Tomb.Plan = FBuildingSpec::EPlan::Open;
-			Tomb.Use = FBuildingSpec::EUse::Worship;
-			Building(Kit, Tomb);
-			const FVector Roof = Kit.Geography.GroundAt(Tomb.Center) + FVector(0.f, 0.f, 25.f + Tomb.FloorHeight - 5.f);
-			DomeOn(Kit, Roof, 680.f, EMapSurface::PlasterCream);
-			const FMapFrame TombFrame(Kit.Geography.GroundAt(Tomb.Center), Tomb.Yaw);
-			for (const FVector2D& Corner : { FVector2D(-1, -1), FVector2D(1, -1), FVector2D(1, 1), FVector2D(-1, 1) })
-			{
-				const FVector Foot = TombFrame.World(FVector(Corner.X * 480.f, Corner.Y * 480.f, 0.f));
-				Kit.Cylinder(EMapSurface::PlasterCream, Foot + FVector(0.f, 0.f, 450.f), 110.f, 900.f);
-				Kit.Mesh(EMapMesh::Dome, FTransform(FRotator::ZeroRotator, Foot + FVector(0.f, 0.f, 900.f), FVector(1.1f)), EMapCollision::Block, EMapCull::Prop,
-					Kit.Art.Surface(EMapSurface::PlasterCream));
-			}
+			FBuildingSpec House;
+			House.Label = TEXT("Commandant's house");
+			House.Center = FVector2D(1622.0, 1280.0);
+			House.Yaw = FaceWest;
+			House.Width = 1000.f;
+			House.Depth = 950.f;
+			House.Floors = 2;
+			House.FloorHeight = 320.f;
+			House.Wall = EMapSurface::BrickRed;
+			House.Trim = EMapSurface::PlasterCream;
+			House.Roof = EMapSurface::RoofTile;
+			House.RoofKind = FBuildingSpec::ERoof::Gable;
+			House.RoofPitch = 38.f;
+			House.Chimneys = 2;
+			House.bShutters = true;
+			House.ShutterLook = EMapSurface::WoodDark;
+			House.bDoorCanopy = true;
+			House.DoorAt = 0.5f;
+			House.Loot = ELootTier::Medium;
+			House.LootTheme = ELootTheme::Residential;
+			House.Seed = 3810;
+			House.MapColor = RoofColor(EMapSurface::RoofTile);
+			Building(Kit, House);
 		}
-		// The fort's mosque in the south-east, its door to the east, three domes over its prayer hall.
+		// The officers' quarters in the south-east, their door to the east: a row of flats off a corridor under a slate
+		// roof.
 		{
-			FBuildingSpec Mosque;
-			Mosque.Center = FVector2D(1620.0, 1222.0);
-			Mosque.Yaw = FaceEast;
-			Mosque.Width = 1600.f;
-			Mosque.Depth = 900.f;
-			Mosque.FloorHeight = 500.f;
-			Mosque.Wall = EMapSurface::PlasterWhite;
-			Mosque.Trim = EMapSurface::BrickRed;
-			Mosque.RoofKind = FBuildingSpec::ERoof::Flat;
-			Mosque.Loot = ELootTier::Medium;
-			Mosque.LootTheme = ELootTheme::Military;
-			Mosque.LootSpotsPerFloor = 2;
-			Mosque.Seed = 3820;
-			Mosque.Plan = FBuildingSpec::EPlan::Open;
-			Mosque.Use = FBuildingSpec::EUse::Worship;
-			Building(Kit, Mosque);
-			const float RoofZ = Kit.Geography.HeightAt(Mosque.Center) + 25.f + Mosque.FloorHeight - 5.f;
-			for (const double Offset : { -5.0, 0.0, 5.0 })
-			{
-				const FVector2D At = Mosque.Center + FVector2D(0.0, Offset);
-				DomeOn(Kit, FVector(FGeo::ToWorld2D(At), RoofZ), Offset == 0.0 ? 440.f : 320.f, EMapSurface::PlasterWhite);
-			}
+			FBuildingSpec Quarters;
+			Quarters.Label = TEXT("Officers' quarters");
+			Quarters.Center = FVector2D(1620.0, 1222.0);
+			Quarters.Yaw = FaceEast;
+			Quarters.Width = 1600.f;
+			Quarters.Depth = 900.f;
+			Quarters.FloorHeight = 320.f;
+			Quarters.Wall = EMapSurface::PlasterCream;
+			Quarters.Trim = EMapSurface::BrickRed;
+			Quarters.Roof = EMapSurface::RoofSlate;
+			Quarters.RoofKind = FBuildingSpec::ERoof::Gable;
+			Quarters.RoofPitch = 32.f;
+			Quarters.Chimneys = 2;
+			Quarters.DoorAt = 0.5f;
+			Quarters.Loot = ELootTier::Medium;
+			Quarters.LootTheme = ELootTheme::Residential;
+			Quarters.LootSpotsPerFloor = 2;
+			Quarters.Seed = 3820;
+			Quarters.MapColor = RoofColor(EMapSurface::RoofSlate);
+			Building(Kit, Quarters);
 		}
 		// What is left of the old barracks along the walls.
 		IronveilMapStory::Ruin(Kit, FVector2D(1545.0, 1288.0), FaceSouth, 2000.f, 700.f, 3830);
@@ -1744,17 +1731,7 @@ namespace
 		// Two gantry cranes on the quay, booms out over the water.
 		for (const double X : { 1450.0, 1530.0 })
 		{
-			const FVector Base = Kit.Geography.GroundAt(FVector2D(X, 262.0));
-			const FMapFrame Frame(Base, FaceNorth);
-			for (const FVector2D& Leg : { FVector2D(-800, -600), FVector2D(800, -600), FVector2D(-800, 600), FVector2D(800, 600) })
-			{
-				Kit.Box(Frame, EMapSurface::CraneYellow, FVector(Leg.X, Leg.Y, 1500.f), FVector(120.f, 120.f, 3000.f));
-			}
-			Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, -600.f, 3050.f), FVector(1720.f, 160.f, 200.f));
-			Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, 600.f, 3050.f), FVector(1720.f, 160.f, 200.f));
-			Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, -1500.f, 3200.f), FVector(400.f, 4400.f, 180.f));
-			Kit.Box(Frame, EMapSurface::PaintWhite, FVector(0.f, -300.f, 2800.f), FVector(300.f, 300.f, 260.f));
-			Kit.Footprint(FVector2D(X, 262.0), FVector2D(8.6, 6.6), FaceNorth, FLinearColor(0.85f, 0.7f, 0.25f));
+			GantryCrane(Kit, FVector2D(X, 262.0), FaceNorth);
 		}
 		// The yard: an apron just big enough for the container blocks, the warehouse and the office.
 		Kit.Box(EMapSurface::Concrete, FVector(FGeo::ToWorld2D(FVector2D(1487.5, 327.0)), 300.f + 2.f - 10.f), FVector(17400.f, 15500.f, 20.f));
@@ -2005,7 +1982,7 @@ namespace
 			{
 				Inland = -Inland;
 			}
-			// Under the eastern mountains the coast is a cliff into the sea, not a beach to walk out on to.
+			// Under the eastern upland the coast is rock falling into the sea, not a beach to walk out on to.
 			if (Shoreline[Index].X > 1300.0 && Shoreline[Index].Y > 480.0 && Shoreline[Index].Y < 1170.0)
 			{
 				continue;
@@ -2398,7 +2375,7 @@ namespace
 				// The copses in every wood, and the open ground between them.
 				const float Copse = FMath::PerlinNoise2D(FVector2D(P.X / 32.0 + 31.7, P.Y / 32.0 - 12.9));
 				const bool bClearing = Copse < 0.15f;
-				// The eastern mountains: their forest thins toward the tops, outcrops on the slopes.
+				// The eastern upland: its woods thin toward the tops, outcrops on the slopes.
 				const bool bMountain = P.X > 1130.0 && P.Y > 430.0 && P.Y < 1120.0 && Height > 1500.f;
 
 				EMapMesh Kind = EMapMesh::Count;
@@ -2582,7 +2559,7 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	}
 	IronveilMapCompounds::BuildPaddyPaths(Kit);
 	IronveilMapCompounds::Build(Kit);
-	// The three new places: the palace in the middle, the resort on the island's beach, the quarry in the mountains.
+	// The three new places: the palace in the middle, the resort on the island's beach, the quarry in the upland.
 	IronveilMapPalace::Build(Kit);
 	IronveilMapResort::Build(Kit);
 	IronveilMapQuarry::Build(Kit);
@@ -3021,7 +2998,7 @@ namespace
 }
 
 bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Highway, UMaterialInterface* Local, UMaterialInterface* Track,
-	TArray<IronveilMapTerrain::FTile>& OutMeshes)
+	TArray<IronveilMapTerrain::FTile>& OutMeshes, const FString& PackagePrefix)
 {
 	bool bOk = true;
 	const TArray<FGeo::FRoad>& Roads = Geography.GetRoads();
@@ -3266,7 +3243,7 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 		Report(Steep, AllSteep, TEXT("climbs steeper than a road should"), TEXT("%"), 100.f);
 		Report(Kinks, AllKinks, TEXT("changes grade suddenly"), TEXT("% of grade"), 100.f);
 		RoadsWithFaults += (Sinks.Count + Floats.Count + Steep.Count + Kinks.Count) > 0 ? 1 : 0;
-		const FString Name = FString::Printf(TEXT("/Game/Maps/BengalDelta/Roads/SM_BD_Road_%02d"), RoadIndex);
+		const FString Name = PackagePrefix + FString::Printf(TEXT("%02d"), RoadIndex);
 		UMaterialInterface* Material = Road.Kind == FGeo::FRoad::EKind::Highway ? Highway : (Road.bPaved ? Local : Track);
 		UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Name, { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::Exact,
 			FIronveilMeshCollisionShapes(), -1, /*bFullPrecisionUVs*/ true);
@@ -3276,4 +3253,48 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 	UE_LOG(LogIronveilContent, Display, TEXT("Road check: %d roads, %d points on them against the ground: %d with faults; ground through the surface at %d, verges clear of the ground at %d, too steep at %d, sudden changes of grade at %d."),
 		Roads.Num(), Samples, RoadsWithFaults, AllSinks.Count, AllFloats.Count, AllSteep.Count, AllKinks.Count);
 	return bOk;
+}
+
+void IronveilMapPlaces::AddShowcaseItems(FIronveilShowcaseList& Out)
+{
+	using IronveilMapShowcase::FaceWalk;
+	Out.Add({ TEXT("Sheds and huts"), TEXT("Hangar (barrel roof)"), FVector2D(42.0, 28.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		BigShed(Kit, Center, FaceWalk, 4000.f, 2500.f, 1000.f, EMapSurface::TinGrey, EMapSurface::TinGrey, 1400.f, 750.f, true, ELootTier::Best, 4, 6201, ELootTheme::Military);
+	} });
+	Out.Add({ TEXT("Sheds and huts"), TEXT("Warehouse (pitched roof)"), FVector2D(42.0, 19.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		BigShed(Kit, Center, FaceWalk, 4000.f, 1600.f, 800.f, EMapSurface::TinGrey, EMapSurface::TinBlue, 1000.f, 600.f, false, ELootTier::Medium, 4, 6202, ELootTheme::Warehouse);
+	} });
+	Out.Add({ TEXT("Sheds and huts"), TEXT("Bunker"), FVector2D(12.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Bunker(Kit, Center, FaceWalk, 6203); } });
+	Out.Add({ TEXT("Sheds and huts"), TEXT("Sentry box"), FVector2D(3.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { SentryBox(Kit, Center, FaceWalk); } });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Gate boom"), FVector2D(8.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { GateBoom(Kit, Center, 0.f, 640.f); } });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Wire fence with a gate"), FVector2D(24.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Sagging(6204);
+		FenceLine(Kit, Center - FVector2D(12.0, 0.0), Center + FVector2D(12.0, 0.0), 0.5, 4.0, false, &Sagging);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Wall and railing fence with a gate"), FVector2D(24.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FenceLine(Kit, Center - FVector2D(12.0, 0.0), Center + FVector2D(12.0, 0.0), 0.5, 4.0, true);
+	} });
+	Out.Add({ TEXT("Bridges and waterside"), TEXT("Raised plank walkway"), FVector2D(30.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Walkway(Kit, { Center - FVector2D(14.0, 0.0), Center + FVector2D(0.0, 1.0), Center + FVector2D(14.0, 0.0) }, 200.f, 110.f, EMapSurface::Wood, EMapSurface::WoodDark);
+	} });
+	Out.Add({ TEXT("Landmarks"), TEXT("Brick kiln and chimney"), FVector2D(54.0, 24.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6220);
+		BrickKiln(Kit, Center, 0.f, Random);
+	} });
+	Out.Add({ TEXT("Towers and masts"), TEXT("Gantry crane"), FVector2D(20.0, 40.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { GantryCrane(Kit, Center + FVector2D(0.0, 12.0), FaceWalk); } });
+	Out.Add({ TEXT("Props"), TEXT("Old cannon"), FVector2D(4.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Cannon(Kit, Center, FaceWalk); } });
+	for (int32 Look = 0; Look < 3; ++Look)
+	{
+		Out.Add({ TEXT("Vehicles, boats and aircraft"), FString::Printf(TEXT("Hatchback, look %d"), Look + 1), FVector2D(5.0, 3.0), [Look](FIronveilMapKit& Kit, const FVector2D& Center)
+		{
+			FRandomStream Random(6210 + Look);
+			ParkedCar(Kit, Center, 0.f, Random);
+		} });
+	}
 }

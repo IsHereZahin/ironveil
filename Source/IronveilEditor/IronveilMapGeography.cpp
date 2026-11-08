@@ -194,10 +194,10 @@ namespace
 	};
 
 	/**
-	 * The mountains along the east coast: a ridge of peaks and saddles from above the port to the north-east, the fort
-	 * holding the saddle in the middle. Each point: where the ridge runs and how high it stands there (cm). The land
-	 * falls gently west from it (about 230 m to the foot, never steeper than a man climbs) and steeply east into the
-	 * sea.
+	 * The eastern upland along the coast: a low ridge of rounded hills from above the port to the north-east, the fort
+	 * on the saddle in the middle, so the east of the island stands somewhat higher than the rest without mountains.
+	 * Each point: where the ridge runs and how high it rises over the land there (cm), at most about 24 m. The land
+	 * falls gently west from it (about 230 m to the foot) and more steeply east, to a rocky shore.
 	 */
 	struct FRidgePoint
 	{
@@ -205,20 +205,20 @@ namespace
 		float Height;
 	};
 	const FRidgePoint Ridge[] = {
-		{ { 1290.0, 515.0 }, 900.f },
-		{ { 1302.0, 580.0 }, 6000.f },
-		{ { 1308.0, 650.0 }, 13000.f },
-		{ { 1296.0, 730.0 }, 5000.f },
-		{ { 1288.0, 800.0 }, 4400.f },
-		{ { 1280.0, 860.0 }, 3000.f },
-		{ { 1286.0, 935.0 }, 4800.f },
-		{ { 1278.0, 1000.0 }, 11000.f },
-		{ { 1252.0, 1062.0 }, 5200.f },
-		{ { 1222.0, 1102.0 }, 900.f },
+		{ { 1290.0, 515.0 }, 500.f },
+		{ { 1302.0, 580.0 }, 1300.f },
+		{ { 1308.0, 650.0 }, 2400.f },
+		{ { 1296.0, 730.0 }, 1700.f },
+		{ { 1288.0, 800.0 }, 1500.f },
+		{ { 1280.0, 860.0 }, 1200.f },
+		{ { 1286.0, 935.0 }, 1600.f },
+		{ { 1278.0, 1000.0 }, 2200.f },
+		{ { 1252.0, 1062.0 }, 1300.f },
+		{ { 1222.0, 1102.0 }, 500.f },
 	};
 	/**
-	 * How the mountains fall west: the upper half of their height steeply (bare rock near the tops, too steep to climb
-	 * but at the saddles), the rest over long walkable foothills; east, steeply into the sea.
+	 * How the upland falls west: the upper half of its height over the first 100 m, the rest over long foothills, all of
+	 * it walkable; east, more steeply to the shore.
 	 */
 	constexpr double RidgeUpper = 100.0;
 	constexpr double RidgeWest = 230.0;
@@ -292,7 +292,7 @@ namespace
 		return MangroveCoastWeight(P) > 0.5;
 	}
 
-	/** The east coast under the mountains: rock falling straight into the sea, no beach. */
+	/** The east coast under the upland: rock falling into the sea, no beach. */
 	double RockCoastWeight(const FVector2D& P)
 	{
 		return SmoothStep(1270.0, 1330.0, P.X) * SmoothStep(430.0, 520.0, P.Y) * (1.0 - SmoothStep(1060.0, 1130.0, P.Y));
@@ -304,7 +304,7 @@ namespace
 	/**
 	 * The coast: a closed curve through these points (map metres, counter-clockwise from the south-west), so the island
 	 * is roughly round and compact, the port's quay and the ship-breaking beach run straight along the south, the
-	 * mountains meet the sea in the east and the west island's beach curves round its west side between the river's
+	 * upland meets the sea in the east and the west island's beach curves round its west side between the river's
 	 * two mouths.
 	 */
 	const FVector2D CoastPoints[] = {
@@ -447,6 +447,16 @@ FIronveilMapGeography::FIronveilMapGeography()
 	BuildHeights();
 }
 
+FIronveilMapGeography::FIronveilMapGeography(const FFlatGround& Flat) : bFlat(true), FlatHeight(Flat.Height)
+{
+	WaterIndex.Reset();
+	RoadIndex.Reset();
+	WeightGrid.Reset();
+	Roads = Flat.Roads;
+	FinishRoads();
+	BuildRoadProfiles();
+}
+
 FIronveilMapGeography::FScopedShift::FScopedShift(const FVector2D& Shift) : Previous(GMapPlaceShift)
 {
 	GMapPlaceShift = Shift;
@@ -528,6 +538,10 @@ double FIronveilMapGeography::SwampWeight(const FVector2D& Map, double Feather)
 
 double FIronveilMapGeography::SeaDistance(const FVector2D& Design) const
 {
+	if (bFlat)
+	{
+		return -1000.0;
+	}
 	const FVector2D Metres = Shifted(Design);
 	const double GX = (Metres.X + Margin) / SeaGridSpacing;
 	const double GY = (Metres.Y + Margin) / SeaGridSpacing;
@@ -709,7 +723,7 @@ void FIronveilMapGeography::BuildRoads()
 		{ 1015.0, 768.0 }, { 1015.0, 684.0 }, { 1015.0, 600.0 }, { 1022.0, 570.0 }, { 1040.0, 535.0 }, { 1060.0, 500.0 }, { 1075.0, 460.0 }, { 1084.0, 410.0 },
 		{ 1085.0, 353.0 } }, 8.0, EKind::Highway).End.Kind = EEnd::Pad;
 	//   Old Town: its ring street from the main street north of the town round its blocks and back, the lanes between
-	//   the blocks, and the cross street east out of the town and up to the fort's gate on the mountain saddle.
+	//   the blocks, and the cross street east out of the town and up to the fort's gate on the upland's saddle.
 	AddRoad({ { 1023.5, 803.0 }, { 1104.0, 797.0 }, { 1111.0, 775.0 }, { 1111.0, 600.0 }, { 919.0, 600.0 }, { 919.0, 768.0 }, { 1015.0, 768.0 } }, 5.0, EKind::Street, 9.0);
 	AddRoad({ { 919.0, 642.0 }, { 1111.0, 642.0 } }, 4.5, EKind::Street);
 	AddRoad({ { 919.0, 726.0 }, { 1111.0, 726.0 } }, 4.5, EKind::Street);
@@ -791,10 +805,11 @@ void FIronveilMapGeography::BuildRoads()
 		{ On(TeaGardens, { 1452.0, 1742.0 }), { 24.0, 28.0 }, NaturalLevel, 34.0 },
 		{ On(Sundarbans, { 420.0, 560.0 }), { 14.0, 12.0 }, 160.f, 12.0 },
 		// The new places: the palace on its raised ground, the resort behind its beach, the quarry cut into the
-		// mountain, the lighthouse on the island's point, the resort's garden.
+		// upland, the lighthouse on the island's point, the resort's garden.
 		{ IronveilMapLayout::PalaceCenter, { 77.0, 67.0 }, NaturalLevel, 22.0 },
 		{ IronveilMapLayout::ResortCenter, { 42.0, 75.0 }, NaturalLevel, 22.0 },
-		{ IronveilMapLayout::QuarryCenter, { 40.0, 35.0 }, NaturalLevel, 9.0, 0.f, FVector2D::ZeroVector, FVector2D(-40.0, 0.0) },
+		// The quarry a pit cut 7 m into the upland's flank, its banks the rock faces.
+		{ IronveilMapLayout::QuarryCenter, { 40.0, 35.0 }, NaturalLevel, 9.0, 0.f, FVector2D::ZeroVector, FVector2D::ZeroVector, 700.f },
 		{ IronveilMapLayout::LighthouseCenter, { 14.0, 14.0 }, NaturalLevel, 10.0 },
 		{ IronveilMapLayout::ResortCenter + FVector2D(5.0, 95.0), { 10.0, 10.0 }, NaturalLevel, 10.0 },
 		// The village paras' shared yards, trodden bare where their lanes end.
@@ -1278,7 +1293,7 @@ float FIronveilMapGeography::RawHeight(const FVector2D& P) const
 	// The palace's raised ground in the middle of the map: a broad flat top and gentle flanks.
 	Height += PalaceRise * RectangleWeight(P, IronveilMapLayout::PalaceCenter, PalaceTopHalf, PalaceFlank);
 
-	// The mountains along the east coast: the ridge's height, falling gently west and steeply east, roughened.
+	// The eastern upland along the coast: the ridge's height, falling gently west and more steeply east, roughened.
 	{
 		double Mountain = 0.0;
 		for (int32 Index = 0; Index + 1 < UE_ARRAY_COUNT(Ridge); ++Index)
@@ -1332,30 +1347,8 @@ float FIronveilMapGeography::NaturalHeight(const FVector2D& P) const
 	return static_cast<float>(Height);
 }
 
-void FIronveilMapGeography::BuildHeights()
+void FIronveilMapGeography::BuildRoadProfiles()
 {
-	// Areas levelled at the land's own height take it from where they stand.
-	for (FLevelledArea& Area : Levelled)
-	{
-		if (Area.Height == NaturalLevel)
-		{
-			Area.Height = RawHeight(Area.Center + Area.LevelFrom);
-		}
-	}
-
-	GridPoints = FMath::RoundToInt((MapSize + Margin * 2.0) / GridSpacing) + 1;
-	Heights.SetNumUninitialized(GridPoints * GridPoints);
-	ParallelFor(GridPoints, [this](int32 IY)
-	{
-		for (int32 IX = 0; IX < GridPoints; ++IX)
-		{
-			const FVector2D P(-Margin + IX * GridSpacing, -Margin + IY * GridSpacing);
-			Heights[IY * GridPoints + IX] = NaturalHeight(P);
-		}
-	});
-
-	// Roads: their surface follows the land, smoothed over 45 m, meets the roads it joins or crosses flush, and the land
-	// is levelled under and beside them.
 	for (FRoad& Road : Roads)
 	{
 		TArray<float> Raw;
@@ -1407,6 +1400,33 @@ void FIronveilMapGeography::BuildHeights()
 			RoadIndex.Add(Segment, Road.Width * 0.5 + 30.0);
 		}
 	}
+}
+
+void FIronveilMapGeography::BuildHeights()
+{
+	// Areas levelled at the land's own height take it from where they stand.
+	for (FLevelledArea& Area : Levelled)
+	{
+		if (Area.Height == NaturalLevel)
+		{
+			Area.Height = RawHeight(Area.Center + Area.LevelFrom) - Area.Sink;
+		}
+	}
+
+	GridPoints = FMath::RoundToInt((MapSize + Margin * 2.0) / GridSpacing) + 1;
+	Heights.SetNumUninitialized(GridPoints * GridPoints);
+	ParallelFor(GridPoints, [this](int32 IY)
+	{
+		for (int32 IX = 0; IX < GridPoints; ++IX)
+		{
+			const FVector2D P(-Margin + IX * GridSpacing, -Margin + IY * GridSpacing);
+			Heights[IY * GridPoints + IX] = NaturalHeight(P);
+		}
+	});
+
+	// Roads: their surface follows the land, smoothed over 45 m, meets the roads it joins or crosses flush, and the land
+	// is levelled under and beside them.
+	BuildRoadProfiles();
 
 	ParallelFor(GridPoints, [this](int32 IY)
 	{
@@ -1475,7 +1495,7 @@ void FIronveilMapGeography::BuildHeights()
 
 			// The coast: beaches shelving into knee-deep water for 30 m, then dropping away (the barrier stops players);
 			// at the quay deep at once, the ship-breaking beach a long tidal flat, the mangroves low mud, under the
-			// mountains rock falling into the sea.
+			// upland rock falling into the sea.
 			const double Sea = SeaDistance(P);
 			const bool bQuay = IsQuay(P);
 			const double Flat = TidalFlatWeight(P);
@@ -1596,6 +1616,10 @@ float FIronveilMapGeography::HeightAt(const FVector2D& Design) const
 
 float FIronveilMapGeography::MapHeightAt(const FVector2D& Metres) const
 {
+	if (bFlat)
+	{
+		return FlatHeight;
+	}
 	const double GX = (Metres.X + Margin) / GridSpacing;
 	const double GY = (Metres.Y + Margin) / GridSpacing;
 	const int32 IX = FMath::FloorToInt(GX);
@@ -1674,6 +1698,10 @@ float FIronveilMapGeography::RoadLift(const FRoad& Road, int32 RoadCount)
 
 FLinearColor FIronveilMapGeography::GroundWeights(const FVector2D& Design) const
 {
+	if (bFlat)
+	{
+		return FLinearColor::Transparent;
+	}
 	const FVector2D Metres = Shifted(Design);
 	const double GX = (Metres.X + Margin) / GridSpacing;
 	const double GY = (Metres.Y + Margin) / GridSpacing;

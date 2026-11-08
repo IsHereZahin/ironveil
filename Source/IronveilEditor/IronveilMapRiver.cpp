@@ -1,4 +1,5 @@
 #include "IronveilMapRiver.h"
+#include "IronveilMapShowcase.h"
 
 #include "IronveilEditorAssets.h"
 #include "IronveilMapGeography.h"
@@ -356,4 +357,33 @@ void IronveilMapRiver::BuildBanks(FIronveilMapKit& Kit)
 		}
 	}
 	UE_LOG(LogIronveilContent, Display, TEXT("River banks: %d boulders and rocks, %d pieces of driftwood."), Rocks, Logs);
+}
+
+void IronveilMapRiver::AddShowcaseItems(FIronveilShowcaseList& Out)
+{
+	using namespace IronveilMapRiverDetail;
+	// Each bridge as it spans the river, its deck along the row, standing over the flat ground at the height of a bank.
+	auto Bridge = [](FGeo::FBridge::EStyle Style, const FVector2D& Center, double Length, float Width, float Rise)
+	{
+		FGeo::FBridge Out;
+		Out.Name = Style == FGeo::FBridge::EStyle::Arch ? TEXT("Arch Bridge") : TEXT("Old Timber Bridge");
+		Out.Style = Style;
+		Out.bAlongY = false;
+		Out.Cross = Center.Y;
+		Out.RampStart = Center.X - Length * 0.5;
+		Out.DeckStart = Out.RampStart + 6.0;
+		Out.RampEnd = Center.X + Length * 0.5;
+		Out.DeckEnd = Out.RampEnd - 6.0;
+		Out.Width = Width;
+		Out.DeckHeight = Rise;
+		return Out;
+	};
+	Out.Add({ TEXT("Bridges and waterside"), TEXT("Arch bridge"), FVector2D(76.0, 18.0), [Bridge](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		ArchBridge(Kit, Bridge(FGeo::FBridge::EStyle::Arch, Center, 72.0, 1300.f, Kit.Geography.HeightAt(Center) + 25.f), 6601);
+	} });
+	Out.Add({ TEXT("Bridges and waterside"), TEXT("Old timber bridge"), FVector2D(72.0, 10.0), [Bridge](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		TimberBridge(Kit, Bridge(FGeo::FBridge::EStyle::Timber, Center, 68.0, 520.f, Kit.Geography.HeightAt(Center) + 25.f), 6602);
+	} });
 }

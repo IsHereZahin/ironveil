@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+struct FIronveilShowcaseItem;
+
 class FIronveilMapKit;
 
 /**
@@ -13,4 +15,7 @@ class FIronveilMapKit;
 namespace IronveilMapPalace
 {
 	void Build(FIronveilMapKit& Kit);
+	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */
+	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
+
 }

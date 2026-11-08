@@ -1,4 +1,5 @@
 #include "IronveilMapKit.h"
+#include "IronveilMapShowcase.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Core/IronveilCollision.h"
@@ -195,7 +196,7 @@ int32 FIronveilMapKit::AuditKeepClear() const
 			}
 		}
 	}
-	const TSet<UStaticMesh*> Plain = { Art.Mesh(EMapMesh::Cube), Art.Mesh(EMapMesh::Cylinder), Art.Mesh(EMapMesh::Prism), Art.Mesh(EMapMesh::Wedge), Art.Mesh(EMapMesh::Dome),
+	const TSet<UStaticMesh*> Plain = { Art.Mesh(EMapMesh::Cube), Art.Mesh(EMapMesh::Cylinder), Art.Mesh(EMapMesh::Prism), Art.Mesh(EMapMesh::Wedge), Art.Mesh(EMapMesh::Sphere),
 		Art.Mesh(EMapMesh::ArchEnd), Art.Mesh(EMapMesh::Rock), Art.Mesh(EMapMesh::Hull), Art.Mesh(EMapMesh::HullOpen), Art.Mesh(EMapMesh::Chimney) };
 	int32 Found = 0;
 	TSet<int32> Reported;
@@ -1296,9 +1297,7 @@ namespace IronveilMapKitDetail
 		/** A walk-in wardrobe off a suite's bedroom. */
 		Dressing,
 		/** Shelving and open floor. */
-		Store,
-		/** A bare hall for prayer. */
-		Prayer
+		Store
 	};
 
 	bool IsCirculation(ERoom Kind)
@@ -1309,8 +1308,8 @@ namespace IronveilMapKitDetail
 	const TCHAR* RoomName(ERoom Kind)
 	{
 		static const TCHAR* const Names[] = { TEXT("Hall"), TEXT("Corridor"), TEXT("GreatHall"), TEXT("Living"), TEXT("Dining"), TEXT("Kitchen"), TEXT("Bedroom"), TEXT("Bath"),
-			TEXT("Study"), TEXT("Shop"), TEXT("Workshop"), TEXT("Classroom"), TEXT("Office"), TEXT("Guest"), TEXT("Dressing"), TEXT("Store"), TEXT("Prayer") };
-		static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(ERoom::Prayer) + 1, "a name for every room");
+			TEXT("Study"), TEXT("Shop"), TEXT("Workshop"), TEXT("Classroom"), TEXT("Office"), TEXT("Guest"), TEXT("Dressing"), TEXT("Store") };
+		static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(ERoom::Store) + 1, "a name for every room");
 		return Names[static_cast<int32>(Kind)];
 	}
 
@@ -1418,8 +1417,6 @@ namespace IronveilMapKitDetail
 			return bGround && bFront ? ERoom::Office : ERoom::Guest;
 		case EUse::Store:
 			return ERoom::Store;
-		case EUse::Worship:
-			return ERoom::Prayer;
 		default:
 			break;
 		}
@@ -1691,8 +1688,8 @@ namespace IronveilMapKitDetail
 			FFloorPlan& Out = Plans[Floor];
 			const bool bGround = Floor == 0;
 
-			// Open: one room the whole floor (a shop or a workshop below, a warehouse, a prayer hall, a barn conversion's
-			// great room).
+			// Open: one room the whole floor (a shop or a workshop below, a warehouse, a barn, a barn conversion's great
+			// room).
 			const bool bOpenFloor = Plan == EPlan::Open || (Plan == EPlan::GreatRoom && (bGround || !In.bStairs));
 			if (bOpenFloor || (bGround && (In.bShopFront || In.bWorkTables)))
 			{
@@ -1708,10 +1705,6 @@ namespace IronveilMapKitDetail
 				else if (In.Use == EUse::Store)
 				{
 					Kind = ERoom::Store;
-				}
-				else if (In.Use == EUse::Worship)
-				{
-					Kind = ERoom::Prayer;
 				}
 				Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, Kind));
 				continue;
@@ -2252,6 +2245,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	const FMapFrame Frame(FVector(CenterWorld.X, CenterWorld.Y, Floor0), Spec.Yaw);
 	Kit.Footprint(Spec.Center, FVector2D(W, D) / 200.0, Spec.Yaw, Spec.MapColor);
 	const FString Name = PlaceName(Spec.Label, Spec.Center);
+	IronveilMapShowcase::RecordBuilding(InSpec, Name);
 	/** The ground under a local point, in local height (below the floor is negative). */
 	auto GroundAt = [&](const FVector2D& Local)
 	{
@@ -2332,7 +2326,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		constexpr float BackDoorHalf = 60.f;
 		const int32 Kitchens = Plans[0].Rooms.FilterByPredicate([](const FRoom& Room) { return Room.Kind == ERoom::Kitchen; }).Num();
 		const ERoom Wanted[] = { ERoom::Hall, ERoom::GreatHall, ERoom::Kitchen, ERoom::Living, ERoom::Dining, ERoom::Study, ERoom::Shop, ERoom::Workshop, ERoom::Store,
-			ERoom::Office, ERoom::Classroom, ERoom::Prayer };
+			ERoom::Office, ERoom::Classroom };
 		for (const ERoom Kind : Wanted)
 		{
 			for (const FRoom& Room : Plans[0].Rooms)
@@ -2954,47 +2948,14 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			const float Y1 = FMath::Max(Y0, static_cast<float>(Box.Max.Y) - Margin);
 			return FVector(Random.FRandRange(X0, X1), Random.FRandRange(Y0, Y1), Z0);
 		};
-		// The pieces, each built in its own frame with its back (local +Y) to the wall it stands against.
-		auto Table = [&](const FMapFrame& At, float Length, float Width2)
-		{
-			Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 74.f), FVector(Length, Width2, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			for (const FVector2D& Leg : { FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) })
-			{
-				Kit.Box(At, EMapSurface::Wood, FVector(Leg.X * (Length * 0.5f - 8.f), Leg.Y * (Width2 * 0.5f - 8.f), 36.f), FVector(6.f, 6.f, 72.f), FQuat::Identity, EMapCollision::None,
-					EMapCull::Small);
-			}
-		};
-		auto Sofa = [&](const FMapFrame& At)
-		{
-			Kit.Box(At, EMapSurface::CanvasBlue, FVector(0.f, -5.f, 22.f), FVector(200.f, 85.f, 44.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(At, EMapSurface::CanvasBlue, FVector(0.f, 33.f, 55.f), FVector(200.f, 20.f, 66.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		};
-		auto Bed = [&](const FMapFrame& At)
-		{
-			Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, -5.f, 25.f), FVector(150.f, 200.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, 100.f, 50.f), FVector(160.f, 8.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		};
-		auto Cupboard = [&](const FMapFrame& At, float Length, float Height)
-		{
-			Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, 0.f, Height * 0.5f), FVector(Length, 50.f, Height), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		};
-		auto Counter = [&](const FMapFrame& At, float Length)
-		{
-			Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, 0.f, 44.f), FVector(Length, 60.f, 88.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, -2.f, 90.f), FVector(Length + 4.f, 64.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		};
-		auto Tub = [&](const FMapFrame& At)
-		{
-			Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, 0.f, 28.f), FVector(165.f, 72.f, 56.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		};
-		auto Desk = [&](const FMapFrame& At)
-		{
-			Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 74.f), FVector(140.f, 70.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			for (const float End : { -1.f, 1.f })
-			{
-				Kit.Box(At, EMapSurface::WoodDark, FVector(End * 64.f, 0.f, 36.f), FVector(6.f, 64.f, 72.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			}
-		};
+		// The pieces (IronveilMapBuild's furniture), each in its own frame with its back (local +Y) to its wall.
+		auto Table = [&](const FMapFrame& At, float Length, float TableWidth) { FurnitureTable(Kit, At, Length, TableWidth); };
+		auto Sofa = [&](const FMapFrame& At) { FurnitureSofa(Kit, At); };
+		auto Bed = [&](const FMapFrame& At) { FurnitureBed(Kit, At); };
+		auto Cupboard = [&](const FMapFrame& At, float Length, float Height) { FurnitureCupboard(Kit, At, Length, Height); };
+		auto Counter = [&](const FMapFrame& At, float Length) { FurnitureCounter(Kit, At, Length); };
+		auto Tub = [&](const FMapFrame& At) { FurnitureTub(Kit, At); };
+		auto Desk = [&](const FMapFrame& At) { FurnitureDesk(Kit, At); };
 		if (Plans.IsValidIndex(Floor))
 		{
 			for (const FRoom& Room : Plans[Floor].Rooms)
@@ -3376,6 +3337,126 @@ EMapSurface IronveilMapBuild::RoofLookAlong(EMapSurface Roof, const FMapFrame& F
 	}
 }
 
+void IronveilMapBuild::SandbagStack(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float LocalYaw, int32 Rows)
+{
+	for (int32 Row = 0; Row < Rows; ++Row)
+	{
+		Kit.Box(Frame, EMapSurface::Sandbag, Local + FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(100.f, 50.f, 30.f), FQuat(FVector::UpVector, FMath::DegreesToRadians(LocalYaw)),
+			EMapCollision::Block, EMapCull::Prop);
+	}
+}
+
+void IronveilMapBuild::SandbagWall(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, int32 Rows)
+{
+	const FVector Along = To - From;
+	const float Length = static_cast<float>(Along.Size2D());
+	if (Length < 1.f)
+	{
+		return;
+	}
+	const int32 Bags = FMath::Max(1, FMath::RoundToInt(Length / 100.f));
+	const float Bag = Length / Bags;
+	const FQuat Turn(FVector::UpVector, FMath::Atan2(static_cast<float>(Along.Y), static_cast<float>(Along.X)));
+	const FVector Dir = Along / Length;
+	for (int32 Row = 0; Row < Rows; ++Row)
+	{
+		// Every other row half a bag along, as bags are laid; its ends trimmed to the wall's.
+		const float Offset = Row % 2 ? Bag * 0.5f : 0.f;
+		for (int32 Index = 0; Index <= Bags; ++Index)
+		{
+			const float A = FMath::Clamp(Index * Bag - Offset, 0.f, Length);
+			const float B = FMath::Clamp((Index + 1) * Bag - Offset, 0.f, Length);
+			if (B - A < 20.f)
+			{
+				continue;
+			}
+			Kit.Box(Frame, EMapSurface::Sandbag, From + Dir * ((A + B) * 0.5f) + FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(B - A - 4.f, 50.f, 30.f), Turn, EMapCollision::Block,
+				EMapCull::Prop);
+		}
+	}
+}
+
+void IronveilMapBuild::SandbagArc(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float Radius, int32 Bags, float FacingYaw)
+{
+	for (int32 Bag = 0; Bag < Bags; ++Bag)
+	{
+		const float Angle = FacingYaw - 70.f + 140.f * Bag / FMath::Max(Bags - 1, 1);
+		const float Radians = FMath::DegreesToRadians(Angle);
+		const FVector Spot = Local + FVector(FMath::Cos(Radians), FMath::Sin(Radians), 0.f) * Radius;
+		// Each stack on the ground where it stands, sunk a little so none shows daylight under it on a slope.
+		const FVector Ground = Kit.Geography.GroundAt(FIronveilMapGeography::FromWorld2D(FVector2D(Frame.World(Spot))), -4.f);
+		SandbagStack(Kit, FMapFrame(Ground, Frame.Rotation().Rotator().Yaw), FVector::ZeroVector, Angle + 90.f);
+	}
+}
+
+void IronveilMapBuild::FlagPole(FIronveilMapKit& Kit, const FMapFrame& At, float Height, EMapSurface FlagLook)
+{
+	Kit.Box(At, EMapSurface::Metal, FVector(0.f, 0.f, Height * 0.5f), FVector(12.f, 12.f, Height), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	Kit.Box(At, EMapSurface::Metal, FVector(0.f, 0.f, Height + 6.f), FVector(20.f, 20.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	Kit.Box(At, FlagLook, FVector(0.f, -66.f, Height - 70.f), FVector(4.f, 120.f, 76.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+}
+
+void IronveilMapBuild::Haystack(FIronveilMapKit& Kit, const FVector& Ground, float Size)
+{
+	Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.4f), Size, Size * 0.8f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.95f), Size * 0.65f, Size * 0.3f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	Kit.Cylinder(EMapSurface::WoodDark, Ground + FVector(0.f, 0.f, Size * 1.15f), 12.f, 120.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
+}
+
+void IronveilMapBuild::TubeWell(FIronveilMapKit& Kit, const FVector& Ground)
+{
+	Kit.Box(EMapSurface::Concrete, Ground + FVector(0.f, 0.f, 4.f), FVector(160.f, 160.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	Kit.Cylinder(EMapSurface::PaintGreen, Ground + FVector(0.f, 0.f, 50.f), 14.f, 90.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	Kit.Box(EMapSurface::PaintGreen, Ground + FVector(0.f, 25.f, 92.f), FVector(10.f, 60.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+}
+
+void IronveilMapBuild::FurnitureTable(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Width)
+{
+	Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 74.f), FVector(Length, Width, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	for (const FVector2D& Leg : { FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) })
+	{
+		Kit.Box(At, EMapSurface::Wood, FVector(Leg.X * (Length * 0.5f - 8.f), Leg.Y * (Width * 0.5f - 8.f), 36.f), FVector(6.f, 6.f, 72.f), FQuat::Identity, EMapCollision::None,
+			EMapCull::Small);
+	}
+}
+
+void IronveilMapBuild::FurnitureSofa(FIronveilMapKit& Kit, const FMapFrame& At)
+{
+	Kit.Box(At, EMapSurface::CanvasBlue, FVector(0.f, -5.f, 22.f), FVector(200.f, 85.f, 44.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	Kit.Box(At, EMapSurface::CanvasBlue, FVector(0.f, 33.f, 55.f), FVector(200.f, 20.f, 66.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+}
+
+void IronveilMapBuild::FurnitureBed(FIronveilMapKit& Kit, const FMapFrame& At)
+{
+	Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, -5.f, 25.f), FVector(150.f, 200.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, 100.f, 50.f), FVector(160.f, 8.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+}
+
+void IronveilMapBuild::FurnitureCupboard(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Height)
+{
+	Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, 0.f, Height * 0.5f), FVector(Length, 50.f, Height), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+}
+
+void IronveilMapBuild::FurnitureCounter(FIronveilMapKit& Kit, const FMapFrame& At, float Length)
+{
+	Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, 0.f, 44.f), FVector(Length, 60.f, 88.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, -2.f, 90.f), FVector(Length + 4.f, 64.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+}
+
+void IronveilMapBuild::FurnitureTub(FIronveilMapKit& Kit, const FMapFrame& At)
+{
+	Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, 0.f, 28.f), FVector(165.f, 72.f, 56.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+}
+
+void IronveilMapBuild::FurnitureDesk(FIronveilMapKit& Kit, const FMapFrame& At)
+{
+	Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 74.f), FVector(140.f, 70.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	for (const float End : { -1.f, 1.f })
+	{
+		Kit.Box(At, EMapSurface::WoodDark, FVector(End * 64.f, 0.f, 36.f), FVector(6.f, 64.f, 72.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	}
+}
+
 void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThicknessCm,
 	bool bFlushMinX, bool bFlushMaxX, bool bFlushMinY, bool bFlushMaxY)
 {
@@ -3732,4 +3813,112 @@ void IronveilMapBuild::Container(FIronveilMapKit& Kit, const FVector& Base, floa
 	Kit.Marks.AddRect(FIronveilMapGeography::FromWorld2D(FVector2D(Base)), FVector2D(3.03, 1.22), 90.f - Yaw,
 		Look == EMapSurface::ContainerRed ? FLinearColor(0.7f, 0.25f, 0.2f) : (Look == EMapSurface::ContainerBlue ? FLinearColor(0.3f, 0.45f, 0.7f) :
 		(Look == EMapSurface::ContainerGreen ? FLinearColor(0.3f, 0.6f, 0.35f) : (Look == EMapSurface::ContainerOrange ? FLinearColor(0.9f, 0.55f, 0.2f) : FLinearColor(0.6f, 0.62f, 0.65f)))));
+}
+
+void IronveilMapBuild::AddShowcaseItems(FIronveilShowcaseList& Out)
+{
+	using IronveilMapShowcase::FaceWalk;
+	auto Frame = [](const FIronveilMapKit& Kit, const FVector2D& Center) { return FMapFrame(Kit.Geography.GroundAt(Center), FaceWalk); };
+	struct FShed
+	{
+		const TCHAR* Name;
+		float Width;
+		float Depth;
+		float Height;
+		EMapSurface Roof;
+		EMapSurface Posts;
+		EShedUse Use;
+	};
+	const FShed Sheds[] = {
+		{ TEXT("Open shed: cattle"), 900.f, 520.f, 260.f, EMapSurface::TinRust, EMapSurface::Bamboo, EShedUse::Cattle },
+		{ TEXT("Open shed: tea stall"), 500.f, 360.f, 240.f, EMapSurface::TinBlue, EMapSurface::Bamboo, EShedUse::Stall },
+		{ TEXT("Open shed: workers' shed"), 800.f, 500.f, 280.f, EMapSurface::TinGrey, EMapSurface::WoodDark, EShedUse::Workshop },
+		{ TEXT("Open shed: shelter"), 600.f, 220.f, 240.f, EMapSurface::TinGrey, EMapSurface::Metal, EShedUse::Shelter },
+	};
+	for (const FShed& Shed : Sheds)
+	{
+		Out.Add({ TEXT("Sheds and huts"), Shed.Name, FVector2D(Shed.Width / 100.0 + 2.0, Shed.Depth / 100.0 + 3.0), [Shed](FIronveilMapKit& Kit, const FVector2D& Center)
+		{
+			OpenShed(Kit, Center, FaceWalk, Shed.Width, Shed.Depth, Shed.Height, Shed.Roof, Shed.Posts, Shed.Use, 6100);
+		} });
+	}
+	Out.Add({ TEXT("Towers and masts"), TEXT("Stair tower, concrete"), FVector2D(8.0, 8.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		StairTower(Kit, Center, 0.f, 1200.f, EMapSurface::Concrete, EMapSurface::TinRust, ELootTier::Good, 6110);
+	} });
+	Out.Add({ TEXT("Towers and masts"), TEXT("Stair tower, timber"), FVector2D(8.0, 8.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		StairTower(Kit, Center, 0.f, 1500.f, EMapSurface::Wood, EMapSurface::TinGreen, ELootTier::Medium, 6111);
+	} });
+	for (int32 Seed = 0; Seed < 3; ++Seed)
+	{
+		Out.Add({ TEXT("Vehicles, boats and aircraft"), FString::Printf(TEXT("Truck, look %d"), Seed + 1), FVector2D(10.0, 4.0), [Seed](FIronveilMapKit& Kit, const FVector2D& Center)
+		{
+			Vehicle(Kit, Kit.Geography.GroundAt(Center), 0.f, false, 6120 + Seed);
+		} });
+	}
+	for (int32 Seed = 0; Seed < 2; ++Seed)
+	{
+		Out.Add({ TEXT("Vehicles, boats and aircraft"), FString::Printf(TEXT("Bus, look %d"), Seed + 1), FVector2D(12.0, 4.0), [Seed](FIronveilMapKit& Kit, const FVector2D& Center)
+		{
+			Vehicle(Kit, Kit.Geography.GroundAt(Center), 0.f, true, 6130 + Seed);
+		} });
+	}
+	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Cycle rickshaw"), FVector2D(3.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Rickshaw(Kit, Kit.Geography.GroundAt(Center), 0.f, 6140);
+	} });
+	for (const EMapSurface Look : { EMapSurface::ContainerRed, EMapSurface::ContainerBlue, EMapSurface::ContainerGreen, EMapSurface::ContainerOrange, EMapSurface::ContainerGrey })
+	{
+		Out.Add({ TEXT("Props"), TEXT("Shipping container"), FVector2D(7.0, 3.5), [Look](FIronveilMapKit& Kit, const FVector2D& Center)
+		{
+			Container(Kit, Kit.Geography.GroundAt(Center), 0.f, Look);
+		} });
+	}
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Stair, railed both sides"), FVector2D(7.0, 4.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Stairs(Kit, Frame(Kit, Center), FVector(-250.f, 0.f, 0.f), 300.f, 180.f, EMapSurface::Concrete, 20.f, 28.f, EStairRail::Both, EMapSurface::Metal, ERailStyle::Posts);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Stair, brick parapets"), FVector2D(7.0, 4.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Stairs(Kit, Frame(Kit, Center), FVector(-250.f, 0.f, 0.f), 300.f, 180.f, EMapSurface::BrickOld, 20.f, 28.f, EStairRail::Both, EMapSurface::BrickOld, ERailStyle::Solid);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Railing, iron"), FVector2D(8.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Railing(Kit, Frame(Kit, Center), FVector(-400.f, 0.f, 0.f), FVector(400.f, 0.f, 0.f), EMapSurface::Metal, ERailStyle::Posts);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Railing, timber"), FVector2D(8.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Railing(Kit, Frame(Kit, Center), FVector(-400.f, 0.f, 0.f), FVector(400.f, 0.f, 0.f), EMapSurface::WoodDark, ERailStyle::Posts);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Parapet, stone"), FVector2D(8.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Railing(Kit, Frame(Kit, Center), FVector(-400.f, 0.f, 0.f), FVector(400.f, 0.f, 0.f), EMapSurface::Stone, ERailStyle::Solid);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Wall with a door and a window"), FVector2D(8.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Wall(Kit, Frame(Kit, Center), EMapSurface::PlasterCream, EMapSurface::PaintWhite, -400.f, 800.f, 0.f, 0.f, 300.f,
+			{ { 220.f, 130.f, 0.f, 235.f, false }, { 560.f, 130.f, 90.f, 220.f, true } }, -1.f);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Sandbag wall"), FVector2D(6.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		SandbagWall(Kit, Frame(Kit, Center), FVector(-250.f, 0.f, 0.f), FVector(250.f, 0.f, 0.f));
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Sandbag arc"), FVector2D(6.0, 5.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		SandbagArc(Kit, Frame(Kit, Center), FVector::ZeroVector, 220.f, 9, -90.f);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Flagpole"), FVector2D(3.0, 3.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FlagPole(Kit, Frame(Kit, Center), 900.f, EMapSurface::PaintGreen); } });
+	Out.Add({ TEXT("Props"), TEXT("Haystack"), FVector2D(4.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Haystack(Kit, Kit.Geography.GroundAt(Center, -10.f), 300.f); } });
+	Out.Add({ TEXT("Props"), TEXT("Tube well"), FVector2D(3.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { TubeWell(Kit, Kit.Geography.GroundAt(Center)); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Dining table"), FVector2D(3.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureTable(Kit, Frame(Kit, Center), 200.f, 100.f); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Small table"), FVector2D(2.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureTable(Kit, Frame(Kit, Center), 120.f, 70.f); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Sofa"), FVector2D(3.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureSofa(Kit, Frame(Kit, Center)); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Bed"), FVector2D(2.5, 3.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureBed(Kit, Frame(Kit, Center)); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Wardrobe"), FVector2D(2.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 110.f, 190.f); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Shelves"), FVector2D(3.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 240.f, 200.f); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Sideboard"), FVector2D(2.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 160.f, 90.f); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Kitchen counter"), FVector2D(3.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCounter(Kit, Frame(Kit, Center), 240.f); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Bath tub"), FVector2D(2.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureTub(Kit, Frame(Kit, Center)); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Desk"), FVector2D(2.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureDesk(Kit, Frame(Kit, Center)); } });
 }

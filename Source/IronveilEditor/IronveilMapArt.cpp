@@ -1079,12 +1079,12 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		bOk &= Out.Mesh(EMapMesh::ArchEnd) != nullptr;
 	}
 	{
-		FIronveilMeshBuilder Dome;
-		Dome.AddBlob(0, FVector3f::ZeroVector, FVector3f(50.f), 3, 0.f, 91, [](const FVector3f&) { return FLinearColor::White; });
+		FIronveilMeshBuilder Sphere;
+		Sphere.AddBlob(0, FVector3f::ZeroVector, FVector3f(50.f), 3, 0.f, 91, [](const FVector3f&) { return FLinearColor::White; });
 		FIronveilMeshBuilder Low;
 		Low.AddBlob(0, FVector3f::ZeroVector, FVector3f(50.f), 2, 0.f, 91, [](const FVector3f&) { return FLinearColor::White; });
-		Out.Meshes[static_cast<int32>(EMapMesh::Dome)] = SaveMesh(TEXT("SM_BD_Dome"), Dome, &Low, Plain, EIronveilMeshCollision::Exact, {}, 0.04f);
-		bOk &= Out.Mesh(EMapMesh::Dome) != nullptr;
+		Out.Meshes[static_cast<int32>(EMapMesh::Sphere)] = SaveMesh(TEXT("SM_BD_Sphere"), Sphere, &Low, Plain, EIronveilMeshCollision::Exact, {}, 0.04f);
+		bOk &= Out.Mesh(EMapMesh::Sphere) != nullptr;
 	}
 	for (const bool bOpen : { false, true })
 	{

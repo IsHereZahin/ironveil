@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+struct FIronveilShowcaseItem;
+
 class FIronveilMapKit;
 struct FIronveilMapPlace;
 
@@ -30,4 +32,10 @@ namespace IronveilMapStory
 
 	/** The landmarks' names for the map (minor labels), world space. */
 	void AddPlaces(TArray<FIronveilMapPlace>& Places);
+	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */
+	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
+
+	/** What stands by the roads on the map, by the showcase's roads: power poles along them and a checkpoint near Near. */
+	void AddShowcaseRoadside(FIronveilMapKit& Kit, const FVector2D& Near);
+
 }

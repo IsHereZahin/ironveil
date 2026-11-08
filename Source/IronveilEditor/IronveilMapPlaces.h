@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "IronveilMapGeography.h"
 
+struct FIronveilShowcaseItem;
+
 class FIronveilMapKit;
 class FIronveilMapGeography;
 class UStaticMesh;
@@ -24,8 +26,11 @@ namespace IronveilMapPlaces
 
 	/**
 	 * Each road's surface as a mesh following the ground, with where to place it: the highway marked, the local roads and
-	 * streets plain worn asphalt, the tracks earth.
+	 * streets plain worn asphalt, the tracks earth. Each is saved as PackagePrefix and its number.
 	 */
 	bool BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Highway, UMaterialInterface* Local, UMaterialInterface* Track,
-		TArray<IronveilMapTerrain::FTile>& OutMeshes);
+		TArray<IronveilMapTerrain::FTile>& OutMeshes, const FString& PackagePrefix = TEXT("/Game/Maps/BengalDelta/Roads/SM_BD_Road_"));
+	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */
+	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
+
 }

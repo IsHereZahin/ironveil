@@ -1,4 +1,5 @@
 #include "IronveilMapHouses.h"
+#include "IronveilMapShowcase.h"
 
 #include "IronveilMapGeography.h"
 
@@ -509,6 +510,8 @@ int32 IronveilMapHouses::GardensBuilt()
 
 void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const FVector2D& Center, float Yaw, ELootTier Loot, int32 Seed, bool bGarden)
 {
+	// A house design is one object: its buildings are not recorded on their own for the showcase.
+	IronveilMapShowcase::FScopedPartOf PartOfDesign;
 	FRandomStream Random(Seed);
 	GGardenWanted = bGarden;
 	ON_SCOPE_EXIT
@@ -530,5 +533,23 @@ void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const F
 	case EHouseDesign::BarnHouse: BarnHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::Manor: Manor(Kit, Center, Yaw, Loot, Random, Seed); break;
 	default: break;
+	}
+}
+
+void IronveilMapHouses::AddShowcaseItems(FIronveilShowcaseList& Out)
+{
+	// Every design in two looks (its colours and fittings follow its seed); the manor, built once on the map, once.
+	for (int32 Index = 0; Index < static_cast<int32>(EHouseDesign::Count); ++Index)
+	{
+		const EHouseDesign Design = static_cast<EHouseDesign>(Index);
+		const int32 Looks = Design == EHouseDesign::Manor ? 1 : 2;
+		for (int32 Look = 0; Look < Looks; ++Look)
+		{
+			const FVector2D Size = HalfSize(Design) * 2.0 + FVector2D(2.0, 4.0);
+			Out.Add({ TEXT("Houses"), FString::Printf(TEXT("%s%s"), Name(Design), Look ? TEXT(", second look") : TEXT("")), Size, [Design, Index, Look](FIronveilMapKit& Kit, const FVector2D& Center)
+			{
+				Build(Kit, Design, Center, IronveilMapShowcase::FaceWalk, Design == EHouseDesign::Manor ? ELootTier::Best : ELootTier::Basic, 9000 + Index * 7 + Look * 101);
+			} });
+		}
 	}
 }
