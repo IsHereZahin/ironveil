@@ -317,8 +317,24 @@ struct FBuildingSpec
 	bool bRoofAccess = false;
 	/** Ground floor opened to the street with a shutter (Old Town shops). */
 	bool bShopFront = false;
-	/** Balconies on the upper floors' front. */
+	/**
+	 * Balconies on the upper floors' front: one to a floor, each with a door from the room behind it level with the
+	 * floor, their places along the front staggered floor by floor so none is ever over another.
+	 */
 	bool bBalconies = false;
+	/** With bBalconies: just one, on the first upper floor, in the middle of the front (a narrow townhouse's). */
+	bool bSingleMiddleBalcony = false;
+	/**
+	 * A door in an upper floor's front wall, X from the front's middle, level with that floor, out on to something the
+	 * caller builds there (a portico's roof) reaching Reach (cm) out from the wall at the floor's height.
+	 */
+	struct FUpperDoor
+	{
+		int32 Floor = 1;
+		float X = 0.f;
+		float Reach = 150.f;
+	};
+	TArray<FUpperDoor> UpperDoors;
 	/** Black water tanks on a flat roof. */
 	bool bRoofTanks = false;
 	/** Rows of tables (a garment factory's floors). */

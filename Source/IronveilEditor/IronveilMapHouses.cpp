@@ -229,7 +229,9 @@ namespace
 		Spec.Roof = EMapSurface::RoofTile;
 		Spec.RoofPitch = 45.f;
 		Spec.bRidgeAlongDepth = true;
+		// One balcony, on the middle floor in the middle of the front.
 		Spec.bBalconies = true;
+		Spec.bSingleMiddleBalcony = true;
 		Spec.bShutters = Random.FRand() < 0.6f;
 		Spec.ShutterLook = Pick(Random, Shutters);
 		Spec.bShopFront = Random.FRand() < 0.3f;
@@ -395,6 +397,8 @@ namespace
 		Spec.Frontage = FBuildingSpec::EFrontage::Court;
 		Spec.FrontageWidth = 2000.f;
 		Spec.FrontageDepth = 1200.f;
+		// A door from the top floor out on to the portico's roof, level with it (two floors up, 6.8 m).
+		Spec.UpperDoors.Add({ 2, 0.f, 300.f });
 		Building(Kit, Spec);
 		// Two wings at the ends, gables forward, a metre ahead of the main front.
 		for (const float Side : { -1.f, 1.f })
@@ -423,7 +427,8 @@ namespace
 			Kit.Cylinder(EMapSurface::PaintWhite, Frame.World(FVector(X, PorchY, 300.f)), 60.f, 600.f, Frame.Rotation(), EMapCollision::Block, EMapCull::Building);
 		}
 		Kit.Box(Frame, EMapSurface::PlasterWhite, FVector(0.f, PorchY + 140.f, 640.f), FVector(860.f, 340.f, 80.f));
-		// Its roof is a balcony off the top floor's windows, a stone balustrade round its three open sides.
+		// Its roof is a balcony off the top floor through the door over the portico (level with that floor, 6.8 m up), a
+		// stone balustrade round its three open sides.
 		const float BalconyFront = PorchY + 140.f - 165.f;
 		Railing(Kit, Frame, FVector(-425.f, BalconyFront, 680.f), FVector(425.f, BalconyFront, 680.f), EMapSurface::Stone, ERailStyle::Solid);
 		for (const float Side : { -1.f, 1.f })

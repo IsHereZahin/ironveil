@@ -157,6 +157,8 @@ namespace IronveilMapPalaceDetail
 		Spec.LootTheme = ELootTheme::HighValue;
 		Spec.Seed = 12001;
 		Spec.MapColor = FLinearColor(0.78f, 0.62f, 0.4f);
+		// A door from the second floor out on to the portico's roof (8 m up, 4.5 m deep), level with it.
+		Spec.UpperDoors.Add({ 2, 0.f, 400.f });
 		Building(Kit, Spec);
 
 		const FMapFrame Floor(FVector(World.X, World.Y, Ground + PodiumRise), ToNorth);
@@ -169,9 +171,9 @@ namespace IronveilMapPalaceDetail
 			Kit.Box(Floor, EMapSurface::Trim, FVector(Side * (W * 0.5f + 10.f), 0.f, Top - 25.f), FVector(30.f, D + 60.f, 34.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		}
 		// The portico: six columns two storeys tall on bases, a flat roof over them railed round as a balcony off the top
-		// floor, and a pediment over its middle.
+		// floor (its top level with that floor, a door out on to it), and a pediment over its middle.
 		const float PorticoY = -D * 0.5f - 380.f;
-		constexpr float PorticoTop = 790.f;
+		constexpr float PorticoTop = 740.f;
 		for (const float X : { -750.f, -450.f, -150.f, 150.f, 450.f, 750.f })
 		{
 			Kit.Box(Floor, EMapSurface::Stone, FVector(X, PorticoY, 20.f), FVector(100.f, 100.f, 40.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);

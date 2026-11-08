@@ -924,9 +924,9 @@ namespace IronveilMapKitDetail
 		{
 			return;
 		}
-		// Climbing to a road so steeply that it would reach into the door's clear space (from 30 cm over the floor, 2 m
-		// out): a landing only.
-		if (bToRoad && StartTop + (EndTop - StartTop) * FMath::Min(200.f / Length, 1.f) > Floor + 25.f)
+		// A road higher than the door's threshold: a landing only (a path never climbs from the foot of the steps to over
+		// the floor it serves).
+		if (bToRoad && EndTop > Floor - 3.f)
 		{
 			bToRoad = false;
 			Length = 170.f;
@@ -1355,6 +1355,47 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		}
 	}
 
+	// The upper floors' front doors: one out on to each balcony, and any the caller asks for (a portico's roof). The
+	// balconies take turns along the front, the first on the side away from the front door, so no balcony is ever over
+	// another and none over the door's canopy.
+	struct FUpperDoorway
+	{
+		int32 Floor;
+		float X;
+		/** How far out its floor reaches (cm): a walk route goes out to the middle of it. */
+		float Reach;
+		/** A balcony the kit builds (rather than the caller's roof). */
+		bool bBalcony;
+		float BalconyLength;
+	};
+	TArray<FUpperDoorway> Doorways;
+	constexpr float UpperDoorWidth = 120.f;
+	constexpr float BalconyDepth = 120.f;
+	if (Spec.bEnterable && Spec.bBalconies && W > 700.f && Spec.Floors > 1 && Spec.bSingleMiddleBalcony)
+	{
+		Doorways.Add({ 1, 0.f, BalconyDepth, true, FMath::Min(W * 0.45f, 420.f) });
+	}
+	else if (Spec.bEnterable && Spec.bBalconies && W > 700.f && Spec.Floors > 1)
+	{
+		const int32 Count = Spec.Floors - 1;
+		const int32 Slots = FMath::Max(Count, 2);
+		const float SlotWidth = W / Slots;
+		const float Length = FMath::Min(SlotWidth - 80.f, 420.f);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const int32 Slot = DoorX < 0.f ? Slots - 1 - Index : Index;
+			Doorways.Add({ Index + 1, -W * 0.5f + SlotWidth * (Slot + 0.5f), BalconyDepth, true, Length });
+		}
+	}
+	for (const FBuildingSpec::FUpperDoor& Door : Spec.UpperDoors)
+	{
+		if (Spec.bEnterable && Door.Floor >= 1 && Door.Floor < Spec.Floors)
+		{
+			Doorways.Add({ Door.Floor, Door.X, Door.Reach, false, 0.f });
+		}
+	}
+	Doorways.Sort([](const FUpperDoorway& A, const FUpperDoorway& B) { return A.X < B.X; });
+
 	// The walls' openings, storey by storey, decided before anything is placed so the furniture keeps clear of them.
 	const float WindowTop = FMath::Min(WindowHead, FH - 45.f);
 	TArray<TArray<FOpening>> FrontOpenings;
@@ -1374,6 +1415,14 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			if (bBackDoor)
 			{
 				BackKeep.Add({ BackDoorX + W * 0.5f, 120.f, 0.f, 235.f, false });
+			}
+		}
+		for (const FUpperDoorway& Doorway : Doorways)
+		{
+			if (Doorway.Floor == Floor)
+			{
+				// From the floor itself: no sill to climb.
+				FrontKeep.Add({ Doorway.X + W * 0.5f, UpperDoorWidth, 0.f, FMath::Min(225.f, FH - 45.f), false });
 			}
 		}
 		TArray<FOpening> Back = WindowRow(W, WindowSill, WindowTop, WindowWidth, BackKeep);
@@ -1536,6 +1585,14 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		{
 			Kit.Route(Name + TEXT(": in at the back door"), { bOnPodium ? Frame.World(FVector(BackDoorX, BackFace + 150.f, 0.f)) : OutsideDoor(Kit, Frame, BackDoorX, BackFace, 1.f, BackStepsRun),
 				Frame.World(FVector(BackDoorX, InnerMax.Y - 60.f, 0.f)) });
+		}
+		// Out of the room through each upper door on to its balcony or roof, level all the way.
+		for (const FUpperDoorway& Doorway : Doorways)
+		{
+			const float Z = Doorway.Floor * FH;
+			KeepPaths[Doorway.Floor].Add({ FVector2D(Doorway.X, -D * 0.5f), FVector2D(Doorway.X, InnerMin.Y + 150.f) });
+			Kit.Route(FString::Printf(TEXT("%s: out on to the %s from floor %d"), *Name, Doorway.bBalcony ? TEXT("balcony") : TEXT("portico roof"), Doorway.Floor),
+				{ Frame.World(FVector(Doorway.X, InnerMin.Y + 150.f, Z)), Frame.World(FVector(Doorway.X, -D * 0.5f - Doorway.Reach * 0.5f, Z)) });
 		}
 	}
 	/** Whether a piece of furniture over Box (local) on Floor stays out of the core, the doors, windows and the way. */
@@ -1811,15 +1868,21 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		{
 			Slab(Kit, Frame, EMapSurface::PlasterWhite, InnerMin, InnerMax, Z0 + FH - 20.f, bClimb ? Core.Well() : FBox2D(ForceInit), 2.f);
 		}
-		if (Spec.bBalconies && Floor > 0 && W > 700.f)
+		for (const FUpperDoorway& Balcony : Doorways)
 		{
-			const float Length = FMath::Min(W * 0.5f, 500.f);
-			Kit.Box(Frame, Spec.FloorLook, FVector(0.f, -D * 0.5f - 60.f, Z0 - 10.f), FVector(Length, 120.f, 20.f));
-			const float Front = -D * 0.5f - 117.f;
-			Railing(Kit, Frame, FVector(-Length * 0.5f + 3.f, Front, Z0), FVector(Length * 0.5f - 3.f, Front, Z0), EMapSurface::Metal);
+			if (!Balcony.bBalcony || Balcony.Floor != Floor)
+			{
+				continue;
+			}
+			// Its top level with the floor inside and the wall's top under the door, so a player walks straight out.
+			const float Length = Balcony.BalconyLength;
+			Kit.Box(Frame, Spec.FloorLook, FVector(Balcony.X, -D * 0.5f - BalconyDepth * 0.5f, Z0 - 10.f), FVector(Length, BalconyDepth, 20.f));
+			const float Front = -D * 0.5f - BalconyDepth + 3.f;
+			Railing(Kit, Frame, FVector(Balcony.X - Length * 0.5f + 3.f, Front, Z0), FVector(Balcony.X + Length * 0.5f - 3.f, Front, Z0), EMapSurface::Metal);
 			for (const float End : { -1.f, 1.f })
 			{
-				Railing(Kit, Frame, FVector(End * (Length * 0.5f - 3.f), Front, Z0), FVector(End * (Length * 0.5f - 3.f), -D * 0.5f - 2.f, Z0), EMapSurface::Metal);
+				const float X = Balcony.X + End * (Length * 0.5f - 3.f);
+				Railing(Kit, Frame, FVector(X, Front, Z0), FVector(X, -D * 0.5f - 2.f, Z0), EMapSurface::Metal);
 			}
 		}
 	}
@@ -1829,7 +1892,24 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	for (int32 Floor = 1; Floor < Spec.Floors; ++Floor)
 	{
 		const float Z = Floor * FH;
-		Kit.Box(Frame, Spec.Trim, FVector(0.f, -D * 0.5f, Z), FVector(W + 16.f, 16.f, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		// The front's band stops either side of an upper door, so nothing lies across its threshold.
+		float BandStart = -W * 0.5f - 8.f;
+		auto FrontBand = [&](float X0, float X1)
+		{
+			if (X1 - X0 > 1.f)
+			{
+				Kit.Box(Frame, Spec.Trim, FVector((X0 + X1) * 0.5f, -D * 0.5f, Z), FVector(X1 - X0, 16.f, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+		};
+		for (const FUpperDoorway& Doorway : Doorways)
+		{
+			if (Doorway.Floor == Floor)
+			{
+				FrontBand(BandStart, Doorway.X - UpperDoorWidth * 0.5f);
+				BandStart = Doorway.X + UpperDoorWidth * 0.5f;
+			}
+		}
+		FrontBand(BandStart, W * 0.5f + 8.f);
 		Kit.Box(Frame, Spec.Trim, FVector(0.f, D * 0.5f, Z), FVector(W + 16.f, 16.f, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		Kit.Box(Frame, Spec.Trim, FVector(-W * 0.5f, 0.f, Z), FVector(16.f, D, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		Kit.Box(Frame, Spec.Trim, FVector(W * 0.5f, 0.f, Z), FVector(16.f, D, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
