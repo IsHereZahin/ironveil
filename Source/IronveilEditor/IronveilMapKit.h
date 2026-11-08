@@ -262,6 +262,28 @@ struct FBuildingSpec
 	float Porch = 0.f;
 	/** How wide the steps up to the front door are (0: a little wider than the door). */
 	float FrontStepsWidth = 0.f;
+	/** What is laid on the ground in front of the front door, at the foot of its steps. */
+	enum class EFrontage : uint8
+	{
+		/** Nothing (a building whose door gives straight on to a yard or a platform). */
+		None,
+		/**
+		 * A paved landing as wide as the steps and a little more; where a road or lane lies a few metres in front, the
+		 * paving runs on to it and meets its surface flush. The back door gets the same.
+		 */
+		Landing,
+		/** A path the steps' width out to a garden gate FrontageDepth from the door's wall, and on to a road beyond it. */
+		Path,
+		/**
+		 * A forecourt FrontageWidth by FrontageDepth, centred on the door, its top a little over the ground with a kerb
+		 * round it, for a road that ends on it (the road's end runs just under its front edge).
+		 */
+		Court
+	};
+	EFrontage Frontage = EFrontage::Landing;
+	float FrontageWidth = 0.f;
+	float FrontageDepth = 0.f;
+	EMapSurface FrontageLook = EMapSurface::Concrete;
 	/** Where the front door stands, as a share of the width; below 0 it is chosen at random. */
 	float DoorAt = -1.f;
 	/**

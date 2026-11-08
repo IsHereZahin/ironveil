@@ -549,7 +549,7 @@ namespace
 					// Just beyond the strip kept clear along a paved road (ReserveRoads keeps 3 m past its edge), and clear of
 					// every other road (on the inside of a bend the road itself comes back close).
 					const FVector2D P = A + Along * At + Across * (Road.Width * 0.5 + 4.0);
-					if (Kit.Geography.IsWater(P, 40.f) || !Kit.IsFree(P, 0.3) || Kit.Geography.RoadDistance(P) < 3.0)
+					if (Kit.Geography.IsWater(P, 40.f) || !Kit.IsFree(P, 0.3) || Kit.Geography.RoadDistance(P) < 3.0 || Kit.NearKeepClear(P, 2.5))
 					{
 						continue;
 					}
@@ -568,6 +568,11 @@ namespace
 								Lean = 22.f;
 							}
 						}
+					}
+					// Never leaning into the clear space before a door or window.
+					if (Lean > 5.f && Lean < 80.f && Kit.NearKeepClear(P + Away * (9.2 * FMath::Sin(FMath::DegreesToRadians(Lean))), 1.5))
+					{
+						Lean = Random.FRandRange(-2.f, 2.f);
 					}
 					const float Yaw = Lean > 5.f ? YawAlong(Away) : YawAlong(Across) + Random.FRandRange(-20.f, 20.f);
 					const FMapFrame Pole(FTransform(FRotator(0.f, Yaw, 0.f).Quaternion() * FQuat(FVector::RightVector, FMath::DegreesToRadians(Lean)), Kit.Geography.GroundAt(P, -20.f)));

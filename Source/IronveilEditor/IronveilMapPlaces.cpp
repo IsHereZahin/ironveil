@@ -980,6 +980,10 @@ namespace
 		Office.Loot = ELootTier::Basic;
 		Office.LootSpotsPerFloor = 2;
 		Office.Seed = 3600;
+		// The door in the middle of the front, on to the plank walks; the back door, mirrored, meets the track from the
+		// north, whose end its landing runs on to.
+		Office.DoorAt = 0.5f;
+		Office.FrontageLook = EMapSurface::BrickRed;
 		Office.MapColor = RoofColor(Office.Roof);
 		Building(Kit, Office);
 		StairTower(Kit, FVector2D(350.0, 505.0), 15.f, 1500.f, EMapSurface::Wood, EMapSurface::TinGreen, ELootTier::Medium, 3601);
@@ -2568,17 +2572,6 @@ namespace
 	}
 
 	/**
-	 * How far a road's surface sits over the land levelled under it (cm). Where two meet, the one with the right of way
-	 * lies a little higher, so the one giving way runs under its edge rather than fighting it for the same depth. The
-	 * verges dip 14 cm, so even the highest stays under the land at its edges.
-	 */
-	float RoadLift(const FGeo::FRoad& Road, int32 RoadCount)
-	{
-		const float Class = Road.bPaved ? (Road.Width >= 7.5 ? 8.5f : (Road.Width >= 5.5 ? 7.5f : 6.5f)) : (Road.Width >= 3.5 ? 5.f : 4.5f);
-		return Class + 0.4f * (1.f - static_cast<float>(Road.Rank) / FMath::Max(RoadCount, 1));
-	}
-
-	/**
 	 * The nearest road with right of way over Road at P: how far P lies outside its tarmac (metres, negative on it,
 	 * a large number if there is none near) and the height of its surface there (cm, its lift included).
 	 */
@@ -2611,7 +2604,7 @@ namespace
 				if (Outside < Nearest)
 				{
 					Nearest = Outside;
-					OutSurface = FMath::Lerp(Other.Heights[Segment], Other.Heights[Segment + 1], static_cast<float>(T)) + RoadLift(Other, Roads.Num());
+					OutSurface = FMath::Lerp(Other.Heights[Segment], Other.Heights[Segment + 1], static_cast<float>(T)) + FGeo::RoadLift(Other, Roads.Num());
 				}
 			}
 		}
@@ -2949,7 +2942,7 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 		// on a road with the right of way it is left out, so only one surface and one set of markings shows there.
 		const TArray<FRoadRow>& Rows = AllRows[RoadIndex];
 		const FVector2D Origin = FGeo::ToWorld2D(Road.Points[0]);
-		const float Lift = RoadLift(Road, Roads.Num());
+		const float Lift = FGeo::RoadLift(Road, Roads.Num());
 		FIronveilMeshBuilder Mesh;
 		TArray<int32> Previous;
 		bool bPreviousBuried = true;

@@ -462,6 +462,11 @@ namespace IronveilMapCompoundsDetail
 		Spec.LootSpotsPerFloor = 2;
 		Spec.Seed = 8501;
 		Spec.DoorAt = 0.5f;
+		// An apron as wide as the post's front, its drive from the fort road ending on its middle.
+		Spec.Frontage = FBuildingSpec::EFrontage::Court;
+		Spec.FrontageWidth = 1300.f;
+		Spec.FrontageDepth = 800.f;
+		Spec.FrontageLook = EMapSurface::Concrete;
 		Building(Kit, Spec);
 		const FMapFrame Front(Kit.Geography.GroundAt(Spec.Center), Spec.Yaw);
 		for (int32 Bag = 0; Bag < 8; ++Bag)

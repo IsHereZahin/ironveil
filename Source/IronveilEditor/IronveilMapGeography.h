@@ -167,6 +167,17 @@ public:
 	double RiverDistance(const FVector2D& Metres) const;
 	/** Distance to the nearest road's edge in metres (negative on it). */
 	double RoadDistance(const FVector2D& Metres) const;
+	/**
+	 * The nearest road at Metres: false if there is none; how far Metres lies outside its tarmac (metres, negative on
+	 * it) and the height of its surface there (cm, the mesh's lift included), for paving that meets it flush.
+	 */
+	bool RoadSurfaceAt(const FVector2D& Metres, double& OutEdge, float& OutSurface) const;
+	/**
+	 * How far a road's surface sits over the land levelled under it (cm). Where two meet, the one with the right of
+	 * way lies a little higher, so the one giving way runs under its edge rather than fighting it for the same depth.
+	 * The verges dip 14 cm, so even the highest stays under the land at its edges.
+	 */
+	static float RoadLift(const FRoad& Road, int32 RoadCount);
 
 	/** The terrain's blend weights there: R dirt, G sand, B mud, A paddy (grass under them all). */
 	FLinearColor GroundWeights(const FVector2D& Metres) const;

@@ -51,6 +51,10 @@ namespace
 		Spec.RoofKind = FBuildingSpec::ERoof::Gable;
 		Spec.Loot = Loot;
 		Spec.Seed = Seed;
+		// A paved landing at the foot of the steps, running on to a street close in front: stone flags unless the
+		// design says otherwise.
+		Spec.Frontage = FBuildingSpec::EFrontage::Landing;
+		Spec.FrontageLook = EMapSurface::Stone;
 		return Spec;
 	}
 
@@ -104,6 +108,13 @@ namespace
 		Spec.bDoorCanopy = true;
 		Spec.DoorAt = 0.4f;
 		Spec.MapColor = TileMark;
+		// Flagstones from the steps through the garden gate.
+		if (GGardenWanted)
+		{
+			Spec.Frontage = FBuildingSpec::EFrontage::Path;
+			Spec.FrontageDepth = 415.f;
+		}
+		Spec.FrontageLook = EMapSurface::Stone;
 		Building(Kit, Spec);
 		FrontGarden(Kit, FloorFrame(Kit, House, Yaw, Spec.Width, Spec.Depth), Spec.Width, Spec.Depth, 400.f, Spec.Width * (Spec.DoorAt - 0.5f), EMapSurface::Stone, 75.f);
 	}
@@ -121,6 +132,7 @@ namespace
 		Spec.DoorAt = 0.4f;
 		Spec.LootSpotsPerFloor = 2;
 		Spec.MapColor = SlateMark;
+		Spec.FrontageLook = EMapSurface::Stone;
 		// The lean-to store stands against the east end.
 		Spec.bFlushRight = true;
 		Building(Kit, Spec);
@@ -142,6 +154,7 @@ namespace
 	{
 		const FVector2D House = Offset(Center, Yaw, 0.f, 175.f);
 		FBuildingSpec Spec = BaseSpec(House, Yaw, 1000.f, 850.f, 2, Loot, Seed);
+		Spec.FrontageLook = EMapSurface::BrickOld;
 		Spec.Wall = Pick(Random, Plasters);
 		Spec.Roof = Random.FRand() < 0.7f ? EMapSurface::RoofTile : EMapSurface::RoofSlate;
 		Spec.RoofPitch = 38.f;
@@ -151,6 +164,12 @@ namespace
 		Spec.bDoorCanopy = true;
 		Spec.DoorAt = 0.3f;
 		Spec.MapColor = Spec.Roof == EMapSurface::RoofTile ? TileMark : SlateMark;
+		// Paving from the steps through the garden gate.
+		if (GGardenWanted)
+		{
+			Spec.Frontage = FBuildingSpec::EFrontage::Path;
+			Spec.FrontageDepth = 365.f;
+		}
 		Building(Kit, Spec);
 		FrontGarden(Kit, FloorFrame(Kit, House, Yaw, Spec.Width, Spec.Depth), Spec.Width, Spec.Depth, 350.f, Spec.Width * (Spec.DoorAt - 0.5f), EMapSurface::BrickOld, 70.f);
 	}
@@ -223,6 +242,7 @@ namespace
 	void Apartments(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
 		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1800.f, 1100.f, 3, Loot, Seed);
+		Spec.FrontageLook = EMapSurface::Concrete;
 		Spec.FloorHeight = 310.f;
 		Spec.Wall = Pick(Random, { EMapSurface::PlasterWhite, EMapSurface::PlasterCream, EMapSurface::BrickRed });
 		Spec.Trim = EMapSurface::Concrete;
@@ -244,6 +264,8 @@ namespace
 		constexpr float Veranda = 250.f;
 		const FVector2D House = Offset(Center, Yaw, 0.f, Veranda * 0.5f);
 		FBuildingSpec Spec = BaseSpec(House, Yaw, W, D, 1, Loot, Seed);
+		// A red brick path, laid flat the way village paths are across the delta.
+		Spec.FrontageLook = EMapSurface::BrickRed;
 		Spec.Wall = Pick(Random, { EMapSurface::PlasterWhite, EMapSurface::PlasterCream, EMapSurface::PlasterOchre });
 		Spec.Trim = EMapSurface::WoodDark;
 		Spec.Roof = EMapSurface::RoofTile;
@@ -274,6 +296,7 @@ namespace
 		const EMapSurface Walls = Pick(Random, { EMapSurface::PlasterWhite, EMapSurface::PlasterCream });
 		const EMapSurface Shutter = Pick(Random, { EMapSurface::PaintBlue, EMapSurface::PaintGreen });
 		FBuildingSpec Main = BaseSpec(Offset(Center, Yaw, -325.f, 0.f), Yaw, 1100.f, 1000.f, 2, Loot, Seed);
+		Main.FrontageLook = EMapSurface::Cobble;
 		Main.Wall = Walls;
 		Main.Roof = EMapSurface::RoofSlate;
 		Main.RoofPitch = 35.f;
@@ -289,6 +312,7 @@ namespace
 		Building(Kit, Main);
 		// The wing on the east side, its gable end two metres ahead of the house's front.
 		FBuildingSpec Wing = BaseSpec(Offset(Center, Yaw, 550.f, -300.f), Yaw, 650.f, 800.f, 1, Loot, Seed + 1);
+		Wing.FrontageLook = EMapSurface::Cobble;
 		Wing.Wall = Walls;
 		Wing.Roof = EMapSurface::RoofSlate;
 		Wing.RoofPitch = 35.f;
@@ -307,6 +331,7 @@ namespace
 	void CornerShop(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
 		FBuildingSpec Spec = BaseSpec(Offset(Center, Yaw, 0.f, 80.f), Yaw, 1000.f, 900.f, 2, Loot, Seed);
+		Spec.FrontageLook = EMapSurface::Concrete;
 		Spec.FloorHeight = 320.f;
 		Spec.Wall = Pick(Random, { EMapSurface::BrickRed, EMapSurface::PlasterOchre, EMapSurface::PlasterCream });
 		Spec.Roof = EMapSurface::RoofTile;
@@ -337,6 +362,8 @@ namespace
 		Spec.DoorAt = 0.5f;
 		Spec.LootSpotsPerFloor = 2;
 		Spec.MapColor = SlateMark;
+		// A farm building: a stone landing on to the yard.
+		Spec.FrontageLook = EMapSurface::Stone;
 		Building(Kit, Spec);
 	}
 
@@ -346,6 +373,7 @@ namespace
 		constexpr float D = 1400.f;
 		const FVector2D House = Offset(Center, Yaw, 0.f, 165.f);
 		FBuildingSpec Spec = BaseSpec(House, Yaw, W, D, 3, ELootTier::Best, Seed);
+		Spec.FrontageLook = EMapSurface::Cobble;
 		Spec.FloorHeight = 340.f;
 		Spec.Wall = EMapSurface::Stone;
 		Spec.Trim = EMapSurface::PlasterWhite;
@@ -362,11 +390,17 @@ namespace
 		// The portico's stone floor reaches 3.4 m out; the steps up to it, as wide as the portico, go down from there.
 		Spec.Porch = 340.f;
 		Spec.FrontStepsWidth = 500.f;
+		// A forecourt centred on the portico, as wide as the space between the wings allows with room either side, for
+		// the drive that ends on it.
+		Spec.Frontage = FBuildingSpec::EFrontage::Court;
+		Spec.FrontageWidth = 2000.f;
+		Spec.FrontageDepth = 1200.f;
 		Building(Kit, Spec);
 		// Two wings at the ends, gables forward, a metre ahead of the main front.
 		for (const float Side : { -1.f, 1.f })
 		{
 			FBuildingSpec Wing = BaseSpec(Offset(House, Yaw, Side * (W * 0.5f + 500.f), -D * 0.5f + 600.f - 100.f), Yaw, 1000.f, 1200.f, 2, ELootTier::Good, Seed + (Side > 0.f ? 2 : 1));
+			Wing.FrontageLook = EMapSurface::Cobble;
 			Wing.FloorHeight = 340.f;
 			Wing.Wall = EMapSurface::Stone;
 			Wing.Roof = EMapSurface::RoofSlate;

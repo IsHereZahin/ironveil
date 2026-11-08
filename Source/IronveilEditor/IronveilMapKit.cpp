@@ -809,6 +809,138 @@ namespace IronveilMapKitDetail
 	}
 }
 
+namespace IronveilMapKitDetail
+{
+	/**
+	 * What is laid on the ground before a door (FBuildingSpec::EFrontage), from just under its bottom step outward: a
+	 * landing, a path on to a road close in front meeting its surface flush, a garden path, or a forecourt with a kerb.
+	 * One slab following the ground's fall along it, reaching well below the ground at its edges so it never floats, and
+	 * never more than a few centimetres proud of it (no vault prompt on a doorstep). Its ground is reserved, so nothing
+	 * grows or stands on it.
+	 */
+	void LayFrontage(FIronveilMapKit& Kit, const FMapFrame& Frame, const FBuildingSpec& Spec, FBuildingSpec::EFrontage Kind, float DoorX, float FaceY, float Outward,
+		float StepsRun, float StepsWidth)
+	{
+		using EFrontage = FBuildingSpec::EFrontage;
+		if (Kind == EFrontage::None)
+		{
+			return;
+		}
+		const float Floor = Frame.World(FVector::ZeroVector).Z;
+		auto Metres = [&](float X, float Y) { return FIronveilMapGeography::FromWorld2D(FVector2D(Frame.World(FVector(X, Y, 0.f)))); };
+		auto Ground = [&](float X, float Y) { return Kit.Geography.HeightAt(Metres(X, Y)); };
+		// From 10 cm under the bottom step.
+		const float Start = FaceY + Outward * FMath::Max(StepsRun - 10.f, 0.f);
+		const bool bCourt = Kind == EFrontage::Court;
+		// A garden path narrower than its gate; a landing a little wider than the steps.
+		const float Width = bCourt ? Spec.FrontageWidth : (Kind == EFrontage::Path ? 130.f : FMath::Max(StepsWidth + 60.f, 180.f));
+		// A garden path's depth counts from the door's wall, so it ends at the gate whatever the steps' length.
+		float Length = bCourt ? Spec.FrontageDepth + 10.f : (Kind == EFrontage::Path ? FMath::Max(Spec.FrontageDepth - (StepsRun - 10.f), 60.f) : 170.f);
+		// Over the ground: a forecourt a little higher, above any road's surface, so a road ending on it runs under its edge.
+		const float Lift = bCourt ? 9.f : 3.f;
+		float EndTop = 0.f;
+		bool bToRoad = false;
+		if (!bCourt)
+		{
+			// A road or lane a few metres on: run the paving on to its edge (at either side of the paving, whichever is
+			// further, so no corner of ground is left between them), stopping short of anything standing in the way.
+			const float Reach = Length + 600.f;
+			float Hit = -1.f;
+			for (float Along = 40.f; Along <= Reach; Along += 25.f)
+			{
+				bool bBlocked = false;
+				bool bOnRoad = true;
+				for (const float Side : { -0.5f, 0.f, 0.5f })
+				{
+					const FVector2D P = Metres(DoorX + Side * Width, Start + Outward * Along);
+					bOnRoad &= Kit.Geography.RoadDistance(P) <= 0.0;
+					bBlocked |= Along > 60.f && !Kit.ClearOfStructures(P, 0.25);
+				}
+				if (bBlocked)
+				{
+					break;
+				}
+				if (bOnRoad)
+				{
+					Hit = Along;
+					break;
+				}
+			}
+			if (Hit > 0.f)
+			{
+				// On a metre under the road, just below its surface: a road's end is square where its reach is round,
+				// and a street's verge lies under the paving, so the two meet with nothing between them.
+				Length = Hit + 120.f;
+				double Edge = 0.0;
+				float Surface = 0.f;
+				if (Kit.Geography.RoadSurfaceAt(Metres(DoorX, Start + Outward * Hit), Edge, Surface))
+				{
+					EndTop = Surface - 1.f;
+					bToRoad = true;
+				}
+			}
+		}
+		const float StartTop = Ground(DoorX, Start) + Lift;
+		// Ground in front as high as the floor (a house in a dip): no paving to stand at its threshold.
+		if (StartTop > Floor - 3.f)
+		{
+			return;
+		}
+		// Climbing to a road so steeply that it would reach into the door's clear space (from 30 cm over the floor, 2 m
+		// out): a landing only.
+		if (bToRoad && StartTop + (EndTop - StartTop) * FMath::Min(200.f / Length, 1.f) > Floor + 25.f)
+		{
+			bToRoad = false;
+			Length = 170.f;
+		}
+		if (!bToRoad)
+		{
+			// On ground rising in front, never above the door's clear space; the rising ground covers its far end.
+			// A forecourt as much as a path follows the ground's fall away from the door.
+			EndTop = FMath::Min(Ground(DoorX, Start + Outward * Length) + Lift, Floor + 15.f);
+		}
+		// Deep enough under its lowest corner that no edge stands clear of falling ground.
+		float LowestGround = TNumericLimits<float>::Max();
+		for (const float Side : { -0.5f, 0.5f })
+		{
+			for (const float Share : { 0.f, 0.5f, 1.f })
+			{
+				LowestGround = FMath::Min(LowestGround, Ground(DoorX + Side * Width, Start + Outward * Length * Share));
+			}
+		}
+		const float Thickness = FMath::Max(30.f, FMath::Min(StartTop, EndTop) - LowestGround + 10.f);
+		const FVector Along(0.f, Outward * Length, EndTop - StartTop);
+		const FQuat Rotation = FRotationMatrix::MakeFromYZ(Along.GetSafeNormal(), FVector::UpVector).ToQuat();
+		const FVector TopMiddle(DoorX, Start + Outward * Length * 0.5f, (StartTop + EndTop) * 0.5f - Floor);
+		const FVector Middle = TopMiddle - Rotation.RotateVector(FVector(0.f, 0.f, Thickness * 0.5f));
+		Kit.Box(Frame, Spec.FrontageLook, Middle, FVector(Width, Along.Size(), Thickness), Rotation, EMapCollision::Block, EMapCull::Prop);
+		if (bCourt)
+		{
+			// A kerb round it, a little proud of the paving.
+			constexpr float Kerb = 25.f;
+			const float HalfW = Width * 0.5f - Kerb * 0.5f;
+			const float HalfL = Along.Size() * 0.5f - Kerb * 0.5f;
+			const FVector Sides[] = { FVector(-HalfW, 0.f, 0.f), FVector(HalfW, 0.f, 0.f), FVector(0.f, -HalfL, 0.f), FVector(0.f, HalfL, 0.f) };
+			const FVector Sizes[] = { FVector(Kerb, Along.Size(), 0.f), FVector(Kerb, Along.Size(), 0.f), FVector(Width, Kerb, 0.f), FVector(Width, Kerb, 0.f) };
+			for (int32 Index = 0; Index < 4; ++Index)
+			{
+				const FVector KerbMiddle = TopMiddle + Rotation.RotateVector(Sides[Index] + FVector(0.f, 0.f, 2.f - Thickness * 0.5f));
+				Kit.Box(Frame, EMapSurface::Stone, KerbMiddle, FVector(Sizes[Index].X, Sizes[Index].Y, Thickness + 4.f), Rotation, EMapCollision::Block, EMapCull::Prop);
+			}
+		}
+		const FVector2D Centre = Metres(DoorX, Start + Outward * Length * 0.5f);
+		Kit.Reserve(Centre, FVector2D(Width / 200.0, Length / 200.0), Spec.Yaw, 0.3);
+		if (bCourt || bToRoad)
+		{
+			// The forecourts and the paths that meet a road, for checking each one (pictures from the log).
+			const FVector Door = Frame.World(FVector(DoorX, FaceY, 0.f));
+			const FVector Out = Frame.World(FVector(DoorX, FaceY + Outward * 100.f, 0.f)) - Door;
+			UE_LOG(LogIronveilContent, Display, TEXT("Frontage: %s %s at world (%.0f, %.0f) facing (%.3f, %.3f), %.1f by %.1f m, height %.0f."), *Spec.Label,
+				bCourt ? TEXT("court") : TEXT("path to a road"), Door.X, Door.Y, Out.X / 100.f, Out.Y / 100.f, Width / 100.f, Length / 100.f, StartTop);
+		}
+	}
+}
+
 float IronveilMapBuild::DoorSteps(FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float FaceY, float Outward, float Width, EMapSurface Look)
 {
 	using namespace IronveilMapKitDetail;
@@ -1159,6 +1291,16 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		if (bBackDoor)
 		{
 			BackStepsRun = DoorSteps(Kit, Frame, BackDoorX, BackFace, 1.f, 220.f, Spec.FloorLook);
+		}
+	}
+	if (Spec.bEnterable && !bOnPodium)
+	{
+		const float FrontStepsWidth = Spec.FrontStepsWidth > 0.f ? Spec.FrontStepsWidth : FrontDoorWidth + 100.f;
+		LayFrontage(Kit, Frame, Spec, Spec.Frontage, DoorX, FrontFace, -1.f, FrontStepsRun, FrontStepsWidth);
+		if (bBackDoor)
+		{
+			LayFrontage(Kit, Frame, Spec, Spec.Frontage == FBuildingSpec::EFrontage::None ? FBuildingSpec::EFrontage::None : FBuildingSpec::EFrontage::Landing, BackDoorX, BackFace,
+				1.f, BackStepsRun, 220.f);
 		}
 	}
 	if (Spec.bEnterable)

@@ -728,7 +728,7 @@ void FIronveilMapGeography::BuildRoads()
 	//   The clinic road: off the highway north past the clinic and up the tea hills, past the factory, to the manor's
 	//   forecourt.
 	AddRoad({ { 875.0, 872.0 }, { 900.0, 905.0 }, { 912.0, 945.0 }, { 920.0, 985.0 }, { 935.0, 1020.0 }, { 962.0, 1060.0 }, { 995.0, 1098.0 }, { 1030.0, 1130.0 },
-		{ 1045.0, 1150.0 }, { 1060.0, 1180.0 }, { 1085.0, 1195.0 }, { 1100.0, 1197.0 }, { 1103.0, 1216.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
+		{ 1045.0, 1150.0 }, { 1060.0, 1176.0 }, { 1082.0, 1187.0 }, { 1100.0, 1190.0 }, { 1100.0, 1206.9 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
 	//   The cantonment's avenue, off the clinic road in at its east gate to the parade ground; the village's road east
 	//   to the clinic road, south of the cantonment.
 	AddRoad({ { 1030.0, 1130.0 }, { 1005.0, 1165.0 }, { 985.0, 1195.0 }, { 960.0, 1205.0 }, { 947.0, 1205.0 }, { 791.0, 1205.0 } }, 5.5, EKind::Local).End.Kind = EEnd::Pad;
@@ -758,7 +758,7 @@ void FIronveilMapGeography::BuildRoads()
 	AddRoad({ { 428.0, 890.0 }, { 412.0, 850.0 }, { 402.0, 800.0 }, { 396.0, 772.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
 	//   The farm west of the palace and the Sundarbans' forest office, off the south road; the brick fields' yard.
 	AddRoad({ { 480.0, 592.0 }, { 470.0, 620.0 }, { 458.0, 647.0 }, { 455.0, 655.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	AddRoad({ { 438.0, 595.0 }, { 442.0, 540.0 }, { 452.0, 470.0 }, { 462.0, 400.0 }, { 468.0, 350.0 }, { 468.7, 344.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
+	AddRoad({ { 438.0, 595.0 }, { 442.0, 540.0 }, { 452.0, 470.0 }, { 462.0, 400.0 }, { 468.0, 360.0 }, { 470.0, 346.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
 	AddRoad({ { 600.0, 583.0 }, { 596.0, 545.0 }, { 590.0, 520.0 }, { 585.0, 505.0 }, { 584.0, 490.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
 	//   The farm below Old Town's south-west corner, off the south road.
 	AddRoad({ { 880.0, 570.0 }, { 880.0, 513.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
@@ -766,8 +766,8 @@ void FIronveilMapGeography::BuildRoads()
 	//   factory.
 	AddRoad({ { 935.0, 1020.0 }, { 980.0, 1018.0 }, { 1040.0, 1013.0 }, { 1087.0, 1010.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
 	AddRoad({ { 1045.0, 1150.0 }, { 1062.0, 1138.0 }, { 1100.0, 1140.0 }, { 1145.0, 1163.0 }, { 1180.0, 1186.0 } }, 3.0, EKind::Track).End.Kind = EEnd::Pad;
-	//   The police post on the fort road.
-	AddRoad({ { 1162.0, 719.0 }, { 1146.0, 733.0 }, { 1141.5, 741.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
+	//   The police post's drive off the fort road, square on to the middle of its apron.
+	AddRoad({ { 1161.5, 718.0 }, { 1146.0, 726.0 }, { 1140.0, 730.0 }, { 1140.0, 737.6 } }, 4.0, EKind::Local).End.Kind = EEnd::Pad;
 	//   The west island: north from its road to the lighthouse; south behind the resort to the old timber bridge, and on
 	//   from there to the rice mill.
 	AddRoad({ { 232.0, 888.0 }, { 230.0, 930.0 }, { 238.0, 970.0 }, { 248.0, 1003.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
@@ -1264,6 +1264,28 @@ void FIronveilMapGeography::BuildHeights()
 			}
 			Road.Heights[Index] = Sum / Count;
 		}
+		for (const bool bStart : { true, false })
+		{
+			if ((bStart ? Road.Start : Road.End).Kind != FRoad::EEnd::Pad)
+			{
+				continue;
+			}
+			const int32 EndIndex = bStart ? 0 : Raw.Num() - 1;
+			double Along = 0.0;
+			for (int32 Step = 0; Step < Raw.Num(); ++Step)
+			{
+				const int32 Index = bStart ? Step : Raw.Num() - 1 - Step;
+				if (Step > 0)
+				{
+					Along += FVector2D::Distance(Road.Points[Index], Road.Points[bStart ? Index - 1 : Index + 1]);
+				}
+				if (Along > 12.0)
+				{
+					break;
+				}
+				Road.Heights[Index] = FMath::Lerp(Road.Heights[Index], Raw[EndIndex], static_cast<float>(1.0 - SmoothStep(0.0, 12.0, Along)));
+			}
+		}
 	}
 	MatchJunctionHeights();
 	LogRoadEnds();
@@ -1502,6 +1524,24 @@ double FIronveilMapGeography::RoadDistance(const FVector2D& Design) const
 	double Edge = 0.0;
 	double T = 0.0;
 	return RoadIndex.Nearest(Shifted(Design), Edge, T) ? Edge : 1.0e6;
+}
+
+bool FIronveilMapGeography::RoadSurfaceAt(const FVector2D& Design, double& OutEdge, float& OutSurface) const
+{
+	double T = 0.0;
+	const FSegmentIndex::FSegment* Segment = RoadIndex.Nearest(Shifted(Design), OutEdge, T);
+	if (!Segment || !Roads.IsValidIndex(Segment->Owner))
+	{
+		return false;
+	}
+	OutSurface = FMath::Lerp(Segment->HeightA, Segment->HeightB, static_cast<float>(T)) + RoadLift(Roads[Segment->Owner], Roads.Num());
+	return true;
+}
+
+float FIronveilMapGeography::RoadLift(const FRoad& Road, int32 RoadCount)
+{
+	const float Class = Road.bPaved ? (Road.Width >= 7.5 ? 8.5f : (Road.Width >= 5.5 ? 7.5f : 6.5f)) : (Road.Width >= 3.5 ? 5.f : 4.5f);
+	return Class + 0.4f * (1.f - static_cast<float>(Road.Rank) / FMath::Max(RoadCount, 1));
 }
 
 FLinearColor FIronveilMapGeography::GroundWeights(const FVector2D& Design) const
