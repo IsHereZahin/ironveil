@@ -153,7 +153,7 @@ public:
 
 	/** The ground (or river and sea bed) height in cm at a point, from the heightfield. */
 	float HeightAt(const FVector2D& Metres) const;
-	/** The world location on the ground at a point, raised by Lift cm. */
+	/** The world location on the ground at a point (on a road's tarmac, its surface), raised by Lift cm. */
 	FVector GroundAt(const FVector2D& Metres, float Lift = 0.f) const;
 	/** The ground's slope there, 0 flat to 1 vertical-ish (1 - normal.Z). */
 	float SlopeAt(const FVector2D& Metres) const;
@@ -175,7 +175,7 @@ public:
 	/**
 	 * How far a road's surface sits over the land levelled under it (cm). Where two meet, the one with the right of
 	 * way lies a little higher, so the one giving way runs under its edge rather than fighting it for the same depth.
-	 * The verges dip 14 cm, so even the highest stays under the land at its edges.
+	 * The land is levelled 9 cm under it and the verges dip 34 cm, so even the highest stays under the land at its edges.
 	 */
 	static float RoadLift(const FRoad& Road, int32 RoadCount);
 
@@ -210,7 +210,12 @@ private:
 	/** Ranks the roads and decides how each end finishes (EEnd), moving ends that give way onto the other road. */
 	void FinishRoads();
 	void BuildHeights();
-	/** Where roads meet or cross, the one giving way takes the other's height and blends back to its own. */
+	/**
+	 * Fairs every road's height profile in right-of-way order: pinned where it lies on or within a shared shoulder of a
+	 * road with right of way over it (that road's height) and at an end on a pad or a bridge's ramp (the land's), the
+	 * difference at each pin spread evenly to the next, kinks relaxed out and the grade held to 15% (tracks 20%)
+	 * wherever the pins leave room.
+	 */
 	void MatchJunctionHeights();
 	/** Logs every road end (its kind, where it is and which way the road runs from it), for checking each one. */
 	void LogRoadEnds() const;

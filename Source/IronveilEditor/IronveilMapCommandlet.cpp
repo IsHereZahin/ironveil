@@ -554,7 +554,8 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		}
 		for (int32 Index = 0; Index < Roads.Num(); ++Index)
 		{
-			PlaceMesh(World, Roads[Index].Mesh, Roads[Index].Location + FVector(0.f, 0.f, 0.f), FString::Printf(TEXT("BD_Road_%02d"), Index), TEXT("BengalDelta/Roads"), false);
+			// Walked on: feet stand on the asphalt, not on the levelled ground a few centimetres under it.
+			PlaceMesh(World, Roads[Index].Mesh, Roads[Index].Location, FString::Printf(TEXT("BD_Road_%02d"), Index), TEXT("BengalDelta/Roads"), true);
 		}
 		AStaticMeshActor* WaterActor = PlaceMesh(World, Water, FVector(0.f, 0.f, FIronveilMapGeography::WaterLevel), TEXT("BD_Water"), TEXT("BengalDelta"), false);
 		WaterActor->GetStaticMeshComponent()->SetCastShadow(false);

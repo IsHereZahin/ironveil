@@ -766,8 +766,9 @@ void FIronveilMapGeography::BuildRoads()
 	//   factory.
 	AddRoad({ { 935.0, 1020.0 }, { 980.0, 1018.0 }, { 1040.0, 1013.0 }, { 1087.0, 1010.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
 	AddRoad({ { 1045.0, 1150.0 }, { 1062.0, 1138.0 }, { 1100.0, 1140.0 }, { 1145.0, 1163.0 }, { 1180.0, 1186.0 } }, 3.0, EKind::Track).End.Kind = EEnd::Pad;
-	//   The police post's drive off the fort road, square on to the middle of its apron.
-	AddRoad({ { 1161.5, 718.0 }, { 1146.0, 726.0 }, { 1140.0, 730.0 }, { 1140.0, 737.6 } }, 4.0, EKind::Local).End.Kind = EEnd::Pad;
+	//   The police post's drive off the fort road where that road is level with the post's apron, square on to its
+	//   middle.
+	AddRoad({ { 1150.5, 704.8 }, { 1144.0, 722.0 }, { 1140.0, 730.0 }, { 1140.0, 737.6 } }, 4.0, EKind::Local).End.Kind = EEnd::Pad;
 	//   The west island: north from its road to the lighthouse; south behind the resort to the old timber bridge, and on
 	//   from there to the rice mill.
 	AddRoad({ { 232.0, 888.0 }, { 230.0, 930.0 }, { 238.0, 970.0 }, { 248.0, 1003.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
@@ -1018,28 +1019,56 @@ void FIronveilMapGeography::MatchJunctionHeights()
 	for (int32 Index = 0; Index < Roads.Num(); ++Index)
 	{
 		ByRank[Roads[Index].Rank] = Index;
-		Bounds.Add(FBox2D(Roads[Index].Points).ExpandBy(Roads[Index].Width));
+		// Wide enough to find a road running beside this one within the shared shoulder.
+		Bounds.Add(FBox2D(Roads[Index].Points).ExpandBy(Roads[Index].Width + 12.0));
 	}
+	// Beyond its outermost pin a road's height returns to the land's over at least this far (metres), more for a bigger
+	// difference, so its grade never changes suddenly there.
 	constexpr double BlendLength = 25.0;
-	struct FContact
-	{
-		double Along;
-		float Height;
-	};
-	for (int32 Order = 1; Order < ByRank.Num(); ++Order)
+	// Paved roads climb at most 15%, earth tracks 20% (as hill roads and farm tracks do): local roads follow the land's
+	// shape, smoothed, rather than being engineered level through it on deep cuttings and high banks.
+	constexpr double MaxPavedGrade = 0.15;
+	constexpr double MaxTrackGrade = 0.20;
+	// A road giving way holds the other's height wherever their edges are this close (metres), so the ground between
+	// them (levelled to whichever road is nearer) never steps from one road's height to the other's in the wedge of a
+	// junction at a narrow angle; it climbs or falls on its own once clear.
+	constexpr double SharedShoulder = 5.0;
+	for (int32 Order = 0; Order < ByRank.Num(); ++Order)
 	{
 		FRoad& Road = Roads[ByRank[Order]];
+		const int32 Count = Road.Points.Num();
+		if (Count < 2)
+		{
+			continue;
+		}
+		const double MaxGrade = Road.bPaved ? MaxPavedGrade : MaxTrackGrade;
 		TArray<double> Along;
 		Along.Add(0.0);
-		for (int32 Index = 1; Index < Road.Points.Num(); ++Index)
+		for (int32 Index = 1; Index < Count; ++Index)
 		{
 			Along.Add(Along.Last() + FVector2D::Distance(Road.Points[Index - 1], Road.Points[Index]));
 		}
-		// Every point of this road on a road of higher rank, and that road's height there.
-		TArray<FContact> Contacts;
-		for (int32 Index = 0; Index < Road.Points.Num(); ++Index)
+		// Pinned heights: every point of this road on a road with right of way over it (that road's height there, final
+		// already), and an end on a pad or at a bridge's ramp (the land's own height there, which the place or the ramp
+		// was levelled to).
+		TArray<bool> bPinned;
+		TArray<float> PinHeight;
+		bPinned.Init(false, Count);
+		PinHeight.Init(0.f, Count);
+		for (const bool bStart : { true, false })
+		{
+			const FRoad::EEnd Kind = (bStart ? Road.Start : Road.End).Kind;
+			if (Kind == FRoad::EEnd::Pad || Kind == FRoad::EEnd::Bridge)
+			{
+				const int32 Index = bStart ? 0 : Count - 1;
+				bPinned[Index] = true;
+				PinHeight[Index] = HeightAt(Road.Points[Index]);
+			}
+		}
+		for (int32 Index = 0; Index < Count; ++Index)
 		{
 			const FVector2D& P = Road.Points[Index];
+			const FVector2D Heading = (Road.Points[FMath::Min(Index + 1, Count - 1)] - Road.Points[FMath::Max(Index - 1, 0)]).GetSafeNormal();
 			double Best = TNumericLimits<double>::Max();
 			float Target = 0.f;
 			for (int32 Higher = 0; Higher < Order; ++Higher)
@@ -1054,7 +1083,10 @@ void FIronveilMapGeography::MatchJunctionHeights()
 				{
 					double T = 0.0;
 					const double Distance = SegmentDistance(P, Other.Points[Segment], Other.Points[Segment + 1], T);
-					if (Distance <= Other.Width * 0.5 + 0.5 && Distance < Best)
+					// On its tarmac; and, the more nearly the two run side by side, out across the shoulder they share (a
+					// road leaving square on shares none, so its climb starts at the other's edge).
+					const double Alongside = FMath::Abs(FVector2D::DotProduct(Heading, (Other.Points[Segment + 1] - Other.Points[Segment]).GetSafeNormal()));
+					if (Distance <= Other.Width * 0.5 + 0.5 + (Road.Width * 0.5 + SharedShoulder) * Alongside && Distance < Best)
 					{
 						Best = Distance;
 						Target = FMath::Lerp(Other.Heights[Segment], Other.Heights[Segment + 1], static_cast<float>(T));
@@ -1063,26 +1095,108 @@ void FIronveilMapGeography::MatchJunctionHeights()
 			}
 			if (Best < TNumericLimits<double>::Max())
 			{
-				Contacts.Add({ Along[Index], Target });
+				bPinned[Index] = true;
+				PinHeight[Index] = Target;
 			}
 		}
-		if (Contacts.IsEmpty())
+		// The difference at each pin spread evenly to the next (a climb shared by the whole stretch, never piled into a
+		// short blend), and beyond the outermost ones fading back to the land.
+		TArray<int32> Pins;
+		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			continue;
-		}
-		for (int32 Index = 0; Index < Road.Points.Num(); ++Index)
-		{
-			const FContact* Closest = &Contacts[0];
-			for (const FContact& Contact : Contacts)
+			if (bPinned[Index])
 			{
-				if (FMath::Abs(Along[Index] - Contact.Along) < FMath::Abs(Along[Index] - Closest->Along))
+				Pins.Add(Index);
+			}
+		}
+		TArray<float>& H = Road.Heights;
+		if (!Pins.IsEmpty())
+		{
+			const TArray<float> Land = H;
+			auto Offset = [&](int32 Pin) { return static_cast<double>(PinHeight[Pin] - Land[Pin]); };
+			int32 Next = 0;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				while (Next < Pins.Num() && Pins[Next] < Index)
 				{
-					Closest = &Contact;
+					++Next;
+				}
+				const int32 After = Next < Pins.Num() ? Pins[Next] : INDEX_NONE;
+				const int32 Before = Next > 0 ? Pins[Next - 1] : INDEX_NONE;
+				double Shift = 0.0;
+				if (After == Index)
+				{
+					Shift = Offset(Index);
+				}
+				else if (Before != INDEX_NONE && After != INDEX_NONE)
+				{
+					Shift = FMath::Lerp(Offset(Before), Offset(After), (Along[Index] - Along[Before]) / FMath::Max(Along[After] - Along[Before], 0.01));
+				}
+				else
+				{
+					const int32 Pin = Before != INDEX_NONE ? Before : After;
+					const double Reach = FMath::Max(BlendLength, FMath::Abs(Offset(Pin)) / 100.0 / 0.05);
+					Shift = Offset(Pin) * (1.0 - SmoothStep(0.0, Reach, FMath::Abs(Along[Index] - Along[Pin])));
+				}
+				H[Index] = Land[Index] + static_cast<float>(Shift);
+			}
+		}
+		// Kinks relaxed out (each free point drawn toward the line between its neighbours, the pins held), and no grade
+		// over MaxGrade where the pins leave room for it; relaxed again so the limit leaves no corner of its own.
+		auto Relax = [&](int32 Passes)
+		{
+			for (int32 Pass = 0; Pass < Passes; ++Pass)
+			{
+				for (int32 Index = 1; Index + 1 < Count; ++Index)
+				{
+					if (bPinned[Index])
+					{
+						continue;
+					}
+					const double Near = FMath::Max(Along[Index] - Along[Index - 1], 0.01);
+					const double Far = FMath::Max(Along[Index + 1] - Along[Index], 0.01);
+					const double Line = (H[Index - 1] * Far + H[Index + 1] * Near) / (Near + Far);
+					H[Index] += static_cast<float>(0.5 * (Line - H[Index]));
 				}
 			}
-			const double Weight = 1.0 - SmoothStep(0.0, BlendLength, FMath::Abs(Along[Index] - Closest->Along));
-			Road.Heights[Index] = FMath::Lerp(Road.Heights[Index], Closest->Height, static_cast<float>(Weight));
+		};
+		auto LimitGrade = [&]()
+		{
+			for (int32 Index = 1; Index < Count; ++Index)
+			{
+				if (!bPinned[Index])
+				{
+					const float Rise = static_cast<float>(MaxGrade * 100.0 * (Along[Index] - Along[Index - 1]));
+					H[Index] = FMath::Clamp(H[Index], H[Index - 1] - Rise, H[Index - 1] + Rise);
+				}
+			}
+			for (int32 Index = Count - 2; Index >= 0; --Index)
+			{
+				if (!bPinned[Index])
+				{
+					const float Rise = static_cast<float>(MaxGrade * 100.0 * (Along[Index + 1] - Along[Index]));
+					H[Index] = FMath::Clamp(H[Index], H[Index + 1] - Rise, H[Index + 1] + Rise);
+				}
+			}
+		};
+		Relax(12);
+		LimitGrade();
+		Relax(6);
+		LimitGrade();
+		// How far the faired road leaves the land it crosses: cut into a rise or carried over a dip (cm).
+		float Cut = 0.f;
+		float Fill = 0.f;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const float Land = HeightAt(Road.Points[Index]);
+			Cut = FMath::Max(Cut, Land - H[Index]);
+			Fill = FMath::Max(Fill, H[Index] - Land);
 		}
+		if (Cut > 150.f || Fill > 150.f)
+		{
+			UE_LOG(LogIronveilContent, Display, TEXT("Road profile: road %d cut %.1f m into the land at most, carried %.1f m over it at most."), ByRank[Order], Cut / 100.f, Fill / 100.f);
+		}
+
 	}
 }
 
@@ -1249,42 +1363,29 @@ void FIronveilMapGeography::BuildHeights()
 		{
 			Raw.Add(HeightAt(Point));
 		}
+		// Smoothed by distance (a bell about 15 m wide either way), so a road rides over the land's small bumps.
+		TArray<double> Along;
+		Along.Add(0.0);
+		for (int32 Index = 1; Index < Road.Points.Num(); ++Index)
+		{
+			Along.Add(Along.Last() + FVector2D::Distance(Road.Points[Index - 1], Road.Points[Index]));
+		}
 		Road.Heights.SetNum(Raw.Num());
 		for (int32 Index = 0; Index < Raw.Num(); ++Index)
 		{
-			float Sum = 0.f;
-			int32 Count = 0;
-			for (int32 Offset = -4; Offset <= 4; ++Offset)
+			double Sum = 0.0;
+			double Weights = 0.0;
+			for (int32 Other = 0; Other < Raw.Num(); ++Other)
 			{
-				if (Raw.IsValidIndex(Index + Offset))
+				const double Gap = (Along[Other] - Along[Index]) / 15.0;
+				if (FMath::Abs(Gap) < 2.5)
 				{
-					Sum += Raw[Index + Offset];
-					++Count;
+					const double Weight = FMath::Exp(-Gap * Gap);
+					Sum += Raw[Other] * Weight;
+					Weights += Weight;
 				}
 			}
-			Road.Heights[Index] = Sum / Count;
-		}
-		for (const bool bStart : { true, false })
-		{
-			if ((bStart ? Road.Start : Road.End).Kind != FRoad::EEnd::Pad)
-			{
-				continue;
-			}
-			const int32 EndIndex = bStart ? 0 : Raw.Num() - 1;
-			double Along = 0.0;
-			for (int32 Step = 0; Step < Raw.Num(); ++Step)
-			{
-				const int32 Index = bStart ? Step : Raw.Num() - 1 - Step;
-				if (Step > 0)
-				{
-					Along += FVector2D::Distance(Road.Points[Index], Road.Points[bStart ? Index - 1 : Index + 1]);
-				}
-				if (Along > 12.0)
-				{
-					break;
-				}
-				Road.Heights[Index] = FMath::Lerp(Road.Heights[Index], Raw[EndIndex], static_cast<float>(1.0 - SmoothStep(0.0, 12.0, Along)));
-			}
+			Road.Heights[Index] = static_cast<float>(Sum / Weights);
 		}
 	}
 	MatchJunctionHeights();
@@ -1302,7 +1403,8 @@ void FIronveilMapGeography::BuildHeights()
 			Segment.HeightA = Road.Heights[Index];
 			Segment.HeightB = Road.Heights[Index + 1];
 			Segment.Owner = RoadIndexValue;
-			RoadIndex.Add(Segment, Road.Width * 0.5 + 12.0);
+			// Far enough out to reach the foot of the widest bank (a cut or fill of about 10 m).
+			RoadIndex.Add(Segment, Road.Width * 0.5 + 30.0);
 		}
 	}
 
@@ -1315,11 +1417,22 @@ void FIronveilMapGeography::BuildHeights()
 
 			double EdgeDistance = 0.0;
 			double T = 0.0;
+			// The road's levelled ground here and how firmly it is held against the cuts below: as far as it is levelled
+			// (fully to 5 m beyond the tarmac's edge, released by 11 m).
+			float RoadGround = 0.f;
+			double RoadHold = 0.0;
 			if (const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(P, EdgeDistance, T))
 			{
-				const float Surface = JunctionSurface(P, Road->Owner, FMath::Lerp(Road->HeightA, Road->HeightB, static_cast<float>(T))) - 4.f;
-				const double Blend = SmoothStep(2.0, 9.0, EdgeDistance);
+				const float Surface = JunctionSurface(P, Road->Owner, FMath::Lerp(Road->HeightA, Road->HeightB, static_cast<float>(T))) - 9.f;
+				// Level to 4.5 m beyond the tarmac's edge, so every terrain triangle under the road or its verges (whose
+				// corners can lie a cell's diagonal, 4.4 m, away) is level with it: no ground showing through a road cut
+				// into a slope, and no verge left in the air over a falling one. The land returns over a bank as wide as a
+				// built one would be (at least 2.5 m out for every metre of cut or fill, 6.5 m at the least), never a cliff.
+				const double Rise = FMath::Abs(static_cast<double>(Height) - static_cast<double>(Surface)) / 100.0;
+				const double Blend = SmoothStep(4.5, 4.5 + FMath::Max(6.5, 2.5 * Rise), EdgeDistance);
 				Height = static_cast<float>(FMath::Lerp(static_cast<double>(Surface), static_cast<double>(Height), Blend));
+				RoadGround = Surface;
+				RoadHold = 1.0 - SmoothStep(5.0, 11.0, EdgeDistance);
 			}
 
 			// The river: its banks (RiverBankHeight), cut below whatever the land was, except under the bridges' abutments,
@@ -1387,6 +1500,12 @@ void FIronveilMapGeography::BuildHeights()
 					const double Target = FMath::Lerp(ShoreHeight, static_cast<double>(Height), SmoothStep(0.0, Reach, -Sea));
 					Height = FMath::Min(Height, static_cast<float>(Target));
 				}
+			}
+			// A road keeps its ground: where a river bank, a pond's edge or the shore would cut under it or its shoulders,
+			// it runs on a low bank of its own instead, its verges never left standing in the air.
+			if (RoadHold > 0.0 && Height < RoadGround)
+			{
+				Height = FMath::Lerp(Height, RoadGround, static_cast<float>(RoadHold));
 			}
 		}
 	});
@@ -1499,7 +1618,16 @@ FVector FIronveilMapGeography::GroundAt(const FVector2D& Design, float Lift) con
 {
 	const FVector2D Metres = Shifted(Design);
 	const FVector2D World = MapToWorld2D(Metres);
-	return FVector(World.X, World.Y, MapHeightAt(Metres) + Lift);
+	float Ground = MapHeightAt(Metres);
+	// On a road's tarmac the ground is its surface, which is walked on (the land is levelled a few centimetres under it).
+	double Edge = 0.0;
+	double T = 0.0;
+	const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(Metres, Edge, T);
+	if (Road && Edge <= 0.0 && Roads.IsValidIndex(Road->Owner))
+	{
+		Ground = FMath::Max(Ground, FMath::Lerp(Road->HeightA, Road->HeightB, static_cast<float>(T)) + RoadLift(Roads[Road->Owner], Roads.Num()));
+	}
+	return FVector(World.X, World.Y, Ground + Lift);
 }
 
 float FIronveilMapGeography::SlopeAt(const FVector2D& Design) const

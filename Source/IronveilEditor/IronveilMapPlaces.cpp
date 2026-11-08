@@ -2246,6 +2246,44 @@ namespace
 	}
 
 	/**
+	 * Every road end to end as a walk route along its middle (a point every 10 m or so), so the walk check runs each one
+	 * as a player would: never held up by a lip, a kink or a step anywhere along it, at its ends or where it meets
+	 * another.
+	 */
+	void BuildRoadRoutes(FIronveilMapKit& Kit)
+	{
+		const TArray<FGeo::FRoad>& Roads = Kit.Geography.GetRoads();
+		static const TCHAR* const Kinds[] = { TEXT("highway"), TEXT("local road"), TEXT("street"), TEXT("track") };
+		for (int32 Index = 0; Index < Roads.Num(); ++Index)
+		{
+			const FGeo::FRoad& Road = Roads[Index];
+			TArray<FVector> Points;
+			double Since = 0.0;
+			for (int32 Point = 0; Point < Road.Points.Num(); ++Point)
+			{
+				if (Point > 0)
+				{
+					Since += FVector2D::Distance(Road.Points[Point], Road.Points[Point - 1]);
+				}
+				if (Point == 0 || Point == Road.Points.Num() - 1 || Since >= 10.0)
+				{
+					FVector OnRoad = Kit.Geography.GroundAt(Road.Points[Point]);
+					double Edge = 0.0;
+					float Surface = 0.f;
+					if (Kit.Geography.RoadSurfaceAt(Road.Points[Point], Edge, Surface))
+					{
+						OnRoad.Z = FMath::Max(static_cast<float>(OnRoad.Z), Surface);
+					}
+					Points.Add(OnRoad);
+					Since = 0.0;
+				}
+			}
+			const int32 Kind = FMath::Clamp(static_cast<int32>(Road.Kind), 0, static_cast<int32>(UE_ARRAY_COUNT(Kinds)) - 1);
+			Kit.Route(FString::Printf(TEXT("Road %d (%s, %.1f m wide): end to end"), Index, Road.bPaved ? Kinds[Kind] : TEXT("track"), Road.Width), MoveTemp(Points));
+		}
+	}
+
+	/**
 	 * Trees, palms, bamboo, mangroves, bushes and rocks over the open land, by region. Woods are laid out for play, not as
 	 * a carpet: copses of three to six trees whose crowns meet (a noise at about 32 m, a quarter of a wood's ground), open
 	 * ground between them with a lone tree or a bush, so there is cover to fight from, sight lines and ground to cross
@@ -2515,6 +2553,7 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	BuildFoliage(Kit);
 	BuildBarrier(Kit);
 	BuildWaterRoutes(Kit);
+	BuildRoadRoutes(Kit);
 	UE_LOG(LogIronveilContent, Display, TEXT("%d routes for the walk check."), Kit.GetRoutes().Num());
 	Kit.AuditKeepClear();
 	AuditTerrain(Kit);
@@ -2567,6 +2606,13 @@ namespace
 {
 	/** The road materials' markings repeat every this many metres along a road (a 3 m dash and a 6 m gap). */
 	constexpr double RoadMarkingRepeat = 9.0;
+	/**
+	 * How far a road's verges dip under its edge (cm): down into the ground levelled 9 cm under the road (as the delta's
+	 * roads ride a little over their shoulders), deep enough to stay under it where the terrain's 3.1 m triangles cut
+	 * across a change of grade or the corner between two roads (up to about 20 cm), so no edge ever stands clear of the
+	 * ground and casts a sliver of shadow.
+	 */
+	constexpr float RoadVergeDip = 34.f;
 	/** How far a road flares out to its bridge's deck before it reaches the ramp (metres). */
 	constexpr double BridgeFlareLength = 25.0;
 
@@ -2941,6 +2987,29 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 			}
 		}
 	}
+	// The check of every road's surface against the terrain's (HeightAt matches the terrain mesh exactly): the ground
+	// never showing through the tarmac, the verges' outer edges never standing clear of the ground (a gap or a lip),
+	// and the road's own profile with no grade too steep to read as a road and no sudden kink in it.
+	struct FFault
+	{
+		int32 Count = 0;
+		float Worst = 0.f;
+		FVector2D Where = FVector2D::ZeroVector;
+		void Add(float Amount, const FVector2D& At)
+		{
+			if (Count++ == 0 || Amount > Worst)
+			{
+				Worst = Amount;
+				Where = At;
+			}
+		}
+	};
+	int32 Samples = 0;
+	int32 RoadsWithFaults = 0;
+	FFault AllSinks;
+	FFault AllFloats;
+	FFault AllSteep;
+	FFault AllKinks;
 	auto UnderGivingWay = [&](const FGeo::FRoad& Road, const FVector2D& P)
 	{
 		for (const FTarmac& Tarmac : Tarmacs)
@@ -2967,6 +3036,16 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 		FIronveilMeshBuilder Mesh;
 		TArray<int32> Previous;
 		bool bPreviousBuried = true;
+		FFault Sinks;
+		FFault Floats;
+		FFault Steep;
+		FFault Kinks;
+		TArray<FVector2D> PreviousPoints;
+		TArray<float> PreviousHeights;
+		// The road's own profile: its grade between rows a few metres apart, and how much it changes.
+		const FRoadRow* ProfileFrom = nullptr;
+		float LastGrade = 0.f;
+		bool bHasGrade = false;
 		// Within this far of a road with right of way, the surface eases to that road's (metres).
 		const double MatchReach = Road.bPaved ? 6.0 : 4.0;
 		for (const FRoadRow& Row : Rows)
@@ -2993,6 +3072,8 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 				}
 			}
 			TArray<int32> Vertices;
+			TArray<FVector2D> Points;
+			TArray<float> Heights;
 			for (int32 Column = 0; Column < UE_ARRAY_COUNT(Offsets); ++Column)
 			{
 				const bool bVerge = (Column == 0 || Column == UE_ARRAY_COUNT(Offsets) - 1) && !bNoVerge[Column];
@@ -3010,9 +3091,80 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 					Height = FMath::Lerp(Height, Surface - Under, Weight);
 				}
 				const FVector2D World = FGeo::ToWorld2D(Metres) - Origin;
-				Vertices.Add(Mesh.AddVertex(FVector3f(World.X, World.Y, Height - (bVerge ? 14.f : 0.f)), FVector3f::UpVector, FLinearColor::White,
+				const float VertexHeight = Height - (bVerge ? RoadVergeDip : 0.f);
+				Vertices.Add(Mesh.AddVertex(FVector3f(World.X, World.Y, VertexHeight), FVector3f::UpVector, FLinearColor::White,
 					FVector2f(Us[Column], static_cast<float>(Row.V))));
+				Points.Add(Metres);
+				Heights.Add(VertexHeight);
+				if (Row.bBuried)
+				{
+					continue;
+				}
+				const float Ground = Geography.HeightAt(Metres);
+				++Samples;
+				if (!bVerge && Ground > VertexHeight - 1.f)
+				{
+					Sinks.Add(Ground - VertexHeight, Metres);
+				}
+				else if (bVerge && VertexHeight - Ground > 0.5f)
+				{
+					Floats.Add(VertexHeight - Ground, Metres);
+				}
 			}
+			// Between this row and the last, over the tarmac (columns 1 to 3): the terrain's triangles can rise
+			// between the road's vertices.
+			if (!Row.bBuried && !bPreviousBuried && PreviousPoints.Num() == Points.Num())
+			{
+				for (int32 Strip = 1; Strip + 1 < Points.Num() - 1; ++Strip)
+				{
+					for (const double Along : { 0.25, 0.5, 0.75 })
+					{
+						for (const double Side : { 0.25, 0.5, 0.75 })
+						{
+							const FVector2D Near = FMath::Lerp(PreviousPoints[Strip], PreviousPoints[Strip + 1], Side);
+							const FVector2D Far = FMath::Lerp(Points[Strip], Points[Strip + 1], Side);
+							const float NearHeight = FMath::Lerp(PreviousHeights[Strip], PreviousHeights[Strip + 1], static_cast<float>(Side));
+							const float FarHeight = FMath::Lerp(Heights[Strip], Heights[Strip + 1], static_cast<float>(Side));
+							const FVector2D At = FMath::Lerp(Near, Far, Along);
+							const float Surface = FMath::Lerp(NearHeight, FarHeight, static_cast<float>(Along));
+							const float Ground = Geography.HeightAt(At);
+							++Samples;
+							if (Ground > Surface - 1.f)
+							{
+								Sinks.Add(Ground - Surface, At);
+							}
+						}
+					}
+				}
+			}
+			if (!Row.bBuried)
+			{
+				if (!ProfileFrom)
+				{
+					ProfileFrom = &Row;
+				}
+				else
+				{
+					const double Run = FVector2D::Distance(ProfileFrom->Point, Row.Point);
+					if (Run >= 3.0)
+					{
+						const float Grade = (Row.Height - ProfileFrom->Height) / static_cast<float>(Run * 100.0);
+						if (FMath::Abs(Grade) > 0.22f)
+						{
+							Steep.Add(FMath::Abs(Grade), Row.Point);
+						}
+						if (bHasGrade && Run <= 8.0 && FMath::Abs(Grade - LastGrade) > 0.1f)
+						{
+							Kinks.Add(FMath::Abs(Grade - LastGrade), Row.Point);
+						}
+						LastGrade = Grade;
+						bHasGrade = true;
+						ProfileFrom = &Row;
+					}
+				}
+			}
+			PreviousPoints = Points;
+			PreviousHeights = Heights;
 			if (Previous.Num() == Vertices.Num() && !(bPreviousBuried && Row.bBuried))
 			{
 				for (int32 Strip = 0; Strip + 1 < Vertices.Num(); ++Strip)
@@ -3023,12 +3175,34 @@ bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, 
 			Previous = Vertices;
 			bPreviousBuried = Row.bBuried;
 		}
+		auto Report = [&](const FFault& Fault, FFault& All, const TCHAR* What, const TCHAR* Unit, float Scale)
+		{
+			if (Fault.Count == 0)
+			{
+				return;
+			}
+			const FVector2D World = FGeo::ToWorld2D(Fault.Where);
+			double NearestEdge = 0.0;
+			float NearestSurface = 0.f;
+			Geography.RoadSurfaceAt(Fault.Where, NearestEdge, NearestSurface);
+			UE_LOG(LogIronveilContent, Warning, TEXT("Road check: road %d %s at %d places, the worst %.1f %s at world (%.0f, %.0f) (map %.1f, %.1f; ground %.0f, nearest road surface %.0f, %.1f m from its edge)."),
+				RoadIndex, What, Fault.Count, Fault.Worst * Scale, Unit, World.X, World.Y, Fault.Where.X, Fault.Where.Y, Geography.HeightAt(Fault.Where), NearestSurface, NearestEdge);
+			All.Add(Fault.Worst, Fault.Where);
+			All.Count += Fault.Count - 1;
+		};
+		Report(Sinks, AllSinks, TEXT("has the ground showing through its surface"), TEXT("cm"), 1.f);
+		Report(Floats, AllFloats, TEXT("has a verge standing clear of the ground"), TEXT("cm"), 1.f);
+		Report(Steep, AllSteep, TEXT("climbs steeper than a road should"), TEXT("%"), 100.f);
+		Report(Kinks, AllKinks, TEXT("changes grade suddenly"), TEXT("% of grade"), 100.f);
+		RoadsWithFaults += (Sinks.Count + Floats.Count + Steep.Count + Kinks.Count) > 0 ? 1 : 0;
 		const FString Name = FString::Printf(TEXT("/Game/Maps/BengalDelta/Roads/SM_BD_Road_%02d"), RoadIndex);
 		UMaterialInterface* Material = Road.Kind == FGeo::FRoad::EKind::Highway ? Highway : (Road.bPaved ? Local : Track);
-		UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Name, { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None,
+		UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Name, { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::Exact,
 			FIronveilMeshCollisionShapes(), -1, /*bFullPrecisionUVs*/ true);
 		bOk &= Saved != nullptr;
 		OutMeshes.Add({ Saved, FVector(Origin.X, Origin.Y, 0.0), true });
 	}
+	UE_LOG(LogIronveilContent, Display, TEXT("Road check: %d roads, %d points on them against the ground: %d with faults; ground through the surface at %d, verges clear of the ground at %d, too steep at %d, sudden changes of grade at %d."),
+		Roads.Num(), Samples, RoadsWithFaults, AllSinks.Count, AllFloats.Count, AllSteep.Count, AllKinks.Count);
 	return bOk;
 }

@@ -543,7 +543,9 @@ namespace
 		Color = Graph.Lerp(Color, Graph.Mul(Graph.Texture(Grass, UV), Graph.Color(TerrainGrassTint)), GrassCover);
 		Color = Graph.Lerp(Color, Graph.Mul(Color, Graph.Scalar(0.45f)), Puddle);
 		Graph.Output(Graph.Mul(Color, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
-		Graph.Output(Graph.Lerp(Graph.Scalar(0.95f), Graph.Scalar(0.12f), Puddle), MP_Roughness);
+		// Damp, darker mud in the ruts with a soft sheen, not mirrors: glossy puddles caught the bright sky as hard white
+		// crescents at a low angle.
+		Graph.Output(Graph.Lerp(Graph.Scalar(0.95f), Graph.Scalar(0.55f), Puddle), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.35f), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
