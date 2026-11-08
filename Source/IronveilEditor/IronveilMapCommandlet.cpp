@@ -456,7 +456,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 	TArray<IronveilMapTerrain::FTile> Tiles;
 	bool bOk = IronveilMapTerrain::BuildTiles(Geography, Art.Terrain, Tiles);
 	TArray<IronveilMapTerrain::FTile> Roads;
-	bOk &= IronveilMapPlaces::BuildRoadMeshes(Geography, Art.Road, Art.DirtRoad, Roads);
+	bOk &= IronveilMapPlaces::BuildRoadMeshes(Geography, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads);
 	UStaticMesh* Water = BuildWaterPlane(Art.Water);
 	bOk &= Water != nullptr;
 	UE_LOG(LogIronveilContent, Display, TEXT("Bengal Delta: art, %d terrain tiles and %d roads ready (%.1f s)."), Tiles.Num(), Roads.Num(), FPlatformTime::Seconds() - Start);

@@ -309,6 +309,18 @@ namespace
 		return FLinearColor(Paint, Wear, Edge);
 	}
 
+	/**
+	 * A local road or town street across its width (U) and 9 m along it (V), in the same channels as RoadLinesPixel: no
+	 * paint, the wheel tracks worn darker, the edges crumbling further in and raggedly.
+	 */
+	FLinearColor LocalRoadPixel(float U, float V)
+	{
+		const float Wear = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.3f) / 0.1f, 1.f - FMath::Abs(U - 0.7f) / 0.1f), 0.f, 1.f) * 0.85f;
+		const float Reach = 0.05f + 0.06f * TileNoise(U * 8.f, V * 16.f, 16, 163);
+		const float Edge = FMath::Clamp(FMath::Max(1.f - U / Reach, (U - (1.f - Reach)) / Reach), 0.f, 1.f) * (0.6f + 0.4f * TileNoise(U * 32.f, V * 32.f, 32, 164));
+		return FLinearColor(0.f, Wear, Edge);
+	}
+
 	/** A dirt track across its width (U) and 9 m along it (V): R the wheel ruts, G grass down the middle and the verges, B puddles in the ruts. */
 	FLinearColor TrackPixel(float U, float V)
 	{
@@ -473,10 +485,13 @@ namespace
 		return FinishMaterial(Material, Graph);
 	}
 
-	/** M_BD_RoadPaved: asphalt by world position; the markings, worn wheel tracks and crumbled edges by the road's UVs. */
-	UMaterial* MakePavedRoadMaterial(UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Dirt, UTexture2D* Macro)
+	/**
+	 * M_BD_RoadPaved (the highway) and M_BD_RoadLocal: asphalt by world position, tinted (the local roads' older and
+	 * greyer); the markings, worn wheel tracks and crumbled edges by the road's UVs.
+	 */
+	UMaterial* MakePavedRoadMaterial(const TCHAR* Name, UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Dirt, UTexture2D* Macro, const FLinearColor& Tint)
 	{
-		UMaterial* Material = NewMaterial(TEXT("M_BD_RoadPaved"));
+		UMaterial* Material = NewMaterial(Name);
 		if (!Material)
 		{
 			return nullptr;
@@ -488,7 +503,7 @@ namespace
 		const FPin Paint = { Marks.Expression, 1 };
 		const FPin Wear = { Marks.Expression, 2 };
 		const FPin Edge = { Marks.Expression, 3 };
-		FPin Color = Graph.Mul(Graph.Texture(Asphalt, UV), Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Wear, Graph.Scalar(0.3f))));
+		FPin Color = Graph.Mul(Graph.Mul(Graph.Texture(Asphalt, UV), Graph.Color(Tint)), Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Wear, Graph.Scalar(0.3f))));
 		Color = Graph.Lerp(Color, Graph.Mul(Graph.Texture(Dirt, UV), Graph.Color(TerrainDirtTint)), Edge);
 		Color = Graph.Lerp(Color, Graph.Color(FLinearColor(0.72f, 0.72f, 0.68f)), Paint);
 		Graph.Output(Graph.Mul(Color, Graph.MacroVariation(Macro, 0.1f)), MP_BaseColor);
@@ -796,9 +811,10 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Macro = SaveTexture(TEXT("T_BD_Macro"), 256, Draw(256, MacroPixel), false, false, true);
 	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
+	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
 	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && Wood && Asphalt && Container && Macro && WaterNormals
-		&& RoadLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned;
+		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned;
 	if (!bTextures || !WaterMask)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("Bengal Delta art: a texture could not be made."));
@@ -835,9 +851,10 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	Out.Terrain = MakeTerrainMaterial(Ground);
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
-	Out.Road = MakePavedRoadMaterial(Asphalt, RoadLines, Ground.Dirt, Macro);
+	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, RoadLines, Ground.Dirt, Macro, FLinearColor::White);
+	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, LocalLines, Ground.Dirt, Macro, FLinearColor(1.12f, 1.1f, 1.06f));
 	Out.DirtRoad = MakeTrackMaterial(Ground.Dirt, Ground.Grass, TrackMask, Macro);
-	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.DirtRoad)
+	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad)
 	{
 		return false;
 	}
@@ -973,6 +990,14 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		}
 		Out.Meshes[static_cast<int32>(EMapMesh::Prism)] = SaveMesh(TEXT("SM_BD_Prism"), Prism, nullptr, Plain, EIronveilMeshCollision::Exact);
 		bOk &= Out.Mesh(EMapMesh::Prism) != nullptr;
+	}
+	{
+		FIronveilMeshBuilder Dome;
+		Dome.AddBlob(0, FVector3f::ZeroVector, FVector3f(50.f), 3, 0.f, 91, [](const FVector3f&) { return FLinearColor::White; });
+		FIronveilMeshBuilder Low;
+		Low.AddBlob(0, FVector3f::ZeroVector, FVector3f(50.f), 2, 0.f, 91, [](const FVector3f&) { return FLinearColor::White; });
+		Out.Meshes[static_cast<int32>(EMapMesh::Dome)] = SaveMesh(TEXT("SM_BD_Dome"), Dome, &Low, Plain, EIronveilMeshCollision::Exact, {}, 0.04f);
+		bOk &= Out.Mesh(EMapMesh::Dome) != nullptr;
 	}
 	for (const bool bOpen : { false, true })
 	{

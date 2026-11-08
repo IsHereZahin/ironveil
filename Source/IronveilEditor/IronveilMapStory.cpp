@@ -19,11 +19,11 @@ namespace
 
 	// Where the story's set pieces stand (map metres, x east and y north); each is moved to the nearest free ground.
 	const FVector2D StrandedShipSpot(950.0, 400.0);
-	const FVector2D CrashSiteSpot(905.0, 515.0);
+	const FVector2D CrashSiteSpot(1300.0, 1165.0);
 	const FVector2D LighthouseSpot(1443.0, 176.0);
 	const FVector2D RadioMastSpot(1095.0, 1345.0);
-	const FVector2D WaterTowerSpot(282.0, 1262.0);
-	const FVector2D ReliefCampSpot(335.0, 1060.0);
+	const FVector2D WaterTowerSpot(310.0, 1302.0);
+	const FVector2D ReliefCampSpot(392.0, 1092.0);
 
 	/** Map metres along a yaw (a frame's local X), as the map kit lays footprints. */
 	FVector2D AlongYaw(float Yaw)
@@ -522,15 +522,30 @@ namespace
 				const FVector2D Across(Along.Y, -Along.X);
 				for (double At = PoleSpacing - Carried; At < Length; At += PoleSpacing)
 				{
-					// Just beyond the strip kept clear along a paved road (ReserveRoads keeps 3 m past its edge).
+					// Just beyond the strip kept clear along a paved road (ReserveRoads keeps 3 m past its edge), and clear of
+					// every other road (on the inside of a bend the road itself comes back close).
 					const FVector2D P = A + Along * At + Across * (Road.Width * 0.5 + 4.0);
-					if (Kit.Geography.IsWater(P, 40.f) || !Kit.IsFree(P, 0.3) || Kit.Geography.RoadDistance(P) < 1.0)
+					if (Kit.Geography.IsWater(P, 40.f) || !Kit.IsFree(P, 0.3) || Kit.Geography.RoadDistance(P) < 3.0)
 					{
 						continue;
 					}
+					// The storm pushed poles over away from the road, into the fields: never across it. A pole only goes
+					// down where there is open ground to lie on.
 					const float Roll = Random.FRand();
-					const float Lean = Roll < 0.08f ? 84.f : (Roll < 0.24f ? Random.FRandRange(14.f, 30.f) : Random.FRandRange(-2.f, 2.f));
-					const float Yaw = YawAlong(Across) + (Random.FRand() < 0.5f ? 0.f : 180.f) + Random.FRandRange(-20.f, 20.f);
+					float Lean = Roll < 0.08f ? 84.f : (Roll < 0.24f ? Random.FRandRange(14.f, 30.f) : Random.FRandRange(-2.f, 2.f));
+					const FVector2D Away = (Across + Along * Random.FRandRange(-0.35, 0.35)).GetSafeNormal();
+					if (Lean > 80.f)
+					{
+						for (const double Out : { 3.0, 6.0, 9.0 })
+						{
+							const FVector2D Lying = P + Away * Out;
+							if (!Kit.IsFree(Lying, 0.5) || Kit.Geography.RoadDistance(Lying) < 2.0 || Kit.Geography.IsWater(Lying, 20.f))
+							{
+								Lean = 22.f;
+							}
+						}
+					}
+					const float Yaw = Lean > 5.f ? YawAlong(Away) : YawAlong(Across) + Random.FRandRange(-20.f, 20.f);
 					const FMapFrame Pole(FTransform(FRotator(0.f, Yaw, 0.f).Quaternion() * FQuat(FVector::RightVector, FMath::DegreesToRadians(Lean)), Kit.Geography.GroundAt(P, -20.f)));
 					Kit.Box(Pole, EMapSurface::WoodDark, FVector(0.f, 0.f, 460.f), FVector(24.f, 24.f, 920.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 					Kit.Box(Pole, EMapSurface::WoodDark, FVector(0.f, 0.f, 840.f), FVector(14.f, 190.f, 14.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
@@ -551,7 +566,7 @@ namespace
 	void StrandedBoats(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(7701);
-		const FVector2D Spots[] = { { 145.0, 1120.0 }, { 420.0, 1130.0 }, { 90.0, 1390.0 }, { 465.0, 1405.0 }, { 520.0, 300.0 }, { 760.0, 300.0 } };
+		const FVector2D Spots[] = { { 420.0, 1125.0 }, { 1110.0, 1205.0 }, { 1300.0, 630.0 }, { 520.0, 300.0 }, { 760.0, 300.0 } };
 		for (const FVector2D& Near : Spots)
 		{
 			for (int32 Attempt = 0; Attempt < 25; ++Attempt)
@@ -874,14 +889,14 @@ void IronveilMapStory::Build(FIronveilMapKit& Kit)
 	RadioMast(Kit);
 	WaterTower(Kit);
 	ReliefCamp(Kit);
-	// The army's cordon: the Big Bridge's east end, the road north out of Old Town and the village road.
-	Checkpoint(Kit, FVector2D(790.0, 563.0), 7011);
-	Checkpoint(Kit, FVector2D(952.0, 990.0), 7012);
-	Checkpoint(Kit, FVector2D(286.0, 1000.0), 7013);
+	// The army's cordon holds the three road bridges, one end each, on the straight just off the deck.
+	Checkpoint(Kit, FVector2D(767.0, 560.0), 7011);
+	Checkpoint(Kit, FVector2D(739.0, 1180.0), 7012);
+	Checkpoint(Kit, FVector2D(395.0, 808.0), 7013);
 	// The evacuation's last jam along the coast road east of the bridge, on the west road and up toward the hills.
-	int32 Vehicles = AbandonedTraffic(Kit, { { 860.0, 600.0 }, { 935.0, 602.0 }, { 1010.0, 600.0 }, { 1095.0, 598.0 }, { 1180.0, 600.0 }, { 1265.0, 600.0 }, { 1345.0, 600.0 } }, 7020);
-	Vehicles += AbandonedTraffic(Kit, { { 120.0, 472.0 }, { 250.0, 487.0 }, { 400.0, 530.0 } }, 7030);
-	Vehicles += AbandonedTraffic(Kit, { { 985.0, 1060.0 }, { 1030.0, 1150.0 } }, 7040);
+	int32 Vehicles = AbandonedTraffic(Kit, { { 960.0, 572.0 }, { 1050.0, 550.0 }, { 1125.0, 518.0 } }, 7020);
+	Vehicles += AbandonedTraffic(Kit, { { 395.0, 552.0 }, { 470.0, 548.0 } }, 7030);
+	Vehicles += AbandonedTraffic(Kit, { { 840.0, 1162.0 }, { 935.0, 1132.0 }, { 300.0, 1068.0 } }, 7040);
 	StrandedBoats(Kit);
 	const int32 Poles = PowerLines(Kit);
 	const int32 Cover = OpenGroundCover(Kit);

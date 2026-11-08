@@ -15,8 +15,9 @@ namespace IronveilMapLayout
 	inline const FVector2D BrickFields(-170.0, -415.0);
 	inline const FVector2D Sundarbans(-150.0, -330.0);
 	inline const FVector2D TeaGardens(-370.0, -420.0);
-	/** Old Town and the fort beside it. */
 	inline const FVector2D OldTown(-295.0, -475.0);
+	/** The fort, on the eastern ridge above Old Town and the port. */
+	inline const FVector2D Fort(-185.0, -385.0);
 	/** The ship-breaking yard and the port along the coast. */
 	inline const FVector2D Coast(-290.0, -110.0);
 

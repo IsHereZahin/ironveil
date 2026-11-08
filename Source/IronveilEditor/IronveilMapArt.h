@@ -92,6 +92,8 @@ enum class EMapMesh : uint8
 	Bush2,
 	/** A triangular prism (base 100 cm wide along Y, 100 cm tall, 100 cm along X): gable ends and pediments. */
 	Prism,
+	/** A sphere 100 cm across centred on its origin: sunk to its middle in a roof or a drum, a dome. */
+	Dome,
 	Count
 };
 
@@ -117,7 +119,10 @@ namespace IronveilMapArt
 		UStaticMesh* Meshes[static_cast<int32>(EMapMesh::Count)] = {};
 		UMaterialInterface* Terrain = nullptr;
 		UMaterialInterface* Water = nullptr;
+		/** The highway: asphalt with edge lines and a centre line. */
 		UMaterialInterface* Road = nullptr;
+		/** The local roads and town streets: older asphalt, unmarked, worn and crumbling at the edges. */
+		UMaterialInterface* LocalRoad = nullptr;
 		UMaterialInterface* DirtRoad = nullptr;
 		UMaterialInterface* Foliage = nullptr;
 		/** The ground cover clumps, one per IronveilMapFoliage::ECover. */

@@ -20,11 +20,56 @@ public:
 
 	struct FRoad
 	{
+		/**
+		 * What sort of road it is, as the delta builds them: one marked highway through each part of the map at most,
+		 * the rest narrow unmarked local roads, town streets and earth tracks.
+		 */
+		enum class EKind : uint8
+		{
+			/** The trunk road over the Big Bridge: wide, edge lines and a centre line. */
+			Highway,
+			/** A narrow tarred road between places, unmarked and worn. */
+			Local,
+			/** A town street: as narrow, houses fronting it. */
+			Street,
+			/** An earth track to a farm, a ghat or a yard. */
+			Track,
+		};
+		/** How one end of a road finishes, so none stops short in a field or lies on another road's markings. */
+		enum class EEnd : uint8
+		{
+			/** Nothing there: a rounded end (a track petering out in a yard). */
+			Cap,
+			/** Ends on a road it gives way to: flares into its edge, drawn under it, at its height. */
+			Join,
+			/** Runs on into a narrower road or a track (tarmac ending where a lane begins): a square end. */
+			Continue,
+			/** Meets a bridge's ramp: widens to the deck between its parapets. */
+			Bridge,
+			/** Ends on a paved apron, forecourt or yard laid by the place it serves: a square end at its edge. */
+			Pad,
+		};
+		struct FEnd
+		{
+			EEnd Kind = EEnd::Cap;
+			/** Join: the other road's half-width, and the sine of the angle the two meet at (0.5 to 1). */
+			double JoinHalfWidth = 0.0;
+			double JoinSine = 1.0;
+			/** Bridge: the deck's width between its parapets (metres). */
+			double BridgeWidth = 0.0;
+		};
+
 		TArray<FVector2D> Points;
 		double Width = 8.0;
+		EKind Kind = EKind::Highway;
+		/** Tarred (every kind but a track). */
 		bool bPaved = true;
 		/** Height of the road surface along Points (cm), smoothed from the land under it. */
 		TArray<float> Heights;
+		FEnd Start;
+		FEnd End;
+		/** Right of way: 0 for the widest paved road, rising to the narrowest track; the lower rank gives way. */
+		int32 Rank = 0;
 	};
 
 	/** A rectangle levelled for building, in map metres. */
@@ -34,17 +79,31 @@ public:
 		FVector2D HalfSize;
 		float Height;
 		double Feather = 25.0;
+		/** Bare trodden earth over the middle of it (a farmyard, a ghat's landing), 0 for none. */
+		float Worn = 0.f;
 	};
 
-	/** Where the Big Bridge spans the lower river (map metres along y = BridgeY). */
+	/**
+	 * A road bridge over a river. Its deck runs along the map's x (east) or, with bAlongY, its y (north) at Cross, from
+	 * the start of one ramp to the end of the other (map metres along that axis, west or south first).
+	 */
 	struct FBridge
 	{
-		double Y = 560.0;
-		double RampWestStart = 0.0;
-		double DeckWest = 0.0;
-		double DeckEast = 0.0;
-		double RampEastEnd = 0.0;
+		const TCHAR* Name = TEXT("");
+		bool bAlongY = false;
+		double Cross = 0.0;
+		double RampStart = 0.0;
+		double DeckStart = 0.0;
+		double DeckEnd = 0.0;
+		double RampEnd = 0.0;
 		float DeckHeight = 600.f;
+		/** The width of the deck (cm): the highway's bridge wide and marked, the local roads' narrow. */
+		float Width = 1400.f;
+		/** Traffic stalled on the deck, with loot among it (the Big Bridge, the evacuation's road). */
+		bool bTraffic = false;
+
+		FVector2D At(double Along) const { return bAlongY ? FVector2D(Cross, Along) : FVector2D(Along, Cross); }
+		FVector2D Middle() const { return At((RampStart + RampEnd) * 0.5); }
 	};
 
 	FIronveilMapGeography();
@@ -93,7 +152,8 @@ public:
 	FLinearColor GroundWeights(const FVector2D& Metres) const;
 
 	const TArray<FRoad>& GetRoads() const { return Roads; }
-	const FBridge& GetBridge() const { return Bridge; }
+	/** The road bridges: the Big Bridge over the lower river, the North Bridge over the Jamuna, the Padma Bridge. */
+	const TArray<FBridge>& GetBridges() const { return Bridges; }
 	/** The south and east shorelines, sampled every 10 m, for the offshore barrier. */
 	TArray<FVector2D> GetShoreline() const;
 	/** River and channel centrelines with half-widths (x, y, half-width in metres). */
@@ -106,15 +166,21 @@ public:
 	double GetGridOrigin() const { return -Margin; }
 	float GridHeight(int32 IX, int32 IY) const;
 
-	/** Is the point inside the paddy fields round the village? */
+	/** Is the point inside one of the paddy fields? */
 	static bool IsPaddy(const FVector2D& Metres);
+	/** The paddy fields (map metres). */
+	static TArray<FBox2D> GetPaddyFields();
 	/** How strongly a place's rectangle (with feathered edges) covers a point, 0..1. */
 	static double RectangleWeight(const FVector2D& Metres, const FVector2D& Center, const FVector2D& HalfSize, double Feather);
 
 private:
 	void BuildWaterways();
 	void BuildRoads();
+	/** Ranks the roads and decides how each end finishes (EEnd), moving ends that give way onto the other road. */
+	void FinishRoads();
 	void BuildHeights();
+	/** Where roads meet or cross, the one giving way takes the other's height and blends back to its own. */
+	void MatchJunctionHeights();
 	/** HeightAt in map metres, whatever the shift. */
 	float MapHeightAt(const FVector2D& Metres) const;
 	/** The land before any levelling, roads or water. */
@@ -135,7 +201,7 @@ private:
 	TArray<FVector3d> Ponds;
 	TArray<FRoad> Roads;
 	TArray<FLevelledArea> Levelled;
-	FBridge Bridge;
+	TArray<FBridge> Bridges;
 
 	int32 GridPoints = 0;
 	TArray<float> Heights;

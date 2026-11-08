@@ -22,6 +22,10 @@ namespace IronveilMapPlaces
 	/** The names shown on the map, with where each place is (world space). */
 	TArray<FIronveilMapPlace> Places();
 
-	/** Each road's surface as a mesh following the ground (asphalt or a dirt track), with where to place it. */
-	bool BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Paved, UMaterialInterface* Track, TArray<IronveilMapTerrain::FTile>& OutMeshes);
+	/**
+	 * Each road's surface as a mesh following the ground, with where to place it: the highway marked, the local roads and
+	 * streets plain worn asphalt, the tracks earth.
+	 */
+	bool BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Highway, UMaterialInterface* Local, UMaterialInterface* Track,
+		TArray<IronveilMapTerrain::FTile>& OutMeshes);
 }

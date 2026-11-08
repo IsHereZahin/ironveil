@@ -181,18 +181,34 @@ namespace
 		{ { 1400.0, 1045.0 }, 70.0, 1200.f },
 	};
 
+	/**
+	 * High ground the places' levelling does not fade, so what stands on it is up there too: the hill the fort holds,
+	 * about 11 m over Old Town and gentle enough for its road to climb. (The cantonment's plateau above the Padma is its
+	 * levelled ground, flat for its parade ground and aprons.)
+	 */
+	const FHill StandingHills[] = {
+		{ On(IronveilMapLayout::Fort, { 1575.0, 1250.0 }), 175.0, 1100.f },
+	};
+
 	struct FPaddy
 	{
 		FVector2D Min;
 		FVector2D Max;
 	};
 
-	/** The village's paddy fields, moved with the village. */
+	/**
+	 * Paddy fields (map metres): round the village's homesteads, beside the farms east of Old Town and south of the
+	 * Padma, so open ground is farmland with raised paths, not empty grass.
+	 */
 	const FPaddy PaddyFields[] = {
-		{ On(IronveilMapLayout::Village, { 170.0, 1490.0 }), On(IronveilMapLayout::Village, { 300.0, 1570.0 }) },
-		{ On(IronveilMapLayout::Village, { 440.0, 1495.0 }), On(IronveilMapLayout::Village, { 580.0, 1590.0 }) },
-		{ On(IronveilMapLayout::Village, { 120.0, 1755.0 }), On(IronveilMapLayout::Village, { 240.0, 1850.0 }) },
-		{ On(IronveilMapLayout::Village, { 500.0, 1775.0 }), On(IronveilMapLayout::Village, { 610.0, 1860.0 }) },
+		{ { 120.0, 1355.0 }, { 255.0, 1455.0 } },
+		{ { 60.0, 1120.0 }, { 150.0, 1215.0 } },
+		{ { 150.0, 1080.0 }, { 245.0, 1160.0 } },
+		{ { 385.0, 1270.0 }, { 535.0, 1365.0 } },
+		{ { 1080.0, 1080.0 }, { 1180.0, 1170.0 } },
+		{ { 1245.0, 965.0 }, { 1345.0, 1085.0 } },
+		{ { 1120.0, 600.0 }, { 1205.0, 700.0 } },
+		{ { 380.0, 595.0 }, { 470.0, 665.0 } },
 	};
 
 	/** The shift of the place being built (FIronveilMapGeography::FScopedShift); zero for everything else. */
@@ -303,6 +319,16 @@ bool FIronveilMapGeography::IsPaddy(const FVector2D& Design)
 	return false;
 }
 
+TArray<FBox2D> FIronveilMapGeography::GetPaddyFields()
+{
+	TArray<FBox2D> Fields;
+	for (const FPaddy& Field : PaddyFields)
+	{
+		Fields.Add(FBox2D(Field.Min, Field.Max));
+	}
+	return Fields;
+}
+
 double FIronveilMapGeography::SouthShoreY(double X) const
 {
 	// Ragged mangrove mud in the west, the river mouth, then the sand of the south-east.
@@ -383,13 +409,10 @@ void FIronveilMapGeography::BuildWaterways()
 			return FVector3d(Point.X, Point.Y, FMath::Lerp(Channel.HalfStart, Channel.HalfEnd, S));
 		}, 50, -80.f, 4.0);
 	}
-	// The village ponds, moved with the village.
-	Ponds.Reset();
-	for (const FVector3d& Pond : { FVector3d(210.0, 1700.0, 16.0), FVector3d(330.0, 1595.0, 20.0), FVector3d(475.0, 1665.0, 14.0), FVector3d(410.0, 1790.0, 12.0) })
-	{
-		const FVector2D At = On(IronveilMapLayout::Village, FVector2D(Pond.X, Pond.Y));
-		Ponds.Add(FVector3d(At.X, At.Y, Pond.Z));
-	}
+	// Ponds (map metres): one by each of the village's homesteads, where the earth for their mounds was dug, and by
+	// two of the farms.
+	Ponds = { FVector3d(150.0, 1222.0, 14.0), FVector3d(232.0, 1338.0, 12.0), FVector3d(348.0, 1196.0, 11.0), FVector3d(440.0, 1425.0, 9.0),
+		FVector3d(1250.0, 1050.0, 10.0) };
 
 	for (int32 Way = 0; Way < Waterways.Num(); ++Way)
 	{
@@ -406,70 +429,399 @@ void FIronveilMapGeography::BuildWaterways()
 		}
 	}
 
-	// The Big Bridge over the lower river: the deck reaches 15 m past each bank, the ramps 50 m beyond that.
-	const double T = LowerRiverT(Bridge.Y);
-	const double Center = LowerRiverCenter(T);
-	const double Half = LowerRiverHalfWidth(T);
-	Bridge.DeckWest = Center - Half - 15.0;
-	Bridge.DeckEast = Center + Half + 15.0;
-	Bridge.RampWestStart = Bridge.DeckWest - 50.0;
-	Bridge.RampEastEnd = Bridge.DeckEast + 50.0;
+	// The road bridges: each deck reaches past the banks, its ramps beyond that.
+	Bridges.Reset();
+	auto AddBridge = [this](const TCHAR* Name, bool bAlongY, double Cross, double RiverCenter, double RiverHalf, double DeckReach, double RampLength, float DeckHeight, float Width, bool bTraffic)
+	{
+		FBridge& Added = Bridges.AddDefaulted_GetRef();
+		Added.Name = Name;
+		Added.bAlongY = bAlongY;
+		Added.Cross = Cross;
+		Added.DeckStart = RiverCenter - RiverHalf - DeckReach;
+		Added.DeckEnd = RiverCenter + RiverHalf + DeckReach;
+		Added.RampStart = Added.DeckStart - RampLength;
+		Added.RampEnd = Added.DeckEnd + RampLength;
+		Added.DeckHeight = DeckHeight;
+		Added.Width = Width;
+		Added.bTraffic = bTraffic;
+	};
+	// The Big Bridge carries the highway over the lower river, wide and marked.
+	{
+		constexpr double Y = 560.0;
+		const double T = LowerRiverT(Y);
+		AddBridge(TEXT("Big Bridge"), false, Y, LowerRiverCenter(T), LowerRiverHalfWidth(T), 15.0, 50.0, 600.f, 1400.f, true);
+	}
+	// The North Bridge takes the village's local road over the Jamuna to Old Town, a narrow deck.
+	{
+		constexpr double Y = 1180.0;
+		const double Inside = FMath::Clamp((MapSize - Y) / (MapSize - JunctionY), 0.0, 1.0);
+		AddBridge(TEXT("North Bridge"), false, Y, JunctionX + 25.0 * FMath::Sin(2.0 * PI * Inside), 28.0, 12.0, 42.0, 560.f, 800.f, false);
+	}
+	// The Padma Bridge joins the cantonment to the brick fields, running north over the Padma.
+	{
+		constexpr double X = 330.0;
+		const double Inside = FMath::Clamp(X / JunctionX, 0.0, 1.0);
+		AddBridge(TEXT("Padma Bridge"), true, X, JunctionY + 15.0 * FMath::Sin(2.0 * PI * Inside), 22.0, 12.0, 42.0, 520.f, 800.f, false);
+	}
 }
 
 void FIronveilMapGeography::BuildRoads()
 {
-	auto AddRoad = [this](std::initializer_list<FVector2D> Points, double Width, bool bPaved)
+	// Corners are rounded (a curve of CornerRadius metres, less where the legs are short) and the line densified every
+	// 5 m, so heights and the road's mesh follow the ground closely.
+	auto AddRoad = [this](std::initializer_list<FVector2D> Points, double Width, FRoad::EKind Kind, double CornerRadius = 0.0) -> FRoad&
 	{
 		FRoad& Road = Roads.AddDefaulted_GetRef();
 		Road.Width = Width;
-		Road.bPaved = bPaved;
-		// Densified every 5 m so heights and the road's mesh follow the ground closely.
+		Road.Kind = Kind;
+		Road.bPaved = Kind != FRoad::EKind::Track;
 		const TArray<FVector2D> Corners(Points);
-		for (int32 Index = 0; Index + 1 < Corners.Num(); ++Index)
+		const double Radius = CornerRadius > 0.0 ? CornerRadius : Width * (Road.bPaved ? 2.5 : 2.0);
+		TArray<FVector2D> Line;
+		Line.Add(Corners[0]);
+		for (int32 Index = 1; Index + 1 < Corners.Num(); ++Index)
 		{
-			const double Length = FVector2D::Distance(Corners[Index], Corners[Index + 1]);
+			const FVector2D Corner = Corners[Index];
+			const FVector2D In = Corner - Corners[Index - 1];
+			const FVector2D Out = Corners[Index + 1] - Corner;
+			const double Turn = FMath::Acos(FMath::Clamp(FVector2D::DotProduct(In.GetSafeNormal(), Out.GetSafeNormal()), -1.0, 1.0));
+			if (Turn < FMath::DegreesToRadians(6.0))
+			{
+				Line.Add(Corner);
+				continue;
+			}
+			const double Cut = FMath::Min(Radius * FMath::Tan(Turn * 0.5), 0.45 * FMath::Min(In.Size(), Out.Size()));
+			const FVector2D From = Corner - In.GetSafeNormal() * Cut;
+			const FVector2D To = Corner + Out.GetSafeNormal() * Cut;
+			const int32 Steps = FMath::Clamp(FMath::CeilToInt(Cut * Turn / 1.5), 2, 16);
+			for (int32 Step = 0; Step <= Steps; ++Step)
+			{
+				const double T = static_cast<double>(Step) / Steps;
+				Line.Add(From * FMath::Square(1.0 - T) + Corner * (2.0 * (1.0 - T) * T) + To * FMath::Square(T));
+			}
+		}
+		Line.Add(Corners.Last());
+		for (int32 Index = 0; Index + 1 < Line.Num(); ++Index)
+		{
+			const double Length = FVector2D::Distance(Line[Index], Line[Index + 1]);
+			if (Length < 0.05)
+			{
+				continue;
+			}
 			const int32 Steps = FMath::Max(1, FMath::CeilToInt(Length / 5.0));
 			for (int32 Step = 0; Step < Steps; ++Step)
 			{
-				Road.Points.Add(FMath::Lerp(Corners[Index], Corners[Index + 1], static_cast<double>(Step) / Steps));
+				Road.Points.Add(FMath::Lerp(Line[Index], Line[Index + 1], static_cast<double>(Step) / Steps));
 			}
 		}
-		Road.Points.Add(Corners.Last());
+		Road.Points.Add(Line.Last());
+		return Road;
 	};
 	using namespace IronveilMapLayout;
-	// The west-east road: Brick Fields to the Big Bridge, and on from it through Old Town to the fort's gate.
-	AddRoad({ On(BrickFields, { 240.0, 880.0 }), On(BrickFields, { 330.0, 898.0 }), On(BrickFields, { 450.0, 905.0 }), On(BrickFields, { 580.0, 960.0 }), On(BrickFields, { 690.0, 995.0 }),
-		{ Bridge.RampWestStart, Bridge.Y } }, 8.0, true);
-	AddRoad({ { Bridge.RampEastEnd, Bridge.Y }, On(OldTown, { 1140.0, 1040.0 }), On(OldTown, { 1180.0, 1120.0 }), On(OldTown, { 1240.0, 1170.0 }), On(OldTown, { 1330.0, 1220.0 }),
-		On(OldTown, { 1450.0, 1250.0 }), On(OldTown, { 1520.0, 1250.0 }) }, 8.0, true);
-	// North-south roads on each bank of the lower river: past the garment factory to the Sundarbans' office, and
-	// down Old Town's west side to the ship-breaking yard.
-	AddRoad({ { 565.0, 655.0 }, { 560.0, 600.0 }, { 556.0, 560.0 }, { 562.0, 500.0 }, { 552.0, 420.0 }, { 520.0, 330.0 }, { 450.0, 255.0 }, { 330.0, 228.0 } }, 7.0, true);
-	AddRoad({ On(OldTown, { 1060.0, 1450.0 }), On(OldTown, { 1070.0, 1300.0 }), On(OldTown, { 1090.0, 1150.0 }), On(OldTown, { 1110.0, 1040.0 }), { 816.0, 500.0 }, On(Coast, { 1100.0, 520.0 }),
-		On(Coast, { 1115.0, 380.0 }), On(Coast, { 1118.0, 320.0 }) }, 7.0, true);
-	// Between Old Town and the coast, east to the port.
-	AddRoad({ { 805.0, 600.0 }, { 1000.0, 598.0 }, { 1250.0, 590.0 }, { 1420.0, 570.0 }, { 1445.0, 470.0 }, { 1440.0, 330.0 } }, 7.0, true);
-	// Village lanes and the track to the cantonment's gate.
-	AddRoad({ On(Village, { 140.0, 1620.0 }), On(Village, { 260.0, 1640.0 }), On(Village, { 350.0, 1650.0 }), On(Village, { 470.0, 1705.0 }), On(Village, { 565.0, 1765.0 }) }, 5.0, false);
-	AddRoad({ On(Village, { 350.0, 1650.0 }), { 275.0, 1150.0 }, { 290.0, 1060.0 }, { 290.0, 985.0 } }, 5.0, false);
-	// Up from Old Town into the tea gardens, past the factory to the bungalow's hill.
-	AddRoad({ On(OldTown, { 1250.0, 1455.0 }), On(TeaGardens, { 1290.0, 1560.0 }), On(TeaGardens, { 1370.0, 1640.0 }), On(TeaGardens, { 1420.0, 1672.0 }), On(TeaGardens, { 1500.0, 1735.0 }),
-		On(TeaGardens, { 1560.0, 1800.0 }) }, 5.0, false);
+	using EEnd = FRoad::EEnd;
+	using EKind = FRoad::EKind;
+	const FBridge& Big = Bridges[0];
+	const FBridge& North = Bridges[1];
+	const FBridge& Padma = Bridges[2];
 
-	// Building ground, levelled (the places in IronveilMapPlaces sit on these), each moved with its place.
+	// One highway, the trunk road the evacuation took: from the Padma Bridge past the brick fields, over the Big Bridge
+	// and along the coast to the port. Everything else is as the delta builds it: narrow tarred local roads between the
+	// places, narrower streets in Old Town, earth tracks to the farms, ghats and yards. Every place lies on a road, and
+	// every road finishes at something: another road, a bridge, a gate or a yard. Each meets a bridge square to it, the
+	// last stretch straight along the deck. A road that ends on another is narrower than it, so it gives way there.
+	//   The highway, west of the river: the Padma Bridge south past the brick fields to the Big Bridge.
+	AddRoad({ Padma.At(Padma.RampStart), { 330.0, 600.0 }, { 360.0, 568.0 }, { 410.0, 553.0 }, { 450.0, 550.0 }, { 500.0, 560.0 }, Big.At(Big.RampStart) }, 8.0, EKind::Highway);
+	//   East of it: past the bridge market and the ship-breaking yard's turning, in at the port's west gate.
+	AddRoad({ Big.At(Big.RampEnd), Big.At(Big.RampEnd + 16.0), { 800.0, 568.0 }, { 845.0, 580.0 }, { 930.0, 576.0 }, { 1010.0, 562.0 }, { 1090.0, 538.0 }, { 1150.0, 500.0 },
+		{ 1180.0, 466.0 }, { 1182.0, 433.0 } }, 8.0, EKind::Highway).End.Kind = EEnd::Pad;
+	//   Old Town's main street, square off the highway and through the town, on north past the clinic and the tea
+	//   factory's front to the forecourt of the manor on its hill.
+	AddRoad({ { 845.0, 580.0 }, { 846.0, 598.0 }, { 872.0, 618.0 }, { 898.0, 642.0 }, { 906.0, 675.0 }, { 906.0, 759.0 }, { 906.0, 843.0 }, { 915.0, 880.0 }, { 945.0, 960.0 },
+		{ 975.0, 1050.0 }, { 990.0, 1110.0 }, { 1008.0, 1165.0 }, { 1028.0, 1205.0 }, { 1050.0, 1226.0 }, { 1080.0, 1234.0 }, { 1088.0, 1262.0 }, { 1084.0, 1294.0 } }, 6.0,
+		EKind::Local).End.Kind = EEnd::Pad;
+	//   Old Town's cross street: from the launch ghat on the river through the town, east past the police post and up
+	//   the hill to the fort's gate.
+	{
+		FRoad& Road = AddRoad({ { 712.0, 759.0 }, { 790.0, 759.0 }, { 858.0, 759.0 }, { 906.0, 759.0 }, { 954.0, 759.0 }, { 1002.0, 759.0 }, { 1060.0, 772.0 }, { 1150.0, 792.0 },
+			{ 1250.0, 822.0 }, { 1282.0, 850.0 }, { 1296.0, 865.0 }, { 1312.0, 865.0 } }, 5.5, EKind::Local);
+		Road.Start.Kind = EEnd::Pad;
+		Road.End.Kind = EEnd::Pad;
+	}
+	//   From below the fort down the ridge's foot, past the fishing hamlet, to the port's east gate.
+	AddRoad({ { 1266.0, 836.0 }, { 1338.0, 780.0 }, { 1358.0, 700.0 }, { 1368.0, 620.0 }, { 1345.0, 540.0 }, { 1320.0, 466.0 }, { 1318.0, 433.0 } }, 5.0, EKind::Local).End.Kind = EEnd::Pad;
+	//   The village's road east over the North Bridge to Old Town's main street.
+	AddRoad({ { 372.0, 1228.0 }, { 450.0, 1210.0 }, { 520.0, 1192.0 }, North.At(North.RampStart - 15.0), North.At(North.RampStart) }, 5.5, EKind::Local);
+	AddRoad({ North.At(North.RampEnd), North.At(North.RampEnd + 15.0), { 790.0, 1172.0 }, { 880.0, 1150.0 }, { 990.0, 1110.0 } }, 5.5, EKind::Local);
+	//   The village's road south past the cantonment's gates and round onto the Padma Bridge, where the highway begins.
+	AddRoad({ { 262.0, 1175.0 }, { 270.0, 1100.0 }, { 330.0, 1040.0 }, { 455.0, 1000.0 }, { 465.0, 880.0 }, { 455.0, 838.0 }, { 425.0, 812.0 }, { 365.0, 804.0 }, { 330.0, 800.0 },
+		Padma.At(Padma.RampEnd) }, 5.5, EKind::Local);
+	//   Old Town: a ring street round its blocks, from the main street north of the bazaar and back to it at the
+	//   town's north-west, and lanes between the blocks.
+	AddRoad({ { 914.5, 878.0 }, { 995.0, 872.0 }, { 1002.0, 850.0 }, { 1002.0, 675.0 }, { 810.0, 675.0 }, { 810.0, 843.0 }, { 906.0, 843.0 } }, 5.0, EKind::Street, 9.0);
+	AddRoad({ { 810.0, 717.0 }, { 1002.0, 717.0 } }, 4.5, EKind::Street);
+	AddRoad({ { 810.0, 801.0 }, { 1002.0, 801.0 } }, 4.5, EKind::Street);
+	AddRoad({ { 858.0, 675.0 }, { 858.0, 843.0 } }, 4.0, EKind::Street);
+	AddRoad({ { 954.0, 675.0 }, { 954.0, 801.0 } }, 4.0, EKind::Street);
+	//   The ship-breaking yard's road off the highway, to its loading apron.
+	AddRoad({ { 900.0, 577.0 }, { 896.0, 480.0 }, { 893.0, 414.0 } }, 5.0, EKind::Local).End.Kind = EEnd::Pad;
+	//   The cantonment: its avenue in at the east gate to the parade ground, and the road in at the north gate across
+	//   it to the motor pool.
+	AddRoad({ { 462.0, 918.0 }, { 405.0, 918.0 }, { 252.0, 918.0 } }, 5.0, EKind::Local).End.Kind = EEnd::Pad;
+	AddRoad({ { 360.0, 1030.0 }, { 360.0, 998.0 }, { 360.0, 862.0 } }, 4.5, EKind::Local).End.Kind = EEnd::Pad;
+
+	// Earth tracks to the compounds, farms and ghats, each into the yard it serves.
+	//   The village's lanes: in from the North Bridge road past the haat to the west para's yard, south to the road
+	//   past the cantonment, and up into the north and east paras' yards.
+	AddRoad({ { 372.0, 1228.0 }, { 320.0, 1236.0 }, { 262.0, 1240.0 }, { 205.0, 1252.0 }, { 182.0, 1268.0 }, { 172.0, 1282.0 } }, 3.5, EKind::Track);
+	AddRoad({ { 262.0, 1240.0 }, { 262.0, 1175.0 } }, 3.5, EKind::Track);
+	AddRoad({ { 262.0, 1240.0 }, { 270.0, 1290.0 }, { 288.0, 1338.0 } }, 3.0, EKind::Track);
+	AddRoad({ { 352.0, 1231.0 }, { 352.0, 1256.0 } }, 3.0, EKind::Track);
+	//   The north-west farm's yard, and from it to the Jamuna ghat's footbridge; over it, up to the tea gardens.
+	AddRoad({ { 480.0, 1203.0 }, { 482.0, 1290.0 }, { 470.0, 1372.0 }, { 470.0, 1386.0 } }, 3.5, EKind::Track);
+	AddRoad({ { 476.0, 1330.0 }, { 530.0, 1352.0 }, { 578.0, 1418.0 }, { 613.0, 1424.0 } }, 3.0, EKind::Track);
+	AddRoad({ { 685.0, 1424.0 }, { 780.0, 1412.0 }, { 880.0, 1378.0 }, { 980.0, 1318.0 }, { 1036.0, 1213.0 } }, 3.5, EKind::Track);
+	//   The west farm's yard off the village's road south; from it past the cantonment to the Padma footbridge, and
+	//   from the footbridge's far end to the brick fields' track.
+	AddRoad({ { 269.0, 1108.0 }, { 190.0, 1066.0 }, { 152.0, 1043.0 }, { 134.0, 1040.0 } }, 3.5, EKind::Track);
+	AddRoad({ { 175.0, 1057.0 }, { 160.0, 1010.0 }, { 150.0, 940.0 }, { 145.0, 860.0 }, { 148.0, 790.0 }, { 150.0, 752.0 } }, 3.0, EKind::Track);
+	AddRoad({ { 150.0, 688.0 }, { 160.0, 640.0 }, { 200.0, 590.0 }, { 240.0, 545.0 }, { 262.0, 500.0 } }, 3.0, EKind::Track);
+	//   The brick fields down to the Sundarbans' forest office.
+	AddRoad({ { 346.0, 583.0 }, { 300.0, 540.0 }, { 262.0, 500.0 }, { 252.0, 420.0 }, { 262.0, 330.0 }, { 264.0, 262.0 }, { 258.0, 244.0 } }, 4.0, EKind::Track);
+	//   The farm south of the Padma, in at its yard's gap.
+	AddRoad({ { 330.0, 612.0 }, { 400.0, 632.0 }, { 444.0, 642.0 } }, 3.5, EKind::Track);
+	//   Past the rice mill's front and its drying yard, on down the bank to the footbridge over the lower river; from
+	//   its far end over the flats to the ship-breaking yard's apron.
+	AddRoad({ { 500.0, 560.0 }, { 512.0, 470.0 }, { 514.0, 420.0 }, { 522.0, 388.0 }, { 545.0, 366.0 }, { 575.0, 355.0 }, { 588.0, 330.0 }, { 589.0, 303.0 } }, 3.5, EKind::Track);
+	AddRoad({ { 697.0, 302.0 }, { 740.0, 330.0 }, { 800.0, 372.0 }, { 871.0, 400.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
+	//   East of Old Town: the farm and the crash site in its fields; past the farm by the south-east paddies, a track
+	//   joining the fort road to the highway.
+	AddRoad({ { 1150.0, 792.0 }, { 1178.0, 880.0 }, { 1205.0, 960.0 }, { 1214.0, 1030.0 } }, 3.5, EKind::Track);
+	AddRoad({ { 1180.0, 801.0 }, { 1205.0, 730.0 }, { 1222.0, 690.0 }, { 1190.0, 650.0 }, { 1140.0, 595.0 }, { 1090.0, 538.0 } }, 3.5, EKind::Track);
+	//   Into the fishing hamlet between its huts, and the lighthouse out of the port's east gate.
+	AddRoad({ { 1368.0, 620.0 }, { 1384.0, 611.0 } }, 3.0, EKind::Track);
+	AddRoad({ { 1400.0, 300.0 }, { 1420.0, 230.0 }, { 1438.0, 190.0 } }, 3.0, EKind::Track).Start.Kind = EEnd::Pad;
+
+	FinishRoads();
+
+	// Building ground, levelled (the places in IronveilMapPlaces sit on these), each just big enough for what stands
+	// on it.
 	Levelled = {
-		{ On(Village, { 350.0, 1650.0 }), { 230.0, 180.0 }, 360.f, 40.0 },
-		{ On(Cantonment, { 450.0, 1330.0 }), { 155.0, 115.0 }, 420.f, 30.0 },
-		{ On(BrickFields, { 420.0, 900.0 }), { 205.0, 155.0 }, 370.f, 35.0 },
+		{ { 255.0, 1255.0 }, { 125.0, 95.0 }, 370.f, 40.0 },
+		{ On(Cantonment, { 450.0, 1373.0 }), { 120.0, 85.0 }, 760.f, 35.0 },
+		{ On(BrickFields, { 420.0, 900.0 }), { 190.0, 105.0 }, 370.f, 35.0 },
 		{ On(BrickFields, { 680.0, 930.0 }), { 40.0, 30.0 }, 375.f, 20.0 },
-		// Old Town's ground: just the compact town and its bazaar, the country rolling right up to it.
-		{ On(OldTown, { 1201.0, 1240.0 }), { 100.0, 100.0 }, 400.f, 30.0 },
-		{ On(OldTown, { 1580.0, 1250.0 }), { 72.0, 62.0 }, 520.f, 30.0 },
-		{ On(Coast, { 1525.0, 470.0 }), { 175.0, 175.0 }, 300.f, 30.0 },
+		{ On(OldTown, { 1201.0, 1240.0 }), { 100.0, 90.0 }, 400.f, 30.0 },
+		// The fort's ground reaches out past its gate for the forecourt the road ends on.
+		{ On(Fort, { 1572.0, 1250.0 }), { 80.0, 62.0 }, NaturalLevel, 40.0 },
+		{ On(Coast, { 1535.0, 400.0 }), { 150.0, 160.0 }, 300.f, 30.0 },
 		{ On(TeaGardens, { 1420.0, 1672.0 }), { 42.0, 32.0 }, NaturalLevel, 25.0 },
-		{ On(TeaGardens, { 1452.0, 1752.0 }), { 22.0, 18.0 }, NaturalLevel, 20.0 },
+		{ On(TeaGardens, { 1452.0, 1742.0 }), { 24.0, 28.0 }, NaturalLevel, 20.0 },
 		{ On(Sundarbans, { 420.0, 560.0 }), { 14.0, 12.0 }, 160.f, 12.0 },
+		// The compounds (IronveilMapCompounds), the farmyards and landings trodden bare.
+		{ { 845.0, 605.0 }, { 34.0, 22.0 }, NaturalLevel, 18.0 },
+		{ { 470.0, 1395.0 }, { 26.0, 22.0 }, NaturalLevel, 16.0, 0.5f },
+		{ { 122.0, 1040.0 }, { 24.0, 20.0 }, NaturalLevel, 16.0, 0.5f },
+		{ { 455.0, 642.0 }, { 24.0, 20.0 }, NaturalLevel, 16.0, 0.5f },
+		{ { 548.0, 395.0 }, { 30.0, 24.0 }, NaturalLevel, 16.0, 0.45f },
+		{ { 1214.0, 1042.0 }, { 26.0, 22.0 }, NaturalLevel, 16.0, 0.5f },
+		{ { 1222.0, 662.0 }, { 24.0, 20.0 }, NaturalLevel, 16.0, 0.5f },
+		{ { 1408.0, 612.0 }, { 28.0, 18.0 }, NaturalLevel, 14.0, 0.35f },
+		{ { 975.0, 990.0 }, { 22.0, 18.0 }, NaturalLevel, 14.0 },
+		{ { 1070.0, 795.0 }, { 18.0, 15.0 }, NaturalLevel, 12.0 },
+		{ { 700.0, 759.0 }, { 14.0, 12.0 }, NaturalLevel, 12.0, 0.4f },
+		{ { 893.0, 400.0 }, { 24.0, 16.0 }, NaturalLevel, 12.0 },
+		{ { 962.0, 628.0 }, { 34.0, 24.0 }, NaturalLevel, 14.0 },
 	};
+}
+
+void FIronveilMapGeography::FinishRoads()
+{
+	using EEnd = FRoad::EEnd;
+	// Right of way: paved before tracks, wider before narrower, then the order they were laid out in.
+	TArray<int32> Order;
+	for (int32 Index = 0; Index < Roads.Num(); ++Index)
+	{
+		Order.Add(Index);
+	}
+	Order.StableSort([this](int32 A, int32 B)
+	{
+		if (Roads[A].bPaved != Roads[B].bPaved)
+		{
+			return Roads[A].bPaved;
+		}
+		return Roads[A].Width > Roads[B].Width;
+	});
+	for (int32 Rank = 0; Rank < Order.Num(); ++Rank)
+	{
+		Roads[Order[Rank]].Rank = Rank;
+	}
+
+	for (int32 RoadNumber = 0; RoadNumber < Roads.Num(); ++RoadNumber)
+	{
+		FRoad& Road = Roads[RoadNumber];
+		for (const bool bStart : { true, false })
+		{
+			FRoad::FEnd& End = bStart ? Road.Start : Road.End;
+			if (End.Kind == EEnd::Pad || Road.Points.Num() < 2)
+			{
+				continue;
+			}
+			FVector2D& Point = bStart ? Road.Points[0] : Road.Points.Last();
+			const FVector2D Inward = ((bStart ? Road.Points[1] : Road.Points[Road.Points.Num() - 2]) - Point).GetSafeNormal();
+			for (const FBridge& Bridge : Bridges)
+			{
+				for (const double Along : { Bridge.RampStart, Bridge.RampEnd })
+				{
+					if (FVector2D::Distance(Point, Bridge.At(Along)) < 1.5)
+					{
+						End.Kind = EEnd::Bridge;
+						End.BridgeWidth = Bridge.Width / 100.0 - 0.7;
+					}
+				}
+			}
+			if (End.Kind == EEnd::Bridge)
+			{
+				continue;
+			}
+			// Another road under the end: the one whose middle is nearest, within its half-width and a margin.
+			int32 Nearest = INDEX_NONE;
+			double NearestDistance = TNumericLimits<double>::Max();
+			FVector2D NearestPoint = Point;
+			FVector2D NearestDirection = FVector2D::ZeroVector;
+			bool bAtItsEnd = false;
+			for (int32 OtherNumber = 0; OtherNumber < Roads.Num(); ++OtherNumber)
+			{
+				if (OtherNumber == RoadNumber)
+				{
+					continue;
+				}
+				const FRoad& Other = Roads[OtherNumber];
+				for (int32 Segment = 0; Segment + 1 < Other.Points.Num(); ++Segment)
+				{
+					double T = 0.0;
+					const double Distance = SegmentDistance(Point, Other.Points[Segment], Other.Points[Segment + 1], T);
+					if (Distance <= Other.Width * 0.5 + 1.5 && Distance < NearestDistance)
+					{
+						Nearest = OtherNumber;
+						NearestDistance = Distance;
+						NearestPoint = FMath::Lerp(Other.Points[Segment], Other.Points[Segment + 1], T);
+						NearestDirection = (Other.Points[Segment + 1] - Other.Points[Segment]).GetSafeNormal();
+						bAtItsEnd = (Segment == 0 && T < 0.02) || (Segment + 2 == Other.Points.Num() && T > 0.98);
+					}
+				}
+			}
+			if (Nearest == INDEX_NONE)
+			{
+				continue;
+			}
+			const FRoad& Other = Roads[Nearest];
+			// The two run on into each other end to end (tarmac becoming a lane) rather than one meeting the other's side.
+			const bool bRunsOn = bAtItsEnd && FMath::Abs(FVector2D::DotProduct(Inward, NearestDirection)) > 0.7;
+			if (Other.Rank > Road.Rank)
+			{
+				End.Kind = EEnd::Continue;
+				if (!bRunsOn)
+				{
+					UE_LOG(LogIronveilContent, Warning, TEXT("Road %d ends on the side of road %d, which gives way to it; make the road it ends on wider."), RoadNumber, Nearest);
+				}
+				continue;
+			}
+			Point = NearestPoint;
+			if (bRunsOn)
+			{
+				End.Kind = EEnd::Continue;
+				continue;
+			}
+			End.Kind = EEnd::Join;
+			End.JoinHalfWidth = Other.Width * 0.5;
+			End.JoinSine = FMath::Max(FMath::Abs(FVector2D::CrossProduct(Inward, NearestDirection)), 0.5);
+		}
+	}
+	int32 Ends[5] = {};
+	for (const FRoad& Road : Roads)
+	{
+		++Ends[static_cast<int32>(Road.Start.Kind)];
+		++Ends[static_cast<int32>(Road.End.Kind)];
+	}
+	UE_LOG(LogIronveilContent, Display, TEXT("Roads: %d, their ends %d at junctions, %d running on, %d at bridges, %d at yards and gates, %d rounded off."), Roads.Num(),
+		Ends[static_cast<int32>(EEnd::Join)], Ends[static_cast<int32>(EEnd::Continue)], Ends[static_cast<int32>(EEnd::Bridge)], Ends[static_cast<int32>(EEnd::Pad)],
+		Ends[static_cast<int32>(EEnd::Cap)]);
+}
+
+void FIronveilMapGeography::MatchJunctionHeights()
+{
+	TArray<int32> ByRank;
+	ByRank.SetNum(Roads.Num());
+	TArray<FBox2D> Bounds;
+	for (int32 Index = 0; Index < Roads.Num(); ++Index)
+	{
+		ByRank[Roads[Index].Rank] = Index;
+		Bounds.Add(FBox2D(Roads[Index].Points).ExpandBy(Roads[Index].Width));
+	}
+	constexpr double BlendLength = 25.0;
+	struct FContact
+	{
+		double Along;
+		float Height;
+	};
+	for (int32 Order = 1; Order < ByRank.Num(); ++Order)
+	{
+		FRoad& Road = Roads[ByRank[Order]];
+		TArray<double> Along;
+		Along.Add(0.0);
+		for (int32 Index = 1; Index < Road.Points.Num(); ++Index)
+		{
+			Along.Add(Along.Last() + FVector2D::Distance(Road.Points[Index - 1], Road.Points[Index]));
+		}
+		// Every point of this road on a road of higher rank, and that road's height there.
+		TArray<FContact> Contacts;
+		for (int32 Index = 0; Index < Road.Points.Num(); ++Index)
+		{
+			const FVector2D& P = Road.Points[Index];
+			double Best = TNumericLimits<double>::Max();
+			float Target = 0.f;
+			for (int32 Higher = 0; Higher < Order; ++Higher)
+			{
+				const int32 OtherNumber = ByRank[Higher];
+				if (!Bounds[OtherNumber].IsInside(P))
+				{
+					continue;
+				}
+				const FRoad& Other = Roads[OtherNumber];
+				for (int32 Segment = 0; Segment + 1 < Other.Points.Num(); ++Segment)
+				{
+					double T = 0.0;
+					const double Distance = SegmentDistance(P, Other.Points[Segment], Other.Points[Segment + 1], T);
+					if (Distance <= Other.Width * 0.5 + 0.5 && Distance < Best)
+					{
+						Best = Distance;
+						Target = FMath::Lerp(Other.Heights[Segment], Other.Heights[Segment + 1], static_cast<float>(T));
+					}
+				}
+			}
+			if (Best < TNumericLimits<double>::Max())
+			{
+				Contacts.Add({ Along[Index], Target });
+			}
+		}
+		if (Contacts.IsEmpty())
+		{
+			continue;
+		}
+		for (int32 Index = 0; Index < Road.Points.Num(); ++Index)
+		{
+			const FContact* Closest = &Contacts[0];
+			for (const FContact& Contact : Contacts)
+			{
+				if (FMath::Abs(Along[Index] - Contact.Along) < FMath::Abs(Along[Index] - Closest->Along))
+				{
+					Closest = &Contact;
+				}
+			}
+			const double Weight = 1.0 - SmoothStep(0.0, BlendLength, FMath::Abs(Along[Index] - Closest->Along));
+			Road.Heights[Index] = FMath::Lerp(Road.Heights[Index], Closest->Height, static_cast<float>(Weight));
+		}
+	}
 }
 
 double FIronveilMapGeography::ReliefWeight(const FVector2D& P, double PlaceReach) const
@@ -542,6 +894,14 @@ float FIronveilMapGeography::RawHeight(const FVector2D& P) const
 			Height += Hill.Height * (0.5 + 0.5 * FMath::Cos(PI * Distance)) * (0.85 + 0.3 * Fbm(X / 70.0, Y / 70.0, 2, 3));
 		}
 	}
+	for (const FHill& Hill : StandingHills)
+	{
+		const double Distance = FVector2D::Distance(P, Hill.Center) / Hill.Radius;
+		if (Distance < 1.0)
+		{
+			Height += Hill.Height * (0.5 + 0.5 * FMath::Cos(PI * Distance));
+		}
+	}
 
 	// Low forested hills along the north, west (north of the Sundarbans) and east (north of the sea) edges, rising
 	// further past the playable square.
@@ -598,10 +958,10 @@ void FIronveilMapGeography::BuildHeights()
 		}
 	});
 
-	// Roads: their surface follows the land, smoothed over 45 m, and the land is levelled under and beside them.
-	for (int32 RoadIndexValue = 0; RoadIndexValue < Roads.Num(); ++RoadIndexValue)
+	// Roads: their surface follows the land, smoothed over 45 m, meets the roads it joins or crosses flush, and the land
+	// is levelled under and beside them.
+	for (FRoad& Road : Roads)
 	{
-		FRoad& Road = Roads[RoadIndexValue];
 		TArray<float> Raw;
 		for (const FVector2D& Point : Road.Points)
 		{
@@ -622,6 +982,11 @@ void FIronveilMapGeography::BuildHeights()
 			}
 			Road.Heights[Index] = Sum / Count;
 		}
+	}
+	MatchJunctionHeights();
+	for (int32 RoadIndexValue = 0; RoadIndexValue < Roads.Num(); ++RoadIndexValue)
+	{
+		const FRoad& Road = Roads[RoadIndexValue];
 		for (int32 Index = 0; Index + 1 < Road.Points.Num(); ++Index)
 		{
 			FSegmentIndex::FSegment Segment;
@@ -745,14 +1110,17 @@ void FIronveilMapGeography::BuildHeights()
 				Field = 1.0 - SmoothStep(4.0, 9.0, -RiverEdge);
 			}
 
-			// Worn ground where people work and walk.
+			// Worn ground where people work and walk: the brick fields' working yard and the compounds' yards. The
+			// cantonment and the fort keep their grass.
 			using namespace IronveilMapLayout;
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(BrickFields, { 420.0, 900.0 }), FVector2D(200.0, 150.0), 30.0) * 0.85);
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(Cantonment, { 450.0, 1330.0 }), FVector2D(150.0, 110.0), 20.0) * 0.6);
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(Coast, { 1525.0, 470.0 }), FVector2D(170.0, 170.0), 20.0) * 0.75);
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(OldTown, { 1240.0, 1275.0 }), FVector2D(210.0, 175.0), 20.0) * 0.65);
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(OldTown, { 1580.0, 1250.0 }), FVector2D(65.0, 55.0), 10.0) * 0.5);
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(TeaGardens, { 1460.0, 1690.0 }), FVector2D(360.0, 190.0), 60.0) * 0.07);
+			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(BrickFields, { 455.0, 905.0 }), FVector2D(150.0, 72.0), 22.0) * 0.8);
+			for (const FLevelledArea& Area : Levelled)
+			{
+				if (Area.Worn > 0.f)
+				{
+					Dirt = FMath::Max(Dirt, RectangleWeight(P, Area.Center, Area.HalfSize * 0.7, 6.0) * Area.Worn);
+				}
+			}
 			double RoadEdge = 0.0;
 			if (RoadIndex.Nearest(P, RoadEdge, T))
 			{
