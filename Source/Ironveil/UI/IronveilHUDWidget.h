@@ -26,7 +26,13 @@ struct FIronveilWeaponSlotView
 	/** The weapon's silhouette glyph (IronveilIcons). */
 	TCHAR Icon = 0;
 	int32 MagazineAmmo = 0;
+	int32 MagazineSize = 0;
 	int32 ReserveAmmo = 0;
+	/** The rounds it takes ("5.56 mm") and how it fires ("Auto", "Single", "Burst"). */
+	FText Calibre;
+	FText FireMode;
+	/** The glyphs of the attachments mounted on it, in slot order. */
+	TArray<TCHAR, TInlineAllocator<5>> AttachmentGlyphs;
 };
 
 /** Everything the in-match HUD displays. Gathered from gameplay by AIronveilHUD; the widget only renders it. */
@@ -37,9 +43,15 @@ struct FIronveilHUDViewData
 	float HealthNormalized = 0.f;
 	float Armor = 0.f;
 	float ArmorNormalized = 0.f;
+	/** The armour worn, piece by piece: its level (0 for none) and the share of its durability left. */
+	int32 HelmetLevel = 0;
+	float HelmetLeft = 0.f;
+	int32 VestLevel = 0;
+	float VestLeft = 0.f;
 
-	/** Healing items carried, and the use in progress. */
+	/** Healing items carried, the one a use now would take (its glyph), and the use in progress. */
 	int32 HealingItems = 0;
+	TCHAR HealGlyph = 0;
 	bool bHealing = false;
 	float HealingProgress = 0.f;
 
@@ -101,8 +113,10 @@ struct FIronveilHUDViewData
 	/** The local player's eliminations this match. */
 	int32 Kills = 0;
 
-	/** Grenades carried, and whether one is being aimed (the arc is drawn on the HUD canvas). */
+	/** The throwable the next throw uses: how many of it are carried, its glyph and its name; and whether one is being aimed (the arc is drawn on the HUD canvas). */
 	int32 Throwables = 0;
+	TCHAR ThrowGlyph = 0;
+	FText ThrowName;
 	bool bThrowAiming = false;
 
 	/** The backpack worn, 0 without one. */
@@ -212,7 +226,6 @@ private:
 	void UpdateScope(const FIronveilHUDViewData& Data);
 	void UpdateTransientEffects(const FIronveilHUDViewData& Data, float DeltaSeconds);
 	void UpdateFeed(float DeltaSeconds);
-	FText GetWeaponStatus(const FIronveilHUDViewData& Data) const;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> HealthBar;
@@ -224,8 +237,13 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> HealthText;
 
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UProgressBar> ArmorBar;
+	/** The helmet, vest and backpack worn, under the health bar. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UGearStatusWidget> GearStatus;
+
+	/** The healing item H would use, and how many healing items are carried. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> HealIconText;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> HealingItemsText;
@@ -242,25 +260,19 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> SpectatedArmorBar;
 
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UTextBlock> WeaponNameText;
-
-	/** The weapon in hand's silhouette, beside its ammo. */
+	/** The weapon in hand: ammo, silhouette, calibre and fire mode, the magazine's rounds, the attachments, the reload. */
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> WeaponIconText;
+	TObjectPtr<class UWeaponCardWidget> WeaponCard;
 
-	/** The magazine count. */
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UTextBlock> AmmoText;
+	/** The throwable G throws (T changes it): its pictogram and how many. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> ThrowChip;
 
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UTextBlock> ReserveText;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ThrowIconText;
 
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UTextBlock> WeaponStatusText;
-
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UProgressBar> ReloadBar;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ThrowCountText;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> AliveText;
@@ -379,9 +391,6 @@ private:
 	TObjectPtr<UWidget> MatchTimerGroup;
 
 	// Rows hidden while they have nothing to show.
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> ArmorRow;
-
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> HealingItemsChip;
 

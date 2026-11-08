@@ -16,6 +16,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "UI/GearWidgets.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/ScoreboardWidget.h"
 
@@ -369,13 +370,17 @@ UWidget* UIronveilHUDWidget::BuildHealthCard()
 	HealthTextSlot->SetVerticalAlignment(VAlign_Center);
 	HealthTextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 
-	// Medkits carried, at the right of the health number.
+	// The healing item H would use and how many are carried, at the right of the health number.
 	UHorizontalBox* MedkitRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UHorizontalBoxSlot* MedkitIconSlot = MedkitRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Medkit, 20.f, HealthColor));
+	HealIconText = MakeIcon(WidgetTree, IronveilIcons::Medkit, 22.f, HealthColor);
+	UHorizontalBoxSlot* MedkitIconSlot = MedkitRow->AddChildToHorizontalBox(HealIconText);
 	MedkitIconSlot->SetVerticalAlignment(VAlign_Center);
 	MedkitIconSlot->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
 	HealingItemsText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
 	MedkitRow->AddChildToHorizontalBox(HealingItemsText)->SetVerticalAlignment(VAlign_Center);
+	UHorizontalBoxSlot* HealKeySlot = MedkitRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("HealKey", "H"), ETextStyle::Caption, MutedTextColor));
+	HealKeySlot->SetVerticalAlignment(VAlign_Center);
+	HealKeySlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
 	HealingItemsChip = MedkitRow;
 	Row->AddChildToHorizontalBox(MedkitRow)->SetVerticalAlignment(VAlign_Center);
 	Column->AddChildToVerticalBox(Row);
@@ -410,9 +415,10 @@ UWidget* UIronveilHUDWidget::BuildHealthCard()
 		BarRow->SetVisibility(ESlateVisibility::Collapsed);
 		return BarRow;
 	};
-	UProgressBar* NewArmorBar = nullptr;
-	ArmorRow = AddSmallBarRow(IronveilIcons::Shield, InfoColor, NewArmorBar);
-	ArmorBar = NewArmorBar;
+	// The gear worn under the bar: helmet, vest and backpack, each its level and what is left of it.
+	GearStatus = WidgetTree->ConstructWidget<UGearStatusWidget>(UGearStatusWidget::StaticClass());
+	GearStatus->Setup(30.f, /*bWithBag*/ true);
+	Column->AddChildToVerticalBox(GearStatus)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 	UProgressBar* NewHealingBar = nullptr;
 	HealingRow = AddSmallBarRow(IronveilIcons::Medkit, HealthColor, NewHealingBar);
 	HealingBar = NewHealingBar;
@@ -423,13 +429,28 @@ UWidget* UIronveilHUDWidget::BuildAmmoCard()
 {
 	using namespace IronveilUIStyle;
 
-	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
-	Card->SetPadding(FMargin(22.f, 10.f, 22.f, 14.f));
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Card->SetContent(Column);
 
-	// The other carried weapon, then the one in hand.
+	// Over the card: the throwable G throws (T picks another) on the left, the other carried weapon on the right.
 	UHorizontalBox* NameRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UBorder* ThrowPanel = MakePanel(WidgetTree, EPanelStyle::Card);
+	ThrowPanel->SetPadding(FMargin(8.f, 2.f, 10.f, 2.f));
+	UHorizontalBox* ThrowRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	ThrowIconText = MakeIcon(WidgetTree, IronveilIcons::Grenade, 24.f, TextColor);
+	ThrowRow->AddChildToHorizontalBox(ThrowIconText)->SetVerticalAlignment(VAlign_Center);
+	ThrowCountText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, TextColor);
+	FSlateFontInfo ThrowCountFont = GetFont(ETextStyle::NumberSmall);
+	ThrowCountFont.Size = 18.f;
+	ThrowCountText->SetFont(ThrowCountFont);
+	UHorizontalBoxSlot* ThrowCountSlot = ThrowRow->AddChildToHorizontalBox(ThrowCountText);
+	ThrowCountSlot->SetVerticalAlignment(VAlign_Center);
+	ThrowCountSlot->SetPadding(FMargin(4.f, 0.f, 6.f, 0.f));
+	ThrowRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("ThrowKey", "G"), ETextStyle::Caption, MutedTextColor))->SetVerticalAlignment(VAlign_Center);
+	ThrowPanel->SetContent(ThrowRow);
+	ThrowChip = ThrowPanel;
+	NameRow->AddChildToHorizontalBox(ThrowPanel)->SetVerticalAlignment(VAlign_Center);
+	UHorizontalBoxSlot* GapSlot = NameRow->AddChildToHorizontalBox(MakeSized(WidgetTree, WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass()), FVector2D(16.f, 1.f)));
+	GapSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	UHorizontalBox* OtherGroup = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	UHorizontalBoxSlot* SwapIconSlot = OtherGroup->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Swap, 14.f, MutedTextColor));
 	SwapIconSlot->SetVerticalAlignment(VAlign_Center);
@@ -437,37 +458,13 @@ UWidget* UIronveilHUDWidget::BuildAmmoCard()
 	OtherWeaponText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
 	OtherGroup->AddChildToHorizontalBox(OtherWeaponText)->SetVerticalAlignment(VAlign_Center);
 	OtherWeaponGroup = OtherGroup;
-	UHorizontalBoxSlot* OtherSlot = NameRow->AddChildToHorizontalBox(OtherGroup);
-	OtherSlot->SetVerticalAlignment(VAlign_Center);
-	OtherSlot->SetPadding(FMargin(0.f, 0.f, 14.f, 0.f));
-	WeaponNameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, TextColor);
-	NameRow->AddChildToHorizontalBox(WeaponNameText)->SetVerticalAlignment(VAlign_Center);
-	Column->AddChildToVerticalBox(NameRow)->SetHorizontalAlignment(HAlign_Right);
+	NameRow->AddChildToHorizontalBox(OtherGroup)->SetVerticalAlignment(VAlign_Center);
+	Column->AddChildToVerticalBox(NameRow)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
 
-	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	WeaponIconText = MakeIcon(WidgetTree, IronveilIcons::Rifle, 46.f, TextColor);
-	UHorizontalBoxSlot* WeaponIconSlot = Row->AddChildToHorizontalBox(WeaponIconText);
-	WeaponIconSlot->SetVerticalAlignment(VAlign_Center);
-	WeaponIconSlot->SetPadding(FMargin(0.f, 0.f, 14.f, 0.f));
-	AmmoText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
-	Row->AddChildToHorizontalBox(AmmoText)->SetVerticalAlignment(VAlign_Bottom);
-	ReserveText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, MutedTextColor);
-	UHorizontalBoxSlot* ReserveSlot = Row->AddChildToHorizontalBox(ReserveText);
-	ReserveSlot->SetVerticalAlignment(VAlign_Bottom);
-	ReserveSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 8.f));
-	Column->AddChildToVerticalBox(Row)->SetHorizontalAlignment(HAlign_Right);
-
-	WeaponStatusText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, AccentColor);
-	Column->AddChildToVerticalBox(WeaponStatusText)->SetHorizontalAlignment(HAlign_Right);
-
-	ReloadBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), TEXT("ReloadBar"));
-	StyleProgressBar(ReloadBar);
-	ReloadBar->SetFillColorAndOpacity(AccentColor);
-	UVerticalBoxSlot* ReloadSlot = Column->AddChildToVerticalBox(MakeSized(WidgetTree, ReloadBar, FVector2D(200.f, 6.f)));
-	ReloadSlot->SetHorizontalAlignment(HAlign_Right);
-	ReloadSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
-	ReloadBar->SetVisibility(ESlateVisibility::Hidden);
-	return Card;
+	WeaponCard = WidgetTree->ConstructWidget<UWeaponCardWidget>(UWeaponCardWidget::StaticClass());
+	WeaponCard->Setup(FVector2D(360.f, 104.f));
+	Column->AddChildToVerticalBox(WeaponCard);
+	return Column;
 }
 
 void UIronveilHUDWidget::BuildCrosshair(UCanvasPanel* Root)
@@ -701,16 +698,19 @@ void UIronveilHUDWidget::UpdateItems(const FIronveilHUDViewData& Data)
 		}
 	};
 
-	ShowIf(ArmorRow, Data.bAlive && Data.Armor > 0.f);
-	if (ArmorBar)
+	if (GearStatus)
 	{
-		ArmorBar->SetPercent(Data.ArmorNormalized);
+		GearStatus->SetView(Data.HelmetLevel, Data.HelmetLeft, Data.VestLevel, Data.VestLeft, Data.BagLevel);
 	}
 
 	ShowIf(HealingItemsChip, Data.bAlive && Data.HealingItems > 0);
 	if (HealingItemsText)
 	{
 		HealingItemsText->SetText(FText::AsNumber(Data.HealingItems));
+	}
+	if (HealIconText && Data.HealGlyph)
+	{
+		HealIconText->SetText(UIronveilUIResources::GetIconText(Data.HealGlyph));
 	}
 
 	ShowIf(HealingRow, Data.bAlive && Data.bHealing);
@@ -722,7 +722,17 @@ void UIronveilHUDWidget::UpdateItems(const FIronveilHUDViewData& Data)
 	ShowIf(OtherWeaponGroup, Data.bAlive && !Data.OtherWeaponName.IsEmpty());
 	if (OtherWeaponText)
 	{
-		OtherWeaponText->SetText(Data.OtherWeaponName);
+		// The weapon on the back: its name and what it has loaded and in reserve, so a switch is never a surprise.
+		FText Other = Data.OtherWeaponName;
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Data.WeaponSlots); ++Index)
+		{
+			const FIronveilWeaponSlotView& SlotView = Data.WeaponSlots[Index];
+			if (SlotView.bCarried && !SlotView.bActive)
+			{
+				Other = FText::Format(LOCTEXT("OtherWeapon", "{0}  {1}  {2} / {3}"), FText::AsNumber(Index + 1), SlotView.Name, SlotView.MagazineAmmo, SlotView.ReserveAmmo);
+			}
+		}
+		OtherWeaponText->SetText(Other);
 	}
 
 	// On touch the pick-up button names the weapon instead.
@@ -873,68 +883,26 @@ void UIronveilHUDWidget::UpdateAmmo(const FIronveilHUDViewData& Data)
 		return;
 	}
 
-	const bool bEmpty = Data.MagazineAmmo == 0;
-	const bool bLow = Data.MagazineAmmo <= FMath::Max(Data.MagazineSize / 4, 1);
-	if (AmmoText)
-	{
-		AmmoText->SetText(FText::AsNumber(Data.MagazineAmmo));
-		AmmoText->SetColorAndOpacity(FSlateColor(bEmpty ? DangerColor : (bLow ? AccentColor : TextColor)));
-	}
-	if (ReserveText)
-	{
-		ReserveText->SetText(FText::Format(LOCTEXT("ReserveFormat", "/ {0}"), Data.ReserveAmmo));
-	}
-	if (WeaponNameText)
-	{
-		WeaponNameText->SetText(Data.WeaponName);
-	}
-	if (WeaponIconText)
+	// The weapon in hand's card says what needs doing itself (reload, no ammo, reloading).
+	if (WeaponCard)
 	{
 		for (const FIronveilWeaponSlotView& SlotView : Data.WeaponSlots)
 		{
-			if (SlotView.bActive && SlotView.Icon)
+			if (SlotView.bActive)
 			{
-				WeaponIconText->SetText(UIronveilUIResources::GetIconText(SlotView.Icon));
+				WeaponCard->SetView(SlotView, Data.bReloading, Data.ReloadProgress);
 			}
 		}
 	}
-	if (WeaponStatusText)
+	if (ThrowChip)
 	{
-		const FText Status = GetWeaponStatus(Data);
-		WeaponStatusText->SetText(Status);
-		WeaponStatusText->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-		WeaponStatusText->SetColorAndOpacity(FSlateColor(bEmpty && !Data.bReloading ? DangerColor : AccentColor));
-	}
-	if (ReloadBar)
-	{
-		ReloadBar->SetVisibility(Data.bReloading ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
-		ReloadBar->SetPercent(Data.ReloadProgress);
-	}
-}
-
-FText UIronveilHUDWidget::GetWeaponStatus(const FIronveilHUDViewData& Data) const
-{
-	if (!Data.bHasWeapon || !Data.bAlive)
-	{
-		return FText::GetEmpty();
-	}
-	if (Data.bReloading)
-	{
-		return LOCTEXT("Reloading", "Reloading");
-	}
-	if (Data.MagazineAmmo == 0)
-	{
-		if (Data.ReserveAmmo == 0)
+		ThrowChip->SetVisibility(Data.Throwables > 0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		ThrowCountText->SetText(FText::AsNumber(Data.Throwables));
+		if (Data.ThrowGlyph)
 		{
-			return LOCTEXT("OutOfAmmo", "Out of ammo");
+			ThrowIconText->SetText(UIronveilUIResources::GetIconText(Data.ThrowGlyph));
 		}
-		return bTouchLayout ? LOCTEXT("EmptyTouch", "Empty: tap reload") : LOCTEXT("Empty", "Empty: press R");
 	}
-	if (Data.MagazineAmmo <= FMath::Max(Data.MagazineSize / 4, 1))
-	{
-		return LOCTEXT("LowAmmo", "Low ammo");
-	}
-	return FText::GetEmpty();
 }
 
 void UIronveilHUDWidget::UpdateStatus(const FIronveilHUDViewData& Data)

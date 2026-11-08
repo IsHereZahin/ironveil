@@ -309,6 +309,7 @@ UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 
 	Presentation.PlaceholderColor = FLinearColor(0.2f, 0.14f, 0.08f);
 	Presentation.WorldMesh = GunModel(TEXT("Shotgun"));
+	Presentation.HudIcon = TEXT("Shotgun");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
@@ -349,6 +350,7 @@ UWeaponDef_DMR::UWeaponDef_DMR()
 
 	Presentation.PlaceholderColor = FLinearColor(0.18f, 0.2f, 0.14f);
 	Presentation.WorldMesh = GunModel(TEXT("DMR"));
+	Presentation.HudIcon = TEXT("DMR");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
@@ -392,6 +394,7 @@ UWeaponDef_Sniper::UWeaponDef_Sniper()
 
 	Presentation.PlaceholderColor = FLinearColor(0.12f, 0.14f, 0.1f);
 	Presentation.WorldMesh = GunModel(TEXT("Sniper"));
+	Presentation.HudIcon = TEXT("Sniper");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));

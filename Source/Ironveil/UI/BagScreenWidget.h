@@ -28,8 +28,14 @@ struct FBagItemView
 	/** Its category's colour and place in the bag (IronveilItemPresentation), and a short line about it. */
 	FLinearColor Accent = FLinearColor::White;
 	uint8 Category = 0;
-	FText CategoryName;
 	FText Detail;
+};
+
+/** One attachment slot of a weapon: what is fitted there, or the slot's own pictogram when it is empty. */
+struct FBagAttachmentSlotView
+{
+	TCHAR Glyph = 0;
+	bool bFitted = false;
 };
 
 /** One weapon slot. */
@@ -40,9 +46,21 @@ struct FBagWeaponView
 	TCHAR Icon = 0;
 	int32 MagazineAmmo = 0;
 	int32 ReserveAmmo = 0;
+	/** The rounds it takes ("5.56 mm"). */
+	FText Calibre;
 	bool bInHand = false;
-	/** The attachments on it, listed ("Red Dot Sight, Suppressor"); empty for none. */
-	FText Attachments;
+	/** The attachment slots it has, in slot order (sight, muzzle, magazine, grip, stock). */
+	TArray<FBagAttachmentSlotView, TInlineAllocator<5>> AttachmentSlots;
+};
+
+/** One piece of armour worn. */
+struct FBagArmorView
+{
+	/** 0 when none is worn. */
+	int32 Level = 0;
+	FText Name;
+	float Durability = 0.f;
+	float MaxDurability = 0.f;
 };
 
 /** Everything the bag screen shows, gathered by AIronveilHUD from the local player's inventory and character. */
@@ -50,11 +68,9 @@ struct FBagView
 {
 	/** Primary, then sidearm; an empty slot has no Item. */
 	FBagWeaponView Weapons[2];
-	float Armor = 0.f;
-	float MaxArmor = 0.f;
-	/** The helmet and vest worn and what is left of them ("Vest Lv2  180/220"), empty when not worn. */
-	FText HelmetText;
-	FText VestText;
+	/** The helmet and the vest worn. */
+	FBagArmorView Helmet;
+	FBagArmorView Vest;
 	int32 BagLevel = 0;
 	float CapacityMultiplier = 1.f;
 	TArray<FBagItemView> Items;
@@ -125,22 +141,32 @@ private:
 		TWeakObjectPtr<UWidget> Row;
 		TWeakObjectPtr<UTextBlock> Icon;
 		TWeakObjectPtr<UTextBlock> Name;
-		TWeakObjectPtr<UTextBlock> Attachments;
 		TWeakObjectPtr<UTextBlock> Ammo;
+		TWeakObjectPtr<UTextBlock> Calibre;
 		TWeakObjectPtr<UWidget> InHandChip;
 		TWeakObjectPtr<UWidget> EmptyText;
 		TWeakObjectPtr<UButton> DropButton;
+		TWeakObjectPtr<UWidget> SlotRow;
+		TArray<TWeakObjectPtr<UBorder>> SlotTiles;
+		TArray<TWeakObjectPtr<UTextBlock>> SlotIcons;
 	};
 	FWeaponRowWidgets WeaponRows[2];
 
-	UPROPERTY(Transient)
-	TObjectPtr<UProgressBar> ArmorBar;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ArmorText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> BagText;
+	/**
+	 * A tile each for the helmet, the vest and the backpack: the piece's name in its tier's colour, what is left of
+	 * it (or what it carries), and for armour a bar.
+	 */
+	struct FGearTileWidgets
+	{
+		TWeakObjectPtr<UTextBlock> Icon;
+		TWeakObjectPtr<UTextBlock> Name;
+		TWeakObjectPtr<UTextBlock> Value;
+		TWeakObjectPtr<UProgressBar> Bar;
+	};
+	enum EGearTile { HelmetTile, VestTile, BagTile, GearTileCount };
+	FGearTileWidgets GearTiles[GearTileCount];
+	UWidget* BuildGearTile(FGearTileWidgets& Tile, TCHAR Glyph);
+	void UpdateGearTile(FGearTileWidgets& Tile, int32 Level, const FText& Name, const FText& Value, float Left) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ItemsCountText;
@@ -153,6 +179,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> SelectedNameText;
+
+	/** What the selected item does ("Heals up to 75  ·  2.5 s"). */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> SelectedDetailText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> UseButton;

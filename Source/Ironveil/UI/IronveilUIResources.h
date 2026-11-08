@@ -70,6 +70,25 @@ namespace IronveilIcons
 	inline constexpr TCHAR Prone = 0xF310;       // a soldier lying behind a rifle
 	inline constexpr TCHAR Grenade = 0xF311;     // a frag grenade
 	inline constexpr TCHAR Backpack = 0xF312;    // a backpack
+	// Gear (after the lobby's icons in the font): the helmet, the other weapons, each throwable and healing item,
+	// ammunition and the attachments.
+	inline constexpr TCHAR Helmet = 0xF327;      // a combat helmet, side on
+	inline constexpr TCHAR Shotgun = 0xF328;     // a pump shotgun, side on
+	inline constexpr TCHAR DMR = 0xF329;         // a scoped marksman rifle
+	inline constexpr TCHAR Sniper = 0xF32A;      // a bolt-action rifle on its bipod
+	inline constexpr TCHAR Smoke = 0xF32B;       // a smoke canister, smoke billowing
+	inline constexpr TCHAR Flash = 0xF32C;       // a stun grenade, rays bursting
+	inline constexpr TCHAR Incendiary = 0xF32D;  // a fire bottle with its burning rag
+	inline constexpr TCHAR Bandage = 0xF32E;     // a roll of bandage
+	inline constexpr TCHAR FirstAid = 0xF32F;    // a first aid pouch
+	inline constexpr TCHAR EnergyDrink = 0xF330; // a can with a lightning bolt
+	inline constexpr TCHAR Ammo = 0xF331;        // three cartridges
+	inline constexpr TCHAR RedDot = 0xF332;      // a reflex sight
+	inline constexpr TCHAR ScopeSight = 0xF333;  // a telescopic sight
+	inline constexpr TCHAR Suppressor = 0xF334;  // a suppressor
+	inline constexpr TCHAR Grip = 0xF335;        // a vertical foregrip
+	inline constexpr TCHAR Magazine = 0xF336;    // a curved magazine
+	inline constexpr TCHAR Stock = 0xF337;       // a buttstock
 
 	/** A weapon's silhouette for the HUD (FWeaponPresentation::HudIcon); the rifle for one it does not know. */
 	TCHAR ForWeapon(FName HudIcon);

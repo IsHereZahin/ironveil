@@ -68,6 +68,8 @@ public:
 	void SetToggled(bool bOn);
 	/** Zero or less hides it. */
 	void SetBadge(int32 Count);
+	/** Changes the pictogram (the heal button shows the item a press would use). */
+	void SetIcon(TCHAR Icon);
 	/** Hidden buttons take no touches; hiding one that is held releases it. */
 	void SetShown(bool bShown);
 
@@ -112,6 +114,7 @@ private:
 	float Diameter = 100.f;
 	float PressScale = 1.f;
 	int32 ShownBadge = INDEX_NONE;
+	TCHAR ShownIcon = 0;
 	bool bToggled = false;
 };
 
@@ -168,8 +171,9 @@ private:
 };
 
 /**
- * One carried weapon: its ammo large on the left, its silhouette on the right, the reload's progress along the bottom.
- * The weapon in hand has a bright edge. Tapping it draws that weapon, or puts it away when it is already in hand.
+ * One carried weapon, drawn by UWeaponCardWidget (ammo, silhouette, calibre and fire mode, the magazine's rounds, the
+ * attachments). The weapon in hand has a bright edge. Tapping it draws that weapon, or puts it away when it is already
+ * in hand.
  */
 UCLASS()
 class IRONVEIL_API UTouchWeaponCardWidget : public UTouchControlWidget
@@ -188,21 +192,7 @@ protected:
 
 private:
 	UPROPERTY(Transient)
-	TObjectPtr<UBorder> Card;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> WeaponIcon;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> MagazineText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ReserveText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UProgressBar> ReloadBar;
-
-	TOptional<bool> ShownActive;
+	TObjectPtr<class UWeaponCardWidget> Card;
 };
 
 /**
@@ -217,6 +207,8 @@ class IRONVEIL_API UTouchThrowSlotWidget : public UTouchControlWidget
 public:
 	void Setup(const FVector2D& SlotSize);
 	void SetCount(int32 Count);
+	/** The throwable the next throw uses: its pictogram and short name. */
+	void SetThrowable(TCHAR Glyph, const FText& Name);
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
 	TFunction<void(const FVector2D& /*ScreenDelta*/)> OnDragged;
@@ -237,9 +229,16 @@ private:
 	TObjectPtr<UTextBlock> CountText;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> IconText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> NameText;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Content;
 
 	int32 ShownCount = INDEX_NONE;
+	TCHAR ShownGlyph = 0;
 };
 
 /**
@@ -353,18 +352,18 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchThrowSlotWidget> GrenadeSlot;
 
-	/** Health under the weapon cards, armour and a medkit in use under that. */
+	/** Under the weapon cards: the helmet and vest worn, the health number and bar, a heal in use under that. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> VitalsStrip;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UGearStatusWidget> GearStatus;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HealthNumber;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> HealthBar;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UProgressBar> ArmorBar;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> HealingBar;

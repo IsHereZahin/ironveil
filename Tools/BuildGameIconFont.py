@@ -498,6 +498,183 @@ def manual():
     return icon(shapes, holes)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Gear: the helmet, the other weapons, each throwable and healing item, ammunition and the attachments, so every item
+# shows what it is in the HUD, the loot list and the bag. Weapons point right, side on.
+
+def helmet():
+    # A combat helmet side on, facing right: the dome, the brim band flaring at the back, the mount at the front, the
+    # chin strap hanging under it.
+    shapes = [[(250 + 190 * math.cos(a), 304 + 178 * math.sin(a)) for a in angles(180, 360, 48)]]
+    shapes += box(56, 292, 448, 334, 14)
+    shapes += poly((60, 300), (34, 356), (112, 356), (126, 322))
+    shapes += box(394, 196, 448, 252, 10)
+    shapes += path([(146, 330), (190, 424), (300, 424), (350, 330)], 22)
+    holes = box(104, 236, 210, 252, 7)
+    return icon(shapes, holes)
+
+
+def shotgun():
+    shapes = poly((22, 204), (124, 196), (150, 210), (150, 254), (88, 288), (22, 294))   # stock
+    shapes += box(144, 196, 268, 252, 8)                                                 # receiver
+    shapes += box(262, 200, 490, 222, 4)                                                 # barrel
+    shapes += box(262, 226, 432, 244, 4)                                                 # magazine tube
+    shapes += box(312, 216, 408, 262, 12)                                                # pump
+    shapes += poly((168, 248), (206, 248), (196, 326), (156, 322))                      # grip
+    shapes += arc(218, 256, 24, 0, 180, 14)                                              # trigger guard
+    shapes += box(474, 190, 486, 202)                                                    # bead
+    holes = box(326, 232, 394, 240, 4) + box(326, 244, 394, 252, 4)                      # pump grooves
+    return icon(shapes, holes)
+
+
+def dmr():
+    shapes = poly((22, 200), (118, 196), (134, 210), (134, 262), (70, 282), (22, 288))   # stock
+    shapes += box(124, 214, 166, 238)                                                    # buffer tube
+    shapes += box(160, 198, 312, 252, 6)                                                 # receiver
+    shapes += box(306, 208, 422, 244, 8)                                                 # handguard
+    shapes += box(416, 220, 494, 232)                                                    # long barrel
+    shapes += box(188, 138, 302, 170, 14)                                                # scope tube
+    shapes += box(170, 130, 200, 178, 8) + box(290, 128, 326, 180, 8)                    # scope bells
+    shapes += box(214, 168, 228, 200) + box(266, 168, 280, 200)                          # rings
+    shapes += poly((192, 248), (228, 248), (218, 330), (180, 326))                      # grip
+    shapes += box(252, 248, 298, 320, 4)                                                 # box magazine
+    return icon(shapes)
+
+
+def sniper():
+    shapes = poly((20, 214), (60, 196), (152, 200), (180, 226), (180, 252), (130, 252), (96, 292), (28, 294))  # stock
+    shapes += box(172, 210, 322, 248, 6)                                                 # action
+    shapes += box(316, 218, 484, 232)                                                    # barrel
+    shapes += box(478, 212, 500, 238, 4)                                                 # muzzle brake
+    shapes += box(178, 150, 318, 180, 14)                                                # scope tube
+    shapes += box(160, 140, 196, 190, 8) + box(302, 134, 346, 196, 8)                    # bells, the objective bigger
+    shapes += box(214, 178, 228, 212) + box(270, 178, 284, 212)                          # rings
+    shapes += path([(226, 238), (208, 270)], 14) + circle(204, 276, 13)                  # bolt handle
+    shapes += poly((196, 244), (232, 244), (220, 312), (186, 308))                      # grip
+    shapes += path([(412, 232), (444, 300)], 12) + path([(422, 232), (386, 300)], 12)    # bipod
+    return icon(shapes)
+
+
+def smoke():
+    # A smoke canister: the cylinder banded, its fuze, lever and ring, the smoke billowing from the top.
+    shapes = box(150, 214, 300, 456, 22)
+    shapes += box(180, 172, 270, 218, 8)
+    shapes += path([(262, 180), (324, 198), (332, 300)], 26)
+    shapes += circle(140, 168, 34)
+    shapes += circle(340, 124, 54) + circle(410, 88, 44) + circle(404, 158, 40) + circle(462, 124, 34)
+    holes = circle(140, 168, 18) + box(170, 300, 280, 318, 8) + box(170, 362, 280, 380, 8)
+    return icon(shapes, holes)
+
+
+def flash():
+    # A stun grenade: a vented cylinder with its fuze and lever, rays bursting over it.
+    shapes = box(178, 216, 300, 444, 18)
+    shapes += box(200, 178, 278, 218, 8)
+    shapes += path([(270, 186), (322, 206), (328, 298)], 24)
+    for degrees in range(-150, 31, 30):
+        a = math.radians(degrees)
+        shapes += line(240 + 126 * math.cos(a), 164 + 126 * math.sin(a), 240 + 206 * math.cos(a), 164 + 206 * math.sin(a), 22)
+    holes = []
+    for y in (272, 332, 392):
+        holes += circle(214, y, 12) + circle(264, y, 12)
+    return icon(shapes, holes)
+
+
+def incendiary():
+    # A fire bottle: the bottle with its label, the neck, a rag stuffed in it and the flame on the rag.
+    shapes = box(170, 232, 330, 458, 42) + box(222, 152, 278, 238, 10)
+    shapes += poly((224, 152), (276, 152), (292, 104), (238, 92))
+    shapes += poly((262, 18), (316, 70), (322, 112), (296, 142), (264, 134), (238, 102), (246, 64))
+    holes = box(202, 302, 298, 398, 14)
+    return icon(shapes, holes)
+
+
+def bandage():
+    # A roll of bandage, its wound layers showing on the end, the loose end unrolling to the right.
+    shapes = circle(200, 232, 144)
+    shapes += poly((200, 340), (474, 352), (470, 404), (196, 376))
+    # The layer line as one band without round ends: overlapping holes would fill each other back in.
+    layer = [(200 + 104 * math.cos(a), 232 + 104 * math.sin(a)) for a in angles(200, 470)]
+    layer += [(200 + 88 * math.cos(a), 232 + 88 * math.sin(a)) for a in angles(470, 200)]
+    holes = circle(200, 232, 46) + [layer]
+    return icon(shapes, holes)
+
+
+def first_aid():
+    # A first aid pouch: soft and rounded, a carry loop, the flap's seam and the cross.
+    shapes = box(96, 150, 416, 432, 70) + box(190, 112, 322, 160, 16)
+    holes = box(134, 204, 378, 218, 7)
+    holes += poly((232, 240), (280, 240), (280, 280), (320, 280), (320, 328), (280, 328), (280, 368), (232, 368), (232, 328),
+                  (192, 328), (192, 280), (232, 280))
+    return icon(shapes, holes)
+
+
+def energy_drink():
+    # A can with a lightning bolt on it.
+    shapes = box(160, 112, 352, 460, 30) + box(178, 82, 334, 118, 12)
+    bolt = poly((284, 150), (204, 302), (256, 302), (226, 424), (312, 252), (260, 252), (292, 150))
+    return icon(shapes, bolt)
+
+
+def ammo():
+    # Three cartridges standing side by side: a box of rounds.
+    shapes = []
+    for cx in (144, 256, 368):
+        tip = [(cx + 40 * math.cos(a), 176 + 92 * math.sin(a)) for a in angles(180, 360, 20)]
+        shapes += [tip + [(cx + 40, 182), (cx - 40, 182)]]
+        shapes += box(cx - 40, 196, cx + 40, 410)
+        shapes += box(cx - 48, 416, cx + 48, 448, 6)
+    return icon(shapes)
+
+
+def red_dot():
+    # A reflex sight: the housing with its window and the dot in it, on its mount.
+    shapes = poly((96, 382), (96, 222), (152, 152), (378, 152), (420, 202), (420, 382))
+    shapes += box(70, 382, 446, 422, 10)
+    holes = box(140, 198, 384, 344, 30)
+    shapes += circle(262, 270, 28)
+    return icon(shapes, holes)
+
+
+def scope_sight():
+    # A telescopic sight side on: the tube, the eyepiece and the larger objective, a turret, the rings and the mount.
+    shapes = box(110, 222, 400, 270, 20)
+    shapes += box(56, 208, 130, 284, 14) + box(380, 196, 466, 296, 16)
+    shapes += box(230, 176, 278, 226, 8)
+    shapes += box(170, 268, 196, 332) + box(318, 268, 344, 332)
+    shapes += box(140, 328, 380, 352, 6)
+    return icon(shapes)
+
+
+def suppressor():
+    # A suppressor: a long fluted can and the thread that screws onto the muzzle.
+    shapes = box(110, 200, 470, 312, 40) + box(48, 230, 120, 282, 8)
+    holes = box(180, 236, 420, 250, 7) + box(180, 262, 420, 276, 7)
+    return icon(shapes, holes)
+
+
+def grip():
+    # A vertical foregrip under a length of rail, finger grooves cut in it.
+    shapes = box(90, 150, 422, 198, 10) + box(196, 192, 302, 452, 40)
+    holes = box(218, 252, 280, 264, 6) + box(218, 304, 280, 316, 6) + box(218, 356, 280, 368, 6)
+    return icon(shapes, holes)
+
+
+def magazine():
+    # A long curved magazine with a round showing at its lips.
+    shapes = poly((180, 140), (300, 140), (344, 440), (240, 462))
+    shapes += [[(240 + 46 * math.cos(a), 128 + 40 * math.sin(a)) for a in angles(180, 360, 16)] + [(286, 132), (194, 132)]]
+    holes = box(214, 218, 296, 234, 8) + box(222, 288, 310, 304, 8) + box(232, 358, 322, 374, 8)
+    return icon(shapes, holes)
+
+
+def stock():
+    # A rifle's buttstock with its cut-out, on the buffer tube.
+    shapes = poly((56, 176), (300, 194), (332, 214), (332, 272), (252, 302), (56, 352)) + box(322, 218, 474, 254, 6)
+    holes = poly((124, 236), (240, 238), (222, 286), (124, 300))
+    return icon(shapes, holes)
+
+
 # Codepoints follow this order from U+F300; append new icons at the end so existing codepoints never move.
 ICONS = [
     ("fire", fire), ("scope", scope), ("crouch", crouch), ("jump", jump), ("reload", reload), ("medkit", medkit),
@@ -508,6 +685,10 @@ ICONS = [
     ("operator", operator), ("veil_pass", veil_pass), ("missions", missions), ("event", event), ("rank", rank),
     ("clan", clan), ("turntable", turntable), ("wave", wave), ("salute", salute), ("cheer", cheer), ("spar", spar),
     ("invite", invite), ("chat", chat), ("manual", manual),
+    ("helmet", helmet), ("shotgun", shotgun), ("dmr", dmr), ("sniper", sniper), ("smoke", smoke), ("flash", flash),
+    ("incendiary", incendiary), ("bandage", bandage), ("first_aid", first_aid), ("energy_drink", energy_drink),
+    ("ammo", ammo), ("red_dot", red_dot), ("scope_sight", scope_sight), ("suppressor", suppressor), ("grip", grip),
+    ("magazine", magazine), ("stock", stock),
 ]
 
 

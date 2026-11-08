@@ -18,6 +18,8 @@ namespace
 	constexpr float LidHeight = 5.f;
 	/** How far down from the body to look for the ground under it. */
 	constexpr float GroundSearch = 300.f;
+	/** Ground at most this steep (the normal's height, about 30 degrees): the crate sits flat on it, else upright. */
+	constexpr float MinRestingNormalZ = 0.87f;
 }
 
 AIronveilLootBox::AIronveilLootBox()
@@ -69,17 +71,26 @@ AIronveilLootBox* AIronveilLootBox::SpawnAt(UWorld* World, const FVector& BodyLo
 	{
 		return nullptr;
 	}
-	// On the ground under the body, never in the air or under the floor.
+	// On the ground under the body, never in the air or under the floor. Only the world's own ground counts: the
+	// body lying there (or an item, or another player) would leave the crate resting on top of it, in the air.
 	FVector Ground = BodyLocation;
+	FRotator Rotation(0.f, Yaw, 0.f);
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilLootBoxGround), /*bTraceComplex*/ false);
-	if (World->LineTraceSingleByChannel(Hit, BodyLocation + FVector(0.f, 0.f, 50.f), BodyLocation - FVector(0.f, 0.f, GroundSearch), ECC_WorldStatic, Params))
+	if (World->LineTraceSingleByObjectType(Hit, BodyLocation + FVector(0.f, 0.f, 50.f), BodyLocation - FVector(0.f, 0.f, GroundSearch),
+		FCollisionObjectQueryParams(ECC_WorldStatic), Params))
 	{
 		Ground = Hit.ImpactPoint;
+		// Flat on a gentle slope, as a crate dropped there would lie; upright on a steep one rather than tipped over.
+		if (Hit.ImpactNormal.Z >= MinRestingNormalZ)
+		{
+			Rotation = FRotationMatrix::MakeFromZX(Hit.ImpactNormal, Rotation.Vector()).Rotator();
+		}
 	}
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AIronveilLootBox* Box = World->SpawnActor<AIronveilLootBox>(AIronveilLootBox::StaticClass(), FTransform(FRotator(0.f, Yaw, 0.f), Ground + FVector(0.f, 0.f, CrateSize.Z * 0.5f)), SpawnParams);
+	const FVector Centre = Ground + Rotation.RotateVector(FVector(0.f, 0.f, CrateSize.Z * 0.5f));
+	AIronveilLootBox* Box = World->SpawnActor<AIronveilLootBox>(AIronveilLootBox::StaticClass(), FTransform(Rotation, Centre), SpawnParams);
 	if (Box)
 	{
 		Box->Contents = InContents;

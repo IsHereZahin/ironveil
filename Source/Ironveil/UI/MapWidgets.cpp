@@ -35,6 +35,11 @@ namespace
 	constexpr float CompassHeight = 46.f;
 	/** The compass shows 90 degrees either side of the heading. */
 	constexpr float CompassDegreesShown = 180.f;
+	/** Marks fade out over this many degrees before each end, so none is ever cut off by the strip's edge. */
+	constexpr float CompassFadeDegrees = 32.f;
+	/** The backing's ends fade out over this width, so the strip has no hard box edges. */
+	constexpr float CompassEdgeFade = 120.f;
+	const FLinearColor CompassBackColor(0.f, 0.f, 0.f, 0.36f);
 	constexpr float FullMapSize = 940.f;
 	constexpr int32 GridCells = 8;
 	constexpr int32 MaxTeammateDots = 8;
@@ -209,8 +214,13 @@ void UMapHUDWidget::BuildLayout()
 	}
 	UOverlay* CompassWindow = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	CompassWindow->SetClipping(EWidgetClipping::ClipToBounds);
-	UBorder* CompassBack = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	CompassBack->SetBrush(MakeRoundedBrush(FLinearColor(0.f, 0.f, 0.f, 0.36f), SmallCornerRadius));
+	// The backing: solid in the middle, fading to nothing at both ends, as the marks do.
+	UHorizontalBox* CompassBack = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UImage* LeftFade = MakeImage(WidgetTree, EIronveilUITexture::HorizontalFade, FVector2D(CompassEdgeFade, CompassHeight), CompassBackColor);
+	LeftFade->SetRenderScale(FVector2D(-1.f, 1.f));
+	CompassBack->AddChildToHorizontalBox(LeftFade);
+	CompassBack->AddChildToHorizontalBox(MakeFill(WidgetTree, CompassBackColor))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	CompassBack->AddChildToHorizontalBox(MakeImage(WidgetTree, EIronveilUITexture::HorizontalFade, FVector2D(CompassEdgeFade, CompassHeight), CompassBackColor));
 	UOverlaySlot* BackSlot = CompassWindow->AddChildToOverlay(CompassBack);
 	BackSlot->SetHorizontalAlignment(HAlign_Fill);
 	BackSlot->SetVerticalAlignment(VAlign_Fill);
@@ -289,13 +299,17 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 
 	const float Heading = FRotator::ClampAxis(View.ViewYaw);
 	const float PixelsPerDegree = CompassWidth / CompassDegreesShown;
+	const float HalfShown = CompassDegreesShown * 0.5f;
 	for (FCompassMark& Mark : CompassMarks)
 	{
 		const float Delta = FRotator::NormalizeAxis(Mark.Angle - Heading);
-		const bool bShown = FMath::Abs(Delta) <= CompassDegreesShown * 0.5f + 10.f;
+		// Full strength in the middle, fading out towards the ends and gone just before them.
+		const float Strength = 1.f - FMath::SmoothStep(HalfShown - CompassFadeDegrees, HalfShown - 4.f, FMath::Abs(Delta));
+		const bool bShown = Strength > 0.f;
 		if (UWidget* Widget = Mark.Widget.Get())
 		{
 			Widget->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+			Widget->SetRenderOpacity(Strength);
 		}
 		if (bShown && Mark.Slot.IsValid())
 		{

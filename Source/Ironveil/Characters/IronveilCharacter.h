@@ -71,6 +71,12 @@ public:
 	 * most now (the quicker on a tie). The server checks it can be used and times it.
 	 */
 	void StartHealing(TSubclassOf<UHealingDefinition> Preferred = nullptr);
+	/**
+	 * The healing item a use now would take: Preferred when it is carried and would help, otherwise the one that heals
+	 * the most (the quicker of two that heal the same); none when nothing would help. The owner's client can ask it too,
+	 * for the heal button's icon: the inventory replicates to its owner.
+	 */
+	TSubclassOf<UHealingDefinition> FindHealingItem(TSubclassOf<UHealingDefinition> Preferred) const;
 	/** Takes or swaps for the nearest pickup in reach; the server looks for it, so a client cannot name one. */
 	void Interact();
 
@@ -222,7 +228,6 @@ private:
 	/** Server: checks the use is allowed and starts its timer. */
 	void BeginHealing();
 	void FinishHealing();
-	TSubclassOf<UHealingDefinition> FindHealingItem(TSubclassOf<UHealingDefinition> Preferred) const;
 	/** Server: what an item would heal now, within its cap (0 when it cannot help). */
 	float GetHealingGain(const UHealingDefinition& Item) const;
 	/** Server: one step of a drink's health coming in over time. */

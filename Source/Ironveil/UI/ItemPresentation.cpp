@@ -52,33 +52,142 @@ namespace IronveilItemPresentation
 		return ECategory::Other;
 	}
 
-	FText GetCategoryName(ECategory Category)
-	{
-		switch (Category)
-		{
-		case ECategory::Weapon: return LOCTEXT("Weapons", "Weapons");
-		case ECategory::Ammo: return LOCTEXT("Ammo", "Ammunition");
-		case ECategory::Armor: return LOCTEXT("Armor", "Armour");
-		case ECategory::Healing: return LOCTEXT("Healing", "Healing");
-		case ECategory::Throwable: return LOCTEXT("Throwables", "Throwables");
-		case ECategory::Attachment: return LOCTEXT("Attachments", "Attachments");
-		case ECategory::Backpack: return LOCTEXT("Backpacks", "Backpacks");
-		default: return LOCTEXT("Other", "Other");
-		}
-	}
-
 	TCHAR GetGlyph(const UItemDefinition& Item)
 	{
 		switch (GetCategory(Item))
 		{
 		case ECategory::Weapon: return IronveilIcons::ForWeapon(Cast<UWeaponDefinition>(&Item)->Presentation.HudIcon);
-		case ECategory::Ammo: return IronveilIcons::Fire;
-		case ECategory::Armor: return IronveilIcons::Shield;
-		case ECategory::Healing: return IronveilIcons::Medkit;
-		case ECategory::Throwable: return IronveilIcons::Grenade;
-		case ECategory::Attachment: return IronveilIcons::Scope;
+		case ECategory::Ammo: return IronveilIcons::Ammo;
+		case ECategory::Armor: return Cast<UArmorDefinition>(&Item)->Slot == EArmorSlot::Helmet ? IronveilIcons::Helmet : IronveilIcons::Shield;
+		case ECategory::Healing:
+		{
+			const UHealingDefinition* Healing = Cast<UHealingDefinition>(&Item);
+			if (Healing->OverTimeSeconds > 0.f)
+			{
+				return IronveilIcons::EnergyDrink;
+			}
+			if (Healing->HealCap >= 100.f)
+			{
+				return IronveilIcons::Medkit;
+			}
+			return Healing->UseDuration < 4.f ? IronveilIcons::Bandage : IronveilIcons::FirstAid;
+		}
+		case ECategory::Throwable:
+			switch (Cast<UThrowableDefinition>(&Item)->Effect)
+			{
+			case EThrowableEffect::Smoke: return IronveilIcons::Smoke;
+			case EThrowableEffect::Flash: return IronveilIcons::Flash;
+			case EThrowableEffect::Fire: return IronveilIcons::Incendiary;
+			default: return IronveilIcons::Grenade;
+			}
+		case ECategory::Attachment:
+		{
+			const UAttachmentDefinition* Attachment = Cast<UAttachmentDefinition>(&Item);
+			switch (Attachment->Slot)
+			{
+			case EAttachmentSlot::Sight:
+				return (Attachment->ZoomLevels.Num() > 0 && Attachment->ZoomLevels.Last() >= 2.f) ? IronveilIcons::ScopeSight : IronveilIcons::RedDot;
+			case EAttachmentSlot::Muzzle: return IronveilIcons::Suppressor;
+			case EAttachmentSlot::Magazine: return IronveilIcons::Magazine;
+			case EAttachmentSlot::Grip: return IronveilIcons::Grip;
+			case EAttachmentSlot::Stock: return IronveilIcons::Stock;
+			default: return IronveilIcons::Scope;
+			}
+		}
 		case ECategory::Backpack: return IronveilIcons::Backpack;
 		default: return IronveilIcons::PickUp;
+		}
+	}
+
+	int32 GetTier(const UItemDefinition& Item)
+	{
+		switch (GetCategory(Item))
+		{
+		case ECategory::Armor: return Cast<UArmorDefinition>(&Item)->Level;
+		case ECategory::Backpack: return Cast<UBackpackDefinition>(&Item)->Level;
+		case ECategory::Healing:
+		{
+			const UHealingDefinition* Healing = Cast<UHealingDefinition>(&Item);
+			if (Healing->HealCap >= 100.f && Healing->OverTimeSeconds <= 0.f)
+			{
+				return 3;
+			}
+			return Healing->UseDuration < 4.f && Healing->OverTimeSeconds <= 0.f ? 1 : 2;
+		}
+		case ECategory::Attachment:
+		{
+			const UAttachmentDefinition* Attachment = Cast<UAttachmentDefinition>(&Item);
+			if (Attachment->Slot != EAttachmentSlot::Sight)
+			{
+				return 2;
+			}
+			const float Zoom = Attachment->ZoomLevels.Num() > 0 ? Attachment->ZoomLevels.Last() : 1.f;
+			return Zoom >= 4.f ? 3 : (Zoom >= 2.f ? 2 : 1);
+		}
+		default: return 0;
+		}
+	}
+
+	FLinearColor GetLevelColor(int32 Level)
+	{
+		switch (Level)
+		{
+		case 1: return FLinearColor::FromSRGBColor(FColor(206, 210, 202));
+		case 2: return FLinearColor::FromSRGBColor(FColor(88, 164, 240));
+		case 3: return FLinearColor::FromSRGBColor(FColor(182, 124, 244));
+		default: return IronveilUIStyle::MutedTextColor;
+		}
+	}
+
+	FLinearColor GetTierColor(const UItemDefinition& Item)
+	{
+		const int32 Tier = GetTier(Item);
+		return Tier > 0 ? GetLevelColor(Tier) : GetAccent(Item);
+	}
+
+	bool IsUpgrade(const FItemGrant& Grant, const AIronveilCharacter* Character)
+	{
+		const UItemDefinition* Item = Grant.Item ? GetDefault<UItemDefinition>(Grant.Item) : nullptr;
+		if (!Item || !Character)
+		{
+			return false;
+		}
+		if (Item->IsA<UArmorDefinition>())
+		{
+			const UArmorComponent* Armor = Character->GetArmor();
+			return Armor && Armor->IsBetter(TSubclassOf<UArmorDefinition>(Grant.Item.Get()), Grant.Durability);
+		}
+		if (const UBackpackDefinition* Bag = Cast<UBackpackDefinition>(Item))
+		{
+			const AController* Controller = Character->GetController();
+			const UInventoryComponent* Inventory = Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
+			return Inventory && Inventory->GetBagLevel() < Bag->Level;
+		}
+		return false;
+	}
+
+	FText GetShortName(const UItemDefinition& Item)
+	{
+		if (const UThrowableDefinition* Throwable = Cast<UThrowableDefinition>(&Item))
+		{
+			switch (Throwable->Effect)
+			{
+			case EThrowableEffect::Smoke: return LOCTEXT("ShortSmoke", "Smoke");
+			case EThrowableEffect::Flash: return LOCTEXT("ShortFlash", "Flash");
+			case EThrowableEffect::Fire: return LOCTEXT("ShortFire", "Fire");
+			default: return LOCTEXT("ShortFrag", "Frag");
+			}
+		}
+		return Item.DisplayName;
+	}
+
+	FText GetFireModeName(const UWeaponDefinition& Weapon)
+	{
+		switch (Weapon.Firing.FireMode)
+		{
+		case EWeaponFireMode::FullAuto: return LOCTEXT("FireAuto", "Auto");
+		case EWeaponFireMode::Burst: return LOCTEXT("FireBurst", "Burst");
+		default: return LOCTEXT("FireSingle", "Single");
 		}
 	}
 
@@ -170,11 +279,12 @@ namespace IronveilItemPresentation
 		{
 			const AController* Controller = Character ? Character->GetController() : nullptr;
 			const UInventoryComponent* Inventory = Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
+			const FText Carries = FText::Format(LOCTEXT("BagDetail", "Carries {0}x"), FText::AsNumber(Bag->CapacityMultiplier));
 			if (Inventory && Inventory->GetBagLevel() >= Bag->Level)
 			{
-				return LOCTEXT("BagWorse", "Yours carries as much");
+				return FText::Format(LOCTEXT("BagWorse", "{0}  ·  yours is as big"), Carries);
 			}
-			return FText::Format(LOCTEXT("BagDetail", "Carries {0}x as much"), FText::AsNumber(Bag->CapacityMultiplier));
+			return Carries;
 		}
 		return FText::GetEmpty();
 	}

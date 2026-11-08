@@ -248,6 +248,18 @@ TCHAR IronveilIcons::ForWeapon(FName HudIcon)
 	{
 		return SMG;
 	}
+	if (HudIcon == TEXT("Shotgun"))
+	{
+		return Shotgun;
+	}
+	if (HudIcon == TEXT("DMR"))
+	{
+		return DMR;
+	}
+	if (HudIcon == TEXT("Sniper"))
+	{
+		return Sniper;
+	}
 	return Rifle;
 }
 

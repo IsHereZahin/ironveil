@@ -6,7 +6,7 @@
 #include "LootBoxWidget.generated.h"
 
 class AIronveilCharacter;
-
+class UItemDefinition;
 class UTextBlock;
 class UVerticalBox;
 class ULootBoxWidget;
@@ -29,9 +29,11 @@ public:
 };
 
 /**
- * A fallen player's loot box, opened with Interact: what is in it, one row per item with its count and a Take
- * button. The HUD keeps it in step with the box and sends each Take to the server (AIronveilCharacter::TakeLoot);
- * the box closes when it is empty, out of reach, or on Close.
+ * A fallen player's loot box, opened with Interact: what is in it, one row per item in the style of the HUD's
+ * Nearby list (a tile edged in the item's tier colour, the name and count, what it is good for, "Better" when it
+ * beats what is worn) with a Take button; the list scrolls when the box holds more than fits. The HUD keeps it in
+ * step with the box and sends each Take to the server (AIronveilCharacter::TakeLoot); the box closes when it is
+ * empty, out of reach, or on Close.
  */
 UCLASS()
 class IRONVEIL_API ULootBoxWidget : public UUserWidget
@@ -54,12 +56,17 @@ protected:
 
 private:
 	void BuildLayout();
+	UWidget* BuildRow(int32 Index, const FItemGrant& Entry, const UItemDefinition& Item);
 
 	UFUNCTION()
 	void HandleClose();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> Title;
+
+	/** "6 items" under the title. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CountText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UVerticalBox> Rows;
