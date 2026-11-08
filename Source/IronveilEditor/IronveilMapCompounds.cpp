@@ -122,8 +122,8 @@ namespace IronveilMapCompoundsDetail
 		Run(A, B, 0.5, 6.0);
 		Run(B, C, Random.FRandRange(0.35f, 0.65f), 4.0);
 		// Behind the house (BackGapX metres along local X), wide enough for its back door wherever along the back it is,
-		// so the door never opens on to the wall.
-		Run(C, D, (HalfX - BackGapX) / (2.0 * HalfX), 9.0);
+		// so the door never opens on to the wall (12 m between the pieces' middles, 9 m clear at the least).
+		Run(C, D, (HalfX - BackGapX) / (2.0 * HalfX), 12.0);
 		Run(D, A, 0.5, 0.0);
 	}
 
@@ -256,6 +256,8 @@ namespace IronveilMapCompoundsDetail
 			Barn.LootTheme = ELootTheme::Residential;
 			Barn.Seed = Seed + 1;
 			Barn.MapColor = FLinearColor(0.6f, 0.45f, 0.32f);
+			Barn.Plan = FBuildingSpec::EPlan::Open;
+			Barn.Use = FBuildingSpec::EUse::Store;
 			Building(Kit, Barn);
 		}
 		else

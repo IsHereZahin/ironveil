@@ -137,6 +137,8 @@ namespace IronveilMapPalaceDetail
 		FBuildingSpec Spec;
 		Spec.Center = Center;
 		Spec.Label = TEXT("Palace");
+		// A grand hall two floors high behind the portico, galleries round it, the state rooms either side.
+		Spec.Plan = FBuildingSpec::EPlan::GreatHall;
 		Spec.Yaw = ToNorth;
 		Spec.Width = W;
 		Spec.Depth = D;
@@ -606,6 +608,8 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Kitchen.LootSpotsPerFloor = 2;
 		Kitchen.Seed = 12020;
 		Kitchen.MapColor = FLinearColor(0.62f, 0.38f, 0.3f);
+		Kitchen.Plan = FBuildingSpec::EPlan::Open;
+		Kitchen.Use = FBuildingSpec::EUse::Store;
 		Building(Kit, Kitchen);
 	}
 	for (const double GateY : { -1.0, 1.0 })

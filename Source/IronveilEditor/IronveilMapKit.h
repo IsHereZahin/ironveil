@@ -113,8 +113,11 @@ public:
 	void Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
 
 	void Pickup(const FVector& FloorLocation, TSubclassOf<UItemDefinition> Item, int32 Count);
-	/** One to three items for the tier and the kind of place, spread a little round FloorLocation. */
-	void Loot(const FVector& FloorLocation, ELootTier Tier, FRandomStream& Random, ELootTheme Theme = ELootTheme::Auto);
+	/**
+	 * One to three items for the tier and the kind of place, up to Spread cm round FloorLocation along the world's axes,
+	 * a weapon's ammunition Spread beyond it.
+	 */
+	void Loot(const FVector& FloorLocation, ELootTier Tier, FRandomStream& Random, ELootTheme Theme = ELootTheme::Auto, float Spread = 45.f);
 	void Spawn(const FVector& FloorLocation, float Yaw, FName Tag);
 
 	/** Keeps trees and scattered props out of a footprint (map metres; Yaw as for parts). */
@@ -130,9 +133,10 @@ public:
 	void Footprint(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, const FLinearColor& MapColor);
 	/**
 	 * Whether a point (design metres) is at least Clearance metres from every structure's footprint (buildings, sheds,
-	 * towers, stalls): where a tree's crown can spread without growing through a wall or a roof.
+	 * towers, stalls): where a tree's crown can spread without growing through a wall or a roof. With StandingOn, the
+	 * structures whose footprint holds that point are left out: the podium or the landing a building stands on.
 	 */
-	bool ClearOfStructures(const FVector2D& Metres, double Clearance) const;
+	bool ClearOfStructures(const FVector2D& Metres, double Clearance, const FVector2D* StandingOn = nullptr) const;
 	/**
 	 * Whether a tree whose crown reaches Crown metres can stand at Metres (design metres) and keep its distance from
 	 * every tree already planted (every Mesh with EMapCull::Tree): at least MinTreeGap trunk to trunk, more for big
@@ -311,6 +315,42 @@ struct FBuildingSpec
 	EMapSurface FrontageLook = EMapSurface::Concrete;
 	/** Where the front door stands, as a share of the width; below 0 it is chosen at random. */
 	float DoorAt = -1.f;
+	/**
+	 * How its floors are planned (Local/Design/House_Architecture_Spec.md): rooms first, then the windows they need.
+	 * Auto picks by size: a corridor for long buildings, open for narrow ones, else a central hall.
+	 */
+	enum class EPlan : uint8
+	{
+		Auto,
+		/** A hall from the front door to the stair, rooms either side of it (public at the front, service behind). */
+		CentralHall,
+		/** A narrow hall and the stair along one side (the party wall's), a front and a back room off it. */
+		SideHall,
+		/** A corridor along the building's length, rooms on both sides (flats, a hotel, a school, offices). */
+		Corridor,
+		/** A double-height hall at the centre, galleries round its void upstairs, formal rooms either side. */
+		GreatHall,
+		/** One room a floor (a barn, a warehouse, a prayer hall). */
+		Open,
+		/** One great room through the ground floor (a barn conversion's living, dining and kitchen), bedrooms off a landing above. */
+		GreatRoom
+	};
+	EPlan Plan = EPlan::Auto;
+	/** What its rooms are for: a home's living rooms and bedrooms, a hotel's guest rooms, classrooms, offices. */
+	enum class EUse : uint8
+	{
+		Home,
+		Hotel,
+		School,
+		Office,
+		/** An office at the front of the ground floor, bunk rooms behind and upstairs (barracks, a police post). */
+		Barracks,
+		/** Shelves along the walls and the floor left open (a warehouse, a barn, a store, a palace's kitchen block). */
+		Store,
+		/** A bare hall (a mosque's prayer hall, a tomb). */
+		Worship
+	};
+	EUse Use = EUse::Home;
 	/**
 	 * The left (-X) or right (+X) wall stands against another building (half of a pair, a terrace, a wing): the
 	 * roof stops flush over it instead of overhanging into its neighbour.

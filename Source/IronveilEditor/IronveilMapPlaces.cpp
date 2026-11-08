@@ -598,6 +598,8 @@ namespace
 		School.RoofKind = FBuildingSpec::ERoof::Flat;
 		School.bRoofAccess = true;
 		School.bBalconies = true;
+		School.Plan = FBuildingSpec::EPlan::Corridor;
+		School.Use = FBuildingSpec::EUse::School;
 		School.Loot = ELootTier::Medium;
 		School.LootTheme = ELootTheme::Commercial;
 		School.LootSpotsPerFloor = 2;
@@ -620,6 +622,8 @@ namespace
 		Mosque.Loot = ELootTier::Basic;
 		Mosque.LootTheme = ELootTheme::Residential;
 		Mosque.Seed = 1103;
+		Mosque.Plan = FBuildingSpec::EPlan::Open;
+		Mosque.Use = FBuildingSpec::EUse::Worship;
 		Building(Kit, Mosque);
 		const FVector Minaret = Kit.Geography.GroundAt(FVector2D(319.0, 1219.0));
 		Kit.Cylinder(EMapSurface::PlasterWhite, Minaret + FVector(0.f, 0.f, 750.f), 220.f, 1500.f);
@@ -1215,14 +1219,19 @@ namespace
 		Mosque.LootTheme = ELootTheme::Commercial;
 		Mosque.LootSpotsPerFloor = 2;
 		Mosque.Seed = 4700;
-		Building(Kit, Mosque);
+		Mosque.Plan = FBuildingSpec::EPlan::Open;
+		Mosque.Use = FBuildingSpec::EUse::Worship;
+		// Its two minarets first, standing before its front corners, so its windows keep clear of them.
 		for (const float Side : { -1.f, 1.f })
 		{
-			const FVector Foot = Kit.Geography.GroundAt(Mosque.Center + FVector2D(8.5, Side * 6.0));
+			const FVector2D At = Mosque.Center + FVector2D(8.5, Side * 6.0);
+			const FVector Foot = Kit.Geography.GroundAt(At);
 			Kit.Cylinder(EMapSurface::PlasterWhite, Foot + FVector(0.f, 0.f, 900.f), 240.f, 1800.f);
 			Kit.Cylinder(EMapSurface::PaintGreen, Foot + FVector(0.f, 0.f, 1840.f), 280.f, 80.f);
 			Kit.Cylinder(EMapSurface::PlasterWhite, Foot + FVector(0.f, 0.f, 1990.f), 130.f, 220.f);
+			Kit.Footprint(At, FVector2D(1.2), 0.f, FLinearColor(0.92f, 0.92f, 0.9f));
 		}
+		Building(Kit, Mosque);
 
 		int32 Built = 0;
 		int32 Ruined = 0;
@@ -1521,6 +1530,8 @@ namespace
 			Tomb.Loot = ELootTier::Basic;
 			Tomb.Seed = 3810;
 			Tomb.MapColor = FLinearColor(0.85f, 0.8f, 0.7f);
+			Tomb.Plan = FBuildingSpec::EPlan::Open;
+			Tomb.Use = FBuildingSpec::EUse::Worship;
 			Building(Kit, Tomb);
 			const FVector Roof = Kit.Geography.GroundAt(Tomb.Center) + FVector(0.f, 0.f, 25.f + Tomb.FloorHeight - 5.f);
 			DomeOn(Kit, Roof, 680.f, EMapSurface::PlasterCream);
@@ -1548,6 +1559,8 @@ namespace
 			Mosque.LootTheme = ELootTheme::Military;
 			Mosque.LootSpotsPerFloor = 2;
 			Mosque.Seed = 3820;
+			Mosque.Plan = FBuildingSpec::EPlan::Open;
+			Mosque.Use = FBuildingSpec::EUse::Worship;
 			Building(Kit, Mosque);
 			const float RoofZ = Kit.Geography.HeightAt(Mosque.Center) + 25.f + Mosque.FloorHeight - 5.f;
 			for (const double Offset : { -5.0, 0.0, 5.0 })
@@ -1824,6 +1837,8 @@ namespace
 		Office.RoofKind = FBuildingSpec::ERoof::Flat;
 		Office.bRoofAccess = true;
 		Office.bBalconies = true;
+		Office.Plan = FBuildingSpec::EPlan::Corridor;
+		Office.Use = FBuildingSpec::EUse::Office;
 		Office.Loot = ELootTier::Good;
 		Office.LootTheme = ELootTheme::Commercial;
 		Office.LootSpotsPerFloor = 2;

@@ -144,6 +144,8 @@ namespace
 		Store.Roof = EMapSurface::RoofSlate;
 		Store.RoofKind = FBuildingSpec::ERoof::Shed;
 		Store.FloorLook = EMapSurface::Earth;
+		Store.Plan = FBuildingSpec::EPlan::Open;
+		Store.Use = FBuildingSpec::EUse::Store;
 		Store.LootSpotsPerFloor = 0;
 		Store.MapColor = SlateMark;
 		Store.bFlushLeft = true;
@@ -162,7 +164,8 @@ namespace
 		Spec.bShutters = Random.FRand() < 0.5f;
 		Spec.ShutterLook = Pick(Random, Shutters);
 		Spec.bDoorCanopy = true;
-		Spec.DoorAt = 0.3f;
+		// The front door on the line of the hall and the stair.
+		Spec.DoorAt = 0.5f;
 		Spec.MapColor = Spec.Roof == EMapSurface::RoofTile ? TileMark : SlateMark;
 		// Paving from the steps through the garden gate.
 		if (GGardenWanted)
@@ -190,6 +193,8 @@ namespace
 			Half.DoorAt = Side < 0.f ? 0.72f : 0.28f;
 			Half.Chimneys = Side < 0.f ? 1 : 0;
 			Half.bDoorCanopy = true;
+			// The stair along the shared wall, a hall beside it, the front room and the kitchen off the hall.
+			Half.Plan = FBuildingSpec::EPlan::SideHall;
 			Half.bBackDoor = false;
 			// The halves share the wall between them; neither roof hangs over the other.
 			Half.bFlushRight = Side < 0.f;
@@ -213,6 +218,8 @@ namespace
 			Home.Chimneys = 1;
 			Home.DoorAt = 0.3f;
 			Home.bDoorCanopy = Unit != 1;
+			// Two up, two down: the stair along the party wall, the parlour and the back room off the hall beside it.
+			Home.Plan = FBuildingSpec::EPlan::SideHall;
 			Home.bBackDoor = false;
 			// Each home shares its walls with its neighbours in the row.
 			Home.bFlushLeft = Unit > 0;
@@ -232,6 +239,8 @@ namespace
 		// One balcony, on the middle floor in the middle of the front.
 		Spec.bBalconies = true;
 		Spec.bSingleMiddleBalcony = true;
+		// A narrow town house: a hall and the stair down one side, a front room and a back room off it on every floor.
+		Spec.Plan = FBuildingSpec::EPlan::SideHall;
 		Spec.bShutters = Random.FRand() < 0.6f;
 		Spec.ShutterLook = Pick(Random, Shutters);
 		Spec.bShopFront = Random.FRand() < 0.3f;
@@ -306,7 +315,8 @@ namespace
 		Main.bShutters = true;
 		Main.ShutterLook = Shutter;
 		Main.bDoorCanopy = true;
-		Main.DoorAt = 0.35f;
+		// The front door on the line of the hall and the stair.
+		Main.DoorAt = 0.5f;
 		Main.LootSpotsPerFloor = 2;
 		Main.MapColor = SlateMark;
 		// The wing stands against the main house's east end.
@@ -364,6 +374,8 @@ namespace
 		Spec.DoorAt = 0.5f;
 		Spec.LootSpotsPerFloor = 2;
 		Spec.MapColor = SlateMark;
+		// A converted barn: one great room through the ground floor (living, dining and kitchen), bedrooms off the landing above.
+		Spec.Plan = FBuildingSpec::EPlan::GreatRoom;
 		// A farm building: a stone landing on to the yard.
 		Spec.FrontageLook = EMapSurface::Stone;
 		Building(Kit, Spec);
@@ -386,6 +398,8 @@ namespace
 		Spec.LootSpotsPerFloor = 3;
 		Spec.MapColor = SlateMark;
 		Spec.Label = TEXT("Manor");
+		// A double-height hall behind the portico, a gallery round it upstairs, the formal rooms either side.
+		Spec.Plan = FBuildingSpec::EPlan::GreatHall;
 		// The wings stand against both end walls: no windows there, and the gables stop flush over them.
 		Spec.bFlushLeft = true;
 		Spec.bFlushRight = true;
