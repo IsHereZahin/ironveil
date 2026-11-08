@@ -130,6 +130,16 @@ public:
 	void Route(const FString& Name, TArray<FVector> Points);
 	const TArray<FIronveilWalkRoute>& GetRoutes() const { return Routes; }
 
+	/**
+	 * Marks the space just outside a door or a window a player climbs through (world centre, half sizes along a frame
+	 * turned by Yaw, from Bottom to Top in world cm): nothing solid may stand there. AuditKeepClear reports what does.
+	 */
+	void KeepClear(const FString& What, const FVector& Center, const FVector2D& HalfSize, float Yaw, float Bottom, float Top);
+	/** Logs every solid piece standing in a door's or a window's clear space; returns how many there are. */
+	int32 AuditKeepClear() const;
+	/** Whether a point (map metres of the current design) lies within Radius metres of a door's or a window's clear space. */
+	bool NearKeepClear(const FVector2D& Metres, double Radius) const;
+
 	/** Creates the instanced components, pickups and spawn points in World. */
 	void Place(UWorld& World) const;
 	int32 NumInstances() const;
@@ -178,6 +188,16 @@ private:
 	};
 
 	TMap<FGroupKey, TArray<FTransform>> Groups;
+	struct FClearZone
+	{
+		FString What;
+		FVector2D Center;
+		FVector2D Half;
+		FVector2D AxisX;
+		float Bottom;
+		float Top;
+	};
+	TArray<FClearZone> ClearZones;
 	TArray<FPickupPlacement> Pickups;
 	TArray<FSpawnPlacement> Spawns;
 	TArray<FReserved> Reserved;
@@ -199,6 +219,11 @@ struct FBuildingSpec
 	};
 
 	FVector2D Center;
+	/**
+	 * The ground floor's height (world cm) when the building stands on something built for it (a podium or terrace at
+	 * that height all round its doors); 0 finds it from the ground under it.
+	 */
+	float FloorZ = 0.f;
 	/** What it is ("Townhouse", "Barracks"), for the walk check's log. */
 	FString Label = TEXT("Building");
 	float Yaw = 0.f;
@@ -207,7 +232,7 @@ struct FBuildingSpec
 	int32 Floors = 1;
 	float FloorHeight = 320.f;
 	EMapSurface Wall = EMapSurface::PlasterCream;
-	EMapSurface Trim = EMapSurface::PlasterWhite;
+	EMapSurface Trim = EMapSurface::Trim;
 	EMapSurface Roof = EMapSurface::Concrete;
 	EMapSurface FloorLook = EMapSurface::ConcreteDark;
 	ERoof RoofKind = ERoof::Flat;
@@ -351,6 +376,27 @@ namespace IronveilMapBuild
 
 	/** The run (along X) of a stair Stairs would build for Rise. */
 	float StairRun(float Rise, float StepHeight = 20.f, float StepDepth = 28.f);
+
+	/** What an open shed is used for, which decides its screens and what stands in it. */
+	enum class EShedUse : uint8
+	{
+		/** A cattle shed: woven bamboo screens at the back and one end, a trough and hay. */
+		Cattle,
+		/** A tea or market stall: a counter at the front, shelves behind, a stove, a bench outside, a sign board. */
+		Stall,
+		/** A workers' shed: a work bench, stacked timber, a drum. */
+		Workshop,
+		/** A bus or ferry shelter: a back panel and a bench. */
+		Shelter,
+	};
+
+	/**
+	 * An open-sided shed built as one is built: a raised floor, posts with knee braces carrying wall plates, rafters
+	 * under a single-pitch roof sheet with a fascia, and its use's screens and fittings. Width (local X) by Depth
+	 * (local Y), the open front toward local -Y, Height to the eaves at the back (cm). Returns the floor's height (world
+	 * cm): it stands on the highest ground under the shed, so anything set inside belongs on it.
+	 */
+	float OpenShed(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Width, float Depth, float Height, EMapSurface Roof, EMapSurface Posts, EShedUse Use, int32 Seed);
 
 	/** A stalled truck or bus (box-built, for cover) at Location facing Yaw. */
 	void Vehicle(FIronveilMapKit& Kit, const FVector& Location, float Yaw, bool bBus, int32 Seed);

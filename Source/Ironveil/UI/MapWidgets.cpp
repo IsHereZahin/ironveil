@@ -420,7 +420,8 @@ void UFullMapWidget::SetMap(const AIronveilMapInfo* Info)
 	MapImage->SetBrush(MapBrush(Info->MapTexture, FVector2D(FullMapSize), FBox2f(FVector2f(0.f), FVector2f(1.f))));
 	TitleText->SetText(Info->MapName);
 
-	// The grid: lines every 250 m on a 2 km map, letters along the top, numbers down the side.
+	// The grid: eight squares each way over the picture (about 160 m on the Bengal Delta), letters along the top, numbers
+	// down the side.
 	const float Cell = FullMapSize / GridCells;
 	for (int32 Line = 1; Line < GridCells; ++Line)
 	{

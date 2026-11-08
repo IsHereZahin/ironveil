@@ -62,6 +62,10 @@ enum class EMapSurface : uint8
 	/** Painted timber: shutters and doors. */
 	PaintGreen,
 	PaintBlue,
+	/** Window and door frames, sills and mouldings: off-white paint over a fine grain, never bright enough to glare. */
+	Trim,
+	/** Pale cast-concrete paving: the palace's compound, laid in slabs (their joints are placed as thin strips). */
+	Paving,
 	Count
 };
 
@@ -74,11 +78,9 @@ enum class EMapMesh : uint8
 	TreeBroad,
 	TreeRain,
 	Palm,
-	Banana,
 	Bamboo,
 	Mangrove,
 	Bush,
-	TeaRow,
 	Rock,
 	Hull,
 	HullOpen,
@@ -94,6 +96,25 @@ enum class EMapMesh : uint8
 	Prism,
 	/** A sphere 100 cm across centred on its origin: sunk to its middle in a roof or a drum, a dome. */
 	Dome,
+	/**
+	 * A right-angled wedge 100 cm along X and Y and 100 cm tall: its upright face at Y = -50, its slope falling to the
+	 * floor at Y = +50. Fills the gap between a side wall and a single-pitch roof.
+	 */
+	Wedge,
+	/**
+	 * The map's big trees come in three designs, each in two sizes: the mango (TreeBroad, a young one TreeBroad2), the
+	 * rain tree (TreeRain, TreeRain2) and the tall narrow mast tree (TreeBroad3, a young one TreeColumn2).
+	 */
+	TreeColumn2,
+	/**
+	 * The end of a barrel roof: the segment of a circle of radius 50 centred on the origin, above its chord 55 degrees
+	 * either side of the top (100 cm thick along X). Scaled by the roof's radius / 50 it fills the arch over an end wall.
+	 */
+	ArchEnd,
+	/** The west island's garden trees: a flowering cherry, a red Japanese maple and a Japanese black pine. */
+	Cherry,
+	Maple,
+	Pine,
 	Count
 };
 

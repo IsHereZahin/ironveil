@@ -87,8 +87,8 @@ private:
 };
 
 /**
- * The full map (M, the touch minimap, holding the gamepad's View button): the whole map picture with a 250 m grid
- * (A to H west to east, 1 to 8 north to south), every place's name, the player's arrow and teammates. It covers the
+ * The full map (M, the touch minimap, holding the gamepad's View button): the whole map picture with an eight by eight
+ * grid (A to H west to east, 1 to 8 north to south), every place's name, the player's arrow and teammates. It covers the
  * match like the bag screen; Close or the map key shuts it.
  */
 UCLASS()

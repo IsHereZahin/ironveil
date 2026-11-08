@@ -46,7 +46,7 @@ namespace
 		Spec.Depth = Depth;
 		Spec.Floors = Floors;
 		Spec.FloorHeight = 300.f;
-		Spec.Trim = EMapSurface::PlasterWhite;
+		Spec.Trim = EMapSurface::Trim;
 		Spec.FloorLook = EMapSurface::Stone;
 		Spec.RoofKind = FBuildingSpec::ERoof::Gable;
 		Spec.Loot = Loot;
@@ -54,15 +54,27 @@ namespace
 		return Spec;
 	}
 
+	int32 GGardens = 0;
+	/** Garden walls are only built while this is on (IronveilMapHouses::Build's bGarden). */
+	bool GGardenWanted = true;
+
 	/**
-	 * A low fence or wall round the front garden: along the front, Depth cm out, and back along both sides to the
-	 * house, with a gate opposite the door. Knee to waist high, so it is cover to crouch behind and easy to vault.
+	 * A low wall round the front garden: along the front, Depth cm out, and back along both sides to the house, with
+	 * the gate opposite the door, a second gap in the front by one corner and a gap in one side, so the garden is never a
+	 * pen with one way in. Knee to waist high, so it is cover to crouch behind and easy to vault.
 	 */
 	void FrontGarden(FIronveilMapKit& Kit, const FMapFrame& Frame, float Width, float Depth, float GardenDepth, float DoorX, EMapSurface Look, float Height)
 	{
+		if (!GGardenWanted)
+		{
+			return;
+		}
+		++GGardens;
 		const float HalfW = Width * 0.5f + 100.f;
 		const float FrontY = -Depth * 0.5f - GardenDepth;
-		Wall(Kit, Frame, Look, Look, -HalfW, 2.f * HalfW, FrontY, -45.f, Height + 20.f, { { DoorX + HalfW, 150.f, 0.f, Height + 20.f, false } }, -1.f, 12.f);
+		const float CornerGap = DoorX > 0.f ? 160.f : 2.f * HalfW - 160.f;
+		Wall(Kit, Frame, Look, Look, -HalfW, 2.f * HalfW, FrontY, -45.f, Height + 20.f, { { DoorX + HalfW, 150.f, 0.f, Height + 20.f, false }, { CornerGap, 120.f, 0.f, Height + 20.f, false } },
+			-1.f, 12.f);
 		// In through the gate from the street.
 		auto Ground = [&](float Y)
 		{
@@ -73,7 +85,7 @@ namespace
 			FIronveilMapGeography::FromWorld2D(FVector2D(Frame.World(FVector::ZeroVector))).Y), { Ground(FrontY - 150.f), Ground(FrontY + 120.f) });
 		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
 		// Turned 90 degrees the side runs along the building's depth (from the front, -Y, back to the house).
-		Wall(Kit, Side, Look, Look, FrontY, GardenDepth, HalfW, -45.f, Height + 20.f, {}, 1.f, 12.f);
+		Wall(Kit, Side, Look, Look, FrontY, GardenDepth, HalfW, -45.f, Height + 20.f, { { GardenDepth * 0.55f, 140.f, 0.f, Height + 20.f, false } }, 1.f, 12.f);
 		Wall(Kit, Side, Look, Look, FrontY, GardenDepth, -HalfW, -45.f, Height + 20.f, {}, -1.f, 12.f);
 	}
 
@@ -244,16 +256,15 @@ namespace
 		// The veranda: a timber deck along the front, posts, and its own shallow roof from the wall's top.
 		const FMapFrame Frame = FloorFrame(Kit, House, Yaw, W, D);
 		Kit.Box(Frame, EMapSurface::Wood, FVector(0.f, -D * 0.5f - Veranda * 0.5f, -8.f), FVector(W, Veranda, 16.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		// Posts at the ends, between, and either side of the opening at the steps (none in it).
-		for (const float X : { -W * 0.5f + 40.f, -W * 0.25f, -95.f, 95.f, W * 0.25f, W * 0.5f - 40.f })
+		// Posts at the ends, between, and well clear either side of the steps (none in front of the door).
+		for (const float X : { -W * 0.5f + 40.f, -W * 0.28f, -165.f, 165.f, W * 0.28f, W * 0.5f - 40.f })
 		{
 			Kit.Box(Frame, EMapSurface::WoodDark, FVector(X, -D * 0.5f - Veranda + 20.f, 130.f), FVector(16.f, 16.f, 260.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
 		const float Slope = FMath::DegreesToRadians(12.f);
 		Kit.Box(Frame, RoofLookAlong(EMapSurface::RoofTile, Frame), FVector(0.f, -D * 0.5f - Veranda * 0.5f + 10.f, 278.f), FVector(W + 60.f, Veranda / FMath::Cos(Slope) + 40.f, 10.f),
 			FQuat(FVector::ForwardVector, Slope), EMapCollision::Block, EMapCull::Building);
-		// A rail along the veranda's front, open at the steps.
-		Wall(Kit, Frame, EMapSurface::WoodDark, EMapSurface::WoodDark, -W * 0.5f, W, -D * 0.5f - Veranda + 20.f, 0.f, 90.f, { { W * 0.5f, 160.f, 0.f, 90.f, false } }, -1.f, 8.f);
+		// The veranda is open along its front, low enough to step on to anywhere, the steps at the door.
 	}
 
 	void Villa(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
@@ -343,6 +354,9 @@ namespace
 		Spec.LootSpotsPerFloor = 3;
 		Spec.MapColor = SlateMark;
 		Spec.Label = TEXT("Manor");
+		// The wings stand against both end walls: no windows there, and the gables stop flush over them.
+		Spec.bFlushLeft = true;
+		Spec.bFlushRight = true;
 		// The portico's stone floor reaches 3.4 m out; the steps up to it, as wide as the portico, go down from there.
 		Spec.Porch = 340.f;
 		Spec.FrontStepsWidth = 500.f;
@@ -373,8 +387,13 @@ namespace
 			Kit.Cylinder(EMapSurface::PaintWhite, Frame.World(FVector(X, PorchY, 300.f)), 60.f, 600.f, Frame.Rotation(), EMapCollision::Block, EMapCull::Building);
 		}
 		Kit.Box(Frame, EMapSurface::PlasterWhite, FVector(0.f, PorchY + 140.f, 640.f), FVector(860.f, 340.f, 80.f));
-		Kit.Mesh(EMapMesh::Prism, FTransform(Frame.Rotation(FQuat(FVector::UpVector, UE_HALF_PI)), Frame.World(FVector(0.f, PorchY + 140.f, 680.f)), FVector(3.4f, 8.8f, 1.9f)),
-			EMapCollision::Block, EMapCull::Building, Kit.Art.Surface(EMapSurface::PlasterWhite));
+		// Its roof is a balcony off the top floor's windows, a stone balustrade round its three open sides.
+		const float BalconyFront = PorchY + 140.f - 165.f;
+		Railing(Kit, Frame, FVector(-425.f, BalconyFront, 680.f), FVector(425.f, BalconyFront, 680.f), EMapSurface::Stone, ERailStyle::Solid);
+		for (const float Side : { -1.f, 1.f })
+		{
+			Railing(Kit, Frame, FVector(Side * 425.f, BalconyFront, 680.f), FVector(Side * 425.f, -D * 0.5f - 4.f, 680.f), EMapSurface::Stone, ERailStyle::Solid);
+		}
 		Kit.Box(Frame, EMapSurface::Stone, FVector(0.f, PorchY + 140.f, -6.f), FVector(900.f, 360.f, 12.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		// A dressed-stone band at each floor line and quoins up the corners make the stone read as a grand house.
 		for (const float X : { -W * 0.5f - 6.f, W * 0.5f + 6.f })
@@ -428,9 +447,19 @@ const TCHAR* IronveilMapHouses::Name(EHouseDesign Design)
 	}
 }
 
-void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const FVector2D& Center, float Yaw, ELootTier Loot, int32 Seed)
+int32 IronveilMapHouses::GardensBuilt()
+{
+	return GGardens;
+}
+
+void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const FVector2D& Center, float Yaw, ELootTier Loot, int32 Seed, bool bGarden)
 {
 	FRandomStream Random(Seed);
+	GGardenWanted = bGarden;
+	ON_SCOPE_EXIT
+	{
+		GGardenWanted = true;
+	};
 	switch (Design)
 	{
 	case EHouseDesign::Cottage: Cottage(Kit, Center, Yaw, Loot, Random, Seed); break;

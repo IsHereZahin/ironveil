@@ -18,12 +18,14 @@ namespace
 	const FLinearColor RockMark(0.5f, 0.5f, 0.48f);
 
 	// Where the story's set pieces stand (map metres, x east and y north); each is moved to the nearest free ground.
-	const FVector2D StrandedShipSpot(950.0, 400.0);
-	const FVector2D CrashSiteSpot(1300.0, 1165.0);
-	const FVector2D LighthouseSpot(1443.0, 176.0);
-	const FVector2D RadioMastSpot(1095.0, 1345.0);
-	const FVector2D WaterTowerSpot(310.0, 1302.0);
-	const FVector2D ReliefCampSpot(392.0, 1092.0);
+	const FVector2D StrandedShipSpot(975.0, 300.0);
+	const FVector2D CrashSiteSpot(820.0, 1010.0);
+	/** On the west island's northern point, over the river's mouth and the sea. */
+	const FVector2D LighthouseSpot = IronveilMapLayout::LighthouseCenter;
+	const FVector2D RadioMastSpot(1000.0, 1280.0);
+	const FVector2D WaterTowerSpot(690.0, 1050.0);
+	/** Between the river and the palace, where the paddy was: tents for the families the storm left homeless. */
+	const FVector2D ReliefCampSpot(540.0, 775.0);
 
 	/** Map metres along a yaw (a frame's local X), as the map kit lays footprints. */
 	FVector2D AlongYaw(float Yaw)
@@ -483,7 +485,7 @@ namespace
 			const float Out = Stripe * Half * 0.32f;
 			const FQuat Raised(FVector::ForwardVector, FMath::DegreesToRadians(-62.f));
 			const FVector Local = FVector(-1100.f, -Half - 80.f, 120.f) + Raised.RotateVector(FVector(0.f, Out + Half * 0.16f, 0.f));
-			Kit.Box(Frame, Stripe % 2 ? EMapSurface::PaintWhite : EMapSurface::CanvasRed, Local, FVector(14.f, Half * 0.32f, 14.f), Raised, EMapCollision::None, EMapCull::Prop);
+			Kit.Box(Frame, Stripe % 2 ? EMapSurface::PaintWhite : EMapSurface::CanvasRed, Local, FVector(14.f, Half * 0.32f, 14.f), Raised, EMapCollision::Block, EMapCull::Prop);
 		}
 		// The guard booth and its crates, on the ground where the booth stands (off the road, the verge may rise or fall).
 		const FMapFrame Booth(OnGround(Kit, Frame, FVector(-300.f, Half + 520.f, 0.f), -6.f), Yaw);
@@ -588,7 +590,7 @@ namespace
 	void StrandedBoats(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(7701);
-		const FVector2D Spots[] = { { 420.0, 1125.0 }, { 1110.0, 1205.0 }, { 1300.0, 630.0 }, { 520.0, 300.0 }, { 760.0, 300.0 } };
+		const FVector2D Spots[] = { { 470.0, 1050.0 }, { 1040.0, 1060.0 }, { 975.0, 230.0 }, { 620.0, 280.0 }, { 360.0, 700.0 } };
 		for (const FVector2D& Near : Spots)
 		{
 			for (int32 Attempt = 0; Attempt < 25; ++Attempt)
@@ -757,12 +759,13 @@ namespace
 				}
 				const double Road = Kit.Geography.RoadDistance(P);
 				const float Slope = Kit.Geography.SlopeAt(P);
-				const bool bTea = FGeo::RectangleWeight(P, On(IronveilMapLayout::TeaGardens, { 1500.0, 1760.0 }), FVector2D(380.0, 230.0), 10.0) > 0.5;
+				const bool bTea = FGeo::RectangleWeight(P, FVector2D(1100.0, 1183.0), FVector2D(95.0, 100.0), 10.0) > 0.5;
 				if (Road < 5.0 || Slope > 0.45f)
 				{
 					continue;
 				}
-				if (bTea || Slope > 0.1f || Kit.Geography.HeightAt(P) > 1100.f)
+				// Rock on the hillsides and up the mountains.
+				if (bTea || Slope > 0.1f || Kit.Geography.HeightAt(P) > 2200.f)
 				{
 					RockOutcrop(Kit, P, Random);
 				}
@@ -911,14 +914,15 @@ void IronveilMapStory::Build(FIronveilMapKit& Kit)
 	RadioMast(Kit);
 	WaterTower(Kit);
 	ReliefCamp(Kit);
-	// The army's cordon holds the three road bridges, one end each, on the straight just off the deck.
-	Checkpoint(Kit, FVector2D(767.0, 560.0), 7011);
-	Checkpoint(Kit, FVector2D(739.0, 1180.0), 7012);
-	Checkpoint(Kit, FVector2D(395.0, 808.0), 7013);
-	// The evacuation's last jam along the coast road east of the bridge, on the west road and up toward the hills.
-	int32 Vehicles = AbandonedTraffic(Kit, { { 960.0, 572.0 }, { 1050.0, 550.0 }, { 1125.0, 518.0 } }, 7020);
-	Vehicles += AbandonedTraffic(Kit, { { 395.0, 552.0 }, { 470.0, 548.0 } }, 7030);
-	Vehicles += AbandonedTraffic(Kit, { { 840.0, 1162.0 }, { 935.0, 1132.0 }, { 300.0, 1068.0 } }, 7040);
+	// The army's cordon holds the two bridges to the island, one end each, on the straight just off the deck, and the
+	// highway east of the palace.
+	Checkpoint(Kit, FVector2D(249.0, 905.0), 7011);
+	Checkpoint(Kit, FVector2D(398.0, 598.0), 7012);
+	Checkpoint(Kit, FVector2D(845.0, 881.0), 7013);
+	// The evacuation's last jam along the highway past the palace, on the south road and toward Old Town.
+	int32 Vehicles = AbandonedTraffic(Kit, { { 545.0, 868.0 }, { 625.0, 880.0 }, { 800.0, 888.0 } }, 7020);
+	Vehicles += AbandonedTraffic(Kit, { { 545.0, 586.0 }, { 700.0, 587.0 } }, 7030);
+	Vehicles += AbandonedTraffic(Kit, { { 950.0, 840.0 }, { 990.0, 820.0 }, { 850.0, 1101.0 } }, 7040);
 	StrandedBoats(Kit);
 	const int32 Poles = PowerLines(Kit);
 	const int32 Cover = OpenGroundCover(Kit);

@@ -38,7 +38,9 @@
 #include "World/IronveilGroundCover.h"
 #include "World/IronveilMapInfo.h"
 
-namespace
+// Helpers in a named namespace: in full unity builds this file shares a unity file with the arena commandlet, whose
+// anonymous namespace has helpers of the same names.
+namespace IronveilMapCommandletDetail
 {
 	const FString MapPackage = TEXT("/Game/Maps/L_BengalDelta");
 	const FString LobbyPackage = TEXT("/Game/Maps/L_Lobby");
@@ -172,7 +174,7 @@ namespace
 		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_Water"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 	}
 
-	void BuildNavigation(UWorld& World)
+	void BuildMapNavigation(UWorld& World)
 	{
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		FNavigationSystem::AddNavigationSystemToWorld(World, FNavigationSystemRunMode::EditorMode);
@@ -275,10 +277,10 @@ namespace
 			Kit.Mesh(EMapMesh::Rock, FTransform(FRotator(0.f, Rock * 61.f, 0.f), FVector(-2000.f - Rock * 120.f, -1400.f + Rock * 520.f, -60.f), FVector(1.2f + 0.3f * (Rock % 3))),
 				EMapCollision::None, EMapCull::Never);
 		}
-		// Behind the camera's view: a tin-roofed shack and bananas, seen in the reflection and the edges of wide screens.
+		// Behind the camera's view: bushes, seen in the reflection and the edges of wide screens.
 		for (const FVector& Spot : { FVector(900.f, 900.f, 0.f), FVector(1100.f, -700.f, 0.f), FVector(-300.f, 1700.f, 0.f), FVector(-250.f, -2000.f, 0.f) })
 		{
-			Kit.Mesh(EMapMesh::Banana, FTransform(FRotator(0.f, Spot.X, 0.f), Spot), EMapCollision::None, EMapCull::Never);
+			Kit.Mesh(EMapMesh::Bush2, FTransform(FRotator(0.f, Spot.X, 0.f), Spot), EMapCollision::None, EMapCull::Never);
 		}
 		for (int32 Tree = 0; Tree < 8; ++Tree)
 		{
@@ -324,10 +326,10 @@ namespace
 		return true;
 	}
 
-	/** The middle of Old Town's levelled ground, in map metres: the catalog's flat ground. */
+	/** The middle of the palace's levelled ground, in map metres: the catalog's flat ground. */
 	FVector2D HouseCatalogOrigin()
 	{
-		return IronveilMapLayout::On(IronveilMapLayout::OldTown, FVector2D(1201.0, 1240.0));
+		return IronveilMapLayout::PalaceCenter;
 	}
 
 	/** Design Index's spot: rows of six 40 m apart, facing south; the manor 60 m behind the middle. */
@@ -341,7 +343,7 @@ namespace
 	}
 
 	/**
-	 * L_HouseCatalog: the house designs in two rows of six, 40 m apart, on the flat ground Old Town is levelled to
+	 * L_HouseCatalog: the house designs in two rows of six, 40 m apart, on the flat ground the palace is levelled to
 	 * (the designs read the map's heights), the manor alone behind them. For pictures with ironveil.ViewFrom.
 	 */
 	bool BuildHouseCatalog(const IronveilMapArt::FLibrary& Art, const FIronveilMapGeography& Geography)
@@ -380,6 +382,12 @@ namespace
 			Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			const FVector2D Spawn = FIronveilMapGeography::ToWorld2D(Origin + FVector2D(0.0, -30.0));
 			World.SpawnActor<APlayerStart>(APlayerStart::StaticClass(), FTransform(FRotator(0.f, 0.f, 0.f), FVector(Spawn.X, Spawn.Y, GroundHeight + 120.f)), Parameters);
+			// The designs' ways in and up, for the walk check (ironveil.WalkRoutes) on this level.
+			AIronveilMapInfo* Info = World.SpawnActor<AIronveilMapInfo>(AIronveilMapInfo::StaticClass(), FTransform::Identity, Parameters);
+			Info->MapName = FText::FromString(TEXT("House Catalog"));
+			Info->WorldMin = FIronveilMapGeography::ToWorld2D(FVector2D(0.0, 0.0));
+			Info->WorldSize = static_cast<float>(FIronveilMapGeography::MapSize * 100.0);
+			Info->WalkRoutes = Kit.GetRoutes();
 			if (!IronveilEditorAssets::SaveAsset(&World))
 			{
 				return false;
@@ -394,9 +402,10 @@ namespace
 		struct FRoute { const TCHAR* Name; FVector2D From; FVector2D To; };
 		using namespace IronveilMapLayout;
 		const FRoute Routes[] = {
-			{ TEXT("brick fields to old town over the bridge"), On(BrickFields, { 600.0, 880.0 }), On(OldTown, { 1150.0, 1150.0 }) },
-			{ TEXT("village to cantonment"), On(Village, { 380.0, 1600.0 }), On(Cantonment, { 450.0, 1300.0 }) },
-			{ TEXT("old town to the port"), On(OldTown, { 1150.0, 1150.0 }), On(Coast, { 1525.0, 470.0 }) },
+			{ TEXT("brick fields to old town"), On(BrickFields, { 520.0, 845.0 }), On(OldTown, { 1150.0, 1150.0 }) },
+			{ TEXT("village to cantonment"), On(Village, { 262.0, 1205.0 }), On(Cantonment, { 450.0, 1300.0 }) },
+			{ TEXT("old town to the port"), On(OldTown, { 1150.0, 1150.0 }), On(Port, { 1445.0, 395.0 }) },
+			{ TEXT("the resort over the arch bridge to the palace"), ResortCenter + FVector2D(51.0, 30.0), PalaceCenter + FVector2D(0.0, 52.0) },
 		};
 		bool bOk = true;
 		for (const FRoute& Route : Routes)
@@ -409,6 +418,8 @@ namespace
 		return bOk;
 	}
 }
+
+using namespace IronveilMapCommandletDetail;
 
 UIronveilMapCommandlet::UIronveilMapCommandlet()
 {
@@ -512,8 +523,9 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		AIronveilMapInfo* Info = World.SpawnActor<AIronveilMapInfo>(AIronveilMapInfo::StaticClass(), FTransform::Identity, Parameters);
 		Info->MapName = FText::FromString(TEXT("Bengal Delta"));
 		Info->MapTexture = Picture;
-		Info->WorldMin = WorldMin;
-		Info->WorldSize = WorldSize;
+		// The picture shows the island and the sea round it, not the whole heightfield.
+		Info->WorldMin = FIronveilMapGeography::MapToWorld2D(IronveilMapLayout::ViewMin);
+		Info->WorldSize = static_cast<float>(IronveilMapLayout::ViewSize * 100.0);
 		Info->Places = IronveilMapPlaces::Places();
 		Info->bHasWater = true;
 		Info->WaterHeight = FIronveilMapGeography::WaterLevel;
@@ -536,7 +548,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 			Builder->Z = 9000.f;
 			UActorFactory::CreateBrushForVolumeActor(Bounds, Builder);
 			Bounds->SetActorLabel(TEXT("BD_NavBounds"));
-			BuildNavigation(World);
+			BuildMapNavigation(World);
 			bOk &= CheckNavigation(World, Geography);
 		}
 		bOk &= IronveilEditorAssets::SaveAsset(&World);

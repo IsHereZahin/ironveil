@@ -3,23 +3,38 @@
 #include "CoreMinimal.h"
 
 /**
- * Where the Bengal Delta's places stand on its 1.5 km map. Each place's builder (IronveilMapPlaces) and the ground made
- * for it (levelled area, paddies, ponds, its hills) are written in the coordinates of the original 2 km design; the
- * place is moved onto the smaller map whole, by its shift, so its streets and buildings keep their sizes and layout and
- * only the empty country between places is gone.
+ * Where the Bengal Delta's places stand on the map: a compact, roughly round island about 1.2 km across in the sea,
+ * mountains along its east coast, and a small island in the west cut off by a deep river. Each place's builder
+ * (IronveilMapPlaces) and the ground made for it are written in the coordinates of its own design; the place is moved
+ * onto the map whole, by its shift, so its streets and buildings keep their sizes and layout.
  */
 namespace IronveilMapLayout
 {
-	inline const FVector2D Village(-90.0, -410.0);
-	inline const FVector2D Cantonment(-160.0, -455.0);
-	inline const FVector2D BrickFields(-170.0, -415.0);
-	inline const FVector2D Sundarbans(-150.0, -330.0);
-	inline const FVector2D TeaGardens(-370.0, -420.0);
-	inline const FVector2D OldTown(-295.0, -475.0);
-	/** The fort, on the eastern ridge above Old Town and the port. */
-	inline const FVector2D Fort(-185.0, -385.0);
-	/** The ship-breaking yard and the port along the coast. */
-	inline const FVector2D Coast(-290.0, -110.0);
+	// Shifts from the places' designs to the map (map = design + shift).
+	inline const FVector2D Village(290.0, -140.0);
+	inline const FVector2D Cantonment(380.0, -168.0);
+	inline const FVector2D BrickFields(65.0, -430.0);
+	inline const FVector2D Sundarbans(50.0, -225.0);
+	inline const FVector2D TeaGardens(-352.0, -517.0);
+	inline const FVector2D OldTown(-186.0, -550.0);
+	/** The fort, on the saddle of the eastern mountains above Old Town. */
+	inline const FVector2D Fort(-318.0, -390.0);
+	/** The ship-breaking yard on the south beach, and the port on the south-east coast. */
+	inline const FVector2D ShipYard(-415.0, -67.0);
+	inline const FVector2D Port(-360.0, -63.0);
+
+	/** The middle of the map: the abandoned palace on its raised concrete ground. */
+	inline const FVector2D PalaceCenter(750.0, 760.0);
+	/** The resort on the west island's beach. */
+	inline const FVector2D ResortCenter(205.0, 760.0);
+	/** The stone quarry cut into the mountains' southern flank. */
+	inline const FVector2D QuarryCenter(1240.0, 540.0);
+	/** The lighthouse on the west island's northern point. */
+	inline const FVector2D LighthouseCenter(255.0, 1022.0);
+
+	/** The square the map's picture and its minimap show (map metres): the island with a little sea round it. */
+	inline const FVector2D ViewMin(100.0, 100.0);
+	constexpr double ViewSize = 1300.0;
 
 	/** A point of the design, moved by its place's shift. */
 	inline FVector2D On(const FVector2D& Shift, const FVector2D& Design) { return Design + Shift; }

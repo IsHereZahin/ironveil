@@ -3,11 +3,13 @@
 #include "CoreMinimal.h"
 
 /**
- * The Bengal Delta's land and water (Local/Design/Bengal_Delta_Map_Spec.md), as functions and a heightfield.
+ * The Bengal Delta's land and water, as functions and a heightfield: a roughly round island in the sea, mountains
+ * along its east coast, a deep river with high banks cutting a small island off in the west, the land rolling
+ * everywhere between.
  *
- * Positions are in the spec's metres: x east from the map's west edge, y north from its south edge, (0, 0) the
- * south-west corner of the 2 km square. In the world, north is +X and east +Y, the map is centred on the origin, and
- * the water lies at Z = 0 (heights are in cm).
+ * Positions are in metres: x east from the map's west edge, y north from its south edge, (0, 0) the south-west corner
+ * of the 1.5 km square. In the world, north is +X and east +Y, the map is centred on the origin, and the water lies at
+ * Z = 0 (heights are in cm).
  */
 class FIronveilMapGeography
 {
@@ -81,6 +83,10 @@ public:
 		double Feather = 25.0;
 		/** Bare trodden earth over the middle of it (a farmyard, a ghat's landing), 0 for none. */
 		float Worn = 0.f;
+		/** A gentle slope across it, cm of rise per metre east and north, so even a town's ground is not dead level. */
+		FVector2D Tilt = FVector2D::ZeroVector;
+		/** Where (metres from Center) a NaturalLevel area takes the land's height: a quarry cut level with its foot. */
+		FVector2D LevelFrom = FVector2D::ZeroVector;
 	};
 
 	/**
@@ -89,7 +95,14 @@ public:
 	 */
 	struct FBridge
 	{
+		/** How it is built: a modern steel arch carrying a concrete deck, or an old timber trestle. */
+		enum class EStyle : uint8
+		{
+			Arch,
+			Timber,
+		};
 		const TCHAR* Name = TEXT("");
+		EStyle Style = EStyle::Arch;
 		bool bAlongY = false;
 		double Cross = 0.0;
 		double RampStart = 0.0;
@@ -133,6 +146,10 @@ public:
 	static FVector2D MapToWorld2D(const FVector2D& Map);
 	static FVector2D MapFromWorld2D(const FVector2D& World);
 
+	/** The river's centre (map metres east) and half-width where it passes the map's y (map metres north). */
+	static double RiverCenter(double Y);
+	static double RiverHalf(double Y);
+
 	/** The ground (or river and sea bed) height in cm at a point, from the heightfield. */
 	float HeightAt(const FVector2D& Metres) const;
 	/** The world location on the ground at a point, raised by Lift cm. */
@@ -142,6 +159,8 @@ public:
 	bool IsWater(const FVector2D& Metres, float Below = -10.f) const { return HeightAt(Metres) < WaterLevel + Below; }
 
 	/** Distance into the sea from the shoreline in metres (negative on land). */
+	/** How far into the Sundarbans' swamp a point is (map metres): 1 inside its ragged oval, 0 Feather metres out. */
+	static double SwampWeight(const FVector2D& Map, double Feather);
 	double SeaDistance(const FVector2D& Metres) const;
 	/** Distance to the nearest river or channel centreline beyond its half-width (negative inside it), metres. */
 	double RiverDistance(const FVector2D& Metres) const;
@@ -152,9 +171,9 @@ public:
 	FLinearColor GroundWeights(const FVector2D& Metres) const;
 
 	const TArray<FRoad>& GetRoads() const { return Roads; }
-	/** The road bridges: the Big Bridge over the lower river, the North Bridge over the Jamuna, the Padma Bridge. */
+	/** The bridges between the west island and the mainland: the Arch Bridge, then the Old Timber Bridge. */
 	const TArray<FBridge>& GetBridges() const { return Bridges; }
-	/** The south and east shorelines, sampled every 10 m, for the offshore barrier. */
+	/** The coast all round the island, closed, sampled about every 10 m, for the offshore barrier. */
 	TArray<FVector2D> GetShoreline() const;
 	/** River and channel centrelines with half-widths (x, y, half-width in metres). */
 	const TArray<TArray<FVector3d>>& GetWaterways() const { return Waterways; }
@@ -192,8 +211,6 @@ private:
 	double ReliefWeight(const FVector2D& Metres, double PlaceReach) const;
 	/** The land with building areas levelled. */
 	float NaturalHeight(const FVector2D& Metres) const;
-	double SouthShoreY(double X) const;
-	double EastShoreX(double Y) const;
 
 	TArray<TArray<FVector3d>> Waterways;
 	/** How deep each waterway's bed lies (cm below the water) and how wide its banks are (metres). */

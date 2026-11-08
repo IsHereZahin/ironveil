@@ -328,8 +328,7 @@ namespace
 		const float Rut = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.28f - Wobble) / 0.085f, 1.f - FMath::Abs(U - 0.72f - Wobble) / 0.085f), 0.f, 1.f);
 		const float Patchy = TileNoise(U * 16.f, V * 16.f, 16, 172);
 		const float Middle = 1.f - FMath::SmoothStep(0.05f, 0.11f, FMath::Abs(U - 0.5f - Wobble));
-		const float Verge = FMath::SmoothStep(0.86f, 0.98f, FMath::Abs(U - 0.5f) * 2.f);
-		const float Grass = FMath::Clamp(FMath::Max(Middle, Verge) * (0.5f + 0.65f * Patchy), 0.f, 1.f);
+		const float Grass = FMath::Clamp(Middle * (0.3f + 0.75f * Patchy), 0.f, 1.f);
 		const float Puddle = FMath::SmoothStep(0.68f, 0.76f, TileNoise(U * 6.f, V * 6.f, 6, 173)) * FMath::Clamp(Rut * 1.5f, 0.f, 1.f);
 		return FLinearColor(Rut, Grass, Puddle);
 	}
@@ -436,6 +435,7 @@ namespace
 	/** The photographed grass and earth, warmed and greened toward the delta's colours. */
 	const FLinearColor TerrainGrassTint(0.44f, 0.57f, 0.29f);
 	const FLinearColor TerrainDirtTint(0.74f, 0.57f, 0.41f);
+	const FLinearColor TerrainRockTint(0.5f, 0.46f, 0.4f);
 
 	/**
 	 * M_BD_Terrain, seen from above in 4 m tiles: grass (with patches of moss green over tens of metres against the
@@ -467,7 +467,18 @@ namespace
 		FPin Ground = Grass;
 		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Field, UV), { Weights.Expression, 4 });
 		Ground = Graph.Lerp(Ground, Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), DirtWeight);
-		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Rock, Graph.Div(XY, Graph.Scalar(300.f))), Steep);
+		{
+			// Rock faces are seen from the side, so the rock is laid on them from the side: along world X on faces
+			// turned toward X, along Y on the others, blended where they meet.
+			const FPin World = Graph.WorldPosition();
+			const FPin Normal = Graph.VertexNormal();
+			const FPin FacesX = Graph.Saturate(Graph.Add(Graph.Mul(Graph.Sub(Graph.Abs(Graph.Mask(Normal, true, false)), Graph.Abs(Graph.Mask(Normal, false, true))), Graph.Scalar(4.f)),
+				Graph.Scalar(0.5f)));
+			const FPin AlongX = Graph.Texture(Layers.Rock, Graph.Div(Graph.Mask(World, false, true, true), Graph.Scalar(300.f)));
+			const FPin AlongY = Graph.Texture(Layers.Rock, Graph.Div(Graph.Mask(World, true, false, true), Graph.Scalar(300.f)));
+			const FPin Rock = Graph.Mul(Graph.Lerp(AlongY, AlongX, FacesX), Graph.Color(TerrainRockTint));
+			Ground = Graph.Lerp(Ground, Rock, Steep);
+		}
 		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Mud, UV), { Weights.Expression, 3 });
 		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Sand, UV), { Weights.Expression, 2 });
 		Graph.Output(Graph.Mul(Ground, Variation), MP_BaseColor);
@@ -679,7 +690,7 @@ namespace
 			const float Keel = KeelHeight(U);
 			return FVector3f(X, Side * Profile[Index].X * HalfBeam(U), Keel + Profile[Index].Y * (Depth - Keel));
 		};
-		const FLinearColor White = FLinearColor::White;
+		const FLinearColor VertexWhite = FLinearColor::White;
 		for (const float Side : { -1.f, 1.f })
 		{
 			for (int32 Station = 0; Station < Stations; ++Station)
@@ -697,16 +708,16 @@ namespace
 					const FVector3f D = Point(Station, Index + 1, Side);
 					FVector3f Out = FVector3f(0.f, Side, 0.f) * (Profile[Index].X + Profile[Index + 1].X) - FVector3f(0.f, 0.f, 1.f) * (Index < 2 ? 1.f : 0.f);
 					Out = Out.GetSafeNormal(UE_SMALL_NUMBER, FVector3f(0.f, Side, 0.f));
-					const int32 VA = Mesh.AddVertex(A, Out, White);
-					const int32 VB = Mesh.AddVertex(B, Out, White);
-					const int32 VC = Mesh.AddVertex(C, Out, White);
-					const int32 VD = Mesh.AddVertex(D, Out, White);
+					const int32 VA = Mesh.AddVertex(A, Out, VertexWhite);
+					const int32 VB = Mesh.AddVertex(B, Out, VertexWhite);
+					const int32 VC = Mesh.AddVertex(C, Out, VertexWhite);
+					const int32 VD = Mesh.AddVertex(D, Out, VertexWhite);
 					Mesh.AddQuad(0, VA, VB, VC, VD, Out);
 					// The inside of the plating, seen from within the hull.
-					const int32 IA = Mesh.AddVertex(A, -Out, White);
-					const int32 IB = Mesh.AddVertex(B, -Out, White);
-					const int32 IC = Mesh.AddVertex(C, -Out, White);
-					const int32 ID = Mesh.AddVertex(D, -Out, White);
+					const int32 IA = Mesh.AddVertex(A, -Out, VertexWhite);
+					const int32 IB = Mesh.AddVertex(B, -Out, VertexWhite);
+					const int32 IC = Mesh.AddVertex(C, -Out, VertexWhite);
+					const int32 ID = Mesh.AddVertex(D, -Out, VertexWhite);
 					Mesh.AddQuad(0, IA, IB, IC, ID, -Out);
 				}
 			}
@@ -721,7 +732,7 @@ namespace
 			for (const float Facing : { 1.f, -1.f })
 			{
 				const FVector3f Normal(0.f, 0.f, Facing);
-				Mesh.AddQuad(0, Mesh.AddVertex(A, Normal, White), Mesh.AddVertex(B, Normal, White), Mesh.AddVertex(C, Normal, White), Mesh.AddVertex(D, Normal, White), Normal);
+				Mesh.AddQuad(0, Mesh.AddVertex(A, Normal, VertexWhite), Mesh.AddVertex(B, Normal, VertexWhite), Mesh.AddVertex(C, Normal, VertexWhite), Mesh.AddVertex(D, Normal, VertexWhite), Normal);
 			}
 		}
 		auto Bulkhead = [&](int32 Station, bool bBothSides)
@@ -739,7 +750,7 @@ namespace
 						continue;
 					}
 					const FVector3f Normal(Facing, 0.f, 0.f);
-					Mesh.AddQuad(0, Mesh.AddVertex(A, Normal, White), Mesh.AddVertex(B, Normal, White), Mesh.AddVertex(C, Normal, White), Mesh.AddVertex(D, Normal, White), Normal);
+					Mesh.AddQuad(0, Mesh.AddVertex(A, Normal, VertexWhite), Mesh.AddVertex(B, Normal, VertexWhite), Mesh.AddVertex(C, Normal, VertexWhite), Mesh.AddVertex(D, Normal, VertexWhite), Normal);
 				}
 			}
 		};
@@ -755,7 +766,7 @@ namespace
 			const float Half = Beam * 0.5f - 30.f;
 			auto Floor = [&](float Top, float Y0, float Y1)
 			{
-				Mesh.AddBox(0, FVector3f((X0 + X1) * 0.5f, (Y0 + Y1) * 0.5f, Top - 15.f), FVector3f((X1 - X0) * 0.5f, (Y1 - Y0) * 0.5f, 15.f), FQuat4f::Identity, White);
+				Mesh.AddBox(0, FVector3f((X0 + X1) * 0.5f, (Y0 + Y1) * 0.5f, Top - 15.f), FVector3f((X1 - X0) * 0.5f, (Y1 - Y0) * 0.5f, 15.f), FQuat4f::Identity, VertexWhite);
 			};
 			Floor(60.f, -Half * 0.85f, Half * 0.85f);
 			Floor(Depth * 0.5f, -Half, Half * 0.2f);
@@ -801,7 +812,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Concrete = SaveTexture(TEXT("T_BD_Concrete"), Size, Draw(Size, ConcretePixel), true, false, true);
 	UTexture2D* Tin = SaveTexture(TEXT("T_BD_Tin"), Size, Draw(Size, TinPixel), true, false, true);
 	UTexture2D* Rust = SaveTexture(TEXT("T_BD_Rust"), Size, Draw(Size, RustPixel), true, false, true);
-	UTexture2D* Wood = SaveTexture(TEXT("T_BD_Wood"), Size, Draw(Size, WoodPixel), true, false, true);
+	UTexture2D* DrawnWood = SaveTexture(TEXT("T_BD_Wood"), Size, Draw(Size, WoodPixel), true, false, true);
 	UTexture2D* Asphalt = SaveTexture(TEXT("T_BD_Asphalt"), Size, Draw(Size, AsphaltPixel), true, false, true);
 	UTexture2D* Container = SaveTexture(TEXT("T_BD_Container"), Size, Draw(Size, ContainerPixel), true, false, true);
 	UTexture2D* RoofTile = SaveTexture(TEXT("T_BD_RoofTile"), Size, Draw(Size, [](float U, float V) { return RoofTilePixel(U, V, false); }), true, false, true);
@@ -813,7 +824,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
-	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && Wood && Asphalt && Container && Macro && WaterNormals
+	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Asphalt && Container && Macro && WaterNormals
 		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned;
 	if (!bTextures || !WaterMask)
 	{
@@ -842,7 +853,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* PhotoBrick = Photo(TEXT("T_Brick_Clay_Old_D"), TEXT("T_BD_Photo_Brick"), 1024, false, Brick);
 	UTexture2D* PhotoConcrete = Photo(TEXT("T_Concrete_Poured_D"), TEXT("T_BD_Photo_Concrete"), 1024, false, Concrete);
 	UTexture2D* PhotoGrime = Photo(TEXT("T_Concrete_Grime_D"), TEXT("T_BD_Photo_Grime"), 1024, false, Concrete);
-	UTexture2D* PhotoWood = Photo(TEXT("T_Wood_Pine_D"), TEXT("T_BD_Photo_Wood"), 1024, false, Wood);
+	UTexture2D* PhotoWood = Photo(TEXT("T_Wood_Pine_D"), TEXT("T_BD_Photo_Wood"), 1024, false, DrawnWood);
 	UTexture2D* PhotoSteel = Photo(TEXT("T_Metal_Steel_D"), TEXT("T_BD_Photo_Steel"), 512, false, Concrete);
 	UTexture2D* PhotoStone = Photo(TEXT("T_Brick_Cut_Stone_D"), TEXT("T_BD_Photo_Stone"), 1024, false, Brick);
 	UTexture2D* PhotoCobble = Photo(TEXT("T_CobbleStone_Smooth_D"), TEXT("T_BD_Photo_Cobble"), 1024, false, Concrete);
@@ -867,7 +878,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PlasterBlue, TEXT("PlasterBlue"), Plaster, FLinearColor(0.35f, 0.55f, 0.75f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterMint, TEXT("PlasterMint"), Plaster, FLinearColor(0.45f, 0.72f, 0.52f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterCream, TEXT("PlasterCream"), Plaster, FLinearColor(0.9f, 0.8f, 0.6f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.88f, 0.88f, 0.85f), 200.f, 0.9f, 0.f },
+		// Whites stay well short of full white: in the afternoon sun a brighter one blooms into a soft blur.
+		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.78f, 0.78f, 0.75f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Plaster, FLinearColor(0.7f, 0.32f, 0.18f), 200.f, 0.9f, 0.f },
 		// Concrete: the weathered photograph for the walls and the paving, darker than raw so sunlit squares do not glare.
 		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.75f, 0.75f, 0.73f), 400.f, 0.9f, 0.f },
@@ -896,7 +908,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CanvasRed, TEXT("CanvasRed"), Plaster, FLinearColor(0.7f, 0.12f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasBlue, TEXT("CanvasBlue"), Plaster, FLinearColor(0.08f, 0.25f, 0.6f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
-		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(1.2f, 1.2f, 1.2f), 200.f, 0.6f, 0.f },
+		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.86f, 0.86f, 0.84f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
 		{ EMapSurface::Rock, TEXT("Rock"), Ground.Rock, FLinearColor(0.5f, 0.48f, 0.44f), 180.f, 0.85f, 0.f },
 		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
@@ -907,6 +919,9 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::Cobble, TEXT("Cobble"), PhotoCobble, FLinearColor(0.7f, 0.68f, 0.64f), 300.f, 0.9f, 0.f },
 		{ EMapSurface::PaintGreen, TEXT("PaintGreen"), PhotoWood, FLinearColor(0.16f, 0.3f, 0.2f), 150.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlue, TEXT("PaintBlue"), PhotoWood, FLinearColor(0.16f, 0.24f, 0.36f), 150.f, 0.6f, 0.f },
+		// Painted timber at a fine scale, so a narrow frame or sill shows grain instead of a smear of one colour.
+		{ EMapSurface::Trim, TEXT("Trim"), PhotoWood, FLinearColor(0.82f, 0.8f, 0.74f), 45.f, 0.55f, 0.f },
+		{ EMapSurface::Paving, TEXT("Paving"), PhotoConcrete, FLinearColor(0.86f, 0.86f, 0.84f), 500.f, 0.85f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
@@ -990,6 +1005,76 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		}
 		Out.Meshes[static_cast<int32>(EMapMesh::Prism)] = SaveMesh(TEXT("SM_BD_Prism"), Prism, nullptr, Plain, EIronveilMeshCollision::Exact);
 		bOk &= Out.Mesh(EMapMesh::Prism) != nullptr;
+	}
+	{
+		// The wedge: an upright face at Y = -50 a metre tall, a slope down to the floor at Y = +50, closed at both ends.
+		FIronveilMeshBuilder Wedge;
+		const FVector3f High(0.f, -50.f, 100.f);
+		const FVector3f Foot(0.f, -50.f, 0.f);
+		const FVector3f Toe(0.f, 50.f, 0.f);
+		const FVector3f Front(-50.f, 0.f, 0.f);
+		const FVector3f Back(50.f, 0.f, 0.f);
+		auto Quad = [&Wedge](const FVector3f& A, const FVector3f& B, const FVector3f& C, const FVector3f& D, const FVector3f& Normal)
+		{
+			const int32 IA = Wedge.AddVertex(A, Normal);
+			const int32 IB = Wedge.AddVertex(B, Normal);
+			const int32 IC = Wedge.AddVertex(C, Normal);
+			const int32 ID = Wedge.AddVertex(D, Normal);
+			Wedge.AddQuad(0, IA, IB, IC, ID, Normal);
+		};
+		Quad(Foot + Back, Foot + Front, High + Front, High + Back, FVector3f(0.f, -1.f, 0.f));
+		Quad(Toe + Front, Toe + Back, High + Back, High + Front, FVector3f(0.f, 1.f, 1.f).GetSafeNormal());
+		Quad(Foot + Front, Foot + Back, Toe + Back, Toe + Front, FVector3f(0.f, 0.f, -1.f));
+		for (const FVector3f& End : { Front, Back })
+		{
+			const FVector3f Normal(End.X < 0.f ? -1.f : 1.f, 0.f, 0.f);
+			const int32 IA = Wedge.AddVertex(Foot + End, Normal);
+			const int32 IB = Wedge.AddVertex(Toe + End, Normal);
+			const int32 IC = Wedge.AddVertex(High + End, Normal);
+			Wedge.AddTriangle(0, IA, IB, IC, Normal);
+		}
+		Out.Meshes[static_cast<int32>(EMapMesh::Wedge)] = SaveMesh(TEXT("SM_BD_Wedge"), Wedge, nullptr, Plain, EIronveilMeshCollision::Exact);
+		bOk &= Out.Mesh(EMapMesh::Wedge) != nullptr;
+	}
+	{
+		// The arch end: a fan over the segment for each face, and the curved strip round its top.
+		FIronveilMeshBuilder Arch;
+		constexpr int32 Steps = 16;
+		const float Spread = FMath::DegreesToRadians(55.f);
+		TArray<FVector2f> Rim;
+		for (int32 Step = 0; Step <= Steps; ++Step)
+		{
+			const float Angle = -Spread + 2.f * Spread * Step / Steps;
+			Rim.Add(FVector2f(50.f * FMath::Sin(Angle), 50.f * FMath::Cos(Angle)));
+		}
+		const float ChordZ = 50.f * FMath::Cos(Spread);
+		for (const float X : { -50.f, 50.f })
+		{
+			const FVector3f Normal(X < 0.f ? -1.f : 1.f, 0.f, 0.f);
+			const int32 Middle = Arch.AddVertex(FVector3f(X, 0.f, ChordZ), Normal);
+			for (int32 Step = 0; Step < Steps; ++Step)
+			{
+				const int32 A = Arch.AddVertex(FVector3f(X, Rim[Step].X, Rim[Step].Y), Normal);
+				const int32 B = Arch.AddVertex(FVector3f(X, Rim[Step + 1].X, Rim[Step + 1].Y), Normal);
+				Arch.AddTriangle(0, Middle, A, B, Normal);
+			}
+		}
+		for (int32 Step = 0; Step < Steps; ++Step)
+		{
+			const FVector3f Outward = FVector3f(0.f, (Rim[Step].X + Rim[Step + 1].X) * 0.5f, (Rim[Step].Y + Rim[Step + 1].Y) * 0.5f).GetSafeNormal();
+			const int32 A = Arch.AddVertex(FVector3f(-50.f, Rim[Step].X, Rim[Step].Y), Outward);
+			const int32 B = Arch.AddVertex(FVector3f(50.f, Rim[Step].X, Rim[Step].Y), Outward);
+			const int32 C = Arch.AddVertex(FVector3f(50.f, Rim[Step + 1].X, Rim[Step + 1].Y), Outward);
+			const int32 D = Arch.AddVertex(FVector3f(-50.f, Rim[Step + 1].X, Rim[Step + 1].Y), Outward);
+			Arch.AddQuad(0, A, B, C, D, Outward);
+		}
+		const int32 A = Arch.AddVertex(FVector3f(-50.f, Rim[0].X, ChordZ), FVector3f(0.f, 0.f, -1.f));
+		const int32 B = Arch.AddVertex(FVector3f(50.f, Rim[0].X, ChordZ), FVector3f(0.f, 0.f, -1.f));
+		const int32 C = Arch.AddVertex(FVector3f(50.f, Rim[Steps].X, ChordZ), FVector3f(0.f, 0.f, -1.f));
+		const int32 D = Arch.AddVertex(FVector3f(-50.f, Rim[Steps].X, ChordZ), FVector3f(0.f, 0.f, -1.f));
+		Arch.AddQuad(0, A, B, C, D, FVector3f(0.f, 0.f, -1.f));
+		Out.Meshes[static_cast<int32>(EMapMesh::ArchEnd)] = SaveMesh(TEXT("SM_BD_ArchEnd"), Arch, nullptr, Plain, EIronveilMeshCollision::Exact);
+		bOk &= Out.Mesh(EMapMesh::ArchEnd) != nullptr;
 	}
 	{
 		FIronveilMeshBuilder Dome;

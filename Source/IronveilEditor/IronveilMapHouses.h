@@ -47,7 +47,11 @@ namespace IronveilMapHouses
 	 * Builds the design centred at Center (metres of the place being built), its front (local -Y) facing as Yaw
 	 * turns it, like a building spec.
 	 */
-	void Build(FIronveilMapKit& Kit, EHouseDesign Design, const FVector2D& Center, float Yaw, ELootTier Loot, int32 Seed);
+	/** bGarden: the cottage's and family house's low garden wall (off for a house standing in a farm's own yard). */
+	void Build(FIronveilMapKit& Kit, EHouseDesign Design, const FVector2D& Center, float Yaw, ELootTier Loot, int32 Seed, bool bGarden = true);
+
+	/** How many garden walls have been built (a few houses on the map have one, not all). */
+	int32 GardensBuilt();
 
 	const TCHAR* Name(EHouseDesign Design);
 }
