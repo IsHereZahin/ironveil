@@ -63,6 +63,14 @@ namespace
 		const float HalfW = Width * 0.5f + 100.f;
 		const float FrontY = -Depth * 0.5f - GardenDepth;
 		Wall(Kit, Frame, Look, Look, -HalfW, 2.f * HalfW, FrontY, -45.f, Height + 20.f, { { DoorX + HalfW, 150.f, 0.f, Height + 20.f, false } }, -1.f, 12.f);
+		// In through the gate from the street.
+		auto Ground = [&](float Y)
+		{
+			const FVector World = Frame.World(FVector(DoorX, Y, 0.f));
+			return FVector(World.X, World.Y, Kit.Geography.HeightAt(FIronveilMapGeography::FromWorld2D(FVector2D(World))));
+		};
+		Kit.Route(FString::Printf(TEXT("Garden gate (%.0f, %.0f)"), FIronveilMapGeography::FromWorld2D(FVector2D(Frame.World(FVector::ZeroVector))).X,
+			FIronveilMapGeography::FromWorld2D(FVector2D(Frame.World(FVector::ZeroVector))).Y), { Ground(FrontY - 150.f), Ground(FrontY + 120.f) });
 		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
 		// Turned 90 degrees the side runs along the building's depth (from the front, -Y, back to the house).
 		Wall(Kit, Side, Look, Look, FrontY, GardenDepth, HalfW, -45.f, Height + 20.f, {}, 1.f, 12.f);
@@ -101,6 +109,8 @@ namespace
 		Spec.DoorAt = 0.4f;
 		Spec.LootSpotsPerFloor = 2;
 		Spec.MapColor = SlateMark;
+		// The lean-to store stands against the east end.
+		Spec.bFlushRight = true;
 		Building(Kit, Spec);
 		// The lean-to store against the east end: timber under a single slope.
 		FBuildingSpec Store = BaseSpec(Offset(Center, Yaw, 750.f, 40.f), Yaw, 450.f, 600.f, 1, ELootTier::Basic, Seed + 1);
@@ -112,6 +122,7 @@ namespace
 		Store.FloorLook = EMapSurface::Earth;
 		Store.LootSpotsPerFloor = 0;
 		Store.MapColor = SlateMark;
+		Store.bFlushLeft = true;
 		Building(Kit, Store);
 	}
 
@@ -148,6 +159,9 @@ namespace
 			Half.Chimneys = Side < 0.f ? 1 : 0;
 			Half.bDoorCanopy = true;
 			Half.bBackDoor = false;
+			// The halves share the wall between them; neither roof hangs over the other.
+			Half.bFlushRight = Side < 0.f;
+			Half.bFlushLeft = Side > 0.f;
 			Half.MapColor = Roof == EMapSurface::RoofTile ? TileMark : SlateMark;
 			Building(Kit, Half);
 		}
@@ -167,6 +181,9 @@ namespace
 			Home.DoorAt = 0.3f;
 			Home.bDoorCanopy = Unit != 1;
 			Home.bBackDoor = false;
+			// Each home shares its walls with its neighbours in the row.
+			Home.bFlushLeft = Unit > 0;
+			Home.bFlushRight = Unit < 2;
 			Home.MapColor = SlateMark;
 			Building(Kit, Home);
 		}
@@ -221,11 +238,14 @@ namespace
 		Spec.DoorAt = 0.5f;
 		Spec.LootSpotsPerFloor = 2;
 		Spec.MapColor = TileMark;
+		Spec.Porch = Veranda;
+		Spec.Label = TEXT("Bungalow");
 		Building(Kit, Spec);
 		// The veranda: a timber deck along the front, posts, and its own shallow roof from the wall's top.
 		const FMapFrame Frame = FloorFrame(Kit, House, Yaw, W, D);
 		Kit.Box(Frame, EMapSurface::Wood, FVector(0.f, -D * 0.5f - Veranda * 0.5f, -8.f), FVector(W, Veranda, 16.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		for (float X = -W * 0.5f + 40.f; X <= W * 0.5f - 39.f; X += (W - 80.f) / 4.f)
+		// Posts at the ends, between, and either side of the opening at the steps (none in it).
+		for (const float X : { -W * 0.5f + 40.f, -W * 0.25f, -95.f, 95.f, W * 0.25f, W * 0.5f - 40.f })
 		{
 			Kit.Box(Frame, EMapSurface::WoodDark, FVector(X, -D * 0.5f - Veranda + 20.f, 130.f), FVector(16.f, 16.f, 260.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
@@ -251,6 +271,8 @@ namespace
 		Main.DoorAt = 0.35f;
 		Main.LootSpotsPerFloor = 2;
 		Main.MapColor = SlateMark;
+		// The wing stands against the main house's east end.
+		Main.bFlushRight = true;
 		Building(Kit, Main);
 		// The wing on the east side, its gable end two metres ahead of the house's front.
 		FBuildingSpec Wing = BaseSpec(Offset(Center, Yaw, 550.f, -300.f), Yaw, 650.f, 800.f, 1, Loot, Seed + 1);
@@ -262,6 +284,7 @@ namespace
 		Wing.ShutterLook = Shutter;
 		Wing.DoorAt = 0.5f;
 		Wing.MapColor = SlateMark;
+		Wing.bFlushLeft = true;
 		Building(Kit, Wing);
 		// A stone terrace wall across the front of the house, open at the steps.
 		const FMapFrame Frame = FloorFrame(Kit, Main.Center, Yaw, Main.Width, Main.Depth);
@@ -319,6 +342,10 @@ namespace
 		Spec.DoorAt = 0.5f;
 		Spec.LootSpotsPerFloor = 3;
 		Spec.MapColor = SlateMark;
+		Spec.Label = TEXT("Manor");
+		// The portico's stone floor reaches 3.4 m out; the steps up to it, as wide as the portico, go down from there.
+		Spec.Porch = 340.f;
+		Spec.FrontStepsWidth = 500.f;
 		Building(Kit, Spec);
 		// Two wings at the ends, gables forward, a metre ahead of the main front.
 		for (const float Side : { -1.f, 1.f })
@@ -333,6 +360,9 @@ namespace
 			Wing.DoorAt = 0.5f;
 			Wing.LootSpotsPerFloor = 2;
 			Wing.MapColor = SlateMark;
+			// Against the manor's end wall: its roof stops there instead of reaching into the manor.
+			Wing.bFlushRight = Side < 0.f;
+			Wing.bFlushLeft = Side > 0.f;
 			Building(Kit, Wing);
 		}
 		// The portico: four white columns, an entablature and a pediment over the door, and steps up to it.
@@ -346,10 +376,6 @@ namespace
 		Kit.Mesh(EMapMesh::Prism, FTransform(Frame.Rotation(FQuat(FVector::UpVector, UE_HALF_PI)), Frame.World(FVector(0.f, PorchY + 140.f, 680.f)), FVector(3.4f, 8.8f, 1.9f)),
 			EMapCollision::Block, EMapCull::Building, Kit.Art.Surface(EMapSurface::PlasterWhite));
 		Kit.Box(Frame, EMapSurface::Stone, FVector(0.f, PorchY + 140.f, -6.f), FVector(900.f, 360.f, 12.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		for (int32 Step = 0; Step < 3; ++Step)
-		{
-			Kit.Box(Frame, EMapSurface::Stone, FVector(0.f, PorchY - 40.f - Step * 30.f, -16.f - Step * 18.f), FVector(500.f, 34.f, 18.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		}
 		// A dressed-stone band at each floor line and quoins up the corners make the stone read as a grand house.
 		for (const float X : { -W * 0.5f - 6.f, W * 0.5f + 6.f })
 		{

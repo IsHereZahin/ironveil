@@ -1,6 +1,7 @@
 #include "IronveilMapKit.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Core/IronveilCollision.h"
 #include "Definitions/IronveilStarterDefinitions.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
@@ -81,12 +82,13 @@ void FIronveilMapKit::Box(EMapSurface Look, const FVector& Center, const FVector
 {
 	FGroupKey Key;
 	Key.Mesh = Art.Mesh(EMapMesh::Cube);
-	Key.Material = Collision == EMapCollision::Invisible ? nullptr : Art.Surface(Look);
+	const bool bUnseen = Collision == EMapCollision::Invisible || Collision == EMapCollision::Railing;
+	Key.Material = bUnseen ? nullptr : Art.Surface(Look);
 	Key.Collision = Collision;
 	// Big pieces stay drawn from far away; small ones cast no shadow.
 	const float Largest = Size.GetMax();
 	Key.Cull = Largest > 2500.f && Cull == EMapCull::Building ? EMapCull::Never : Cull;
-	Key.bCastShadow = Largest > 60.f && Collision != EMapCollision::Invisible;
+	Key.bCastShadow = Largest > 60.f && !bUnseen;
 	Key.Cell = CellOf(Center);
 	Add(Key, FTransform(Rotation, Center, Size / 100.f));
 }
@@ -118,6 +120,14 @@ void FIronveilMapKit::Mesh(EMapMesh Kind, const FTransform& Transform, EMapColli
 	Key.bCastShadow = bCastShadow;
 	Key.Cell = CellOf(Transform.GetLocation());
 	Add(Key, Transform);
+}
+
+void FIronveilMapKit::Route(const FString& Name, TArray<FVector> Points)
+{
+	if (Points.Num() >= 2)
+	{
+		Routes.Add({ Name, MoveTemp(Points) });
+	}
 }
 
 void FIronveilMapKit::Pickup(const FVector& FloorLocation, TSubclassOf<UItemDefinition> Item, int32 Count)
@@ -244,14 +254,14 @@ void FIronveilMapKit::Loot(const FVector& FloorLocation, ELootTier Tier, FRandom
 			{
 				continue;
 			}
-			const FVector Offset(Random.FRandRange(-60.f, 60.f), Random.FRandRange(-60.f, 60.f), 0.f);
+			const FVector Offset(Random.FRandRange(-45.f, 45.f), Random.FRandRange(-45.f, 45.f), 0.f);
 			Pickup(FloorLocation + Offset, Entry->Item, Entry->Count);
 			// A weapon comes with a box of its rounds beside it.
 			if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Entry->Item->GetDefaultObject()))
 			{
 				if (Weapon->AmmoType)
 				{
-					Pickup(FloorLocation + Offset + FVector(55.f, 0.f, 0.f), Weapon->AmmoType, FMath::Max(Weapon->Firing.MagazineSize * 2, 10));
+					Pickup(FloorLocation + Offset + FVector(45.f, 0.f, 0.f), Weapon->AmmoType, FMath::Max(Weapon->Firing.MagazineSize * 2, 10));
 				}
 			}
 			break;
@@ -377,6 +387,15 @@ void FIronveilMapKit::Place(UWorld& World) const
 			Component->SetHiddenInGame(true);
 			Component->SetVisibility(false);
 			break;
+		case EMapCollision::Railing:
+			// Stops players only: shots, sight lines and the camera pass, as they would between the railing's posts.
+			Component->SetCollisionProfileName(TEXT("InvisibleWall"));
+			Component->SetCollisionResponseToChannel(IronveilCollision::Weapon, ECR_Ignore);
+			Component->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+			Component->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+			Component->SetHiddenInGame(true);
+			Component->SetVisibility(false);
+			break;
 		}
 		Component->SetCastShadow(Key.bCastShadow);
 		Component->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
@@ -414,6 +433,8 @@ namespace
 	constexpr float StairWidth = 110.f;
 	constexpr float StepRise = 20.f;
 	constexpr float StepDepth = 28.f;
+	/** Clear floor before a flight's first step and past its last: room for a player (68 cm across) to turn on and off it. */
+	constexpr float StairLanding = 110.f;
 
 	using FOpening = FMapOpening;
 	using IronveilMapBuild::Wall;
@@ -524,20 +545,138 @@ float IronveilMapBuild::GroundUnder(const FIronveilMapKit& Kit, const FVector2D&
 	return Highest;
 }
 
-namespace
+// A named namespace: the editor module may build in unity mode, where other files keep helpers of the same names.
+namespace IronveilMapKitDetail
 {
-	/** A railing beside a stair well, from From to To (local), a metre high. */
-	void Rail(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To)
+	/** How far apart a railing's posts stand (a player, 68 cm across, is kept off by its unseen panel anyway). */
+	constexpr float RailPostSpacing = 110.f;
+	constexpr float RailPost = 5.f;
+
+	FString PlaceName(const FString& Label, const FVector2D& CenterMetres)
 	{
-		const FVector Middle = (From + To) * 0.5f + FVector(0.f, 0.f, 50.f);
+		return FString::Printf(TEXT("%s (%.0f, %.0f)"), *Label, CenterMetres.X, CenterMetres.Y);
+	}
+
+	/** A box from A to B (local), turned to lie along it, Thickness by Height across. */
+	void Beam(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, const FVector& A, const FVector& B, float Thickness, float Height, EMapCollision Collision,
+		EMapCull Cull = EMapCull::Prop)
+	{
+		const FVector Span = B - A;
+		const float Length = Span.Size();
+		if (Length < 1.f)
+		{
+			return;
+		}
+		Kit.Box(Frame, Look, (A + B) * 0.5f, FVector(Length, Thickness, Height), FRotationMatrix::MakeFromX(Span).ToQuat(), Collision, Cull);
+	}
+
+	/**
+	 * A railing following the line From..To (local points on what it stands on, which may climb): posts up from the
+	 * line, a top rail and a middle rail along it, and the unseen panel that stops players; or a solid wall.
+	 */
+	void RailingAlong(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, EMapSurface Look, IronveilMapBuild::ERailStyle Style)
+	{
+		using namespace IronveilMapBuild;
+		const FVector Up(0.f, 0.f, RailHeight);
 		const FVector Span = To - From;
-		const FVector Size(FMath::Max(FMath::Abs(Span.X), 6.f), FMath::Max(FMath::Abs(Span.Y), 6.f), 100.f);
-		Kit.Box(Frame, EMapSurface::Metal, Middle, Size, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		const float Across = FVector(Span.X, Span.Y, 0.f).Size();
+		if (Across < 5.f)
+		{
+			return;
+		}
+		if (Style == ERailStyle::Solid)
+		{
+			// Level or stepped with the stair it guards: one block per stretch of rise, a hand's width thick.
+			const int32 Pieces = FMath::Max(1, FMath::CeilToInt(FMath::Abs(Span.Z) / 20.f));
+			for (int32 Piece = 0; Piece < Pieces; ++Piece)
+			{
+				const float A = static_cast<float>(Piece) / Pieces;
+				const float B = static_cast<float>(Piece + 1) / Pieces;
+				const FVector Low = From + Span * A;
+				const FVector High = From + Span * B;
+				const float Base = FMath::Min(Low.Z, High.Z) - 40.f;
+				const float Top = FMath::Max(Low.Z, High.Z) + RailHeight;
+				const FVector Middle((Low.X + High.X) * 0.5f, (Low.Y + High.Y) * 0.5f, (Base + Top) * 0.5f);
+				const FVector Flat(High.X - Low.X, High.Y - Low.Y, 0.f);
+				Kit.Box(Frame, Look, Middle, FVector(Flat.Size() + 2.f, 18.f, Top - Base), FRotationMatrix::MakeFromX(Flat).ToQuat(), EMapCollision::Block, EMapCull::Prop);
+			}
+			return;
+		}
+		// On a stair the posts reach down into the steps, so none stands clear of the step under it.
+		const float Sink = FMath::Abs(Span.Z) > 1.f ? 40.f : 0.f;
+		const int32 Gaps = FMath::Max(1, FMath::CeilToInt(Across / RailPostSpacing));
+		for (int32 Post = 0; Post <= Gaps; ++Post)
+		{
+			const FVector Foot = From + Span * (static_cast<float>(Post) / Gaps);
+			Kit.Box(Frame, Look, Foot + FVector(0.f, 0.f, (RailHeight - Sink) * 0.5f), FVector(RailPost, RailPost, RailHeight + Sink), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
+		Beam(Kit, Frame, Look, From + Up, To + Up, 6.f, 5.f, EMapCollision::Block);
+		Beam(Kit, Frame, Look, From + Up * 0.5f, To + Up * 0.5f, 3.f, 3.f, EMapCollision::None, EMapCull::Small);
+		// The panel reaches from just above the floor to the top rail, so nothing walks under or between.
+		Beam(Kit, Frame, Look, From + FVector(0.f, 0.f, RailHeight * 0.5f + 5.f), To + FVector(0.f, 0.f, RailHeight * 0.5f + 5.f), 4.f, RailHeight - 10.f, EMapCollision::Railing);
+	}
+
+	/** Steps up from FaceY outward to the floor of a door Width wide at local X, Rise above the ground in front. */
+	float EntranceSteps(FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float FaceY, float Outward, float Width, float Rise, EMapSurface Look)
+	{
+		using namespace IronveilMapBuild;
+		// Up to a hand's height is one easy step on to the plinth.
+		if (Rise <= 26.f)
+		{
+			return 0.f;
+		}
+		constexpr float Riser = 18.f;
+		constexpr float Tread = 30.f;
+		const float Run = StairRun(Rise, Riser, Tread);
+		// The stair climbs along its frame's X toward the door: turned to face back at the wall.
+		const FMapFrame Flight = Frame.Child(FVector(X, FaceY + Outward * Run, 0.f), Outward < 0.f ? 90.f : -90.f);
+		const EStairRail Rails = Rise > 90.f ? EStairRail::Both : EStairRail::None;
+		Stairs(Kit, Flight, FVector(0.f, 0.f, -Rise), Rise, Width, Look, Riser, Tread, Rails, EMapSurface::Metal);
+		// A footing under it, so the steps never stand clear of falling ground.
+		Kit.Box(Flight, Look, FVector(Run * 0.5f, 0.f, -Rise - 40.f), FVector(Run, Width, 80.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		// Kept clear of trees, props and spawn points, as the building is.
+		const FVector2D Middle = FIronveilMapGeography::FromWorld2D(FVector2D(Flight.World(FVector(Run * 0.5f, 0.f, 0.f))));
+		Kit.Reserve(Middle, FVector2D(Run * 0.005f, Width * 0.005f), Flight.Rotation().Rotator().Yaw, 0.5);
+		return Run;
 	}
 }
 
-void IronveilMapBuild::Stairs(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Bottom, float Rise, float Width, EMapSurface Look, float StepHeight, float StepDepthValue)
+float IronveilMapBuild::DoorSteps(FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float FaceY, float Outward, float Width, EMapSurface Look)
 {
+	using namespace IronveilMapKitDetail;
+	const float Floor = Frame.World(FVector::ZeroVector).Z;
+	auto Below = [&](float Y)
+	{
+		const FVector World = Frame.World(FVector(X, Y, 0.f));
+		return Floor - Kit.Geography.HeightAt(FIronveilMapGeography::FromWorld2D(FVector2D(World)));
+	};
+	// The rise to the ground just outside, then to where the steps would end, whichever is lower.
+	float Rise = Below(FaceY + Outward * 100.f);
+	Rise = FMath::Max(Rise, Below(FaceY + Outward * (StairRun(FMath::Max(Rise, 1.f), 18.f, 30.f) + 20.f)));
+	return EntranceSteps(Kit, Frame, X, FaceY, Outward, Width, Rise, Look);
+}
+
+FVector IronveilMapBuild::OutsideDoor(const FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float FaceY, float Outward, float Run)
+{
+	const FVector World = Frame.World(FVector(X, FaceY + Outward * (Run + 70.f), 0.f));
+	return FVector(World.X, World.Y, Kit.Geography.HeightAt(FIronveilMapGeography::FromWorld2D(FVector2D(World))));
+}
+
+float IronveilMapBuild::StairRun(float Rise, float StepHeight, float StepDepthValue)
+{
+	return FMath::Max(1, FMath::RoundToInt(Rise / StepHeight)) * StepDepthValue;
+}
+
+void IronveilMapBuild::Railing(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, EMapSurface Look, ERailStyle Style)
+{
+	using namespace IronveilMapKitDetail;
+	RailingAlong(Kit, Frame, From, To, Look, Style);
+}
+
+float IronveilMapBuild::Stairs(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Bottom, float Rise, float Width, EMapSurface Look, float StepHeight, float StepDepthValue,
+	EStairRail Rails, EMapSurface RailLook, ERailStyle RailStyle)
+{
+	using namespace IronveilMapKitDetail;
 	const int32 Steps = FMath::Max(1, FMath::RoundToInt(Rise / StepHeight));
 	const float Height = Rise / Steps;
 	for (int32 Step = 1; Step <= Steps; ++Step)
@@ -546,10 +685,26 @@ void IronveilMapBuild::Stairs(FIronveilMapKit& Kit, const FMapFrame& Frame, cons
 		const float X = Bottom.X + StepDepthValue * (Step - 0.5f);
 		Kit.Box(Frame, Look, FVector(X, Bottom.Y, (Bottom.Z + Top) * 0.5f), FVector(StepDepthValue, Width, Top - Bottom.Z), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 	}
+	const float Run = Steps * StepDepthValue;
+	// The railing follows the line of the step edges, from the foot of the first step to the head of the last, set
+	// in a little from the stair's side so a solid one does not overhang it.
+	const float Inset = RailStyle == ERailStyle::Solid ? 9.f : 4.f;
+	for (const float Side : { 1.f, -1.f })
+	{
+		const bool bWanted = Rails == EStairRail::Both || (Side > 0.f ? Rails == EStairRail::Left : Rails == EStairRail::Right);
+		if (!bWanted)
+		{
+			continue;
+		}
+		const float Y = Bottom.Y + Side * (Width * 0.5f - Inset);
+		RailingAlong(Kit, Frame, FVector(Bottom.X, Y, Bottom.Z + Height), FVector(Bottom.X + Run, Y, Bottom.Z + Rise), RailLook, RailStyle);
+	}
+	return Run;
 }
 
 void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpec)
 {
+	using namespace IronveilMapKitDetail;
 	// No building over three floors: towns stay low enough to see across and to tell where shots come from.
 	constexpr int32 MaxFloors = 3;
 	FBuildingSpec Spec = InSpec;
@@ -565,33 +720,205 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	const FVector2D CenterWorld = FIronveilMapGeography::ToWorld2D(Spec.Center);
 	const FMapFrame Frame(FVector(CenterWorld.X, CenterWorld.Y, Floor0), Spec.Yaw);
 	Kit.Footprint(Spec.Center, FVector2D(W, D) / 200.0, Spec.Yaw, Spec.MapColor);
+	const FString Name = PlaceName(Spec.Label, Spec.Center);
+	/** The ground under a local point, in local height (below the floor is negative). */
+	auto GroundAt = [&](const FVector2D& Local)
+	{
+		const FVector World = Frame.World(FVector(Local.X, Local.Y, 0.f));
+		return Kit.Geography.HeightAt(FIronveilMapGeography::FromWorld2D(FVector2D(World))) - Floor0;
+	};
 
-	// Plinth down into the ground, and a step at the door when it stands high.
+	// Plinth down into the ground.
 	const float PlinthDepth = Floor0 - (Lowest - 60.f);
 	Kit.Box(Frame, Spec.FloorLook, FVector(0.f, 0.f, -PlinthDepth * 0.5f), FVector(W + 20.f, D + 20.f, PlinthDepth));
 	const float DoorCenter = FMath::Clamp(Spec.DoorAt >= 0.f ? W * Spec.DoorAt : W * (0.35f + 0.3f * Random.FRand()), 160.f, W - 160.f);
-	if (Floor0 - Lowest > 40.f)
-	{
-		Kit.Box(Frame, Spec.FloorLook, FVector(DoorCenter - W * 0.5f, -D * 0.5f - 50.f, -(Floor0 - Lowest) * 0.5f - 12.f), FVector(180.f, 80.f, Floor0 - Lowest), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	}
+	const float DoorX = Spec.bShopFront ? 0.f : DoorCenter - W * 0.5f;
+	const float DoorWidth = Spec.bShopFront ? W - 160.f : 130.f;
+	const bool bBackDoor = Spec.bEnterable && W > 900.f && Spec.bBackDoor;
+	const float BackDoorX = W * 0.5f - DoorCenter;
 
-	const bool bStairs = Spec.bEnterable && (Spec.Floors > 1 || Spec.bRoofAccess) && D >= 650.f && W >= 2.f * StairWidth + 300.f;
-	const float StairRun = (FH / StepRise) * StepDepth;
+	// The stairs: a straight flight a floor high in a lane against a side wall (even floors the left wall climbing
+	// toward the back, odd floors the right wall climbing toward the front), with a clear landing before its first
+	// step and past its last, so a player turns on to it and off it without catching on walls or railings.
+	const float Run = StairRun(FH, StepRise, StepDepth);
 	const FVector2D InnerMin(-W * 0.5f + T, -D * 0.5f + T);
 	const FVector2D InnerMax(W * 0.5f - T, D * 0.5f - T);
+	const bool bWantsStairs = Spec.bEnterable && (Spec.Floors > 1 || Spec.bRoofAccess);
+	const bool bStairs = bWantsStairs && D >= 2.f * T + 2.f * StairLanding + Run && W >= 2.f * StairWidth + 300.f;
+	if (bWantsStairs && !bStairs)
+	{
+		UE_LOG(LogIronveilContent, Warning, TEXT("%s is %.0f x %.0f cm, too small for its stairs (floors %.0f cm): its upper floors cannot be reached."), *Name, W, D, FH);
+	}
 	auto StairLane = [&](int32 Floor)
 	{
-		// Even floors climb along the left wall toward +Y, odd floors along the right wall toward -Y.
 		const bool bLeft = Floor % 2 == 0;
 		const float X0 = bLeft ? InnerMin.X : InnerMax.X - StairWidth;
-		const float Y0 = bLeft ? InnerMin.Y + 70.f : InnerMax.Y - 70.f - StairRun;
-		return FBox2D(FVector2D(X0, Y0), FVector2D(X0 + StairWidth, Y0 + StairRun));
+		const float Y0 = bLeft ? InnerMin.Y + StairLanding : InnerMax.Y - StairLanding - Run;
+		return FBox2D(FVector2D(X0, Y0), FVector2D(X0 + StairWidth, Y0 + Run));
 	};
 	// The middle strip between the stair lanes, where furniture and loot may go.
 	const float FreeMinX = InnerMin.X + (bStairs ? StairWidth + 60.f : 60.f);
 	const float FreeMaxX = InnerMax.X - (bStairs ? StairWidth + 60.f : 60.f);
-
 	const int32 StairFloors = bStairs ? (Spec.bRoofAccess && Spec.RoofKind == FBuildingSpec::ERoof::Flat ? Spec.Floors : Spec.Floors - 1) : 0;
+	const bool bRoofHut = bStairs && Spec.bRoofAccess && Spec.RoofKind == FBuildingSpec::ERoof::Flat;
+	const EMapSurface RailLook = Spec.FloorLook == EMapSurface::Wood || Spec.FloorLook == EMapSurface::WoodDark ? EMapSurface::WoodDark : EMapSurface::Metal;
+
+	// A partition with a doorway across big floors, between the stair lanes: its doorway chosen now, so the way
+	// through the building can pass it.
+	const bool bPartition = Spec.bEnterable && W >= 1300.f && D >= 1000.f && FreeMaxX - FreeMinX > 400.f;
+	const float PartitionY = D * 0.15f;
+	TArray<float> PartitionDoors;
+	for (int32 Floor = 0; Floor < Spec.Floors; ++Floor)
+	{
+		PartitionDoors.Add(FreeMinX + (FreeMaxX - FreeMinX) * (0.3f + 0.4f * Random.FRand()));
+	}
+
+	// The doors' steps down to the ground in front of them.
+	float FrontStepsRun = 0.f;
+	float BackStepsRun = 0.f;
+	const float FrontFace = Spec.Porch > 0.f ? -D * 0.5f - Spec.Porch : -D * 0.5f - 10.f;
+	const float BackFace = D * 0.5f + 10.f;
+	if (Spec.bEnterable)
+	{
+		if (GroundAt(FVector2D(DoorX, FrontFace - 100.f)) > 20.f)
+		{
+			UE_LOG(LogIronveilContent, Warning, TEXT("%s: the ground in front of its door stands %.0f cm above its floor."), *Name, GroundAt(FVector2D(DoorX, FrontFace - 100.f)));
+		}
+		FrontStepsRun = DoorSteps(Kit, Frame, DoorX, FrontFace, -1.f, Spec.FrontStepsWidth > 0.f ? Spec.FrontStepsWidth : DoorWidth + 50.f, Spec.FloorLook);
+		if (bBackDoor)
+		{
+			BackStepsRun = DoorSteps(Kit, Frame, BackDoorX, BackFace, 1.f, 170.f, Spec.FloorLook);
+		}
+	}
+
+	// The way through, in local points on the floors: in at the front door, up every flight, out on the roof. The
+	// furniture keeps clear of it, and the walk check follows it.
+	TArray<FVector> Way;
+	// Kept clear on each floor: the lanes and their landings, and the straight stretches of the way across it.
+	TArray<TArray<FBox2D>> KeepZones;
+	TArray<TArray<TPair<FVector2D, FVector2D>>> KeepPaths;
+	KeepZones.SetNum(Spec.Floors + 1);
+	KeepPaths.SetNum(Spec.Floors + 1);
+	if (Spec.bEnterable)
+	{
+		const FVector Outside = Frame.Local(OutsideDoor(Kit, Frame, DoorX, FrontFace, -1.f, FrontStepsRun));
+		Way.Add(Outside);
+		Way.Add(FVector(DoorX, InnerMin.Y + 60.f, 0.f));
+		auto Go = [&](const FVector& Next, int32 Floor)
+		{
+			const FVector Last = Way.Last();
+			// Across the partition's line, through its doorway.
+			if (bPartition && (Last.Y - PartitionY) * (Next.Y - PartitionY) < 0.f)
+			{
+				const float Side = Next.Y > Last.Y ? 1.f : -1.f;
+				const float DoorwayX = PartitionDoors[FMath::Min(Floor, PartitionDoors.Num() - 1)];
+				Way.Add(FVector(DoorwayX, PartitionY - Side * 80.f, Next.Z));
+				Way.Add(FVector(DoorwayX, PartitionY + Side * 80.f, Next.Z));
+			}
+			Way.Add(Next);
+		};
+		for (int32 Floor = 0; Floor < StairFloors; ++Floor)
+		{
+			const FBox2D Lane = StairLane(Floor);
+			const bool bLeft = Floor % 2 == 0;
+			const float LaneX = Lane.GetCenter().X;
+			const float FootY = bLeft ? Lane.Min.Y - StairLanding * 0.5f : Lane.Max.Y + StairLanding * 0.5f;
+			const float HeadY = bLeft ? Lane.Max.Y + StairLanding * 0.5f : Lane.Min.Y - StairLanding * 0.5f;
+			// Across a floor the way runs between points beside the landings, out in the room, and steps sideways on
+			// to a flight and off it: never over the bottom steps of the flight it has just come down.
+			const float RoomX = bLeft ? Lane.Max.X + 90.f : Lane.Min.X - 90.f;
+			const bool bOutOnRoof = bRoofHut && Floor == Spec.Floors - 1;
+			Go(FVector(RoomX, FootY, Floor * FH), Floor);
+			Way.Add(FVector(LaneX, FootY, Floor * FH));
+			Way.Add(FVector(LaneX, HeadY, (Floor + 1) * FH));
+			if (!bOutOnRoof)
+			{
+				Way.Add(FVector(RoomX, HeadY, (Floor + 1) * FH));
+			}
+			const FBox2D Foot(FVector2D(Lane.Min.X, FootY - StairLanding * 0.5f), FVector2D(Lane.Max.X, FootY + StairLanding * 0.5f));
+			const FBox2D Head(FVector2D(Lane.Min.X, HeadY - StairLanding * 0.5f), FVector2D(Lane.Max.X, HeadY + StairLanding * 0.5f));
+			KeepZones[Floor].Add(Lane);
+			KeepZones[Floor].Add(Foot);
+			KeepZones[Floor + 1].Add(Head);
+		}
+		if (bRoofHut)
+		{
+			// Out of the stair house's side door on to the roof.
+			const bool bLeft = (Spec.Floors - 1) % 2 == 0;
+			const FBox2D Lane = StairLane(Spec.Floors - 1);
+			const FVector Head = Way.Last();
+			Way.Add(FVector(bLeft ? Lane.Max.X + 150.f : Lane.Min.X - 150.f, Head.Y, Head.Z));
+		}
+		// In through each door to a metre and a half inside it.
+		KeepPaths[0].Add({ FVector2D(DoorX, -D * 0.5f), FVector2D(DoorX, InnerMin.Y + 150.f) });
+		if (bBackDoor)
+		{
+			KeepPaths[0].Add({ FVector2D(BackDoorX, D * 0.5f), FVector2D(BackDoorX, InnerMax.Y - 150.f) });
+		}
+		for (int32 Index = 1; Index + 1 < Way.Num(); ++Index)
+		{
+			const FVector& A = Way[Index];
+			const FVector& B = Way[Index + 1];
+			const int32 Floor = FMath::RoundToInt(A.Z / FH);
+			if (FMath::IsNearlyEqual(A.Z, B.Z, 1.f) && Floor >= 0 && Floor < KeepPaths.Num())
+			{
+				KeepPaths[Floor].Add({ FVector2D(A), FVector2D(B) });
+			}
+		}
+		TArray<FVector> WayInWorld;
+		for (const FVector& Local : Way)
+		{
+			WayInWorld.Add(Frame.World(Local));
+		}
+		Kit.Route(Name + TEXT(": in at the front door") + (StairFloors > 0 ? (bRoofHut ? TEXT(" and up to the roof") : TEXT(" and up every floor")) : TEXT("")), MoveTemp(WayInWorld));
+		if (bBackDoor)
+		{
+			Kit.Route(Name + TEXT(": in at the back door"), { OutsideDoor(Kit, Frame, BackDoorX, BackFace, 1.f, BackStepsRun), Frame.World(FVector(BackDoorX, InnerMax.Y - 60.f, 0.f)) });
+		}
+	}
+	/** Whether a piece of furniture over Box (local) on Floor stays out of the stairs, their landings and the way. */
+	auto IsClear = [&](int32 Floor, const FBox2D& Box)
+	{
+		for (const FBox2D& Zone : KeepZones[Floor])
+		{
+			if (Zone.ExpandBy(20.f).Intersect(Box))
+			{
+				return false;
+			}
+		}
+		for (const TPair<FVector2D, FVector2D>& Path : KeepPaths[Floor])
+		{
+			// Room for a player (34 cm round) and a little more either side of the line.
+			const FBox2D Swept = FBox2D(TArray<FVector2D>{ Path.Key, Path.Value }).ExpandBy(1.f);
+			if (!Swept.ExpandBy(55.f).Intersect(Box))
+			{
+				continue;
+			}
+			const FVector2D Corners[] = { Box.Min, FVector2D(Box.Max.X, Box.Min.Y), Box.Max, FVector2D(Box.Min.X, Box.Max.Y), Box.GetCenter() };
+			for (const FVector2D& Corner : Corners)
+			{
+				if (FMath::PointDistToSegment(FVector(Corner, 0.f), FVector(Path.Key, 0.f), FVector(Path.Value, 0.f)) < 55.f)
+				{
+					return false;
+				}
+			}
+			// A long box can straddle the line with all its corners away from it.
+			for (int32 Sample = 0; Sample <= 8; ++Sample)
+			{
+				const FVector2D P = FMath::Lerp(Path.Key, Path.Value, Sample / 8.f);
+				if (Box.ExpandBy(55.f).IsInside(P))
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	};
+	auto Footprint2D = [](const FVector& Center, float SizeX, float SizeY)
+	{
+		return FBox2D(FVector2D(Center.X - SizeX * 0.5f, Center.Y - SizeY * 0.5f), FVector2D(Center.X + SizeX * 0.5f, Center.Y + SizeY * 0.5f));
+	};
+
 	for (int32 Floor = 0; Floor < Spec.Floors; ++Floor)
 	{
 		const float Z0 = Floor * FH;
@@ -612,7 +939,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			{
 				FrontKeep.Add({ DoorCenter, 130.f, 0.f, 235.f, false });
 			}
-			if (W > 900.f && Spec.bBackDoor)
+			if (bBackDoor)
 			{
 				BackKeep.Add({ W - DoorCenter, 120.f, 0.f, 235.f, false });
 			}
@@ -646,7 +973,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		if (Floor == 0 && !Spec.bShopFront)
 		{
 			// The front door's frame, and a canopy over it on brackets.
-			const float X = DoorCenter - W * 0.5f;
+			const float X = DoorX;
 			for (const float Side : { -1.f, 1.f })
 			{
 				Kit.Box(Frame, Spec.Trim, FVector(X + Side * 73.f, -D * 0.5f - 4.f, Z0 + 120.f), FVector(16.f, 10.f, 240.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
@@ -664,10 +991,25 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			}
 		}
 		// Turned 90 degrees, local X runs along the building's depth and local Y toward the building's -X, so the
-		// left wall (-W/2) is at local Y = +W/2 and faces +Y.
+		// left wall (-W/2) is at local Y = +W/2 and faces +Y. No window where this floor's stair climbs against the
+		// wall: the steps would cut across it.
 		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
-		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, W * 0.5f - T * 0.5f, Z0, FH, WindowRow(D - 2.f * T, WindowSill, WindowTop, WindowWidth - 10.f, {}), 1.f);
-		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, -W * 0.5f + T * 0.5f, Z0, FH, WindowRow(D - 2.f * T, WindowSill, WindowTop, WindowWidth - 10.f, {}), -1.f);
+		auto SideWindows = [&](bool bLeftWall)
+		{
+			TArray<FOpening> Windows = WindowRow(D - 2.f * T, WindowSill, WindowTop, WindowWidth - 10.f, {});
+			if (Floor < StairFloors && (Floor % 2 == 0) == bLeftWall)
+			{
+				const FBox2D Lane = StairLane(Floor);
+				Windows.RemoveAll([&](const FOpening& Window)
+				{
+					const float Y = -D * 0.5f + T + Window.Center;
+					return Y + Window.Width * 0.5f > Lane.Min.Y - 30.f && Y - Window.Width * 0.5f < Lane.Max.Y + 30.f;
+				});
+			}
+			return Windows;
+		};
+		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, W * 0.5f - T * 0.5f, Z0, FH, SideWindows(true), 1.f);
+		Wall(Kit, Side, Spec.Wall, Spec.Trim, -D * 0.5f + T, D - 2.f * T, -W * 0.5f + T * 0.5f, Z0, FH, SideWindows(false), -1.f);
 
 		if (Spec.bShopFront && Floor == 0)
 		{
@@ -677,15 +1019,28 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			Kit.Box(Frame, Signs[Random.RandRange(0, 3)], FVector(0.f, -D * 0.5f - 14.f, 300.f), FVector(W - 120.f, 10.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		}
 
-		// A partition with a doorway across big floors, between the stair lanes.
-		if (W >= 1300.f && D >= 1000.f && FreeMaxX - FreeMinX > 400.f)
+		if (bPartition)
 		{
-			const float Y = D * 0.15f;
 			const float Length = FreeMaxX - FreeMinX;
-			Wall(Kit, Frame, Spec.Wall, Spec.Trim, FreeMinX, Length, Y, Z0, FH - 20.f, { { Length * (0.3f + 0.4f * Random.FRand()), 130.f, 0.f, 235.f, false } }, 1.f);
+			Wall(Kit, Frame, Spec.Wall, Spec.Trim, FreeMinX, Length, PartitionY, Z0, FH - 20.f, { { PartitionDoors[Floor] - FreeMinX, 130.f, 0.f, 235.f, false } }, 1.f);
 		}
 
-		// Furniture for cover, and loot.
+		// Furniture for cover, and loot, kept off the stairs, their landings and the way through.
+		TArray<FBox2D> Furniture;
+		auto TryPlace = [&](TFunctionRef<FVector()> Spot, float SizeX, float SizeY, TFunctionRef<void(const FVector&)> Build)
+		{
+			for (int32 Attempt = 0; Attempt < 10; ++Attempt)
+			{
+				const FVector Where = Spot();
+				const FBox2D Box = Footprint2D(Where, SizeX, SizeY);
+				if (IsClear(Floor, Box) && !(bPartition && FMath::Abs(Where.Y - PartitionY) < SizeY * 0.5f + 20.f))
+				{
+					Build(Where);
+					Furniture.Add(Box);
+					return;
+				}
+			}
+		};
 		if (FreeMaxX - FreeMinX > 200.f)
 		{
 			auto RandomSpot = [&](float Margin)
@@ -698,7 +1053,12 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				{
 					for (float X = FreeMinX + 180.f; X < FreeMaxX - 180.f; X += 420.f)
 					{
-						Kit.Box(Frame, EMapSurface::Wood, FVector(X, Y, Z0 + 38.f), FVector(300.f, 80.f, 76.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+						const FBox2D Box = Footprint2D(FVector(X, Y, Z0), 300.f, 80.f);
+						if (IsClear(Floor, Box) && !(bPartition && FMath::Abs(Y - PartitionY) < 60.f))
+						{
+							Kit.Box(Frame, EMapSurface::Wood, FVector(X, Y, Z0 + 38.f), FVector(300.f, 80.f, 76.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+							Furniture.Add(Box);
+						}
 					}
 				}
 			}
@@ -706,35 +1066,65 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			{
 				// A table, and a sofa downstairs or a bed upstairs against the back wall: furniture a home has, not
 				// boxes for cover.
-				const FVector Table = RandomSpot(120.f);
-				Kit.Box(Frame, EMapSurface::Wood, Table + FVector(0.f, 0.f, 72.f), FVector(140.f, 80.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-				for (const FVector2D& Leg : { FVector2D(-62, -32), FVector2D(62, -32), FVector2D(-62, 32), FVector2D(62, 32) })
+				TryPlace([&] { return RandomSpot(120.f); }, 140.f, 80.f, [&](const FVector& Table)
 				{
-					Kit.Box(Frame, EMapSurface::Wood, Table + FVector(Leg.X, Leg.Y, 35.f), FVector(6.f, 6.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-				}
-				const FVector Against(Random.FRandRange(FreeMinX + 120.f, FMath::Max(FreeMinX + 121.f, FreeMaxX - 120.f)), InnerMax.Y - 60.f, Z0);
+					Kit.Box(Frame, EMapSurface::Wood, Table + FVector(0.f, 0.f, 72.f), FVector(140.f, 80.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					for (const FVector2D& Leg : { FVector2D(-62, -32), FVector2D(62, -32), FVector2D(-62, 32), FVector2D(62, 32) })
+					{
+						Kit.Box(Frame, EMapSurface::Wood, Table + FVector(Leg.X, Leg.Y, 35.f), FVector(6.f, 6.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+					}
+				});
+				auto AgainstBack = [&] { return FVector(Random.FRandRange(FreeMinX + 120.f, FMath::Max(FreeMinX + 121.f, FreeMaxX - 120.f)), InnerMax.Y - 60.f, Z0); };
 				if (Floor == 0)
 				{
-					Kit.Box(Frame, EMapSurface::CanvasBlue, Against + FVector(0.f, -10.f, 22.f), FVector(200.f, 85.f, 44.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-					Kit.Box(Frame, EMapSurface::CanvasBlue, Against + FVector(0.f, 28.f, 55.f), FVector(200.f, 20.f, 66.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					TryPlace([&] { return AgainstBack() + FVector(0.f, -10.f, 0.f); }, 200.f, 105.f, [&](const FVector& Sofa)
+					{
+						Kit.Box(Frame, EMapSurface::CanvasBlue, Sofa + FVector(0.f, 0.f, 22.f), FVector(200.f, 85.f, 44.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+						Kit.Box(Frame, EMapSurface::CanvasBlue, Sofa + FVector(0.f, 38.f, 55.f), FVector(200.f, 20.f, 66.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					});
 				}
 				else
 				{
-					Kit.Box(Frame, EMapSurface::PaintWhite, Against + FVector(0.f, -60.f, 25.f), FVector(150.f, 200.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-					Kit.Box(Frame, EMapSurface::WoodDark, Against + FVector(0.f, 45.f, 50.f), FVector(160.f, 8.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					TryPlace([&] { return AgainstBack() + FVector(0.f, -60.f, 0.f); }, 160.f, 210.f, [&](const FVector& Bed)
+					{
+						Kit.Box(Frame, EMapSurface::PaintWhite, Bed + FVector(0.f, 0.f, 25.f), FVector(150.f, 200.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+						Kit.Box(Frame, EMapSurface::WoodDark, Bed + FVector(0.f, 105.f, 50.f), FVector(160.f, 8.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					});
 				}
 				if (D > 700.f)
 				{
 					// A tall cupboard against the back wall.
-					Kit.Box(Frame, EMapSurface::WoodDark, FVector(Random.FRandRange(FreeMinX + 60.f, FreeMaxX - 60.f), InnerMax.Y - 30.f, Z0 + 90.f), FVector(110.f, 50.f, 180.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					TryPlace([&] { return FVector(Random.FRandRange(FreeMinX + 60.f, FreeMaxX - 60.f), InnerMax.Y - 30.f, Z0); }, 110.f, 50.f, [&](const FVector& Cupboard)
+					{
+						Kit.Box(Frame, EMapSurface::WoodDark, Cupboard + FVector(0.f, 0.f, 90.f), FVector(110.f, 50.f, 180.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+					});
 				}
 			}
-			// Not every room has something in it.
+			// Not every room has something in it; loot lies in the open, never under the furniture.
 			for (int32 Spot = 0; Spot < Spec.LootSpotsPerFloor; ++Spot)
 			{
-				if (Random.FRand() < 0.6f)
+				if (Random.FRand() >= 0.6f)
 				{
-					Kit.Loot(Frame.World(RandomSpot(60.f)), Spec.Loot, Random, Spec.LootTheme);
+					continue;
+				}
+				for (int32 Attempt = 0; Attempt < 10; ++Attempt)
+				{
+					const FVector Where = RandomSpot(60.f);
+					const FBox2D Box = Footprint2D(Where, 90.f, 90.f);
+					bool bFree = !(bPartition && FMath::Abs(Where.Y - PartitionY) < 70.f);
+					for (const FBox2D& Zone : KeepZones[Floor])
+					{
+						bFree &= !Zone.Intersect(Box);
+					}
+					for (const FBox2D& Piece : Furniture)
+					{
+						bFree &= !Piece.ExpandBy(20.f).Intersect(Box);
+					}
+					if (bFree)
+					{
+						Kit.Loot(Frame.World(Where), Spec.Loot, Random, Spec.LootTheme);
+						break;
+					}
 				}
 			}
 		}
@@ -746,29 +1136,37 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		if (bClimb)
 		{
 			// Stairs climb along a child frame's X: turned +90 it runs toward +Y (its Y being the building's -X),
-			// turned -90 toward -Y (its Y being the building's +X).
+			// turned -90 toward -Y (its Y being the building's +X). Either way the room is on the flight's -Y side,
+			// where its railing goes.
 			const bool bLeft = Floor % 2 == 0;
 			const FMapFrame Flight = Frame.Child(FVector(0.f, bLeft ? Lane.Min.Y : Lane.Max.Y, 0.f), bLeft ? 90.f : -90.f);
 			const float LaneCenter = (Lane.Min.X + Lane.Max.X) * 0.5f * (bLeft ? -1.f : 1.f);
-			Stairs(Kit, Flight, FVector(0.f, LaneCenter, Z0), FH, StairWidth, Spec.FloorLook);
+			Stairs(Kit, Flight, FVector(0.f, LaneCenter, Z0), FH, StairWidth, Spec.FloorLook, StepRise, StepDepth, EStairRail::Right, RailLook);
 		}
 		if (!bTop || Spec.RoofKind == FBuildingSpec::ERoof::Flat)
 		{
 			Slab(Kit, Frame, Spec.FloorLook, InnerMin, InnerMax, Z0 + FH, bClimb ? Lane : FBox2D(ForceInit));
-			if (bClimb)
+			// Railings round the well on the floor above, open where the stairs arrive (on the roof the stair house
+			// stands round it instead).
+			if (bClimb && !(bTop && bRoofHut))
 			{
-				// Rails round the well on the floor above, open where the stairs arrive.
-				const float InnerEdge = Floor % 2 == 0 ? Lane.Max.X : Lane.Min.X;
-				Rail(Kit, Frame, FVector(InnerEdge, Lane.Min.Y, Z0 + FH), FVector(InnerEdge, Lane.Max.Y, Z0 + FH));
-				const float StartEdge = Floor % 2 == 0 ? Lane.Min.Y : Lane.Max.Y;
-				Rail(Kit, Frame, FVector(Lane.Min.X, StartEdge, Z0 + FH), FVector(Lane.Max.X, StartEdge, Z0 + FH));
+				const bool bLeft = Floor % 2 == 0;
+				const float InnerEdge = bLeft ? Lane.Max.X : Lane.Min.X;
+				const float StartEdge = bLeft ? Lane.Min.Y : Lane.Max.Y;
+				Railing(Kit, Frame, FVector(InnerEdge, Lane.Min.Y, Z0 + FH), FVector(InnerEdge, Lane.Max.Y, Z0 + FH), RailLook);
+				Railing(Kit, Frame, FVector(Lane.Min.X, StartEdge, Z0 + FH), FVector(Lane.Max.X, StartEdge, Z0 + FH), RailLook);
 			}
 		}
 		if (Spec.bBalconies && Floor > 0 && W > 700.f)
 		{
 			const float Length = FMath::Min(W * 0.5f, 500.f);
 			Kit.Box(Frame, Spec.FloorLook, FVector(0.f, -D * 0.5f - 60.f, Z0 - 10.f), FVector(Length, 120.f, 20.f));
-			Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, -D * 0.5f - 115.f, Z0 + 45.f), FVector(Length, 6.f, 90.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			const float Front = -D * 0.5f - 117.f;
+			Railing(Kit, Frame, FVector(-Length * 0.5f + 3.f, Front, Z0), FVector(Length * 0.5f - 3.f, Front, Z0), EMapSurface::Metal);
+			for (const float End : { -1.f, 1.f })
+			{
+				Railing(Kit, Frame, FVector(End * (Length * 0.5f - 3.f), Front, Z0), FVector(End * (Length * 0.5f - 3.f), -D * 0.5f - 2.f, Z0), EMapSurface::Metal);
+			}
 		}
 	}
 
@@ -815,37 +1213,54 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		{
 			break;
 		}
+		// The stair house over the last flight: its long outer wall on the building's side wall, the inner one just
+		// clear of the stair's railing, a landing past the top step as deep as the others, and the door in the inner
+		// wall beside that landing, out on to the roof.
+		FBox2D Hut(ForceInit);
+		FBox2D DoorStep(ForceInit);
+		if (bRoofHut)
+		{
+			const FBox2D Lane = StairLane(Spec.Floors - 1);
+			const bool bLeft = (Spec.Floors - 1) % 2 == 0;
+			constexpr float HutHeight = 260.f;
+			const float OuterX = bLeft ? -W * 0.5f + T * 0.5f : W * 0.5f - T * 0.5f;
+			const float InnerX = bLeft ? Lane.Max.X + 10.f + T * 0.5f : Lane.Min.X - 10.f - T * 0.5f;
+			const float StartY = bLeft ? Lane.Min.Y - 10.f - T * 0.5f : Lane.Max.Y + 10.f + T * 0.5f;
+			const float EndY = bLeft ? Lane.Max.Y + StairLanding + T * 0.5f : Lane.Min.Y - StairLanding - T * 0.5f;
+			const float MinX = FMath::Min(OuterX, InnerX);
+			const float MaxX = FMath::Max(OuterX, InnerX);
+			const float MinY = FMath::Min(StartY, EndY);
+			const float MaxY = FMath::Max(StartY, EndY);
+			Hut = FBox2D(FVector2D(MinX - T * 0.5f, MinY - T * 0.5f), FVector2D(MaxX + T * 0.5f, MaxY + T * 0.5f));
+			Kit.Box(Frame, Spec.Wall, FVector((MinX + MaxX) * 0.5f, StartY, Top + HutHeight * 0.5f), FVector(MaxX - MinX + T, T, HutHeight));
+			Kit.Box(Frame, Spec.Wall, FVector((MinX + MaxX) * 0.5f, EndY, Top + HutHeight * 0.5f), FVector(MaxX - MinX + T, T, HutHeight));
+			// A little thicker than the parapet it stands on, so their faces never share a plane and flicker.
+			Kit.Box(Frame, Spec.Wall, FVector(OuterX, (MinY + MaxY) * 0.5f, Top + HutHeight * 0.5f), FVector(T + 2.f, MaxY - MinY, HutHeight));
+			// The inner wall runs along the hut's length in a side frame (its X along the building's Y); the door is
+			// centred on the landing.
+			const FMapFrame Along = Frame.Child(FVector::ZeroVector, 90.f);
+			const float LandingY = bLeft ? Lane.Max.Y + StairLanding * 0.5f : Lane.Min.Y - StairLanding * 0.5f;
+			Wall(Kit, Along, Spec.Wall, Spec.Trim, MinY, MaxY - MinY, -InnerX, Top, HutHeight, { { LandingY - MinY, 100.f, 0.f, 220.f, false } }, bLeft ? -1.f : 1.f);
+			Kit.Box(Frame, Spec.Roof, FVector((MinX + MaxX) * 0.5f, (MinY + MaxY) * 0.5f, Top + HutHeight + 10.f), FVector(MaxX - MinX + 60.f, MaxY - MinY + 60.f, 20.f));
+			DoorStep = FBox2D(FVector2D(bLeft ? MaxX : MinX - 180.f, LandingY - 90.f), FVector2D(bLeft ? MaxX + 180.f : MinX, LandingY + 90.f));
+		}
 		if (Spec.bRoofTanks)
 		{
 			for (int32 Tank = 0; Tank < 1 + Random.RandRange(0, 1); ++Tank)
 			{
-				const FVector Spot(Random.FRandRange(FreeMinX + 80.f, FMath::Max(FreeMinX + 81.f, FreeMaxX - 80.f)), Random.FRandRange(InnerMin.Y + 100.f, InnerMax.Y - 100.f), Top);
-				Kit.Box(Frame, EMapSurface::ConcreteDark, Spot + FVector(0.f, 0.f, 30.f), FVector(150.f, 150.f, 60.f));
-				Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(Spot + FVector(0.f, 0.f, 135.f)), 130.f, 150.f, Frame.Rotation());
+				for (int32 Attempt = 0; Attempt < 10; ++Attempt)
+				{
+					const FVector Spot(Random.FRandRange(FreeMinX + 80.f, FMath::Max(FreeMinX + 81.f, FreeMaxX - 80.f)), Random.FRandRange(InnerMin.Y + 100.f, InnerMax.Y - 100.f), Top);
+					const FBox2D Box = Footprint2D(Spot, 160.f, 160.f);
+					if ((Hut.bIsValid && Hut.ExpandBy(60.f).Intersect(Box)) || (DoorStep.bIsValid && DoorStep.Intersect(Box)))
+					{
+						continue;
+					}
+					Kit.Box(Frame, EMapSurface::ConcreteDark, Spot + FVector(0.f, 0.f, 30.f), FVector(150.f, 150.f, 60.f));
+					Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(Spot + FVector(0.f, 0.f, 135.f)), 130.f, 150.f, Frame.Rotation());
+					break;
+				}
 			}
-		}
-		if (bStairs && Spec.bRoofAccess)
-		{
-			// The stair house over the last flight, its door facing across the roof.
-			const FBox2D Lane = StairLane(Spec.Floors - 1);
-			const bool bLeft = (Spec.Floors - 1) % 2 == 0;
-			const float HutHeight = 260.f;
-			const FVector2D Min(Lane.Min.X - (bLeft ? T : 0.f), Lane.Min.Y - 40.f);
-			const FVector2D Max(Lane.Max.X + (bLeft ? 0.f : T), Lane.Max.Y + 40.f);
-			const float DoorSideX = bLeft ? Max.X + 70.f : Min.X - 70.f;
-			const FVector2D HutMin(FMath::Min(Min.X, DoorSideX), Min.Y);
-			const FVector2D HutMax(FMath::Max(Max.X, DoorSideX), Max.Y);
-			const FMapFrame Along = Frame.Child(FVector::ZeroVector, 90.f);
-			// End walls across the lane, and the long walls: the outer one solid, the inner one with a door.
-			Kit.Box(Frame, Spec.Wall, FVector((HutMin.X + HutMax.X) * 0.5f, HutMin.Y, Top + HutHeight * 0.5f), FVector(HutMax.X - HutMin.X, T, HutHeight));
-			Kit.Box(Frame, Spec.Wall, FVector((HutMin.X + HutMax.X) * 0.5f, HutMax.Y, Top + HutHeight * 0.5f), FVector(HutMax.X - HutMin.X, T, HutHeight));
-			const float Outer = bLeft ? HutMin.X : HutMax.X;
-			const float Inner = bLeft ? HutMax.X : HutMin.X;
-			Kit.Box(Frame, Spec.Wall, FVector(Outer, (HutMin.Y + HutMax.Y) * 0.5f, Top + HutHeight * 0.5f), FVector(T, HutMax.Y - HutMin.Y, HutHeight));
-			const float Length = HutMax.Y - HutMin.Y;
-			const float DoorAt = bLeft ? Length - 120.f : 120.f;
-			Wall(Kit, Along, Spec.Wall, Spec.Trim, HutMin.Y, Length, -Inner, Top, HutHeight, { { DoorAt, 120.f, 0.f, 220.f, false } }, bLeft ? -1.f : 1.f);
-			Kit.Box(Frame, Spec.Roof, FVector((HutMin.X + HutMax.X) * 0.5f, (HutMin.Y + HutMax.Y) * 0.5f, Top + HutHeight + 10.f), FVector(HutMax.X - HutMin.X + 40.f, Length + 40.f, 20.f));
 		}
 		break;
 	}
@@ -860,7 +1275,11 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		float RidgeHeight = 0.f;
 		if (Spec.RoofKind == FBuildingSpec::ERoof::Gable)
 		{
-			PitchedRoof(Kit, RoofFrame, Length, Span, Top, Spec.RoofPitch, RoofLook, Spec.Wall, T);
+			// In the roof frame X runs along the building's X (ridge side to side) or its Y (ridge front to back, where the
+			// frame's Y is the building's -X): a wall against a neighbour is a gable end in the one, an eave in the other.
+			const bool bAlongDepth = Spec.bRidgeAlongDepth;
+			PitchedRoof(Kit, RoofFrame, Length, Span, Top, Spec.RoofPitch, RoofLook, Spec.Wall, T, !bAlongDepth && Spec.bFlushLeft, !bAlongDepth && Spec.bFlushRight,
+				bAlongDepth && Spec.bFlushRight, bAlongDepth && Spec.bFlushLeft);
 			RidgeHeight = Span * 0.5f * FMath::Tan(FMath::DegreesToRadians(Spec.RoofPitch));
 		}
 		else
@@ -913,8 +1332,11 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		{
 			const float Rise = D * FMath::Tan(Pitch);
 			const float PanelLength = (D + 2.f * Overhang) / FMath::Cos(Pitch);
-			// Turned the negative way about X, the panel falls toward +Y: high at the front (-Y), low at the back.
-			Kit.Box(Frame, Spec.Roof, FVector(0.f, 0.f, Top + Rise * 0.5f + 4.f), FVector(W + 2.f * Overhang, PanelLength, 8.f), FQuat(FVector::ForwardVector, -Pitch));
+			// Turned the negative way about X, the panel falls toward +Y: high at the front (-Y), low at the back. It
+			// stops flush over a side wall that stands against a neighbour.
+			const float MinX = -W * 0.5f - (Spec.bFlushLeft ? 0.f : Overhang);
+			const float MaxX = W * 0.5f + (Spec.bFlushRight ? 0.f : Overhang);
+			Kit.Box(Frame, Spec.Roof, FVector((MinX + MaxX) * 0.5f, 0.f, Top + Rise * 0.5f + 4.f), FVector(MaxX - MinX, PanelLength, 8.f), FQuat(FVector::ForwardVector, -Pitch));
 			// The raised front wall fills up to the roof's high edge.
 			Kit.Box(Frame, Spec.Wall, FVector(0.f, -D * 0.5f + T * 0.5f, Top + Rise * 0.5f), FVector(W, T, Rise));
 		}
@@ -938,21 +1360,27 @@ EMapSurface IronveilMapBuild::RoofLookAlong(EMapSurface Roof, const FMapFrame& F
 	}
 }
 
-void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThicknessCm)
+void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThicknessCm,
+	bool bFlushMinX, bool bFlushMaxX, bool bFlushMinY, bool bFlushMaxY)
 {
 	constexpr float Overhang = 45.f;
 	constexpr float PanelThickness = 12.f;
 	const float Pitch = FMath::DegreesToRadians(PitchDegrees);
 	const float Rise = Span * 0.5f * FMath::Tan(Pitch);
-	const float Half = Span * 0.5f + Overhang;
-	const float PanelLength = Half / FMath::Cos(Pitch);
+	// Along the ridge the roof overhangs both gable ends, but stops flush where a neighbour stands against one.
+	const float MinX = -Length * 0.5f - (bFlushMinX ? 0.f : Overhang);
+	const float MaxX = Length * 0.5f + (bFlushMaxX ? 0.f : Overhang);
 	for (const float SideSign : { -1.f, 1.f })
 	{
-		// Each slope's top edge meets the ridge over the middle; the eaves hang Overhang past the wall.
-		const FVector Center(0.f, SideSign * Half * 0.5f, Top + Rise - Half * 0.5f * FMath::Tan(Pitch) + PanelThickness * 0.5f);
-		Kit.Box(Frame, RoofLook, Center, FVector(Length + 2.f * Overhang, PanelLength + 6.f, PanelThickness), FQuat(FVector::ForwardVector, -SideSign * Pitch));
+		// Each slope's top edge meets the ridge over the middle; the eaves hang Overhang past the wall (or end over
+		// the wall's face where it stands against a neighbour).
+		const bool bFlush = SideSign < 0.f ? bFlushMinY : bFlushMaxY;
+		const float Half = Span * 0.5f + (bFlush ? 0.f : Overhang);
+		const float PanelLength = Half / FMath::Cos(Pitch);
+		const FVector Center((MinX + MaxX) * 0.5f, SideSign * Half * 0.5f, Top + Rise - Half * 0.5f * FMath::Tan(Pitch) + PanelThickness * 0.5f);
+		Kit.Box(Frame, RoofLook, Center, FVector(MaxX - MinX, PanelLength + 6.f, PanelThickness), FQuat(FVector::ForwardVector, -SideSign * Pitch));
 	}
-	Kit.Box(Frame, RoofLook, FVector(0.f, 0.f, Top + Rise + PanelThickness), FVector(Length + 2.f * Overhang, 26.f, 16.f));
+	Kit.Box(Frame, RoofLook, FVector((MinX + MaxX) * 0.5f, 0.f, Top + Rise + PanelThickness), FVector(MaxX - MinX, 26.f, 16.f));
 	// The gable ends: solid triangles as thick as the wall, in the wall's own look.
 	UMaterialInterface* WallMaterial = Kit.Art.Surface(WallLook);
 	for (const float EndSign : { -1.f, 1.f })
@@ -964,6 +1392,7 @@ void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame,
 
 void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Height, EMapSurface Walls, EMapSurface Roof, ELootTier Loot, int32 Seed)
 {
+	using namespace IronveilMapKitDetail;
 	FRandomStream Random(Seed);
 	constexpr float Outer = 520.f;
 	constexpr float T = WallThickness;
@@ -977,6 +1406,7 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 	const FVector2D CenterWorld = FIronveilMapGeography::ToWorld2D(CenterMetres);
 	const FMapFrame Frame(FVector(CenterWorld.X, CenterWorld.Y, Floor0), Yaw);
 	Kit.Footprint(CenterMetres, FVector2D(Outer / 200.f), Yaw, FLinearColor(0.55f, 0.52f, 0.48f));
+	const EMapSurface RailLook = Walls == EMapSurface::Wood ? EMapSurface::WoodDark : EMapSurface::Metal;
 
 	const int32 Flights = FMath::Max(2, FMath::CeilToInt(Height / FlightRise));
 	const float Deck = Flights * FlightRise;
@@ -995,9 +1425,20 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 		Wall(Kit, Side, Walls, Walls, -Outer * 0.5f + T, Outer - 2.f * T, Outer * 0.5f - T * 0.5f, Z0, Span, Level == 0 ? Door : Slit, 1.f);
 		Wall(Kit, Side, Walls, Walls, -Outer * 0.5f + T, Outer - 2.f * T, -Outer * 0.5f + T * 0.5f, Z0, Span, Slit, -1.f);
 	}
+	// Steps up to the door from the ground outside it.
+	auto GroundAt = [&](const FMapFrame& In, const FVector2D& Local)
+	{
+		const FVector World = In.World(FVector(Local.X, Local.Y, 0.f));
+		return Kit.Geography.HeightAt(FIronveilMapGeography::FromWorld2D(FVector2D(World))) - Floor0;
+	};
+	const float DoorFace = Outer * 0.5f + 10.f;
+	const float DoorRise = -GroundAt(Side, FVector2D(0.f, DoorFace + 100.f));
+	const float DoorSteps = EntranceSteps(Kit, Side, 0.f, DoorFace, 1.f, 170.f, DoorRise, EMapSurface::ConcreteDark);
 
 	// Flights round the inside along the walls, each a lane wide, with a landing in each corner. Flight N runs along
-	// side N % 4 from one corner to the next; Inward points from that wall toward the middle.
+	// side N % 4 from one corner to the next; Inward points from that wall toward the middle, open down the shaft,
+	// so a railing runs along every flight's inner edge (the railings of one flight and the next meet at the inner
+	// corner of the landing between them).
 	const FVector2D Corners[4] = { FVector2D(-Inner, -Inner), FVector2D(Inner, -Inner), FVector2D(Inner, Inner), FVector2D(-Inner, Inner) };
 	auto SideOf = [&](int32 Flight, FVector2D& OutFrom, FVector2D& OutAlong, FVector2D& OutInward)
 	{
@@ -1006,6 +1447,11 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 		OutAlong = (Corners[(SideIndex + 1) % 4] - OutFrom).GetSafeNormal();
 		OutInward = FVector2D(-OutAlong.Y, OutAlong.X);
 	};
+	TArray<FVector> Way;
+	const float WayOut = DoorFace + DoorSteps + 70.f;
+	Way.Add(Side.World(FVector(0.f, WayOut, GroundAt(Side, FVector2D(0.f, WayOut)))));
+	Way.Add(Frame.World(FVector(-Inner + Lane * 0.5f, 0.f, 0.f)));
+	Way.Add(Frame.World(FVector(-Inner + Lane * 0.5f, -Inner + Lane * 0.5f, 0.f)));
 	for (int32 Flight = 0; Flight < Flights; ++Flight)
 	{
 		FVector2D From;
@@ -1019,16 +1465,21 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 			const FVector2D Spot = From + Along * (Lane + StepDepth * (Step - 0.5f)) + Inward * (Lane * 0.5f);
 			Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(Spot.X, Spot.Y, Base + StepRise * Step - 20.f), Size, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
+		// In a frame turned along the flight (its Y being Inward), from the foot of the first step to the head of the last.
+		const FMapFrame Run = Frame.Child(FVector(From.X, From.Y, Base), FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)));
+		Railing(Kit, Run, FVector(Lane, Lane - 4.f, StepRise), FVector(Lane + StepsPerFlight * StepDepth, Lane - 4.f, FlightRise), RailLook);
+		const FVector2D To = From + Along * (Inner * 2.f);
+		const FVector2D Landing = To - Along * (Lane * 0.5f) + Inward * (Lane * 0.5f);
 		if (Flight < Flights - 1)
 		{
 			// The corner the flight arrives in.
-			const FVector2D To = From + Along * (Inner * 2.f);
-			const FVector2D Landing = To - Along * (Lane * 0.5f) + Inward * (Lane * 0.5f);
 			Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(Landing.X, Landing.Y, Base + FlightRise - 15.f), FVector(Lane, Lane, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
+		Way.Add(Frame.World(FVector(Landing.X, Landing.Y, Base + FlightRise)));
 	}
 
-	// The lookout: a deck open over the last flight (but not the corner it arrives in), a parapet, corner posts and a roof.
+	// The lookout: a deck open over the last flight (but not the corner it arrives in), railed along the opening's
+	// edge, a parapet, corner posts and a roof.
 	FVector2D From;
 	FVector2D Along;
 	FVector2D Inward;
@@ -1039,6 +1490,10 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 	Well += From + Along * (Inner * 2.f - Lane);
 	Well += From + Along * (Inner * 2.f - Lane) + Inward * Lane;
 	Slab(Kit, Frame, EMapSurface::ConcreteDark, FVector2D(-Inner), FVector2D(Inner), Deck, Well);
+	{
+		const FMapFrame Top = Frame.Child(FVector(From.X, From.Y, Deck), FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)));
+		Railing(Kit, Top, FVector(0.f, Lane + 3.f, 0.f), FVector(Inner * 2.f - Lane, Lane + 3.f, 0.f), RailLook);
+	}
 	const float Parapet = 100.f;
 	Kit.Box(Frame, Walls, FVector(0.f, -Outer * 0.5f + T * 0.5f, Deck + Parapet * 0.5f), FVector(Outer, T, Parapet));
 	Kit.Box(Frame, Walls, FVector(0.f, Outer * 0.5f - T * 0.5f, Deck + Parapet * 0.5f), FVector(Outer, T, Parapet));
@@ -1049,8 +1504,16 @@ void IronveilMapBuild::StairTower(FIronveilMapKit& Kit, const FVector2D& CenterM
 		Kit.Box(Frame, Walls, FVector(Corner.X * (Outer * 0.5f - 15.f), Corner.Y * (Outer * 0.5f - 15.f), Deck + 150.f), FVector(30.f, 30.f, 300.f));
 	}
 	Kit.Box(Frame, Roof, FVector(0.f, 0.f, Deck + 310.f), FVector(Outer + 80.f, Outer + 80.f, 20.f));
-	Kit.Loot(Frame.World(FVector(80.f, 80.f, Deck)), Loot, Random);
+	Kit.Loot(Frame.World(FVector(0.f, 0.f, Deck)), Loot, Random);
 	Kit.Loot(Frame.World(FVector(60.f, 0.f, 0.f)), Loot, Random);
+	{
+		// Off the last landing straight in from its wall to the middle line, then along it to the middle: never over
+		// the well beside the last flight.
+		const FVector2D Off = From + Along * (Inner * 2.f - Lane * 0.5f) + Inward * Inner;
+		Way.Add(Frame.World(FVector(Off.X, Off.Y, Deck)));
+	}
+	Way.Add(Frame.World(FVector(0.f, 0.f, Deck)));
+	Kit.Route(PlaceName(TEXT("Stair tower"), CenterMetres) + TEXT(": in and up to the lookout"), MoveTemp(Way));
 }
 
 void IronveilMapBuild::Vehicle(FIronveilMapKit& Kit, const FVector& Location, float Yaw, bool bBus, int32 Seed)
@@ -1098,7 +1561,10 @@ void IronveilMapBuild::Rickshaw(FIronveilMapKit& Kit, const FVector& Location, f
 	const FQuat WheelTurn(FVector::ForwardVector, PI * 0.5f);
 	const EMapSurface Hoods[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::CanvasYellow };
 	Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, 0.f, 45.f), FVector(220.f, 12.f, 10.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-	Kit.Box(Frame, EMapSurface::CanvasRed, FVector(-50.f, 0.f, 85.f), FVector(70.f, 110.f, 25.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	Kit.Box(Frame, EMapSurface::CanvasRed, FVector(-50.f, 0.f, 85.f), FVector(70.f, 110.f, 25.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+	// Its frame, wheels and hood are thin, but no one walks through a rickshaw.
+	Kit.Box(Frame, EMapSurface::Metal, FVector(10.f, 0.f, 100.f), FVector(240.f, 120.f, 200.f), FQuat::Identity, EMapCollision::Railing, EMapCull::Small);
+	Kit.Reserve(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(1.3, 0.7), Yaw, 0.3);
 	Kit.Box(Frame, Hoods[Random.RandRange(0, 2)], FVector(-60.f, 0.f, 160.f), FVector(60.f, 116.f, 90.f), FQuat(FVector::RightVector, 0.25f), EMapCollision::None, EMapCull::Small);
 	for (const FVector& Hub : { FVector(-50.f, -60.f, 35.f), FVector(-50.f, 60.f, 35.f), FVector(100.f, 0.f, 35.f) })
 	{

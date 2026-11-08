@@ -115,6 +115,12 @@ namespace
 			FQuat(FRotator(Random.FRandRange(12.f, 28.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-10.f, 10.f))), EMapCollision::Block, EMapCull::Prop);
 	}
 
+	/** The ground (world) under a point of a frame, raised by Lift: for pieces set down on a slope one by one. */
+	FVector OnGround(const FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float Lift = 0.f)
+	{
+		return Kit.Geography.GroundAt(FGeo::FromWorld2D(FVector2D(Frame.World(Local))), Lift);
+	}
+
 	/** Bags three high in an arc in front of Local (a firing position); Facing is the local direction it faces. */
 	void SandbagArc(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float Radius, int32 Bags, float FacingYaw)
 	{
@@ -122,9 +128,11 @@ namespace
 		{
 			const float Angle = FMath::DegreesToRadians(FacingYaw - 70.f + 140.f * Bag / FMath::Max(Bags - 1, 1));
 			const FVector Spot = Local + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.f) * Radius;
+			// Each bag stack on the ground where it stands, sunk a little so none shows daylight under it on a slope.
+			const FVector Ground = OnGround(Kit, Frame, Spot, -4.f);
 			for (int32 Row = 0; Row < 3; ++Row)
 			{
-				Kit.Box(Frame, EMapSurface::Sandbag, Spot + FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(40.f, 70.f, 30.f), FQuat(FVector::UpVector, Angle), EMapCollision::Block, EMapCull::Prop);
+				Kit.Box(EMapSurface::Sandbag, Ground + FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(40.f, 70.f, 30.f), Frame.Rotation(FQuat(FVector::UpVector, Angle)), EMapCollision::Block, EMapCull::Prop);
 			}
 		}
 	}
@@ -176,6 +184,9 @@ namespace
 		Kit.Box(EMapSurface::WoodDark, (Top + Bottom) * 0.5f, FVector(Run.Size() + 60.f, 160.f, 20.f), Plank, EMapCollision::Block, EMapCull::Prop);
 		const FVector2D PlankFoot = FGeo::FromWorld2D(FVector2D(Bottom));
 		const FVector2D PlankTop = FGeo::FromWorld2D(FVector2D(Top));
+		// Up the plank from the field and on to the deck.
+		Kit.Route(TEXT("Stranded ship: up the plank to the deck"), { Kit.Geography.GroundAt(PlankFoot - (PlankTop - PlankFoot).GetSafeNormal() * 2.0), Bottom,
+			Top + FVector(0.f, 0.f, 10.f), Ship.World(FVector(0.f, 0.f, Deck)) });
 		Kit.Reserve((PlankFoot + PlankTop) * 0.5, FVector2D(FVector2D::Distance(PlankFoot, PlankTop) * 0.5 + 1.0, 1.5), YawAlong(PlankTop - PlankFoot), 0.5);
 		// Its cargo spilled over the field: containers on their sides and ends, and loot worth the climb on deck.
 		const EMapSurface Colors[] = { EMapSurface::ContainerBlue, EMapSurface::ContainerOrange, EMapSurface::ContainerGrey, EMapSurface::ContainerRed };
@@ -216,7 +227,7 @@ namespace
 		// The tail boom lies broken off behind, its fin up.
 		const FMapFrame Tail = Frame.Child(FVector(-1350.f, 280.f, 0.f), 24.f);
 		Kit.Box(Tail, EMapSurface::PaintWhite, FVector(0.f, 0.f, 55.f), FVector(800.f, 80.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Tail, EMapSurface::CanvasRed, FVector(-380.f, 0.f, 190.f), FVector(160.f, 18.f, 240.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		Kit.Box(Tail, EMapSurface::CanvasRed, FVector(-380.f, 0.f, 190.f), FVector(160.f, 18.f, 240.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		// Rotor blades: one bent over the cabin, the rest thrown into the grass.
 		Kit.Box(Frame, EMapSurface::PaintBlack, FVector(-100.f, 150.f, 360.f), FVector(760.f, 40.f, 8.f), FQuat(FRotator(-14.f, 30.f, 0.f)), EMapCollision::None, EMapCull::Prop);
 		for (int32 Blade = 0; Blade < 3; ++Blade)
@@ -230,16 +241,17 @@ namespace
 		{
 			const FVector Spot(Random.FRandRange(-1400.f, 1400.f), Random.FRandRange(-900.f, 900.f) + (Crate % 2 ? 700.f : -700.f), 0.f);
 			const float Size = Random.FRandRange(90.f, 130.f);
-			Kit.Box(Frame, Crate % 3 == 0 ? EMapSurface::TinGreen : EMapSurface::Wood, Spot + FVector(0.f, 0.f, Size * 0.5f - 5.f), FVector(Size), FQuat(FRotator(0.f, Random.FRandRange(0.f, 90.f), Random.FRandRange(-8.f, 8.f))),
-				EMapCollision::Block, EMapCull::Prop);
+			const FVector Ground = OnGround(Kit, Frame, Spot, -8.f);
+			Kit.Box(Crate % 3 == 0 ? EMapSurface::TinGreen : EMapSurface::Wood, Ground + FVector(0.f, 0.f, Size * 0.5f), FVector(Size),
+				Frame.Rotation(FQuat(FRotator(0.f, Random.FRandRange(0.f, 90.f), Random.FRandRange(-8.f, 8.f)))), EMapCollision::Block, EMapCull::Prop);
 			if (Crate % 3 == 1)
 			{
-				Kit.Box(Frame, EMapSurface::CanvasBlue, Spot + FVector(0.f, 0.f, Size + 2.f), FVector(Size + 30.f, Size + 30.f, 4.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+				Kit.Box(EMapSurface::CanvasBlue, Ground + FVector(0.f, 0.f, Size + 2.f), FVector(Size + 30.f, Size + 30.f, 4.f), Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
 			}
 		}
 		for (int32 Spot = 0; Spot < 3; ++Spot)
 		{
-			Kit.Loot(Frame.World(FVector(Random.FRandRange(-900.f, 900.f), Spot % 2 ? 450.f : -450.f, 0.f)), ELootTier::Good, Random);
+			Kit.Loot(OnGround(Kit, Frame, FVector(Random.FRandRange(-900.f, 900.f), Spot % 2 ? 450.f : -450.f, 0.f)), ELootTier::Good, Random);
 		}
 		Kit.Reserve(P, FVector2D(15.0, 10.0), Yaw, 1.0);
 		Kit.Marks.AddRect(P, FVector2D(6.0, 1.6), 90.f - Yaw, WreckMark);
@@ -353,7 +365,7 @@ namespace
 			}
 		}
 		FRandomStream Random(7401);
-		Kit.Loot(Frame.World(FVector(380.f, 380.f, 0.f)), ELootTier::Good, Random);
+		Kit.Loot(Frame.World(FVector(380.f, 170.f, 0.f)), ELootTier::Good, Random);
 		Kit.Footprint(P, FVector2D(7.0, 7.0), 0.f, LandmarkMark);
 	}
 
@@ -407,7 +419,8 @@ namespace
 			// Two sheets leaning together to a ridge 2.6 m up, open at both ends.
 			for (const float Side : { -1.f, 1.f })
 			{
-				Kit.Box(Tent, Spec.Cloth, FVector(0.f, Side * 115.f, 130.f), FVector(Spec.Length, 8.f, 320.f), FQuat(FVector::ForwardVector, Side * FMath::DegreesToRadians(-38.f)),
+				// Turned about the tent's length so its top leans in toward the ridge over the middle.
+				Kit.Box(Tent, Spec.Cloth, FVector(0.f, Side * 115.f, 130.f), FVector(Spec.Length, 8.f, 320.f), FQuat(FVector::ForwardVector, Side * FMath::DegreesToRadians(38.f)),
 					EMapCollision::Block, EMapCull::Prop);
 			}
 			Kit.Box(Tent, EMapSurface::Wood, FVector(0.f, 0.f, 262.f), FVector(Spec.Length + 40.f, 10.f, 10.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
@@ -443,12 +456,21 @@ namespace
 		const float Yaw = YawAlong(Along);
 		const FMapFrame Frame(Kit.Geography.GroundAt(P, -5.f), Yaw);
 		const float Half = static_cast<float>(Width) * 50.f;
-		// A chicane of barriers, waist high: walk or vault through, and cover across the road.
-		for (const FVector2D& Spot : { FVector2D(-700.f, -Half * 0.45f), FVector2D(0.f, Half * 0.45f), FVector2D(700.f, -Half * 0.45f) })
+		// A chicane of barriers, waist high: each from one edge of the road to past its middle, the next from the other
+		// edge, so traffic (and anyone on foot) weaves through the lanes left between them; cover across the road.
+		const float Reach = Half * 1.25f;
+		for (const FVector2D& Spot : { FVector2D(-700.f, -1.f), FVector2D(0.f, 1.f), FVector2D(700.f, -1.f) })
 		{
-			Kit.Box(Frame, EMapSurface::Concrete, FVector(Spot.X, Spot.Y, 40.f), FVector(60.f, Half * 0.9f, 80.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(Frame, EMapSurface::Concrete, FVector(Spot.X, Spot.Y, 95.f), FVector(30.f, Half * 0.9f, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			const float Y = Spot.Y * (Half - Reach * 0.5f);
+			Kit.Box(Frame, EMapSurface::Concrete, FVector(Spot.X, Y, 40.f), FVector(60.f, Reach, 80.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::Concrete, FVector(Spot.X, Y, 95.f), FVector(30.f, Reach, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
+		// Through the lanes: past each barrier in the middle of the lane it leaves open, which lies half a barrier's
+		// length from the middle of the road.
+		const float Open = Reach * 0.5f;
+		Kit.Route(FString::Printf(TEXT("Checkpoint (%.0f, %.0f): through the chicane"), P.X, P.Y),
+			{ Frame.World(FVector(-950.f, 0.f, 5.f)), Frame.World(FVector(-700.f, Open, 5.f)), Frame.World(FVector(0.f, -Open, 5.f)), Frame.World(FVector(700.f, Open, 5.f)),
+			  Frame.World(FVector(950.f, 0.f, 5.f)) });
 		for (const float Side : { -1.f, 1.f })
 		{
 			SandbagArc(Kit, Frame, FVector(Side * 350.f, Side * (Half + 320.f), 0.f), 200.f, 6, Side > 0.f ? 0.f : 180.f);
@@ -463,13 +485,13 @@ namespace
 			const FVector Local = FVector(-1100.f, -Half - 80.f, 120.f) + Raised.RotateVector(FVector(0.f, Out + Half * 0.16f, 0.f));
 			Kit.Box(Frame, Stripe % 2 ? EMapSurface::PaintWhite : EMapSurface::CanvasRed, Local, FVector(14.f, Half * 0.32f, 14.f), Raised, EMapCollision::None, EMapCull::Prop);
 		}
-		// The guard booth and its crates.
-		const FVector Booth(-300.f, Half + 520.f, 0.f);
-		Kit.Box(Frame, EMapSurface::TinGreen, Booth + FVector(0.f, 0.f, 120.f), FVector(220.f, 220.f, 240.f));
-		Kit.Box(Frame, EMapSurface::Window, Booth + FVector(0.f, -112.f, 160.f), FVector(160.f, 6.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::TinGrey, Booth + FVector(0.f, 0.f, 250.f), FVector(260.f, 260.f, 16.f));
-		Kit.Box(Frame, EMapSurface::TinGreen, Booth + FVector(260.f, 60.f, 45.f), FVector(110.f, 70.f, 90.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Loot(Frame.World(Booth + FVector(260.f, -80.f, 0.f)), ELootTier::Good, Random);
+		// The guard booth and its crates, on the ground where the booth stands (off the road, the verge may rise or fall).
+		const FMapFrame Booth(OnGround(Kit, Frame, FVector(-300.f, Half + 520.f, 0.f), -6.f), Yaw);
+		Kit.Box(Booth, EMapSurface::TinGreen, FVector(0.f, 0.f, 120.f), FVector(220.f, 220.f, 240.f));
+		Kit.Box(Booth, EMapSurface::Window, FVector(0.f, -112.f, 160.f), FVector(160.f, 6.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		Kit.Box(Booth, EMapSurface::TinGrey, FVector(0.f, 0.f, 250.f), FVector(260.f, 260.f, 16.f));
+		Kit.Box(EMapSurface::TinGreen, OnGround(Kit, Booth, FVector(260.f, 60.f, 0.f), 41.f), FVector(110.f, 70.f, 90.f), Booth.Rotation(), EMapCollision::Block, EMapCull::Prop);
+		Kit.Loot(OnGround(Kit, Booth, FVector(260.f, -80.f, 0.f)), ELootTier::Good, Random);
 		Kit.Reserve(P, FVector2D(13.0, Half / 100.0 + 7.0), Yaw, 0.5);
 		Kit.Marks.AddRect(P, FVector2D(9.0, Half / 100.0 + 3.0), 90.f - Yaw, ArmyMark);
 	}

@@ -29,6 +29,24 @@ struct FIronveilMapPlace
 };
 
 /**
+ * A way a player must be able to walk: up a building's stairs to its roof, through an entrance, across a bridge, out
+ * of a river. Development builds walk every one, both ways, with `ironveil.WalkRoutes`.
+ */
+USTRUCT()
+struct FIronveilWalkRoute
+{
+	GENERATED_BODY()
+
+	/** What it checks, as the walk log reports it ("Townhouse (812, 640): stairs to floor 3"). */
+	UPROPERTY(VisibleAnywhere, Category = "Checks")
+	FString Name;
+
+	/** Points on the floor (world cm), walked in a straight line from each to the next. */
+	UPROPERTY(VisibleAnywhere, Category = "Checks")
+	TArray<FVector> Points;
+};
+
+/**
  * What the HUD needs to draw a large map (the minimap, the compass's places and the full map) and what movement needs
  * to know about its water. Placed once in a map by the commandlet that generates it (IronveilMap for the Bengal
  * Delta); maps without one have no minimap and no water.
@@ -65,6 +83,10 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Water", meta = (EditCondition = "bHasWater"))
 	float WaterHeight = 0.f;
+
+	/** Every staircase, entrance, bridge and bank the map generator laid out, for the walking check. */
+	UPROPERTY(VisibleAnywhere, Category = "Checks")
+	TArray<FIronveilWalkRoute> WalkRoutes;
 
 	/** Where a world location falls on the picture, 0..1 across (U east, V south), unclamped. */
 	FVector2D WorldToMapUV(const FVector& WorldLocation) const;

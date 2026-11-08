@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "IronveilMapArt.h"
+#include "World/IronveilMapInfo.h"
 
 class FIronveilMapGeography;
 class UItemDefinition;
@@ -18,7 +19,12 @@ enum class EMapCollision : uint8
 	/** Decoration: walked and shot through. */
 	None,
 	/** Unseen but solid to players (the sea barrier and map edges). */
-	Invisible
+	Invisible,
+	/**
+	 * Unseen and solid to players only: the panel that keeps a player from slipping between a railing's posts.
+	 * Shots and the camera pass through it, as they would between the posts.
+	 */
+	Railing
 };
 
 /** How far away a piece stops being drawn. */
@@ -77,6 +83,7 @@ struct FMapFrame
 	explicit FMapFrame(const FTransform& InTransform) : Transform(InTransform) {}
 
 	FVector World(const FVector& Local) const { return Transform.TransformPosition(Local); }
+	FVector Local(const FVector& World) const { return Transform.InverseTransformPosition(World); }
 	FQuat Rotation(const FQuat& Local = FQuat::Identity) const { return Transform.GetRotation() * Local; }
 	FMapFrame Child(const FVector& LocalOrigin, float LocalYaw) const;
 };
@@ -115,6 +122,13 @@ public:
 	bool IsFree(const FVector2D& Metres, double Clearance = 0.0) const;
 	/** Reserves the footprint and draws it on the map picture. */
 	void Footprint(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, const FLinearColor& MapColor);
+
+	/**
+	 * A way a player must be able to walk, through Points on the floor (world cm) in order: a building's entrance and
+	 * stairs to its top, a bridge, a way out of a river. Development builds walk every one (`ironveil.WalkRoutes`).
+	 */
+	void Route(const FString& Name, TArray<FVector> Points);
+	const TArray<FIronveilWalkRoute>& GetRoutes() const { return Routes; }
 
 	/** Creates the instanced components, pickups and spawn points in World. */
 	void Place(UWorld& World) const;
@@ -167,6 +181,7 @@ private:
 	TArray<FPickupPlacement> Pickups;
 	TArray<FSpawnPlacement> Spawns;
 	TArray<FReserved> Reserved;
+	TArray<FIronveilWalkRoute> Routes;
 	/** Reserved footprints bucketed by 50 m cell. */
 	TMap<FIntPoint, TArray<int32>> ReservedCells;
 };
@@ -184,6 +199,8 @@ struct FBuildingSpec
 	};
 
 	FVector2D Center;
+	/** What it is ("Townhouse", "Barracks"), for the walk check's log. */
+	FString Label = TEXT("Building");
 	float Yaw = 0.f;
 	float Width = 1000.f;
 	float Depth = 800.f;
@@ -205,8 +222,21 @@ struct FBuildingSpec
 	EMapSurface ShutterLook = EMapSurface::PaintGreen;
 	/** A small pitched canopy over the front door, and a frame round it. */
 	bool bDoorCanopy = false;
+	/**
+	 * A deck this deep along the front at the floor's height, built by the caller (a bungalow's veranda): the front
+	 * door's steps go down from its front edge instead of from the wall.
+	 */
+	float Porch = 0.f;
+	/** How wide the steps up to the front door are (0: a little wider than the door). */
+	float FrontStepsWidth = 0.f;
 	/** Where the front door stands, as a share of the width; below 0 it is chosen at random. */
 	float DoorAt = -1.f;
+	/**
+	 * The left (-X) or right (+X) wall stands against another building (half of a pair, a terrace, a wing): the
+	 * roof stops flush over it instead of overhanging into its neighbour.
+	 */
+	bool bFlushLeft = false;
+	bool bFlushRight = false;
 	/** A back door on wide buildings (off for a terrace house or half of a pair, whose back is shared). */
 	bool bBackDoor = true;
 	bool bEnterable = true;
@@ -263,7 +293,8 @@ namespace IronveilMapBuild
 	 * A pitched roof over a box Length along the frame's X and Span across it, from walls topped at Top: two slopes
 	 * meeting at a ridge along X, overhanging the walls, with triangular gable ends in WallLook filling the ends.
 	 */
-	void PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThickness);
+	void PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThickness,
+		bool bFlushMinX = false, bool bFlushMaxX = false, bool bFlushMinY = false, bool bFlushMaxY = false);
 
 	/** The roof look whose tile courses follow a ridge along Frame's X (see EMapSurface::RoofTileTurned). */
 	EMapSurface RoofLookAlong(EMapSurface Roof, const FMapFrame& Frame);
@@ -274,8 +305,52 @@ namespace IronveilMapBuild
 	 */
 	void StairTower(FIronveilMapKit& Kit, const FVector2D& CenterMetres, float Yaw, float Height, EMapSurface Walls, EMapSurface Roof, ELootTier Loot, int32 Seed);
 
-	/** A straight stair of solid steps from Bottom (local) rising along local +X to Rise, Width wide. */
-	void Stairs(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Bottom, float Rise, float Width, EMapSurface Look, float StepHeight = 20.f, float StepDepth = 28.f);
+	/** Which long sides of a flight get a railing: the open side of a stair against a wall, or both of one standing free. */
+	enum class EStairRail : uint8
+	{
+		None,
+		/** The side at local +Y. */
+		Left,
+		/** The side at local -Y. */
+		Right,
+		Both
+	};
+
+	/** A railing's build: posts and rails (iron or timber), or a solid wall a hand's width thick (brick, concrete). */
+	enum class ERailStyle : uint8
+	{
+		Posts,
+		Solid
+	};
+
+	/** How high a railing stands above what it guards. */
+	inline constexpr float RailHeight = 95.f;
+
+	/**
+	 * A level railing from From to To (local, at the floor it stands on): posts, a top rail and a middle rail, with an
+	 * unseen panel so no player slips between the posts; or, Solid, a low wall.
+	 */
+	void Railing(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, EMapSurface Look, ERailStyle Style = ERailStyle::Posts);
+
+	/**
+	 * A straight stair of solid steps from Bottom (local) rising along local +X to Rise, Width wide, with railings on
+	 * the sides named, following the pitch of the steps. Returns how long it runs along X.
+	 */
+	float Stairs(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Bottom, float Rise, float Width, EMapSurface Look, float StepHeight = 20.f, float StepDepth = 28.f,
+		EStairRail Rails = EStairRail::None, EMapSurface RailLook = EMapSurface::Metal, ERailStyle RailStyle = ERailStyle::Posts);
+
+	/**
+	 * Steps from the ground up to a door's floor (the frame's Z = 0): the door Width wide at local X in a wall whose
+	 * face is at local Y = FaceY, the outside toward Outward (+1 or -1 along Y). None where the floor stands within an
+	 * easy step of the ground. Returns how far out from the face the steps reach.
+	 */
+	float DoorSteps(FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float FaceY, float Outward, float Width, EMapSurface Look);
+
+	/** The ground (world) a little in front of a door whose steps reach Run cm out: where a way in starts. */
+	FVector OutsideDoor(const FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float FaceY, float Outward, float Run);
+
+	/** The run (along X) of a stair Stairs would build for Rise. */
+	float StairRun(float Rise, float StepHeight = 20.f, float StepDepth = 28.f);
 
 	/** A stalled truck or bus (box-built, for cover) at Location facing Yaw. */
 	void Vehicle(FIronveilMapKit& Kit, const FVector& Location, float Yaw, bool bBus, int32 Seed);

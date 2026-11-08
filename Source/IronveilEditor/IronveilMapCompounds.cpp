@@ -149,6 +149,7 @@ namespace IronveilMapCompoundsDetail
 		const FTransform Hull(FRotator(0.f, Yaw, Heel), FVector(World.X, World.Y, FMath::Max(Kit.Geography.HeightAt(P), -20.f) + Lift), FVector(0.1f, 0.11f, 0.12f));
 		Kit.Mesh(EMapMesh::Hull, Hull, EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(EMapSurface::WoodDark));
 		Kit.Marks.AddRect(P, FVector2D(6.0, 1.1), 90.f - Yaw, FLinearColor(0.45f, 0.34f, 0.24f));
+		Kit.Reserve(P, FVector2D(6.2, 1.3), Yaw, 0.5);
 	}
 
 	/** A jetty of planks on posts from the bank out over the water along Direction, Length metres. */
@@ -156,6 +157,22 @@ namespace IronveilMapCompoundsDetail
 	{
 		const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Direction.X, Direction.Y));
 		const float Deck = FMath::Max(Kit.Geography.HeightAt(Bank), 60.f) + 20.f;
+		// Where the bank lies lower than the deck, timber steps up on to it from the land behind.
+		const FVector2D Land = Bank - Direction * 0.5;
+		const float Rise = Deck - Kit.Geography.HeightAt(Land);
+		double Back = 0.0;
+		if (Rise > 26.f)
+		{
+			// The steps climb along their frame's X, which the yaw turns to Direction, and end where the planks begin.
+			const float Run = StairRun(Rise, 18.f, 30.f);
+			Back = Run / 100.0;
+			const FVector2D Foot = FGeo::ToWorld2D(Bank - Direction * Back);
+			const FMapFrame Steps(FVector(Foot.X, Foot.Y, Deck - Rise), Yaw);
+			Stairs(Kit, Steps, FVector::ZeroVector, Rise, 200.f, EMapSurface::Wood, 18.f, 30.f);
+			Kit.Box(Steps, EMapSurface::WoodDark, FVector(Run * 0.5f, 0.f, -40.f), FVector(Run, 200.f, 80.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
+		Kit.Route(FString::Printf(TEXT("Jetty (%.0f, %.0f): out to its end"), Bank.X, Bank.Y),
+			{ Kit.Geography.GroundAt(Bank - Direction * (Back + 1.5)), FVector(FGeo::ToWorld2D(Bank + Direction * (Length - 1.0)), Deck) });
 		for (double S = 0.0; S < Length; S += 2.0)
 		{
 			const FVector2D P = Bank + Direction * (S + 1.0);
@@ -169,25 +186,41 @@ namespace IronveilMapCompoundsDetail
 			}
 		}
 		Kit.Marks.AddRect(Bank + Direction * Length * 0.5, FVector2D(Length * 0.5, 1.2), 90.f - Yaw, FLinearColor(0.55f, 0.42f, 0.28f));
+		Kit.Reserve(Bank + Direction * (Length - Back) * 0.5, FVector2D((Length + Back) * 0.5 + 0.5, 1.4), Yaw, 0.5);
 	}
 
-	/** Steps of a ghat down a river bank toward Direction, Width metres wide. */
+	/**
+	 * Steps of a ghat down a river bank toward Direction, Width metres wide, into the water: an easy step each (18 cm
+	 * up, 40 cm deep), every one solid down into the bank, so a wader climbs out as easily as they went in.
+	 */
 	void GhatSteps(FIronveilMapKit& Kit, const FVector2D& Top, const FVector2D& Direction, double Width)
 	{
+		constexpr float Riser = 18.f;
+		constexpr double Tread = 0.4;
 		const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Direction.X, Direction.Y));
 		const float TopHeight = Kit.Geography.HeightAt(Top);
-		for (int32 Step = 0; Step < 9; ++Step)
+		FVector Lowest = FVector(FGeo::ToWorld2D(Top), TopHeight);
+		// Each tread down as many risers as the bank has fallen there, but never more than one below the last (a
+		// flat tread where the bank is level, a step where it falls), so no tread lies buried in the bank.
+		int32 Down = 0;
+		for (int32 Step = 0; Step < 90; ++Step)
 		{
-			const FVector2D P = Top + Direction * (Step * 0.9);
-			const float StepTop = TopHeight - Step * 45.f;
+			const FVector2D P = Top + Direction * (Step * Tread);
+			const int32 Fallen = FMath::FloorToInt((TopHeight - FMath::Max(Kit.Geography.HeightAt(P), -80.f)) / Riser);
+			Down = FMath::Clamp(Fallen, Down, Down + 1);
+			const float StepTop = TopHeight - Down * Riser;
 			if (StepTop < -60.f)
 			{
 				break;
 			}
+			const float Bottom = FMath::Min(Kit.Geography.HeightAt(P), StepTop) - 60.f;
 			const FVector2D World = FGeo::ToWorld2D(P);
 			const FMapFrame Frame(FVector(World.X, World.Y, StepTop), Yaw);
-			Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, -40.f), FVector(100.f, Width * 100.f, 80.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, (Bottom - StepTop) * 0.5f), FVector(Tread * 100.0 + 2.0, Width * 100.f, StepTop - Bottom), FQuat::Identity,
+				EMapCollision::Block, EMapCull::Prop);
+			Lowest = FVector(World, StepTop);
 		}
+		Kit.Route(FString::Printf(TEXT("Ghat (%.0f, %.0f): down the steps into the river"), Top.X, Top.Y), { Kit.Geography.GroundAt(Top - Direction * 3.0), Lowest });
 	}
 
 	/**
@@ -373,7 +406,7 @@ namespace IronveilMapCompoundsDetail
 			}
 			for (const float Z : { 90.f, 150.f })
 			{
-				Kit.Box(Frame, EMapSurface::Bamboo, FVector(0.f, 0.f, Z), FVector(640.f, 120.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+				Kit.Box(Frame, EMapSurface::Bamboo, FVector(0.f, 0.f, Z), FVector(640.f, 120.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
 			}
 		}
 		Boat(Kit, FVector2D(1438.0, 612.0), 95.f, 12.f, -30.f);
@@ -489,7 +522,11 @@ namespace IronveilMapCompoundsDetail
 			Kit.Box(Deck, EMapSurface::Window, FVector(-120.f, 0.f, 360.f), FVector(20.f, 240.f, 70.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
 			Kit.Cylinder(EMapSurface::PaintBlack, Deck.World(FVector(-700.f, 0.f, 520.f)), 80.f, 220.f);
 			Kit.Marks.AddRect(Launch, FVector2D(2.0, 12.0), 0.f, FLinearColor(0.35f, 0.45f, 0.6f));
-			Kit.Loot(Deck.World(FVector(350.f, 0.f, 0.f)), ELootTier::Medium, Random, ELootTheme::Commercial);
+			Kit.Reserve(Launch, FVector2D(12.2, 2.0), 0.f, 0.5);
+			// Moored off the jetty's end and not boarded (its deck is far below the jetty, level with the high bank):
+			// its cargo has been landed at the jetty's end.
+			const float JettyDeck = FMath::Max(Kit.Geography.HeightAt(FVector2D(683.0, 751.0)), 60.f) + 20.f;
+			Kit.Loot(FVector(FGeo::ToWorld2D(FVector2D(666.0, 751.0)), JettyDeck), ELootTier::Medium, Random, ELootTheme::Commercial);
 		}
 		FBuildingSpec Office;
 		Office.Center = FVector2D(705.0, 767.0);

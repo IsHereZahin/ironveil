@@ -517,6 +517,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		Info->Places = IronveilMapPlaces::Places();
 		Info->bHasWater = true;
 		Info->WaterHeight = FIronveilMapGeography::WaterLevel;
+		Info->WalkRoutes = Kit.GetRoutes();
 		Info->SetActorLabel(TEXT("BD_MapInfo"));
 
 		AIronveilGroundCover* GroundCover = World.SpawnActor<AIronveilGroundCover>(AIronveilGroundCover::StaticClass(), FTransform::Identity, Parameters);
