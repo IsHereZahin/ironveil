@@ -9,10 +9,24 @@
 
 namespace
 {
+	using namespace IronveilAttachments;
+
 	// Epic's sample weapon models (Content/Weapons) and the animation assets the IronveilContent commandlet builds
 	// (Content/Characters/Animations). Loaded by path, so DefaultGame.ini always cooks those folders.
 	const TCHAR* RifleMeshPath = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle");
 	const TCHAR* PistolMeshPath = TEXT("/Game/Weapons/Pistol/Meshes/SM_Pistol.SM_Pistol");
+
+	/** A model the IronveilItems commandlet builds (Content/Items/Models), lying as it would on the ground. */
+	TSoftObjectPtr<UStaticMesh> ItemModel(const TCHAR* Name)
+	{
+		return TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/Items/Models/SM_Item_%s.SM_Item_%s"), Name, Name)));
+	}
+
+	/** A gun model the IronveilItems commandlet builds: grip at the pivot, barrel along +Y, like Epic's rifle. */
+	TSoftObjectPtr<UStaticMesh> GunModel(const TCHAR* Name)
+	{
+		return TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/Items/Models/SM_Gun_%s.SM_Gun_%s"), Name, Name)));
+	}
 
 	/** Points a weapon at one of the body's hold styles ("Rifle" or "Pistol") and that style's generated montages. */
 	void UseAnimationSet(FWeaponPresentation& Presentation, const TCHAR* Set)
@@ -63,19 +77,80 @@ namespace
 		Presentation.CarryBone = TEXT("thigh_r");
 		Presentation.CarryTransform = FTransform(FRotator(0.f, 0.f, 90.f), FVector(-19.5f, -2.3f, 86.f));
 	}
+
+	void MakeArmor(UArmorDefinition& Armor, EArmorSlot Slot, int32 Level, float Reduction, float Durability, const TCHAR* Model)
+	{
+		Armor.Slot = Slot;
+		Armor.Level = Level;
+		Armor.DamageReduction = Reduction;
+		Armor.MaxDurability = Durability;
+		Armor.WorldModel = ItemModel(Model);
+	}
+
+	/** Smoke, flash and fire hurt no one with a blast and throw no one about. */
+	void WithoutBlast(UThrowableDefinition& Throwable)
+	{
+		Throwable.MaxDamage = 0.f;
+		Throwable.MinDamage = 0.f;
+		Throwable.KnockbackRadius = 0.f;
+		Throwable.MaxKnockbackDistance = 0.f;
+		Throwable.MaxStackSize = 3;
+		Throwable.MaxCarried = 3;
+	}
+
+	void MakeSight(UAttachmentDefinition& Sight, std::initializer_list<float> Zoom, float AimSpread, const TCHAR* Model)
+	{
+		Sight.Slot = EAttachmentSlot::Sight;
+		Sight.ZoomLevels = Zoom;
+		Sight.AimSpreadMultiplier = AimSpread;
+		Sight.WorldModel = ItemModel(Model);
+		Sight.MountedModel = Sight.WorldModel;
+	}
 }
+
+// --- Ammunition.
 
 UAmmoDef_Rifle::UAmmoDef_Rifle()
 {
-	DisplayName = LOCTEXT("RifleAmmo", "Rifle Rounds");
+	DisplayName = LOCTEXT("RifleAmmo", "5.56 mm");
 	MaxCarried = 240;
+	Color = FLinearColor(0.42f, 0.72f, 0.3f);
+	WorldModel = ItemModel(TEXT("Ammo556"));
 }
 
 UAmmoDef_Pistol::UAmmoDef_Pistol()
 {
-	DisplayName = LOCTEXT("PistolAmmo", "Pistol Rounds");
+	DisplayName = LOCTEXT("PistolAmmo", "9 mm");
 	MaxCarried = 150;
+	Color = FLinearColor(0.95f, 0.76f, 0.22f);
+	WorldModel = ItemModel(TEXT("Ammo9mm"));
 }
+
+UAmmoDef_Rifle762::UAmmoDef_Rifle762()
+{
+	DisplayName = LOCTEXT("Rifle762Ammo", "7.62 mm");
+	MaxCarried = 120;
+	Color = FLinearColor(0.86f, 0.5f, 0.24f);
+	WorldModel = ItemModel(TEXT("Ammo762"));
+}
+
+UAmmoDef_Shotgun::UAmmoDef_Shotgun()
+{
+	DisplayName = LOCTEXT("ShotgunAmmo", "12 Gauge");
+	MaxCarried = 40;
+	Color = FLinearColor(0.82f, 0.16f, 0.13f);
+	WorldModel = ItemModel(TEXT("Ammo12G"));
+}
+
+UAmmoDef_Magnum::UAmmoDef_Magnum()
+{
+	DisplayName = LOCTEXT("MagnumAmmo", ".338 Magnum");
+	MaxCarried = 30;
+	Color = FLinearColor(0.36f, 0.56f, 0.92f);
+	WorldModel = ItemModel(TEXT("Ammo338"));
+}
+
+// --- Weapons.
 
 UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 {
@@ -110,7 +185,10 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
-	Presentation.ScopeZoomLevels = { 2.f, 4.f };
+	// Iron sights; a sight attachment brings more.
+	Presentation.ScopeZoomLevels = { 1.3f };
+	AttachmentSlots = AllSlots;
+	MaxSightZoom = 4.f;
 }
 
 UWeaponDef_Pistol::UWeaponDef_Pistol()
@@ -149,7 +227,9 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Presentation.HudIcon = TEXT("Pistol");
 	CarryInThighHolster(Presentation);
 	UseSounds(Presentation, TEXT("S_Pistol_Fire"), TEXT("S_Pistol_Reload"));
-	Presentation.ScopeZoomLevels = { 1.25f };
+	Presentation.ScopeZoomLevels = { 1.2f };
+	AttachmentSlots = Bit(EAttachmentSlot::Sight) | Bit(EAttachmentSlot::Muzzle) | Bit(EAttachmentSlot::Magazine);
+	MaxSightZoom = 1.25f;
 }
 
 UWeaponDef_SMG::UWeaponDef_SMG()
@@ -182,39 +262,278 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.36f, 0.26f, 0.12f);
-	// No SMG model exists yet: a shorter rifle reads as a different, lighter gun.
-	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
-	Presentation.WorldMeshScale = 0.85f;
+	Presentation.WorldMesh = GunModel(TEXT("SMG"));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_SMG_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.HudIcon = TEXT("SMG");
-	Presentation.ScopeZoomLevels = { 1.5f };
+	Presentation.ScopeZoomLevels = { 1.25f };
+	AttachmentSlots = AllSlots;
+	MaxSightZoom = 2.f;
 }
 
-UArmorDef_Plate::UArmorDef_Plate()
+UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 {
-	DisplayName = LOCTEXT("ArmorPlate", "Armour Plate");
-	ArmorAmount = 50.f;
+	DisplayName = LOCTEXT("Shotgun", "Shotgun");
+	WeaponClass = AHitscanWeapon::StaticClass();
+	AmmoType = UAmmoDef_Shotgun::StaticClass();
+
+	// Pumped between shots: slow, and every pellet is a shot of its own.
+	Firing.FireMode = EWeaponFireMode::SemiAuto;
+	Firing.RoundsPerMinute = 70.f;
+	Firing.MagazineSize = 5;
+	Firing.PelletsPerShot = 8;
+	Firing.ReloadDuration = 3.4f;
+	Firing.EquipDuration = 0.45f;
+	Firing.HolsterDuration = 0.35f;
+	Firing.MaxRange = 3500.f;
+
+	Damage.BaseDamage = 11.f;
+	Damage.FalloffStartRange = 500.f;
+	Damage.FalloffEndRange = 1800.f;
+	Damage.MinFalloffMultiplier = 0.25f;
+
+	Accuracy.HipSpread = 3.2f;
+	Accuracy.AimSpread = 2.4f;
+	Accuracy.BloomPerShot = 0.5f;
+	Accuracy.MaxBloom = 1.f;
+	Accuracy.BloomRecoveryPerSecond = 4.f;
+	Accuracy.MovingMultiplier = 1.3f;
+	Accuracy.SprintMultiplier = 1.6f;
+
+	Recoil.PitchPerShot = 1.6f;
+	Recoil.YawRange = 0.3f;
+	Recoil.AimMultiplier = 0.7f;
+
+	Presentation.PlaceholderColor = FLinearColor(0.2f, 0.14f, 0.08f);
+	Presentation.WorldMesh = GunModel(TEXT("Shotgun"));
+	UseAnimationSet(Presentation, TEXT("Rifle"));
+	CarryOnBack(Presentation);
+	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
+	Presentation.ScopeZoomLevels = { 1.15f };
+	AttachmentSlots = Bit(EAttachmentSlot::Sight) | Bit(EAttachmentSlot::Stock);
+	MaxSightZoom = 1.5f;
+}
+
+UWeaponDef_DMR::UWeaponDef_DMR()
+{
+	DisplayName = LOCTEXT("DMR", "DMR");
+	WeaponClass = AHitscanWeapon::StaticClass();
+	AmmoType = UAmmoDef_Rifle762::StaticClass();
+
+	Firing.FireMode = EWeaponFireMode::SemiAuto;
+	Firing.RoundsPerMinute = 240.f;
+	Firing.MagazineSize = 10;
+	Firing.ReloadDuration = 2.6f;
+	Firing.EquipDuration = 0.5f;
+	Firing.HolsterDuration = 0.4f;
+	Firing.MaxRange = 20000.f;
+
+	Damage.BaseDamage = 42.f;
+	Damage.FalloffStartRange = 6000.f;
+	Damage.FalloffEndRange = 14000.f;
+	Damage.MinFalloffMultiplier = 0.75f;
+
+	Accuracy.HipSpread = 1.6f;
+	Accuracy.AimSpread = 0.08f;
+	Accuracy.BloomPerShot = 0.35f;
+	Accuracy.MaxBloom = 1.5f;
+	Accuracy.BloomRecoveryPerSecond = 4.f;
+	Accuracy.ShotAssistScale = 0.5f;
+
+	Recoil.PitchPerShot = 0.9f;
+	Recoil.YawRange = 0.12f;
+	Recoil.AimMultiplier = 0.6f;
+
+	Presentation.PlaceholderColor = FLinearColor(0.18f, 0.2f, 0.14f);
+	Presentation.WorldMesh = GunModel(TEXT("DMR"));
+	UseAnimationSet(Presentation, TEXT("Rifle"));
+	CarryOnBack(Presentation);
+	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
+	Presentation.ScopeZoomLevels = { 1.5f };
+	AttachmentSlots = Bit(EAttachmentSlot::Sight) | Bit(EAttachmentSlot::Muzzle) | Bit(EAttachmentSlot::Magazine) | Bit(EAttachmentSlot::Stock);
+	MaxSightZoom = 8.f;
+}
+
+UWeaponDef_Sniper::UWeaponDef_Sniper()
+{
+	DisplayName = LOCTEXT("Sniper", "Sniper Rifle");
+	WeaponClass = AHitscanWeapon::StaticClass();
+	AmmoType = UAmmoDef_Magnum::StaticClass();
+
+	// A bolt worked between shots.
+	Firing.FireMode = EWeaponFireMode::SemiAuto;
+	Firing.RoundsPerMinute = 45.f;
+	Firing.MagazineSize = 5;
+	Firing.ReloadDuration = 3.2f;
+	Firing.EquipDuration = 0.6f;
+	Firing.HolsterDuration = 0.45f;
+	Firing.MaxRange = 30000.f;
+
+	Damage.BaseDamage = 80.f;
+	Damage.FalloffStartRange = 20000.f;
+	Damage.FalloffEndRange = 30000.f;
+	Damage.MinFalloffMultiplier = 0.85f;
+
+	Accuracy.HipSpread = 3.5f;
+	Accuracy.AimSpread = 0.02f;
+	Accuracy.BloomPerShot = 2.f;
+	Accuracy.MaxBloom = 3.f;
+	Accuracy.BloomRecoveryPerSecond = 2.f;
+	Accuracy.ShotAssistScale = 0.f;
+
+	Recoil.PitchPerShot = 2.4f;
+	Recoil.YawRange = 0.3f;
+	Recoil.AimMultiplier = 0.7f;
+
+	Presentation.PlaceholderColor = FLinearColor(0.12f, 0.14f, 0.1f);
+	Presentation.WorldMesh = GunModel(TEXT("Sniper"));
+	UseAnimationSet(Presentation, TEXT("Rifle"));
+	CarryOnBack(Presentation);
+	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
+	Presentation.ScopeZoomLevels = { 1.5f };
+	AttachmentSlots = Bit(EAttachmentSlot::Sight) | Bit(EAttachmentSlot::Muzzle) | Bit(EAttachmentSlot::Magazine) | Bit(EAttachmentSlot::Stock);
+	MaxSightZoom = 8.f;
+}
+
+// --- Armour.
+
+UArmorDef_HelmetLevel1::UArmorDef_HelmetLevel1()
+{
+	DisplayName = LOCTEXT("HelmetLevel1", "Helmet Lv1");
+	MakeArmor(*this, EArmorSlot::Helmet, 1, 0.3f, 80.f, TEXT("Helmet1"));
+}
+
+UArmorDef_HelmetLevel2::UArmorDef_HelmetLevel2()
+{
+	DisplayName = LOCTEXT("HelmetLevel2", "Helmet Lv2");
+	MakeArmor(*this, EArmorSlot::Helmet, 2, 0.4f, 150.f, TEXT("Helmet2"));
+}
+
+UArmorDef_HelmetLevel3::UArmorDef_HelmetLevel3()
+{
+	DisplayName = LOCTEXT("HelmetLevel3", "Helmet Lv3");
+	MakeArmor(*this, EArmorSlot::Helmet, 3, 0.55f, 230.f, TEXT("Helmet3"));
+}
+
+UArmorDef_VestLevel1::UArmorDef_VestLevel1()
+{
+	DisplayName = LOCTEXT("VestLevel1", "Vest Lv1");
+	MakeArmor(*this, EArmorSlot::Vest, 1, 0.3f, 200.f, TEXT("Vest1"));
+}
+
+UArmorDef_VestLevel2::UArmorDef_VestLevel2()
+{
+	DisplayName = LOCTEXT("VestLevel2", "Vest Lv2");
+	MakeArmor(*this, EArmorSlot::Vest, 2, 0.4f, 220.f, TEXT("Vest2"));
+}
+
+UArmorDef_VestLevel3::UArmorDef_VestLevel3()
+{
+	DisplayName = LOCTEXT("VestLevel3", "Vest Lv3");
+	MakeArmor(*this, EArmorSlot::Vest, 3, 0.55f, 250.f, TEXT("Vest3"));
+}
+
+// --- Healing.
+
+UHealingDef_Bandage::UHealingDef_Bandage()
+{
+	DisplayName = LOCTEXT("Bandage", "Bandage");
+	HealAmount = 15.f;
+	HealCap = 75.f;
+	UseDuration = 2.5f;
+	MaxStackSize = 10;
+	MaxCarried = 10;
+	WorldModel = ItemModel(TEXT("Bandage"));
+}
+
+UHealingDef_FirstAid::UHealingDef_FirstAid()
+{
+	DisplayName = LOCTEXT("FirstAid", "First Aid Kit");
+	HealAmount = 75.f;
+	HealCap = 75.f;
+	UseDuration = 5.f;
+	MaxStackSize = 3;
+	MaxCarried = 3;
+	WorldModel = ItemModel(TEXT("FirstAid"));
 }
 
 UHealingDef_Medkit::UHealingDef_Medkit()
 {
-	DisplayName = LOCTEXT("Medkit", "Medkit");
-	HealAmount = 50.f;
-	UseDuration = 3.f;
+	DisplayName = LOCTEXT("Medkit", "Med Kit");
+	HealAmount = 100.f;
+	HealCap = 100.f;
+	UseDuration = 7.f;
+	MaxStackSize = 2;
+	MaxCarried = 2;
+	WorldModel = ItemModel(TEXT("Medkit"));
 }
+
+UHealingDef_EnergyDrink::UHealingDef_EnergyDrink()
+{
+	DisplayName = LOCTEXT("EnergyDrink", "Energy Drink");
+	HealAmount = 25.f;
+	HealCap = 100.f;
+	OverTimeSeconds = 12.f;
+	UseDuration = 2.f;
+	MaxStackSize = 5;
+	MaxCarried = 5;
+	WorldModel = ItemModel(TEXT("EnergyDrink"));
+}
+
+// --- Throwables.
 
 UThrowableDef_FragGrenade::UThrowableDef_FragGrenade()
 {
 	DisplayName = LOCTEXT("FragGrenade", "Frag Grenade");
+	WorldModel = ItemModel(TEXT("Frag"));
 }
+
+UThrowableDef_Smoke::UThrowableDef_Smoke()
+{
+	DisplayName = LOCTEXT("SmokeGrenade", "Smoke Grenade");
+	WithoutBlast(*this);
+	Effect = EThrowableEffect::Smoke;
+	AreaRadius = 700.f;
+	EffectSeconds = 20.f;
+	FuseSeconds = 2.f;
+	WorldModel = ItemModel(TEXT("Smoke"));
+}
+
+UThrowableDef_Flash::UThrowableDef_Flash()
+{
+	DisplayName = LOCTEXT("Flashbang", "Flashbang");
+	WithoutBlast(*this);
+	Effect = EThrowableEffect::Flash;
+	// How far the flash reaches, and the longest anyone facing it up close stays blinded.
+	AreaRadius = 1800.f;
+	EffectSeconds = 4.5f;
+	FuseSeconds = 2.f;
+	WorldModel = ItemModel(TEXT("Flash"));
+}
+
+UThrowableDef_Incendiary::UThrowableDef_Incendiary()
+{
+	DisplayName = LOCTEXT("Incendiary", "Incendiary");
+	WithoutBlast(*this);
+	Effect = EThrowableEffect::Fire;
+	// It breaks where it lands and sets the ground alight; the fuse is only the longest it can fly.
+	bBurstsOnImpact = true;
+	AreaRadius = 400.f;
+	EffectSeconds = 8.f;
+	BurnDamagePerSecond = 10.f;
+	FuseSeconds = 4.f;
+	WorldModel = ItemModel(TEXT("Incendiary"));
+}
+
+// --- Backpacks.
 
 UBackpackDef_Level1::UBackpackDef_Level1()
 {
 	DisplayName = LOCTEXT("BackpackLevel1", "Backpack Lv1");
 	Level = 1;
 	CapacityMultiplier = 1.5f;
+	WorldModel = ItemModel(TEXT("Backpack1"));
 }
 
 UBackpackDef_Level2::UBackpackDef_Level2()
@@ -222,6 +541,7 @@ UBackpackDef_Level2::UBackpackDef_Level2()
 	DisplayName = LOCTEXT("BackpackLevel2", "Backpack Lv2");
 	Level = 2;
 	CapacityMultiplier = 2.f;
+	WorldModel = ItemModel(TEXT("Backpack2"));
 }
 
 UBackpackDef_Level3::UBackpackDef_Level3()
@@ -229,6 +549,104 @@ UBackpackDef_Level3::UBackpackDef_Level3()
 	DisplayName = LOCTEXT("BackpackLevel3", "Backpack Lv3");
 	Level = 3;
 	CapacityMultiplier = 2.5f;
+	WorldModel = ItemModel(TEXT("Backpack3"));
+}
+
+// --- Attachments.
+
+UAttachmentDef_RedDot::UAttachmentDef_RedDot()
+{
+	DisplayName = LOCTEXT("RedDot", "Red Dot Sight");
+	MakeSight(*this, { 1.25f }, 0.9f, TEXT("RedDot"));
+}
+
+UAttachmentDef_Holo::UAttachmentDef_Holo()
+{
+	DisplayName = LOCTEXT("Holo", "Holographic Sight");
+	MakeSight(*this, { 1.5f }, 0.9f, TEXT("Holo"));
+}
+
+UAttachmentDef_Scope2x::UAttachmentDef_Scope2x()
+{
+	DisplayName = LOCTEXT("Scope2x", "2x Scope");
+	MakeSight(*this, { 2.f }, 0.85f, TEXT("Scope2x"));
+}
+
+UAttachmentDef_Scope4x::UAttachmentDef_Scope4x()
+{
+	DisplayName = LOCTEXT("Scope4x", "4x Scope");
+	MakeSight(*this, { 4.f }, 0.8f, TEXT("Scope4x"));
+}
+
+UAttachmentDef_Scope8x::UAttachmentDef_Scope8x()
+{
+	DisplayName = LOCTEXT("Scope8x", "8x Scope");
+	// Adjustable: opens at 4x, Zoom steps up to 8x.
+	MakeSight(*this, { 4.f, 8.f }, 0.75f, TEXT("Scope8x"));
+}
+
+UAttachmentDef_Suppressor::UAttachmentDef_Suppressor()
+{
+	DisplayName = LOCTEXT("Suppressor", "Suppressor");
+	Slot = EAttachmentSlot::Muzzle;
+	bSuppressor = true;
+	HipSpreadMultiplier = 0.95f;
+	RecoilPitchMultiplier = 0.9f;
+	WorldModel = ItemModel(TEXT("Suppressor"));
+	MountedModel = WorldModel;
+}
+
+UAttachmentDef_ExtendedMag::UAttachmentDef_ExtendedMag()
+{
+	DisplayName = LOCTEXT("ExtendedMag", "Extended Magazine");
+	Slot = EAttachmentSlot::Magazine;
+	MagazineMultiplier = 1.5f;
+	WorldModel = ItemModel(TEXT("ExtendedMag"));
+}
+
+UAttachmentDef_VerticalGrip::UAttachmentDef_VerticalGrip()
+{
+	DisplayName = LOCTEXT("VerticalGrip", "Vertical Grip");
+	Slot = EAttachmentSlot::Grip;
+	RecoilPitchMultiplier = 0.75f;
+	WorldModel = ItemModel(TEXT("VerticalGrip"));
+	MountedModel = WorldModel;
+}
+
+UAttachmentDef_AngledGrip::UAttachmentDef_AngledGrip()
+{
+	DisplayName = LOCTEXT("AngledGrip", "Angled Grip");
+	Slot = EAttachmentSlot::Grip;
+	RecoilYawMultiplier = 0.6f;
+	AimSpreadMultiplier = 0.9f;
+	WorldModel = ItemModel(TEXT("AngledGrip"));
+	MountedModel = WorldModel;
+}
+
+UAttachmentDef_TacticalStock::UAttachmentDef_TacticalStock()
+{
+	DisplayName = LOCTEXT("TacticalStock", "Tactical Stock");
+	Slot = EAttachmentSlot::Stock;
+	BloomMultiplier = 0.8f;
+	HipSpreadMultiplier = 0.85f;
+	WorldModel = ItemModel(TEXT("TacticalStock"));
+}
+
+TArray<TSubclassOf<UItemDefinition>> IronveilItems::AllItems()
+{
+	return {
+		UWeaponDef_AssaultRifle::StaticClass(), UWeaponDef_SMG::StaticClass(), UWeaponDef_Shotgun::StaticClass(), UWeaponDef_DMR::StaticClass(),
+		UWeaponDef_Sniper::StaticClass(), UWeaponDef_Pistol::StaticClass(),
+		UAmmoDef_Rifle::StaticClass(), UAmmoDef_Pistol::StaticClass(), UAmmoDef_Rifle762::StaticClass(), UAmmoDef_Shotgun::StaticClass(), UAmmoDef_Magnum::StaticClass(),
+		UArmorDef_HelmetLevel1::StaticClass(), UArmorDef_HelmetLevel2::StaticClass(), UArmorDef_HelmetLevel3::StaticClass(),
+		UArmorDef_VestLevel1::StaticClass(), UArmorDef_VestLevel2::StaticClass(), UArmorDef_VestLevel3::StaticClass(),
+		UBackpackDef_Level1::StaticClass(), UBackpackDef_Level2::StaticClass(), UBackpackDef_Level3::StaticClass(),
+		UHealingDef_Bandage::StaticClass(), UHealingDef_FirstAid::StaticClass(), UHealingDef_Medkit::StaticClass(), UHealingDef_EnergyDrink::StaticClass(),
+		UThrowableDef_FragGrenade::StaticClass(), UThrowableDef_Smoke::StaticClass(), UThrowableDef_Flash::StaticClass(), UThrowableDef_Incendiary::StaticClass(),
+		UAttachmentDef_RedDot::StaticClass(), UAttachmentDef_Holo::StaticClass(), UAttachmentDef_Scope2x::StaticClass(), UAttachmentDef_Scope4x::StaticClass(),
+		UAttachmentDef_Scope8x::StaticClass(), UAttachmentDef_Suppressor::StaticClass(), UAttachmentDef_ExtendedMag::StaticClass(),
+		UAttachmentDef_VerticalGrip::StaticClass(), UAttachmentDef_AngledGrip::StaticClass(), UAttachmentDef_TacticalStock::StaticClass(),
+	};
 }
 
 #undef LOCTEXT_NAMESPACE

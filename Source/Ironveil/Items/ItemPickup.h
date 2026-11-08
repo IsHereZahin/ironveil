@@ -41,11 +41,21 @@ public:
 	bool IsUsefulTo(const AIronveilCharacter* Character) const;
 
 	/**
-	 * Server: gives Count of Item to Character by the pickups' rules (armour put on, a weapon into a free slot or, with
-	 * bAllowSwap, in place of the slot's weapon, a better bag worn, the rest up to the carry limit). Returns how many
-	 * were taken; a weapon or bag it replaced is added to OutReplaced for the caller to leave somewhere.
+	 * Server: gives Grant to Character by the pickups' rules (armour put on when it is better, a weapon into a free
+	 * slot or, with bAllowSwap, in place of the slot's weapon, a better bag worn, the rest up to the carry limit).
+	 * Returns how many were taken; a weapon, bag or armour it replaced is added to OutReplaced for the caller to leave
+	 * somewhere.
 	 */
-	static int32 GiveItem(AIronveilCharacter& Character, TSubclassOf<UItemDefinition> Item, int32 Count, bool bAllowSwap, TArray<FItemGrant>& OutReplaced);
+	static int32 GiveItem(AIronveilCharacter& Character, const FItemGrant& Grant, bool bAllowSwap, TArray<FItemGrant>& OutReplaced);
+
+	/**
+	 * Would walking over Grant take it under the player's auto-loot choices (UIronveilUserSettings, sent to the server
+	 * as their controller's loot preferences)? Bots take everything useful.
+	 */
+	static bool IsWantedAutomatically(const AIronveilCharacter& Character, const FItemGrant& Grant);
+
+	/** Can Character use Grant now (a weapon they could swap for counts)? What the HUD's labels mark as useful. */
+	static bool IsUsable(const AIronveilCharacter& Character, const FItemGrant& Grant);
 
 	/** The closest available pickup within MaxDistance of Location, or null. */
 	static AIronveilItemPickup* FindNearestAvailable(const UWorld* World, const FVector& Location, float MaxDistance);
@@ -56,8 +66,6 @@ public:
 	 */
 	static AIronveilItemPickup* SpawnDropped(UWorld* World, const FVector& Location, const FItemGrant& InContents,
 		const AIronveilCharacter* DroppedBy = nullptr);
-
-	virtual void Tick(float DeltaSeconds) override;
 
 protected:
 	virtual void BeginPlay() override;
@@ -73,6 +81,8 @@ private:
 	void Consume();
 	void Respawn();
 	void ApplyAppearance();
+	/** Shows the item's model lying on the floor below the pickup. */
+	void PlaceModel();
 
 	UFUNCTION()
 	void OnRep_Available();
@@ -80,12 +90,9 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<USphereComponent> Trigger;
 
-	/** Spins and bobs over a pad; tinted by the kind of item. */
+	/** The item's model, lying on the floor under the pickup as it was left. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Visual;
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> Pad;
 
 	UPROPERTY(EditAnywhere, Replicated, Category = "Pickup")
 	FItemGrant Contents;
@@ -98,7 +105,6 @@ private:
 	bool bAvailable = true;
 
 	FTimerHandle RespawnTimer;
-	double SpinTime = 0.0;
 
 	/** Who dropped it, and until when they cannot pick it up again. */
 	TWeakObjectPtr<const AIronveilCharacter> IgnoredCharacter;

@@ -5,6 +5,8 @@
 #include "Inventory/InventoryComponent.h"
 #include "LootBoxWidget.generated.h"
 
+class AIronveilCharacter;
+
 class UTextBlock;
 class UVerticalBox;
 class ULootBoxWidget;
@@ -38,7 +40,7 @@ class IRONVEIL_API ULootBoxWidget : public UUserWidget
 
 public:
 	/** Rebuilds the rows when the contents differ from what is shown. */
-	void Refresh(const FString& FallenName, const TArray<FItemGrant>& Contents);
+	void Refresh(const FString& FallenName, const TArray<FItemGrant>& Contents, const AIronveilCharacter* InViewer);
 
 	void HandleTake(int32 Index);
 
@@ -67,4 +69,7 @@ private:
 
 	TArray<FItemGrant> Shown;
 	bool bShownOnce = false;
+
+	/** Who is looking, for what fits them. */
+	TWeakObjectPtr<const AIronveilCharacter> Viewer;
 };

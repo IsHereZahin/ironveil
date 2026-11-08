@@ -236,7 +236,7 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
   - Revive: a teammate within 2.2 m presses Interact (the touch context button reads "Revive <name>"); for 5 s they kneel and cannot act or walk off, the bleeding pauses, and the knocked one gets up with 20 HP. Interact again stops it. The kill feed and centre banners report knock-downs, and a knocked-down teammate's marker turns red.
 - **Loot boxes** (`AIronveilLootBox`): an eliminated player's weapons, ammunition, healing, grenades and backpack are left in a crate where they fell, and their inventory is emptied. Interact by a crate opens its window (`ULootBoxWidget`): one row per item with a Take button; each take goes to the server (`ServerTakeLoot`, checked for reach) and follows the pickups' rules (`AIronveilItemPickup::GiveItem`), a weapon or bag swapped out going into the crate. Crates stay until emptied.
 - **Teammates are not in the way.** With friendly fire off, a shot passes through teammates as if they were not there (`AIronveilGameState::IsShotProtected`, used by `AHitscanWeapon`'s trace): no damage, no blood, no hit sound or mark on them, and the enemy or wall behind is hit instead. The rule replicates with the game state, so the server's trace (the damage) and every client's (the blood and impacts) skip the same characters. The crosshair turns red on an enemy behind a teammate too.
-- **The target side** is calculated in `UDamagePipeline`. It checks friendly fire through `AIronveilGameMode::CanDamage`, then asks the target's `UArmorComponent`: armour takes 50% of each hit (`AbsorbFraction`) until it runs out, and world damage skips it. Resistances would plug in at the same stage. The Verbose damage log line shows how much the armour absorbed.
+- **The target side** is calculated in `UDamagePipeline`. It checks friendly fire through `AIronveilGameMode::CanDamage`, then asks the target's `UArmorComponent`: the helmet or vest covering the hit takes its level's share and wears down (see Inventory and Items), and world damage skips it. Resistances would plug in at the same stage. The Verbose damage log line shows how much the armour absorbed.
 - **Hit zones** are resolved from component tags such as `HitZone.Head` on the component that was hit. Today the character has a head hitbox and a body hitbox, placed per stance. Per-bone hitboxes (physics-asset bodies carrying the same tags) are a later option; they would need the server to animate the bodies.
 - **`UHealthComponent`** is reusable: it works on characters and training targets alike. Damage and healing are applied only on the server, health is replicated, and changes are broadcast as native events.
 
@@ -352,13 +352,22 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 - **`UItemDefinition`** is an abstract base class for item definitions. A definition is identified by its class, the way Lyra does it: designers create data-only Blueprint subclasses to add items. Subclasses are `UWeaponDefinition` and `UAmmoDefinition`.
 - **`UInventoryComponent`** holds `FInventoryEntry` stacks (definition and count), respects `MaxStackSize`, replicates to the owner only, and broadcasts changes.
 
-- **Item kinds:** weapons (`UWeaponDefinition`), ammo (`UAmmoDefinition`), armour (`UArmorDefinition`, put on when picked up rather than carried) and healing (`UHealingDefinition`). `MaxCarried` caps what pickups give: 240 rifle rounds, 150 pistol rounds, 3 medkits. Loadouts may grant more.
+- **Item kinds** (all in `Definitions/IronveilStarterDefinitions`, listed by `IronveilItems::AllItems`), each with a model it lies as (`UItemDefinition::WorldModel`):
+  - **Weapons:** assault rifle, SMG, shotgun (eight pellets a shell), DMR, sniper rifle (no shot assistance) and the pistol. Each says which attachment slots it has and the strongest sight it takes (`AttachmentSlots`, `MaxSightZoom`).
+  - **Ammunition**, one calibre per family, each in its own colour (`UAmmoDefinition::Color`): 5.56 mm (rifle), 9 mm (pistol, SMG), 7.62 mm (DMR), 12 Gauge (shotgun), .338 Magnum (sniper). `MaxCarried` caps what pickups give (240, 150, 120, 40, 30), raised by the backpack.
+  - **Armour** (`UArmorDefinition`, put on rather than carried): helmets and vests at levels 1 to 3, stopping 30, 40 and 55% of a hit they cover and lasting 80/150/230 (helmets) and 200/220/250 (vests) points of damage.
+  - **Healing** (`UHealingDefinition`): bandage (+15, only up to 75 health, 2.5 s), first aid kit (up to 75, 5 s), med kit (to full, 7 s) and energy drink (+25 coming in over 12 s). `HealCap` and `OverTimeSeconds` say which.
+  - **Throwables** (`UThrowableDefinition::Effect`): frag, smoke, flashbang and incendiary (which bursts where it lands).
+  - **Attachments** (`UAttachmentDefinition`): red dot and holographic sights, 2x, 4x and 8x scopes (the 8x steps 4x/8x), suppressor, extended magazine, vertical and angled grips, tactical stock.
+  - **Backpacks** at three levels (x1.5, x2, x2.5 of each carry limit).
 - **Loadout:** humans start with the rifle, 120 rifle rounds, the pistol and 48 pistol rounds. Bots keep the rifle only until Part C gives them item behaviour.
 - **`SwapItem`** replaces one item with another as a single change, so a weapon swap never shows the other slot's weapon in between.
 
-**Pickups** (`AIronveilItemPickup`): a replicated actor with an `FItemGrant` and a trigger about 1 m across. All of its rules run on the server:
+**Pickups** (`AIronveilItemPickup`): a replicated actor with an `FItemGrant` and a trigger about 1 m across. Its model lies on the floor below it (traced), turned as it happened to fall, at its real size: no spinning, no pad. All of its rules run on the server:
 
-- Walking over it takes ammo, medkits and armour when the character can use them; anything not usable stays on the ground.
+- Walking over it takes what the player's auto-loot choices want (`IsWantedAutomatically`, from `FIronveilLootPreferences`, which the player's machine sends with `ServerSetLootPreferences`): by default everything usable, ammunition only for a weapon carried, attachments only when they fit one. Bots take everything useful. What does not fit the carry limit stays on the ground.
+- Armour goes on when it is better than what is worn (a higher level, or the same with more left); the piece it replaces is dropped with what is left of it (`FItemGrant::Durability`).
+- Everything left is listed nearby and taken by hand (`AIronveilCharacter::TakePickup` → `ServerTakePickup`, checked for reach), or with Interact (E) for the nearest.
 - A weapon goes into an empty slot. The same weapon again gives a magazine of its ammo.
 - A weapon for a slot that holds a different weapon waits. The HUD shows "Press E to swap for …", and Interact (E, gamepad B, the touch pick-up button) swaps it through `ServerInteract`. The server looks for the pickup itself within `InteractRange`, so a client cannot name one. The old weapon is dropped there for 30 s.
 - Pickups placed in a map come back `RespawnSeconds` (25 s) after being taken.
@@ -366,11 +375,17 @@ Weapon hit ─► FDamageSpec ─► UDamagePipeline::ApplyDamage ─► UHealth
 
 **Healing** (`AIronveilCharacter::StartHealing`; H, gamepad D-pad up, the touch heal button):
 
-- The server checks the character is alive, carries a healing item, is not at full health and is not already healing.
-- It then times the use (`UseDuration`, 3 s for the medkit), replicating the end time for the HUD's progress bar, and finally removes the item and calls `UHealthComponent::Heal`.
+- The server picks the item: the one asked for (the bag's Use) when it would help, else the one that heals the most now, the quicker on a tie. It refuses when nothing carried would help (a bandage above 75 health).
+- It then times the use (`UseDuration`), replicating the end time for the HUD's progress bar, and finally removes the item and heals up to the item's cap, or starts the drink's health coming in every half second.
 - Firing, sprinting, reloading, switching weapon and death interrupt it, and the item is kept. The server detects each of these itself: shots in `ResolveShot`, sprint from the saved moves, and reloads and switches where it runs them. The owner predicts the interruption for a responsive HUD.
 
-**Later:** Per-item instance data such as attachments and stored magazine ammo is added to entries, and the array moves to `FFastArraySerializer` for delta replication. Dropping items on death (death boxes) is Phase 5.
+**Armour** (`UArmorComponent`): the helmet and vest worn (`FWornArmor`: the item and what is left of it), replicated. A head hit goes to the helmet; a hit to the body, a blast or fire to the vest; limbs are not covered. The piece takes its level's share of the hit and wears by the full hit until it breaks. The HUD's armour bar is the vest; the bag shows both; a death's loot box keeps them.
+
+**Attachments:** carried in the inventory and mounted by the server on the carried weapons whenever the inventory changes (`UEquipmentComponent::AssignAttachments`): the primary first, for each of its slots the strongest sight it takes, or any grip, muzzle, magazine or stock it has. The weapon actor replicates them (`AIronveilWeapon::Attachments`) and shows their models (sight on top, suppressor at the muzzle, grip underneath); its magazine (`GetMagazineSize`), zoom (`GetZoomLevels`), spread, bloom and recoil read them. A suppressor quiets the shot, hides the flash and is heard a third as far by bots. A magazine that gets smaller gives its extra rounds back.
+
+**Throwables:** the one thrown is chosen (T, or Use on it in the bag; `UThrowComponent::SelectThrowable`), else the first carried. Smoke leaves an `AIronveilAreaEffect` cloud (soft billboards, and spheres that block the Visibility channel bots see along, not bullets) for 20 s. A flashbang blinds everyone who can see it (`AIronveilCharacter::ApplyFlash`): the player's screen goes white and fades, bots hold their fire. An incendiary bursts where it lands into flames 4 m across for 8 s, burning everyone in them at 10 a second (`Damage.Type.Fire`, which like a blast ignores teams).
+
+**Later:** The inventory array moves to `FFastArraySerializer` for delta replication. Melee weapons need a swing animation first.
 
 ### Match and Game State
 
@@ -481,7 +496,7 @@ Tuning is config-driven: `[/Script/Ironveil.IronveilBotController]` in `DefaultG
     - Open ground gets cover, one chance a 46 m square where nothing stands within 14 m and about a fifth taken: outcrops on slopes and hills, wrecked cars and sandbag nests by the roads, broken brick walls, pump houses, haystacks and fallen trees in the fields. So the fields have something to run to every 50 to 70 m and still read as open.
     - Two more bamboo footbridges (over the lower river by the ship-breaking yard, and over the Padma from the brick fields' north road) cut the long ways round, and two low rises (above the crash site and between the village and the cantonment) roll the flattest fields.
   - The village (eight homes spaced well apart, yards, the haat, paddies with raised paths, ponds, bamboo footbridges over the Padma and the Jamuna), the cantonment (fence and gates, an old brick barracks and a newer concrete one, office, hangar, two bunkers, two watchtowers), the brick fields (two kilns of different sizes with chimneys, drying rows of their own lengths and heights, some roofed, and stacks of fired bricks, with wide lanes between) and the four-floor garment factory, the Sundarbans (mangroves, walkways on stilts, a 15 m tower, the forest office), the tea gardens (about 4,500 rows of bushes of varied length on the slopes with bare patches between the blocks, shade trees, three workers' homes each in its own colour, the factory, the hilltop manor), Old Town (five buildings round the clock tower square on its inner blocks, wide gaps and empty lots between them, the covered bazaar), the fort (walls with a wall-walk, towers, gate, hall), the ship-breaking yard (three beached hulls, two cut open with stairs inside, two different winch sheds), the port (about 120 containers in a third of the blocks, with open lanes and aprons between, cranes, a warehouse) and the Big Bridge (6 m over the river, ramps, piers, stalled traffic).
-  - About 6,800 trees, palms, mangroves, bushes and rocks by region; spawns for every mode (`FFA`, `TeamA`/`TeamB`, `Player`/`Bot`; the 39 free-for-all ones one to a 200 m square, at least 130 m apart, so nobody starts beside an enemy); about 850 pickups by the spec's loot tiers (respawning after 90 s in the elimination modes); invisible walls 32 m out to sea and along the land edges.
+  - About 6,800 trees, palms, mangroves, bushes and rocks by region; spawns for every mode (`FFA`, `TeamA`/`TeamB`, `Player`/`Bot`; the 39 free-for-all ones one to a 200 m square, at least 130 m apart, so nobody starts beside an enemy); about 280 pickups chosen by the kind of place and its tier (`ELootTheme` in `FIronveilMapKit::Loot`: homes keep pistols, shotguns, bandages and light gear; shops a bit of everything; the brick fields, factories and the ship-breaking yard shotguns, frags and incendiaries; the cantonment and the fort rifles, scopes and heavy armour; the relief camp mostly healing; the port's containers and warehouse ammunition, backpacks and attachments; the stranded ship's deck the rare things; every weapon with a box of its rounds; respawning after 90 s in the elimination modes); invisible walls 32 m out to sea and along the land edges.
 - **Map picture:** a 2048-pixel top-down map drawn by the commandlet (relief shading and 5 m contour lines, every fifth one stronger, water, roads, every footprint, trees), stored on `AIronveilMapInfo` with the place names, for the HUD's minimap and full map. A PNG copy is written to `Saved/BengalDelta_Map.png`.
 - **Navmesh:** built over the whole map in about 11 s; the commandlet checks paths from the brick fields over the bridge to Old Town, from the village to the cantonment and from Old Town to the port. `-NoNavigation` skips it for quick layout checks.
 - `ironveil.ViewFrom <X> <Y> <Z> <pitch> <yaw>` (test builds only) looks through a still camera there, for pictures of a map; it keeps screenshots working, unlike the debug camera. `ironveil.GoTo <X> <Y> [<yaw>]` stands the player on the ground there (single player), and `ironveil.AimAt [head|body]` puts the crosshair on the nearest living enemy's head or chest.
@@ -502,6 +517,7 @@ Tuning is config-driven: `[/Script/Ironveil.IronveilBotController]` in `DefaultG
 - **Test hook:** `ironveil.Lobby turn|fling|tap|emote|start|open|close|soon|mode|deployscreen` drives the screen in development builds.
 
 - **Scoreboard** (`UI/ScoreboardWidget`): every participant's eliminations, status (alive, out, or a placement) and ping, grouped by team or as one ranked list in free-for-all. The local player is outlined. The same widget is the in-match scoreboard, the lobby roster and the results table (the Scoreboard button). `AIronveilHUD::GatherScoreboard` builds the rows from the GameState, at most four times a second.
+- **Loot layer** (`UI/LootHUDWidget`, over the touch controls, fed by `AIronveilHUD::GatherLootView`): a small tag over each item lying within 9 m in sight (name and count over a detail line from `UI/ItemPresentation`: what a weapon takes, whether ammo or an attachment fits a weapon carried, what is left of armour and whether it beats yours, what healing does), in its category's colour (weapons amber, ammunition its calibre's colour, armour blue, healing green, throwables orange, attachments violet, backpacks tan), dimmed when nothing carried can use it, stacked upward where tags would overlap. The items within reach are listed beside the fire buttons to tap and take (on PC, E takes the first). Toasts at the left say what was just picked up or put on ("+30 5.56 mm", "Vest Lv3 on"), found by comparing what is carried and worn with the frame before.
 - **Inspection panel** (while spectating, bottom centre, 560 px): "Inspecting" with a Teammate or Enemy tag and the place in the list (2 / 4); the name in the team colour and the status (alive, knocked down); health as a bar and a number, or the red knock health while down; the weapon in hand and whether armour is worn, which anyone can see. For a teammate only, the armour bar and a row of supplies (magazine and reserve ammunition, healing, throwables, bag level) from `ClientTeamStatus`; for an enemy, "Supplies and ammunition are not visible". A change of player fades and slides the panel in over 0.3 s while the camera blends. PC shows the Aim / Fire hints; touch gets previous and next buttons either side of the panel, shown when there is more than one player to watch.
 - **Match timer:** beside the alive count while the match has a time limit, in red for the last 30 seconds.
 - **Shooting feedback** (`UIronveilHUDWidget`, fed by `AIronveilHUD`):
@@ -525,6 +541,7 @@ UI only reads gameplay state, through getters, the GameState and the controller'
 |---|---|---|
 | Theme | `UI/IronveilUIStyle` | Colour tokens, the type ramp (Hero, Display, Title, Heading, Number, Button, Body, Label, Caption) and builders for text, icons, panels, buttons, images and bars. Restyling the game is a change here |
 | Fonts and icons | `UI/IronveilUIResources`, `Content/UI/Fonts` | Rajdhani (display) and Barlow (body), plus one icon family from two fonts: the game's own action and weapon icons (`GameIcons.ttf`, U+F300 up) and Material Icons for menus and system buttons. They are loose TTF files loaded at runtime, like the engine's own Roboto, and staged with `DirectoriesToAlwaysStageAsUFS`. Licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+| Item models | `IronveilItems` commandlet → `Content/Items/Models` (`SM_Item_*`, `SM_Gun_*`) and `Content/Items/M_Item` | Every item built from boxes, tubes and domes at real size, coloured by vertex colours (alpha marks bare metal) |
 | Game icons | `Tools/BuildGameIconFont.py` → `Content/UI/Fonts/GameIcons.ttf` (`IronveilIcons::Fire` and on) | Our own pictograms, drawn in code in one style (solid white shapes, people with thick rounded limbs, weapons as side-on silhouettes): fire (a cartridge), scope, crouch (a helmeted soldier on one knee, rifle shouldered), jump (a leap), reload (a magazine in a turning arrow), medkit, pick up, swap, health, armour, sprint, rifle (with optic, vents and curved magazine), pistol, SMG, headshot, kill (a skull), prone (a soldier lying behind a rifle), grenade and backpack, in the style of the user's reference. Each weapon definition names its silhouette (`FWeaponPresentation::HudIcon`), shown on the touch weapon cards and the PC ammo panel. To change an icon, edit its drawing and rerun the tool |
 | Generated art | `UI/IronveilUIResources` | The damage vignette and arc, glows, fades, spinner, scope lens, red dot and touch-control art are textures generated in code at startup. There are no image assets for the UI |
 | Motion | `UI/IronveilUIMotion.h` | Easing and a small tween clock. Widgets animate render opacity and transforms in their tick: the menu intro, button presses, the countdown pop, kill-feed slides, hit-marker pops, the health damage trail and the results count-up |
@@ -607,9 +624,8 @@ The following are intentionally deferred:
 - Accounts
 - Persistence
 - Monetisation
-- Loot spawning and death boxes (Phase 5); map-placed pickups exist
-- Attachments
-- Projectile, melee and throwable weapons
+- Melee weapons (they need a swing animation) and projectile weapons
+- Separate sounds for the shotgun, DMR and sniper rifle (they share the rifle's)
 - Fire and reload animations while prone; a backpack worn on the back (the rifle would then sling over it; there is no model yet); recorded weapon sounds and per-surface impacts (physical materials on the battle-royale map)
 - Audio assets
 - VFX (Niagara)
@@ -626,7 +642,7 @@ The following are intentionally deferred:
 | Content | Phase 1 source | Production replacement |
 |---|---|---|
 | Input actions and bindings | `UIronveilInputConfig::CreateDefault` | Assign a `DA_InputConfig` asset on a Blueprint subclass of the controller |
-| Weapons, ammo, armour and the medkit | `Definitions/IronveilStarterDefinitions` (C++ classes) | Data-only Blueprint subclasses of `UWeaponDefinition`, `UAmmoDefinition`, `UArmorDefinition` and `UHealingDefinition` |
+| Weapons, ammo, armour, healing, throwables, attachments and backpacks | `Definitions/IronveilStarterDefinitions` (C++ classes) | Data-only Blueprint subclasses of `UWeaponDefinition`, `UAmmoDefinition`, `UArmorDefinition` and `UHealingDefinition` |
 | Pickups | `AIronveilItemPickup` actors placed in L_Arena by `IronveilArena` (and by `ATestRangeBlockout` on the test range) | The same actors placed by hand in an authored map |
 | Starting loadout, bot count, rules | Defaults on `AIronveilGameMode` | Blueprint subclass of the game mode, set as the default mode |
 | Frontend map | The test range (`Template_Default`) in the `Frontend` mode, also the startup map (`GameDefaultMap` with `LocalMapOptions=?game=Frontend`) | `/Game/Maps/L_Frontend` (set `FrontendMap` and `GameDefaultMap`) |
@@ -634,8 +650,9 @@ The following are intentionally deferred:
 | Bot decisions | `/Game/AI/ST_Bot`, generated by `IronveilBotBrain` | Edit the tree in the StateTree editor (then stop regenerating it) |
 | Characters | Epic's UE5 mannequins (Manny and Quinn) | A designed hero on the UE5 mannequin rig, in `AIronveilCharacter::BodyMeshes` |
 | Character animation | The crouch clips, movement blend spaces, montages and the body anim blueprint generated by `IronveilContent` (`Content/Characters/Animations`) from the mannequin's clips | Re-run the commandlet after changing it, or edit the generated blueprints in the editor (then stop regenerating them) |
-| Weapon models | Epic's sample rifle and pistol (`Content/Weapons`, from `Templates/TemplateResources/Standard/Weapons`); the SMG reuses the rifle | Real models in `FWeaponPresentation::WorldMesh` |
-| Other visuals | Engine basic shapes and materials (test range, armour, medkit and ammo pickups) | Authored meshes and materials |
+| Weapon models | Epic's sample rifle and pistol (`Content/Weapons`, from `Templates/TemplateResources/Standard/Weapons`); the SMG, shotgun, DMR and sniper rifle generated by `IronveilItems` and sized against the rifle | Real models in `FWeaponPresentation::WorldMesh` |
+| Item models | Generated by `IronveilItems` (`Content/Items`): ammunition boxes, helmets, vests, backpacks, healing, grenades, attachments | Authored meshes in `UItemDefinition::WorldModel` |
+| Other visuals | Engine basic shapes and materials (test range) | Authored meshes and materials |
 | Touch control art | Generated textures (`EIronveilUITexture::TouchDisc`, `TouchDiscPressed` and the stick textures: dark glass lenses with a crisp white rim and a soft outer shadow), with the game icons on the buttons at half the button's size | Designed button art in a Widget Blueprint layout of `UTouchHUDWidget` |
 | UI fonts | Rajdhani, Barlow, Material Icons and the generated game icon TTF files in `Content/UI/Fonts` | Any licensed fonts with the same file names, or imported font assets in a Widget Blueprint layout |
 
@@ -682,12 +699,14 @@ The animation assets, the weapon effects and sounds, the bots' StateTree, the ar
 "<UE>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\learning purposes\ironveil\Ironveil.uproject" -run=IronveilBotBrain -unattended -nullrhi
 "<UE>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\learning purposes\ironveil\Ironveil.uproject" -run=IronveilArena -unattended -nullrhi
 "<UE>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\learning purposes\ironveil\Ironveil.uproject" -run=IronveilMap -unattended -nullrhi
+"<UE>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\learning purposes\ironveil\Ironveil.uproject" -run=IronveilItems -unattended -nullrhi
 ```
 
 | Commandlet | Builds | Logs |
 |---|---|---|
 | `IronveilContent` | `Content/Weapons/Effects` (the shot effects' textures and materials), `Content/Weapons/Sounds` (the synthesized weapon sounds, their attenuation and voice limit), `Content/Characters/Animations` (crouch clips, movement blend spaces, montages, the body anim blueprint) | The clips' measured speeds, the left-hand grips, each blueprint's compile result |
 | `IronveilBotBrain` | `Content/AI/ST_Bot` | The StateTree compile result |
+| `IronveilItems` | `Content/Items` (every item's model and the guns the rifle does not cover, and `M_Item`) | Each model's triangles and size; the rifle's bounds the guns are sized against |
 | `IronveilArena` | `Content/Maps/L_Arena` (layout, spawns, pickups, navmesh) | What it placed and whether each navigation check found a path |
 | `IronveilMap` (`-StarterContent=<folder>` to read the photographs afresh) | `Content/Maps/L_BengalDelta`, `Content/Maps/L_Lobby` and `Content/Maps/BengalDelta` (art, photographs, plants, terrain, roads, map picture, the lobby's ground) | Mesh triangle counts, buildings, containers, tea rows, plants, instances and pickups placed, the ground cover's share of the map, the navigation checks |
 
@@ -829,8 +848,10 @@ A packaged `IronveilServer` needs Unreal built from source. The launcher engine 
 | Switch weapon | `Q`, mouse wheel, `1` / `2` | Right shoulder (RB) |
 | Put the weapon in hand away (free hands) | Its number key (`1` / `2`) | - |
 | Swap for a weapon pickup | `E` | B |
-| Heal (use a medkit) | `H` | D-pad up |
+| Heal (the item that helps most) | `H` | D-pad up |
+| Take the nearest item | `E` | B |
 | Grenade (hold to aim, let go to throw) | `G` | D-pad left |
+| Next kind of grenade (frag, smoke, flash, incendiary) | `T` | - |
 | Backpack screen | `I` | D-pad down |
 | Scoreboard | `Tab` (hold) | View (toggle) |
 | Spectating: next / previous player | Fire / Aim | Right / left trigger |

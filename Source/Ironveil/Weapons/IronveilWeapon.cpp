@@ -24,6 +24,7 @@
 #include "Perception/AISense_Hearing.h"
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
+#include "Items/AttachmentDefinition.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/WeaponDefinition.h"
 #include "Weapons/WeaponEffects.h"
@@ -175,6 +176,7 @@ void AIronveilWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AIronveilWeapon, DefinitionClass);
+	DOREPLIFETIME(AIronveilWeapon, Attachments);
 	DOREPLIFETIME_CONDITION(AIronveilWeapon, WeaponState, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(AIronveilWeapon, ServerAmmo, COND_OwnerOnly);
 }
@@ -182,9 +184,144 @@ void AIronveilWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 void AIronveilWeapon::InitializeFromDefinition(TSubclassOf<UWeaponDefinition> InDefinition)
 {
 	DefinitionClass = InDefinition;
-	if (const UWeaponDefinition* Definition = GetDefinition())
+	if (GetDefinition())
 	{
-		SetMagazineAmmo(Definition->Firing.MagazineSize);
+		SetMagazineAmmo(GetMagazineSize());
+	}
+}
+
+void AIronveilWeapon::SetAttachments(const TArray<TSubclassOf<UAttachmentDefinition>>& NewAttachments)
+{
+	if (!HasAuthority() || NewAttachments == Attachments)
+	{
+		return;
+	}
+	Attachments = NewAttachments;
+	// A magazine taken off: the rounds that no longer fit go back to the inventory.
+	const UWeaponDefinition* Definition = GetDefinition();
+	const int32 Extra = MagazineAmmo - GetMagazineSize();
+	if (Definition && Extra > 0)
+	{
+		SetMagazineAmmo(GetMagazineSize());
+		if (UEquipmentComponent* Equipment = GetEquipment())
+		{
+			Equipment->ReturnReserveAmmo(Definition->AmmoType, Extra);
+		}
+	}
+	OnRep_Attachments();
+}
+
+const UAttachmentDefinition* AIronveilWeapon::GetAttachment(EAttachmentSlot Slot) const
+{
+	for (const TSubclassOf<UAttachmentDefinition>& Attachment : Attachments)
+	{
+		const UAttachmentDefinition* Definition = Attachment ? GetDefault<UAttachmentDefinition>(Attachment) : nullptr;
+		if (Definition && Definition->Slot == Slot)
+		{
+			return Definition;
+		}
+	}
+	return nullptr;
+}
+
+float AIronveilWeapon::AttachmentProduct(float UAttachmentDefinition::*Multiplier) const
+{
+	float Product = 1.f;
+	for (const TSubclassOf<UAttachmentDefinition>& Attachment : Attachments)
+	{
+		if (const UAttachmentDefinition* Definition = Attachment ? GetDefault<UAttachmentDefinition>(Attachment) : nullptr)
+		{
+			Product *= Definition->*Multiplier;
+		}
+	}
+	return Product;
+}
+
+int32 AIronveilWeapon::GetMagazineSize() const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	if (!Definition)
+	{
+		return 0;
+	}
+	return FMath::Max(FMath::RoundToInt(Definition->Firing.MagazineSize * AttachmentProduct(&UAttachmentDefinition::MagazineMultiplier)), 1);
+}
+
+const TArray<float>& AIronveilWeapon::GetZoomLevels() const
+{
+	static const TArray<float> NoZoom;
+	const UAttachmentDefinition* Sight = GetAttachment(EAttachmentSlot::Sight);
+	if (Sight && Sight->ZoomLevels.Num() > 0)
+	{
+		return Sight->ZoomLevels;
+	}
+	const UWeaponDefinition* Definition = GetDefinition();
+	return Definition ? Definition->Presentation.ScopeZoomLevels : NoZoom;
+}
+
+bool AIronveilWeapon::IsSuppressed() const
+{
+	const UAttachmentDefinition* Muzzle = GetAttachment(EAttachmentSlot::Muzzle);
+	return Muzzle && Muzzle->bSuppressor;
+}
+
+void AIronveilWeapon::OnRep_Attachments()
+{
+	// The magazine on the owner's screen follows a changed size at once; the server's ammo state confirms it.
+	if (!HasAuthority() && MagazineAmmo > GetMagazineSize())
+	{
+		SetMagazineAmmo(GetMagazineSize());
+	}
+	ApplyAttachmentModels();
+}
+
+void AIronveilWeapon::ApplyAttachmentModels()
+{
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	for (UStaticMeshComponent* Mesh : AttachmentMeshes)
+	{
+		if (Mesh)
+		{
+			Mesh->DestroyComponent();
+		}
+	}
+	AttachmentMeshes.Reset();
+	const UStaticMesh* Model = WeaponMesh->GetStaticMesh();
+	if (!Model)
+	{
+		return;
+	}
+	// Mount points from the model's bounds: the barrel runs along +Y from the grip at the pivot.
+	const FBox Bounds = Model->GetBoundingBox();
+	const float Length = Bounds.Max.Y;
+	for (const TSubclassOf<UAttachmentDefinition>& Attachment : Attachments)
+	{
+		const UAttachmentDefinition* Definition = Attachment ? GetDefault<UAttachmentDefinition>(Attachment) : nullptr;
+		UStaticMesh* Mounted = Definition ? Definition->MountedModel.LoadSynchronous() : nullptr;
+		if (!Mounted)
+		{
+			continue;
+		}
+		FVector Spot;
+		switch (Definition->Slot)
+		{
+		case EAttachmentSlot::Sight: Spot = FVector(0.f, Length * 0.3f, Bounds.Max.Z); break;
+		case EAttachmentSlot::Muzzle: Spot = LocalMuzzle; break;
+		case EAttachmentSlot::Grip: Spot = FVector(0.f, Length * 0.55f, Bounds.Min.Z * 0.35f); break;
+		default: continue;
+		}
+		UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(this);
+		Mesh->SetStaticMesh(Mounted);
+		IronveilPlaceholderArt::MakeCosmetic(Mesh);
+		Mesh->SetupAttachment(WeaponMesh);
+		// The attachment models are built lying along X; on the weapon they run along its barrel (+Y).
+		Mesh->SetRelativeLocationAndRotation(Spot, FRotator(0.f, 90.f, 0.f));
+		Mesh->SetVisibility(WeaponMesh->IsVisible());
+		Mesh->RegisterComponent();
+		AttachmentMeshes.Add(Mesh);
 	}
 }
 
@@ -505,7 +642,7 @@ void AIronveilWeapon::FireShot()
 	// Bloom is added after the shot so the first round of a burst always uses the base spread.
 	AddBloom();
 	ApplyRecoil();
-	PlaySoundAt(Definition->Presentation.FireSound, GetMuzzleLocation());
+	PlayFireSound();
 	PlayFireMotion();
 }
 
@@ -585,7 +722,8 @@ void AIronveilWeapon::PlayFireMotion()
 
 void AIronveilWeapon::ShowMuzzleFlash()
 {
-	if (!WeaponMesh->IsVisible() || !MuzzleFlashTop->GetMaterial(0))
+	// A suppressor hides the flash.
+	if (!WeaponMesh->IsVisible() || !MuzzleFlashTop->GetMaterial(0) || IsSuppressed())
 	{
 		return;
 	}
@@ -636,7 +774,8 @@ void AIronveilWeapon::ResolveShot(const FWeaponFireContext& Context)
 	MulticastShotCosmetics(Context.ViewOrigin, Context.AimDirection, Context.SpreadDegrees, Context.Seed);
 
 	// Gunfire carries: bots within hearing range turn toward it and come to look (AIronveilBotController).
-	UAISense_Hearing::ReportNoiseEvent(this, Context.ViewOrigin, /*Loudness*/ 1.f, OwningCharacter.Get());
+	// A suppressed shot is heard from about a third as far.
+	UAISense_Hearing::ReportNoiseEvent(this, Context.ViewOrigin, /*Loudness*/ IsSuppressed() ? 0.35f : 1.f, OwningCharacter.Get());
 }
 
 bool AIronveilWeapon::ServerFireShot_Validate(const FWeaponShotRequest& Request)
@@ -697,7 +836,7 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	}
 
 	AddBloom();
-	PlaySoundAt(Definition->Presentation.FireSound, GetMuzzleLocation());
+	PlayFireSound();
 	// A listen-server host sees the remote shooter's motion from here.
 	PlayFireMotion();
 }
@@ -790,10 +929,7 @@ void AIronveilWeapon::MulticastShotCosmetics_Implementation(FVector_NetQuantize1
 	// Without authority this only traces for cosmetics; no damage is applied.
 	ExecuteShot(Context);
 
-	if (const UWeaponDefinition* Definition = GetDefinition())
-	{
-		PlaySoundAt(Definition->Presentation.FireSound, GetMuzzleLocation());
-	}
+	PlayFireSound();
 	PlayFireMotion();
 }
 
@@ -827,7 +963,9 @@ float AIronveilWeapon::GetCurrentSpread() const
 
 	const FWeaponAccuracyStats& Accuracy = Definition->Accuracy;
 	const AIronveilCharacter* Character = OwningCharacter.Get();
-	float Spread = (Character && Character->IsAiming()) ? Accuracy.AimSpread : Accuracy.HipSpread;
+	float Spread = (Character && Character->IsAiming())
+		? Accuracy.AimSpread * AttachmentProduct(&UAttachmentDefinition::AimSpreadMultiplier)
+		: Accuracy.HipSpread * AttachmentProduct(&UAttachmentDefinition::HipSpreadMultiplier);
 
 	if (Character)
 	{
@@ -856,7 +994,8 @@ void AIronveilWeapon::AddBloom()
 {
 	if (const UWeaponDefinition* Definition = GetDefinition())
 	{
-		CurrentBloom = FMath::Min(CurrentBloom + Definition->Accuracy.BloomPerShot, Definition->Accuracy.MaxBloom);
+		const float Bloom = Definition->Accuracy.BloomPerShot * AttachmentProduct(&UAttachmentDefinition::BloomMultiplier);
+		CurrentBloom = FMath::Min(CurrentBloom + Bloom, Definition->Accuracy.MaxBloom);
 	}
 }
 
@@ -876,12 +1015,14 @@ void AIronveilWeapon::ApplyRecoil()
 
 	// Set directly so legacy input scaling can never flip or multiply the kick; the camera manager clamps pitch.
 	FRotator ControlRotation = PlayerController->GetControlRotation();
-	ControlRotation.Pitch += Recoil.PitchPerShot * Scale;
-	ControlRotation.Yaw += FMath::FRandRange(-Recoil.YawRange, Recoil.YawRange) * Scale;
+	const float Pitch = Recoil.PitchPerShot * AttachmentProduct(&UAttachmentDefinition::RecoilPitchMultiplier);
+	const float YawRange = Recoil.YawRange * AttachmentProduct(&UAttachmentDefinition::RecoilYawMultiplier);
+	ControlRotation.Pitch += Pitch * Scale;
+	ControlRotation.Yaw += FMath::FRandRange(-YawRange, YawRange) * Scale;
 	PlayerController->SetControlRotation(ControlRotation);
 
 	// The view's kick follows the weapon's: the pistol's jump is a full kick, the rifle's about two thirds.
-	Character->AddFireKick(FMath::Clamp(Recoil.PitchPerShot * FireKickPerRecoilDegree, 0.f, 1.f) * Scale);
+	Character->AddFireKick(FMath::Clamp(Pitch * FireKickPerRecoilDegree, 0.f, 1.f) * Scale);
 }
 
 bool AIronveilWeapon::CanReload() const
@@ -889,7 +1030,7 @@ bool AIronveilWeapon::CanReload() const
 	const UWeaponDefinition* Definition = GetDefinition();
 	return Definition
 		&& WeaponState == EWeaponState::Idle
-		&& MagazineAmmo < Definition->Firing.MagazineSize
+		&& MagazineAmmo < GetMagazineSize()
 		&& GetReserveAmmo() > 0;
 }
 
@@ -960,7 +1101,7 @@ void AIronveilWeapon::FinishReload()
 
 	// Ammo moves out of the inventory only when the reload completes, so interrupted reloads cost nothing.
 	// The owning client predicts the refill; the server's ammo state corrects it if it differs.
-	const int32 Needed = Definition->Firing.MagazineSize - MagazineAmmo;
+	const int32 Needed = GetMagazineSize() - MagazineAmmo;
 	if (HasAuthority())
 	{
 		if (UEquipmentComponent* Equipment = GetEquipment())
@@ -1064,7 +1205,15 @@ void AIronveilWeapon::PlaySound(const TSoftObjectPtr<USoundBase>& Sound) const
 	PlaySoundAt(Sound, WeaponMesh->GetComponentLocation());
 }
 
-void AIronveilWeapon::PlaySoundAt(const TSoftObjectPtr<USoundBase>& Sound, const FVector& Location) const
+void AIronveilWeapon::PlayFireSound() const
+{
+	if (const UWeaponDefinition* Definition = GetDefinition())
+	{
+		PlaySoundAt(Definition->Presentation.FireSound, GetMuzzleLocation(), IsSuppressed() ? 0.35f : 1.f);
+	}
+}
+
+void AIronveilWeapon::PlaySoundAt(const TSoftObjectPtr<USoundBase>& Sound, const FVector& Location, float Volume) const
 {
 	if (!ShouldPlayCosmetics() || Sound.IsNull())
 	{
@@ -1076,7 +1225,7 @@ void AIronveilWeapon::PlaySoundAt(const TSoftObjectPtr<USoundBase>& Sound, const
 	if (USoundBase* LoadedSound = Sound.LoadSynchronous())
 	{
 		const float Pitch = FMath::FRandRange(1.f - SoundPitchVariation, 1.f + SoundPitchVariation);
-		UGameplayStatics::PlaySoundAtLocation(this, LoadedSound, Location, 1.f, Pitch);
+		UGameplayStatics::PlaySoundAtLocation(this, LoadedSound, Location, Volume, Pitch);
 	}
 }
 

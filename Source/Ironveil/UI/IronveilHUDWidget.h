@@ -78,6 +78,9 @@ struct FIronveilHUDViewData
 	/** Facing something vaultable within reach: a jump now goes over or through it. */
 	bool bCanVault = false;
 
+	/** A flashbang's white-out: 1 blinded, fading to 0. */
+	float FlashAmount = 0.f;
+
 	bool bAiming = false;
 	bool bSprinting = false;
 	/** Crouched but not lying down. */
@@ -302,6 +305,10 @@ private:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> DamageVignette;
+
+	/** A flashbang's white-out over the whole screen. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> FlashOverlay;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> DamageIndicator;

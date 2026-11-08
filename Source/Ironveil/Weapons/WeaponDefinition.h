@@ -276,4 +276,12 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Weapon")
 	FWeaponPresentation Presentation;
+
+	/** The attachment slots it has (IronveilAttachments::Bit of each EAttachmentSlot). */
+	UPROPERTY(EditDefaultsOnly, Category = "Attachments")
+	uint8 AttachmentSlots = 0;
+
+	/** The strongest sight it takes (a pistol a red dot, a sniper rifle an 8x). */
+	UPROPERTY(EditDefaultsOnly, Category = "Attachments", meta = (ClampMin = "1.0"))
+	float MaxSightZoom = 4.f;
 };

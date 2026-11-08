@@ -14,6 +14,9 @@ class AIronveilMapInfo;
 class AIronveilLootBox;
 class UBagScreenWidget;
 class ULootBoxWidget;
+class ULootHUDWidget;
+class AIronveilItemPickup;
+struct FLootHUDView;
 class UFullMapWidget;
 class UItemDefinition;
 class UMapHUDWidget;
@@ -61,7 +64,9 @@ public:
 		StopRevive,
 		Revive,
 		OpenLootBox,
-		SwapPickup
+		SwapPickup,
+		/** An item in reach that walking over did not take (by the player's auto-loot choices). */
+		TakePickup
 	};
 	EInteraction FindInteraction(const AIronveilCharacter& Character, AIronveilLootBox*& OutBox, FText& OutCaption) const;
 
@@ -97,6 +102,14 @@ private:
 	FBagView GatherBagView() const;
 	void CloseBag();
 	void HandleLootTake(int32 Index);
+	/** Labels over the items nearby and the list of those in reach. */
+	FLootHUDView GatherLootView() const;
+	void HandleNearbyTake(AIronveilItemPickup* Pickup);
+	/**
+	 * Toasts for what was just picked up or put on, found by comparing what the player carries and wears with the
+	 * last frame (on the owner's screen; the server never says).
+	 */
+	void UpdatePickupToasts();
 	void UpdateLootBox(const FIronveilHUDViewData& Data);
 	FMapView GatherMapView() const;
 	void CloseFullMap();
@@ -149,6 +162,14 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ULootBoxWidget> LootWidget;
+
+	/** Over the HUD and the touch controls: item labels, the nearby list and pickup toasts. */
+	UPROPERTY(Transient)
+	TObjectPtr<ULootHUDWidget> LootLayer;
+
+	/** What the local player carried and wore last frame, for the toasts; unset until they have a body. */
+	TMap<TObjectPtr<UClass>, int32> LastCarried;
+	TWeakObjectPtr<APawn> LastCarriedPawn;
 
 	TWeakObjectPtr<AIronveilLootBox> OpenBox;
 

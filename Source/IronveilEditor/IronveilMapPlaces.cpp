@@ -95,7 +95,7 @@ namespace
 	 * behind, high windows, a curved (Barrel) or pitched roof, crates inside and loot.
 	 */
 	void BigShed(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, float W, float D, float H, EMapSurface Walls, EMapSurface Roof, float DoorWidth, float DoorHeight,
-		bool bBarrel, ELootTier Loot, int32 LootSpots, int32 Seed)
+		bool bBarrel, ELootTier Loot, int32 LootSpots, int32 Seed, ELootTheme Theme = ELootTheme::Auto)
 	{
 		FRandomStream Random(Seed);
 		float Lowest = 0.f;
@@ -175,7 +175,7 @@ namespace
 		}
 		for (int32 Spot = 0; Spot < LootSpots; ++Spot)
 		{
-			Kit.Loot(Frame.World(FVector(Random.FRandRange(-W * 0.42f, W * 0.42f), Random.FRandRange(-D * 0.4f, D * 0.4f), 0.f)), Loot, Random);
+			Kit.Loot(Frame.World(FVector(Random.FRandRange(-W * 0.42f, W * 0.42f), Random.FRandRange(-D * 0.4f, D * 0.4f), 0.f)), Loot, Random, Theme);
 		}
 	}
 
@@ -337,7 +337,7 @@ namespace
 			Kit.Footprint(P, FVector2D(1.6, 1.3), Yaw, FLinearColor(0.7f, 0.55f, 0.35f));
 			if (Stall % 3 == 0)
 			{
-				Kit.Loot(Base + FVector(0.f, 0.f, 0.f), ELootTier::Basic, Random);
+				Kit.Loot(Base, ELootTier::Basic, Random, ELootTheme::Commercial);
 			}
 		}
 
@@ -533,7 +533,7 @@ namespace
 			Spec.Seed = 3100;
 			Building(Kit, Spec);
 		}
-		BigShed(Kit, FVector2D(530.0, 1262.0), FaceNorth, 4000.f, 2500.f, 1000.f, EMapSurface::TinGrey, EMapSurface::TinGrey, 1400.f, 750.f, true, ELootTier::Best, 4, 3200);
+		BigShed(Kit, FVector2D(530.0, 1262.0), FaceNorth, 4000.f, 2500.f, 1000.f, EMapSurface::TinGrey, EMapSurface::TinGrey, 1400.f, 750.f, true, ELootTier::Best, 4, 3200, ELootTheme::Military);
 		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(520.0, 1262.0)), 0.f, false, 3201);
 		Vehicle(Kit, Kit.Geography.GroundAt(FVector2D(420.0, 1290.0)), 75.f, false, 3202);
 		Bunker(Kit, FVector2D(330.0, 1245.0), FaceSouth, 3300);
@@ -582,8 +582,8 @@ namespace
 			Kit.Mesh(EMapMesh::Chimney, FTransform(FRotator::ZeroRotator, Frame.World(FVector(0.f, 0.f, -40.f))), EMapCollision::Block, EMapCull::Never);
 			Kit.Footprint(P, FVector2D(W, D) / 200.0, Yaw, FLinearColor(0.58f, 0.34f, 0.26f));
 			Kit.Marks.AddDot(P, 2.5f, FLinearColor(0.3f, 0.15f, 0.1f));
-			Kit.Loot(Frame.World(FVector(-W * 0.3f, -D * 0.25f, 0.f)), ELootTier::Medium, Random);
-			Kit.Loot(Frame.World(FVector(W * 0.3f, D * 0.25f, 0.f)), ELootTier::Medium, Random);
+			Kit.Loot(Frame.World(FVector(-W * 0.3f, -D * 0.25f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
+			Kit.Loot(Frame.World(FVector(W * 0.3f, D * 0.25f, 0.f)), ELootTier::Medium, Random, ELootTheme::Industrial);
 		}
 		// Green bricks drying in waist-high rows and fired bricks in square stacks, scattered with wide lanes between:
 		// cover to crouch behind that can be seen and shot over. Every row has its own length and height and only some
@@ -636,7 +636,7 @@ namespace
 			}
 			Kit.Box(Frame, EMapSurface::TinRust, FVector(0.f, 0.f, 310.f), FVector(1300.f, 700.f, 6.f), FQuat(FVector::ForwardVector, 0.1f));
 			Kit.Footprint(P, FVector2D(6.5, 3.5), FaceNorth, RoofColor(EMapSurface::TinRust));
-			Kit.Loot(Base, ELootTier::Medium, Random);
+			Kit.Loot(Base, ELootTier::Medium, Random, ELootTheme::Industrial);
 		}
 		// The garment factory: four open floors of work tables, stairs to the roof.
 		FBuildingSpec Factory;
@@ -653,6 +653,7 @@ namespace
 		Factory.bWorkTables = true;
 		Factory.bRoofTanks = true;
 		Factory.Loot = ELootTier::Medium;
+		Factory.LootTheme = ELootTheme::Industrial;
 		Factory.LootSpotsPerFloor = 3;
 		Factory.Seed = 3500;
 		Building(Kit, Factory);
@@ -701,6 +702,7 @@ namespace
 		Factory.Roof = EMapSurface::TinRed;
 		Factory.RoofKind = FBuildingSpec::ERoof::Gable;
 		Factory.Loot = ELootTier::Medium;
+		Factory.LootTheme = ELootTheme::Industrial;
 		Factory.LootSpotsPerFloor = 3;
 		Factory.bWorkTables = true;
 		Factory.Seed = 3700;
@@ -997,6 +999,7 @@ namespace
 		Hall.RoofKind = FBuildingSpec::ERoof::Flat;
 		Hall.bRoofAccess = true;
 		Hall.Loot = ELootTier::Good;
+		Hall.LootTheme = ELootTheme::Military;
 		Hall.LootSpotsPerFloor = 2;
 		Hall.Seed = 3800;
 		Hall.MapColor = RoofColor(EMapSurface::BrickRed);
@@ -1009,7 +1012,7 @@ namespace
 		}
 		for (int32 Spot = 0; Spot < 4; ++Spot)
 		{
-			Kit.Loot(Kit.Geography.GroundAt(Center + FVector2D(Random.FRandRange(-50.0, 50.0), Random.FRandRange(-40.0, 40.0))), ELootTier::Medium, Random);
+			Kit.Loot(Kit.Geography.GroundAt(Center + FVector2D(Random.FRandRange(-50.0, 50.0), Random.FRandRange(-40.0, 40.0))), ELootTier::Medium, Random, ELootTheme::Military);
 		}
 	}
 
@@ -1047,13 +1050,13 @@ namespace
 				// Inside the cut: stairs from the bottom floor to the half deck, and loot on both.
 				const FMapFrame Frame(Transform);
 				Stairs(Kit, Frame, FVector(-1000.f, 255.f, 60.f), 740.f, 110.f, EMapSurface::RustDark);
-				Kit.Loot(Frame.World(FVector(500.f, -300.f, 60.f)), ELootTier::Good, Random);
-				Kit.Loot(Frame.World(FVector(-500.f, -500.f, 800.f)), ELootTier::Good, Random);
-				Kit.Loot(Frame.World(FVector(600.f, -500.f, 800.f)), ELootTier::Good, Random);
+				Kit.Loot(Frame.World(FVector(500.f, -300.f, 60.f)), ELootTier::Good, Random, ELootTheme::Industrial);
+				Kit.Loot(Frame.World(FVector(-500.f, -500.f, 800.f)), ELootTier::Good, Random, ELootTheme::Industrial);
+				Kit.Loot(Frame.World(FVector(600.f, -500.f, 800.f)), ELootTier::Good, Random, ELootTheme::Industrial);
 			}
 			else
 			{
-				Kit.Loot(Kit.Geography.GroundAt(Hull.Center + FVector2D(14.0, 0.0)), ELootTier::Good, Random);
+				Kit.Loot(Kit.Geography.GroundAt(Hull.Center + FVector2D(14.0, 0.0)), ELootTier::Good, Random, ELootTheme::Industrial);
 			}
 		}
 		// Scrap: cut plates in heaps, a few big hull sections standing on the mud, winch sheds.
@@ -1101,6 +1104,7 @@ namespace
 			Spec.Roof = Shed == 0 ? EMapSurface::TinRust : EMapSurface::TinBlue;
 			Spec.RoofKind = FBuildingSpec::ERoof::Shed;
 			Spec.Loot = ELootTier::Good;
+			Spec.LootTheme = ELootTheme::Industrial;
 			Spec.LootSpotsPerFloor = 2;
 			Spec.Seed = 3900 + Shed;
 			Spec.MapColor = RoofColor(Spec.Roof);
@@ -1189,17 +1193,17 @@ namespace
 				}
 				if (Random.FRand() < 0.12f)
 				{
-					Kit.Loot(Base + FVector(0.f, 0.f, Height * 259.f), ELootTier::Medium, Random);
+					Kit.Loot(Base + FVector(0.f, 0.f, Height * 259.f), ELootTier::Medium, Random, ELootTheme::Warehouse);
 				}
 				else if (Random.FRand() < 0.1f)
 				{
-					Kit.Loot(Kit.Geography.GroundAt(P + FVector2D(0.0, Slot < 4 ? -2.2 : 4.7)), ELootTier::Medium, Random);
+					Kit.Loot(Kit.Geography.GroundAt(P + FVector2D(0.0, Slot < 4 ? -2.2 : 4.7)), ELootTier::Medium, Random, ELootTheme::Warehouse);
 				}
 				}
 			}
 		}
 		UE_LOG(LogIronveilContent, Display, TEXT("Port: %d containers."), Containers);
-		BigShed(Kit, FVector2D(1560.0, 640.0), FaceSouth, 5000.f, 3000.f, 900.f, EMapSurface::TinGrey, EMapSurface::TinBlue, 1000.f, 600.f, false, ELootTier::Medium, 5, 4600);
+		BigShed(Kit, FVector2D(1560.0, 640.0), FaceSouth, 5000.f, 3000.f, 900.f, EMapSurface::TinGrey, EMapSurface::TinBlue, 1000.f, 600.f, false, ELootTier::Medium, 5, 4600, ELootTheme::Warehouse);
 		for (int32 Index = 0; Index < 3; ++Index)
 		{
 			const FVector2D P(1420.0 + Index * 90.0, 600.0 + Random.FRandRange(-20.0, 20.0));

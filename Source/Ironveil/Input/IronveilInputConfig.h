@@ -97,6 +97,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> Throw;
 
+	/** Chooses the next kind of grenade carried (frag, smoke, flash, incendiary). */
+	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
+	TObjectPtr<UInputAction> NextThrowable;
+
 	/** Opens or closes the backpack screen. */
 	UPROPERTY(EditDefaultsOnly, Category = "Input|Actions")
 	TObjectPtr<UInputAction> Bag;

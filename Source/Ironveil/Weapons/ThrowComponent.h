@@ -35,9 +35,14 @@ public:
 	/** From the cock to the end of the throw: the throwing arm is busy (the left hand leaves the weapon's grip). */
 	bool IsThrowPoseActive() const;
 
-	/** The first throwable carried (owning client and server), and how many. */
+	/** The throwable chosen (or the first carried when none is), on the owning client and the server, and how many. */
 	TSubclassOf<UThrowableDefinition> GetCarriedThrowable() const;
 	int32 GetCarriedCount() const;
+
+	/** Chooses which carried throwable the next throw uses (the bag's Ready, or cycling with a key). */
+	void SelectThrowable(TSubclassOf<UThrowableDefinition> Throwable);
+	/** The next kind carried after the one chosen, in the game's item order. */
+	void SelectNextThrowable();
 
 	/**
 	 * Where a throw made now would leave the hand and how fast, for the carried throwable: from beside the throwing
@@ -49,6 +54,8 @@ public:
 
 	/** Seconds from the throw to the blast, for the predicted flight. */
 	float GetFuseSeconds() const;
+	/** The carried throwable bursts where it first lands (the arc then ends there). */
+	bool BurstsOnImpact() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -67,6 +74,9 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerSetAiming(bool bNewAiming);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSelectThrowable(TSubclassOf<UThrowableDefinition> Throwable);
 
 	UFUNCTION(Server, Reliable)
 	void ServerThrow(FVector_NetQuantize Start, FVector_NetQuantizeNormal Direction);
@@ -95,6 +105,9 @@ private:
 	/** How long the throw's arm movement lasts after release. */
 	UPROPERTY(EditDefaultsOnly, Category = "Throw", meta = (ClampMin = "0.0", Units = "s"))
 	float ThrowPoseSeconds = 0.55f;
+
+	/** The kind chosen to throw next, on the owner and the server. */
+	TSubclassOf<UThrowableDefinition> SelectedThrowable;
 
 	bool bAiming = false;
 	double ThrowPoseUntil = 0.0;

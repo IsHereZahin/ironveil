@@ -1,6 +1,7 @@
 #include "UI/LootBoxWidget.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Characters/IronveilCharacter.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
@@ -19,6 +20,7 @@
 #include "Items/ItemDefinition.h"
 #include "Items/ThrowableDefinition.h"
 #include "UI/IronveilUIResources.h"
+#include "UI/ItemPresentation.h"
 #include "UI/IronveilUIStyle.h"
 #include "Weapons/WeaponDefinition.h"
 
@@ -28,35 +30,6 @@ namespace
 {
 	constexpr float PanelWidth = 560.f;
 	constexpr float RowHeight = 58.f;
-
-	TCHAR GlyphFor(const UItemDefinition& Item)
-	{
-		if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(&Item))
-		{
-			return IronveilIcons::ForWeapon(Weapon->Presentation.HudIcon);
-		}
-		if (Item.IsA<UAmmoDefinition>())
-		{
-			return IronveilIcons::Fire;
-		}
-		if (Item.IsA<UHealingDefinition>())
-		{
-			return IronveilIcons::Medkit;
-		}
-		if (Item.IsA<UThrowableDefinition>())
-		{
-			return IronveilIcons::Grenade;
-		}
-		if (Item.IsA<UBackpackDefinition>())
-		{
-			return IronveilIcons::Backpack;
-		}
-		if (Item.IsA<UArmorDefinition>())
-		{
-			return IronveilIcons::Shield;
-		}
-		return IronveilIcons::PickUp;
-	}
 
 	USizeBox* Sized(UWidgetTree* Tree, UWidget* Child, float Width, float Height)
 	{
@@ -135,8 +108,9 @@ void ULootBoxWidget::BuildLayout()
 	AddToCanvas(Safe, Sized(WidgetTree, Panel, PanelWidth, 0.f), FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
 }
 
-void ULootBoxWidget::Refresh(const FString& FallenName, const TArray<FItemGrant>& Contents)
+void ULootBoxWidget::Refresh(const FString& FallenName, const TArray<FItemGrant>& Contents, const AIronveilCharacter* InViewer)
 {
+	Viewer = InViewer;
 	using namespace IronveilUIStyle;
 	if (Title)
 	{
@@ -165,9 +139,18 @@ void ULootBoxWidget::Refresh(const FString& FallenName, const TArray<FItemGrant>
 			continue;
 		}
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(Sized(WidgetTree, MakeIcon(WidgetTree, GlyphFor(*Item), 30.f, TextColor), 64.f, RowHeight));
+		UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(Sized(WidgetTree, MakeIcon(WidgetTree, IronveilItemPresentation::GetGlyph(*Item), 30.f,
+			IronveilItemPresentation::GetAccent(*Item)), 64.f, RowHeight));
 		IconSlot->SetVerticalAlignment(VAlign_Center);
-		UHorizontalBoxSlot* NameSlot = Row->AddChildToHorizontalBox(MakeText(WidgetTree, Item->DisplayName, ETextStyle::Label, TextColor));
+		// The name over what is left of it (armour) or what it is for.
+		UVerticalBox* Texts = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		Texts->AddChildToVerticalBox(MakeText(WidgetTree, Item->DisplayName, ETextStyle::Label, TextColor));
+		const FText Detail = IronveilItemPresentation::GetDetail(Entry, Viewer.Get());
+		if (!Detail.IsEmpty())
+		{
+			Texts->AddChildToVerticalBox(MakeText(WidgetTree, Detail, ETextStyle::Caption, MutedTextColor));
+		}
+		UHorizontalBoxSlot* NameSlot = Row->AddChildToHorizontalBox(Texts);
 		NameSlot->SetVerticalAlignment(VAlign_Center);
 		NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		UHorizontalBoxSlot* CountSlot = Row->AddChildToHorizontalBox(MakeText(WidgetTree, FText::Format(LOCTEXT("Count", "x{0}"), FText::AsNumber(Entry.Count)), ETextStyle::NumberSmall, MutedTextColor));

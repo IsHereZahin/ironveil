@@ -397,22 +397,20 @@ void AIronveilCharacter::AddFireKick(float Strength)
 float AIronveilCharacter::GetScopeZoom() const
 {
 	const AIronveilWeapon* Weapon = IsViewedInFirstPerson() ? Equipment->GetActiveWeapon() : nullptr;
-	const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
-	if (!Definition || Definition->Presentation.ScopeZoomLevels.IsEmpty())
+	const TArray<float>* Levels = Weapon ? &Weapon->GetZoomLevels() : nullptr;
+	if (!Levels || Levels->IsEmpty())
 	{
 		return 1.f;
 	}
-	const TArray<float>& Levels = Definition->Presentation.ScopeZoomLevels;
-	return FMath::Max(Levels[ScopeZoomIndex % Levels.Num()], 1.f);
+	return FMath::Max((*Levels)[ScopeZoomIndex % Levels->Num()], 1.f);
 }
 
 void AIronveilCharacter::CycleScopeZoom()
 {
 	const AIronveilWeapon* Weapon = IsViewedInFirstPerson() ? Equipment->GetActiveWeapon() : nullptr;
-	const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
-	if (Definition && Definition->Presentation.ScopeZoomLevels.Num() > 1)
+	if (Weapon && Weapon->GetZoomLevels().Num() > 1)
 	{
-		ScopeZoomIndex = (ScopeZoomIndex + 1) % Definition->Presentation.ScopeZoomLevels.Num();
+		ScopeZoomIndex = (ScopeZoomIndex + 1) % Weapon->GetZoomLevels().Num();
 	}
 }
 
@@ -702,7 +700,27 @@ void AIronveilCharacter::ServerInteract_Implementation()
 	}
 }
 
-void AIronveilCharacter::StartHealing()
+void AIronveilCharacter::TakePickup(AIronveilItemPickup* Pickup)
+{
+	if (Pickup && IsAlive() && !IsKnockedDown() && !bBlownOver)
+	{
+		ServerTakePickup(Pickup);
+	}
+}
+
+void AIronveilCharacter::ServerTakePickup_Implementation(AIronveilItemPickup* Pickup)
+{
+	// Within reach of the list (a little beyond Interact's, since a pile spreads), alive and on their feet.
+	constexpr float ListReachSlack = 120.f;
+	if (!Pickup || !IsAlive() || IsKnockedDown() || FVector::Dist(Pickup->GetActorLocation(), GetActorLocation()) > InteractRange + ListReachSlack)
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("Take from %s refused: out of reach."), *GetNameSafe(Controller));
+		return;
+	}
+	Pickup->TryGiveTo(this, /*bAllowSwap*/ true);
+}
+
+void AIronveilCharacter::StartHealing(TSubclassOf<UHealingDefinition> Preferred)
 {
 	if (!CanAct() || IsHealing())
 	{
@@ -711,18 +729,20 @@ void AIronveilCharacter::StartHealing()
 	// Using a medkit lowers the weapon.
 	StopSprint();
 	Equipment->StopFire();
-	ServerStartHealing();
+	ServerStartHealing(Preferred);
 }
 
-void AIronveilCharacter::ServerStartHealing_Implementation()
+void AIronveilCharacter::ServerStartHealing_Implementation(TSubclassOf<UHealingDefinition> Preferred)
 {
+	PreferredHealingItem = Preferred;
 	BeginHealing();
+	PreferredHealingItem = nullptr;
 }
 
 void AIronveilCharacter::BeginHealing()
 {
 	const TCHAR* Refusal = nullptr;
-	const TSubclassOf<UHealingDefinition> Item = FindHealingItem();
+	const TSubclassOf<UHealingDefinition> Item = FindHealingItem(PreferredHealingItem);
 	if (!IsAlive())
 	{
 		Refusal = TEXT("not alive");
@@ -733,11 +753,7 @@ void AIronveilCharacter::BeginHealing()
 	}
 	else if (!Item)
 	{
-		Refusal = TEXT("no healing item");
-	}
-	else if (Health->GetHealth() >= Health->GetMaxHealth())
-	{
-		Refusal = TEXT("health is full");
+		Refusal = TEXT("no healing item that would help");
 	}
 	if (Refusal)
 	{
@@ -761,8 +777,72 @@ void AIronveilCharacter::FinishHealing()
 	{
 		return;
 	}
-	const float Healed = Health->Heal(GetDefault<UHealingDefinition>(HealingItem)->HealAmount);
+	const UHealingDefinition* Used = GetDefault<UHealingDefinition>(HealingItem);
+	if (Used->OverTimeSeconds > 0.f)
+	{
+		// A drink: its health comes in over the next seconds, a step every half second.
+		HealOverTimeLeft = Used->HealAmount;
+		HealOverTimeRate = Used->HealAmount / Used->OverTimeSeconds;
+		HealOverTimeCap = Used->HealCap;
+		GetWorldTimerManager().SetTimer(HealOverTimeTimer, this, &ThisClass::TickHealOverTime, 0.5f, true);
+		UE_LOG(LogIronveil, Verbose, TEXT("Healing: %s drank %s, %.0f over %.0f s."), *GetNameSafe(Controller), *GetNameSafe(HealingItem.Get()), Used->HealAmount, Used->OverTimeSeconds);
+		return;
+	}
+	const float Healed = Health->Heal(GetHealingGain(*Used));
 	UE_LOG(LogIronveil, Verbose, TEXT("Healing: %s healed %.1f, now %.1f."), *GetNameSafe(Controller), Healed, Health->GetHealth());
+}
+
+void AIronveilCharacter::TickHealOverTime()
+{
+	const float Step = FMath::Min(HealOverTimeRate * 0.5f, HealOverTimeLeft);
+	const float Room = FMath::Max(HealOverTimeCap - Health->GetHealth(), 0.f);
+	if (!IsAlive() || Step <= 0.f)
+	{
+		GetWorldTimerManager().ClearTimer(HealOverTimeTimer);
+		HealOverTimeLeft = 0.f;
+		return;
+	}
+	Health->Heal(FMath::Min(Step, Room));
+	HealOverTimeLeft -= Step;
+}
+
+void AIronveilCharacter::ApplyFlash(float Seconds)
+{
+	if (!HasAuthority() || Seconds <= 0.f)
+	{
+		return;
+	}
+	FlashedUntil = FMath::Max(FlashedUntil, GetWorld()->GetTimeSeconds() + Seconds);
+	ClientFlashed(Seconds);
+}
+
+bool AIronveilCharacter::IsFlashed() const
+{
+	return GetWorld() && GetWorld()->GetTimeSeconds() < FlashedUntil;
+}
+
+void AIronveilCharacter::ClientFlashed_Implementation(float Seconds)
+{
+	LocalFlashStart = GetWorld()->GetTimeSeconds();
+	LocalFlashSeconds = Seconds;
+}
+
+float AIronveilCharacter::GetFlashAmount() const
+{
+	if (LocalFlashSeconds <= 0.f || !GetWorld())
+	{
+		return 0.f;
+	}
+	// Fully white for the first half, then fading.
+	const float Elapsed = static_cast<float>(GetWorld()->GetTimeSeconds() - LocalFlashStart);
+	const float Fraction = Elapsed / LocalFlashSeconds;
+	return Fraction < 0.5f ? 1.f : FMath::Clamp(1.f - (Fraction - 0.5f) * 2.f, 0.f, 1.f);
+}
+
+float AIronveilCharacter::GetHealingGain(const UHealingDefinition& Item) const
+{
+	const float Cap = FMath::Min(Item.HealCap, Health->GetMaxHealth());
+	return FMath::Clamp(Cap - Health->GetHealth(), 0.f, Item.HealAmount);
 }
 
 void AIronveilCharacter::InterruptHealing()
@@ -799,11 +879,38 @@ float AIronveilCharacter::GetHealingProgress() const
 	return FMath::Clamp(1.f - static_cast<float>((HealEndTime - GetServerTime()) / HealDuration), 0.f, 1.f);
 }
 
-TSubclassOf<UHealingDefinition> AIronveilCharacter::FindHealingItem() const
+TSubclassOf<UHealingDefinition> AIronveilCharacter::FindHealingItem(TSubclassOf<UHealingDefinition> Preferred) const
 {
 	const AController* OwningController = GetController();
 	const UInventoryComponent* Inventory = OwningController ? OwningController->FindComponentByClass<UInventoryComponent>() : nullptr;
-	return Inventory ? Inventory->FindFirstItemOfClass<UHealingDefinition>() : nullptr;
+	if (!Inventory)
+	{
+		return nullptr;
+	}
+	if (Preferred && Inventory->GetItemCount(Preferred) > 0 && GetHealingGain(*GetDefault<UHealingDefinition>(Preferred)) > 0.f)
+	{
+		return Preferred;
+	}
+	// The one that heals the most now; between two that heal the same, the quicker.
+	TSubclassOf<UHealingDefinition> Best;
+	float BestGain = 0.f;
+	float BestDuration = 0.f;
+	for (const FInventoryEntry& Entry : Inventory->GetEntries())
+	{
+		if (Entry.Count <= 0 || !Entry.Item || !Entry.Item->IsChildOf(UHealingDefinition::StaticClass()))
+		{
+			continue;
+		}
+		const UHealingDefinition* Item = GetDefault<UHealingDefinition>(Entry.Item);
+		const float Gain = GetHealingGain(*Item);
+		if (Gain > BestGain + 0.5f || (Gain > 0.f && FMath::IsNearlyEqual(Gain, BestGain, 0.5f) && Item->UseDuration < BestDuration))
+		{
+			Best = TSubclassOf<UHealingDefinition>(Entry.Item.Get());
+			BestGain = Gain;
+			BestDuration = Item->UseDuration;
+		}
+	}
+	return Best;
 }
 
 double AIronveilCharacter::GetServerTime() const

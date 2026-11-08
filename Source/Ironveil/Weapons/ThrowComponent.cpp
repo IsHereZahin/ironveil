@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Definitions/IronveilStarterDefinitions.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/InventoryComponent.h"
@@ -82,7 +83,55 @@ UInventoryComponent* UThrowComponent::GetInventory() const
 TSubclassOf<UThrowableDefinition> UThrowComponent::GetCarriedThrowable() const
 {
 	const UInventoryComponent* Inventory = GetInventory();
-	return Inventory ? Inventory->FindFirstItemOfClass<UThrowableDefinition>() : nullptr;
+	if (!Inventory)
+	{
+		return nullptr;
+	}
+	if (SelectedThrowable && Inventory->GetItemCount(SelectedThrowable) > 0)
+	{
+		return SelectedThrowable;
+	}
+	return Inventory->FindFirstItemOfClass<UThrowableDefinition>();
+}
+
+void UThrowComponent::SelectThrowable(TSubclassOf<UThrowableDefinition> Throwable)
+{
+	if (bAiming || !Throwable)
+	{
+		return;
+	}
+	SelectedThrowable = Throwable;
+	if (!GetOwner()->HasAuthority())
+	{
+		ServerSelectThrowable(Throwable);
+	}
+}
+
+void UThrowComponent::ServerSelectThrowable_Implementation(TSubclassOf<UThrowableDefinition> Throwable)
+{
+	SelectedThrowable = Throwable;
+}
+
+void UThrowComponent::SelectNextThrowable()
+{
+	const UInventoryComponent* Inventory = GetInventory();
+	if (!Inventory)
+	{
+		return;
+	}
+	TArray<TSubclassOf<UThrowableDefinition>> Carried;
+	for (const TSubclassOf<UItemDefinition>& Item : IronveilItems::AllItems())
+	{
+		if (Item->IsChildOf(UThrowableDefinition::StaticClass()) && Inventory->GetItemCount(Item) > 0)
+		{
+			Carried.Add(TSubclassOf<UThrowableDefinition>(Item.Get()));
+		}
+	}
+	if (Carried.Num() > 0)
+	{
+		const int32 Current = Carried.IndexOfByKey(GetCarriedThrowable());
+		SelectThrowable(Carried[(Current + 1) % Carried.Num()]);
+	}
 }
 
 int32 UThrowComponent::GetCarriedCount() const
@@ -122,7 +171,25 @@ bool UThrowComponent::GetLaunch(FVector& OutStart, FVector& OutVelocity) const
 float UThrowComponent::GetBlastRadius() const
 {
 	const TSubclassOf<UThrowableDefinition> Throwable = GetCarriedThrowable();
-	return Throwable ? GetDefault<UThrowableDefinition>(Throwable)->Radius : 0.f;
+	const UThrowableDefinition* Definition = Throwable ? GetDefault<UThrowableDefinition>(Throwable) : nullptr;
+	if (!Definition)
+	{
+		return 0.f;
+	}
+	// The ring shows what it covers: a frag's blast, a cloud's or the flames' spread, a flash's burst point.
+	switch (Definition->Effect)
+	{
+	case EThrowableEffect::Smoke:
+	case EThrowableEffect::Fire: return Definition->AreaRadius;
+	case EThrowableEffect::Flash: return 250.f;
+	default: return Definition->Radius;
+	}
+}
+
+bool UThrowComponent::BurstsOnImpact() const
+{
+	const TSubclassOf<UThrowableDefinition> Throwable = GetCarriedThrowable();
+	return Throwable && GetDefault<UThrowableDefinition>(Throwable)->bBurstsOnImpact;
 }
 
 float UThrowComponent::GetFuseSeconds() const

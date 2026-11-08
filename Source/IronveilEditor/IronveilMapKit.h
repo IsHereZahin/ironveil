@@ -47,6 +47,24 @@ enum class ELootTier : uint8
 };
 
 /**
+ * What kind of place the loot lies in, which decides what it is: homes keep pistols, shotguns, bandages and light
+ * gear; shops and offices a bit of everything; works and yards shotguns, frags and incendiaries; the army rifles,
+ * scopes and heavy armour; the relief camp healing; warehouses and the port ammunition by the box, backpacks and
+ * attachments; wrecks and crash sites the rare things. Auto follows the tier (basic homes up to high-value).
+ */
+enum class ELootTheme : uint8
+{
+	Auto,
+	Residential,
+	Commercial,
+	Industrial,
+	Military,
+	Medical,
+	Warehouse,
+	HighValue
+};
+
+/**
  * A local frame for placing parts: a world origin and rotation, with local X along a building's width, Y along its
  * depth and Z up.
  */
@@ -88,8 +106,8 @@ public:
 	void Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
 
 	void Pickup(const FVector& FloorLocation, TSubclassOf<UItemDefinition> Item, int32 Count);
-	/** One to three items for the tier, spread a little round FloorLocation. */
-	void Loot(const FVector& FloorLocation, ELootTier Tier, FRandomStream& Random);
+	/** One to three items for the tier and the kind of place, spread a little round FloorLocation. */
+	void Loot(const FVector& FloorLocation, ELootTier Tier, FRandomStream& Random, ELootTheme Theme = ELootTheme::Auto);
 	void Spawn(const FVector& FloorLocation, float Yaw, FName Tag);
 
 	/** Keeps trees and scattered props out of a footprint (map metres; Yaw as for parts). */
@@ -204,6 +222,7 @@ struct FBuildingSpec
 	bool bWorkTables = false;
 	int32 LootSpotsPerFloor = 1;
 	ELootTier Loot = ELootTier::Medium;
+	ELootTheme LootTheme = ELootTheme::Auto;
 	int32 Seed = 0;
 	FLinearColor MapColor = FLinearColor(0.62f, 0.6f, 0.58f);
 };

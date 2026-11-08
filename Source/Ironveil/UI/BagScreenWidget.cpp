@@ -11,6 +11,7 @@
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
+#include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -189,11 +190,15 @@ void UBagScreenWidget::BuildLayout()
 	ItemsHeader->AddChildToHorizontalBox(ItemsCountText);
 	ItemsColumn->AddChildToVerticalBox(ItemsHeader);
 	UOverlay* TileArea = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	// The tiles scroll when there are more kinds of item than fit.
+	UScrollBox* TileScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
+	TileScroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
 	TileBox = WidgetTree->ConstructWidget<UWrapBox>(UWrapBox::StaticClass());
 	TileBox->SetInnerSlotPadding(FVector2D(TileGap));
-	UOverlaySlot* TileSlot = TileArea->AddChildToOverlay(TileBox);
+	TileScroll->AddChild(TileBox);
+	UOverlaySlot* TileSlot = TileArea->AddChildToOverlay(TileScroll);
 	TileSlot->SetHorizontalAlignment(HAlign_Fill);
-	TileSlot->SetVerticalAlignment(VAlign_Top);
+	TileSlot->SetVerticalAlignment(VAlign_Fill);
 	EmptyItemsText = MakeText(WidgetTree, LOCTEXT("NoItems", "Nothing carried. Ammo, medkits and grenades you pick up go here."), ETextStyle::Body, MutedTextColor);
 	UOverlaySlot* EmptySlot = TileArea->AddChildToOverlay(EmptyItemsText);
 	EmptySlot->SetHorizontalAlignment(HAlign_Center);
@@ -229,6 +234,9 @@ UWidget* UBagScreenWidget::BuildWeaponRow(int32 WeaponSlot)
 	InfoSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	UTextBlock* Name = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
 	Info->AddChildToVerticalBox(Name);
+	UTextBlock* Attachments = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
+	Attachments->SetAutoWrapText(true);
+	Info->AddChildToVerticalBox(Attachments)->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
 	UHorizontalBox* AmmoRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	UTextBlock* Ammo = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, MutedTextColor);
 	AmmoRow->AddChildToHorizontalBox(Ammo)->SetVerticalAlignment(VAlign_Center);
@@ -251,6 +259,7 @@ UWidget* UBagScreenWidget::BuildWeaponRow(int32 WeaponSlot)
 	Widgets.Row = Card;
 	Widgets.Icon = Icon;
 	Widgets.Name = Name;
+	Widgets.Attachments = Attachments;
 	Widgets.Ammo = Ammo;
 	Widgets.InHandChip = InHandChip;
 	Widgets.EmptyText = Empty;
@@ -322,6 +331,11 @@ void UBagScreenWidget::Refresh(const FBagView& View)
 			Name->SetText(Weapon.Name);
 			Name->SetVisibility(bHas ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		}
+		if (UTextBlock* Attachments = Widgets.Attachments.Get())
+		{
+			Attachments->SetText(Weapon.Attachments);
+			Attachments->SetVisibility(bHas && !Weapon.Attachments.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
 		if (UTextBlock* Ammo = Widgets.Ammo.Get())
 		{
 			Ammo->SetText(FText::Format(LOCTEXT("WeaponAmmo", "{0} / {1}"), Weapon.MagazineAmmo, Weapon.ReserveAmmo));
@@ -342,7 +356,10 @@ void UBagScreenWidget::Refresh(const FBagView& View)
 	}
 
 	ArmorBar->SetPercent(View.MaxArmor > 0.f ? View.Armor / View.MaxArmor : 0.f);
-	ArmorText->SetText(FText::Format(LOCTEXT("ArmorAmount", "{0} / {1}"), FMath::RoundToInt(View.Armor), FMath::RoundToInt(View.MaxArmor)));
+	// The helmet and vest worn, each with what is left of it.
+	const FText Helmet = View.HelmetText.IsEmpty() ? LOCTEXT("NoHelmet", "No helmet") : View.HelmetText;
+	const FText Vest = View.VestText.IsEmpty() ? LOCTEXT("NoVest", "No vest") : View.VestText;
+	ArmorText->SetText(FText::Format(LOCTEXT("ArmorPieces", "{0}   ·   {1}"), Vest, Helmet));
 
 	TArray<TSubclassOf<UItemDefinition>> ItemClasses;
 	for (const FBagItemView& Item : View.Items)
@@ -378,9 +395,21 @@ void UBagScreenWidget::RebuildTiles(const FBagView& View)
 	TileBox->ClearChildren();
 	Tiles.Reset();
 	TileItems.Reset();
+	int32 LastCategory = -1;
 	for (const FBagItemView& Item : View.Items)
 	{
 		TileItems.Add(Item.Item);
+		// A heading over each kind of item, on a line of its own.
+		if (Item.Category != LastCategory)
+		{
+			LastCategory = Item.Category;
+			UTextBlock* Heading = MakeText(WidgetTree, Item.CategoryName, ETextStyle::Caption, Item.Accent);
+			USizeBox* HeadingBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+			HeadingBox->SetWidthOverride(2000.f);
+			HeadingBox->SetContent(Heading);
+			UWrapBoxSlot* HeadingSlot = TileBox->AddChildToWrapBox(HeadingBox);
+			HeadingSlot->SetPadding(FMargin(2.f, TileItems.Num() > 1 ? 10.f : 0.f, 0.f, 6.f));
+		}
 		UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
 		Button->SetStyle(MakeTileStyle());
 		Button->SetRenderTransformPivot(FVector2D(0.5f));
@@ -390,7 +419,7 @@ void UBagScreenWidget::RebuildTiles(const FBagView& View)
 		Frame->SetPadding(FMargin(12.f, 14.f));
 		UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		Frame->SetContent(Content);
-		UTextBlock* Icon = MakeIcon(WidgetTree, Item.Icon ? Item.Icon : IronveilIcons::PickUp, TileIconSize, TextColor);
+		UTextBlock* Icon = MakeIcon(WidgetTree, Item.Icon ? Item.Icon : IronveilIcons::PickUp, TileIconSize, Item.Accent);
 		Icon->SetShadowOffset(FVector2D(0.f, 2.f));
 		Icon->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.5f));
 		Content->AddChildToVerticalBox(Icon)->SetHorizontalAlignment(HAlign_Center);
@@ -448,7 +477,7 @@ void UBagScreenWidget::UpdateTileLooks()
 void UBagScreenWidget::UpdateActionBar()
 {
 	const FBagItemView* Item = FindItem(Selected);
-	SelectedNameText->SetText(Item ? Item->Name
+	SelectedNameText->SetText(Item ? (Item->Detail.IsEmpty() ? Item->Name : FText::Format(LOCTEXT("SelectedDetail", "{0}  ·  {1}"), Item->Name, Item->Detail))
 		: LOCTEXT("NothingSelected", "Tap an item"));
 	DropLabel->SetText(Item ? FText::Format(LOCTEXT("DropStep", "Drop leaves {0} on the ground"), FMath::Min(Item->DropStep, Item->Count))
 		: FText::GetEmpty());

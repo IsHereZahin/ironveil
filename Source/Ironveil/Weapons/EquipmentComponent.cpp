@@ -6,6 +6,7 @@
 #include "GameFramework/Controller.h"
 #include "Inventory/InventoryComponent.h"
 #include "Items/AmmoDefinition.h"
+#include "Items/AttachmentDefinition.h"
 #include "Net/UnrealNetwork.h"
 #include "Weapons/IronveilWeapon.h"
 #include "Weapons/WeaponCarryComponent.h"
@@ -222,6 +223,15 @@ int32 UEquipmentComponent::ConsumeReserveAmmo(TSubclassOf<UAmmoDefinition> AmmoT
 	return SourceInventory->RemoveItem(AmmoType, Requested);
 }
 
+void UEquipmentComponent::ReturnReserveAmmo(TSubclassOf<UAmmoDefinition> AmmoType, int32 Count)
+{
+	UInventoryComponent* SourceInventory = GetInventory();
+	if (HasOwnerAuthority() && SourceInventory && AmmoType && Count > 0)
+	{
+		SourceInventory->AddItem(AmmoType, Count);
+	}
+}
+
 AIronveilCharacter* UEquipmentComponent::GetOwningCharacter() const
 {
 	return Cast<AIronveilCharacter>(GetOwner());
@@ -291,9 +301,69 @@ void UEquipmentComponent::HandleInventoryChanged(UInventoryComponent* ChangedInv
 	}
 
 	SyncWeaponsToInventory(*ChangedInventory);
+	AssignAttachments(*ChangedInventory);
 	if (!ActiveWeapon && !bHandsFreeByChoice)
 	{
 		EquipPreferredWeapon();
+	}
+}
+
+void UEquipmentComponent::AssignAttachments(const UInventoryComponent& SourceInventory)
+{
+	// How many of each attachment are carried and not yet on a weapon.
+	TMap<UClass*, int32> Unused;
+	for (const FInventoryEntry& Entry : SourceInventory.GetEntries())
+	{
+		if (Entry.Count > 0 && Entry.Item && Entry.Item->IsChildOf(UAttachmentDefinition::StaticClass()))
+		{
+			Unused.FindOrAdd(Entry.Item.Get()) += Entry.Count;
+		}
+	}
+	// Slot order puts the primary weapon first, so it gets the pick of them.
+	for (int32 SlotIndex = 0; SlotIndex < WeaponSlotCount; ++SlotIndex)
+	{
+		AIronveilWeapon* Weapon = SlotWeapons[SlotIndex];
+		const UWeaponDefinition* WeaponDefinition = Weapon ? Weapon->GetDefinition() : nullptr;
+		if (!WeaponDefinition)
+		{
+			continue;
+		}
+		TArray<TSubclassOf<UAttachmentDefinition>> Chosen;
+		for (int32 AttachmentSlot = 0; AttachmentSlot < static_cast<int32>(EAttachmentSlot::Count); ++AttachmentSlot)
+		{
+			if (!(WeaponDefinition->AttachmentSlots & IronveilAttachments::Bit(static_cast<EAttachmentSlot>(AttachmentSlot))))
+			{
+				continue;
+			}
+			UClass* Best = nullptr;
+			float BestRank = -1.f;
+			for (const TPair<UClass*, int32>& Carried : Unused)
+			{
+				const UAttachmentDefinition* Attachment = GetDefault<UAttachmentDefinition>(Carried.Key);
+				if (Carried.Value <= 0 || static_cast<int32>(Attachment->Slot) != AttachmentSlot)
+				{
+					continue;
+				}
+				// The strongest sight the weapon takes; the other kinds differ in what they do, not in strength.
+				const float Zoom = Attachment->ZoomLevels.Num() > 0 ? Attachment->ZoomLevels.Last() : 1.f;
+				if (Attachment->Slot == EAttachmentSlot::Sight && Zoom > WeaponDefinition->MaxSightZoom + KINDA_SMALL_NUMBER)
+				{
+					continue;
+				}
+				const float Rank = Attachment->Slot == EAttachmentSlot::Sight ? Zoom : 1.f;
+				if (Rank > BestRank)
+				{
+					Best = Carried.Key;
+					BestRank = Rank;
+				}
+			}
+			if (Best)
+			{
+				Chosen.Add(Best);
+				--Unused[Best];
+			}
+		}
+		Weapon->SetAttachments(Chosen);
 	}
 }
 

@@ -18,6 +18,7 @@
 #include "GameModes/IronveilGameState.h"
 #include "Inventory/InventoryComponent.h"
 #include "Items/AmmoDefinition.h"
+#include "Items/AttachmentDefinition.h"
 #include "Items/BackpackDefinition.h"
 #include "Items/HealingDefinition.h"
 #include "Items/ThrowableDefinition.h"
@@ -27,7 +28,9 @@
 #include "Player/IronveilPlayerState.h"
 #include "UI/BagScreenWidget.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/ItemPresentation.h"
 #include "UI/LootBoxWidget.h"
+#include "UI/LootHUDWidget.h"
 #include "UI/MapWidgets.h"
 #include "UI/MatchOverlayWidget.h"
 #include "UI/TouchHUDWidget.h"
@@ -209,6 +212,14 @@ void AIronveilHUD::BeginPlay()
 	}
 	ShowMapLayer(PlayerController);
 
+	// Over the touch controls, so the nearby list's rows can be tapped.
+	LootLayer = CreateWidget<ULootHUDWidget>(PlayerController, ULootHUDWidget::StaticClass());
+	if (LootLayer)
+	{
+		LootLayer->AddToViewport(6);
+		LootLayer->OnTake.AddUObject(this, &ThisClass::HandleNearbyTake);
+	}
+
 	BindToGameState();
 	ApplyInputMode(false);
 
@@ -319,7 +330,7 @@ void AIronveilHUD::DrawThrowArc()
 	TArray<FVector> Points;
 	FVector Rest;
 	FVector RestNormal;
-	AIronveilGrenade::PredictFlight(GetWorld(), Character, Position, Velocity, Throw->GetFuseSeconds(), Points, Rest, RestNormal);
+	AIronveilGrenade::PredictFlight(GetWorld(), Character, Position, Velocity, Throw->GetFuseSeconds(), Points, Rest, RestNormal, Throw->BurstsOnImpact());
 
 	FVector ViewLocation;
 	FRotator ViewRotation;
@@ -489,6 +500,11 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	}
 
 	UpdateLootBox(Data);
+	if (LootLayer)
+	{
+		LootLayer->Refresh(GatherLootView(), DeltaSeconds);
+		UpdatePickupToasts();
+	}
 
 	if (IsBagOpen())
 	{
@@ -657,6 +673,11 @@ AIronveilHUD::EInteraction AIronveilHUD::FindInteraction(const AIronveilCharacte
 		OutCaption = FText::Format(LOCTEXT("SwapCaption", "Swap for {0}"), GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName);
 		return EInteraction::SwapPickup;
 	}
+	if (Pickup)
+	{
+		OutCaption = FText::Format(LOCTEXT("TakeCaption", "Take {0}"), GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName);
+		return EInteraction::TakePickup;
+	}
 	if (AIronveilLootBox* Box = AIronveilLootBox::FindNearest(GetWorld(), Character.GetActorLocation(), Character.GetInteractRange() * 1.4f))
 	{
 		OutBox = Box;
@@ -664,6 +685,149 @@ AIronveilHUD::EInteraction AIronveilHUD::FindInteraction(const AIronveilCharacte
 		return EInteraction::OpenLootBox;
 	}
 	return EInteraction::None;
+}
+
+FLootHUDView AIronveilHUD::GatherLootView() const
+{
+	FLootHUDView View;
+	View.bTouch = TouchWidget != nullptr;
+	APlayerController* PlayerController = GetOwningPlayerController();
+	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
+	const bool bOverlay = OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
+	if (!Character || !Character->IsAlive() || Character->IsKnockedDown() || IsBagOpen() || IsFullMapOpen() || bOverlay)
+	{
+		return View;
+	}
+	// Labels for items this close, the list for those in reach.
+	constexpr float LabelRange = 900.f;
+	const float ListRange = Character->GetInteractRange() + 100.f;
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector Feet = Character->GetActorLocation();
+
+	struct FCandidate
+	{
+		AIronveilItemPickup* Pickup;
+		float Distance;
+	};
+	TArray<FCandidate> Candidates;
+	for (TActorIterator<AIronveilItemPickup> It(GetWorld()); It; ++It)
+	{
+		const float Distance = FVector::Dist(It->GetActorLocation(), Feet);
+		if (It->IsAvailable() && It->GetContents().Item && Distance <= LabelRange)
+		{
+			Candidates.Add({ *It, Distance });
+		}
+	}
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.Distance < B.Distance; });
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilLootLabels), false, Character);
+	for (const FCandidate& Candidate : Candidates)
+	{
+		const FItemGrant& Contents = Candidate.Pickup->GetContents();
+		const UItemDefinition* Item = GetDefault<UItemDefinition>(Contents.Item);
+		const FText Name = IronveilItemPresentation::GetName(Contents);
+		const FText Detail = IronveilItemPresentation::GetDetail(Contents, Character);
+		const FLinearColor Accent = IronveilItemPresentation::GetAccent(*Item);
+		const bool bUseless = !AIronveilItemPickup::IsUsable(*Character, Contents);
+		if (Candidate.Distance <= ListRange && View.Nearby.Num() < ULootHUDWidget::MaxRows)
+		{
+			FLootRowView& Row = View.Nearby.AddDefaulted_GetRef();
+			Row.Pickup = Candidate.Pickup;
+			Row.Name = Name;
+			Row.Detail = Detail;
+			Row.Glyph = IronveilItemPresentation::GetGlyph(*Item);
+			Row.Accent = Accent;
+			Row.bUseless = bUseless;
+		}
+		if (View.Labels.Num() >= ULootHUDWidget::MaxLabels)
+		{
+			continue;
+		}
+		// Only what can be seen: a wall or floor in between hides its label.
+		const FVector Spot = Candidate.Pickup->GetActorLocation() + FVector(0.f, 0.f, 10.f);
+		FCollisionQueryParams SightParams = Params;
+		SightParams.AddIgnoredActor(Candidate.Pickup);
+		if (GetWorld()->LineTraceTestByChannel(ViewLocation, Spot, ECC_Visibility, SightParams))
+		{
+			continue;
+		}
+		FLootLabelView& Label = View.Labels.AddDefaulted_GetRef();
+		Label.WorldLocation = Spot;
+		Label.Name = Name;
+		Label.Detail = Detail;
+		Label.Accent = Accent;
+		Label.bUseless = bUseless;
+	}
+	return View;
+}
+
+void AIronveilHUD::HandleNearbyTake(AIronveilItemPickup* Pickup)
+{
+	APlayerController* PlayerController = GetOwningPlayerController();
+	if (AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr)
+	{
+		Character->TakePickup(Pickup);
+	}
+}
+
+void AIronveilHUD::UpdatePickupToasts()
+{
+	APlayerController* PlayerController = GetOwningPlayerController();
+	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
+	const UInventoryComponent* Inventory = PlayerController ? PlayerController->FindComponentByClass<UInventoryComponent>() : nullptr;
+	if (!Character || !Character->IsAlive() || !Inventory)
+	{
+		LastCarriedPawn = nullptr;
+		LastCarried.Reset();
+		return;
+	}
+	// Everything carried, the bag and the armour worn, as counts.
+	TMap<TObjectPtr<UClass>, int32> Carried;
+	for (const FInventoryEntry& Entry : Inventory->GetEntries())
+	{
+		if (Entry.Item && Entry.Count > 0)
+		{
+			Carried.FindOrAdd(Entry.Item.Get()) += Entry.Count;
+		}
+	}
+	if (Inventory->GetBag())
+	{
+		Carried.FindOrAdd(Inventory->GetBag().Get()) += 1;
+	}
+	if (const UArmorComponent* Armor = Character->GetArmor())
+	{
+		for (const EArmorSlot Slot : { EArmorSlot::Helmet, EArmorSlot::Vest })
+		{
+			if (const TSubclassOf<UArmorDefinition> Worn = Armor->GetPiece(Slot).Item)
+			{
+				Carried.FindOrAdd(Worn.Get()) += 1;
+			}
+		}
+	}
+	// A new body (the match's start, a respawn) brings its loadout: no toasts for that.
+	if (LastCarriedPawn.Get() != Character)
+	{
+		LastCarriedPawn = const_cast<AIronveilCharacter*>(Character);
+		LastCarried = MoveTemp(Carried);
+		return;
+	}
+	for (const TPair<TObjectPtr<UClass>, int32>& Now : Carried)
+	{
+		const int32* Before = LastCarried.Find(Now.Key);
+		const int32 Gained = Now.Value - (Before ? *Before : 0);
+		if (Gained <= 0)
+		{
+			continue;
+		}
+		const UItemDefinition* Item = GetDefault<UItemDefinition>(Now.Key.Get());
+		const bool bWorn = Item->IsA<UArmorDefinition>() || Item->IsA<UBackpackDefinition>();
+		const FText Text = bWorn ? FText::Format(LOCTEXT("ToastWorn", "{0} on"), Item->DisplayName)
+			: (Gained > 1 ? FText::Format(LOCTEXT("ToastCount", "+{0} {1}"), Gained, Item->DisplayName) : FText::Format(LOCTEXT("ToastOne", "+ {0}"), Item->DisplayName));
+		LootLayer->ShowToast(Text, IronveilItemPresentation::GetAccent(*Item));
+	}
+	LastCarried = MoveTemp(Carried);
 }
 
 void AIronveilHUD::OpenLootBox(AIronveilLootBox* Box)
@@ -682,7 +846,7 @@ void AIronveilHUD::OpenLootBox(AIronveilLootBox* Box)
 		LootWidget->AddToViewport(8);
 	}
 	OpenBox = Box;
-	LootWidget->Refresh(Box->GetFallenName(), Box->GetContents());
+	LootWidget->Refresh(Box->GetFallenName(), Box->GetContents(), Cast<AIronveilCharacter>(PlayerController->GetPawn()));
 	LootWidget->SetVisibility(ESlateVisibility::Visible);
 	UpdateOverlay();
 	LootWidget->SetKeyboardFocus();
@@ -730,7 +894,7 @@ void AIronveilHUD::UpdateLootBox(const FIronveilHUDViewData& Data)
 		CloseLootBox();
 		return;
 	}
-	LootWidget->Refresh(Box->GetFallenName(), Box->GetContents());
+	LootWidget->Refresh(Box->GetFallenName(), Box->GetContents(), Character);
 }
 
 void AIronveilHUD::CloseBag()
@@ -752,12 +916,23 @@ void AIronveilHUD::HandleBagDrop(TSubclassOf<UItemDefinition> Item, int32 Count)
 
 void AIronveilHUD::HandleBagUse(TSubclassOf<UItemDefinition> Item)
 {
-	// A medkit: the same use as its button, after the bag closes (input is blocked while it is open).
+	// A healing item: that one, after the bag closes (input is blocked while it is open).
 	CloseBag();
 	AIronveilCharacter* Character = Cast<AIronveilCharacter>(GetOwningPawn());
 	if (Character && Item && Item->IsChildOf(UHealingDefinition::StaticClass()))
 	{
-		Character->StartHealing();
+		Character->StartHealing(TSubclassOf<UHealingDefinition>(Item.Get()));
+	}
+	// A throwable: the one the next throw uses.
+	UThrowComponent* Throw = Character ? Character->FindComponentByClass<UThrowComponent>() : nullptr;
+	if (Throw && Item && Item->IsChildOf(UThrowableDefinition::StaticClass()))
+	{
+		Throw->SelectThrowable(TSubclassOf<UThrowableDefinition>(Item.Get()));
+		if (LootLayer)
+		{
+			LootLayer->ShowToast(FText::Format(LOCTEXT("ThrowableReady", "{0} ready"), GetDefault<UItemDefinition>(Item)->DisplayName),
+				IronveilItemPresentation::GetAccent(*GetDefault<UItemDefinition>(Item)));
+		}
 	}
 }
 
@@ -787,12 +962,26 @@ FBagView AIronveilHUD::GatherBagView() const
 			WeaponView.MagazineAmmo = Weapon->GetMagazineAmmo();
 			WeaponView.ReserveAmmo = Weapon->GetReserveAmmo();
 			WeaponView.bInHand = Weapon == Equipment->GetActiveWeapon();
+			TArray<FText> Names;
+			for (const TSubclassOf<UAttachmentDefinition>& Attachment : Weapon->GetAttachments())
+			{
+				Names.Add(GetDefault<UItemDefinition>(Attachment)->DisplayName);
+			}
+			WeaponView.Attachments = FText::Join(FText::FromString(TEXT(", ")), Names);
 		}
 	}
 	if (const UArmorComponent* Armor = Character->GetArmor())
 	{
 		View.Armor = Armor->GetArmor();
 		View.MaxArmor = Armor->GetMaxArmor();
+		auto PieceText = [](const FWornArmor& Piece)
+		{
+			const UArmorDefinition* Definition = Piece.GetDefinition();
+			return Definition ? FText::Format(LOCTEXT("PieceText", "{0}  {1}/{2}"), Definition->DisplayName, FMath::RoundToInt(Piece.Durability),
+				FMath::RoundToInt(Definition->MaxDurability)) : FText::GetEmpty();
+		};
+		View.HelmetText = PieceText(Armor->GetPiece(EArmorSlot::Helmet));
+		View.VestText = PieceText(Armor->GetPiece(EArmorSlot::Vest));
 	}
 	View.BagLevel = Inventory->GetBagLevel();
 	View.CapacityMultiplier = Inventory->GetBag() ? GetDefault<UBackpackDefinition>(Inventory->GetBag())->CapacityMultiplier : 1.f;
@@ -810,26 +999,41 @@ FBagView AIronveilHUD::GatherBagView() const
 		Item.Name = Definition->DisplayName;
 		Item.Count = Entry.Count;
 		Item.Limit = Inventory->GetCarryLimit(Entry.Item);
-		if (Entry.Item->IsChildOf(UHealingDefinition::StaticClass()))
+		Item.Icon = IronveilItemPresentation::GetGlyph(*Definition);
+		Item.Accent = IronveilItemPresentation::GetAccent(*Definition);
+		const IronveilItemPresentation::ECategory Category = IronveilItemPresentation::GetCategory(*Definition);
+		Item.CategoryName = IronveilItemPresentation::GetCategoryName(Category);
+		// Healing first, then throwables, ammunition and attachments.
+		switch (Category)
 		{
-			Item.Icon = IronveilIcons::Medkit;
-			Item.bUsable = true;
+		case IronveilItemPresentation::ECategory::Healing: Item.Category = 0; Item.bUsable = true; break;
+		case IronveilItemPresentation::ECategory::Throwable: Item.Category = 1; Item.bUsable = true; break;
+		case IronveilItemPresentation::ECategory::Ammo: Item.Category = 2; Item.DropStep = BagAmmoDropStep; break;
+		case IronveilItemPresentation::ECategory::Attachment: Item.Category = 3; break;
+		default: Item.Category = 4; break;
 		}
-		else if (Entry.Item->IsChildOf(UThrowableDefinition::StaticClass()))
+		if (Category == IronveilItemPresentation::ECategory::Attachment)
 		{
-			Item.Icon = IronveilIcons::Grenade;
+			// Where it is: on one of the weapons, or spare in the bag.
+			Item.Detail = LOCTEXT("AttachmentSpare", "Spare");
+			for (const EWeaponSlot Slot : { EWeaponSlot::Primary, EWeaponSlot::Sidearm })
+			{
+				const AIronveilWeapon* Weapon = Equipment ? Equipment->GetWeaponInSlot(Slot) : nullptr;
+				if (Weapon && Weapon->GetAttachments().Contains(TSubclassOf<UAttachmentDefinition>(Entry.Item.Get())))
+				{
+					Item.Detail = FText::Format(LOCTEXT("AttachmentOn", "On {0}"), Weapon->GetDefinition()->DisplayName);
+					break;
+				}
+			}
 		}
-		else if (Entry.Item->IsChildOf(UAmmoDefinition::StaticClass()))
+		else if (Category == IronveilItemPresentation::ECategory::Healing)
 		{
-			Item.Icon = IronveilIcons::Fire;
-			Item.DropStep = BagAmmoDropStep;
+			FItemGrant One;
+			One.Item = Entry.Item;
+			Item.Detail = IronveilItemPresentation::GetDetail(One, Character);
 		}
 	}
-	auto Rank = [](const FBagItemView& Item)
-	{
-		return Item.Item->IsChildOf(UHealingDefinition::StaticClass()) ? 0 : (Item.Item->IsChildOf(UThrowableDefinition::StaticClass()) ? 1 : 2);
-	};
-	View.Items.StableSort([&Rank](const FBagItemView& A, const FBagItemView& B) { return Rank(A) < Rank(B); });
+	View.Items.StableSort([](const FBagItemView& A, const FBagItemView& B) { return A.Category < B.Category; });
 	return View;
 }
 
@@ -999,6 +1203,7 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 	if (Character)
 	{
 		Data.bAlive = Character->IsAlive();
+		Data.FlashAmount = Character->GetFlashAmount();
 		Data.bAiming = Character->IsAiming();
 		Data.bSprinting = Character->IsSprinting();
 		Data.bProne = Character->IsProne();
@@ -1095,9 +1300,9 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Data.bAimOnEnemy = Data.bAlive && IsAimOnEnemy(*PlayerController, *Character, *Weapon);
 			if (const UWeaponDefinition* Definition = Weapon->GetDefinition())
 			{
-				Data.MagazineSize = Definition->Firing.MagazineSize;
+				Data.MagazineSize = Weapon->GetMagazineSize();
 				Data.WeaponName = Definition->DisplayName;
-				Data.bScopeCanZoom = Definition->Presentation.ScopeZoomLevels.Num() > 1;
+				Data.bScopeCanZoom = Weapon->GetZoomLevels().Num() > 1;
 			}
 		}
 
@@ -1150,7 +1355,7 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		if (const UArmorComponent* WatchedArmor = WatchedCharacter ? WatchedCharacter->GetArmor() : nullptr)
 		{
 			Data.SpectatedArmorNormalized = WatchedArmor->GetArmorNormalized();
-			Data.bSpectatedArmored = WatchedArmor->GetArmor() > 0.f;
+			Data.bSpectatedArmored = WatchedArmor->IsWearingAny();
 		}
 		// The weapon in their hands is in plain sight; what they carry is not.
 		const UEquipmentComponent* WatchedEquipment = WatchedCharacter ? WatchedCharacter->GetEquipment() : nullptr;

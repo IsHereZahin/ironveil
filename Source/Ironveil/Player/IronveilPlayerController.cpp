@@ -19,6 +19,7 @@
 #include "Items/ItemPickup.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Player/IronveilPlayerCameraManager.h"
+#include "Weapons/ThrowComponent.h"
 #include "Weapons/WeaponDefinition.h"
 #include "TimerManager.h"
 #include "UI/IronveilHUD.h"
@@ -178,6 +179,10 @@ void AIronveilPlayerController::SetupInputComponent()
 		EnhancedInput->BindAction(Config->Throw, ETriggerEvent::Started, this, &ThisClass::HandleThrowStarted);
 		EnhancedInput->BindAction(Config->Throw, ETriggerEvent::Completed, this, &ThisClass::HandleThrowCompleted);
 	}
+	if (Config->NextThrowable)
+	{
+		EnhancedInput->BindAction(Config->NextThrowable, ETriggerEvent::Started, this, &ThisClass::HandleNextThrowable);
+	}
 	if (Config->Zoom)
 	{
 		EnhancedInput->BindAction(Config->Zoom, ETriggerEvent::Started, this, &ThisClass::HandleZoom);
@@ -187,6 +192,7 @@ void AIronveilPlayerController::SetupInputComponent()
 void AIronveilPlayerController::AcknowledgePossession(APawn* P)
 {
 	Super::AcknowledgePossession(P);
+	SendLootPreferences();
 	ScheduleTestCommands();
 }
 
@@ -266,6 +272,25 @@ void AIronveilPlayerController::SetControlSettings(const FIronveilControlSetting
 	FIronveilControlSettings Clamped = NewSettings;
 	Clamped.Clamp();
 	ControlSettings = Clamped;
+	SendLootPreferences();
+}
+
+const FIronveilLootPreferences& AIronveilPlayerController::GetLootPreferences() const
+{
+	return IsLocalController() ? GetControlSettings().Loot : ServerLootPreferences;
+}
+
+void AIronveilPlayerController::SendLootPreferences()
+{
+	if (IsLocalController() && !HasAuthority())
+	{
+		ServerSetLootPreferences(GetControlSettings().Loot.ToBits());
+	}
+}
+
+void AIronveilPlayerController::ServerSetLootPreferences_Implementation(uint8 Bits)
+{
+	ServerLootPreferences = FIronveilLootPreferences::FromBits(Bits);
 }
 
 void AIronveilPlayerController::SaveControlSettings() const
@@ -608,6 +633,15 @@ void AIronveilPlayerController::HandleProne()
 	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
 		IronveilCharacter->ToggleProne();
+	}
+}
+
+void AIronveilPlayerController::HandleNextThrowable()
+{
+	const AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
+	if (UThrowComponent* Throw = IronveilCharacter ? IronveilCharacter->FindComponentByClass<UThrowComponent>() : nullptr)
+	{
+		Throw->SelectNextThrowable();
 	}
 }
 

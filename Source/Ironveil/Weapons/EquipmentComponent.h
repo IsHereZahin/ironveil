@@ -60,6 +60,9 @@ public:
 	/** Server only: moves up to Requested rounds out of the inventory. Returns how many were taken. */
 	int32 ConsumeReserveAmmo(TSubclassOf<UAmmoDefinition> AmmoType, int32 Requested);
 
+	/** Server only: puts rounds back into the inventory (a magazine that got smaller). */
+	void ReturnReserveAmmo(TSubclassOf<UAmmoDefinition> AmmoType, int32 Count);
+
 	FActiveWeaponChangedEvent OnActiveWeaponChanged;
 
 protected:
@@ -75,6 +78,12 @@ private:
 	void HandleInventoryChanged(UInventoryComponent* ChangedInventory);
 	/** Server: one weapon actor per weapon item in the inventory, spawning and destroying actors to match. */
 	void SyncWeaponsToInventory(const UInventoryComponent& SourceInventory);
+
+	/**
+	 * Server: mounts the carried attachments on the carried weapons, the primary first: for each of a weapon's slots
+	 * the best one it takes (the strongest sight up to its limit) that the other weapon is not already using.
+	 */
+	void AssignAttachments(const UInventoryComponent& SourceInventory);
 	AIronveilWeapon* SpawnHolstered(TSubclassOf<UWeaponDefinition> Definition);
 	/** Server: the weapon in PreferredSlot, else any carried weapon. */
 	void EquipPreferredWeapon();

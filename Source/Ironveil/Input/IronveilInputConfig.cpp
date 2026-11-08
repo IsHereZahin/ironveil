@@ -78,6 +78,7 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	Config->Prone = MakeAction(Config, TEXT("IA_Prone"), EInputActionValueType::Boolean);
 	Config->Zoom = MakeAction(Config, TEXT("IA_Zoom"), EInputActionValueType::Boolean);
 	Config->Throw = MakeAction(Config, TEXT("IA_Throw"), EInputActionValueType::Boolean);
+	Config->NextThrowable = MakeAction(Config, TEXT("IA_NextThrowable"), EInputActionValueType::Boolean);
 	Config->Bag = MakeAction(Config, TEXT("IA_Bag"), EInputActionValueType::Boolean);
 	Config->Map = MakeAction(Config, TEXT("IA_Map"), EInputActionValueType::Boolean);
 
@@ -155,6 +156,7 @@ UIronveilInputConfig* UIronveilInputConfig::CreateDefault(UObject* Outer)
 	// Held to aim, released to throw.
 	Context->MapKey(Config->Throw, EKeys::G);
 	Context->MapKey(Config->Throw, EKeys::Gamepad_DPad_Left);
+	Context->MapKey(Config->NextThrowable, EKeys::T);
 	Context->MapKey(Config->Bag, EKeys::I);
 	Context->MapKey(Config->Bag, EKeys::Gamepad_DPad_Down);
 	AddTrigger<UInputTriggerPressed>(Context, Context->MapKey(Config->Map, EKeys::M));

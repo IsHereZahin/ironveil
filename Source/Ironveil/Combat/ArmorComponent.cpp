@@ -5,6 +5,24 @@
 #include "GameFramework/Actor.h"
 #include "Net/UnrealNetwork.h"
 
+int32 FWornArmor::GetLevel() const
+{
+	const UArmorDefinition* Definition = GetDefinition();
+	return Definition ? Definition->Level : 0;
+}
+
+float FWornArmor::GetMaxDurability() const
+{
+	const UArmorDefinition* Definition = GetDefinition();
+	return Definition ? Definition->MaxDurability : 0.f;
+}
+
+float FWornArmor::GetDurabilityNormalized() const
+{
+	const float Max = GetMaxDurability();
+	return Max > 0.f ? FMath::Clamp(Durability / Max, 0.f, 1.f) : 0.f;
+}
+
 UArmorComponent::UArmorComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
@@ -15,45 +33,89 @@ void UArmorComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME(UArmorComponent, Armor);
+	DOREPLIFETIME(UArmorComponent, Helmet);
+	DOREPLIFETIME(UArmorComponent, Vest);
 }
 
-float UArmorComponent::AddArmor(float Amount)
+bool UArmorComponent::IsBetter(TSubclassOf<UArmorDefinition> Item, float Durability) const
 {
-	if (!HasOwnerAuthority() || Amount <= 0.f)
+	const UArmorDefinition* Definition = Item ? GetDefault<UArmorDefinition>(Item) : nullptr;
+	if (!Definition)
 	{
-		return 0.f;
+		return false;
 	}
-	const float Before = Armor;
-	SetArmor(FMath::Min(Armor + Amount, MaxArmor));
-	return Armor - Before;
+	const FWornArmor& Worn = GetPiece(Definition->Slot);
+	const float Offered = Durability > 0.f ? FMath::Min(Durability, Definition->MaxDurability) : Definition->MaxDurability;
+	// A higher level always; the same level only with more left in it.
+	return !Worn.Item || Definition->Level > Worn.GetLevel() || (Definition->Level == Worn.GetLevel() && Offered > Worn.Durability + 1.f);
+}
+
+bool UArmorComponent::Wear(TSubclassOf<UArmorDefinition> Item, float Durability, FWornArmor& OutRemoved)
+{
+	OutRemoved = FWornArmor();
+	if (!HasOwnerAuthority() || !IsBetter(Item, Durability))
+	{
+		return false;
+	}
+	const UArmorDefinition* Definition = GetDefault<UArmorDefinition>(Item);
+	FWornArmor& Piece = GetPieceForEdit(Definition->Slot);
+	OutRemoved = Piece;
+	Piece.Item = Item;
+	Piece.Durability = Durability > 0.f ? FMath::Min(Durability, Definition->MaxDurability) : Definition->MaxDurability;
+	OnArmorChanged.Broadcast(this);
+	return true;
 }
 
 float UArmorComponent::Absorb(const FDamageSpec& Spec, float Amount)
 {
-	// Falling out of the world is not something armour stops.
-	if (!HasOwnerAuthority() || Armor <= 0.f || Amount <= 0.f || Spec.DamageType.MatchesTag(IronveilTags::Damage_Type_World))
+	// Falling out of the world is not something armour stops, and nothing covers the arms and legs.
+	if (!HasOwnerAuthority() || Amount <= 0.f || Spec.DamageType.MatchesTag(IronveilTags::Damage_Type_World) || Spec.HitZone.MatchesTag(IronveilTags::HitZone_Limb))
 	{
 		return 0.f;
 	}
-	const float Absorbed = FMath::Min(Amount * AbsorbFraction, Armor);
-	SetArmor(Armor - Absorbed);
+	FWornArmor& Piece = Spec.HitZone.MatchesTag(IronveilTags::HitZone_Head) ? Helmet : Vest;
+	const UArmorDefinition* Definition = Piece.GetDefinition();
+	if (!Definition || Piece.Durability <= 0.f)
+	{
+		return 0.f;
+	}
+	const float Absorbed = Amount * Definition->DamageReduction;
+	Piece.Durability -= Amount;
+	if (Piece.Durability <= 0.f)
+	{
+		// Broken: it falls apart rather than lying on the ground with nothing left.
+		Piece = FWornArmor();
+	}
+	OnArmorChanged.Broadcast(this);
 	return Absorbed;
+}
+
+TArray<FWornArmor> UArmorComponent::RemoveAll()
+{
+	TArray<FWornArmor> Removed;
+	if (!HasOwnerAuthority())
+	{
+		return Removed;
+	}
+	for (FWornArmor* Piece : { &Helmet, &Vest })
+	{
+		if (Piece->Item)
+		{
+			Removed.Add(*Piece);
+			*Piece = FWornArmor();
+		}
+	}
+	if (Removed.Num() > 0)
+	{
+		OnArmorChanged.Broadcast(this);
+	}
+	return Removed;
 }
 
 bool UArmorComponent::HasOwnerAuthority() const
 {
 	const AActor* Owner = GetOwner();
 	return Owner && Owner->HasAuthority();
-}
-
-void UArmorComponent::SetArmor(float NewArmor)
-{
-	if (!FMath::IsNearlyEqual(NewArmor, Armor))
-	{
-		Armor = FMath::Max(NewArmor, 0.f);
-		OnArmorChanged.Broadcast(this);
-	}
 }
 
 void UArmorComponent::OnRep_Armor()

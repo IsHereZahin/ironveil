@@ -954,6 +954,13 @@ void AIronveilBotController::UpdateAimAndFire(AIronveilCharacter* Bot)
 		Bot->StartAim();
 	}
 
+	// A flashbang blinded it: it holds its fire until it can see again.
+	if (Bot->IsFlashed())
+	{
+		Bot->StopFire();
+		bBursting = false;
+		return;
+	}
 	if (Now >= NextBurstToggleTime)
 	{
 		bBursting = !bBursting;

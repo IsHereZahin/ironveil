@@ -142,6 +142,12 @@ public:
 	const FTeammateStatus* FindTeammateStatus(const APlayerState* Member) const;
 	/** Applies new preferences at once (a slider being dragged); SaveControlSettings keeps them. */
 	void SetControlSettings(const FIronveilControlSettings& NewSettings);
+
+	/**
+	 * What walking over loot takes by itself for this player: the saved settings on their own machine, the last ones
+	 * they sent on the server.
+	 */
+	const FIronveilLootPreferences& GetLootPreferences() const;
 	void SaveControlSettings() const;
 
 protected:
@@ -185,6 +191,7 @@ private:
 	void HandleProne();
 	void HandleZoom();
 	void HandleThrowStarted();
+	void HandleNextThrowable();
 	void HandleThrowCompleted();
 	void HandleBag();
 	void HandleMap();
@@ -245,6 +252,15 @@ private:
 
 	/** Loaded from UIronveilUserSettings the first time anything needs it. */
 	mutable TOptional<FIronveilControlSettings> ControlSettings;
+
+	/** Server: the loot preferences this player's machine last sent. */
+	FIronveilLootPreferences ServerLootPreferences;
+
+	/** Sends the saved loot preferences to the server (a remote client only; a host reads its own). */
+	void SendLootPreferences();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetLootPreferences(uint8 Bits);
 
 	/** The pawn ironveil.TestCommands last ran for; possession can be acknowledged more than once per pawn. */
 	TWeakObjectPtr<APawn> TestCommandsPawn;

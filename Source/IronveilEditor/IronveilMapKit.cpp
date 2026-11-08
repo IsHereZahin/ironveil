@@ -125,72 +125,136 @@ void FIronveilMapKit::Pickup(const FVector& FloorLocation, TSubclassOf<UItemDefi
 	Pickups.Add({ FloorLocation + FVector(0.f, 0.f, PickupHeight), Item, Count });
 }
 
-void FIronveilMapKit::Loot(const FVector& FloorLocation, ELootTier Tier, FRandomStream& Random)
+namespace
 {
-	struct FEntry
+	/** Bits of ELootTheme, for which kinds of place an item turns up in. */
+	constexpr uint8 Theme(ELootTheme Kind) { return static_cast<uint8>(1u << static_cast<uint8>(Kind)); }
+	constexpr uint8 Homes = Theme(ELootTheme::Residential);
+	constexpr uint8 Shops = Theme(ELootTheme::Commercial);
+	constexpr uint8 Works = Theme(ELootTheme::Industrial);
+	constexpr uint8 Army = Theme(ELootTheme::Military);
+	constexpr uint8 Clinic = Theme(ELootTheme::Medical);
+	constexpr uint8 Stores = Theme(ELootTheme::Warehouse);
+	constexpr uint8 Rare = Theme(ELootTheme::HighValue);
+	constexpr uint8 Anywhere = Homes | Shops | Works | Army | Clinic | Stores | Rare;
+
+	struct FLootEntry
 	{
 		TSubclassOf<UItemDefinition> Item;
 		int32 Count;
 		int32 Weight;
+		ELootTier MinTier;
+		ELootTier MaxTier;
+		uint8 Themes;
 	};
-	TArray<FEntry> Table;
-	switch (Tier)
+
+	/** Every item that lies about, where it is found and how often. */
+	const TArray<FLootEntry>& LootEntries()
 	{
-	case ELootTier::Basic:
-		Table = {
-			{ UWeaponDef_Pistol::StaticClass(), 1, 25 }, { UAmmoDef_Pistol::StaticClass(), 36, 30 }, { UHealingDef_Medkit::StaticClass(), 1, 20 },
-			{ UBackpackDef_Level1::StaticClass(), 1, 8 }, { UArmorDef_Plate::StaticClass(), 1, 7 }, { UThrowableDef_FragGrenade::StaticClass(), 1, 10 },
+		using T = ELootTier;
+		static const TArray<FLootEntry> Entries = {
+			// Weapons (each comes with rounds for it).
+			{ UWeaponDef_Pistol::StaticClass(), 1, 16, T::Basic, T::Medium, Homes | Shops | Works | Stores },
+			{ UWeaponDef_SMG::StaticClass(), 1, 12, T::Basic, T::Good, Homes | Shops | Works | Stores },
+			{ UWeaponDef_Shotgun::StaticClass(), 1, 11, T::Basic, T::Good, Homes | Shops | Works },
+			{ UWeaponDef_AssaultRifle::StaticClass(), 1, 13, T::Medium, T::Best, Shops | Works | Army | Stores | Rare },
+			{ UWeaponDef_DMR::StaticClass(), 1, 6, T::Good, T::Best, Army | Stores | Rare },
+			{ UWeaponDef_Sniper::StaticClass(), 1, 3, T::Good, T::Best, Army | Rare },
+			// Ammunition by the box.
+			{ UAmmoDef_Pistol::StaticClass(), 30, 14, T::Basic, T::Good, Homes | Shops | Works | Stores },
+			{ UAmmoDef_Shotgun::StaticClass(), 10, 9, T::Basic, T::Good, Homes | Shops | Works },
+			{ UAmmoDef_Rifle::StaticClass(), 45, 14, T::Medium, T::Best, Shops | Works | Army | Stores | Rare },
+			{ UAmmoDef_Rifle762::StaticClass(), 30, 7, T::Good, T::Best, Army | Stores | Rare },
+			{ UAmmoDef_Magnum::StaticClass(), 10, 4, T::Good, T::Best, Army | Rare },
+			// Healing: small things anywhere, kits where people kept them, med kits rarely.
+			{ UHealingDef_Bandage::StaticClass(), 5, 14, T::Basic, T::Best, Anywhere },
+			{ UHealingDef_FirstAid::StaticClass(), 1, 9, T::Basic, T::Best, Homes | Shops | Clinic | Stores | Army },
+			{ UHealingDef_Medkit::StaticClass(), 1, 4, T::Medium, T::Best, Clinic | Army | Rare },
+			{ UHealingDef_EnergyDrink::StaticClass(), 2, 9, T::Basic, T::Best, Homes | Shops | Stores | Works },
+			// Throwables.
+			{ UThrowableDef_FragGrenade::StaticClass(), 1, 8, T::Medium, T::Best, Works | Army | Stores | Rare },
+			{ UThrowableDef_Smoke::StaticClass(), 1, 6, T::Medium, T::Best, Army | Stores | Shops },
+			{ UThrowableDef_Flash::StaticClass(), 1, 5, T::Medium, T::Best, Army | Shops },
+			{ UThrowableDef_Incendiary::StaticClass(), 1, 5, T::Basic, T::Best, Works | Homes | Stores },
+			// Armour and backpacks: light gear in homes and shops, the heavy pieces with the army and the rare finds.
+			{ UArmorDef_HelmetLevel1::StaticClass(), 1, 8, T::Basic, T::Medium, Homes | Shops | Works | Stores },
+			{ UArmorDef_VestLevel1::StaticClass(), 1, 7, T::Basic, T::Medium, Homes | Shops | Works | Stores },
+			{ UArmorDef_HelmetLevel2::StaticClass(), 1, 6, T::Medium, T::Best, Army | Stores | Rare | Works },
+			{ UArmorDef_VestLevel2::StaticClass(), 1, 5, T::Medium, T::Best, Army | Stores | Rare },
+			{ UArmorDef_HelmetLevel3::StaticClass(), 1, 2, T::Good, T::Best, Army | Rare },
+			{ UArmorDef_VestLevel3::StaticClass(), 1, 2, T::Best, T::Best, Army | Rare },
+			{ UBackpackDef_Level1::StaticClass(), 1, 7, T::Basic, T::Medium, Homes | Shops | Stores | Clinic },
+			{ UBackpackDef_Level2::StaticClass(), 1, 5, T::Medium, T::Best, Stores | Army | Works },
+			{ UBackpackDef_Level3::StaticClass(), 1, 2, T::Good, T::Best, Army | Rare },
+			// Attachments.
+			{ UAttachmentDef_RedDot::StaticClass(), 1, 6, T::Basic, T::Good, Homes | Shops | Stores },
+			{ UAttachmentDef_Holo::StaticClass(), 1, 5, T::Medium, T::Best, Shops | Stores | Army },
+			{ UAttachmentDef_Scope2x::StaticClass(), 1, 4, T::Medium, T::Best, Stores | Army },
+			{ UAttachmentDef_Scope4x::StaticClass(), 1, 3, T::Good, T::Best, Army | Rare },
+			{ UAttachmentDef_Scope8x::StaticClass(), 1, 1, T::Good, T::Best, Army | Rare },
+			{ UAttachmentDef_Suppressor::StaticClass(), 1, 3, T::Good, T::Best, Army | Rare },
+			{ UAttachmentDef_ExtendedMag::StaticClass(), 1, 5, T::Medium, T::Best, Stores | Army | Shops },
+			{ UAttachmentDef_VerticalGrip::StaticClass(), 1, 4, T::Medium, T::Best, Stores | Army },
+			{ UAttachmentDef_AngledGrip::StaticClass(), 1, 4, T::Medium, T::Best, Stores | Army },
+			{ UAttachmentDef_TacticalStock::StaticClass(), 1, 3, T::Good, T::Best, Army | Stores },
 		};
-		break;
-	case ELootTier::Medium:
-		Table = {
-			{ UWeaponDef_SMG::StaticClass(), 1, 18 }, { UWeaponDef_AssaultRifle::StaticClass(), 1, 10 }, { UWeaponDef_Pistol::StaticClass(), 1, 8 },
-			{ UAmmoDef_Rifle::StaticClass(), 60, 18 }, { UAmmoDef_Pistol::StaticClass(), 48, 12 }, { UHealingDef_Medkit::StaticClass(), 1, 14 },
-			{ UArmorDef_Plate::StaticClass(), 1, 10 }, { UBackpackDef_Level1::StaticClass(), 1, 5 }, { UBackpackDef_Level2::StaticClass(), 1, 5 },
-			{ UThrowableDef_FragGrenade::StaticClass(), 2, 10 },
-		};
-		break;
-	case ELootTier::Good:
-		Table = {
-			{ UWeaponDef_AssaultRifle::StaticClass(), 1, 22 }, { UWeaponDef_SMG::StaticClass(), 1, 12 }, { UAmmoDef_Rifle::StaticClass(), 90, 20 },
-			{ UHealingDef_Medkit::StaticClass(), 1, 12 }, { UArmorDef_Plate::StaticClass(), 1, 14 }, { UBackpackDef_Level2::StaticClass(), 1, 8 },
-			{ UBackpackDef_Level3::StaticClass(), 1, 4 }, { UThrowableDef_FragGrenade::StaticClass(), 2, 10 },
-		};
-		break;
-	case ELootTier::Best:
-		Table = {
-			{ UWeaponDef_AssaultRifle::StaticClass(), 1, 28 }, { UAmmoDef_Rifle::StaticClass(), 120, 22 }, { UArmorDef_Plate::StaticClass(), 1, 18 },
-			{ UBackpackDef_Level3::StaticClass(), 1, 8 }, { UHealingDef_Medkit::StaticClass(), 1, 12 }, { UThrowableDef_FragGrenade::StaticClass(), 3, 12 },
-		};
-		break;
+		return Entries;
 	}
-	int32 Total = 0;
-	for (const FEntry& Entry : Table)
+
+	ELootTheme ThemeForTier(ELootTier Tier)
 	{
-		Total += Entry.Weight;
+		switch (Tier)
+		{
+		case ELootTier::Basic: return ELootTheme::Residential;
+		case ELootTier::Medium: return ELootTheme::Commercial;
+		case ELootTier::Good: return ELootTheme::Military;
+		default: return ELootTheme::HighValue;
+		}
+	}
+}
+
+void FIronveilMapKit::Loot(const FVector& FloorLocation, ELootTier Tier, FRandomStream& Random, ELootTheme Theme)
+{
+	const ELootTheme Place = Theme == ELootTheme::Auto ? ThemeForTier(Tier) : Theme;
+	TArray<const FLootEntry*> Table;
+	int32 Total = 0;
+	for (const FLootEntry& Entry : LootEntries())
+	{
+		if ((Entry.Themes & ::Theme(Place)) && Tier >= Entry.MinTier && Tier <= Entry.MaxTier)
+		{
+			Table.Add(&Entry);
+			// The relief camp is mostly healing.
+			const bool bHealing = Entry.Item->IsChildOf(UHealingDefinition::StaticClass());
+			Total += Entry.Weight * (Place == ELootTheme::Medical && bHealing ? 3 : 1);
+		}
+	}
+	if (Total <= 0)
+	{
+		return;
 	}
 	const int32 Items = Tier == ELootTier::Best ? Random.RandRange(2, 3) : (Tier == ELootTier::Good ? 2 : Random.RandRange(1, 2));
 	for (int32 Index = 0; Index < Items; ++Index)
 	{
 		int32 Roll = Random.RandRange(0, Total - 1);
-		for (const FEntry& Entry : Table)
+		for (const FLootEntry* Entry : Table)
 		{
-			Roll -= Entry.Weight;
-			if (Roll < 0)
+			const bool bHealing = Entry->Item->IsChildOf(UHealingDefinition::StaticClass());
+			Roll -= Entry->Weight * (Place == ELootTheme::Medical && bHealing ? 3 : 1);
+			if (Roll >= 0)
 			{
-				const FVector Offset(Random.FRandRange(-60.f, 60.f), Random.FRandRange(-60.f, 60.f), 0.f);
-				Pickup(FloorLocation + Offset, Entry.Item, Entry.Count);
-				// A weapon comes with some rounds for it.
-				if (Entry.Item == UWeaponDef_AssaultRifle::StaticClass())
-				{
-					Pickup(FloorLocation + Offset + FVector(55.f, 0.f, 0.f), UAmmoDef_Rifle::StaticClass(), 60);
-				}
-				else if (Entry.Item == UWeaponDef_SMG::StaticClass() || Entry.Item == UWeaponDef_Pistol::StaticClass())
-				{
-					Pickup(FloorLocation + Offset + FVector(55.f, 0.f, 0.f), UAmmoDef_Pistol::StaticClass(), 48);
-				}
-				break;
+				continue;
 			}
+			const FVector Offset(Random.FRandRange(-60.f, 60.f), Random.FRandRange(-60.f, 60.f), 0.f);
+			Pickup(FloorLocation + Offset, Entry->Item, Entry->Count);
+			// A weapon comes with a box of its rounds beside it.
+			if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Entry->Item->GetDefaultObject()))
+			{
+				if (Weapon->AmmoType)
+				{
+					Pickup(FloorLocation + Offset + FVector(55.f, 0.f, 0.f), Weapon->AmmoType, FMath::Max(Weapon->Firing.MagazineSize * 2, 10));
+				}
+			}
+			break;
 		}
 	}
 }
@@ -670,7 +734,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			{
 				if (Random.FRand() < 0.6f)
 				{
-					Kit.Loot(Frame.World(RandomSpot(60.f)), Spec.Loot, Random);
+					Kit.Loot(Frame.World(RandomSpot(60.f)), Spec.Loot, Random, Spec.LootTheme);
 				}
 			}
 		}

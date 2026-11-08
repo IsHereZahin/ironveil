@@ -25,6 +25,11 @@ struct FBagItemView
 	int32 DropStep = 1;
 	/** Use applies it now (a medkit). */
 	bool bUsable = false;
+	/** Its category's colour and place in the bag (IronveilItemPresentation), and a short line about it. */
+	FLinearColor Accent = FLinearColor::White;
+	uint8 Category = 0;
+	FText CategoryName;
+	FText Detail;
 };
 
 /** One weapon slot. */
@@ -36,6 +41,8 @@ struct FBagWeaponView
 	int32 MagazineAmmo = 0;
 	int32 ReserveAmmo = 0;
 	bool bInHand = false;
+	/** The attachments on it, listed ("Red Dot Sight, Suppressor"); empty for none. */
+	FText Attachments;
 };
 
 /** Everything the bag screen shows, gathered by AIronveilHUD from the local player's inventory and character. */
@@ -45,6 +52,9 @@ struct FBagView
 	FBagWeaponView Weapons[2];
 	float Armor = 0.f;
 	float MaxArmor = 0.f;
+	/** The helmet and vest worn and what is left of them ("Vest Lv2  180/220"), empty when not worn. */
+	FText HelmetText;
+	FText VestText;
 	int32 BagLevel = 0;
 	float CapacityMultiplier = 1.f;
 	TArray<FBagItemView> Items;
@@ -115,6 +125,7 @@ private:
 		TWeakObjectPtr<UWidget> Row;
 		TWeakObjectPtr<UTextBlock> Icon;
 		TWeakObjectPtr<UTextBlock> Name;
+		TWeakObjectPtr<UTextBlock> Attachments;
 		TWeakObjectPtr<UTextBlock> Ammo;
 		TWeakObjectPtr<UWidget> InHandChip;
 		TWeakObjectPtr<UWidget> EmptyText;

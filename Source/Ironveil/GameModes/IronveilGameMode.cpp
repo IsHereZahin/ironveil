@@ -2,6 +2,7 @@
 
 #include "AI/IronveilBotController.h"
 #include "Characters/IronveilCharacter.h"
+#include "Combat/ArmorComponent.h"
 #include "Combat/DamageTypes.h"
 #include "Combat/HealthComponent.h"
 #include "Core/IronveilLog.h"
@@ -550,8 +551,8 @@ bool AIronveilGameMode::CanDamage(const FDamageSpec& Spec, const AActor* Target)
 	{
 		return false;
 	}
-	// Explosions hurt everyone in reach, the thrower and their team included; only bullets respect the teams.
-	if (bFriendlyFire || Spec.DamageType.MatchesTag(IronveilTags::Damage_Type_Explosive))
+	// Explosions and fire hurt everyone in reach, the thrower and their team included; only bullets respect the teams.
+	if (bFriendlyFire || Spec.DamageType.MatchesTag(IronveilTags::Damage_Type_Explosive) || Spec.DamageType.MatchesTag(IronveilTags::Damage_Type_Fire))
 	{
 		return true;
 	}
@@ -702,11 +703,23 @@ void AIronveilGameMode::DropLootBox(AController& Victim)
 {
 	UInventoryComponent* Inventory = Victim.FindComponentByClass<UInventoryComponent>();
 	const APawn* Body = Victim.GetPawn();
-	if (!Inventory || !Body || Inventory->GetEntries().Num() == 0)
+	if (!Inventory || !Body)
 	{
 		return;
 	}
 	TArray<FItemGrant> Contents;
+	// The helmet and vest worn go in too, with what is left of them.
+	const AIronveilCharacter* Character = Cast<AIronveilCharacter>(Body);
+	if (UArmorComponent* Armor = Character ? Character->GetArmor() : nullptr)
+	{
+		for (const FWornArmor& Piece : Armor->RemoveAll())
+		{
+			FItemGrant& Grant = Contents.AddDefaulted_GetRef();
+			Grant.Item = Piece.Item;
+			Grant.Count = 1;
+			Grant.Durability = Piece.Durability;
+		}
+	}
 	for (const FInventoryEntry& Entry : Inventory->GetEntries())
 	{
 		if (Entry.Item && Entry.Count > 0)

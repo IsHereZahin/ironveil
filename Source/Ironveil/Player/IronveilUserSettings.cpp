@@ -9,6 +9,22 @@ namespace
 	constexpr int32 SettingsUserIndex = 0;
 }
 
+uint8 FIronveilLootPreferences::ToBits() const
+{
+	return (bAutoPickup ? 1 : 0) | (bOnlyUsableAmmo ? 2 : 0) | (bAutoAttachments ? 4 : 0) | (bAutoHealing ? 8 : 0) | (bAutoThrowables ? 16 : 0);
+}
+
+FIronveilLootPreferences FIronveilLootPreferences::FromBits(uint8 Bits)
+{
+	FIronveilLootPreferences Preferences;
+	Preferences.bAutoPickup = (Bits & 1) != 0;
+	Preferences.bOnlyUsableAmmo = (Bits & 2) != 0;
+	Preferences.bAutoAttachments = (Bits & 4) != 0;
+	Preferences.bAutoHealing = (Bits & 8) != 0;
+	Preferences.bAutoThrowables = (Bits & 16) != 0;
+	return Preferences;
+}
+
 void FIronveilControlSettings::Clamp()
 {
 	LookSensitivity = FMath::Clamp(LookSensitivity, MinSensitivity, MaxSensitivity);

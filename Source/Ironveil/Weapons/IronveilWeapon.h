@@ -13,6 +13,8 @@ class USoundBase;
 class UPointLightComponent;
 class UStaticMeshComponent;
 class UWeaponDefinition;
+class UAttachmentDefinition;
+enum class EAttachmentSlot : uint8;
 
 UENUM()
 enum class EWeaponState : uint8
@@ -99,6 +101,20 @@ public:
 
 	/** Server: called by UEquipmentComponent between SpawnActorDeferred and FinishSpawning. */
 	void InitializeFromDefinition(TSubclassOf<UWeaponDefinition> InDefinition);
+
+	/**
+	 * Server: the attachments now on it (UEquipmentComponent chooses them from the inventory). A magazine that got
+	 * smaller hands its extra rounds back to the inventory.
+	 */
+	void SetAttachments(const TArray<TSubclassOf<UAttachmentDefinition>>& NewAttachments);
+	const TArray<TSubclassOf<UAttachmentDefinition>>& GetAttachments() const { return Attachments; }
+	const UAttachmentDefinition* GetAttachment(EAttachmentSlot Slot) const;
+
+	/** The magazine with its attachments (an extended magazine holds more). */
+	int32 GetMagazineSize() const;
+	/** The scope's magnifications: the sight's when one is on, else the weapon's own. */
+	const TArray<float>& GetZoomLevels() const;
+	bool IsSuppressed() const;
 
 	/**
 	 * Becomes the weapon in hand. It can fire after DrawDelay (the previous weapon going away) plus its equip time.
@@ -249,7 +265,9 @@ private:
 	void SetMagazineAmmo(int32 NewAmmo);
 	/** Plays Sound at Location (the weapon by default), its pitch varied a little so repeats never sound identical. */
 	void PlaySound(const TSoftObjectPtr<USoundBase>& Sound) const;
-	void PlaySoundAt(const TSoftObjectPtr<USoundBase>& Sound, const FVector& Location) const;
+	void PlaySoundAt(const TSoftObjectPtr<USoundBase>& Sound, const FVector& Location, float Volume = 1.f) const;
+	/** A shot's sound: quieter through a suppressor. */
+	void PlayFireSound() const;
 	/** The trigger pulled with nothing to fire or reload: a click. */
 	void PlayDryFire() const;
 	bool ShouldPlayCosmetics() const;
@@ -271,12 +289,28 @@ private:
 	UFUNCTION()
 	void OnRep_ServerAmmo();
 
+	UFUNCTION()
+	void OnRep_Attachments();
+
+	/** The product of one multiplier over every attachment on it. */
+	float AttachmentProduct(float UAttachmentDefinition::*Multiplier) const;
+	/** Shows the attachments' models on the weapon (sight on top, suppressor at the muzzle, grip underneath). */
+	void ApplyAttachmentModels();
+
 	/** Other players' reloads arrive only as this state, so their reload motion starts here. */
 	UFUNCTION()
 	void OnRep_WeaponState();
 
 	UPROPERTY(Replicated)
 	TSubclassOf<UWeaponDefinition> DefinitionClass;
+
+	/** At most one per attachment slot; everyone sees them, and the owner's magazine and spread depend on them. */
+	UPROPERTY(ReplicatedUsing = OnRep_Attachments)
+	TArray<TSubclassOf<UAttachmentDefinition>> Attachments;
+
+	/** The attachments' models, made as needed and attached to WeaponMesh. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> AttachmentMeshes;
 
 	/** Server: mirrors MagazineAmmo for the owner. */
 	UPROPERTY(ReplicatedUsing = OnRep_ServerAmmo)

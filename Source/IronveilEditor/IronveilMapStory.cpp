@@ -413,7 +413,7 @@ namespace
 			Kit.Box(Tent, EMapSurface::Wood, FVector(0.f, 0.f, 262.f), FVector(Spec.Length + 40.f, 10.f, 10.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
 			if (Random.FRand() < 0.6f)
 			{
-				Kit.Loot(Tent.World(FVector(Random.FRandRange(-150.f, 150.f), 0.f, 0.f)), ELootTier::Medium, Random);
+				Kit.Loot(Tent.World(FVector(Random.FRandRange(-150.f, 150.f), 0.f, 0.f)), ELootTier::Medium, Random, ELootTheme::Medical);
 			}
 		}
 		Kit.Cylinder(EMapSurface::PaintWhite, Camp.World(FVector(0.f, 0.f, 90.f)), 260.f, 180.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
@@ -863,7 +863,7 @@ void IronveilMapStory::ClockTower(FIronveilMapKit& Kit, const FVector2D& Center)
 		Kit.Box(EMapSurface::Concrete, Floor + FVector(0.f, 0.f, 45.f), FVector(380.f, 110.f, 90.f), FQuat(FVector::UpVector, Angle + UE_HALF_PI), EMapCollision::Block, EMapCull::Prop);
 		Kit.Box(EMapSurface::Earth, Floor + FVector(0.f, 0.f, 92.f), FVector(350.f, 80.f, 8.f), FQuat(FVector::UpVector, Angle + UE_HALF_PI), EMapCollision::None, EMapCull::Small);
 	}
-	Kit.Loot(Frame.World(FVector(500.f, 500.f, 0.f)), ELootTier::Good, Random);
+	Kit.Loot(Frame.World(FVector(500.f, 500.f, 0.f)), ELootTier::Good, Random, ELootTheme::Commercial);
 }
 
 void IronveilMapStory::Build(FIronveilMapKit& Kit)

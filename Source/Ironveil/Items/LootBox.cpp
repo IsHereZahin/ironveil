@@ -114,7 +114,7 @@ bool AIronveilLootBox::GiveEntry(AIronveilCharacter& Character, int32 Index)
 	}
 	FItemGrant& Entry = Contents[Index];
 	TArray<FItemGrant> Replaced;
-	const int32 Taken = AIronveilItemPickup::GiveItem(Character, Entry.Item, Entry.Count, /*bAllowSwap*/ true, Replaced);
+	const int32 Taken = AIronveilItemPickup::GiveItem(Character, Entry, /*bAllowSwap*/ true, Replaced);
 	if (Taken <= 0)
 	{
 		return false;

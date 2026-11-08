@@ -14,7 +14,9 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Definitions/IronveilStarterDefinitions.h"
 #include "Items/ItemDefinition.h"
+#include "Items/ItemPickup.h"
 #include "Items/LootBox.h"
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
@@ -91,6 +93,86 @@ namespace
 		}
 		Player->RequestDropItem(Item, Args.IsValidIndex(1) ? FCString::Atoi(*Args[1]) : 1);
 	}
+
+	/**
+	 * 'ironveil.ItemCatalog': every item in the game laid out in rows on the ground ahead of the local player (single
+	 * player or host), one category to a row, for looking them over side by side.
+	 */
+	void ItemCatalog(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Pawn = Player ? Player->GetPawn() : nullptr;
+		if (!Pawn || !Pawn->HasAuthority())
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.ItemCatalog needs a local player with authority."));
+			return;
+		}
+		const FVector Forward = FRotator(0.f, Pawn->GetActorRotation().Yaw, 0.f).Vector();
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward);
+		const FVector Start = Pawn->GetActorLocation() + Forward * 350.f;
+		constexpr float Spacing = 110.f;
+		constexpr float RowGap = 150.f;
+		int32 Row = -1;
+		int32 Column = 0;
+		UClass* LastKind = nullptr;
+		for (const TSubclassOf<UItemDefinition>& Item : IronveilItems::AllItems())
+		{
+			// A new row for each kind of item (the definitions' direct base class).
+			UClass* Kind = Item->GetSuperClass();
+			if (Kind != LastKind || Column >= 6)
+			{
+				LastKind = Kind;
+				++Row;
+				Column = 0;
+			}
+			FVector Spot = Start + Forward * (Row * RowGap) + Right * ((Column - 2.5f) * Spacing);
+			FHitResult Ground;
+			if (World->LineTraceSingleByChannel(Ground, Spot + FVector(0.f, 0.f, 300.f), Spot - FVector(0.f, 0.f, 600.f), ECC_Visibility))
+			{
+				Spot = Ground.ImpactPoint + FVector(0.f, 0.f, 45.f);
+			}
+			FItemGrant Grant;
+			Grant.Item = Item;
+			Grant.Count = Item->IsChildOf(UAmmoDefinition::StaticClass()) ? 30 : 1;
+			const FTransform Transform(Spot);
+			if (AIronveilItemPickup* Pickup = World->SpawnActorDeferred<AIronveilItemPickup>(AIronveilItemPickup::StaticClass(), Transform, nullptr, nullptr,
+				ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+			{
+				Pickup->SetContents(Grant, /*InRespawnSeconds*/ 0.f);
+				Pickup->FinishSpawning(Transform);
+			}
+			++Column;
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdItemCatalog(
+		TEXT("ironveil.ItemCatalog"),
+		TEXT("Development builds only. Lays every item out in rows ahead of the local player (single player or host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ItemCatalog));
+
+	/** 'ironveil.GiveItem <item class> [count]': gives the local player items by the pickups' rules (single player or host). */
+	void GiveItem(const TArray<FString>& Args, UWorld* World)
+	{
+		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		AIronveilCharacter* Character = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr;
+		UClass* Item = Args.IsValidIndex(0) ? FindFirstObject<UClass>(*Args[0], EFindFirstObjectOptions::NativeFirst) : nullptr;
+		if (!Character || !Character->HasAuthority() || !Item || !Item->IsChildOf(UItemDefinition::StaticClass()))
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.GiveItem needs a local player with authority and an item class."));
+			return;
+		}
+		FItemGrant Grant;
+		Grant.Item = Item;
+		Grant.Count = Args.IsValidIndex(1) ? FMath::Max(FCString::Atoi(*Args[1]), 1) : 1;
+		TArray<FItemGrant> Replaced;
+		const int32 Given = AIronveilItemPickup::GiveItem(*Character, Grant, /*bAllowSwap*/ true, Replaced);
+		UE_LOG(LogIronveil, Log, TEXT("ironveil.GiveItem: %d of %s."), Given, *Item->GetName());
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdGiveItem(
+		TEXT("ironveil.GiveItem"),
+		TEXT("Development builds only. 'ironveil.GiveItem <item class> [count]': gives the local player items (single player or host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GiveItem));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdDropItem(
 		TEXT("ironveil.DropItem"),

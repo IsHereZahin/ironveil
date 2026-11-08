@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Items/ThrowableDefinition.h"
 #include "IronveilGrenade.generated.h"
 
 class AController;
@@ -33,12 +34,14 @@ public:
 	 * its size meeting the world, each bounce losing speed as its movement component does, until it comes to rest or
 	 * the fuse runs out. OutPath is its flight (with every bounce), OutRest where it explodes.
 	 */
-	static void PredictFlight(const UWorld* World, const AActor* Thrower, FVector Start, FVector Velocity, float FuseSeconds, TArray<FVector>& OutPath, FVector& OutRest, FVector& OutRestNormal);
+	static void PredictFlight(const UWorld* World, const AActor* Thrower, FVector Start, FVector Velocity, float FuseSeconds, TArray<FVector>& OutPath, FVector& OutRest, FVector& OutRestNormal,
+		bool bStopAtFirstHit = false);
 
 	virtual void TornOff() override;
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 private:
 	UFUNCTION()
@@ -46,6 +49,15 @@ private:
 
 	void Explode();
 	void ApplyBlastDamage(const UThrowableDefinition& Throwable) const;
+	/** Server: blinds everyone who can see the flash, for longer the closer they are and the more they face it. */
+	void ApplyFlash(const UThrowableDefinition& Throwable) const;
+	/** Server: leaves the smoke cloud or the fire where it went off. */
+	void SpawnAreaEffect(const UThrowableDefinition& Throwable) const;
+	/** Tints the body for its kind: olive frag, grey smoke, black flashbang, red incendiary. */
+	void ApplyLook();
+
+	UFUNCTION()
+	void OnRep_Effect();
 	/** Every machine but a dedicated server: the explosion here, and the grenade gone. */
 	void ShowExplosion();
 
@@ -62,6 +74,10 @@ private:
 	TObjectPtr<UProjectileMovementComponent> Movement;
 
 	TSubclassOf<UThrowableDefinition> Definition;
+
+	/** What it does when it goes off, so every machine shows the right thing. */
+	UPROPERTY(ReplicatedUsing = OnRep_Effect)
+	EThrowableEffect Effect = EThrowableEffect::Frag;
 	TWeakObjectPtr<AController> Thrower;
 	FTimerHandle FuseTimer;
 	double LastBounceSoundTime = -1.0;

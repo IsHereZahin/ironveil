@@ -120,6 +120,10 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	HitMarker->SetRenderOpacity(0.f);
 	BuildDamageNumbers(Root);
 
+	FlashOverlay = MakeFill(WidgetTree, FLinearColor(1.f, 0.99f, 0.96f, 1.f));
+	AddFullScreen(Root, FlashOverlay);
+	FlashOverlay->SetVisibility(ESlateVisibility::Collapsed);
+
 	// Above the crosshair, where the player is already looking.
 	UBorder* PromptPill = MakePanel(WidgetTree, EPanelStyle::Pill);
 	PromptPill->SetPadding(FMargin(16.f, 6.f, 18.f, 6.f));
@@ -633,6 +637,11 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	UpdateTransientEffects(Data, DeltaSeconds);
 	UpdateDamageNumbers(DeltaSeconds);
 	UpdateFeed(DeltaSeconds);
+	if (FlashOverlay)
+	{
+		FlashOverlay->SetVisibility(Data.FlashAmount > 0.01f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		FlashOverlay->SetRenderOpacity(Data.FlashAmount);
+	}
 }
 
 void UIronveilHUDWidget::UpdateHealth(const FIronveilHUDViewData& Data, float DeltaSeconds)

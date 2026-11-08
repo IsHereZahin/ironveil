@@ -12,8 +12,11 @@
 #include "EngineUtils.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Items/ThrowableDefinition.h"
+#include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Weapons/IronveilAreaEffect.h"
 #include "Weapons/WeaponEffects.h"
 
 namespace
@@ -80,11 +83,37 @@ void AIronveilGrenade::BeginPlay()
 	Super::BeginPlay();
 
 	Movement->OnProjectileBounce.AddDynamic(this, &ThisClass::HandleBounce);
-	if (GetNetMode() != NM_DedicatedServer)
+	ApplyLook();
+}
+
+void AIronveilGrenade::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AIronveilGrenade, Effect);
+}
+
+void AIronveilGrenade::OnRep_Effect()
+{
+	ApplyLook();
+}
+
+void AIronveilGrenade::ApplyLook()
+{
+	if (GetNetMode() == NM_DedicatedServer)
 	{
-		IronveilPlaceholderArt::Tint(Body, FLinearColor(0.11f, 0.14f, 0.07f));
-		IronveilPlaceholderArt::Tint(Fuze, FLinearColor(0.42f, 0.42f, 0.4f));
+		return;
 	}
+	FLinearColor Color(0.11f, 0.14f, 0.07f);
+	switch (Effect)
+	{
+	case EThrowableEffect::Smoke: Color = FLinearColor(0.32f, 0.34f, 0.32f); break;
+	case EThrowableEffect::Flash: Color = FLinearColor(0.05f, 0.05f, 0.05f); break;
+	case EThrowableEffect::Fire: Color = FLinearColor(0.45f, 0.07f, 0.05f); break;
+	default: break;
+	}
+	IronveilPlaceholderArt::Tint(Body, Color);
+	IronveilPlaceholderArt::Tint(Fuze, FLinearColor(0.42f, 0.42f, 0.4f));
 }
 
 void AIronveilGrenade::Launch(TSubclassOf<UThrowableDefinition> InDefinition, AController* InThrower, const FVector& Velocity)
@@ -93,11 +122,19 @@ void AIronveilGrenade::Launch(TSubclassOf<UThrowableDefinition> InDefinition, AC
 	Thrower = InThrower;
 	Movement->Velocity = Velocity;
 	const UThrowableDefinition* Throwable = Definition ? GetDefault<UThrowableDefinition>(Definition) : nullptr;
+	Effect = Throwable ? Throwable->Effect : EThrowableEffect::Frag;
+	ApplyLook();
 	GetWorldTimerManager().SetTimer(FuseTimer, this, &ThisClass::Explode, Throwable ? Throwable->FuseSeconds : 3.f, false);
 }
 
 void AIronveilGrenade::HandleBounce(const FHitResult& ImpactResult, const FVector& ImpactVelocity)
 {
+	const UThrowableDefinition* Throwable = Definition ? GetDefault<UThrowableDefinition>(Definition) : nullptr;
+	if (HasAuthority() && Throwable && Throwable->bBurstsOnImpact)
+	{
+		Explode();
+		return;
+	}
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (GetNetMode() != NM_DedicatedServer && ImpactVelocity.Size() >= BounceSoundSpeed && Now - LastBounceSoundTime >= BounceSoundGap)
 	{
@@ -116,7 +153,13 @@ void AIronveilGrenade::Explode()
 	bExploded = true;
 	if (const UThrowableDefinition* Throwable = Definition ? GetDefault<UThrowableDefinition>(Definition) : nullptr)
 	{
-		ApplyBlastDamage(*Throwable);
+		switch (Throwable->Effect)
+		{
+		case EThrowableEffect::Frag: ApplyBlastDamage(*Throwable); break;
+		case EThrowableEffect::Flash: ApplyFlash(*Throwable); break;
+		case EThrowableEffect::Smoke:
+		case EThrowableEffect::Fire: SpawnAreaEffect(*Throwable); break;
+		}
 	}
 	if (GetNetMode() != NM_DedicatedServer)
 	{
@@ -126,6 +169,64 @@ void AIronveilGrenade::Explode()
 	Movement->StopMovementImmediately();
 	TearOff();
 	SetLifeSpan(TornOffLifeSpan);
+}
+
+void AIronveilGrenade::ApplyFlash(const UThrowableDefinition& Throwable) const
+{
+	const FVector Burst = GetActorLocation() + FVector(0.f, 0.f, 20.f);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilFlash), /*bTraceComplex*/ false, this);
+	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+	{
+		AIronveilCharacter* Target = *It;
+		if (!Target->IsAlive())
+		{
+			continue;
+		}
+		const FVector Eyes = Target->GetPawnViewLocation();
+		const float Distance = FVector::Dist(Eyes, Burst);
+		if (Distance > Throwable.AreaRadius)
+		{
+			continue;
+		}
+		// Only a flash the eyes can see: walls (and smoke) in between stop it.
+		FCollisionQueryParams SightParams = Params;
+		SightParams.AddIgnoredActor(Target);
+		if (GetWorld()->LineTraceTestByChannel(Burst, Eyes, ECC_Visibility, SightParams))
+		{
+			continue;
+		}
+		// Full in the face, a little from the side, a glow behind; and less the farther away.
+		const FVector Looking = Target->GetBaseAimRotation().Vector();
+		const float Facing = FVector::DotProduct(Looking, (Burst - Eyes).GetSafeNormal());
+		const float FacingScale = Facing > 0.5f ? 1.f : (Facing > 0.f ? 0.6f : 0.25f);
+		const float Closeness = 1.f - Distance / Throwable.AreaRadius;
+		const float Seconds = Throwable.EffectSeconds * FacingScale * (0.35f + 0.65f * Closeness);
+		if (Seconds > 0.3f)
+		{
+			Target->ApplyFlash(Seconds);
+			UE_LOG(LogIronveil, Verbose, TEXT("Flash: %s blinded for %.1f s (%.0f m, facing %.2f)."), *GetNameSafe(Target->GetController()), Seconds, Distance / 100.f, Facing);
+		}
+	}
+}
+
+void AIronveilGrenade::SpawnAreaEffect(const UThrowableDefinition& Throwable) const
+{
+	// On the ground under where it stopped.
+	FVector Where = GetActorLocation();
+	FHitResult Ground;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilAreaGround), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Ground, Where + FVector(0.f, 0.f, 30.f), Where - FVector(0.f, 0.f, 300.f), ECC_Visibility, Params))
+	{
+		Where = Ground.ImpactPoint;
+	}
+	const FTransform Transform(Where);
+	AIronveilAreaEffect* Area = GetWorld()->SpawnActorDeferred<AIronveilAreaEffect>(AIronveilAreaEffect::StaticClass(), Transform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Area)
+	{
+		Area->Setup(Throwable.Effect, Throwable.AreaRadius, Throwable.EffectSeconds, Throwable.BurnDamagePerSecond, Thrower.Get());
+		Area->FinishSpawning(Transform);
+	}
 }
 
 void AIronveilGrenade::ApplyBlastDamage(const UThrowableDefinition& Throwable) const
@@ -201,7 +302,8 @@ void AIronveilGrenade::ApplyBlastDamage(const UThrowableDefinition& Throwable) c
 	}
 }
 
-void AIronveilGrenade::PredictFlight(const UWorld* World, const AActor* Thrower, FVector Position, FVector Velocity, float FuseSeconds, TArray<FVector>& OutPath, FVector& OutRest, FVector& OutRestNormal)
+void AIronveilGrenade::PredictFlight(const UWorld* World, const AActor* Thrower, FVector Position, FVector Velocity, float FuseSeconds, TArray<FVector>& OutPath, FVector& OutRest, FVector& OutRestNormal,
+	bool bStopAtFirstHit)
 {
 	constexpr float Step = 1.f / 30.f;
 	OutPath.Reset();
@@ -237,6 +339,11 @@ void AIronveilGrenade::PredictFlight(const UWorld* World, const AActor* Thrower,
 		Position = Hit.Location;
 		OutPath.Add(Position);
 		const FVector Normal = Hit.ImpactNormal;
+		if (bStopAtFirstHit)
+		{
+			OutRestNormal = Normal;
+			break;
+		}
 		const float Into = FVector::DotProduct(Velocity, Normal);
 		if (Into < 0.f)
 		{
@@ -267,10 +374,31 @@ void AIronveilGrenade::ShowExplosion()
 	Body->SetHiddenInGame(true);
 	Fuze->SetHiddenInGame(true);
 	Movement->StopMovementImmediately();
+	if (Effect == EThrowableEffect::Flash)
+	{
+		// A white burst of light and a bang; the blinding itself is each player's own (AIronveilCharacter::ApplyFlash).
+		UPointLightComponent* Burst = NewObject<UPointLightComponent>(this);
+		Burst->SetupAttachment(GetRootComponent());
+		Burst->SetIntensity(60000.f);
+		Burst->SetAttenuationRadius(2500.f);
+		Burst->SetLightColor(FLinearColor(1.f, 0.97f, 0.9f));
+		Burst->SetCastShadows(false);
+		Burst->RegisterComponent();
+		FTimerHandle Off;
+		GetWorldTimerManager().SetTimer(Off, FTimerDelegate::CreateWeakLambda(Burst, [Burst]() { Burst->SetVisibility(false); }), 0.18f, false);
+		IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::ExplosionSound(), GetActorLocation(), 0.7f);
+		return;
+	}
+	if (Effect != EThrowableEffect::Frag)
+	{
+		// Smoke and fire pop quietly; their area effect does the rest.
+		IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::GrenadePinSound(), GetActorLocation(), 1.f);
+		return;
+	}
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	if (AIronveilExplosionEffect* Effect = GetWorld()->SpawnActor<AIronveilExplosionEffect>(GetActorLocation(), FRotator::ZeroRotator, SpawnParams))
+	if (AIronveilExplosionEffect* Blast = GetWorld()->SpawnActor<AIronveilExplosionEffect>(GetActorLocation(), FRotator::ZeroRotator, SpawnParams))
 	{
-		Effect->Play();
+		Blast->Play();
 	}
 }

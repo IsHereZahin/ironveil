@@ -32,6 +32,10 @@ struct IRONVEIL_API FItemGrant
 
 	UPROPERTY(EditAnywhere, Category = "Item", meta = (ClampMin = "1"))
 	int32 Count = 1;
+
+	/** Armour left on the ground: what is left of it (0 for new). */
+	UPROPERTY(EditAnywhere, Category = "Item", meta = (ClampMin = "0.0"))
+	float Durability = 0.f;
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FInventoryChangedEvent, UInventoryComponent* /*Inventory*/);

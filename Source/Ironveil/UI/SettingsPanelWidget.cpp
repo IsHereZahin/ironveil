@@ -57,6 +57,14 @@ void USettingsPanelWidget::NativeOnInitialized()
 	LookSlider->OnValueChanged.AddDynamic(this, &ThisClass::HandleLookChanged);
 	ScopeSlider->OnValueChanged.AddDynamic(this, &ThisClass::HandleScopeChanged);
 	LeftFireButton->OnClicked.AddDynamic(this, &ThisClass::HandleLeftFireClicked);
+	if (LootButtons.Num() == LootToggleCount)
+	{
+		LootButtons[0]->OnClicked.AddDynamic(this, &ThisClass::HandleLoot0);
+		LootButtons[1]->OnClicked.AddDynamic(this, &ThisClass::HandleLoot1);
+		LootButtons[2]->OnClicked.AddDynamic(this, &ThisClass::HandleLoot2);
+		LootButtons[3]->OnClicked.AddDynamic(this, &ThisClass::HandleLoot3);
+		LootButtons[4]->OnClicked.AddDynamic(this, &ThisClass::HandleLoot4);
+	}
 	ResetButton->OnClicked.AddDynamic(this, &ThisClass::HandleResetClicked);
 	DoneButton->OnClicked.AddDynamic(this, &ThisClass::HandleDoneClicked);
 	ShowValues();
@@ -132,6 +140,36 @@ void USettingsPanelWidget::BuildLayout()
 	Column->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
 	LeftFireRow = Row;
 
+	// Loot: what walking over items takes by itself, two toggles to a line.
+	UTextBlock* LootHeading = MakeText(WidgetTree, LOCTEXT("LootHeading", "Loot"), ETextStyle::Caption, MutedTextColor);
+	Column->AddChildToVerticalBox(LootHeading)->SetPadding(FMargin(0.f, 22.f, 0.f, 6.f));
+	const FText LootLabels[LootToggleCount] = {
+		LOCTEXT("AutoPickup", "Pick up by walking over"), LOCTEXT("OnlyUsableAmmo", "Only ammo for my guns"),
+		LOCTEXT("AutoAttachments", "Attachments that fit"), LOCTEXT("AutoHealing", "Healing items"), LOCTEXT("AutoThrowables", "Grenades"),
+	};
+	UHorizontalBox* Line = nullptr;
+	for (int32 Index = 0; Index < LootToggleCount; ++Index)
+	{
+		if (Index % 2 == 0)
+		{
+			Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+			Column->AddChildToVerticalBox(Line)->SetPadding(FMargin(0.f, Index == 0 ? 0.f : 8.f, 0.f, 0.f));
+		}
+		UButton* Toggle = MakeButton(WidgetTree, FText::GetEmpty(), EButtonStyle::Secondary, 0, 100.f);
+		Toggle->ClearChildren();
+		UTextBlock* Value = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Button, TextColor);
+		if (UButtonSlot* ValueSlot = Cast<UButtonSlot>(Toggle->AddChild(Value)))
+		{
+			ValueSlot->SetHorizontalAlignment(HAlign_Center);
+			ValueSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, MakeText(WidgetTree, LootLabels[Index], ETextStyle::Label, TextColor), 250.f))
+			->SetVerticalAlignment(VAlign_Center);
+		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Toggle, 100.f, 48.f))->SetPadding(FMargin(0.f, 0.f, 15.f, 0.f));
+		LootButtons.Add(Toggle);
+		LootValues.Add(Value);
+	}
+
 	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	ResetButton = MakeButton(WidgetTree, LOCTEXT("Reset", "Reset"), EButtonStyle::Secondary, IronveilIcons::Replay, 220.f);
 	Actions->AddChildToHorizontalBox(ResetButton)->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
@@ -178,7 +216,38 @@ void USettingsPanelWidget::ShowValues()
 	{
 		LeftFireValueText->SetText(Current.bLeftFireButton ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"));
 	}
+	for (int32 Index = 0; Index < LootValues.Num(); ++Index)
+	{
+		LootValues[Index]->SetText(LootFlag(Index) ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"));
+		// With pickup by walking off, the other choices have nothing to decide.
+		LootButtons[Index]->SetIsEnabled(Index == 0 || Current.Loot.bAutoPickup);
+	}
 }
+
+bool& USettingsPanelWidget::LootFlag(int32 Index)
+{
+	switch (Index)
+	{
+	case 0: return Current.Loot.bAutoPickup;
+	case 1: return Current.Loot.bOnlyUsableAmmo;
+	case 2: return Current.Loot.bAutoAttachments;
+	case 3: return Current.Loot.bAutoHealing;
+	default: return Current.Loot.bAutoThrowables;
+	}
+}
+
+void USettingsPanelWidget::ToggleLoot(int32 Index)
+{
+	bool& Flag = LootFlag(Index);
+	Flag = !Flag;
+	ReportChange();
+}
+
+void USettingsPanelWidget::HandleLoot0() { ToggleLoot(0); }
+void USettingsPanelWidget::HandleLoot1() { ToggleLoot(1); }
+void USettingsPanelWidget::HandleLoot2() { ToggleLoot(2); }
+void USettingsPanelWidget::HandleLoot3() { ToggleLoot(3); }
+void USettingsPanelWidget::HandleLoot4() { ToggleLoot(4); }
 
 void USettingsPanelWidget::ReportChange()
 {
@@ -226,6 +295,10 @@ void USettingsPanelWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
 	IronveilUIStyle::UpdatePressFeedback(LeftFireButton, InDeltaTime);
+	for (UButton* Toggle : LootButtons)
+	{
+		IronveilUIStyle::UpdatePressFeedback(Toggle, InDeltaTime);
+	}
 	IronveilUIStyle::UpdatePressFeedback(ResetButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(DoneButton, InDeltaTime);
 }

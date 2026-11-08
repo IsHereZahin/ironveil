@@ -14,6 +14,7 @@ class UCameraComponent;
 class UCapsuleComponent;
 class UDamageType;
 class UEquipmentComponent;
+class AIronveilItemPickup;
 class UHealingDefinition;
 class UHealthComponent;
 class UIronveilCharacterMovementComponent;
@@ -65,10 +66,23 @@ public:
 	void StartThrowAim();
 	void ReleaseThrow();
 	void CancelThrowAim();
-	/** Starts using a carried healing item. The server checks it can be used and times it. */
-	void StartHealing();
+	/**
+	 * Starts using a carried healing item: Preferred when it is carried and would help, else the one that heals the
+	 * most now (the quicker on a tie). The server checks it can be used and times it.
+	 */
+	void StartHealing(TSubclassOf<UHealingDefinition> Preferred = nullptr);
 	/** Takes or swaps for the nearest pickup in reach; the server looks for it, so a client cannot name one. */
 	void Interact();
+
+	/** Takes (or swaps for) Pickup, picked from the nearby list; the server checks it is within reach. */
+	void TakePickup(AIronveilItemPickup* Pickup);
+
+	/** Server: a flashbang blinded this player for Seconds (bots hold their fire; a player's screen goes white). */
+	void ApplyFlash(float Seconds);
+	/** Server: still blinded by a flash. */
+	bool IsFlashed() const;
+	/** On the player's own machine: how white their screen is now, 1 at first, fading to 0. */
+	float GetFlashAmount() const;
 
 	/** Firing, sprinting, reloading, switching and death interrupt healing. Decided on the server; predicted on the owner. */
 	void InterruptHealing();
@@ -206,17 +220,27 @@ private:
 	/** Server: checks the use is allowed and starts its timer. */
 	void BeginHealing();
 	void FinishHealing();
-	TSubclassOf<UHealingDefinition> FindHealingItem() const;
+	TSubclassOf<UHealingDefinition> FindHealingItem(TSubclassOf<UHealingDefinition> Preferred) const;
+	/** Server: what an item would heal now, within its cap (0 when it cannot help). */
+	float GetHealingGain(const UHealingDefinition& Item) const;
+	/** Server: one step of a drink's health coming in over time. */
+	void TickHealOverTime();
 	double GetServerTime() const;
 
 	UFUNCTION(Server, Reliable)
-	void ServerStartHealing();
+	void ServerStartHealing(TSubclassOf<UHealingDefinition> Preferred);
 
 	UFUNCTION(Server, Reliable)
 	void ServerInterruptHealing();
 
+	UFUNCTION(Client, Reliable)
+	void ClientFlashed(float Seconds);
+
 	UFUNCTION(Server, Reliable)
 	void ServerInteract();
+
+	UFUNCTION(Server, Reliable)
+	void ServerTakePickup(AIronveilItemPickup* Pickup);
 
 	/** Over-the-shoulder view, the normal camera. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
@@ -360,6 +384,21 @@ private:
 	/** Server: the item the current use will consume. */
 	TSubclassOf<UHealingDefinition> HealingItem;
 	FTimerHandle HealTimer;
+
+	/** Server: health still to come from a drink, the rate it comes at and the most it may bring health to. */
+	/** Server: blinded until then. */
+	double FlashedUntil = 0.0;
+	/** The owner's screen: the flash started then and lasts this long. */
+	double LocalFlashStart = -100.0;
+	float LocalFlashSeconds = 0.f;
+
+	/** Server: the item asked for by the use being started (null to choose). */
+	TSubclassOf<UHealingDefinition> PreferredHealingItem;
+
+	float HealOverTimeLeft = 0.f;
+	float HealOverTimeRate = 0.f;
+	float HealOverTimeCap = 0.f;
+	FTimerHandle HealOverTimeTimer;
 
 	/** One per mannequin material, carrying the team colour. */
 	UPROPERTY(Transient)

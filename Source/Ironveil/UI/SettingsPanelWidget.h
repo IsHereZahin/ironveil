@@ -50,6 +50,22 @@ private:
 	UFUNCTION()
 	void HandleResetClicked();
 
+	/** The loot toggles, in the order of LootFlag. */
+	UFUNCTION()
+	void HandleLoot0();
+	UFUNCTION()
+	void HandleLoot1();
+	UFUNCTION()
+	void HandleLoot2();
+	UFUNCTION()
+	void HandleLoot3();
+	UFUNCTION()
+	void HandleLoot4();
+	void ToggleLoot(int32 Index);
+	/** The loot preference a toggle flips: auto pickup, ammo only for my weapons, attachments, healing, throwables. */
+	bool& LootFlag(int32 Index);
+	static constexpr int32 LootToggleCount = 5;
+
 	UFUNCTION()
 	void HandleDoneClicked();
 
@@ -73,6 +89,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> LeftFireButton;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UButton>> LootButtons;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextBlock>> LootValues;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ResetButton;

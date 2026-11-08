@@ -242,15 +242,15 @@ void ATestRangeBlockout::BuildDefaultLayout()
 		AddPickup(FVector(-2750.f, Y, 40.f), UThrowableDef_FragGrenade::StaticClass(), 2);
 		AddPickup(FVector(-2500.f, Y, 40.f), UBackpackDef_Level2::StaticClass(), 1);
 		AddPickup(FVector(-3500.f, Y, 40.f), UWeaponDef_SMG::StaticClass(), 1);
-		AddPickup(FVector(-3250.f, Y, 40.f), UArmorDef_Plate::StaticClass(), 1);
+		AddPickup(FVector(-3250.f, Y, 40.f), UArmorDef_VestLevel1::StaticClass(), 1);
 		AddPickup(FVector(-3000.f, Y, 40.f), UHealingDef_Medkit::StaticClass(), 1);
 	}
 	// Spread over the range for Teams and free-for-all, on open ground (and one armour on the tower top).
 	AddPickup(FVector(1500.f, 1500.f, 40.f), UWeaponDef_SMG::StaticClass(), 1);
 	AddPickup(FVector(2000.f, -2400.f, 40.f), UWeaponDef_SMG::StaticClass(), 1);
-	AddPickup(FVector(-500.f, -1900.f, 40.f), UArmorDef_Plate::StaticClass(), 1);
+	AddPickup(FVector(-500.f, -1900.f, 40.f), UArmorDef_HelmetLevel1::StaticClass(), 1);
 	// In a corner of the tower top, clear of the bot spawn in its middle.
-	AddPickup(FVector(3450.f, -1650.f, 465.f), UArmorDef_Plate::StaticClass(), 1);
+	AddPickup(FVector(3450.f, -1650.f, 465.f), UArmorDef_VestLevel2::StaticClass(), 1);
 	AddPickup(FVector(2600.f, 300.f, 40.f), UHealingDef_Medkit::StaticClass(), 1);
 	AddPickup(FVector(-2000.f, 2200.f, 40.f), UHealingDef_Medkit::StaticClass(), 1);
 	AddPickup(FVector(-1000.f, 1500.f, 40.f), UAmmoDef_Rifle::StaticClass(), 60);

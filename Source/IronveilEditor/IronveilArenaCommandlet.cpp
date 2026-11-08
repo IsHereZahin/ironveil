@@ -255,7 +255,7 @@ namespace
 		Layout.AddPickup(FVector2D(CX + 450.f, CY + 300.f), UAmmoDef_Rifle::StaticClass(), 60);
 		Layout.AddPickup(FVector2D(CX - 450.f, CY + 300.f), UThrowableDef_FragGrenade::StaticClass(), 2);
 		Layout.AddPickup(FVector2D(CX + 450.f, CY - 300.f), UBackpackDef_Level1::StaticClass(), 1);
-		Layout.AddPickup(FVector2D(CX + 300.f, CY + SignY * 250.f), UArmorDef_Plate::StaticClass(), 1, CompoundRoofTop);
+		Layout.AddPickup(FVector2D(CX + 300.f, CY + SignY * 250.f), UArmorDef_VestLevel1::StaticClass(), 1, CompoundRoofTop);
 	}
 
 	/** A broken wall in front of each team's home end, with gaps to push out through. */
@@ -269,7 +269,7 @@ namespace
 			Layout.AddBox(EBlockoutStyle::Accent, FVector(X, Segment.CenterY, 190.f), FVector(70.f, Segment.Length, 20.f));
 		}
 		Layout.AddPickup(FVector2D(SignX * 6600.f, 700.f), UHealingDef_Medkit::StaticClass());
-		Layout.AddPickup(FVector2D(SignX * 6600.f, -700.f), UArmorDef_Plate::StaticClass());
+		Layout.AddPickup(FVector2D(SignX * 6600.f, -700.f), UArmorDef_HelmetLevel1::StaticClass());
 		Layout.AddPickup(FVector2D(SignX * 6600.f, 0.f), UAmmoDef_Rifle::StaticClass(), 60);
 		Layout.AddPickup(FVector2D(SignX * 6600.f, 1400.f), UThrowableDef_FragGrenade::StaticClass(), 2);
 		Layout.AddPickup(FVector2D(SignX * 6600.f, -1400.f), UBackpackDef_Level2::StaticClass(), 1);
@@ -309,7 +309,7 @@ namespace
 
 	void BuildCourtyardPickups(FArenaLayout& Layout)
 	{
-		Layout.AddPickup(FVector2D(150.f, 150.f), UArmorDef_Plate::StaticClass(), 1, TowerHeight);
+		Layout.AddPickup(FVector2D(150.f, 150.f), UArmorDef_VestLevel2::StaticClass(), 1, TowerHeight);
 		Layout.AddPickup(FVector2D(150.f, -150.f), UWeaponDef_SMG::StaticClass(), 1, TowerHeight);
 		Layout.AddPickup(FVector2D(700.f, 900.f), UHealingDef_Medkit::StaticClass());
 		Layout.AddPickup(FVector2D(-700.f, 900.f), UWeaponDef_SMG::StaticClass());
