@@ -103,12 +103,12 @@ FIronveilMaterialPin FIronveilMaterialGraph::Texture(UTexture2D* InTexture, cons
 	return { Node };
 }
 
-FIronveilMaterialPin FIronveilMaterialGraph::TextureParameter(FName Name, UTexture2D* Default, const FPin& UV)
+FIronveilMaterialPin FIronveilMaterialGraph::TextureParameter(FName Name, UTexture2D* Default, const FPin& UV, bool bNormalMap)
 {
 	auto* Node = New<UMaterialExpressionTextureSampleParameter2D>();
 	Node->ParameterName = Name;
 	Node->Texture = Default;
-	Node->SamplerType = SAMPLERTYPE_Color;
+	Node->SamplerType = bNormalMap ? SAMPLERTYPE_Normal : SAMPLERTYPE_Color;
 	Node->Coordinates.Connect(UV.Output, UV.Expression);
 	return { Node };
 }

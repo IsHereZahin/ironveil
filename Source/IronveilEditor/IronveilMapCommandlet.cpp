@@ -345,9 +345,46 @@ namespace IronveilMapCommandletDetail
 		return HouseCatalogOrigin() + FVector2D(-85.0 + (Index % 6) * 34.0, Index < 6 ? -20.0 : 20.0);
 	}
 
+	/** How far south of the catalog's origin the row of plants stands (map metres). */
+	constexpr double PlantRowY = -52.0;
+
+	/**
+	 * Every tree, palm, bamboo, mangrove and bush in one row south of the houses, each clear of the next, on the
+	 * catalog's own ground: for pictures from near, middle and gameplay distances. Logs where each stands.
+	 */
+	void AddPlantRow(FIronveilMapKit& Kit, const FVector2D& Origin, float GroundHeight)
+	{
+		struct FPlant { EMapMesh Kind; const TCHAR* Name; };
+		const FPlant Plants[] = {
+			{ EMapMesh::TreeBroad, TEXT("mango") }, { EMapMesh::TreeBroad2, TEXT("young mango") }, { EMapMesh::TreeRain, TEXT("rain tree") },
+			{ EMapMesh::TreeRain2, TEXT("young rain tree") }, { EMapMesh::TreeBroad3, TEXT("mast tree") }, { EMapMesh::TreeColumn2, TEXT("young mast tree") },
+			{ EMapMesh::Cherry, TEXT("cherry") }, { EMapMesh::Maple, TEXT("maple") }, { EMapMesh::Pine, TEXT("pine") }, { EMapMesh::Palm, TEXT("palm") },
+			{ EMapMesh::Palm2, TEXT("tall palm") }, { EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Mangrove, TEXT("mangrove") }, { EMapMesh::Bush, TEXT("bush") },
+			{ EMapMesh::Bush2, TEXT("wide bush") } };
+		constexpr double Gap = 3.0;
+		double Total = 0.0;
+		for (const FPlant& Plant : Plants)
+		{
+			Total += 2.0 * IronveilMapFoliage::CrownRadius(Plant.Kind) + Gap;
+		}
+		double X = -Total * 0.5;
+		for (const FPlant& Plant : Plants)
+		{
+			const double Radius = IronveilMapFoliage::CrownRadius(Plant.Kind);
+			X += Radius + Gap * 0.5;
+			const FVector2D World = FIronveilMapGeography::ToWorld2D(Origin + FVector2D(X, PlantRowY));
+			const bool bSolid = Plant.Kind != EMapMesh::Bush && Plant.Kind != EMapMesh::Bush2;
+			Kit.Mesh(Plant.Kind, FTransform(FRotator::ZeroRotator, FVector(World, GroundHeight - 15.f)), bSolid ? EMapCollision::Block : EMapCollision::None,
+				bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
+			UE_LOG(LogIronveilContent, Display, TEXT("Plant row: %s at world (%.0f, %.0f, %.0f), crown %.1f m."), Plant.Name, World.X, World.Y, GroundHeight, Radius);
+			X += Radius + Gap * 0.5;
+		}
+	}
+
 	/**
 	 * L_HouseCatalog: the house designs in two rows of six, 40 m apart, on the flat ground the palace is levelled to
-	 * (the designs read the map's heights), the manor alone behind them. For pictures with ironveil.ViewFrom.
+	 * (the designs read the map's heights), the manor alone behind them, and a row of every plant south of them. For
+	 * pictures with ironveil.ViewFrom.
 	 */
 	bool BuildHouseCatalog(const IronveilMapArt::FLibrary& Art, const FIronveilMapGeography& Geography)
 	{
@@ -360,14 +397,16 @@ namespace IronveilMapCommandletDetail
 		FIronveilMapKit Kit(Geography, Art, Marks);
 		const FVector2D Origin = HouseCatalogOrigin();
 		const float GroundHeight = Geography.HeightAt(Origin);
-		// World X runs along the map's metres Y and world Y along its X: 160 m north-south by 320 m east-west.
-		Kit.Box(EMapSurface::Earth, FVector(FIronveilMapGeography::ToWorld2D(Origin + FVector2D(0.0, 30.0)), GroundHeight - 30.f), FVector(16000.f, 32000.f, 60.f),
+		// World X runs along the map's metres Y and world Y along its X: 210 m north-south (to well south of the plant
+		// row, for pictures from its far side) by 320 m east-west.
+		Kit.Box(EMapSurface::Earth, FVector(FIronveilMapGeography::ToWorld2D(Origin + FVector2D(0.0, 5.0)), GroundHeight - 30.f), FVector(21000.f, 32000.f, 60.f),
 			FQuat::Identity, EMapCollision::Block, EMapCull::Never);
 		for (int32 Index = 0; Index < static_cast<int32>(EHouseDesign::Manor); ++Index)
 		{
 			IronveilMapHouses::Build(Kit, static_cast<EHouseDesign>(Index), HouseCatalogSpot(Index), -90.f, ELootTier::Basic, 9000 + Index * 7);
 		}
 		IronveilMapHouses::Build(Kit, EHouseDesign::Manor, HouseCatalogSpot(static_cast<int32>(EHouseDesign::Manor)), -90.f, ELootTier::Best, 9100);
+		AddPlantRow(Kit, Origin, GroundHeight);
 		{
 			UWorld::InitializationValues WorldValues;
 			WorldValues.RequiresHitProxies(false);

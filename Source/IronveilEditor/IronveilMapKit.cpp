@@ -21,11 +21,11 @@ namespace
 	constexpr float WindowHead = 250.f;
 	constexpr float WindowWidth = 130.f;
 	/** Pickups float this far above what they rest on. */
-	constexpr float PickupHeight = 45.f;
+	constexpr float MapPickupHeight = 45.f;
 	/** Map loot comes back this long after it is taken (the elimination modes; the battle royale will not refill). */
-	constexpr float PickupRespawnSeconds = 90.f;
+	constexpr float MapPickupRespawnSeconds = 90.f;
 	/** PlayerStart capsules are centred about this far above the floor. */
-	constexpr float SpawnHeight = 100.f;
+	constexpr float MapSpawnHeight = 100.f;
 
 	float CullDistance(EMapCull Cull)
 	{
@@ -244,7 +244,7 @@ bool FIronveilMapKit::NearKeepClear(const FVector2D& Metres, double Radius) cons
 
 void FIronveilMapKit::Pickup(const FVector& FloorLocation, TSubclassOf<UItemDefinition> Item, int32 Count)
 {
-	Pickups.Add({ FloorLocation + FVector(0.f, 0.f, PickupHeight), Item, Count });
+	Pickups.Add({ FloorLocation + FVector(0.f, 0.f, MapPickupHeight), Item, Count });
 }
 
 namespace
@@ -383,7 +383,7 @@ void FIronveilMapKit::Loot(const FVector& FloorLocation, ELootTier Tier, FRandom
 
 void FIronveilMapKit::Spawn(const FVector& FloorLocation, float Yaw, FName Tag)
 {
-	Spawns.Add({ FloorLocation + FVector(0.f, 0.f, SpawnHeight), Yaw, Tag });
+	Spawns.Add({ FloorLocation + FVector(0.f, 0.f, MapSpawnHeight), Yaw, Tag });
 }
 
 void FIronveilMapKit::Reserve(const FVector2D& DesignCenter, const FVector2D& HalfSizeMetres, float Yaw, double Clearance)
@@ -576,7 +576,7 @@ void FIronveilMapKit::Place(UWorld& World) const
 		FItemGrant Contents;
 		Contents.Item = Placement.Item;
 		Contents.Count = Placement.Count;
-		Pickup->SetContents(Contents, PickupRespawnSeconds);
+		Pickup->SetContents(Contents, MapPickupRespawnSeconds);
 		Pickup->SetFolderPath(TEXT("BengalDelta/Pickups"));
 	}
 	UE_LOG(LogIronveilContent, Display, TEXT("Placed %d instances in %d groups over %d cells, %d spawns and %d pickups."),
@@ -1081,7 +1081,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	Kit.Box(Frame, Spec.FloorLook, FVector(0.f, 0.f, -PlinthDepth * 0.5f), FVector(W + 20.f, D + 20.f, PlinthDepth));
 	const float DoorCenter = FMath::Clamp(Spec.DoorAt >= 0.f ? W * Spec.DoorAt : W * (0.35f + 0.3f * Random.FRand()), 160.f, W - 160.f);
 	const float DoorX = Spec.bShopFront ? 0.f : DoorCenter - W * 0.5f;
-	const float DoorWidth = Spec.bShopFront ? W - 160.f : 130.f;
+	const float FrontDoorWidth = Spec.bShopFront ? W - 160.f : 130.f;
 	const FVector2D InnerMin(-W * 0.5f + T, -D * 0.5f + T);
 	const FVector2D InnerMax(W * 0.5f - T, D * 0.5f - T);
 
@@ -1155,7 +1155,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		{
 			UE_LOG(LogIronveilContent, Warning, TEXT("%s: the ground in front of its door stands %.0f cm above its floor."), *Name, GroundAt(FVector2D(DoorX, FrontFace - 100.f)));
 		}
-		FrontStepsRun = DoorSteps(Kit, Frame, DoorX, FrontFace, -1.f, Spec.FrontStepsWidth > 0.f ? Spec.FrontStepsWidth : DoorWidth + 100.f, Spec.FloorLook);
+		FrontStepsRun = DoorSteps(Kit, Frame, DoorX, FrontFace, -1.f, Spec.FrontStepsWidth > 0.f ? Spec.FrontStepsWidth : FrontDoorWidth + 100.f, Spec.FloorLook);
 		if (bBackDoor)
 		{
 			BackStepsRun = DoorSteps(Kit, Frame, BackDoorX, BackFace, 1.f, 220.f, Spec.FloorLook);
@@ -1165,8 +1165,8 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	{
 		// The clear space before each door: its width and a little more, two metres out (past any steps), head high.
 		const FVector FrontClear = Frame.World(FVector(DoorX, FrontFace - FrontStepsRun - 110.f, 0.f));
-		Kit.KeepClear(Name + TEXT(": front door"), Frame.World(FVector(DoorX, FrontFace - 110.f, 0.f)), FVector2D(DoorWidth * 0.5f + 40.f, 100.f), Spec.Yaw, Floor0 + 30.f, Floor0 + 210.f);
-		Kit.Reserve(FIronveilMapGeography::FromWorld2D(FVector2D(FrontClear)), FVector2D(DoorWidth * 0.005f + 0.6, 1.4), Spec.Yaw, 0.0);
+		Kit.KeepClear(Name + TEXT(": front door"), Frame.World(FVector(DoorX, FrontFace - 110.f, 0.f)), FVector2D(FrontDoorWidth * 0.5f + 40.f, 100.f), Spec.Yaw, Floor0 + 30.f, Floor0 + 210.f);
+		Kit.Reserve(FIronveilMapGeography::FromWorld2D(FVector2D(FrontClear)), FVector2D(FrontDoorWidth * 0.005f + 0.6, 1.4), Spec.Yaw, 0.0);
 		if (bBackDoor)
 		{
 			const FVector BackClear = Frame.World(FVector(BackDoorX, BackFace + BackStepsRun + 110.f, 0.f));
@@ -1820,8 +1820,8 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 
 EMapSurface IronveilMapBuild::RoofLookAlong(EMapSurface Roof, const FMapFrame& Frame)
 {
-	const FVector Ridge = Frame.Rotation().RotateVector(FVector::ForwardVector);
-	if (FMath::Abs(Ridge.Y) <= FMath::Abs(Ridge.X))
+	const FVector RidgeAxis = Frame.Rotation().RotateVector(FVector::ForwardVector);
+	if (FMath::Abs(RidgeAxis.Y) <= FMath::Abs(RidgeAxis.X))
 	{
 		return Roof;
 	}

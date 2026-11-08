@@ -31,7 +31,8 @@ public:
 	FPin ColorParameter(FName Name, const FLinearColor& Default);
 	/** A texture's RGB (output 0); its R, G, B, A are outputs 1 to 4. */
 	FPin Texture(UTexture2D* Texture, const FPin& UV, bool bNormalMap = false);
-	FPin TextureParameter(FName Name, UTexture2D* Default, const FPin& UV);
+	/** A texture parameter (a colour texture, or a normal map with bNormalMap) instances can swap. */
+	FPin TextureParameter(FName Name, UTexture2D* Default, const FPin& UV, bool bNormalMap = false);
 	FPin TexCoord(int32 Index = 0);
 	FPin WorldPosition();
 	FPin VertexNormal();
