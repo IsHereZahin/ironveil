@@ -209,10 +209,6 @@ bool UIronveilCharacterMovementComponent::TryStartVault()
 
 bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& OutEnd) const
 {
-	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
-	const float Radius = Capsule->GetScaledCapsuleRadius();
-	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
-	const float TuckedHalfHeight = GetCrouchedHalfHeight() * Capsule->GetShapeScale();
 	const FVector Forward = UpdatedComponent->GetForwardVector().GetSafeNormal2D();
 	// Facing it is enough: the HUD shows the vault icon whenever this finds something, and Jump then takes it.
 	if (Forward.IsNearlyZero())
@@ -220,6 +216,68 @@ bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& Ou
 		return false;
 	}
 	const FVector Location = UpdatedComponent->GetComponentLocation();
+	if (ProbeVault(Location, Forward, OutTop, OutEnd))
+	{
+		return true;
+	}
+
+	// Not square in front of an opening: find the wall ahead (at knee or chest height), and look for an opening along
+	// it to either side, nearest first, going straight through the wall.
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilVaultSide), /*bTraceComplex*/ false, CharacterOwner);
+	FCollisionResponseParams Response;
+	InitCollisionParams(Params, Response);
+	const ECollisionChannel Channel = UpdatedComponent->GetCollisionObjectType();
+	const UWorld* World = GetWorld();
+	const FVector Feet = Location - FVector(0.f, 0.f, HalfHeight);
+	FHitResult Wall;
+	bool bWall = false;
+	for (const float Height : { VaultMinHeight - 5.f, 130.f })
+	{
+		const FVector Start = Feet + FVector(0.f, 0.f, Height);
+		if (World->LineTraceSingleByChannel(Wall, Start, Start + Forward * (Radius + VaultReach + 20.f), Channel, Params, Response) && !Wall.bStartPenetrating)
+		{
+			bWall = true;
+			break;
+		}
+	}
+	const FVector Normal = Wall.ImpactNormal.GetSafeNormal2D();
+	if (!bWall || Normal.IsNearlyZero() || FVector::DotProduct(Forward, -Normal) < FMath::Cos(FMath::DegreesToRadians(VaultMaxAngle)))
+	{
+		return false;
+	}
+	const FVector Through = -Normal;
+	const FVector Along(-Normal.Y, Normal.X, 0.f);
+	const FCollisionShape Standing = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+	FHitResult Blocked;
+	for (const float Offset : { 0.f, 20.f, -20.f, 40.f, -40.f, 60.f, -60.f, VaultSideReach, -VaultSideReach })
+	{
+		if (FMath::Abs(Offset) > VaultSideReach)
+		{
+			continue;
+		}
+		// From a spot beside this one along the wall, the body slid there without catching on anything.
+		const FVector From = Location + Along * Offset;
+		if (Offset != 0.f && World->SweepSingleByChannel(Blocked, Location, From, UpdatedComponent->GetComponentQuat(), Channel, Standing, Params, Response))
+		{
+			continue;
+		}
+		if (ProbeVault(From, Through, OutTop, OutEnd))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, const FVector& Forward, FVector& OutTop, FVector& OutEnd) const
+{
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const float TuckedHalfHeight = GetCrouchedHalfHeight() * Capsule->GetShapeScale();
 	const FVector Feet = Location - FVector(0.f, 0.f, HalfHeight);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilVault), /*bTraceComplex*/ false, CharacterOwner);
 	FCollisionResponseParams Response;

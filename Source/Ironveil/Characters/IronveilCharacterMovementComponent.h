@@ -101,6 +101,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
 	float VaultReach = 80.f;
 
+	/**
+	 * Standing beside a window rather than square in front of it still offers the vault: the opening may be this far
+	 * to either side, along the wall, and the vault slides the body across to it as it rises.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
+	float VaultSideReach = 80.f;
+
+	/** ...and the player may face the wall this far off square (degrees); the vault goes straight through it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", ClampMax = "80.0", Units = "deg"))
+	float VaultMaxAngle = 45.f;
+
 	/** The tucked body passes this far over the obstacle's top. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
 	float VaultClearance = 12.f;
@@ -123,8 +134,13 @@ protected:
 private:
 	/** Starts a vault if there is something to vault right in front; false leaves the jump a plain jump. */
 	bool TryStartVault();
-	/** The obstacle in front and the way over it, from the current position, facing and speed. */
+	/**
+	 * The obstacle in front and the way over it, from the current position and facing: straight ahead, or (beside a
+	 * window, or facing a wall at an angle) through the nearest opening along the wall within VaultSideReach.
+	 */
 	bool FindVault(FVector& OutTop, FVector& OutEnd) const;
+	/** Whether a body at From can vault along Direction (level): over what it finds within reach, with room to pass. */
+	bool ProbeVault(const FVector& From, const FVector& Direction, FVector& OutTop, FVector& OutEnd) const;
 	void PhysVault(float DeltaTime);
 	void EndVault();
 
