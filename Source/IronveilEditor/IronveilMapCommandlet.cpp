@@ -103,6 +103,12 @@ namespace IronveilMapCommandletDetail
 			{
 				Sky->SetMobility(EComponentMobility::Movable);
 				Sky->bRealTimeCapture = true;
+				// Indoors the sky is all the light there is (no global illumination on phones): faces turned down
+				// (ceilings, eaves, the undersides of balconies) take the warm grey a floor and walls would bounce rather
+				// than the sea's blue, and the sky's blue is warmed a little, so a room shows its own colours.
+				Sky->bLowerHemisphereIsBlack = true;
+				Sky->LowerHemisphereColor = FLinearColor(0.2f, 0.18f, 0.15f);
+				Sky->SetLightColor(FLinearColor(1.f, 0.93f, 0.85f));
 			}
 		}
 		if (AWorldSettings* Settings = World.GetWorldSettings())

@@ -560,7 +560,8 @@ namespace IronveilMapBuild
 
 	/** Furniture, each piece in its own frame with its back (local +Y) to the wall it stands against. */
 	void FurnitureTable(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Width);
-	void FurnitureSofa(FIronveilMapKit& Kit, const FMapFrame& At);
+	/** A sofa covered in Fabric (a canvas that goes with the room's walls). */
+	void FurnitureSofa(FIronveilMapKit& Kit, const FMapFrame& At, EMapSurface Fabric = EMapSurface::CanvasBlue);
 	void FurnitureBed(FIronveilMapKit& Kit, const FMapFrame& At);
 	/** A wardrobe, shelves or a sideboard, Length long and Height tall. */
 	void FurnitureCupboard(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Height);

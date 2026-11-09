@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "World/IronveilMapInfo.h"
 
@@ -28,6 +29,14 @@ namespace IronveilRouteWalkerDetail
 	 * breadth between their shoulders (the capsule is 68 cm across).
 	 */
 	constexpr float LaneOffset = 40.f;
+	/**
+	 * The camera test: at the end of each walk the player stands this long, looking on the way it came, before the
+	 * next. A walk fails it when the camera comes in to under CameraPressedShare of its arm there, or stays under it
+	 * for longer than CameraPressedSeconds on the way: a wall, a door's jamb or head or a ceiling on the player's back.
+	 */
+	constexpr float CameraDwellSeconds = 0.6f;
+	constexpr float CameraPressedShare = 0.5f;
+	constexpr float CameraPressedSeconds = 0.5f;
 
 	/** One walk of one route, from its first point to its last or the other way. */
 	struct FLeg
@@ -71,8 +80,10 @@ namespace IronveilRouteWalkerDetail
 	class FWalker : public TSharedFromThis<FWalker>
 	{
 	public:
-		FWalker(UWorld* InWorld, TArray<FIronveilWalkRoute> InRoutes, TArray<FLeg> InLegs, bool bInQuit, const FString& InShotDirectory, bool bInPictures, EPairing InPairing)
-			: World(InWorld), Routes(MoveTemp(InRoutes)), Legs(MoveTemp(InLegs)), bQuit(bInQuit), bPictures(bInPictures), Pairing(InPairing), ShotDirectory(InShotDirectory)
+		FWalker(UWorld* InWorld, TArray<FIronveilWalkRoute> InRoutes, TArray<FLeg> InLegs, bool bInQuit, const FString& InShotDirectory, bool bInPictures, EPairing InPairing,
+			bool bInCamera)
+			: World(InWorld), Routes(MoveTemp(InRoutes)), Legs(MoveTemp(InLegs)), bQuit(bInQuit), bPictures(bInPictures), bCamera(bInCamera), Pairing(InPairing),
+			  ShotDirectory(InShotDirectory)
 		{
 		}
 
@@ -125,11 +136,63 @@ namespace IronveilRouteWalkerDetail
 				}
 				bAllDone &= Mover.bDone;
 			}
+			if (bCamera)
+			{
+				// The view the player has now: on the way, and standing at the end.
+				const float Share = CameraShare(*Character);
+				if (bAllDone)
+				{
+					CameraAtEnd = FMath::Min(CameraAtEnd, Share);
+					DwellSeconds += DeltaSeconds;
+					if (DwellSeconds < CameraDwellSeconds)
+					{
+						return true;
+					}
+				}
+				else
+				{
+					CameraLowest = FMath::Min(CameraLowest, Share);
+					CameraPressed += Share < CameraPressedShare ? DeltaSeconds : 0.f;
+				}
+			}
 			if (bAllDone)
 			{
 				EndLeg();
 			}
 			return true;
+		}
+
+		/**
+		 * How much of its arm the third-person camera has now: where it stands from the arm's pivot against where it would
+		 * stand with nothing in the way (1 is the whole arm; less is pushed in on to the player by what is behind them).
+		 */
+		static float CameraShare(const ACharacter& Character)
+		{
+			const USpringArmComponent* Boom = Character.FindComponentByClass<USpringArmComponent>();
+			if (!Boom)
+			{
+				return 1.f;
+			}
+			const FVector Pivot = Boom->GetComponentLocation();
+			const float Free = FVector::Dist(Boom->GetUnfixedCameraPosition(), Pivot);
+			const float Actual = FVector::Dist(Boom->GetSocketLocation(USpringArmComponent::SocketName), Pivot);
+			return Free > 1.f ? FMath::Clamp(Actual / Free, 0.f, 1.f) : 1.f;
+		}
+
+		/** What the camera's arm runs into now, swept as the arm sweeps it (its probe, on the camera channel). */
+		FString CameraBlocker(const ACharacter& Character) const
+		{
+			const USpringArmComponent* Boom = Character.FindComponentByClass<USpringArmComponent>();
+			FHitResult Hit;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilRouteWalkerCamera), false, &Character);
+			if (!Boom || !World->SweepSingleByChannel(Hit, Boom->GetComponentLocation(), Boom->GetUnfixedCameraPosition(), FQuat::Identity, Boom->ProbeChannel,
+				FCollisionShape::MakeSphere(Boom->ProbeSize), Params))
+			{
+				return TEXT("nothing in the way now");
+			}
+			return FString::Printf(TEXT("the arm meets %s of %s at %s, %.0f cm back (feet at %s)"), Hit.GetComponent() ? *Hit.GetComponent()->GetName() : TEXT("?"),
+				Hit.GetActor() ? *Hit.GetActor()->GetName() : TEXT("?"), *Hit.ImpactPoint.ToCompactString(), Hit.Distance,
+				*(Character.GetActorLocation() - FVector(0.f, 0.f, Character.GetCapsuleComponent()->GetScaledCapsuleHalfHeight())).ToCompactString());
 		}
 
 		/** The route's point Index (counted the way Mover walks), moved sideways on to its lane. */
@@ -213,6 +276,10 @@ namespace IronveilRouteWalkerDetail
 		{
 			bStarted = true;
 			LegSeconds = 0.f;
+			CameraLowest = 1.f;
+			CameraAtEnd = 1.f;
+			CameraPressed = 0.f;
+			DwellSeconds = 0.f;
 			const FLeg& Leg = Legs[LegIndex];
 			Movers.Reset();
 			FMover& First = Movers.AddDefaulted_GetRef();
@@ -255,6 +322,22 @@ namespace IronveilRouteWalkerDetail
 			{
 				++Passed;
 				UE_LOG(LogIronveil, Display, TEXT("Walk %d/%d '%s' %s: pass in %.1f s."), LegIndex + 1, Legs.Num(), *Route.Name, Direction, LegSeconds);
+				if (bCamera)
+				{
+					const bool bClear = CameraAtEnd >= CameraPressedShare && CameraPressed <= CameraPressedSeconds;
+					const FString Line = FString::Printf(TEXT("'%s' %s: camera %.0f%% of its arm at the end, at least %.0f%% on the way, under %.0f%% for %.1f s"), *Route.Name,
+						Direction, CameraAtEnd * 100.f, CameraLowest * 100.f, CameraPressedShare * 100.f, CameraPressed);
+					UE_LOG(LogIronveil, Display, TEXT("Walk camera: %s%s."), *Line, bClear ? TEXT("") : TEXT(" (pressed in)"));
+					if (!bClear)
+					{
+						const ACharacter* Viewer = GetCharacter();
+						CameraIssues.Add(Line + TEXT(": ") + (Viewer ? CameraBlocker(*Viewer) : FString()));
+						if (ACharacter* Character = GetCharacter())
+						{
+							Picture(*Character, FString::Printf(TEXT("camera_%03d"), CameraIssues.Num()));
+						}
+					}
+				}
 			}
 			else
 			{
@@ -307,6 +390,14 @@ namespace IronveilRouteWalkerDetail
 			for (const FString& Failure : Failures)
 			{
 				UE_LOG(LogIronveil, Warning, TEXT("Walk failed: %s"), *Failure);
+			}
+			if (bCamera)
+			{
+				UE_LOG(LogIronveil, Display, TEXT("Walk camera done: %d of %d walks kept the view clear."), Passed - CameraIssues.Num(), Passed);
+				for (const FString& Issue : CameraIssues)
+				{
+					UE_LOG(LogIronveil, Warning, TEXT("Walk camera pressed in: %s"), *Issue);
+				}
 			}
 			RemoveCompanion();
 			if (bQuit && World.IsValid())
@@ -363,6 +454,7 @@ namespace IronveilRouteWalkerDetail
 		TArray<FLeg> Legs;
 		bool bQuit = false;
 		bool bPictures = false;
+		bool bCamera = false;
 		EPairing Pairing = EPairing::Alone;
 		FString ShotDirectory;
 		FTSTicker::FDelegateHandle Handle;
@@ -375,14 +467,21 @@ namespace IronveilRouteWalkerDetail
 		TArray<FMover> Movers;
 		int32 Passed = 0;
 		TArray<FString> Failures;
+		/** This leg's camera: the least of its arm on the way and at the end, and how long it was pressed in on the way. */
+		float CameraLowest = 1.f;
+		float CameraAtEnd = 1.f;
+		float CameraPressed = 0.f;
+		float DwellSeconds = 0.f;
+		TArray<FString> CameraIssues;
 	};
 
 	TSharedPtr<FWalker> ActiveWalker;
 
 	/**
 	 * 'ironveil.WalkRoutes [<name filter, alternatives split by +>|*] [<first> <count>] [quit] [shots=<folder>] [pics]
-	 * [pair|pass]': walks the map's routes one after another, each there and back (pics: a picture at every point on
-	 * the way there; pair: a second player beside the first; pass: a second player the other way at the same time);
+	 * [pair|pass] [camera]': walks the map's routes one after another, each there and back (pics: a picture at every point
+	 * on the way there; pair: a second player beside the first; pass: a second player the other way at the same time;
+	 * camera: the view tested on the way and standing at the end of each, those pushed in on to the player pictured);
 	 * 'ironveil.WalkRoutes list' logs them; 'ironveil.WalkRoutes stop' stops.
 	 */
 	void WalkRoutes(const TArray<FString>& Args, UWorld* World)
@@ -403,6 +502,7 @@ namespace IronveilRouteWalkerDetail
 		int32 Count = MAX_int32;
 		bool bQuit = false;
 		bool bPictures = false;
+		bool bCamera = false;
 		EPairing Pairing = EPairing::Alone;
 		FString Shots;
 		TArray<int32> Numbers;
@@ -435,6 +535,10 @@ namespace IronveilRouteWalkerDetail
 			else if (Arg == TEXT("pass"))
 			{
 				Pairing = EPairing::Passing;
+			}
+			else if (Arg == TEXT("camera"))
+			{
+				bCamera = true;
 			}
 			else if (Arg.StartsWith(TEXT("shots=")))
 			{
@@ -476,15 +580,15 @@ namespace IronveilRouteWalkerDetail
 			Legs.Add({ Index, false });
 			Legs.Add({ Index, true });
 		}
-		ActiveWalker = MakeShared<FWalker>(World, Info->WalkRoutes, MoveTemp(Legs), bQuit, Shots, bPictures, Pairing);
+		ActiveWalker = MakeShared<FWalker>(World, Info->WalkRoutes, MoveTemp(Legs), bQuit, Shots, bPictures, Pairing, bCamera);
 		ActiveWalker->Start();
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs CmdWalkRoutes(
 		TEXT("ironveil.WalkRoutes"),
-		TEXT("Development builds only. 'ironveil.WalkRoutes [<name filter>|*] [<first> <count>] [quit] [shots=<folder>] [pics] [pair|pass]': walks the local player along ")
-		TEXT("the map's routes (stairs, entrances, bridges, banks), each there and back, and logs every one that cannot be walked; 'pair' walks a second player ")
-		TEXT("beside it, 'pass' one the other way past it. 'list' logs them, 'stop' stops."),
+		TEXT("Development builds only. 'ironveil.WalkRoutes [<name filter>|*] [<first> <count>] [quit] [shots=<folder>] [pics] [pair|pass] [camera]': walks the local ")
+		TEXT("player along the map's routes (stairs, entrances, bridges, banks), each there and back, and logs every one that cannot be walked; 'pair' walks a second ")
+		TEXT("player beside it, 'pass' one the other way past it, 'camera' tests the view on the way and at the end. 'list' logs them, 'stop' stops."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&WalkRoutes));
 }
 #endif
