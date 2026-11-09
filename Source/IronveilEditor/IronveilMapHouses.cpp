@@ -147,8 +147,9 @@ namespace
 		Spec.bShutters = Random.FRand() < 0.5f;
 		Spec.ShutterLook = Pick(Random, Shutters);
 		Spec.bDoorCanopy = true;
-		// The front door on the line of the hall and the stair.
-		Spec.DoorAt = 0.5f;
+		// The front door in the middle of the front of the stair's room, the west one of its two (the garden gate on
+		// its line).
+		Spec.DoorAt = 0.26f;
 		Spec.MapColor = Spec.Roof == EMapSurface::RoofTile ? TileMark : SlateMark;
 		// Paving from the steps through the garden gate.
 		if (GGardenWanted)
@@ -170,7 +171,7 @@ namespace
 		// One balcony, on the upper floor in the middle of the front.
 		Spec.bBalconies = true;
 		Spec.bSingleMiddleBalcony = true;
-		// A narrow town house: a hall and the stair down one side, a front room and a back room off it on both floors.
+		// A narrow town house: the stair down one side, one room a floor.
 		Spec.Plan = FBuildingSpec::EPlan::SideHall;
 		Spec.bShutters = Random.FRand() < 0.6f;
 		Spec.ShutterLook = Pick(Random, Shutters);
@@ -246,8 +247,9 @@ namespace
 		Main.bShutters = true;
 		Main.ShutterLook = Shutter;
 		Main.bDoorCanopy = true;
-		// The front door on the line of the hall and the stair.
-		Main.DoorAt = 0.5f;
+		// The front door in the middle of the front of the stair's room, the west one of its two (the terrace wall open
+		// on its line).
+		Main.DoorAt = 0.26f;
 		Main.LootSpotsPerFloor = 2;
 		Main.MapColor = SlateMark;
 		Building(Kit, Main);
@@ -290,7 +292,7 @@ namespace
 		Spec.DoorAt = 0.5f;
 		Spec.LootSpotsPerFloor = 2;
 		Spec.MapColor = SlateMark;
-		// A converted barn: one great room through the ground floor (living, dining and kitchen), bedrooms off the landing above.
+		// A converted barn: one great room through the ground floor (living, dining and kitchen), two bedrooms above.
 		Spec.Plan = FBuildingSpec::EPlan::GreatRoom;
 		// A farm building: a stone landing on to the yard.
 		Spec.FrontageLook = EMapSurface::Stone;
@@ -300,7 +302,7 @@ namespace
 	/**
 	 * A small two-storey village house, its upper floor a home of its own reached by a stair outside: the flight runs
 	 * up the front from beside the front door to a landing at the upper floor's door, railed on its open side. Each
-	 * floor a living room across the front, the kitchen and a bedroom behind it.
+	 * floor a living room (its door's) and a bedroom beside it.
 	 */
 	void OutsideStairHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
@@ -347,6 +349,96 @@ namespace
 			{ Frame.World(FVector(StartX - 60.f, StairY, Foot)), Frame.World(FVector(StartX + Run * 0.5f, StairY, (Foot + FH) * 0.5f)), Frame.World(FVector(DoorX, StairY, FH)),
 			  Frame.World(FVector(DoorX, -D * 0.5f + 160.f, FH)) });
 		Spec.UpperDoors.Add({ 1, DoorX, StairWidth });
+		Building(Kit, Spec);
+	}
+
+	/** A village home of corrugated tin on a brick plinth: one floor, its living room and its bedroom. */
+	void TinHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1050.f, 800.f, 1, Loot, Seed);
+		Spec.Wall = EMapSurface::TinGreen;
+		Spec.Trim = EMapSurface::PaintWhite;
+		Spec.FloorLook = EMapSurface::Concrete;
+		Spec.Roof = EMapSurface::TinRed;
+		Spec.RoofPitch = 24.f;
+		Spec.bDoorCanopy = true;
+		// The door in the middle of the living room's front.
+		Spec.DoorAt = 0.25f;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = FLinearColor(0.35f, 0.5f, 0.38f);
+		Spec.FrontageLook = EMapSurface::BrickRed;
+		Building(Kit, Spec);
+	}
+
+	/**
+	 * A village home of earth walls on a raised earth plinth, one floor under a tin roof: the veranda along its front on
+	 * bamboo posts under a lean-to of the same tin, the door's steps down from its edge.
+	 */
+	void MudHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		constexpr float W = 1200.f;
+		constexpr float D = 700.f;
+		constexpr float Veranda = 220.f;
+		const FVector2D House = Offset(Center, Yaw, 0.f, Veranda * 0.5f);
+		FBuildingSpec Spec = BaseSpec(House, Yaw, W, D, 1, Loot, Seed);
+		Spec.FloorHeight = 290.f;
+		Spec.Wall = EMapSurface::Earth;
+		Spec.Trim = EMapSurface::Bamboo;
+		Spec.FloorLook = EMapSurface::Earth;
+		Spec.Roof = EMapSurface::TinGrey;
+		Spec.RoofPitch = 28.f;
+		Spec.DoorAt = 0.25f;
+		Spec.Porch = Veranda;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = FLinearColor(0.55f, 0.42f, 0.3f);
+		Spec.FrontageLook = EMapSurface::Earth;
+		Building(Kit, Spec);
+		const FMapFrame Frame = FloorFrame(Kit, House, Yaw, W, D);
+		Kit.Box(Frame, EMapSurface::Earth, FVector(0.f, -D * 0.5f - Veranda * 0.5f, -10.f), FVector(W, Veranda, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		// Posts at the ends and between, none in front of the door (3 m west of the middle).
+		for (const float X : { -W * 0.5f + 40.f, -60.f, 250.f, W * 0.5f - 40.f })
+		{
+			Kit.Box(Frame, EMapSurface::Bamboo, FVector(X, -D * 0.5f - Veranda + 20.f, 125.f), FVector(14.f, 14.f, 250.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
+		// Its low edge clear above the windows' heads behind it.
+		const float Slope = FMath::DegreesToRadians(10.f);
+		Kit.Box(Frame, EMapSurface::TinGrey, FVector(0.f, -D * 0.5f - Veranda * 0.5f + 10.f, 272.f), FVector(W + 60.f, Veranda / FMath::Cos(Slope) + 40.f, 8.f),
+			FQuat(FVector::ForwardVector, Slope), EMapCollision::Block, EMapCull::Building);
+	}
+
+	/** A village home of two floors in old brick under a tin roof: the day rooms below, two bedrooms above, a balcony. */
+	void BrickTinHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1100.f, 900.f, 2, Loot, Seed);
+		Spec.Wall = EMapSurface::BrickOld;
+		Spec.Trim = EMapSurface::Concrete;
+		Spec.FloorLook = EMapSurface::Concrete;
+		Spec.Roof = EMapSurface::TinBlue;
+		Spec.RoofPitch = 26.f;
+		Spec.bBalconies = true;
+		Spec.bShutters = true;
+		Spec.ShutterLook = EMapSurface::PaintGreen;
+		Spec.DoorAt = 0.25f;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = FLinearColor(0.5f, 0.42f, 0.45f);
+		Spec.FrontageLook = EMapSurface::BrickRed;
+		Building(Kit, Spec);
+	}
+
+	/** A small village hut of woven bamboo on an earth plinth under a steep thatch-coloured roof: one room. */
+	void BambooHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 900.f, 700.f, 1, Loot, Seed);
+		Spec.FloorHeight = 280.f;
+		Spec.Wall = EMapSurface::Bamboo;
+		Spec.Trim = EMapSurface::WoodDark;
+		Spec.FloorLook = EMapSurface::Earth;
+		Spec.Roof = EMapSurface::Bamboo;
+		Spec.RoofPitch = 38.f;
+		Spec.DoorAt = 0.5f;
+		Spec.LootSpotsPerFloor = 1;
+		Spec.MapColor = FLinearColor(0.62f, 0.55f, 0.35f);
+		Spec.FrontageLook = EMapSurface::Earth;
 		Building(Kit, Spec);
 	}
 
@@ -426,6 +518,10 @@ FVector2D IronveilMapHouses::HalfSize(EHouseDesign Design)
 	case EHouseDesign::BarnHouse: return FVector2D(6.0, 5.0);
 	case EHouseDesign::Manor: return FVector2D(13.5, 8.7);
 	case EHouseDesign::OutsideStairHouse: return FVector2D(5.75, 5.75);
+	case EHouseDesign::TinHouse: return FVector2D(5.25, 4.5);
+	case EHouseDesign::MudHouse: return FVector2D(6.0, 4.6);
+	case EHouseDesign::BrickTinHouse: return FVector2D(5.5, 5.0);
+	case EHouseDesign::BambooHouse: return FVector2D(4.5, 3.75);
 	default: return FVector2D(5.0);
 	}
 }
@@ -445,6 +541,10 @@ const TCHAR* IronveilMapHouses::Name(EHouseDesign Design)
 	case EHouseDesign::BarnHouse: return TEXT("Barn House");
 	case EHouseDesign::Manor: return TEXT("Manor");
 	case EHouseDesign::OutsideStairHouse: return TEXT("House with an Outside Stair");
+	case EHouseDesign::TinHouse: return TEXT("Tin House");
+	case EHouseDesign::MudHouse: return TEXT("Mud House");
+	case EHouseDesign::BrickTinHouse: return TEXT("Two-Storey Brick House");
+	case EHouseDesign::BambooHouse: return TEXT("Bamboo House");
 	default: return TEXT("House");
 	}
 }
@@ -477,6 +577,10 @@ void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const F
 	case EHouseDesign::BarnHouse: BarnHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::Manor: Manor(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::OutsideStairHouse: OutsideStairHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::TinHouse: TinHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::MudHouse: MudHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::BrickTinHouse: BrickTinHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::BambooHouse: BambooHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	default: break;
 	}
 }

@@ -228,7 +228,7 @@ namespace
 	 * High ground the places' levelling keeps: the palace's raised ground in the middle of the map, a flat top a little
 	 * wider than its paved compound with gentle flanks all round.
 	 */
-	const FVector2D PalaceTopHalf(88.0, 78.0);
+	const FVector2D PalaceTopHalf(70.0, 62.0);
 	constexpr double PalaceFlank = 45.0;
 	constexpr float PalaceRise = 650.f;
 
@@ -721,7 +721,7 @@ void FIronveilMapGeography::BuildRoads()
 	AddRoad({ Arch.At(Arch.RampEnd), Arch.At(Arch.RampEnd + 14.0), { 428.0, 890.0 }, { 445.0, 870.0 }, { 475.0, 862.0 }, { 545.0, 868.0 }, { 625.0, 880.0 },
 		{ 700.0, 889.0 }, { 750.0, 891.0 }, { 815.0, 887.0 }, { 875.0, 872.0 }, { 930.0, 850.0 }, { 970.0, 830.0 }, { 1005.0, 814.0 }, { 1023.0, 805.0 },
 		{ 1015.0, 768.0 }, { 1015.0, 684.0 }, { 1015.0, 600.0 }, { 1022.0, 570.0 }, { 1040.0, 535.0 }, { 1060.0, 500.0 }, { 1075.0, 460.0 }, { 1084.0, 410.0 },
-		{ 1085.0, 353.0 } }, 8.0, EKind::Highway).End.Kind = EEnd::Pad;
+		{ 1085.0, 353.0 }, { 1085.0, 289.0 } }, 8.0, EKind::Highway).End.Kind = EEnd::Pad;
 	//   Old Town: its ring street from the main street north of the town round its blocks and back, the lanes between
 	//   the blocks, and the cross street east out of the town and up to the fort's gate on the upland's saddle.
 	AddRoad({ { 1023.5, 803.0 }, { 1104.0, 797.0 }, { 1111.0, 775.0 }, { 1111.0, 600.0 }, { 919.0, 600.0 }, { 919.0, 768.0 }, { 1015.0, 768.0 } }, 5.0, EKind::Street, 9.0);
@@ -735,8 +735,8 @@ void FIronveilMapGeography::BuildRoads()
 	//   Old Town; the palace's two approaches off it and off the highway.
 	AddRoad({ Timber.At(Timber.RampEnd), Timber.At(Timber.RampEnd + 12.0), { 430.0, 596.0 }, { 500.0, 590.0 }, { 580.0, 582.0 }, { 660.0, 585.0 }, { 750.0, 590.0 },
 		{ 830.0, 580.0 }, { 900.0, 568.0 }, { 960.0, 563.0 }, { 1022.0, 570.0 } }, 6.0, EKind::Local);
-	AddRoad({ { 750.0, 891.0 }, { 750.0, 860.0 }, { 750.0, 826.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
-	AddRoad({ { 750.0, 590.0 }, { 750.0, 640.0 }, { 750.0, 694.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
+	AddRoad({ { 750.0, 891.0 }, { 750.0, 850.0 }, { 750.0, 809.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
+	AddRoad({ { 750.0, 590.0 }, { 750.0, 650.0 }, { 750.0, 711.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
 	//   The village road north from the highway by the market, in at the village's south lane.
 	AddRoad({ { 490.0, 861.0 }, { 492.0, 905.0 }, { 497.0, 950.0 }, { 510.0, 990.0 }, { 540.0, 1012.0 }, { 552.0, 1035.0 } }, 5.5, EKind::Local);
 	//   The clinic road: off the highway north past the clinic and up the tea hills, past the factory, to the manor's
@@ -752,7 +752,7 @@ void FIronveilMapGeography::BuildRoads()
 	//   The shipyard's road off the south road down to its loading apron, the quarry's road from the port's east gate.
 	AddRoad({ { 800.0, 585.0 }, { 798.0, 520.0 }, { 800.0, 440.0 }, { 800.0, 388.0 } }, 5.0, EKind::Local).End.Kind = EEnd::Pad;
 	{
-		FRoad& Road = AddRoad({ { 1170.0, 353.0 }, { 1180.0, 400.0 }, { 1205.0, 445.0 }, { 1230.0, 482.0 }, { 1240.0, 503.0 } }, 5.0, EKind::Local);
+		FRoad& Road = AddRoad({ { 1170.0, 289.0 }, { 1170.0, 353.0 }, { 1180.0, 400.0 }, { 1205.0, 445.0 }, { 1230.0, 482.0 }, { 1240.0, 503.0 } }, 5.0, EKind::Local);
 		Road.Start.Kind = EEnd::Pad;
 		Road.End.Kind = EEnd::Pad;
 	}
@@ -800,13 +800,13 @@ void FIronveilMapGeography::BuildRoads()
 		{ On(OldTown, { 1201.0, 1240.0 }), { 100.0, 90.0 }, NaturalLevel, 45.0, 0.f, FVector2D(0.0, 1.1) },
 		// The fort's ground reaches out past its gate for the forecourt the road ends on.
 		{ On(Fort, { 1572.0, 1250.0 }), { 80.0, 62.0 }, NaturalLevel, 40.0 },
-		{ On(Port, { 1487.0, 327.0 }), { 82.0, 92.0 }, 300.f, 30.0 },
+		{ On(Port, { 1487.0, 296.0 }), { 82.0, 61.0 }, 300.f, 30.0 },
 		{ On(TeaGardens, { 1420.0, 1672.0 }), { 42.0, 32.0 }, NaturalLevel, 25.0 },
 		{ On(TeaGardens, { 1452.0, 1742.0 }), { 24.0, 28.0 }, NaturalLevel, 34.0 },
 		{ On(Sundarbans, { 420.0, 560.0 }), { 14.0, 12.0 }, 160.f, 12.0 },
 		// The new places: the palace on its raised ground, the resort behind its beach, the quarry cut into the
 		// upland, the lighthouse on the island's point, the resort's garden.
-		{ IronveilMapLayout::PalaceCenter, { 77.0, 67.0 }, NaturalLevel, 22.0 },
+		{ IronveilMapLayout::PalaceCenter, { 57.0, 50.0 }, NaturalLevel, 22.0 },
 		{ IronveilMapLayout::ResortCenter, { 42.0, 75.0 }, NaturalLevel, 22.0 },
 		// The quarry a pit cut 7 m into the upland's flank, its banks the rock faces.
 		{ IronveilMapLayout::QuarryCenter, { 40.0, 35.0 }, NaturalLevel, 9.0, 0.f, FVector2D::ZeroVector, FVector2D::ZeroVector, 700.f },

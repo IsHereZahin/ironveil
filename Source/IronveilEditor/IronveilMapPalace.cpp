@@ -21,7 +21,7 @@ namespace IronveilMapPalaceDetail
 	constexpr float ToEast = 180.f;
 
 	/** The paved compound's extent (map metres): the palace's levelled ground (IronveilMapGeography). */
-	const FVector2D CompoundHalf(75.0, 65.0);
+	const FVector2D CompoundHalf(55.0, 48.0);
 	/** The podium the palace stands on: how high its terrace is over the compound (cm). */
 	constexpr float PodiumRise = 165.f;
 	constexpr float PalaceWidth = 3200.f;
@@ -477,7 +477,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 
 	// The forecourt: the dry fountain on the way from the north gate, a planter, a lamp post and the car left when the
 	// household fled.
-	Fountain(Kit, Center + FVector2D(0.0, 36.0));
+	Fountain(Kit, Center + FVector2D(0.0, 30.0));
 	Planter(Kit, Center + FVector2D(-22.0, 30.0), 0.f, 900.f, Random);
 	{
 		const FMapFrame Lamp = OnPaving(Kit, Center + FVector2D(-11.0, 24.0), 0.f);
@@ -516,13 +516,13 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Kit.Reserve(Center + FVector2D(0.0, -36.0), FVector2D(5.5, 2.5), 0.f, 0.3);
 	}
 	SandbagArc(Kit, OnPaving(Kit, Center + FVector2D(10.0, -CompoundHalf.Y + 14.0), 0.f), FVector::ZeroVector, 320.f, 7, 260.f);
-	Kit.Loot(Kit.Geography.GroundAt(Center + FVector2D(4.0, 46.0), 5.f), ELootTier::Good, Random);
+	Kit.Loot(Kit.Geography.GroundAt(Center + FVector2D(4.0, 40.0), 5.f), ELootTier::Good, Random);
 
 	// The staff's quarters on the west side facing the forecourt, the kitchen block on the east, the gatehouse at the
 	// north gate.
 	struct FStaff { FVector2D Offset; float Width; float Depth; int32 Floors; FBuildingSpec::ERoof Roof; EMapSurface Wall; EMapSurface RoofLook; };
 	const FStaff Staff[] = {
-		{ { -60.0, 20.0 }, 1200.f, 850.f, 2, FBuildingSpec::ERoof::Flat, EMapSurface::PlasterCream, EMapSurface::Concrete },
+		{ { -40.0, 26.0 }, 1200.f, 850.f, 2, FBuildingSpec::ERoof::Flat, EMapSurface::PlasterCream, EMapSurface::Concrete },
 	};
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Staff); ++Index)
 	{
@@ -550,7 +550,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 	}
 	{
 		FBuildingSpec Kitchen;
-		Kitchen.Center = Center + FVector2D(62.0, 26.0);
+		Kitchen.Center = Center + FVector2D(40.0, 24.0);
 		Kitchen.Label = TEXT("Palace kitchens");
 		Kitchen.Yaw = ToWest;
 		Kitchen.Width = 1400.f;
@@ -575,8 +575,8 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Gatehouse.Center = Center + FVector2D(-14.0, GateY * (CompoundHalf.Y - 9.0));
 		Gatehouse.Label = TEXT("Palace gatehouse");
 		Gatehouse.Yaw = ToEast;
-		Gatehouse.Width = 600.f;
-		Gatehouse.Depth = 500.f;
+		Gatehouse.Width = 650.f;
+		Gatehouse.Depth = 560.f;
 		Gatehouse.FloorHeight = 300.f;
 		Gatehouse.Wall = EMapSurface::Stone;
 		Gatehouse.RoofKind = FBuildingSpec::ERoof::Flat;
@@ -587,10 +587,35 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Gatehouse.MapColor = FLinearColor(0.6f, 0.56f, 0.5f);
 		Building(Kit, Gatehouse);
 	}
-	// The garage on the east side, its bays open to the yard by the south gate.
-	Garage(Kit, Center + FVector2D(58.0, -42.0), ToWest, Random);
+	{
+		// The old stables in the south-west quarter, facing the palace across the yard: one long floor of stone under a
+		// tiled roof, cover between the west wall and the palace.
+		FBuildingSpec Stables;
+		Stables.Center = Center + FVector2D(-42.0, -30.0);
+		Stables.Label = TEXT("Palace stables");
+		Stables.Yaw = ToEast;
+		Stables.Width = 2000.f;
+		Stables.Depth = 800.f;
+		Stables.FloorHeight = 360.f;
+		Stables.Wall = EMapSurface::Stone;
+		Stables.Trim = EMapSurface::PlasterCream;
+		Stables.Roof = EMapSurface::RoofTile;
+		Stables.RoofKind = FBuildingSpec::ERoof::Gable;
+		Stables.RoofPitch = 30.f;
+		Stables.DoorAt = 0.5f;
+		Stables.Plan = FBuildingSpec::EPlan::Open;
+		Stables.Use = FBuildingSpec::EUse::Store;
+		Stables.Loot = ELootTier::Medium;
+		Stables.LootTheme = ELootTheme::Warehouse;
+		Stables.LootSpotsPerFloor = 3;
+		Stables.Seed = 12040;
+		Stables.MapColor = FLinearColor(0.62f, 0.3f, 0.22f);
+		Building(Kit, Stables);
+	}
+	// The garage on the east side, its bays open to the yard beside the palace, its back to the wall's service gap.
+	Garage(Kit, Center + FVector2D(38.0, -28.0), ToWest, Random);
 	const int32 Grounds = OuterGrounds(Kit, Center, Random);
-	UE_LOG(LogIronveilContent, Display, TEXT("Palace: on its raised ground at (%.0f, %.0f), %.1f m up, paved, the palace on its podium, staff quarters, kitchens, gatehouses and garage; %d tree clumps, hedges and broken walls round it."),
+	UE_LOG(LogIronveilContent, Display, TEXT("Palace: on its raised ground at (%.0f, %.0f), %.1f m up, paved, the palace on its podium, staff quarters, kitchens, stables, gatehouse and garage; %d tree clumps, hedges and broken walls round it."),
 		Center.X, Center.Y, Ground / 100.f, Grounds);
 }
 

@@ -360,7 +360,7 @@ namespace IronveilMapCompoundsDetail
 		FRandomStream Random(8301);
 		struct FHut { FVector2D Center; float Yaw; float Width; EMapSurface Wall; EMapSurface Roof; };
 		const FHut Huts[] = {
-			{ { 1392.0, 612.0 }, ToEast, 620.f, EMapSurface::TinRust, EMapSurface::TinBlue },
+			{ { 1392.0, 612.0 }, ToEast, 700.f, EMapSurface::TinRust, EMapSurface::TinBlue },
 		};
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Huts); ++Index)
 		{
@@ -368,7 +368,8 @@ namespace IronveilMapCompoundsDetail
 			Hut.Center = Huts[Index].Center;
 			Hut.Yaw = Huts[Index].Yaw;
 			Hut.Width = Huts[Index].Width;
-			Hut.Depth = 450.f;
+			// Its one room 5 m across or more, as every room is.
+			Hut.Depth = 560.f;
 			Hut.FloorHeight = 280.f;
 			Hut.Wall = Huts[Index].Wall;
 			Hut.Trim = EMapSurface::WoodDark;
@@ -498,8 +499,8 @@ namespace IronveilMapCompoundsDetail
 		FBuildingSpec Office;
 		Office.Center = FVector2D(705.0, 767.0);
 		Office.Yaw = ToSouth;
-		Office.Width = 600.f;
-		Office.Depth = 400.f;
+		Office.Width = 650.f;
+		Office.Depth = 560.f;
 		Office.FloorHeight = 320.f;
 		Office.Wall = EMapSurface::PlasterBlue;
 		Office.Trim = EMapSurface::PlasterWhite;

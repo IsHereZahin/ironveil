@@ -344,17 +344,19 @@ struct FBuildingSpec
 	float DoorAt = -1.f;
 	/**
 	 * How its floors are planned (Local/Design/House_Architecture_Spec.md): rooms first, then the windows they need.
-	 * Auto picks by size: a corridor for long buildings, open for narrow ones, else a central hall.
+	 * Every room is 5 m across or more. A home has one room a floor, or two side by side with the stair in the front
+	 * door's; Auto is a central hall.
 	 */
 	enum class EPlan : uint8
 	{
 		Auto,
-		/** A hall from the front door to the stair, rooms either side of it (public at the front, service behind). */
+		/**
+		 * A hall from the front door to the stair, rooms either side of it (public at the front, service behind), side by
+		 * side along a long building (a hotel, a school, offices); a home's two rooms either side of its middle.
+		 */
 		CentralHall,
-		/** A narrow hall and the stair along one side (the party wall's), a front and a back room off it. */
+		/** The stair along one side (the party wall's): a home's floors one room each. */
 		SideHall,
-		/** A corridor along the building's length, rooms on both sides (flats, a hotel, a school, offices). */
-		Corridor,
 		/** A double-height hall at the centre, galleries round its void upstairs, formal rooms either side. */
 		GreatHall,
 		/** One room a floor (a barn, a warehouse, a store). */
@@ -563,7 +565,6 @@ namespace IronveilMapBuild
 	/** A wardrobe, shelves or a sideboard, Length long and Height tall. */
 	void FurnitureCupboard(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Height);
 	void FurnitureCounter(FIronveilMapKit& Kit, const FMapFrame& At, float Length);
-	void FurnitureTub(FIronveilMapKit& Kit, const FMapFrame& At);
 	void FurnitureDesk(FIronveilMapKit& Kit, const FMapFrame& At);
 
 	/**

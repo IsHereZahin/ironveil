@@ -601,7 +601,7 @@ namespace
 		School.RoofKind = FBuildingSpec::ERoof::Flat;
 		School.bRoofAccess = true;
 		School.bBalconies = true;
-		School.Plan = FBuildingSpec::EPlan::Corridor;
+		School.Plan = FBuildingSpec::EPlan::CentralHall;
 		School.Use = FBuildingSpec::EUse::School;
 		School.Loot = ELootTier::Medium;
 		School.LootTheme = ELootTheme::Commercial;
@@ -633,16 +633,20 @@ namespace
 		// The para: three homes of different designs facing their shared yard, a grove round them. Each design stands
 		// once on the map (IronveilMapHouses::Build).
 		struct FHome { FVector2D Offset; float Yaw; EHouseDesign Design; };
-		struct FPara { FVector2D Yard; FHome Homes[3]; };
+		struct FPara { FVector2D Yard; TArray<FHome> Homes; };
 		const FPara Paras[] = {
 			{ { 291.0, 1353.0 }, { { { -21.0, 2.0 }, FaceEast, EHouseDesign::Bungalow }, { { 2.0, 18.0 }, FaceSouth, EHouseDesign::OutsideStairHouse },
 				{ { 22.0, 1.0 }, FaceWest, EHouseDesign::Cottage } } },
+			// The west para, where its lane ends: the tin house and the mud house.
+			{ { 168.0, 1293.0 }, { { { -21.0, 2.0 }, FaceEast, EHouseDesign::TinHouse }, { { 2.0, 18.0 }, FaceSouth, EHouseDesign::MudHouse } } },
+			// The east para up its track from the village road: the two-storey brick house and the bamboo house.
+			{ { 352.0, 1270.0 }, { { { -19.0, 3.0 }, FaceEast, EHouseDesign::BrickTinHouse }, { { 3.0, 18.0 }, FaceSouth, EHouseDesign::BambooHouse } } },
 		};
 		int32 Built = 0;
 		for (int32 ParaIndex = 0; ParaIndex < UE_ARRAY_COUNT(Paras); ++ParaIndex)
 		{
 			const FPara& Para = Paras[ParaIndex];
-			for (int32 HomeIndex = 0; HomeIndex < 3; ++HomeIndex)
+			for (int32 HomeIndex = 0; HomeIndex < Para.Homes.Num(); ++HomeIndex)
 			{
 				const FHome& Home = Para.Homes[HomeIndex];
 				const FVector2D Half = IronveilMapHouses::HalfSize(Home.Design);
@@ -676,7 +680,7 @@ namespace
 				}
 			}
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Village: %d homes in the para, the haat, the school and the pakka house."), Built);
+		UE_LOG(LogIronveilContent, Display, TEXT("Village: %d homes in its three paras, the haat, the school and the pakka house."), Built);
 	}
 
 	void BuildCantonment(FIronveilMapKit& Kit)
@@ -735,7 +739,7 @@ namespace
 			{ { 455.0, 1395.0 }, FaceSouth, 3000.f, 900.f, 1, EMapSurface::BrickRed, EMapSurface::PlasterWhite, EMapSurface::TinGreen, FBuildingSpec::ERoof::Gable, ELootTier::Good, 3 },
 			{ { 490.0, 1395.0 }, FaceSouth, 2200.f, 900.f, 1, EMapSurface::Concrete, EMapSurface::PaintGreen, EMapSurface::TinRust, FBuildingSpec::ERoof::Gable, ELootTier::Good, 3 },
 			{ { 455.0, 1430.0 }, FaceSouth, 1800.f, 1000.f, 2, EMapSurface::PlasterCream, EMapSurface::PlasterWhite, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Medium, 2 },
-			{ { 492.0, 1430.0 }, FaceSouth, 1600.f, 1000.f, 2, EMapSurface::PlasterWhite, EMapSurface::PaintGreen, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Best, 2 },
+			{ { 492.0, 1430.0 }, FaceSouth, 1700.f, 1100.f, 2, EMapSurface::PlasterWhite, EMapSurface::PaintGreen, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Best, 2 },
 			{ { 545.0, 1385.0 }, FaceSouth, 900.f, 900.f, 1, EMapSurface::PlasterCream, EMapSurface::PaintGreen, EMapSurface::TinRed, FBuildingSpec::ERoof::Flat, ELootTier::Good, 1 },
 			{ { 548.0, 1420.0 }, FaceWest, 1000.f, 900.f, 1, EMapSurface::ConcreteDark, EMapSurface::PaintGreen, EMapSurface::TinGrey, FBuildingSpec::ERoof::Flat, ELootTier::Best, 2 },
 		};
@@ -863,7 +867,8 @@ namespace
 			Hut.Label = TEXT("Brick fields workers' hut");
 			Hut.Yaw = FaceNorth;
 			Hut.Width = Huts[Index].Width;
-			Hut.Depth = 480.f;
+			// Its one room 5 m across or more, as every room is.
+			Hut.Depth = 560.f;
 			Hut.FloorHeight = 280.f;
 			Hut.Wall = Huts[Index].Wall;
 			Hut.Trim = EMapSurface::WoodDark;
@@ -1167,6 +1172,168 @@ namespace
 			IronveilMapHouses::Build(Kit, Home.Design, P, Yaw, ELootTier::Medium, 4000 + Built * 13, Home.BlockX == 0);
 			++Built;
 		}
+		// The town's other buildings, one of each, a block each round the square: the post office, the bank, a guest
+		// house, a pharmacy over its shop, a motor workshop, a tea house, the library and a godown. Each faces the street
+		// on its row's side (BlockX, BlockY and Row as for the houses), in the middle of its row where it fits, else to
+		// one side, clear of the main street.
+		auto TownBuilding = [&](int32 BlockX, int32 BlockY, int32 Row, FBuildingSpec Spec)
+		{
+			const double X0 = TownX0 + BlockX * TownBlockW + HalfStreet;
+			const double X1 = TownX0 + (BlockX + 1) * TownBlockW - HalfStreet;
+			const double Y0 = TownY0 + BlockY * TownBlockD + HalfStreet;
+			const double Y1 = TownY0 + (BlockY + 1) * TownBlockD - HalfStreet;
+			const FVector2D Half(Spec.Width / 200.0, Spec.Depth / 200.0);
+			Spec.Yaw = Row == 0 ? FaceSouth : FaceNorth;
+			for (const double Along : { 0.5, 0.3, 0.7, 0.1, 0.9 })
+			{
+				const FVector2D P(X0 + Half.X + (X1 - X0 - 2.0 * Half.X) * Along, Row == 0 ? Y0 + Half.Y : Y1 - Half.Y);
+				if (CanBuild(Kit, P, Spec.Yaw, Half.X + 0.5, Half.Y + 0.5, 1.5))
+				{
+					Spec.Center = P;
+					Building(Kit, Spec);
+					++Built;
+					return;
+				}
+			}
+			UE_LOG(LogIronveilContent, Warning, TEXT("Old Town: no room for the %s in block (%d, %d)."), *Spec.Label, BlockX, BlockY);
+		};
+		auto TownSpec = [](const TCHAR* Label, float Width, float Depth, int32 Floors, int32 Seed)
+		{
+			FBuildingSpec Spec;
+			Spec.Label = Label;
+			Spec.Width = Width;
+			Spec.Depth = Depth;
+			Spec.Floors = Floors;
+			Spec.FloorHeight = 320.f;
+			Spec.Loot = ELootTier::Medium;
+			Spec.LootTheme = ELootTheme::Commercial;
+			Spec.LootSpotsPerFloor = 2;
+			Spec.Seed = Seed;
+			Spec.FrontageLook = EMapSurface::Concrete;
+			return Spec;
+		};
+		{
+			// The post office: two floors of cream render banded in red, a flat roof and its stair house, offices.
+			FBuildingSpec Spec = TownSpec(TEXT("Post office"), 1400.f, 1000.f, 2, 4801);
+			Spec.Wall = EMapSurface::PlasterCream;
+			Spec.Trim = EMapSurface::CanvasRed;
+			Spec.RoofKind = FBuildingSpec::ERoof::Flat;
+			Spec.bRoofAccess = true;
+			Spec.bDoorCanopy = true;
+			Spec.DoorAt = 0.5f;
+			Spec.Use = FBuildingSpec::EUse::Office;
+			Spec.MapColor = FLinearColor(0.75f, 0.7f, 0.6f);
+			TownBuilding(0, 0, 1, Spec);
+		}
+		{
+			// The bank: two floors of dressed stone, flat-roofed, its offices either side of the hall; the best loot in town.
+			FBuildingSpec Spec = TownSpec(TEXT("Bank"), 1600.f, 1200.f, 2, 4802);
+			Spec.FloorHeight = 340.f;
+			Spec.Wall = EMapSurface::Stone;
+			Spec.Trim = EMapSurface::PlasterWhite;
+			Spec.RoofKind = FBuildingSpec::ERoof::Flat;
+			Spec.bRoofAccess = true;
+			Spec.bDoorCanopy = true;
+			Spec.bShutters = true;
+			Spec.ShutterLook = EMapSurface::WoodDark;
+			Spec.DoorAt = 0.5f;
+			Spec.Use = FBuildingSpec::EUse::Office;
+			Spec.Loot = ELootTier::Good;
+			Spec.MapColor = FLinearColor(0.62f, 0.6f, 0.56f);
+			TownBuilding(2, 1, 0, Spec);
+		}
+		{
+			// The guest house: two floors under a tiled roof, the lounge and dining room below, guest rooms above.
+			FBuildingSpec Spec = TownSpec(TEXT("Guest house"), 1800.f, 1100.f, 2, 4803);
+			Spec.FloorHeight = 310.f;
+			Spec.Wall = EMapSurface::PlasterPink;
+			Spec.Trim = EMapSurface::PlasterWhite;
+			Spec.Roof = EMapSurface::RoofTile;
+			Spec.RoofKind = FBuildingSpec::ERoof::Gable;
+			Spec.RoofPitch = 30.f;
+			Spec.bBalconies = true;
+			Spec.bShutters = true;
+			Spec.ShutterLook = EMapSurface::PaintGreen;
+			Spec.DoorAt = 0.5f;
+			Spec.Use = FBuildingSpec::EUse::Hotel;
+			Spec.LootTheme = ELootTheme::Residential;
+			Spec.MapColor = FLinearColor(0.62f, 0.3f, 0.22f);
+			TownBuilding(2, 2, 1, Spec);
+		}
+		{
+			// The pharmacy: its shop below, the pharmacist's flat above, under a slate roof.
+			FBuildingSpec Spec = TownSpec(TEXT("Pharmacy"), 1000.f, 900.f, 2, 4804);
+			Spec.FloorHeight = 310.f;
+			Spec.Wall = EMapSurface::PlasterMint;
+			Spec.Trim = EMapSurface::PlasterWhite;
+			Spec.Roof = EMapSurface::RoofSlate;
+			Spec.RoofKind = FBuildingSpec::ERoof::Gable;
+			Spec.RoofPitch = 32.f;
+			Spec.bShopFront = true;
+			Spec.Plan = FBuildingSpec::EPlan::CentralHall;
+			Spec.MapColor = FLinearColor(0.3f, 0.32f, 0.36f);
+			TownBuilding(3, 0, 1, Spec);
+		}
+		{
+			// The motor workshop: one high floor of tin under a shed roof, its benches and the open floor for a car.
+			FBuildingSpec Spec = TownSpec(TEXT("Motor workshop"), 1300.f, 1000.f, 1, 4805);
+			Spec.FloorHeight = 400.f;
+			Spec.Wall = EMapSurface::TinGrey;
+			Spec.Trim = EMapSurface::RustDark;
+			Spec.Roof = EMapSurface::TinRust;
+			Spec.RoofKind = FBuildingSpec::ERoof::Shed;
+			Spec.FloorLook = EMapSurface::ConcreteDark;
+			Spec.bWorkTables = true;
+			Spec.DoorAt = 0.5f;
+			Spec.LootTheme = ELootTheme::Industrial;
+			Spec.MapColor = FLinearColor(0.5f, 0.5f, 0.5f);
+			TownBuilding(3, 1, 0, Spec);
+		}
+		{
+			// The tea house: a shop front open to the street under a tin roof, one room behind it.
+			FBuildingSpec Spec = TownSpec(TEXT("Tea house"), 900.f, 750.f, 1, 4806);
+			Spec.FloorHeight = 300.f;
+			Spec.Wall = EMapSurface::BrickRed;
+			Spec.Trim = EMapSurface::PaintWhite;
+			Spec.Roof = EMapSurface::TinRed;
+			Spec.RoofKind = FBuildingSpec::ERoof::Gable;
+			Spec.RoofPitch = 22.f;
+			Spec.bShopFront = true;
+			Spec.LootSpotsPerFloor = 1;
+			Spec.MapColor = FLinearColor(0.62f, 0.38f, 0.3f);
+			TownBuilding(3, 2, 1, Spec);
+		}
+		{
+			// The library: one floor under a gambrel roof, its reading rooms either side of the door.
+			FBuildingSpec Spec = TownSpec(TEXT("Library"), 1500.f, 900.f, 1, 4807);
+			Spec.FloorHeight = 360.f;
+			Spec.Wall = EMapSurface::PlasterBlue;
+			Spec.Trim = EMapSurface::PlasterWhite;
+			Spec.Roof = EMapSurface::RoofSlate;
+			Spec.RoofKind = FBuildingSpec::ERoof::Gambrel;
+			Spec.RoofPitch = 26.f;
+			Spec.bDoorCanopy = true;
+			Spec.DoorAt = 0.5f;
+			Spec.Use = FBuildingSpec::EUse::Office;
+			Spec.MapColor = FLinearColor(0.3f, 0.32f, 0.36f);
+			TownBuilding(0, 3, 0, Spec);
+		}
+		{
+			// The godown: one long floor of old brick under a shed roof, shelving and open floor.
+			FBuildingSpec Spec = TownSpec(TEXT("Godown"), 1600.f, 1100.f, 1, 4808);
+			Spec.FloorHeight = 420.f;
+			Spec.Wall = EMapSurface::BrickOld;
+			Spec.Trim = EMapSurface::Concrete;
+			Spec.Roof = EMapSurface::TinGrey;
+			Spec.RoofKind = FBuildingSpec::ERoof::Shed;
+			Spec.FloorLook = EMapSurface::ConcreteDark;
+			Spec.DoorAt = 0.5f;
+			Spec.Plan = FBuildingSpec::EPlan::Open;
+			Spec.Use = FBuildingSpec::EUse::Store;
+			Spec.LootTheme = ELootTheme::Warehouse;
+			Spec.MapColor = FLinearColor(0.5f, 0.45f, 0.42f);
+			TownBuilding(1, 3, 0, Spec);
+		}
 		// A car parked at the kerb of one of the town's streets.
 		int32 Cars = 0;
 		const double Streets[] = { TownX0 + TownBlockW, TownX0 + TownBlockW * 2.0, TownX0 + TownBlockW * 3.0 };
@@ -1189,7 +1356,7 @@ namespace
 			ParkedCar(Kit, P, (bNorthSouth ? FaceNorth : FaceEast) + (Random.FRand() < 0.5f ? 0.f : 180.f), Random);
 			++Cars;
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Old Town: %d houses round the square, the flats, the bazaar and %d parked car."), Built, Cars);
+		UE_LOG(LogIronveilContent, Display, TEXT("Old Town: %d houses and public buildings round the square, the flats, the bazaar and %d parked car."), Built, Cars);
 	}
 
 	void BuildFort(FIronveilMapKit& Kit)
@@ -1505,6 +1672,48 @@ namespace
 		}
 	}
 
+	/** Steel pipes landed at the quay on two timber bearers, three below and two in the hollows above: chest-high cover. */
+	void PipeStack(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw)
+	{
+		if (!Kit.Allow(TEXT("Pipe stack")))
+		{
+			return;
+		}
+		const FMapFrame Frame(Kit.Geography.GroundAt(Center), Yaw);
+		for (const float X : { -330.f, 330.f })
+		{
+			Kit.Box(Frame, EMapSurface::WoodDark, FVector(X, 0.f, 8.f), FVector(24.f, 240.f, 16.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+		}
+		// Each pipe laid along the frame's X.
+		const FQuat Lying = Frame.Rotation() * FQuat(FRotator(90.f, 0.f, 0.f));
+		for (const FVector& Pipe : { FVector(0.f, -64.f, 48.f), FVector(0.f, 0.f, 48.f), FVector(0.f, 64.f, 48.f), FVector(0.f, -32.f, 102.f), FVector(0.f, 32.f, 102.f) })
+		{
+			Kit.Cylinder(EMapSurface::RustDark, Frame.World(Pipe), 31.f, 900.f, Lying, EMapCollision::Block, EMapCull::Prop);
+		}
+		Kit.Reserve(Center, FVector2D(4.8, 1.4), Yaw, 0.5);
+		Kit.Marks.AddRect(Center, FVector2D(4.5, 1.0), 90.f - Yaw, FLinearColor(0.42f, 0.3f, 0.24f));
+	}
+
+	/** Bundles of sawn timber on bearers, three below and two above: waist-high cover a player can climb. */
+	void TimberStack(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw)
+	{
+		if (!Kit.Allow(TEXT("Timber stack")))
+		{
+			return;
+		}
+		const FMapFrame Frame(Kit.Geography.GroundAt(Center), Yaw);
+		for (const float X : { -240.f, 0.f, 240.f })
+		{
+			Kit.Box(Frame, EMapSurface::WoodDark, FVector(X, 0.f, 6.f), FVector(20.f, 330.f, 12.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+		}
+		for (const FVector& Bundle : { FVector(0.f, -110.f, 52.f), FVector(0.f, 0.f, 52.f), FVector(0.f, 110.f, 52.f), FVector(0.f, -55.f, 132.f), FVector(0.f, 55.f, 132.f) })
+		{
+			Kit.Box(Frame, EMapSurface::Wood, Bundle, FVector(600.f, 100.f, 80.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
+		Kit.Reserve(Center, FVector2D(3.4, 1.9), Yaw, 0.5);
+		Kit.Marks.AddRect(Center, FVector2D(3.0, 1.6), 90.f - Yaw, FLinearColor(0.55f, 0.42f, 0.28f));
+	}
+
 	void BuildPort(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(1901);
@@ -1530,17 +1739,17 @@ namespace
 		}
 		Kit.Marks.AddRect(FVector2D(1487.0, 238.0), FVector2D(82.0, 5.0), 0.f, FLinearColor(0.68f, 0.68f, 0.66f));
 		// The yard: an open apron behind the quay, the warehouse and the office at its back.
-		Kit.Box(EMapSurface::Concrete, FVector(FGeo::ToWorld2D(FVector2D(1487.5, 327.0)), 300.f + 2.f - 10.f), FVector(17400.f, 15500.f, 20.f));
-		Kit.Marks.AddRect(FVector2D(1487.5, 327.0), FVector2D(77.5, 87.0), 0.f, FLinearColor(0.7f, 0.7f, 0.68f));
+		Kit.Box(EMapSurface::Concrete, FVector(FGeo::ToWorld2D(FVector2D(1487.5, 296.0)), 300.f + 2.f - 10.f), FVector(11200.f, 15500.f, 20.f));
+		Kit.Marks.AddRect(FVector2D(1487.5, 296.0), FVector2D(77.5, 56.0), 0.f, FLinearColor(0.7f, 0.7f, 0.68f));
 		// A wire fence round the landward sides: the highway in at the west gate, the quarry road out of the east one,
 		// gaps fallen here and there.
-		FenceLine(Kit, FVector2D(1410.0, 414.0), FVector2D(1565.0, 414.0), TArray<FFenceGap>{ { 35.0, 12.0 }, { 120.0, 12.0 }, { 80.0, 6.0 } }, false, &Random);
-		FenceLine(Kit, FVector2D(1410.0, 262.0), FVector2D(1410.0, 414.0), TArray<FFenceGap>{ { 50.0, 8.0 }, { 120.0, 7.0 } }, false, &Random);
-		FenceLine(Kit, FVector2D(1565.0, 262.0), FVector2D(1565.0, 414.0), TArray<FFenceGap>{ { 45.0, 8.0 }, { 110.0, 8.0 } }, false, &Random);
+		FenceLine(Kit, FVector2D(1410.0, 352.0), FVector2D(1565.0, 352.0), TArray<FFenceGap>{ { 35.0, 12.0 }, { 120.0, 12.0 }, { 80.0, 6.0 } }, false, &Random);
+		FenceLine(Kit, FVector2D(1410.0, 262.0), FVector2D(1410.0, 352.0), TArray<FFenceGap>{ { 30.0, 8.0 }, { 70.0, 7.0 } }, false, &Random);
+		FenceLine(Kit, FVector2D(1565.0, 262.0), FVector2D(1565.0, 352.0), TArray<FFenceGap>{ { 28.0, 8.0 }, { 68.0, 8.0 } }, false, &Random);
 		// The warehouse between the two gates, the port office by the west one, a fuel tank by the east one.
-		BigShed(Kit, FVector2D(1487.0, 398.0), FaceSouth, 4000.f, 1600.f, 800.f, EMapSurface::TinGrey, EMapSurface::TinBlue, 1000.f, 600.f, false, ELootTier::Medium, 4, 4600, ELootTheme::Warehouse);
+		BigShed(Kit, FVector2D(1487.0, 336.0), FaceSouth, 4000.f, 1600.f, 800.f, EMapSurface::TinGrey, EMapSurface::TinBlue, 1000.f, 600.f, false, ELootTier::Medium, 4, 4600, ELootTheme::Warehouse);
 		FBuildingSpec Office;
-		Office.Center = FVector2D(1424.0, 400.0);
+		Office.Center = FVector2D(1424.0, 338.0);
 		Office.Yaw = FaceSouth;
 		Office.Width = 1600.f;
 		Office.Depth = 1000.f;
@@ -1550,7 +1759,7 @@ namespace
 		Office.RoofKind = FBuildingSpec::ERoof::Flat;
 		Office.bRoofAccess = true;
 		Office.bBalconies = true;
-		Office.Plan = FBuildingSpec::EPlan::Corridor;
+		Office.Plan = FBuildingSpec::EPlan::CentralHall;
 		Office.Use = FBuildingSpec::EUse::Office;
 		Office.Loot = ELootTier::Good;
 		Office.LootTheme = ELootTheme::Commercial;
@@ -1558,12 +1767,82 @@ namespace
 		Office.Seed = 4605;
 		Building(Kit, Office);
 		{
-			const FVector2D Tank(1553.0, 392.0);
+			const FVector2D Tank(1553.0, 334.0);
 			const FVector Ground = Kit.Geography.GroundAt(Tank);
 			Kit.Cylinder(EMapSurface::PaintWhite, Ground + FVector(0.f, 0.f, 450.f), 1000.f, 900.f);
 			Kit.Cylinder(EMapSurface::Metal, Ground + FVector(0.f, 0.f, 920.f), 980.f, 40.f);
 			Kit.Footprint(Tank, FVector2D(5.0), 0.f, FLinearColor(0.85f, 0.85f, 0.82f));
 		}
+		// Out on the apron between the warehouse and the quay: the customs house, the cold store and the dock canteen,
+		// the cargo last landed between them, so the open ground to the quay has cover across it.
+		{
+			FBuildingSpec Customs;
+			Customs.Label = TEXT("Customs house");
+			Customs.Center = FVector2D(1440.0, 300.0);
+			Customs.Yaw = FaceSouth;
+			Customs.Width = 1500.f;
+			Customs.Depth = 1100.f;
+			Customs.Floors = 2;
+			Customs.FloorHeight = 330.f;
+			Customs.Wall = EMapSurface::PlasterOchre;
+			Customs.Trim = EMapSurface::PlasterWhite;
+			Customs.Roof = EMapSurface::RoofTile;
+			Customs.RoofKind = FBuildingSpec::ERoof::Gable;
+			Customs.RoofPitch = 28.f;
+			Customs.bShutters = true;
+			Customs.ShutterLook = EMapSurface::PaintGreen;
+			Customs.bDoorCanopy = true;
+			Customs.DoorAt = 0.5f;
+			Customs.Plan = FBuildingSpec::EPlan::CentralHall;
+			Customs.Use = FBuildingSpec::EUse::Office;
+			Customs.Loot = ELootTier::Good;
+			Customs.LootTheme = ELootTheme::Commercial;
+			Customs.LootSpotsPerFloor = 2;
+			Customs.Seed = 4610;
+			Building(Kit, Customs);
+		}
+		{
+			FBuildingSpec Cold;
+			Cold.Label = TEXT("Cold store");
+			Cold.Center = FVector2D(1530.0, 300.0);
+			Cold.Yaw = FaceWest;
+			Cold.Width = 2000.f;
+			Cold.Depth = 1200.f;
+			Cold.FloorHeight = 450.f;
+			Cold.Wall = EMapSurface::PaintWhite;
+			Cold.Trim = EMapSurface::ConcreteDark;
+			Cold.RoofKind = FBuildingSpec::ERoof::Flat;
+			Cold.FloorLook = EMapSurface::ConcreteDark;
+			Cold.DoorAt = 0.5f;
+			Cold.Plan = FBuildingSpec::EPlan::Open;
+			Cold.Use = FBuildingSpec::EUse::Store;
+			Cold.Loot = ELootTier::Medium;
+			Cold.LootTheme = ELootTheme::Warehouse;
+			Cold.LootSpotsPerFloor = 3;
+			Cold.Seed = 4611;
+			Building(Kit, Cold);
+		}
+		{
+			FBuildingSpec Canteen;
+			Canteen.Label = TEXT("Dock canteen");
+			Canteen.Center = FVector2D(1490.0, 270.0);
+			Canteen.Yaw = FaceSouth;
+			Canteen.Width = 1200.f;
+			Canteen.Depth = 800.f;
+			Canteen.FloorHeight = 310.f;
+			Canteen.Wall = EMapSurface::TinBlue;
+			Canteen.Trim = EMapSurface::PaintWhite;
+			Canteen.Roof = EMapSurface::TinGrey;
+			Canteen.RoofKind = FBuildingSpec::ERoof::Shed;
+			Canteen.bShopFront = true;
+			Canteen.Loot = ELootTier::Medium;
+			Canteen.LootTheme = ELootTheme::Commercial;
+			Canteen.LootSpotsPerFloor = 2;
+			Canteen.Seed = 4612;
+			Building(Kit, Canteen);
+		}
+		PipeStack(Kit, FVector2D(1468.0, 300.0), FaceNorth);
+		TimberStack(Kit, FVector2D(1505.0, 300.0), FaceNorth);
 	}
 
 	/**
@@ -1868,13 +2147,13 @@ namespace
 		struct FArea { FVector2D Center; FVector2D Half; };
 		const FArea Areas[] = {
 			{ On(OldTown, { 1201.0, 1240.0 }), { 112.0, 104.0 } },
-			{ On(Port, { 1487.0, 327.0 }), { 85.0, 95.0 } },
+			{ On(Port, { 1487.0, 296.0 }), { 85.0, 64.0 } },
 			{ On(Cantonment, { 450.0, 1373.0 }), { 125.0, 90.0 } },
 			{ On(BrickFields, { 520.0, 880.0 }), { 100.0, 70.0 } },
 			{ { 800.0, 280.0 }, { 120.0, 125.0 } },
 			{ On(Village, { 255.0, 1255.0 }), { 130.0, 100.0 } },
 			{ On(Fort, { 1580.0, 1250.0 }), { 66.0, 56.0 } },
-			{ PalaceCenter, { 80.0, 70.0 } },
+			{ PalaceCenter, { 60.0, 53.0 } },
 			{ ResortCenter, { 50.0, 85.0 } },
 			{ QuarryCenter, { 45.0, 40.0 } },
 		};
@@ -2253,8 +2532,8 @@ namespace
 		UE_LOG(LogIronveilContent, Display, TEXT("Free-for-all spawns: %d."), Taken.Num());
 		using namespace IronveilMapLayout;
 		const FVector2D Places[] = { On(Village, { 255.0, 1230.0 }), On(Cantonment, { 450.0, 1373.0 }), On(BrickFields, { 520.0, 880.0 }), On(Sundarbans, { 420.0, 540.0 }),
-			On(TeaGardens, { 1420.0, 1640.0 }), On(OldTown, { 1201.0, 1240.0 }), On(Port, { 1487.0, 380.0 }), On(ShipYard, { 1215.0, 420.0 }), { 460.0, 900.0 },
-			{ 1100.0, 1015.0 }, PalaceCenter + FVector2D(0.0, -50.0), ResortCenter + FVector2D(35.0, 0.0) };
+			On(TeaGardens, { 1420.0, 1640.0 }), On(OldTown, { 1201.0, 1240.0 }), On(Port, { 1487.0, 300.0 }), On(ShipYard, { 1215.0, 420.0 }), { 460.0, 900.0 },
+			{ 1100.0, 1015.0 }, PalaceCenter + FVector2D(-25.0, -35.0), ResortCenter + FVector2D(35.0, 0.0) };
 		// Teams: the brick fields in the south-west, Old Town in the east.
 		AddSpawns(Kit, On(BrickFields, { 520.0, 880.0 }), 45.0, 8, TeamATag, 5100);
 		AddSpawns(Kit, On(OldTown, { 1150.0, 1150.0 }), 40.0, 8, TeamBTag, 5101);
@@ -2343,8 +2622,8 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 		{ TEXT("Manor"), On(TeaGardens, { 1452.0, 1745.0 }), 35.0, false },
 		{ TEXT("Fort"), On(Fort, { 1580.0, 1250.0 }), 70.0, true },
 		{ TEXT("Ship-Breaking Yard"), On(ShipYard, { 1215.0, 345.0 }), 110.0, true },
-		{ TEXT("Port"), On(Port, { 1487.0, 327.0 }), 90.0, true },
-		{ TEXT("Palace"), PalaceCenter, 85.0, true },
+		{ TEXT("Port"), On(Port, { 1487.0, 296.0 }), 70.0, true },
+		{ TEXT("Palace"), PalaceCenter, 65.0, true },
 		{ TEXT("Blossom Bay"), ResortCenter, 85.0, true },
 		{ TEXT("Quarry"), QuarryCenter, 50.0, true },
 		{ TEXT("Market"), { 455.0, 893.0 }, 35.0, false },
@@ -3009,6 +3288,8 @@ void IronveilMapPlaces::AddShowcaseItems(FIronveilShowcaseList& Out)
 		BrickKiln(Kit, Center, 0.f, Random);
 	} });
 	Out.Add({ TEXT("Props"), TEXT("Old cannon"), FVector2D(4.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Cannon(Kit, Center, FaceWalk); } });
+	Out.Add({ TEXT("Props"), TEXT("Pipe stack"), FVector2D(10.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { PipeStack(Kit, Center, FaceWalk); } });
+	Out.Add({ TEXT("Props"), TEXT("Timber stack"), FVector2D(7.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { TimberStack(Kit, Center, FaceWalk); } });
 	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Hatchback"), FVector2D(5.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		FRandomStream Random(6210);

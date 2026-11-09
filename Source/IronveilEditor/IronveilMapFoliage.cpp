@@ -240,7 +240,7 @@ namespace
 		struct FArea { FVector2D Center; FVector2D HalfSize; };
 		using namespace IronveilMapLayout;
 		const FArea Areas[] = {
-			{ On(OldTown, { 1201.0, 1240.0 }), { 120.0, 110.0 } }, { On(Port, { 1487.0, 327.0 }), { 92.0, 100.0 } }, { On(Cantonment, { 450.0, 1373.0 }), { 130.0, 95.0 } },
+			{ On(OldTown, { 1201.0, 1240.0 }), { 120.0, 110.0 } }, { On(Port, { 1487.0, 296.0 }), { 92.0, 69.0 } }, { On(Cantonment, { 450.0, 1373.0 }), { 130.0, 95.0 } },
 			{ On(BrickFields, { 520.0, 880.0 }), { 105.0, 75.0 } }, { On(ShipYard, { 1215.0, 345.0 }), { 130.0, 135.0 } }, { On(Fort, { 1580.0, 1250.0 }), { 75.0, 65.0 } },
 		};
 		double Weight = 0.0;
@@ -266,8 +266,8 @@ namespace
 		const FIronveilMapGeography& Geography = Kit.Geography;
 		const double Road = Geography.RoadDistance(P);
 		const double Paved = FMath::Max3(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::OldTown, { 1201.0, 1240.0 }), FVector2D(116.0, 108.0), 1.0),
-			FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::Port, { 1487.0, 327.0 }), FVector2D(80.0, 90.0), 1.0),
-			FMath::Max(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::PalaceCenter, FVector2D(76.0, 66.0), 1.0),
+			FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::Port, { 1487.0, 296.0 }), FVector2D(80.0, 58.0), 1.0),
+			FMath::Max(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::PalaceCenter, FVector2D(56.0, 49.0), 1.0),
 				FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::QuarryCenter, FVector2D(41.0, 36.0), 1.0)));
 		if (!Kit.IsFree(P, 0.4) || Road < 0.7 || Paved > 0.5)
 		{

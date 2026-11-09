@@ -152,7 +152,7 @@ void IronveilMapQuarry::Build(FIronveilMapKit& Kit)
 	Office.Label = TEXT("Quarry office");
 	Office.Yaw = ToWest;
 	Office.Width = 1000.f;
-	Office.Depth = 450.f;
+	Office.Depth = 560.f;
 	Office.FloorHeight = 290.f;
 	Office.Wall = EMapSurface::TinGrey;
 	Office.Trim = EMapSurface::RustDark;

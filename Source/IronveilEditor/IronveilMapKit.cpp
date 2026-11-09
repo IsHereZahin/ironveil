@@ -1322,13 +1322,11 @@ namespace IronveilMapKitDetail
 	enum class ERoom : uint8
 	{
 		Hall,
-		Corridor,
 		GreatHall,
 		Living,
 		Dining,
 		Kitchen,
 		Bedroom,
-		Bath,
 		Study,
 		Shop,
 		Workshop,
@@ -1341,13 +1339,12 @@ namespace IronveilMapKitDetail
 
 	bool IsCirculation(ERoom Kind)
 	{
-		return Kind == ERoom::Hall || Kind == ERoom::Corridor || Kind == ERoom::GreatHall;
+		return Kind == ERoom::Hall || Kind == ERoom::GreatHall;
 	}
 
 	const TCHAR* RoomName(ERoom Kind)
 	{
-		static const TCHAR* const Names[] = { TEXT("Hall"), TEXT("Corridor"), TEXT("GreatHall"), TEXT("Living"), TEXT("Dining"), TEXT("Kitchen"), TEXT("Bedroom"), TEXT("Bath"),
-			TEXT("Study"), TEXT("Shop"), TEXT("Workshop"), TEXT("Classroom"), TEXT("Office"), TEXT("Guest"), TEXT("Store") };
+		static const TCHAR* const Names[] = { TEXT("Hall"), TEXT("GreatHall"), TEXT("Living"), TEXT("Dining"), TEXT("Kitchen"), TEXT("Bedroom"), TEXT("Study"), TEXT("Shop"), TEXT("Workshop"), TEXT("Classroom"), TEXT("Office"), TEXT("Guest"), TEXT("Store") };
 		static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(ERoom::Store) + 1, "a name for every room");
 		return Names[static_cast<int32>(Kind)];
 	}
@@ -1384,15 +1381,20 @@ namespace IronveilMapKitDetail
 	constexpr float InnerDoorWidth = 110.f;
 	constexpr float InnerDoorHeight = 220.f;
 	constexpr float InnerWallThickness = 12.f;
-	constexpr float CorridorWidth = 180.f;
 	/** Upstairs round a great hall's void: room for two to pass. */
 	constexpr float GalleryWidth = 220.f;
-	/** Narrower than this beside the hall, a strip stays part of the hall rather than becoming a room: rooms big enough to fight in. */
-	constexpr float MinRoomWidth = 300.f;
+	/**
+	 * No room narrower than this; a strip narrower stays part of the room beside it. With the camera 2.6 m behind a
+	 * player, a room must be 5 m across for them to see the doorway they face and fight in it, as the rooms of the
+	 * battle royale games on phones are (5 m and up, most of them 6 to 8 m, few to a floor).
+	 */
+	constexpr float MinRoomWidth = 500.f;
+	/** Rooms this deep or deeper are split into a front room and a back room (each 6 m or more), else run through. */
+	constexpr float TwoRowDepth = 1200.f;
+	/** Side by side along a wide stretch (offices, classrooms, a hotel's rooms), rooms about this wide. */
+	constexpr float TargetRoomWidth = 800.f;
 	/** The stretch of wall a doorway needs: its width and a little wall either side. */
 	constexpr float DoorStretch = InnerDoorWidth + 50.f;
-	/** A bath carved from a bedroom: as deep as a bath and a basin. */
-	constexpr float BathDepth = 280.f;
 
 	struct FPlanInputs
 	{
@@ -1408,7 +1410,24 @@ namespace IronveilMapKitDetail
 		bool bWorkTables = false;
 		/** Each floor a flat of its own, the upper ones reached by a stair outside (FBuildingSpec::bOutsideStair). */
 		bool bOutsideStair = false;
+		/** The upper flats' door at the head of the outside stair. */
+		float UpperDoorX = 0.f;
 	};
+
+	/**
+	 * Whether a home's floors are two rooms side by side, either side of the middle of its inner box (X = 0), rather than
+	 * one room: when both come out 5 m wide or more, the stair's with the core and 1.2 m of floor beside it.
+	 */
+	bool HomeHasTwoRooms(FBuildingSpec::EUse Use, FBuildingSpec::EPlan Plan, bool bStairs, float InnerWidth)
+	{
+		using EPlan = FBuildingSpec::EPlan;
+		if (Use != FBuildingSpec::EUse::Home || Plan == EPlan::GreatHall || Plan == EPlan::Open || Plan == EPlan::SideHall)
+		{
+			return false;
+		}
+		const float StairRoom = 2.f * FStairCore().OuterHalf() + FStairCore::SideClearance;
+		return InnerWidth >= 2.f * (bStairs ? FMath::Max(StairRoom, MinRoomWidth) : MinRoomWidth);
+	}
 
 	/** Where a room stands in a plan: what it is for follows from it. */
 	struct FRoomPlace
@@ -1416,22 +1435,16 @@ namespace IronveilMapKitDetail
 		int32 Floor = 0;
 		bool bFront = true;
 		bool bLeft = true;
+		/** How many rooms on from the hall (or from the front door's room). */
 		int32 Column = 0;
-		int32 Columns = 1;
-		/** One room through from the front wall to the back. */
-		bool bThrough = false;
-		/** The only row of rooms beside the hall (a side hall's). */
-		bool bOnlyZone = false;
 	};
 
 	/**
-	 * What the room at this place in a plan is for. A home keeps its day rooms below and its bedrooms above (each floor's
-	 * bath is added once the floor is planned): the living room at the front with the study behind it, the dining room
-	 * across the hall with the kitchen behind it; a one-storey home has its day rooms on one side of the hall and its
-	 * bedrooms on the other; a block of flats a flat either side of the stair, its living room and bedroom to the front,
-	 * kitchen and bath behind. Over a shop or a workshop the home starts on the floor above.
+	 * What a room of an office, a school, a barracks, a hotel or a great house is for, by where it stands. A great house
+	 * keeps its formal rooms below (the living room at the front with the study behind it, the dining room across the
+	 * hall with the kitchen behind it) and its bedrooms above.
 	 */
-	ERoom RoomFor(const FPlanInputs& In, FBuildingSpec::EPlan Plan, const FRoomPlace& Place)
+	ERoom RoomFor(const FPlanInputs& In, const FRoomPlace& Place)
 	{
 		using EUse = FBuildingSpec::EUse;
 		const bool bGround = Place.Floor == 0;
@@ -1440,11 +1453,12 @@ namespace IronveilMapKitDetail
 		{
 		case EUse::Hotel:
 		{
-			// Below, the lounge by the lobby, then the restaurant, a shop and the restaurant's far end along the front; the
-			// kitchen, the offices and a store behind. Guest rooms above.
+			// Below, along the front either side of the lobby in turn, the lounge and the restaurant by it, then a shop and
+			// the restaurant's far end; the kitchen, the offices and a store behind. Guest rooms above.
 			static const ERoom FrontRooms[] = { ERoom::Living, ERoom::Dining, ERoom::Shop, ERoom::Dining };
 			static const ERoom BackRooms[] = { ERoom::Kitchen, ERoom::Office, ERoom::Store, ERoom::Office };
-			return bGround ? (bFront ? FrontRooms[Place.Column % 4] : BackRooms[Place.Column % 4]) : ERoom::Guest;
+			const int32 Turn = (Place.Column * 2 + (Place.bLeft ? 0 : 1)) % 4;
+			return bGround ? (bFront ? FrontRooms[Turn] : BackRooms[Turn]) : ERoom::Guest;
 		}
 		case EUse::School:
 			return bGround && !bFront && Place.Column == 0 ? ERoom::Office : ERoom::Classroom;
@@ -1455,50 +1469,41 @@ namespace IronveilMapKitDetail
 			{
 				return bFront ? ERoom::Office : ERoom::Kitchen;
 			}
-			return bGround && bFront ? ERoom::Office : ERoom::Guest;
+			// A single storey: the office by the front door, bunk rooms beyond it.
+			return bGround && bFront && Place.Column == 0 && Place.bLeft ? ERoom::Office : ERoom::Guest;
 		case EUse::Store:
 			return ERoom::Store;
 		default:
 			break;
 		}
-		if (Plan == FBuildingSpec::EPlan::Corridor && Place.Columns > 1)
-		{
-			if (bFront)
-			{
-				return Place.Column % 2 == 0 ? ERoom::Living : ERoom::Bedroom;
-			}
-			return Place.Column % 2 == 0 ? ERoom::Kitchen : ERoom::Bath;
-		}
-		const int32 Below = In.bShopFront || In.bWorkTables ? 1 : 0;
-		const bool bOneStorey = In.Floors - Below <= 1;
-		const bool bDay = Place.Floor <= Below;
-		if (!bDay || (bOneStorey && !Place.bLeft && !Place.bOnlyZone))
+		if (!bGround)
 		{
 			return ERoom::Bedroom;
 		}
-		if (Place.Column > 0)
-		{
-			// Further from the hall: a library and a salon to the front, an office and a study behind (a one-storey home's
-			// bedrooms behind).
-			if (!bFront && bOneStorey)
-			{
-				return ERoom::Bedroom;
-			}
-			return bFront ? (Place.bLeft ? ERoom::Study : ERoom::Living) : (Place.bLeft ? ERoom::Office : ERoom::Study);
-		}
-		if (Place.bThrough)
-		{
-			return Place.bLeft || Place.bOnlyZone ? ERoom::Living : ERoom::Kitchen;
-		}
-		if (Place.bOnlyZone)
-		{
-			return bFront ? ERoom::Living : (bOneStorey ? ERoom::Bedroom : ERoom::Kitchen);
-		}
 		if (Place.bLeft)
 		{
-			return bFront ? ERoom::Living : (bOneStorey ? ERoom::Kitchen : ERoom::Study);
+			return bFront ? ERoom::Living : ERoom::Study;
 		}
 		return bFront ? ERoom::Dining : ERoom::Kitchen;
+	}
+
+	/**
+	 * What a home's room is for: the entrance's (the front door's below, the stair's above, a flat's door at the head of
+	 * an outside stair) or the one beside it. The day rooms below, the living room and the kitchen; bedrooms above; a
+	 * home of one floor (a cottage, a flat, the home over a shop) its living room and its bedroom.
+	 */
+	ERoom HomeRoom(const FPlanInputs& In, int32 Floor, bool bEntrance)
+	{
+		const int32 Below = In.bShopFront || In.bWorkTables ? 1 : 0;
+		if (In.bOutsideStair || In.Floors - Below <= 1)
+		{
+			return bEntrance ? ERoom::Living : ERoom::Bedroom;
+		}
+		if (Floor <= Below)
+		{
+			return bEntrance ? ERoom::Living : ERoom::Kitchen;
+		}
+		return ERoom::Bedroom;
 	}
 
 	int32 AddInnerWall(FFloorPlan& Plan, bool bAlongX, float At, float Start, float End)
@@ -1539,126 +1544,113 @@ namespace IronveilMapKitDetail
 		return static_cast<float>(Room.Box.GetArea()) / 10000.f;
 	}
 
-	/**
-	 * A floor of bedrooms with no bath gets one, entered from a bedroom: the back of the largest bedroom against the back
-	 * wall, else the outer end of a long one against a side wall, else the smallest bedroom becomes it.
-	 */
-	void AddBath(FFloorPlan& Plan, const FPlanInputs& In)
+	/** How many rooms 5 m wide or more a stretch this wide holds, each about TargetRoomWidth. */
+	int32 RoomsAcross(float Span, float Target)
 	{
-		const bool bHasBath = Plan.Rooms.ContainsByPredicate([](const FRoom& Room) { return Room.Kind == ERoom::Bath; });
-		const bool bHasBedroom = Plan.Rooms.ContainsByPredicate([](const FRoom& Room) { return Room.Kind == ERoom::Bedroom; });
-		if (bHasBath || !bHasBedroom)
-		{
-			return;
-		}
-		constexpr float MinBedroom = 320.f;
-		int32 Best = INDEX_NONE;
-		bool bAtBack = true;
-		for (int32 Index = 0; Index < Plan.Rooms.Num(); ++Index)
-		{
-			const FRoom& Room = Plan.Rooms[Index];
-			const FVector2D Size = Room.Box.GetSize();
-			const bool bDoorClear = !Room.bHasDoor || Room.DoorInside.Y < Room.Box.Max.Y - BathDepth - 60.f;
-			if (Room.Kind == ERoom::Bedroom && Room.Box.Max.Y >= In.Max.Y - 1.f && Size.Y >= MinBedroom + BathDepth && Size.X >= 200.f && bDoorClear
-				&& (Best == INDEX_NONE || RoomArea(Room) > RoomArea(Plan.Rooms[Best])))
-			{
-				Best = Index;
-			}
-		}
-		if (Best == INDEX_NONE)
-		{
-			bAtBack = false;
-			for (int32 Index = 0; Index < Plan.Rooms.Num(); ++Index)
-			{
-				const FRoom& Room = Plan.Rooms[Index];
-				const FVector2D Size = Room.Box.GetSize();
-				const bool bOuterLeft = Room.Box.Min.X <= In.Min.X + 1.f;
-				const bool bOuterRight = Room.Box.Max.X >= In.Max.X - 1.f;
-				const bool bDoorClear = !Room.bHasDoor
-					|| (bOuterLeft ? Room.DoorInside.X > Room.Box.Min.X + BathDepth + 60.f : Room.DoorInside.X < Room.Box.Max.X - BathDepth - 60.f);
-				// Of two alike, the one at the back: the bath's small window goes there rather than in the front.
-				auto Score = [&](const FRoom& Candidate) { return RoomArea(Candidate) + (Candidate.Box.Max.Y >= In.Max.Y - 1.f ? 0.5f : 0.f); };
-				if (Room.Kind == ERoom::Bedroom && bOuterLeft != bOuterRight && Size.X >= MinBedroom + BathDepth && Size.Y >= 200.f && bDoorClear
-					&& (Best == INDEX_NONE || Score(Room) > Score(Plan.Rooms[Best])))
-				{
-					Best = Index;
-				}
-			}
-		}
-		if (Best == INDEX_NONE)
-		{
-			// With a bedroom to spare, a small one given over to the bath: one off the front only if no other will do.
-			const int32 Bedrooms = Plan.Rooms.FilterByPredicate([](const FRoom& Room) { return Room.Kind == ERoom::Bedroom; }).Num();
-			int32 Smallest = INDEX_NONE;
-			for (int32 Pass = 0; Pass < 2 && Smallest == INDEX_NONE; ++Pass)
-			{
-				for (int32 Index = 0; Index < Plan.Rooms.Num(); ++Index)
-				{
-					const FRoom& Room = Plan.Rooms[Index];
-					const bool bOffFront = Room.Box.Min.Y > In.Min.Y + 1.f;
-					if (Room.Kind == ERoom::Bedroom && RoomArea(Room) <= 14.f && (bOffFront || Pass == 1)
-						&& (Smallest == INDEX_NONE || RoomArea(Room) < RoomArea(Plan.Rooms[Smallest])))
-					{
-						Smallest = Index;
-					}
-				}
-			}
-			if (Smallest != INDEX_NONE && Bedrooms > 1)
-			{
-				Plan.Rooms[Smallest].Kind = ERoom::Bath;
-			}
-			return;
-		}
-		FRoom Room = Plan.Rooms[Best];
-		const float X0 = static_cast<float>(Room.Box.Min.X);
-		const float X1 = static_cast<float>(Room.Box.Max.X);
-		const float Y0 = static_cast<float>(Room.Box.Min.Y);
-		const float Y1 = static_cast<float>(Room.Box.Max.Y);
-		FRoom Bath;
-		if (bAtBack)
-		{
-			const float Y = Y1 - BathDepth;
-			Bath = MakeRoom(X0, Y, X1, Y1, ERoom::Bath);
-			AddDoorway(Plan, AddInnerWall(Plan, true, Y, X0, X1), (X0 + X1) * 0.5f, Bath, 1.f);
-			Room.Box.Max.Y = Y;
-		}
-		else
-		{
-			const bool bLeft = X0 <= In.Min.X + 1.f;
-			const float X = bLeft ? X0 + BathDepth : X1 - BathDepth;
-			Bath = MakeRoom(bLeft ? X0 : X, Y0, bLeft ? X : X1, Y1, ERoom::Bath);
-			AddDoorway(Plan, AddInnerWall(Plan, false, X, Y0, Y1), (Y0 + Y1) * 0.5f, Bath, bLeft ? -1.f : 1.f);
-			if (bLeft)
-			{
-				Room.Box.Min.X = X;
-			}
-			else
-			{
-				Room.Box.Max.X = X;
-			}
-		}
-		Plan.Rooms[Best] = Room;
-		Plan.Rooms.Add(Bath);
+		return FMath::Clamp(FMath::RoundToInt(Span / Target), 1, FMath::Max(1, FMath::FloorToInt(Span / MinRoomWidth)));
 	}
 
-	/** Every floor's plan for a building's inner box (local cm, inside the outer walls). */
-	TArray<FFloorPlan> PlanFloors(const FPlanInputs& In)
+	/**
+	 * Where the front door of a floor of rooms side by side (PlanRowFloor) stands: where the design puts it, unless that
+	 * is on or beside a wall between two rooms, then in the middle of its room's front.
+	 */
+	float RowFloorDoorX(float MinX, float MaxX, float DoorX)
 	{
-		using EPlan = FBuildingSpec::EPlan;
-		using EUse = FBuildingSpec::EUse;
+		const float Width = MaxX - MinX;
+		const int32 Columns = RoomsAcross(Width, TargetRoomWidth);
+		const float ColumnWidth = Width / Columns;
+		const float Lo = MinX + ColumnWidth * FMath::Clamp(FMath::FloorToInt((DoorX - MinX) / ColumnWidth), 0, Columns - 1);
+		return DoorX < Lo + 150.f || DoorX > Lo + ColumnWidth - 150.f ? Lo + ColumnWidth * 0.5f : DoorX;
+	}
+
+	/**
+	 * A home's floor: one room, or two side by side either side of the middle with a doorway between, the entrance's and
+	 * the one beside it. The stair stands at the back of the entrance's room against the wall between, so a player coming
+	 * up it faces that room's open floor, the doorway to the side.
+	 */
+	void PlanHomeFloor(FFloorPlan& Out, const FPlanInputs& In, int32 Floor, bool bTwoRooms)
+	{
+		const FVector2D& Min = In.Min;
+		const FVector2D& Max = In.Max;
+		if (!bTwoRooms)
+		{
+			Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, HomeRoom(In, Floor, true)));
+			return;
+		}
+		// The entrance's side: the stair's, else that of the door this floor is entered by.
+		const float EntryX = In.bStairs ? In.Core.CenterX : (Floor > 0 && In.bOutsideStair ? In.UpperDoorX : In.DoorX);
+		const bool bEntryLeft = EntryX <= 0.f;
+		const int32 Between = AddInnerWall(Out, false, 0.f, Min.Y, Max.Y);
+		FRoom Entrance = MakeRoom(bEntryLeft ? Min.X : 0.f, Min.Y, bEntryLeft ? 0.f : Max.X, Max.Y, HomeRoom(In, Floor, true));
+		FRoom Beside = MakeRoom(bEntryLeft ? 0.f : Min.X, Min.Y, bEntryLeft ? Max.X : 0.f, Max.Y, HomeRoom(In, Floor, false));
+		// The doorway halfway from the front wall to the stair, else halfway back.
+		const float DoorY = In.bStairs ? (Min.Y + In.Core.FrontY) * 0.5f : (Min.Y + Max.Y) * 0.5f;
+		AddDoorway(Out, Between, DoorY, Beside, bEntryLeft ? 1.f : -1.f);
+		Out.Rooms.Add(Entrance);
+		Out.Rooms.Add(Beside);
+	}
+
+	/**
+	 * A floor with no stair and no hall (an office, a barracks or a school of one storey): rooms side by side across it,
+	 * the front door's first and each next entered from the one before it; in a deep building a front room and a back
+	 * room, the front door's back room entered from its front room.
+	 */
+	void PlanRowFloor(FFloorPlan& Out, const FPlanInputs& In, int32 Floor)
+	{
 		const FVector2D& Min = In.Min;
 		const FVector2D& Max = In.Max;
 		const float Width = Max.X - Min.X;
 		const float Depth = Max.Y - Min.Y;
-		EPlan Plan = In.Plan;
-		if (Plan == EPlan::Auto)
+		const int32 Columns = RoomsAcross(Width, TargetRoomWidth);
+		const float ColumnWidth = Width / Columns;
+		const int32 DoorColumn = FMath::Clamp(FMath::FloorToInt((In.DoorX - Min.X) / ColumnWidth), 0, Columns - 1);
+		const bool bTwoRows = Depth >= TwoRowDepth;
+		const float Split = bTwoRows ? Min.Y + Depth * 0.5f : Max.Y;
+		const int32 Across = bTwoRows ? AddInnerWall(Out, true, Split, Min.X, Max.X) : INDEX_NONE;
+		for (int32 Column = 0; Column < Columns; ++Column)
 		{
-			Plan = Width >= 1500.f ? EPlan::Corridor : EPlan::CentralHall;
+			const float A = Min.X + ColumnWidth * Column;
+			const float B = A + ColumnWidth;
+			FRoomPlace Place;
+			Place.Floor = Floor;
+			Place.Column = FMath::Abs(Column - DoorColumn);
+			Place.bLeft = Column <= DoorColumn;
+			// The wall on the front door's side of this column's rooms, a doorway through it into each.
+			const int32 Toward = Column == DoorColumn ? INDEX_NONE : AddInnerWall(Out, false, Column < DoorColumn ? B : A, Min.Y, Max.Y);
+			const float Into = Column < DoorColumn ? -1.f : 1.f;
+			for (int32 Row = 0; Row < (bTwoRows ? 2 : 1); ++Row)
+			{
+				const float Y0 = Row == 0 ? Min.Y : Split;
+				const float Y1 = Row == 0 ? Split : Max.Y;
+				Place.bFront = Row == 0;
+				FRoom Room = MakeRoom(A, Y0, B, Y1, RoomFor(In, Place));
+				if (Toward != INDEX_NONE)
+				{
+					AddDoorway(Out, Toward, (Y0 + Y1) * 0.5f, Room, Into);
+				}
+				else if (Row == 1)
+				{
+					AddDoorway(Out, Across, (A + B) * 0.5f, Room, 1.f);
+				}
+				Out.Rooms.Add(Room);
+			}
 		}
-		const bool bGreat = Plan == EPlan::GreatHall;
-		const bool bHome = In.Use == EUse::Home;
-		// The hall: in front of the stair core and as wide as it; a great hall two fifths of the building's width; on a
-		// house with no stair, two metres wide from the front door through to the back.
+	}
+
+	/**
+	 * A floor with a stair hall (an office, a school, a barracks, a hotel, a great house): the hall from the front wall
+	 * back to the stair, as wide as the core (a great hall two fifths of the width, a gallery round its void upstairs),
+	 * and either side of it rooms 5 m wide or more, through from front to back or, in a deep building, a front room and
+	 * a back room; a wide side has rooms side by side, each entered from the one before. A side too narrow for a room is
+	 * part of the hall, and with no side left the floor is one room.
+	 */
+	void PlanHallFloor(FFloorPlan& Out, const FPlanInputs& In, bool bGreat, int32 Floor)
+	{
+		const FVector2D& Min = In.Min;
+		const FVector2D& Max = In.Max;
+		const float Width = Max.X - Min.X;
+		const float Depth = Max.Y - Min.Y;
+		const bool bGround = Floor == 0;
 		float HallMin = In.DoorX - 100.f;
 		float HallMax = In.DoorX + 100.f;
 		if (In.bStairs)
@@ -1678,9 +1670,135 @@ namespace IronveilMapKitDetail
 		// wider than the core, as a great hall is).
 		const float CoreFront = In.bStairs ? In.Core.FrontY : Max.Y;
 		const bool bCoreFillsHall = In.bStairs && !bGreat;
-		// A cottage, or a flat on each floor of a house with an outside stair (whose door, up the stair, opens on to the
-		// living room across the front).
-		const bool bCottage = bHome && !In.bStairs && (Width < 1000.f || In.bOutsideStair) && Plan != EPlan::Open && Plan != EPlan::GreatRoom && Plan != EPlan::Corridor;
+
+		struct FZone
+		{
+			float X0;
+			float X1;
+			bool bLeft;
+		};
+		TArray<FZone> Zones;
+		float HallLo = HallMin;
+		float HallHi = HallMax;
+		if (HallMin - Min.X >= MinRoomWidth)
+		{
+			Zones.Add({ static_cast<float>(Min.X), HallMin, true });
+		}
+		else
+		{
+			HallLo = static_cast<float>(Min.X);
+		}
+		if (Max.X - HallMax >= MinRoomWidth)
+		{
+			Zones.Add({ HallMax, static_cast<float>(Max.X), false });
+		}
+		else
+		{
+			HallHi = static_cast<float>(Max.X);
+		}
+		if (Zones.IsEmpty())
+		{
+			FRoomPlace Whole;
+			Whole.Floor = Floor;
+			Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, RoomFor(In, Whole)));
+			return;
+		}
+		// The hall; upstairs the landing. Its rooms open off its sides, so a player coming up the stair never faces a
+		// doorway straight ahead.
+		Out.Rooms.Add(MakeRoom(HallLo, Min.Y, HallHi, Max.Y, bGreat ? ERoom::GreatHall : ERoom::Hall));
+		if (bGreat && !bGround)
+		{
+			// Upstairs the great hall is a gallery round its void, its back the landing in front of the stair.
+			const FBox2D Void(FVector2D(HallLo + GalleryWidth, Min.Y + GalleryWidth), FVector2D(HallHi - GalleryWidth, CoreFront - FStairCore::Approach));
+			if (Void.Max.X - Void.Min.X >= 300.f && Void.Max.Y - Void.Min.Y >= 300.f)
+			{
+				Out.Void = Void;
+			}
+		}
+		for (const FZone& Zone : Zones)
+		{
+			const float Boundary = Zone.bLeft ? Zone.X1 : Zone.X0;
+			const float ZoneWidth = Zone.X1 - Zone.X0;
+			// From the hall wall into the zone.
+			const float IntoZone = Zone.bLeft ? -1.f : 1.f;
+			const float HallWallEnd = bCoreFillsHall ? CoreFront : Max.Y;
+			const int32 HallWall = AddInnerWall(Out, false, Boundary, Min.Y, HallWallEnd);
+			// A doorway off the hall (or the landing) into a room spanning Y0 to Y1, where the open stretch of hall wall
+			// beside it is long enough.
+			auto DoorOffHall = [&](float Y0, float Y1, FRoom& Room)
+			{
+				const float To = FMath::Min(Y1, HallWallEnd);
+				if (To - Y0 < DoorStretch)
+				{
+					return false;
+				}
+				AddDoorway(Out, HallWall, (Y0 + To) * 0.5f, Room, IntoZone);
+				return true;
+			};
+			const int32 Columns = RoomsAcross(ZoneWidth, bGreat ? 950.f : TargetRoomWidth);
+			auto ColumnEdge = [&](int32 Column) { return Boundary + IntoZone * ZoneWidth * Column / Columns; };
+			// A front room and a back room in a deep building: the back one's doorway off the hall too where the hall wall
+			// in front of the core leaves room for it with the front room keeping two fifths of the depth, else it is
+			// entered through the front room.
+			const bool bTwoRows = Depth >= TwoRowDepth;
+			float Split = Max.Y;
+			int32 Across = INDEX_NONE;
+			if (bTwoRows)
+			{
+				Split = Min.Y + Depth * 0.5f;
+				if (bCoreFillsHall && Split > HallWallEnd - DoorStretch && HallWallEnd - DoorStretch >= Min.Y + Depth * 0.4f)
+				{
+					Split = HallWallEnd - DoorStretch;
+				}
+				Across = AddInnerWall(Out, true, Split, Zone.X0, Zone.X1);
+			}
+			FRoomPlace Place;
+			Place.Floor = Floor;
+			Place.bLeft = Zone.bLeft;
+			for (int32 Column = 0; Column < Columns; ++Column)
+			{
+				const float A = ColumnEdge(Column);
+				const float B = ColumnEdge(Column + 1);
+				Place.Column = Column;
+				// Between this column and the one before it, a wall with a doorway into each of this column's rooms.
+				const int32 Before = Column > 0 ? AddInnerWall(Out, false, A, Min.Y, Max.Y) : INDEX_NONE;
+				for (int32 Row = 0; Row < (bTwoRows ? 2 : 1); ++Row)
+				{
+					const float Y0 = Row == 0 ? Min.Y : Split;
+					const float Y1 = Row == 0 ? Split : Max.Y;
+					Place.bFront = Row == 0;
+					FRoom Room = MakeRoom(A, Y0, B, Y1, RoomFor(In, Place));
+					if (Before != INDEX_NONE)
+					{
+						AddDoorway(Out, Before, (Y0 + Y1) * 0.5f, Room, IntoZone);
+					}
+					else if (Row == 0)
+					{
+						if (!DoorOffHall(Y0, Y1, Room))
+						{
+							AddDoorway(Out, HallWall, Y0 + (FMath::Min(Y1, HallWallEnd) - Y0) * 0.5f, Room, IntoZone);
+						}
+					}
+					else if (!DoorOffHall(Y0, FMath::Min(HallWallEnd, Y0 + 420.f), Room))
+					{
+						AddDoorway(Out, Across, (A + B) * 0.5f, Room, 1.f);
+					}
+					Out.Rooms.Add(Room);
+				}
+			}
+		}
+	}
+
+	/** Every floor's plan for a building's inner box (local cm, inside the outer walls). */
+	TArray<FFloorPlan> PlanFloors(const FPlanInputs& In)
+	{
+		using EPlan = FBuildingSpec::EPlan;
+		const FVector2D& Min = In.Min;
+		const FVector2D& Max = In.Max;
+		const EPlan Plan = In.Plan == EPlan::Auto ? EPlan::CentralHall : In.Plan;
+		const bool bGreat = Plan == EPlan::GreatHall;
+		const bool bHome = In.Use == FBuildingSpec::EUse::Home;
+		const bool bTwoRooms = HomeHasTwoRooms(In.Use, Plan, In.bStairs, Max.X - Min.X);
 
 		TArray<FFloorPlan> Plans;
 		Plans.SetNum(In.Floors);
@@ -1688,7 +1806,6 @@ namespace IronveilMapKitDetail
 		{
 			FFloorPlan& Out = Plans[Floor];
 			const bool bGround = Floor == 0;
-
 			// Open: one room the whole floor (a shop or a workshop below, a warehouse, a barn, a barn conversion's great
 			// room).
 			const bool bOpenFloor = Plan == EPlan::Open || (Plan == EPlan::GreatRoom && (bGround || !In.bStairs));
@@ -1703,236 +1820,24 @@ namespace IronveilMapKitDetail
 				{
 					Kind = ERoom::Workshop;
 				}
-				else if (In.Use == EUse::Store)
+				else if (In.Use == FBuildingSpec::EUse::Store)
 				{
 					Kind = ERoom::Store;
 				}
 				Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, Kind));
 				continue;
 			}
-			if (bCottage && Depth < 2.f * MinRoomWidth)
+			if (bHome && !bGreat)
 			{
-				// Too shallow for rooms behind rooms (a hut): the living room by the front door and the bedroom beside it
-				// through a doorway, each the whole depth; one too narrow for two rooms is one room.
-				if (Width < 2.f * MinRoomWidth)
-				{
-					Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, ERoom::Living));
-					continue;
-				}
-				const float Mid = Min.X + Width * 0.5f;
-				const bool bDoorLeft = In.DoorX < Mid;
-				const int32 Between = AddInnerWall(Out, false, Mid, Min.Y, Max.Y);
-				FRoom Living = MakeRoom(bDoorLeft ? Min.X : Mid, Min.Y, bDoorLeft ? Mid : Max.X, Max.Y, ERoom::Living);
-				FRoom Bedroom = MakeRoom(bDoorLeft ? Mid : Min.X, Min.Y, bDoorLeft ? Max.X : Mid, Max.Y, ERoom::Bedroom);
-				AddDoorway(Out, Between, (Min.Y + Max.Y) * 0.5f, Bedroom, bDoorLeft ? 1.f : -1.f);
-				Out.Rooms.Add(Living);
-				Out.Rooms.Add(Bedroom);
-				continue;
+				PlanHomeFloor(Out, In, Floor, bTwoRooms);
 			}
-			if (bCottage)
+			else if (!In.bStairs && !bGreat)
 			{
-				// A cottage: the living room across the front, behind it the kitchen and the bedroom, each off it; a small
-				// one (an annex) the bedroom alone. No room narrower than three metres.
-				const float Split = Min.Y + Depth * 0.5f;
-				Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Split, ERoom::Living));
-				const int32 Across = AddInnerWall(Out, true, Split, Min.X, Max.X);
-				TArray<TPair<float, ERoom>> Row;
-				if (Width >= 2.f * MinRoomWidth)
-				{
-					Row = { { Width * 0.5f, ERoom::Kitchen }, { Width * 0.5f, ERoom::Bedroom } };
-				}
-				else
-				{
-					Row = { { Width, ERoom::Bedroom } };
-				}
-				float X0 = static_cast<float>(Min.X);
-				for (int32 Index = 0; Index < Row.Num(); ++Index)
-				{
-					const float X1 = X0 + Row[Index].Key;
-					FRoom Room = MakeRoom(X0, Split, X1, Max.Y, Row[Index].Value);
-					AddDoorway(Out, Across, (X0 + X1) * 0.5f, Room, 1.f);
-					Out.Rooms.Add(Room);
-					if (Index > 0)
-					{
-						AddInnerWall(Out, false, X0, Split, Max.Y);
-					}
-					X0 = X1;
-				}
-				continue;
-			}
-
-			// The zones either side of the hall; a strip too narrow for a room stays part of the hall.
-			struct FZone
-			{
-				float X0;
-				float X1;
-				bool bLeft;
-			};
-			TArray<FZone> Zones;
-			float HallLo = HallMin;
-			float HallHi = HallMax;
-			if (HallMin - Min.X >= MinRoomWidth)
-			{
-				Zones.Add({ static_cast<float>(Min.X), HallMin, true });
+				PlanRowFloor(Out, In, Floor);
 			}
 			else
 			{
-				HallLo = static_cast<float>(Min.X);
-			}
-			if (Max.X - HallMax >= MinRoomWidth)
-			{
-				Zones.Add({ HallMax, static_cast<float>(Max.X), false });
-			}
-			else
-			{
-				HallHi = static_cast<float>(Max.X);
-			}
-			if (Zones.IsEmpty())
-			{
-				// Too narrow for rooms beside a hall: one room through, for whatever the building is.
-				FRoomPlace Whole;
-				Whole.Floor = Floor;
-				Whole.bThrough = true;
-				Whole.bOnlyZone = true;
-				Out.Rooms.Add(MakeRoom(Min.X, Min.Y, Max.X, Max.Y, RoomFor(In, Plan, Whole)));
-				continue;
-			}
-			// The hall from the front wall back to the core; upstairs the landing. Its rooms open off its sides, so a player
-			// coming up the stair never faces a doorway straight ahead.
-			const float Landing = static_cast<float>(Min.Y);
-			Out.Rooms.Add(MakeRoom(HallLo, Min.Y, HallHi, Max.Y, bGreat ? ERoom::GreatHall : ERoom::Hall));
-			if (bGreat && !bGround)
-			{
-				// Upstairs the great hall is a gallery round its void, its back the landing in front of the stair.
-				const FBox2D Void(FVector2D(HallLo + GalleryWidth, Min.Y + GalleryWidth), FVector2D(HallHi - GalleryWidth, CoreFront - FStairCore::Approach));
-				if (Void.Max.X - Void.Min.X >= 300.f && Void.Max.Y - Void.Min.Y >= 300.f)
-				{
-					Out.Void = Void;
-				}
-			}
-			for (const FZone& Zone : Zones)
-			{
-				const float Boundary = Zone.bLeft ? Zone.X1 : Zone.X0;
-				const float ZoneWidth = Zone.X1 - Zone.X0;
-				// From the hall wall into the zone.
-				const float IntoZone = Zone.bLeft ? -1.f : 1.f;
-				const float HallWallEnd = bCoreFillsHall ? CoreFront : Max.Y;
-				const int32 HallWall = AddInnerWall(Out, false, Boundary, Min.Y, HallWallEnd);
-				// A doorway off the hall (or the landing) into a room spanning Y0 to Y1, where the open stretch of hall wall
-				// beside it is long enough.
-				auto DoorOffHall = [&](float Y0, float Y1, FRoom& Room)
-				{
-					const float From = FMath::Max(Y0, Landing);
-					const float To = FMath::Min(Y1, HallWallEnd);
-					if (To - From < DoorStretch)
-					{
-						return false;
-					}
-					AddDoorway(Out, HallWall, (From + To) * 0.5f, Room, IntoZone);
-					return true;
-				};
-				const float Target = Plan == EPlan::Corridor ? 450.f : (bGreat ? 800.f : 650.f);
-				const int32 Columns = FMath::Max(1, FMath::RoundToInt(ZoneWidth / Target));
-				auto ColumnEdge = [&](int32 Column) { return Boundary + IntoZone * ZoneWidth * Column / Columns; };
-				FRoomPlace Place;
-				Place.Floor = Floor;
-				Place.bLeft = Zone.bLeft;
-				Place.Columns = Columns;
-				Place.bOnlyZone = Zones.Num() == 1;
-				if (Columns > 1 && Depth >= 900.f)
-				{
-					// A corridor from the hall across the zone, rooms in front of it and behind it, each off it.
-					const float Middle = FMath::Min(Min.Y + Depth * 0.5f, CoreFront - CorridorWidth * 0.5f - 10.f);
-					const float Front = Middle - CorridorWidth * 0.5f;
-					const float Back = Middle + CorridorWidth * 0.5f;
-					Out.Rooms.Add(MakeRoom(Zone.X0, Front, Zone.X1, Back, ERoom::Corridor));
-					Out.Walls[HallWall].Openings.Add(FVector2D(Middle, CorridorWidth - 10.f));
-					const int32 FrontWall = AddInnerWall(Out, true, Front, Zone.X0, Zone.X1);
-					const int32 BackWall = AddInnerWall(Out, true, Back, Zone.X0, Zone.X1);
-					for (int32 Column = 0; Column < Columns; ++Column)
-					{
-						const float A = ColumnEdge(Column);
-						const float B = ColumnEdge(Column + 1);
-						if (Column > 0)
-						{
-							AddInnerWall(Out, false, A, Min.Y, Front);
-							AddInnerWall(Out, false, A, Back, Max.Y);
-						}
-						Place.Column = Column;
-						Place.bFront = true;
-						FRoom FrontRoom = MakeRoom(A, Min.Y, B, Front, RoomFor(In, Plan, Place));
-						AddDoorway(Out, FrontWall, (A + B) * 0.5f, FrontRoom, -1.f);
-						Out.Rooms.Add(FrontRoom);
-						Place.bFront = false;
-						FRoom BackRoom = MakeRoom(A, Back, B, Max.Y, RoomFor(In, Plan, Place));
-						AddDoorway(Out, BackWall, (A + B) * 0.5f, BackRoom, 1.f);
-						Out.Rooms.Add(BackRoom);
-					}
-					continue;
-				}
-				if (Columns > 1 || Depth < 640.f)
-				{
-					// One row of rooms through from front to back, the first off the hall, each next off the one before.
-					Place.bThrough = true;
-					for (int32 Column = 0; Column < Columns; ++Column)
-					{
-						const float A = ColumnEdge(Column);
-						const float B = ColumnEdge(Column + 1);
-						Place.Column = Column;
-						FRoom Room = MakeRoom(A, Min.Y, B, Max.Y, RoomFor(In, Plan, Place));
-						if (Column == 0)
-						{
-							if (!DoorOffHall(Min.Y, Max.Y, Room))
-							{
-								AddDoorway(Out, HallWall, Min.Y + Depth * 0.35f, Room, IntoZone);
-							}
-						}
-						else
-						{
-							AddDoorway(Out, AddInnerWall(Out, false, A, Min.Y, Max.Y), Min.Y + Depth * 0.5f, Room, IntoZone);
-						}
-						Out.Rooms.Add(Room);
-					}
-					continue;
-				}
-				// A front room and a back room. The front one's doorway is off the hall; the back one's too where the hall
-				// wall in front of the core leaves room for it with the front room keeping two fifths of the depth, else it
-				// is entered through the front room (a kitchen behind the dining room, a bath behind a bedroom).
-				float Split = Min.Y + Depth * 0.5f;
-				if (bCoreFillsHall && Split > HallWallEnd - DoorStretch && HallWallEnd - DoorStretch >= Min.Y + Depth * 0.4f)
-				{
-					Split = HallWallEnd - DoorStretch;
-				}
-				const int32 Between = AddInnerWall(Out, true, Split, Zone.X0, Zone.X1);
-				Place.bFront = true;
-				FRoom FrontRoom = MakeRoom(Zone.X0, Min.Y, Zone.X1, Split, RoomFor(In, Plan, Place));
-				if (!DoorOffHall(Min.Y, Split, FrontRoom))
-				{
-					AddDoorway(Out, HallWall, (Min.Y + Split) * 0.5f, FrontRoom, IntoZone);
-				}
-				Out.Rooms.Add(FrontRoom);
-				Place.bFront = false;
-				FRoom BackRoom = MakeRoom(Zone.X0, Split, Zone.X1, Max.Y, RoomFor(In, Plan, Place));
-				if (!DoorOffHall(Split, FMath::Min(HallWallEnd, Split + 420.f), BackRoom))
-				{
-					AddDoorway(Out, Between, Boundary + IntoZone * 100.f, BackRoom, 1.f);
-					// A room upstairs reached only through a bedroom: the first on the floor its bath, any other a second
-					// bedroom.
-					const bool bFirstBath = !Out.Rooms.ContainsByPredicate([](const FRoom& Room) { return Room.Kind == ERoom::Bath; });
-					if (BackRoom.Kind == ERoom::Bedroom && RoomArea(BackRoom) <= 18.f && bFirstBath)
-					{
-						BackRoom.Kind = ERoom::Bath;
-					}
-				}
-				Out.Rooms.Add(BackRoom);
-			}
-		}
-		// A home's floors of bedrooms: a bath on each.
-		if (bHome)
-		{
-			for (FFloorPlan& FloorPlan : Plans)
-			{
-				AddBath(FloorPlan, In);
+				PlanHallFloor(Out, In, bGreat, Floor);
 			}
 		}
 		return Plans;
@@ -1953,8 +1858,8 @@ namespace IronveilMapKitDetail
 
 	/**
 	 * The windows each room of a floor asks for on one face (0 front, -Y; 1 back, +Y; 2 left, -X; 3 right, +X):
-	 *  - a room one on its own stretch of wall, two over 5.4 m, three over 9 m; a bath one small, high window;
-	 *  - a side wall lights a room with no window front or back (a corridor's end), and a room deeper than 8 m;
+	 *  - a room one on its own stretch of wall, two over 6.5 m, three over 10 m, so its walls keep room for furniture;
+	 *  - a side wall lights a room with no window front or back, and one in the middle of a room deeper than 8 m;
 	 *  - the hall none on the ground floor (the door is there) and one over the door above; a great hall a tall pair
 	 *    either side of its door, and the same above with one over the door.
 	 */
@@ -1986,6 +1891,7 @@ namespace IronveilMapKitDetail
 			{
 				continue;
 			}
+			const bool bSideOfLitRoom = !bAlongX && bLitFrontOrBack;
 			FRoomLight& Light = Lights.AddDefaulted_GetRef();
 			Light.Kind = Room.Kind;
 			Light.A = A;
@@ -2013,18 +1919,6 @@ namespace IronveilMapKitDetail
 					}
 				}
 				break;
-			case ERoom::Corridor:
-				Light.Centers.Add((A + B) * 0.5f);
-				break;
-			case ERoom::Bath:
-				if (Length >= 160.f)
-				{
-					Light.Width = 70.f;
-					Light.Bottom = FMath::Max(Sill, 150.f);
-					Light.Top = FMath::Min(Head, Light.Bottom + 60.f);
-					Light.Centers.Add((A + B) * 0.5f);
-				}
-				break;
 			default:
 			{
 				// A room the front door opens into lights the wall either side of the door instead.
@@ -2038,7 +1932,7 @@ namespace IronveilMapKitDetail
 				{
 					const float From = static_cast<float>(Stretch.X);
 					const float Span = static_cast<float>(Stretch.Y - Stretch.X);
-					const int32 Count = Span >= 900.f ? 3 : (Span >= 540.f ? 2 : (Span >= 200.f ? 1 : 0));
+					const int32 Count = Span < 200.f ? 0 : (bSideOfLitRoom ? 1 : (Span >= 1000.f ? 3 : (Span >= 650.f ? 2 : 1)));
 					for (int32 Index = 0; Index < Count; ++Index)
 					{
 						Light.Centers.Add(From + Span * (Index + 0.5f) / Count);
@@ -2056,8 +1950,8 @@ namespace IronveilMapKitDetail
 	 * for the front and back, -D/2 + T for the sides). The front and the back are laid out in bays: the windows of the
 	 * first floor of rooms (over a shop, the floor above it) fix them, the front door's line is one, and every floor above
 	 * puts its windows in them, so they stand over one another however the rooms above are divided. A room with no bay
-	 * over it keeps its own window (a bath its small one); a store goes without. Every window has at
-	 * least 40 cm of wall between it and the room's inner walls.
+	 * over it keeps its own window; a store goes without. Every window has at least 40 cm of wall between it and the
+	 * room's inner walls.
 	 */
 	TArray<FMapOpening> RoomWindows(const TArray<FFloorPlan>& Plans, int32 Floor, int32 Face, const FVector2D& Min, const FVector2D& Max, float W, float D, float T, float Sill,
 		float Head, float DoorX)
@@ -2270,10 +2164,35 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	{
 		Core = PlanStairCore(InnerMin, InnerMax, FH, DoorX);
 	}
-	if (bSideHall && Core.bValid && Core.CenterX != 0.f)
+	// A home of two rooms a floor: the front door in the front of one of them (where the design puts it, else the middle
+	// of that room's front), the stair at the back of that room, its outer side on the wall down the middle between the
+	// two.
+	const bool bTwoRooms = Spec.bEnterable && HomeHasTwoRooms(Spec.Use, Spec.Plan, Core.bValid, InnerMax.X - InnerMin.X);
+	if (bTwoRooms)
+	{
+		const bool bDoorLeft = Spec.bShopFront || DoorX <= 0.f;
+		const float RoomLo = bDoorLeft ? static_cast<float>(InnerMin.X) : 0.f;
+		const float RoomHi = bDoorLeft ? 0.f : static_cast<float>(InnerMax.X);
+		if (!Spec.bShopFront && (DoorX < RoomLo + 150.f || DoorX > RoomHi - 150.f))
+		{
+			DoorX = (RoomLo + RoomHi) * 0.5f;
+		}
+		if (Core.bValid)
+		{
+			Core.CenterX = (bDoorLeft ? -1.f : 1.f) * Core.OuterHalf();
+			Core.bFirstOnLeft = DoorX <= Core.CenterX;
+		}
+	}
+	else if (bSideHall && Core.bValid && Core.CenterX != 0.f)
 	{
 		DoorX = Core.CenterX;
 		Core.bFirstOnLeft = true;
+	}
+	else if (Spec.bEnterable && !Core.bValid && Spec.Use != FBuildingSpec::EUse::Home && Spec.Plan != FBuildingSpec::EPlan::GreatHall && Spec.Plan != FBuildingSpec::EPlan::Open
+		&& Spec.Plan != FBuildingSpec::EPlan::GreatRoom && !Spec.bShopFront && !Spec.bWorkTables)
+	{
+		// Rooms side by side with no hall: the door in one room's front, never on the wall between two.
+		DoorX = RowFloorDoorX(InnerMin.X, InnerMax.X, DoorX);
 	}
 	else if (Core.bValid && !Spec.bShopFront && Spec.Plan != FBuildingSpec::EPlan::Open && Spec.Plan != FBuildingSpec::EPlan::GreatRoom
 		&& FMath::Abs(DoorX - Core.CenterX) > Core.OuterHalf() - 80.f)
@@ -2315,9 +2234,10 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	PlanIn.bShopFront = Spec.bShopFront;
 	PlanIn.bWorkTables = Spec.bWorkTables;
 	PlanIn.bOutsideStair = Spec.bOutsideStair;
+	PlanIn.UpperDoorX = Spec.UpperDoors.IsEmpty() ? DoorX : Spec.UpperDoors[0].X;
 	const TArray<FFloorPlan> Plans = Spec.bEnterable ? PlanFloors(PlanIn) : TArray<FFloorPlan>();
 	// A back door on wide buildings, into the hall or the kitchen (one household's) or another day room against the back
-	// wall, never a bedroom or a bath, and clear of the core: opposite the front door where that room allows, else in the
+	// wall, never a bedroom, and clear of the core: opposite the front door where that room allows, else in the
 	// middle of its free stretch of wall.
 	bool bBackDoor = false;
 	float BackDoorX = W * 0.5f - DoorCenter;
@@ -2558,8 +2478,9 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	if (Spec.bEnterable && UE_LOG_ACTIVE(LogIronveilContent, Verbose))
 	{
 		const FBox2D CoreBox = bStairs ? Core.Footprint() : FBox2D(FVector2D::ZeroVector, FVector2D::ZeroVector);
-		UE_LOG(LogIronveilContent, Verbose, TEXT("Plan|%s|%.1f|%.1f|%.0f|%.0f|%.0f|%d|%.0f|%.0f|%.0f|%.0f|%.0f|%.0f"), *Name, Spec.Center.X, Spec.Center.Y, W, D, T, Spec.Floors, DoorX,
-			bBackDoor ? BackDoorX : 99999.f, CoreBox.Min.X, CoreBox.Min.Y, CoreBox.Max.X, CoreBox.Max.Y);
+		// Then where it stands in the world (its middle, its ground floor's height, its yaw) and its storey height.
+		UE_LOG(LogIronveilContent, Verbose, TEXT("Plan|%s|%.1f|%.1f|%.0f|%.0f|%.0f|%d|%.0f|%.0f|%.0f|%.0f|%.0f|%.0f|%.0f|%.0f|%.0f|%.1f|%.0f"), *Name, Spec.Center.X, Spec.Center.Y, W, D, T,
+			Spec.Floors, DoorX, bBackDoor ? BackDoorX : 99999.f, CoreBox.Min.X, CoreBox.Min.Y, CoreBox.Max.X, CoreBox.Max.Y, CenterWorld.X, CenterWorld.Y, Floor0, Spec.Yaw, FH);
 		for (int32 Floor = 0; Floor < Spec.Floors; ++Floor)
 		{
 			if (Plans.IsValidIndex(Floor))
@@ -2919,7 +2840,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		TArray<FBox2D> Furniture;
 		auto TryPlace = [&](TFunctionRef<FFurnitureSpot()> Choose, TFunctionRef<void(const FMapFrame&)> Build)
 		{
-			for (int32 Attempt = 0; Attempt < 14; ++Attempt)
+			for (int32 Attempt = 0; Attempt < 24; ++Attempt)
 			{
 				const FFurnitureSpot Spot = Choose();
 				bool bFree = IsClear(Floor, Spot.Box);
@@ -2931,6 +2852,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				{
 					Build(Frame.Child(Spot.Center, Spot.Yaw));
 					Furniture.Add(Spot.Box);
+					UE_LOG(LogIronveilContent, Verbose, TEXT("Plan.Piece|%s|%d|%.0f|%.0f|%.0f|%.0f"), *Name, Floor, Spot.Box.Min.X, Spot.Box.Min.Y, Spot.Box.Max.X, Spot.Box.Max.Y);
 					return;
 				}
 			}
@@ -2949,8 +2871,11 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		auto Bed = [&](const FMapFrame& At) { FurnitureBed(Kit, At); };
 		auto Cupboard = [&](const FMapFrame& At, float Length, float Height) { FurnitureCupboard(Kit, At, Length, Height); };
 		auto Counter = [&](const FMapFrame& At, float Length) { FurnitureCounter(Kit, At, Length); };
-		auto Tub = [&](const FMapFrame& At) { FurnitureTub(Kit, At); };
 		auto Desk = [&](const FMapFrame& At) { FurnitureDesk(Kit, At); };
+		auto CrateStack = [&](const FMapFrame& At)
+		{
+			Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 55.f), FVector(110.f, 110.f, 110.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		};
 		if (Plans.IsValidIndex(Floor))
 		{
 			for (const FRoom& Room : Plans[Floor].Rooms)
@@ -2963,7 +2888,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				}
 				const FBox2D Inner(RoomMin, RoomMax);
 				// A big room (16 m2 and over 3.2 m each way) takes a bed and up to two wardrobes against its walls, as
-				// cover; a small one at most one wardrobe and no bed, so every room keeps its floor to move and fight on.
+				// cover; a smaller one at most one wardrobe and no bed, so every room keeps its floor to move and fight on.
 				const FVector2D InnerSize = RoomMax - RoomMin;
 				const bool bBigRoom = RoomArea(Room) >= 16.f && FMath::Min(InnerSize.X, InnerSize.Y) >= 320.f;
 				const int32 MaxCupboards = bBigRoom ? 2 : 1;
@@ -2979,6 +2904,11 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					TryPlace([&] { return Against(200.f, 95.f, 4.f); }, Sofa);
 					TryPlace([&] { return Free(120.f, 70.f, 110.f); }, [&](const FMapFrame& At) { Table(At, 120.f, 70.f); });
 					TryPlace([&] { return Against(110.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 110.f, 180.f); });
+					if (RoomArea(Room) >= 30.f)
+					{
+						// A second sofa across the room: waist-high cover in the open.
+						TryPlace([&] { return Against(200.f, 95.f, 4.f); }, Sofa);
+					}
 					if (RoomArea(Room) >= 40.f && !Plans[Floor].Rooms.ContainsByPredicate([](const FRoom& Other) { return Other.Kind == ERoom::Kitchen; }))
 					{
 						// A great room: its kitchen along a wall and its dining table.
@@ -2987,18 +2917,36 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					}
 					break;
 				case ERoom::Store:
-					for (int32 Shelf = 0; Shelf < MaxCupboards; ++Shelf)
+				{
+					// Shelving along the walls, about one run for every 35 m2; in a big store crate stacks out on the floor,
+					// chest-high cover between them.
+					const int32 Shelves = FMath::Clamp(FMath::RoundToInt(RoomArea(Room) / 35.f), MaxCupboards, 5);
+					for (int32 Shelf = 0; Shelf < Shelves; ++Shelf)
 					{
 						TryPlace([&] { return Against(240.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 240.f, 200.f); });
 					}
+					for (int32 Stack = 0, Stacks = FMath::Clamp(FMath::FloorToInt((RoomArea(Room) - 40.f) / 30.f), 0, 4); Stack < Stacks; ++Stack)
+					{
+						TryPlace([&] { return Free(110.f, 110.f, 170.f); }, CrateStack);
+					}
 					break;
+				}
 				case ERoom::Dining:
 					TryPlace([&] { return Free(200.f, 100.f, 120.f); }, [&](const FMapFrame& At) { Table(At, 200.f, 100.f); });
 					TryPlace([&] { return Against(160.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 160.f, 90.f); });
 					break;
 				case ERoom::Kitchen:
 					TryPlace([&] { return Against(240.f, 64.f, 2.f); }, [&](const FMapFrame& At) { Counter(At, 240.f); });
-					TryPlace([&] { return Free(120.f, 80.f, 110.f); }, [&](const FMapFrame& At) { Table(At, 120.f, 80.f); });
+					if (RoomArea(Room) >= 30.f)
+					{
+						// A kitchen this size is the dining room too.
+						TryPlace([&] { return Free(200.f, 100.f, 150.f); }, [&](const FMapFrame& At) { Table(At, 200.f, 100.f); });
+						TryPlace([&] { return Against(160.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 160.f, 90.f); });
+					}
+					else
+					{
+						TryPlace([&] { return Free(120.f, 80.f, 110.f); }, [&](const FMapFrame& At) { Table(At, 120.f, 80.f); });
+					}
 					break;
 				case ERoom::Bedroom:
 				case ERoom::Guest:
@@ -3006,22 +2954,31 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					{
 						TryPlace([&] { return Against(160.f, 210.f, 2.f); }, Bed);
 					}
-					TryPlace([&] { return Against(110.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 110.f, 190.f); });
-					break;
-				case ERoom::Bath:
-					TryPlace([&] { return Against(165.f, 72.f, 2.f); }, Tub);
+					// A wardrobe against a wall as cover, a second in a room big enough to want it.
+					for (int32 Wardrobe = 0; Wardrobe < (RoomArea(Room) >= 30.f ? MaxCupboards : 1); ++Wardrobe)
+					{
+						TryPlace([&] { return Against(110.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 110.f, 190.f); });
+					}
 					break;
 				case ERoom::Study:
 				case ERoom::Office:
+				{
 					TryPlace([&] { return Against(140.f, 70.f, 4.f); }, Desk);
 					TryPlace([&] { return Against(180.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 180.f, 190.f); });
-					if (Room.Kind == ERoom::Office)
+					// An office a desk for every 15 m2 or so (up to four); a big study a reading table in the middle.
+					const int32 Desks = Room.Kind == ERoom::Office ? FMath::Clamp(FMath::RoundToInt(RoomArea(Room) / 15.f), 2, 4) : 1;
+					for (int32 Extra = 1; Extra < Desks; ++Extra)
 					{
 						TryPlace([&] { return Against(140.f, 70.f, 4.f); }, Desk);
 					}
+					if (Room.Kind == ERoom::Study && RoomArea(Room) >= 30.f)
+					{
+						TryPlace([&] { return Free(160.f, 90.f, 150.f); }, [&](const FMapFrame& At) { Table(At, 160.f, 90.f); });
+					}
 					break;
+				}
 				case ERoom::Classroom:
-					for (int32 Row = 0; Row < 6; ++Row)
+					for (int32 Row = 0, Rows = FMath::Clamp(FMath::RoundToInt(RoomArea(Room) / 6.f), 6, 12); Row < Rows; ++Row)
 					{
 						TryPlace([&] { return Free(120.f, 55.f, 100.f); }, [&](const FMapFrame& At) { Table(At, 120.f, 55.f); });
 					}
@@ -3043,6 +3000,26 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					break;
 				default:
 					break;
+				}
+				// A home's or an office's big room more cover, one piece for every 25 m2 over 30 (a sideboard against a
+				// wall, a sofa, a table out in the floor), so no stretch of it lies open from wall to wall.
+				const bool bFurnished = Room.Kind == ERoom::Living || Room.Kind == ERoom::Dining || Room.Kind == ERoom::Kitchen || Room.Kind == ERoom::Bedroom
+					|| Room.Kind == ERoom::Guest || Room.Kind == ERoom::Study || Room.Kind == ERoom::Office;
+				const int32 ExtraCover = bFurnished ? FMath::Clamp(FMath::FloorToInt((RoomArea(Room) - 30.f) / 25.f), 0, 4) : 0;
+				for (int32 Piece = 0; Piece < ExtraCover; ++Piece)
+				{
+					switch (Piece % 3)
+					{
+					case 0:
+						TryPlace([&] { return Against(160.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 160.f, 90.f); });
+						break;
+					case 1:
+						TryPlace([&] { return Free(160.f, 90.f, 150.f); }, [&](const FMapFrame& At) { Table(At, 160.f, 90.f); });
+						break;
+					default:
+						TryPlace([&] { return Against(200.f, 95.f, 4.f); }, Sofa);
+						break;
+					}
 				}
 			}
 			// Not every room has something in it; loot lies in the open in the rooms, never under furniture or in the way.
@@ -3449,11 +3426,6 @@ void IronveilMapBuild::FurnitureCounter(FIronveilMapKit& Kit, const FMapFrame& A
 	Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, -2.f, 90.f), FVector(Length + 4.f, 64.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 }
 
-void IronveilMapBuild::FurnitureTub(FIronveilMapKit& Kit, const FMapFrame& At)
-{
-	Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, 0.f, 28.f), FVector(165.f, 72.f, 56.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-}
-
 void IronveilMapBuild::FurnitureDesk(FIronveilMapKit& Kit, const FMapFrame& At)
 {
 	Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 74.f), FVector(140.f, 70.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
@@ -3738,6 +3710,5 @@ void IronveilMapBuild::AddShowcaseItems(FIronveilShowcaseList& Out)
 	Out.Add({ TEXT("Furniture"), TEXT("Shelves"), FVector2D(3.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 240.f, 200.f); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Sideboard"), FVector2D(2.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 160.f, 90.f); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Kitchen counter"), FVector2D(3.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCounter(Kit, Frame(Kit, Center), 240.f); } });
-	Out.Add({ TEXT("Furniture"), TEXT("Bath tub"), FVector2D(2.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureTub(Kit, Frame(Kit, Center)); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Desk"), FVector2D(2.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureDesk(Kit, Frame(Kit, Center)); } });
 }

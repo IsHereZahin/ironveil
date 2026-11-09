@@ -6,7 +6,8 @@
 struct FIronveilShowcaseItem;
 
 /**
- * The map's homes: twelve European designs that differ in plan, size, floors and roof, not only in paint. Each is
+ * The map's homes: designs that differ in plan, size, floors, walls and roof, not only in paint, town houses and the
+ * delta's village homes of tin, earth, bamboo and brick. Each is
  * built from the kit's building generator (walls with real door and window openings, floors and stairs) plus what
  * makes it read as a house: steep tiled or slate roofs with gable ends, chimneys, shutters, door canopies, a veranda,
  * an awning, a portico. The map holds one of each design.
@@ -35,6 +36,14 @@ enum class EHouseDesign : uint8
 	Manor,
 	/** 11 x 8 m, two floors under a flat roof, the upper one reached by a stair up the front to its own door. */
 	OutsideStairHouse,
+	/** 10.5 x 8 m, one floor of corrugated tin on a brick plinth under a red tin roof, a canopy over the door. */
+	TinHouse,
+	/** 12 x 7 m, one floor of earth walls under a grey tin roof, a veranda on bamboo posts along the front. */
+	MudHouse,
+	/** 11 x 9 m, two floors of old brick under a blue tin roof, shutters and a balcony. */
+	BrickTinHouse,
+	/** 9 x 7 m, one room of woven bamboo under a steep thatch-coloured roof. */
+	BambooHouse,
 	Count
 };
 

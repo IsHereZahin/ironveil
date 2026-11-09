@@ -213,8 +213,8 @@ void IronveilMapResort::Build(FIronveilMapKit& Kit)
 		Hotel.RoofKind = FBuildingSpec::ERoof::Gable;
 		Hotel.RoofPitch = 26.f;
 		Hotel.bBalconies = true;
-		// Guest rooms either side of a corridor, the lobby in the middle.
-		Hotel.Plan = FBuildingSpec::EPlan::Corridor;
+		// Guest rooms either side of the lobby in the middle, side by side, a front row and a back row.
+		Hotel.Plan = FBuildingSpec::EPlan::CentralHall;
 		Hotel.Use = FBuildingSpec::EUse::Hotel;
 		Hotel.bDoorCanopy = true;
 		Hotel.DoorAt = 0.5f;

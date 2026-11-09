@@ -506,8 +506,8 @@ namespace IronveilMapCommandletDetail
 		const FRoute Routes[] = {
 			{ TEXT("brick fields to old town"), On(BrickFields, { 520.0, 845.0 }), On(OldTown, { 1150.0, 1150.0 }) },
 			{ TEXT("village to cantonment"), On(Village, { 262.0, 1205.0 }), On(Cantonment, { 450.0, 1300.0 }) },
-			{ TEXT("old town to the port"), On(OldTown, { 1150.0, 1150.0 }), On(Port, { 1445.0, 395.0 }) },
-			{ TEXT("the resort over the arch bridge to the palace"), ResortCenter + FVector2D(51.0, 30.0), PalaceCenter + FVector2D(0.0, 52.0) },
+			{ TEXT("old town to the port"), On(OldTown, { 1150.0, 1150.0 }), On(Port, { 1445.0, 330.0 }) },
+			{ TEXT("the resort over the arch bridge to the palace"), ResortCenter + FVector2D(51.0, 30.0), PalaceCenter + FVector2D(0.0, 40.0) },
 		};
 		bool bOk = true;
 		for (const FRoute& Route : Routes)
