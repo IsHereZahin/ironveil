@@ -21,8 +21,9 @@ class UTexture2D;
  *   leaves (a solid core under leaf cards, each lit as a ball), three LODs from one plan.
  *
  * The ground cover (here): M_BD_Grass and the clumps (short grass, tall grass, flowers, reeds) scattered at run time by
- * AIronveilGroundCover. Bark, leaves and grass all sway in one wind and the grass fades into the ground at the edge of
- * its ring.
+ * AIronveilGroundCover, and the cover map of where each grows (meadows, banks, field edges, dunes, round trees; never on
+ * worked ground). Bark, leaves and grass all sway in one wind; each grass clump shrinks into its root at the edge of
+ * its ring round the player.
  */
 namespace IronveilMapFoliage
 {

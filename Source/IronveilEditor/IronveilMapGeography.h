@@ -207,6 +207,8 @@ public:
 	const TArray<TArray<FVector3d>>& GetWaterways() const { return Waterways; }
 	/** The village ponds (centre and radius, metres). */
 	const TArray<FVector3d>& GetPonds() const { return Ponds; }
+	/** Every place's levelled ground (map metres). */
+	const TArray<FLevelledArea>& GetLevelledAreas() const { return Levelled; }
 
 	/** The heightfield's size in points along each side and its first point (map metres). */
 	int32 GetGridPoints() const { return GridPoints; }

@@ -38,6 +38,13 @@ public:
 	FPin VertexNormal();
 	FPin VertexColor();
 	FPin CameraPosition();
+	/** The object's origin in the world (for an instanced mesh, the instance's), for the vertex shader. */
+	FPin ObjectPosition();
+	/**
+	 * A value code sets per primitive (UPrimitiveComponent::SetCustomPrimitiveDataFloat at Index), with no draw call or
+	 * material instance of its own; 0 where it is never set.
+	 */
+	FPin CustomData(FName Name, int32 Index);
 	FPin Time();
 	/** 1 on a two-sided material's front faces, -1 on its back faces. */
 	FPin TwoSidedSign();

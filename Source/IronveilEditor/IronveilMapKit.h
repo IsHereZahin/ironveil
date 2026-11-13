@@ -163,6 +163,11 @@ public:
 	/** The least distance between two trees' trunks (metres). */
 	static constexpr double MinTreeGap = 7.5;
 	int32 TreeCount() const { return Trees.Num(); }
+	/**
+	 * How far (metres) the nearest tree's trunk stands from a point (design metres), at most Reach (20 m or less), and
+	 * that tree's crown reach (0 when none is that near).
+	 */
+	double DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown = nullptr) const;
 	/** How many of each kind of object the map holds (Allow), and how many more were asked for and left out. */
 	const TMap<FString, int32>& GetAllowed() const { return Allowed; }
 	const TMap<FString, int32>& GetRefused() const { return Refused; }

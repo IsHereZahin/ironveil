@@ -19,6 +19,7 @@
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMax.h"
 #include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionObjectPositionWS.h"
 #include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionPanner.h"
 #include "Materials/MaterialExpressionPower.h"
@@ -124,7 +125,18 @@ FIronveilMaterialPin FIronveilMaterialGraph::WorldPosition() { return { New<UMat
 FIronveilMaterialPin FIronveilMaterialGraph::VertexNormal() { return { New<UMaterialExpressionVertexNormalWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::VertexColor() { return { New<UMaterialExpressionVertexColor>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::CameraPosition() { return { New<UMaterialExpressionCameraPositionWS>() }; }
+FIronveilMaterialPin FIronveilMaterialGraph::ObjectPosition() { return { New<UMaterialExpressionObjectPositionWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::Time() { return { New<UMaterialExpressionTime>() }; }
+
+FIronveilMaterialPin FIronveilMaterialGraph::CustomData(FName Name, int32 Index)
+{
+	auto* Node = New<UMaterialExpressionScalarParameter>();
+	Node->ParameterName = Name;
+	Node->DefaultValue = 0.f;
+	Node->bUseCustomPrimitiveData = true;
+	Node->PrimitiveDataIndex = static_cast<uint8>(Index);
+	return { Node };
+}
 FIronveilMaterialPin FIronveilMaterialGraph::TwoSidedSign() { return { New<UMaterialExpressionTwoSidedSign>() }; }
 
 FIronveilMaterialPin FIronveilMaterialGraph::BothSidesNormal()
