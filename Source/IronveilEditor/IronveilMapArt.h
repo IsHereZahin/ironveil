@@ -115,6 +115,12 @@ enum class EMapMesh : uint8
 	Cherry,
 	Maple,
 	Pine,
+	/**
+	 * Two more rock shapes beside Rock, so outcrops and boulder fields are not one stone repeated: a broad, low slab
+	 * (2.8 x 2.2 m and 0.9 m high at scale 1) and a tall boulder (1.9 x 1.7 m and 1.9 m high), both over the origin.
+	 */
+	RockSlab,
+	RockTall,
 	Count
 };
 

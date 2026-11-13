@@ -342,8 +342,8 @@ namespace IronveilMapCommandletDetail
 	}
 
 	/**
-	 * Design Index's spot: rows of six 40 m apart, facing south; the manor behind the middle, all on the flat top of the
-	 * palace's raised ground (the catalog's own ground stands at its height, and routes take the land's).
+	 * Design Index's spot: rows of six 40 m apart, facing south; the manor behind the middle, all on the catalog's own flat
+	 * ground at the palace's height.
 	 */
 	FVector2D HouseCatalogSpot(int32 Index)
 	{
@@ -388,9 +388,8 @@ namespace IronveilMapCommandletDetail
 	}
 
 	/**
-	 * L_HouseCatalog: the house designs in two rows of six, 40 m apart, on the flat ground the palace is levelled to
-	 * (the designs read the map's heights), the manor alone behind them, and a row of every plant south of them. For
-	 * pictures with ironveil.ViewFrom.
+	 * L_HouseCatalog: the house designs in two rows of six, 40 m apart, on flat ground at the palace's height, the manor
+	 * alone behind them, and a row of every plant south of them. For pictures with ironveil.ViewFrom.
 	 */
 	bool BuildHouseCatalog(const IronveilMapArt::FLibrary& Art, const FIronveilMapGeography& Geography)
 	{
@@ -399,10 +398,15 @@ namespace IronveilMapCommandletDetail
 		{
 			return false;
 		}
-		FIronveilMapMarks Marks;
-		FIronveilMapKit Kit(Geography, Art, Marks);
 		const FVector2D Origin = HouseCatalogOrigin();
 		const float GroundHeight = Geography.HeightAt(Origin);
+		// Flat ground for every design, at the palace's height (the land round the palace now rises and falls), so each
+		// house, its floors and its walk routes stand on the catalog's own level ground.
+		FIronveilMapGeography::FFlatGround FlatGround;
+		FlatGround.Height = GroundHeight;
+		const FIronveilMapGeography Flat(FlatGround);
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Flat, Art, Marks);
 		// World X runs along the map's metres Y and world Y along its X: 210 m north-south (to well south of the plant
 		// row, for pictures from its far side) by 320 m east-west.
 		Kit.Box(EMapSurface::Earth, FVector(FIronveilMapGeography::ToWorld2D(Origin + FVector2D(0.0, 5.0)), GroundHeight - 30.f), FVector(21000.f, 32000.f, 60.f),
@@ -672,12 +676,12 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 
 		if (bNavigation)
 		{
-			// From under the river beds to over the highest hilltops.
-			ANavMeshBoundsVolume* Bounds = World.SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), FTransform(FVector(0.f, 0.f, 3000.f)), Parameters);
+			// From under the river beds to over the highest hilltops' roofs (the north-east summit rises about 54 m).
+			ANavMeshBoundsVolume* Bounds = World.SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), FTransform(FVector(0.f, 0.f, 4000.f)), Parameters);
 			UCubeBuilder* Builder = NewObject<UCubeBuilder>();
 			Builder->X = WorldSize;
 			Builder->Y = WorldSize;
-			Builder->Z = 9000.f;
+			Builder->Z = 12000.f;
 			UActorFactory::CreateBrushForVolumeActor(Bounds, Builder);
 			Bounds->SetActorLabel(TEXT("BD_NavBounds"));
 			BuildMapNavigation(World);

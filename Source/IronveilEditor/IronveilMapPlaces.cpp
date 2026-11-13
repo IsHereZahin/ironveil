@@ -6,6 +6,7 @@
 #include "IronveilMapCompounds.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
+#include "IronveilMapHilltops.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
@@ -970,10 +971,10 @@ namespace
 		// The planter's manor on its hill: the largest house on the map and the only one of its design.
 		IronveilMapHouses::Build(Kit, EHouseDesign::Manor, FVector2D(1452.0, 1745.0), FaceSouth, ELootTier::Best, 3701);
 
-		// The workers' home below the factory.
+		// The workers' home west of the factory, on the tea slope's bench with it.
 		struct FWorkersHome { FVector2D Center; float Width; EMapSurface Wall; EMapSurface Roof; };
 		const FWorkersHome WorkersHomes[] = {
-			{ { 1472.0, 1633.0 }, 1000.f, EMapSurface::PlasterOchre, EMapSurface::TinBlue },
+			{ { 1392.0, 1712.0 }, 1000.f, EMapSurface::PlasterOchre, EMapSurface::TinBlue },
 		};
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(WorkersHomes); ++Index)
 		{
@@ -1114,7 +1115,9 @@ namespace
 		// design round the square; gardens and open lots between, where the town meets the country.
 		const FVector2D Square(TownX0 + TownBlockW * 1.5, TownY0 + TownBlockD * 1.5);
 		Kit.Reserve(Square, FVector2D(TownBlockW * 0.5 - 2.0, TownBlockD * 0.5 - 2.0), 0.f, 0.0);
-		Kit.Box(EMapSurface::Cobble, FVector(FGeo::ToWorld2D(Square), 400.f + 2.f - 10.f), FVector(TownBlockD * 100.f - 480.f, TownBlockW * 100.f - 480.f, 20.f));
+		// Laid on the town's ground, which rises gently north (its levelled ground's tilt, 1.1 cm a metre).
+		Kit.Box(EMapSurface::Cobble, Kit.Geography.GroundAt(Square, 2.f - 10.f), FVector(TownBlockD * 100.f - 480.f, TownBlockW * 100.f - 480.f, 20.f),
+			FQuat(FRotator(FMath::RadiansToDegrees(FMath::Atan(0.011f)), 0.f, 0.f)));
 		Kit.Marks.AddRect(Square, FVector2D(TownBlockW * 0.5 - 3.0, TownBlockD * 0.5 - 3.0), 0.f, FLinearColor(0.7f, 0.66f, 0.6f));
 
 		// A block of flats fills the block west of the square, its front to the square's street: two floors, a flat
@@ -1148,14 +1151,14 @@ namespace
 		// middle: its half width, the pavement kept clear along it (1 m) and a step to the door.
 		constexpr double HalfStreet = 5.6;
 		struct FTownHome { int32 BlockX; int32 BlockY; int32 Row; double Along; EHouseDesign Design; };
-		const FTownHome Homes[] = {
+		const FTownHome TownHomes[] = {
 			{ 1, 2, 0, 0.5, EHouseDesign::Townhouse },
 			{ 1, 0, 1, 0.5, EHouseDesign::Apartments },
 			{ 2, 0, 1, 0.2, EHouseDesign::CornerShop },
 			{ 0, 2, 1, 0.5, EHouseDesign::FamilyHouse },
 		};
 		int32 Built = 0;
-		for (const FTownHome& Home : Homes)
+		for (const FTownHome& Home : TownHomes)
 		{
 			const double X0 = TownX0 + Home.BlockX * TownBlockW + HalfStreet;
 			const double X1 = TownX0 + (Home.BlockX + 1) * TownBlockW - HalfStreet;
@@ -1981,8 +1984,8 @@ namespace
 			{
 				Inland = -Inland;
 			}
-			// Under the eastern upland the coast is rock falling into the sea, not a beach to walk out on to.
-			if (Shoreline[Index].X > 1300.0 && Shoreline[Index].Y > 480.0 && Shoreline[Index].Y < 1170.0)
+			// Under the high ground the coast is rock falling into the sea, not a beach to walk out on to.
+			if (Kit.Geography.IsRockCoast(Shoreline[Index] - Inland * 10.0))
 			{
 				continue;
 			}
@@ -2156,6 +2159,8 @@ namespace
 			{ PalaceCenter, { 60.0, 53.0 } },
 			{ ResortCenter, { 50.0, 85.0 } },
 			{ QuarryCenter, { 45.0, 40.0 } },
+			{ SignalHillCenter, { 24.0, 19.0 } },
+			{ LookoutHillCenter, { 14.0, 12.0 } },
 		};
 		for (const FArea& Area : Areas)
 		{
@@ -2359,7 +2364,7 @@ namespace
 				}
 				using namespace IronveilMapLayout;
 				const FVector2D TeaMin = On(TeaGardens, { 1360.0, 1600.0 });
-				const FVector2D TeaMax = On(TeaGardens, { 1545.0, 1800.0 });
+				const FVector2D TeaMax = On(TeaGardens, { 1490.0, 1800.0 });
 				const bool bTea = P.X > TeaMin.X && P.X < TeaMax.X && P.Y > TeaMin.Y && P.Y < TeaMax.Y;
 				const bool bTown = IsInBuiltUpArea(P);
 				if (bTea || bTown)
@@ -2374,8 +2379,9 @@ namespace
 				// The copses in every wood, and the open ground between them.
 				const float Copse = FMath::PerlinNoise2D(FVector2D(P.X / 32.0 + 31.7, P.Y / 32.0 - 12.9));
 				const bool bClearing = Copse < 0.15f;
-				// The eastern upland: its woods thin toward the tops, outcrops on the slopes.
-				const bool bMountain = P.X > 1130.0 && P.Y > 430.0 && P.Y < 1120.0 && Height > 1500.f;
+				// The high ground (the eastern ridge and the north-east summit, above 32 m): its woods thin toward the tops,
+				// outcrops on the slopes.
+				const bool bMountain = Height > 3200.f;
 
 				EMapMesh Kind = EMapMesh::Count;
 				float Scale = Random.FRandRange(0.92f, 1.15f);
@@ -2409,8 +2415,9 @@ namespace
 				}
 				else if (bMountain)
 				{
-					Kind = bClearing ? (Roll < 0.015 ? EMapMesh::TreeBroad3 : (Roll < 0.07 ? EMapMesh::Bush : EMapMesh::Count))
-						: (Roll < 0.18 ? EMapMesh::TreeBroad3 : (Roll < 0.3 ? EMapMesh::TreeBroad : (Roll < 0.38 ? EMapMesh::TreeRain : (Roll < 0.46 ? EMapMesh::Bush : EMapMesh::Count))));
+					// Casuarinas and rain trees in copses up the hills, a lone tree in the clearings.
+					Kind = bClearing ? (Roll < 0.03 ? EMapMesh::TreeBroad3 : (Roll < 0.05 ? EMapMesh::TreeRain : EMapMesh::Count))
+						: (Roll < 0.22 ? EMapMesh::TreeBroad3 : (Roll < 0.36 ? EMapMesh::TreeBroad : (Roll < 0.46 ? EMapMesh::TreeRain : EMapMesh::Count)));
 				}
 				else if (bVillage)
 				{
@@ -2435,10 +2442,11 @@ namespace
 					// homesteads, the fields stay open.
 					Kind = Roll < 0.015 ? EMapMesh::TreeRain : (Roll < 0.028 ? EMapMesh::TreeBroad : (Roll < 0.036 ? EMapMesh::TreeBroad3 : (Roll < 0.066 ? EMapMesh::Bush : EMapMesh::Count)));
 				}
-				// The map's few bushes stand in its places. The wild land grows the approved trees, half as many as it would,
-				// so the woods are copses with open ground between them; none stands in the swamp's water.
+				// The map's few bushes stand in its places. The wild land grows the approved trees, two in three of what it
+				// would, so the woods are copses with open ground between them (2026-11-13: a little more than half, so open
+				// country has trees to run between); none stands in the swamp's water.
 				Kind = FIronveilMapKit::ApprovedPlant(Kind);
-				if (Kind == EMapMesh::Count || Kind == EMapMesh::Bush || (Kind != EMapMesh::Rock && Random.FRand() < 0.5f) || (bMangroves && Height < 10.f))
+				if (Kind == EMapMesh::Count || Kind == EMapMesh::Bush || (Kind != EMapMesh::Rock && Random.FRand() < 0.32f) || (bMangroves && Height < 10.f))
 				{
 					continue;
 				}
@@ -2563,6 +2571,8 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	IronveilMapPalace::Build(Kit);
 	IronveilMapResort::Build(Kit);
 	IronveilMapQuarry::Build(Kit);
+	// The relay station on Signal Hill, the gun post on Lookout Hill.
+	IronveilMapHilltops::Build(Kit);
 	{
 		const FGeo::FScopedShift Shift(Cantonment);
 		BuildCantonment(Kit);
@@ -2629,7 +2639,7 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 		{ TEXT("Market"), { 455.0, 893.0 }, 35.0, false },
 		{ TEXT("Rice Mill"), { 239.0, 530.0 }, 30.0, false },
 		{ TEXT("Island Ghat"), { 271.0, 962.0 }, 22.0, false },
-		{ TEXT("Fishing Hamlet"), { 1205.0, 1188.0 }, 30.0, false },
+		{ TEXT("Fishing Hamlet"), { 485.0, 1251.0 }, 30.0, false },
 		{ TEXT("Clinic"), { 935.0, 965.0 }, 22.0, false },
 		{ TEXT("Police Post"), { 1140.0, 750.0 }, 22.0, false },
 		{ TEXT("Launch Ghat"), { 388.0, 759.0 }, 22.0, false },
@@ -2647,6 +2657,7 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 		Place.bMajor = Entry.bMajor;
 	}
 	IronveilMapStory::AddPlaces(Places);
+	IronveilMapHilltops::AddPlaces(Places);
 	return Places;
 }
 

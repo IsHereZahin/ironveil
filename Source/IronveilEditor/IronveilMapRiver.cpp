@@ -382,8 +382,8 @@ void IronveilMapRiver::AddShowcaseItems(FIronveilShowcaseList& Out)
 	{
 		ArchBridge(Kit, Bridge(FGeo::FBridge::EStyle::Arch, Center, 72.0, 1300.f, Kit.Geography.HeightAt(Center) + 25.f), 6601);
 	} });
-	Out.Add({ TEXT("Bridges and waterside"), TEXT("Old timber bridge"), FVector2D(72.0, 10.0), [Bridge](FIronveilMapKit& Kit, const FVector2D& Center)
+	Out.Add({ TEXT("Bridges and waterside"), TEXT("Old timber bridge"), FVector2D(72.0, 14.0), [Bridge](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
-		TimberBridge(Kit, Bridge(FGeo::FBridge::EStyle::Timber, Center, 68.0, 520.f, Kit.Geography.HeightAt(Center) + 25.f), 6602);
+		TimberBridge(Kit, Bridge(FGeo::FBridge::EStyle::Timber, Center, 68.0, 900.f, Kit.Geography.HeightAt(Center) + 25.f), 6602);
 	} });
 }

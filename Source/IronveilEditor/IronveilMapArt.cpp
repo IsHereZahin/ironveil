@@ -462,7 +462,12 @@ namespace
 		FPin Grass = Graph.Texture(Layers.Grass, UV);
 		const FPin MossPatch = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Patches, Graph.Scalar(0.4f)), Graph.Scalar(3.f))), Graph.Scalar(0.8f));
 		Grass = Graph.Mul(Graph.Lerp(Grass, Graph.Texture(Layers.Moss, Graph.Div(XY, Graph.Scalar(330.f))), MossPatch), Graph.Color(TerrainGrassTint));
-		const FPin Steep = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Scalar(0.84f), Graph.Mask(Graph.VertexNormal(), false, false, true)), Graph.Scalar(7.f)));
+		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
+		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
+		// than one sheet of stone.
+		const FPin RockPatches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(1100.f))).Expression, 1 };
+		const FPin RockShare = Graph.Add(Graph.Scalar(0.25f), Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(RockPatches, Graph.Scalar(0.32f)), Graph.Scalar(3.f))), Graph.Scalar(0.75f)));
+		const FPin Steep = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Scalar(0.88f), Graph.Mask(Graph.VertexNormal(), false, false, true)), Graph.Scalar(8.f))), RockShare);
 
 		FPin Ground = Grass;
 		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Field, UV), { Weights.Expression, 4 });
@@ -975,6 +980,25 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Low.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 1, 0.3f, 77, [](const FVector3f&) { return FLinearColor(0.16f, 0.15f, 0.13f); });
 		Out.Meshes[static_cast<int32>(EMapMesh::Rock)] = SaveMesh(TEXT("SM_BD_Rock"), Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
 		bOk &= Out.Mesh(EMapMesh::Rock) != nullptr;
+	}
+	// Two more shapes for outcrops and boulder fields: a broad slab lying low, its top weathered flat, and a tall
+	// boulder a player can stand behind. Darker underneath, as the first.
+	{
+		struct FRockShape { EMapMesh Kind; const TCHAR* Name; FVector3f Center; FVector3f Radii; float Roughness; int32 Seed; };
+		const FRockShape Shapes[] = {
+			{ EMapMesh::RockSlab, TEXT("SM_BD_RockSlab"), FVector3f(0.f, 0.f, 15.f), FVector3f(140.f, 110.f, 75.f), 0.24f, 131 },
+			{ EMapMesh::RockTall, TEXT("SM_BD_RockTall"), FVector3f(0.f, 0.f, 80.f), FVector3f(95.f, 85.f, 115.f), 0.34f, 173 },
+		};
+		for (const FRockShape& Shape : Shapes)
+		{
+			auto Shade = [](const FVector3f& Direction) { return Mix(FLinearColor(0.1f, 0.095f, 0.085f), FLinearColor(0.22f, 0.21f, 0.19f), Direction.Z * 0.5f + 0.5f); };
+			FIronveilMeshBuilder Rock;
+			Rock.AddBlob(0, Shape.Center, Shape.Radii, 2, Shape.Roughness, Shape.Seed, Shade);
+			FIronveilMeshBuilder Low;
+			Low.AddBlob(0, Shape.Center, Shape.Radii, 1, Shape.Roughness, Shape.Seed, [](const FVector3f&) { return FLinearColor(0.16f, 0.15f, 0.13f); });
+			Out.Meshes[static_cast<int32>(Shape.Kind)] = SaveMesh(Shape.Name, Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
+			bOk &= Out.Mesh(Shape.Kind) != nullptr;
+		}
 	}
 	{
 		// The gable prism: two sloping faces from a 100 cm base up to a ridge 100 cm high, closed at both ends.

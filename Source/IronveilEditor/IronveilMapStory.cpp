@@ -23,8 +23,8 @@ namespace
 	const FVector2D CrashSiteSpot(820.0, 1010.0);
 	/** On the west island's northern point, over the river's mouth and the sea. */
 	const FVector2D LighthouseSpot = IronveilMapLayout::LighthouseCenter;
-	/** Between the river and the palace, where the paddy was: tents for the families the storm left homeless. */
-	const FVector2D ReliefCampSpot(540.0, 775.0);
+	/** On the low ground between the river and Signal Hill: tents for the families the storm left homeless. */
+	const FVector2D ReliefCampSpot(485.0, 820.0);
 
 	/** Map metres along a yaw (a frame's local X), as the map kit lays footprints. */
 	FVector2D AlongYaw(float Yaw)
@@ -462,18 +462,49 @@ namespace
 	// ---------------------------------------------------------------------------------------------------------------
 	// Cover for open ground.
 
-	void RockOutcrop(FIronveilMapKit& Kit, const FVector2D& P, FRandomStream& Random)
+	/**
+	 * A cluster of boulders to fight from: one big stone a player can stand behind (a tall boulder or a big rock), a slab
+	 * or two beside it to crouch behind, and smaller stones round them, in all three rock shapes, sunk into the ground
+	 * so none sits on it like a pebble. On a slope they lie across it, as stones come to rest. Size grows the cluster:
+	 * 1 in the fields, about 1.3 up on the high ground, up to 1.8 for a tor on a hilltop that can be seen from afar.
+	 * The big stones are drawn as far as buildings are, so hills keep their rocks seen from across the map.
+	 */
+	void RockOutcrop(FIronveilMapKit& Kit, const FVector2D& P, FRandomStream& Random, float Size = 1.f)
 	{
-		const int32 Rocks = Random.RandRange(2, 4);
+		const bool bBig = Size > 1.1f;
+		const int32 Rocks = Random.RandRange(3, bBig ? 7 : 5);
+		const float Turn = Random.FRandRange(0.f, 360.f);
 		for (int32 Rock = 0; Rock < Rocks; ++Rock)
 		{
-			const FVector2D Spot = P + FVector2D(Random.FRandRange(-3.0, 3.0), Random.FRandRange(-3.0, 3.0));
-			const float Scale = Random.FRandRange(1.1f, 2.1f) * (Rock == 0 ? 1.2f : 1.f);
-			Kit.Mesh(EMapMesh::Rock, FTransform(FRotator(Random.FRandRange(-12.f, 12.f), Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(Spot, -30.f),
-				FVector(Scale, Scale, Scale * Random.FRandRange(0.7f, 1.1f))), EMapCollision::Block, EMapCull::Prop);
-			Kit.Marks.AddDot(Spot, 1.4f * Scale, RockMark);
+			// The big stone in the middle, the rest round it on one side more than the other.
+			const double Angle = FMath::DegreesToRadians(Turn + Rock * 97.0 + Random.FRandRange(-30.0, 30.0));
+			const double Out = Rock == 0 ? 0.0 : Random.FRandRange(2.2, 4.0) * Size;
+			const FVector2D Spot = P + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Out;
+			EMapMesh Kind = EMapMesh::Rock;
+			float Scale = 1.f;
+			if (Rock == 0)
+			{
+				Kind = Random.FRand() < 0.55f ? EMapMesh::RockTall : EMapMesh::Rock;
+				Scale = Kind == EMapMesh::RockTall ? Random.FRandRange(1.0f, 1.35f) : Random.FRandRange(1.5f, 2.0f);
+				Scale *= Size;
+			}
+			else if (Rock <= 2)
+			{
+				Kind = EMapMesh::RockSlab;
+				Scale = Random.FRandRange(0.8f, 1.25f) * FMath::Sqrt(Size);
+			}
+			else
+			{
+				Kind = Random.FRand() < 0.5f ? EMapMesh::Rock : EMapMesh::RockSlab;
+				Scale = Random.FRandRange(0.45f, 0.8f);
+			}
+			const float Squash = Random.FRandRange(0.8f, 1.1f);
+			Kit.Mesh(Kind, FTransform(FRotator(Random.FRandRange(-10.f, 10.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-8.f, 8.f)),
+				Kit.Geography.GroundAt(Spot, -25.f * Scale), FVector(Scale, Scale * Random.FRandRange(0.85f, 1.1f), Scale * Squash)), EMapCollision::Block,
+				Scale >= 1.f ? EMapCull::Building : EMapCull::Prop);
+			Kit.Marks.AddDot(Spot, 1.2f * Scale, RockMark);
 		}
-		Kit.Reserve(P, FVector2D(4.5, 4.5), 0.f, 1.0);
+		Kit.Reserve(P, FVector2D(5.0 * Size), 0.f, 1.0);
 	}
 
 	/**
@@ -579,68 +610,119 @@ namespace
 	}
 
 	/**
-	 * Cover over the open ground, one chance a 46 m square, only where nothing stands within 14 m: outcrops on slopes
-	 * and hills; the broken wall, the pump house and the fallen tree (one of each on the map) where each first fits.
+	 * Cover over the open ground (2026-11-13: no field may be a shooting gallery): a chance in every 40 m square where
+	 * nothing stands within 12 m, so whoever crosses open country always has the next piece of cover within a short run.
+	 * Boulder clusters everywhere, bigger and more often up on the high ground and on slopes; in the fields now and then
+	 * the broken wall, the pump house, the haystack or the fallen tree (one of each on the map) where each first fits.
 	 */
 	int32 OpenGroundCover(FIronveilMapKit& Kit)
 	{
-		using IronveilMapLayout::On;
 		FRandomStream Random(7801);
-		constexpr double Cell = 46.0;
+		constexpr double Cell = 40.0;
 		int32 Pieces = 0;
 		for (double Y = Cell * 0.5; Y < FGeo::MapSize; Y += Cell)
 		{
 			for (double X = Cell * 0.5; X < FGeo::MapSize; X += Cell)
 			{
-				const FVector2D P(X + Random.FRandRange(-14.0, 14.0), Y + Random.FRandRange(-14.0, 14.0));
+				const FVector2D P(X + Random.FRandRange(-13.0, 13.0), Y + Random.FRandRange(-13.0, 13.0));
 				const float Chance = Random.FRand();
 				const float Yaw = Random.FRandRange(0.f, 360.f);
 				const float Kind = Random.FRand();
-				if (Chance > 0.22f || P.X < 30.0 || P.Y < 30.0 || P.X > FGeo::MapSize - 30.0 || P.Y > FGeo::MapSize - 30.0)
+				if (P.X < 30.0 || P.Y < 30.0 || P.X > FGeo::MapSize - 30.0 || P.Y > FGeo::MapSize - 30.0)
 				{
 					continue;
 				}
-				if (Kit.Geography.IsWater(P, 80.f) || Kit.Geography.SeaDistance(P) > -25.0 || Kit.Geography.RiverDistance(P) < 12.0 || !Kit.IsFree(P, 14.0))
+				if (Kit.Geography.IsWater(P, 80.f) || Kit.Geography.SeaDistance(P) > -25.0 || Kit.Geography.RiverDistance(P) < 12.0 || !Kit.IsFree(P, 12.0))
 				{
 					continue;
 				}
 				const double Road = Kit.Geography.RoadDistance(P);
 				const float Slope = Kit.Geography.SlopeAt(P);
-				const bool bTea = FGeo::RectangleWeight(P, FVector2D(1100.0, 1183.0), FVector2D(95.0, 100.0), 10.0) > 0.5;
-				if (Road < 5.0 || Slope > 0.45f)
+				const float Height = Kit.Geography.HeightAt(P);
+				if (Road < 5.0 || Slope > 0.5f)
 				{
 					continue;
 				}
-				// Rock on the hillsides and up the eastern upland.
-				bool bPlaced = true;
-				if (bTea || Slope > 0.1f || Kit.Geography.HeightAt(P) > 2200.f)
+				// The high ground (the eastern ridge and the north-east summit, above 32 m).
+				const bool bHighGround = Height > 3200.f;
+				const bool bRocky = bHighGround || Slope > 0.12f;
+				if (Chance > (bHighGround ? 0.6f : (bRocky ? 0.5f : 0.36f)))
 				{
-					RockOutcrop(Kit, P, Random);
+					continue;
 				}
-				else if (Road < 30.0 || Kind < 0.3f)
+				bool bPlaced = false;
+				if (!bRocky && Road > 12.0 && Kind < 0.3f)
 				{
-					bPlaced = BrokenWall(Kit, P, Yaw, Random);
+					// One of the map's one-of-a-kind pieces, where each first fits.
+					const float Which = Random.FRand();
+					if (Which < 0.25f)
+					{
+						bPlaced = BrokenWall(Kit, P, Yaw, Random);
+					}
+					else if (Which < 0.5f)
+					{
+						bPlaced = IsOpenGround(Kit, P, Yaw, 2.2, 2.0, 5.0, 0.2f) && PumpHouse(Kit, P, Yaw, Random);
+					}
+					else if (Which < 0.75f)
+					{
+						bPlaced = FieldHaystack(Kit, P, Random);
+					}
+					else
+					{
+						bPlaced = FallenTree(Kit, P, Yaw, Random);
+					}
 				}
-				else if (Kind < 0.48f)
+				if (!bPlaced)
 				{
-					bPlaced = IsOpenGround(Kit, P, Yaw, 2.2, 2.0, 5.0, 0.2f) && PumpHouse(Kit, P, Yaw, Random);
+					// Up on the high ground bigger clusters, now and then a tor.
+					RockOutcrop(Kit, P, Random, bHighGround ? (Kind > 0.75f ? 1.8f : 1.3f) : 1.f);
 				}
-				else if (Kind < 0.66f)
-				{
-					bPlaced = FieldHaystack(Kit, P, Random);
-				}
-				else if (Kind < 0.88f)
-				{
-					bPlaced = FallenTree(Kit, P, Yaw, Random);
-				}
-				else
-				{
-					RockOutcrop(Kit, P, Random);
-				}
-				Pieces += bPlaced ? 1 : 0;
+				++Pieces;
 			}
 		}
 		return Pieces;
+	}
+}
+
+namespace
+{
+	/**
+	 * Stones lodged on the steep ground of the hills' faces and the ridge's flanks (26 to 60 degrees), one or two to an
+	 * 18 m square, sunk deep into the slope: crags breaking a face up, and cover for whoever climbs it.
+	 */
+	int32 FaceBoulders(FIronveilMapKit& Kit)
+	{
+		FRandomStream Random(7901);
+		constexpr double Cell = 18.0;
+		const EMapMesh Shapes[] = { EMapMesh::Rock, EMapMesh::RockSlab, EMapMesh::RockTall };
+		int32 Placed = 0;
+		for (double Y = Cell * 0.5; Y < FGeo::MapSize; Y += Cell)
+		{
+			for (double X = Cell * 0.5; X < FGeo::MapSize; X += Cell)
+			{
+				const FVector2D P(X + Random.FRandRange(-6.0, 6.0), Y + Random.FRandRange(-6.0, 6.0));
+				const float Chance = Random.FRand();
+				const float Slope = Kit.Geography.SlopeAt(P);
+				if (Chance > 0.45f || Slope < 0.1f || Slope > 0.5f || Kit.Geography.IsWater(P, 40.f) || Kit.Geography.SeaDistance(P) > -8.0
+					|| Kit.Geography.RiverDistance(P) < 8.0 || Kit.Geography.RoadDistance(P) < 4.0 || !Kit.IsFree(P, 4.0))
+				{
+					continue;
+				}
+				const int32 Stones = Random.FRand() < 0.4f ? 2 : 1;
+				for (int32 Stone = 0; Stone < Stones; ++Stone)
+				{
+					const FVector2D Spot = P + FVector2D(Random.FRandRange(-2.5, 2.5), Random.FRandRange(-2.5, 2.5)) * Stone;
+					const float Scale = Random.FRandRange(0.9f, 2.f) * (Stone == 0 ? 1.f : 0.6f);
+					Kit.Mesh(Shapes[Random.RandRange(0, 2)], FTransform(FRotator(Random.FRandRange(-15.f, 15.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-12.f, 12.f)),
+						Kit.Geography.GroundAt(Spot, -45.f * Scale), FVector(Scale, Scale * Random.FRandRange(0.8f, 1.1f), Scale * Random.FRandRange(0.7f, 1.f))), EMapCollision::Block,
+						Scale >= 1.f ? EMapCull::Building : EMapCull::Prop);
+					Kit.Marks.AddDot(Spot, 1.1f * Scale, RockMark);
+				}
+				Kit.Reserve(P, FVector2D(3.0), 0.f, 0.5);
+				++Placed;
+			}
+		}
+		return Placed;
 	}
 }
 
@@ -700,8 +782,9 @@ void IronveilMapStory::Build(FIronveilMapKit& Kit)
 	Checkpoint(Kit, FVector2D(249.0, 905.0), 7011);
 	const int32 Poles = PowerLines(Kit);
 	const int32 Cover = OpenGroundCover(Kit);
-	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, the lighthouse, the relief camp, the checkpoint, %d power pole and %d pieces of cover in the open."),
-		Poles, Cover);
+	const int32 Crags = FaceBoulders(Kit);
+	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, the lighthouse, the relief camp, the checkpoint, %d power pole, %d pieces of cover in the open and %d crags on the steep faces."),
+		Poles, Cover, Crags);
 }
 
 void IronveilMapStory::AddPlaces(TArray<FIronveilMapPlace>& Places)

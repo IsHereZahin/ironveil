@@ -44,7 +44,9 @@ namespace
 		switch (Cull)
 		{
 		case EMapCull::Building: return 65000.f;
-		case EMapCull::Tree: return 32000.f;
+		// Trees out to 600 m (their far LOD is a few hundred triangles), so the island seen from a hill or from the air
+		// is wooded, not bare.
+		case EMapCull::Tree: return 60000.f;
 		case EMapCull::Prop: return 18000.f;
 		case EMapCull::Small: return 11000.f;
 		default: return 0.f;
@@ -244,7 +246,8 @@ int32 FIronveilMapKit::AuditKeepClear() const
 		}
 	}
 	const TSet<UStaticMesh*> Plain = { Art.Mesh(EMapMesh::Cube), Art.Mesh(EMapMesh::Cylinder), Art.Mesh(EMapMesh::Prism), Art.Mesh(EMapMesh::Wedge), Art.Mesh(EMapMesh::Sphere),
-		Art.Mesh(EMapMesh::ArchEnd), Art.Mesh(EMapMesh::Rock), Art.Mesh(EMapMesh::Hull), Art.Mesh(EMapMesh::HullOpen), Art.Mesh(EMapMesh::Chimney) };
+		Art.Mesh(EMapMesh::ArchEnd), Art.Mesh(EMapMesh::Rock), Art.Mesh(EMapMesh::RockSlab), Art.Mesh(EMapMesh::RockTall), Art.Mesh(EMapMesh::Hull), Art.Mesh(EMapMesh::HullOpen),
+		Art.Mesh(EMapMesh::Chimney) };
 	int32 Found = 0;
 	TSet<int32> Reported;
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)

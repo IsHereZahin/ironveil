@@ -157,80 +157,60 @@ namespace
 	/** Farther than this from the coast the distance is only known to be at least this. */
 	constexpr double SeaReach = 400.0;
 
-	struct FHill
+	/**
+	 * The island's landform (2026-11-13, second pass, after the user found the first one's hills stood on a flat map
+	 * like mounds): one connected landmass. Low ground by the river, on the west island and along the south and
+	 * north-west shores; long, gentle slopes up to the mid ground over the middle of the island (Signal Hill's crest,
+	 * the palace's rise, Old Town's plateau, the Lookout spur); the land rising again east and north-east, across the
+	 * main road, to the ridge along the east coast (two summits of about 53 m, the fort on the saddle between them)
+	 * and the north-east summit, which fall to the sea in cliffs. Every rise is reached over a broad transition, never
+	 * from flat ground straight up a wall.
+	 *
+	 * It is a thin-plate spline, the smoothest surface through heights given at each place's ground, along the crests
+	 * and valley floors and round the coast (BuildMacroRelief), sampled on a grid over the island in metres; the folds,
+	 * gullies and knolls are added on it (RawHeight).
+	 */
+	TArray<float> MacroGrid;
+	constexpr double MacroGridSpacing = 5.0;
+	constexpr int32 MacroGridPoints = 301;
+
+	/** A Catmull-Rom blend of four samples, T between the middle two. */
+	double CubicBlend(double P0, double P1, double P2, double P3, double T)
 	{
-		FVector2D Center;
-		double Radius;
-		float Height;
-	};
+		return P1 + 0.5 * T * (P2 - P0 + T * (2.0 * P0 - 5.0 * P1 + 4.0 * P2 - P3 + T * (3.0 * (P1 - P2) + P3 - P0)));
+	}
 
-	/** The tea estate's hills in the north-east (map metres): the manor's hill, the tallest, by the north coast. */
-	const FHill TeaHills[] = {
-		{ { 1095.0, 1245.0 }, 120.0, 2600.f },
-		{ { 1150.0, 1118.0 }, 80.0, 1100.f },
-		{ { 1040.0, 1095.0 }, 70.0, 900.f },
-	};
-
-	/**
-	 * Low ground: the village lies in a broad hollow between the river's bluffs and the cantonment's rise, low enough
-	 * for its ponds to hold water, as a delta village sits.
-	 */
-	const FHill Basins[] = {
-		{ { 545.0, 1120.0 }, 170.0, 250.f },
-	};
-
-	/**
-	 * Low rises over the open country, so no field lies flat: between the palace and the village, north of the palace
-	 * by the crash site, south of Old Town, the radio mast's hill by the north coast, the island's north, west of the
-	 * palace.
-	 */
-	const FHill CountryHills[] = {
-		{ { 640.0, 990.0 }, 70.0, 700.f },
-		{ { 850.0, 1060.0 }, 70.0, 800.f },
-		{ { 960.0, 450.0 }, 55.0, 600.f },
-		{ { 1000.0, 1280.0 }, 70.0, 900.f },
-		{ { 205.0, 960.0 }, 45.0, 350.f },
-		{ { 560.0, 650.0 }, 50.0, 450.f },
-	};
-
-	/**
-	 * The eastern upland along the coast: a low ridge of rounded hills from above the port to the north-east, the fort
-	 * on the saddle in the middle, so the east of the island stands somewhat higher than the rest without mountains.
-	 * Each point: where the ridge runs and how high it rises over the land there (cm), at most about 24 m. The land
-	 * falls gently west from it (about 230 m to the foot) and more steeply east, to a rocky shore.
-	 */
-	struct FRidgePoint
+	/** The landform's height at P (cm), smooth (bicubic between the grid's samples); its edge values beyond it. */
+	double MacroHeight(const FVector2D& P)
 	{
-		FVector2D P;
-		float Height;
-	};
-	const FRidgePoint Ridge[] = {
-		{ { 1290.0, 515.0 }, 500.f },
-		{ { 1302.0, 580.0 }, 1300.f },
-		{ { 1308.0, 650.0 }, 2400.f },
-		{ { 1296.0, 730.0 }, 1700.f },
-		{ { 1288.0, 800.0 }, 1500.f },
-		{ { 1280.0, 860.0 }, 1200.f },
-		{ { 1286.0, 935.0 }, 1600.f },
-		{ { 1278.0, 1000.0 }, 2200.f },
-		{ { 1252.0, 1062.0 }, 1300.f },
-		{ { 1222.0, 1102.0 }, 500.f },
-	};
-	/**
-	 * How the upland falls west: the upper half of its height over the first 100 m, the rest over long foothills, all of
-	 * it walkable; east, more steeply to the shore.
-	 */
-	constexpr double RidgeUpper = 100.0;
-	constexpr double RidgeWest = 230.0;
-	constexpr double RidgeEast = 80.0;
+		if (MacroGrid.Num() == 0)
+		{
+			return 0.0;
+		}
+		const double GX = FMath::Clamp(P.X / MacroGridSpacing, 0.0, MacroGridPoints - 1.0);
+		const double GY = FMath::Clamp(P.Y / MacroGridSpacing, 0.0, MacroGridPoints - 1.0);
+		const int32 IX = FMath::Min(FMath::FloorToInt(GX), MacroGridPoints - 2);
+		const int32 IY = FMath::Min(FMath::FloorToInt(GY), MacroGridPoints - 2);
+		auto At = [](int32 X, int32 Y)
+		{
+			return static_cast<double>(MacroGrid[FMath::Clamp(Y, 0, MacroGridPoints - 1) * MacroGridPoints + FMath::Clamp(X, 0, MacroGridPoints - 1)]);
+		};
+		double Rows[4];
+		for (int32 Row = 0; Row < 4; ++Row)
+		{
+			const int32 Y = IY - 1 + Row;
+			Rows[Row] = CubicBlend(At(IX - 1, Y), At(IX, Y), At(IX + 1, Y), At(IX + 2, Y), GX - IX);
+		}
+		return CubicBlend(Rows[0], Rows[1], Rows[2], Rows[3], GY - IY);
+	}
 
-	/**
-	 * High ground the places' levelling keeps: the palace's raised ground in the middle of the map, a flat top a little
-	 * wider than its paved compound with gentle flanks all round.
-	 */
-	const FVector2D PalaceTopHalf(70.0, 62.0);
-	constexpr double PalaceFlank = 45.0;
-	constexpr float PalaceRise = 650.f;
+	/** How steeply the landform falls at P (rise over run), over 10 m. */
+	double MacroSlope(const FVector2D& P)
+	{
+		const double DX = MacroHeight(P + FVector2D(5.0, 0.0)) - MacroHeight(P - FVector2D(5.0, 0.0));
+		const double DY = MacroHeight(P + FVector2D(0.0, 5.0)) - MacroHeight(P - FVector2D(0.0, 5.0));
+		return FMath::Sqrt(DX * DX + DY * DY) / 1000.0;
+	}
 
 	struct FPaddy
 	{
@@ -239,7 +219,7 @@ namespace
 	};
 
 	/** Paddy fields (map metres): two small fields of rice, each beside the farm that works it, south of the village and
-	 * below the tea hills. */
+	 * below the tea slopes. */
 	const FPaddy PaddyFields[] = {
 		{ { 430.0, 935.0 }, { 485.0, 985.0 } },
 		{ { 1030.0, 975.0 }, { 1078.0, 1005.0 } },
@@ -292,11 +272,23 @@ namespace
 		return MangroveCoastWeight(P) > 0.5;
 	}
 
-	/** The east coast under the upland: rock falling into the sea, no beach. */
+	/**
+	 * Where high ground meets the sea: rock falling into the water, no beach (the ridge's east face, the north-east
+	 * summit's cliffs, the lighthouse's headland). Beaches everywhere the land comes down low to the shore.
+	 */
 	double RockCoastWeight(const FVector2D& P)
 	{
-		return SmoothStep(1270.0, 1330.0, P.X) * SmoothStep(430.0, 520.0, P.Y) * (1.0 - SmoothStep(1060.0, 1130.0, P.Y));
+		return SmoothStep(800.0, 1800.0, MacroHeight(P));
 	}
+}
+
+bool FIronveilMapGeography::IsRockCoast(const FVector2D& Design) const
+{
+	return !bFlat && RockCoastWeight(Shifted(Design)) > 0.5;
+}
+
+namespace
+{
 
 	/** A height that means "the land's own height at the area's middle" (for buildings on hills). */
 	constexpr float NaturalLevel = -99999.f;
@@ -387,6 +379,314 @@ namespace
 		});
 	}
 
+	/** One of the landform's control heights. */
+	struct FMacroPoint
+	{
+		double X;
+		double Y;
+		/** Metres over the sea. */
+		double Height;
+	};
+
+	/**
+	 * The landform's height at the shore (m): low where there are beaches, as high as the land behind it where the ridge
+	 * and the north-east summit meet the sea in cliffs (the coast's shaping then cuts the cliff), a bluff on the
+	 * north-east shore and a low one round the lighthouse's headland.
+	 */
+	double CoastTopHeight(const FVector2D& P)
+	{
+		if (P.X > 1225.0 && P.Y > 300.0 && P.Y < 1260.0)
+		{
+			// North along the east coast: (map metres north, cliff height).
+			const FVector2D Cliffs[] = { { 300.0, 3.0 }, { 380.0, 12.0 }, { 460.0, 24.0 }, { 560.0, 36.0 }, { 660.0, 42.0 }, { 760.0, 38.0 }, { 860.0, 33.0 },
+				{ 960.0, 38.0 }, { 1060.0, 44.0 }, { 1160.0, 36.0 }, { 1260.0, 20.0 } };
+			for (int32 Index = 0; Index + 1 < UE_ARRAY_COUNT(Cliffs); ++Index)
+			{
+				if (P.Y <= Cliffs[Index + 1].X)
+				{
+					return FMath::Lerp(Cliffs[Index].Y, Cliffs[Index + 1].Y, (P.Y - Cliffs[Index].X) / (Cliffs[Index + 1].X - Cliffs[Index].X));
+				}
+			}
+		}
+		if (P.Y > 1180.0 && P.X > 980.0)
+		{
+			return 3.0 + 15.0 * FMath::Clamp((P.X - 980.0) / 250.0, 0.0, 1.0);
+		}
+		if (P.X > 190.0 && P.X < 320.0 && P.Y > 990.0)
+		{
+			return 13.0;
+		}
+		return 1.0;
+	}
+
+	/** A place's ground in the landform: its middle and corners at its height (Tilt in metres a metre east and north). */
+	void AddMacroGround(TArray<FMacroPoint>& Out, const FVector2D& Center, const FVector2D& Half, double Height, const FVector2D& Tilt = FVector2D::ZeroVector)
+	{
+		for (const FVector2D Corner : { FVector2D(0.0, 0.0), FVector2D(-1.0, -1.0), FVector2D(1.0, -1.0), FVector2D(-1.0, 1.0), FVector2D(1.0, 1.0) })
+		{
+			const FVector2D Offset = Corner * Half;
+			Out.Add({ Center.X + Offset.X, Center.Y + Offset.Y, Height + FVector2D::DotProduct(Tilt, Offset) });
+		}
+	}
+
+	/** Heights along a crest or a valley floor, its vertices joined by straight runs sampled every 40 m or so. */
+	void AddMacroLine(TArray<FMacroPoint>& Out, std::initializer_list<FMacroPoint> Vertices)
+	{
+		const TArray<FMacroPoint> Line(Vertices);
+		for (int32 Index = 0; Index + 1 < Line.Num(); ++Index)
+		{
+			const FMacroPoint& A = Line[Index];
+			const FMacroPoint& B = Line[Index + 1];
+			const int32 Steps = FMath::Max(1, FMath::RoundToInt(FMath::Sqrt(FMath::Square(B.X - A.X) + FMath::Square(B.Y - A.Y)) / 40.0));
+			for (int32 Step = 0; Step < Steps; ++Step)
+			{
+				const double T = static_cast<double>(Step) / Steps;
+				Out.Add({ FMath::Lerp(A.X, B.X, T), FMath::Lerp(A.Y, B.Y, T), FMath::Lerp(A.Height, B.Height, T) });
+			}
+		}
+		Out.Add(Line.Last());
+	}
+
+	/**
+	 * The landform's control heights. Each place's ground is given at the height it stands at, so it sits on a natural
+	 * bench of the land, and places next to each other differ by no more than a gentle slope climbs: the low west (the
+	 * river's banks 7 to 10 m, the market, the village's hollow, the brick fields, the Sundarbans at the water), the mid
+	 * ground in the middle (Signal Hill's crest 32 m falling east to the palace's rise at 25 m, Old Town's plateau 30 m,
+	 * the Lookout spur 30.5 m), the high east (the ridge's summits about 52 and 54 m, the fort's saddle 39 m, the quarry
+	 * cut into its south flank) and the north-east (the tea gardens about 24 m on the summit's lower slope, the
+	 * cantonment's low plateau 12 m below them).
+	 */
+	void AddMacroControls(TArray<FMacroPoint>& Out)
+	{
+		using namespace IronveilMapLayout;
+		auto Point = [&Out](double X, double Y, double Height) { Out.Add({ X, Y, Height }); };
+
+		// The west island: low ground, the resort behind its beach, the lighthouse on its northern headland.
+		AddMacroGround(Out, ResortCenter, { 42.0, 75.0 }, 4.5);
+		Point(ResortCenter.X + 5.0, ResortCenter.Y + 95.0, 5.0);
+		Point(262.0, 700.0, 6.5);
+		Point(265.0, 820.0, 6.5);
+		Point(255.0, 640.0, 6.0);
+		Point(250.0, 900.0, 7.0);
+		Point(239.0, 530.0, 4.5);
+		Point(271.0, 962.0, 7.5);
+		AddMacroGround(Out, LighthouseCenter, { 14.0, 14.0 }, 12.0);
+
+		// The river's banks, both sides, highest along the middle of its course (the channel is cut in later): (map metres
+		// north, the mainland bank, the island's bank).
+		const FVector3d Banks[] = { { 520.0, 6.0, 5.0 }, { 600.0, 8.5, 7.0 }, { 680.0, 9.5, 7.0 }, { 840.0, 9.5, 7.0 }, { 905.0, 9.0, 7.5 }, { 980.0, 7.0, 7.5 },
+			{ 1030.0, 5.0, 7.0 } };
+		for (const FVector3d& Bank : Banks)
+		{
+			const double Reach = RiverHalfWidth(Bank.X) + 22.0;
+			Point(RiverCenterX(Bank.X) + Reach, Bank.X, Bank.Y);
+			Point(RiverCenterX(Bank.X) - Reach, Bank.X, Bank.Z);
+		}
+
+		// The low west: the launch ghat on the high bank, the market, the relief camp, the village's hollow, the north
+		// farmstead, the paddy by the market, the brick fields and the Sundarbans.
+		AddMacroGround(Out, { 388.0, 759.0 }, { 14.0, 12.0 }, 10.0);
+		AddMacroGround(Out, { 460.0, 895.0 }, { 34.0, 22.0 }, 9.0);
+		AddMacroGround(Out, { 485.0, 820.0 }, { 19.0, 17.0 }, 14.5);
+		AddMacroGround(Out, On(Village, { 255.0, 1255.0 }), { 125.0, 95.0 }, 5.5, { 0.006, 0.0 });
+		AddMacroGround(Out, { 630.0, 1295.0 }, { 26.0, 24.0 }, 6.0);
+		AddMacroGround(Out, { 457.5, 960.0 }, { 27.5, 25.0 }, 8.0);
+		AddMacroGround(Out, On(BrickFields, { 520.0, 880.0 }), { 98.0, 68.0 }, 7.5);
+		Point(470.0, 300.0, 1.5);
+		Point(400.0, 300.0, 1.5);
+		Point(530.0, 290.0, 1.5);
+		Point(470.0, 340.0, 1.8);
+
+		// Signal Hill: the west's high ground, a crest running north-east from over the main road, the relay station at its
+		// top, down to the palace's rise; long flanks to the river's bank, the market and the brick fields.
+		AddMacroGround(Out, SignalHillCenter, { 23.0, 18.0 }, 32.0);
+		AddMacroLine(Out, { { 482.0, 632.0, 18.0 }, { 528.0, 668.0, 27.5 } });
+		AddMacroLine(Out, { { 596.0, 728.0, 30.5 }, { 640.0, 752.0, 29.0 }, { 676.0, 768.0, 27.0 } });
+		Point(540.0, 800.0, 20.0);
+		Point(615.0, 815.0, 23.0);
+		Point(575.0, 615.0, 16.0);
+		Point(640.0, 660.0, 22.0);
+		Point(462.0, 722.0, 16.0);
+
+		// The palace on its broad rise in the middle; the shortcut's slope down to the main road north of it, and the
+		// valley south of it down to the brick fields, between Signal Hill and the Lookout spur.
+		AddMacroGround(Out, PalaceCenter, { 57.0, 50.0 }, 25.0);
+		Point(755.0, 880.0, 21.0);
+		Point(762.0, 980.0, 15.5);
+		Point(748.0, 650.0, 20.0);
+		Point(728.0, 590.0, 15.0);
+		Point(700.0, 548.0, 11.0);
+		Point(860.0, 740.0, 27.0);
+		Point(870.0, 830.0, 26.0);
+
+		// Old Town's plateau, rising gently north, and the police post beside it.
+		AddMacroGround(Out, On(OldTown, { 1201.0, 1240.0 }), { 100.0, 90.0 }, 30.0, { 0.0, 0.011 });
+		AddMacroGround(Out, { 1140.0, 750.0 }, { 18.0, 15.0 }, 33.0);
+
+		// The Lookout spur: the plateau's south-west end, the gun post on it over the south coast and the valley.
+		AddMacroGround(Out, LookoutHillCenter, { 13.0, 11.0 }, 30.5);
+		AddMacroLine(Out, { { 900.0, 540.0, 30.0 }, { 960.0, 548.0, 29.5 } });
+		Point(780.0, 520.0, 21.0);
+		Point(800.0, 470.0, 15.0);
+		Point(850.0, 455.0, 18.0);
+
+		// The shores: the ship-breaking yard's apron and beach, the stranded ship, the port; the fishing hamlet on the beach
+		// north of the village.
+		AddMacroGround(Out, { 800.0, 372.0 }, { 24.0, 16.0 }, 5.0);
+		Point(800.0, 300.0, 2.5);
+		Point(975.0, 300.0, 2.5);
+		Point(900.0, 390.0, 6.5);
+		Point(1000.0, 365.0, 6.5);
+		AddMacroGround(Out, On(Port, { 1487.0, 296.0 }), { 82.0, 61.0 }, 3.0);
+		AddMacroGround(Out, { 488.0, 1253.0 }, { 28.0, 18.0 }, 3.0);
+
+		// Old Town's south slope down to the port, an even ramp along the main road.
+		AddMacroLine(Out, { { 1112.0, 600.0, 29.5 }, { 1118.0, 563.0, 27.0 }, { 1127.0, 523.0, 24.0 }, { 1135.0, 483.0, 20.5 }, { 1139.0, 443.0, 17.0 },
+			{ 1136.0, 405.0, 13.0 }, { 1124.0, 373.0, 10.0 }, { 1098.0, 356.0, 7.0 } });
+		Point(1060.0, 520.0, 25.0);
+		Point(1000.0, 470.0, 18.0);
+
+		// The eastern ridge: the quarry in its south flank, the south summit, the fort on the saddle, the north summit and
+		// the north-east summit; its west flank down to Old Town and the main road.
+		AddMacroGround(Out, QuarryCenter, { 40.0, 35.0 }, 38.0);
+		AddMacroLine(Out, { { 1295.0, 380.0, 16.0 }, { 1302.0, 470.0, 32.0 }, { 1306.0, 560.0, 45.0 }, { 1305.0, 640.0, 52.0 }, { 1300.0, 720.0, 49.0 } });
+		AddMacroGround(Out, On(Fort, { 1572.0, 1250.0 }), { 80.0, 62.0 }, 39.0);
+		AddMacroLine(Out, { { 1285.0, 990.0, 47.5 }, { 1268.0, 1045.0, 53.0 }, { 1250.0, 1090.0, 54.0 }, { 1220.0, 1150.0, 46.0 }, { 1185.0, 1205.0, 37.0 } });
+		Point(1200.0, 660.0, 40.0);
+		Point(1190.0, 965.0, 42.0);
+
+		// The north-east: the barn farm and its paddy on the main road, the tea gardens on the summit's lower west slope.
+		AddMacroGround(Out, { 1100.0, 1010.0 }, { 26.0, 24.0 }, 29.5);
+		AddMacroGround(Out, { 1054.0, 990.0 }, { 24.0, 15.0 }, 28.5);
+		AddMacroGround(Out, On(TeaGardens, { 1420.0, 1672.0 }), { 42.0, 32.0 }, 23.0);
+		AddMacroGround(Out, On(TeaGardens, { 1452.0, 1742.0 }), { 24.0, 28.0 }, 25.0);
+		Point(1040.0, 1195.0, 23.5);
+		Point(1150.0, 1150.0, 30.0);
+		Point(1190.0, 1110.0, 42.0);
+		Point(1165.0, 1060.0, 38.0);
+
+		// The north: the cantonment's low plateau, the clinic, the crash site and the valley the main road climbs east.
+		AddMacroGround(Out, On(Cantonment, { 450.0, 1373.0 }), { 120.0, 85.0 }, 12.0, { 0.012, 0.0 });
+		AddMacroGround(Out, { 924.0, 969.0 }, { 22.0, 18.0 }, 19.0);
+		Point(820.0, 1010.0, 15.0);
+		AddMacroLine(Out, { { 515.0, 867.0, 9.5 }, { 585.0, 908.0, 9.5 }, { 642.0, 980.0, 9.0 }, { 725.0, 1044.0, 10.5 }, { 840.0, 1062.0, 14.0 }, { 950.0, 1044.0, 19.0 } });
+
+		// Round the coast every 45 m.
+		double Run = 0.0;
+		for (int32 Index = 0; Index < CoastLine.Num(); ++Index)
+		{
+			Run += FVector2D::Distance(CoastLine[Index], CoastLine[(Index + 1) % CoastLine.Num()]);
+			if (Run >= 45.0)
+			{
+				Run = 0.0;
+				Point(CoastLine[Index].X, CoastLine[Index].Y, CoastTopHeight(CoastLine[Index]));
+			}
+		}
+	}
+
+	/** Builds MacroGrid: the thin-plate spline through the landform's control heights, sampled every 5 m over the island. */
+	void BuildMacroRelief()
+	{
+		TArray<FMacroPoint> Points;
+		AddMacroControls(Points);
+		// Distances in hundreds of metres keep the system well scaled. A little smoothing lets the surface pass close by,
+		// rather than exactly through, heights given close together, so it never ripples between them.
+		constexpr double Unit = 100.0;
+		constexpr double Smoothing = 0.15;
+		auto Kernel = [](double DistanceSquared) { return DistanceSquared > 1.0e-12 ? 0.5 * DistanceSquared * FMath::Loge(DistanceSquared) : 0.0; };
+		const int32 Count = Points.Num();
+		const int32 Size = Count + 3;
+		TArray<double> Matrix;
+		Matrix.SetNumZeroed(Size * Size);
+		TArray<double> Values;
+		Values.SetNumZeroed(Size);
+		for (int32 Row = 0; Row < Count; ++Row)
+		{
+			const FMacroPoint& A = Points[Row];
+			for (int32 Column = 0; Column < Count; ++Column)
+			{
+				const FMacroPoint& B = Points[Column];
+				Matrix[Row * Size + Column] = Kernel((FMath::Square(A.X - B.X) + FMath::Square(A.Y - B.Y)) / (Unit * Unit));
+			}
+			Matrix[Row * Size + Row] += Smoothing;
+			// The plane the bends are added to.
+			const double Plane[] = { 1.0, A.X / Unit, A.Y / Unit };
+			for (int32 Term = 0; Term < 3; ++Term)
+			{
+				Matrix[Row * Size + Count + Term] = Plane[Term];
+				Matrix[(Count + Term) * Size + Row] = Plane[Term];
+			}
+			Values[Row] = A.Height;
+		}
+		// Gaussian elimination with partial pivoting, then back substitution.
+		for (int32 Column = 0; Column < Size; ++Column)
+		{
+			int32 Pivot = Column;
+			for (int32 Row = Column + 1; Row < Size; ++Row)
+			{
+				if (FMath::Abs(Matrix[Row * Size + Column]) > FMath::Abs(Matrix[Pivot * Size + Column]))
+				{
+					Pivot = Row;
+				}
+			}
+			if (Pivot != Column)
+			{
+				for (int32 K = 0; K < Size; ++K)
+				{
+					Swap(Matrix[Column * Size + K], Matrix[Pivot * Size + K]);
+				}
+				Swap(Values[Column], Values[Pivot]);
+			}
+			const double Diagonal = Matrix[Column * Size + Column];
+			check(FMath::Abs(Diagonal) > 1.0e-12);
+			for (int32 Row = Column + 1; Row < Size; ++Row)
+			{
+				const double Factor = Matrix[Row * Size + Column] / Diagonal;
+				if (Factor != 0.0)
+				{
+					for (int32 K = Column; K < Size; ++K)
+					{
+						Matrix[Row * Size + K] -= Factor * Matrix[Column * Size + K];
+					}
+					Values[Row] -= Factor * Values[Column];
+				}
+			}
+		}
+		TArray<double> Weights;
+		Weights.SetNumZeroed(Size);
+		for (int32 Row = Size - 1; Row >= 0; --Row)
+		{
+			double Sum = Values[Row];
+			for (int32 K = Row + 1; K < Size; ++K)
+			{
+				Sum -= Matrix[Row * Size + K] * Weights[K];
+			}
+			Weights[Row] = Sum / Matrix[Row * Size + Row];
+		}
+
+		MacroGrid.SetNumUninitialized(MacroGridPoints * MacroGridPoints);
+		ParallelFor(MacroGridPoints, [&Points, &Weights, &Kernel, Count](int32 IY)
+		{
+			const double Y = IY * MacroGridSpacing;
+			for (int32 IX = 0; IX < MacroGridPoints; ++IX)
+			{
+				const double X = IX * MacroGridSpacing;
+				double Height = Weights[Count] + Weights[Count + 1] * X / Unit + Weights[Count + 2] * Y / Unit;
+				for (int32 Index = 0; Index < Count; ++Index)
+				{
+					Height += Weights[Index] * Kernel((FMath::Square(X - Points[Index].X) + FMath::Square(Y - Points[Index].Y)) / (Unit * Unit));
+				}
+				MacroGrid[IY * MacroGridPoints + IX] = static_cast<float>(Height * 100.0);
+			}
+		});
+		double Miss = 0.0;
+		for (const FMacroPoint& Point : Points)
+		{
+			Miss = FMath::Max(Miss, FMath::Abs(MacroHeight(FVector2D(Point.X, Point.Y)) / 100.0 - Point.Height));
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Landform: %d control heights, the surface within %.1f m of each."), Count, Miss);
+	}
+
 	/**
 	 * A river bank's height (cm) Edge metres from the water's edge, Along metres down the river, on one Side (-1 west,
 	 * +1 east): never one long wall. A strip of mud at the water, a lower bank up to a terrace or ledge (a place to stand
@@ -442,6 +742,7 @@ FIronveilMapGeography::FIronveilMapGeography()
 	RoadIndex.Reset();
 	WeightGrid.Reset();
 	BuildCoast(Margin);
+	BuildMacroRelief();
 	BuildWaterways();
 	BuildRoads();
 	BuildHeights();
@@ -647,7 +948,7 @@ void FIronveilMapGeography::BuildWaterways()
 		Added.DeckHeight = 0.f;
 	};
 	AddBridge(TEXT("Arch Bridge"), FBridge::EStyle::Arch, 905.0, 36.0, 1300.f);
-	AddBridge(TEXT("Old Timber Bridge"), FBridge::EStyle::Timber, 600.0, 34.0, 520.f);
+	AddBridge(TEXT("Old Timber Bridge"), FBridge::EStyle::Timber, 600.0, 34.0, 900.f);
 }
 
 void FIronveilMapGeography::BuildRoads()
@@ -713,81 +1014,47 @@ void FIronveilMapGeography::BuildRoads()
 		Bridge.DeckHeight = FMath::Max(RawHeight(Bridge.At(Bridge.DeckStart)), RawHeight(Bridge.At(Bridge.DeckEnd))) + 25.f;
 	}
 
-	// One highway, the trunk road the evacuation took: from the Arch Bridge past the market, along the palace's north
-	// side and down Old Town's main street to the port. Everything else is as the delta builds it: narrow tarred local
-	// roads between the places, narrower streets in Old Town, earth tracks to the farms, ghats and yards. Every place
-	// lies on a road, and every road finishes at something: another road, a bridge, a gate or a yard. Each meets a
-	// bridge square to it, the last stretch straight along the deck. A road that ends on another is narrower than it.
-	AddRoad({ Arch.At(Arch.RampEnd), Arch.At(Arch.RampEnd + 14.0), { 428.0, 890.0 }, { 445.0, 870.0 }, { 475.0, 862.0 }, { 545.0, 868.0 }, { 625.0, 880.0 },
-		{ 700.0, 889.0 }, { 750.0, 891.0 }, { 815.0, 887.0 }, { 875.0, 872.0 }, { 930.0, 850.0 }, { 970.0, 830.0 }, { 1005.0, 814.0 }, { 1023.0, 805.0 },
-		{ 1015.0, 768.0 }, { 1015.0, 684.0 }, { 1015.0, 600.0 }, { 1022.0, 570.0 }, { 1040.0, 535.0 }, { 1060.0, 500.0 }, { 1075.0, 460.0 }, { 1084.0, 410.0 },
-		{ 1085.0, 353.0 }, { 1085.0, 289.0 } }, 8.0, EKind::Highway).End.Kind = EEnd::Pad;
-	//   Old Town: its ring street from the main street north of the town round its blocks and back, the lanes between
-	//   the blocks, and the cross street east out of the town and up to the fort's gate on the upland's saddle.
-	AddRoad({ { 1023.5, 803.0 }, { 1104.0, 797.0 }, { 1111.0, 775.0 }, { 1111.0, 600.0 }, { 919.0, 600.0 }, { 919.0, 768.0 }, { 1015.0, 768.0 } }, 5.0, EKind::Street, 9.0);
+	// Few roads (2026-11-13), as a battle royale island has them: one main road round the whole map, winding with the
+	// land, over both bridges and round the west island; one shortcut through the middle, past the palace; Old Town's
+	// streets; and a short road where a place cannot do without one (the port's gate, the cantonment's gate). No road
+	// runs to a house, a farm, a ghat or a hilltop: the land between is crossed on foot, under cover. Every road finishes
+	// at something (another road, a bridge, a gate or a yard); each meets a bridge square to it, the last stretch straight
+	// along the deck; a road that ends on another is narrower than it.
+	//
+	//   The main road, marked, in two lengths between the bridges. On the west island, from the Old Timber Bridge north
+	//   behind the resort to the Arch Bridge:
+	AddRoad({ Timber.At(Timber.RampStart), Timber.At(Timber.RampStart - 14.0), { 244.0, 618.0 }, { 251.0, 660.0 }, { 256.0, 715.0 }, { 257.0, 770.0 },
+		{ 254.0, 825.0 }, { 245.0, 862.0 }, { 233.0, 888.0 }, Arch.At(Arch.RampStart - 14.0), Arch.At(Arch.RampStart) }, 7.5, EKind::Highway);
+	//   On the mainland, from the Arch Bridge past the market, north-east up the valley under the village and the
+	//   cantonment, over the shoulder below the tea gardens, south along the ridge's west flank below the fort and down
+	//   Old Town's east side, down to the port's gate and along the shore past the ship-breaking yard, between the Lookout
+	//   spur and the brick fields and under Signal Hill back to the Old Timber Bridge.
+	AddRoad({ Arch.At(Arch.RampEnd), Arch.At(Arch.RampEnd + 14.0), { 428.0, 890.0 }, { 445.0, 870.0 }, { 475.0, 863.0 }, { 515.0, 867.0 }, { 552.0, 882.0 },
+		{ 585.0, 908.0 }, { 612.0, 942.0 }, { 642.0, 980.0 }, { 682.0, 1017.0 }, { 725.0, 1044.0 }, { 780.0, 1059.0 }, { 840.0, 1062.0 }, { 900.0, 1053.0 },
+		{ 950.0, 1044.0 }, { 1000.0, 1048.0 }, { 1050.0, 1060.0 }, { 1095.0, 1060.0 }, { 1132.0, 1043.0 }, { 1155.0, 1006.0 }, { 1160.0, 966.0 }, { 1152.0, 920.0 },
+		{ 1141.0, 876.0 }, { 1130.0, 836.0 }, { 1119.0, 801.0 }, { 1112.0, 770.0 }, { 1111.0, 700.0 }, { 1111.0, 640.0 }, { 1112.0, 600.0 }, { 1118.0, 563.0 },
+		{ 1127.0, 523.0 }, { 1135.0, 483.0 }, { 1139.0, 443.0 }, { 1136.0, 405.0 }, { 1124.0, 373.0 }, { 1098.0, 356.0 }, { 1050.0, 350.0 }, { 1000.0, 356.0 },
+		{ 950.0, 368.0 }, { 900.0, 382.0 }, { 850.0, 394.0 }, { 805.0, 404.0 }, { 768.0, 416.0 }, { 740.0, 438.0 }, { 722.0, 471.0 }, { 710.0, 512.0 },
+		{ 697.0, 546.0 }, { 668.0, 563.0 }, { 620.0, 569.0 }, { 560.0, 571.0 }, { 500.0, 577.0 }, { 450.0, 586.0 }, { 412.0, 597.0 }, Timber.At(Timber.RampEnd + 12.0),
+		Timber.At(Timber.RampEnd) }, 7.5, EKind::Highway);
+	//   The shortcut through the middle: off the main road north of the palace, down to its north gate; on from its
+	//   south gate down the valley between Signal Hill and the Lookout spur to the main road.
+	AddRoad({ { 761.0, 1054.0 }, { 767.0, 1004.0 }, { 761.0, 950.0 }, { 752.0, 905.0 }, { 750.0, 860.0 }, { 750.0, 809.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
+	AddRoad({ { 750.0, 711.0 }, { 750.0, 665.0 }, { 745.0, 622.0 }, { 732.0, 592.0 }, { 714.0, 568.0 }, { 697.0, 547.0 } }, 6.0, EKind::Local).Start.Kind = EEnd::Pad;
+	//   Old Town: its street round three sides of its blocks (the main road is its east side), the main street down the
+	//   middle and the lanes between the blocks.
+	AddRoad({ { 1111.5, 772.0 }, { 1015.0, 770.0 }, { 919.0, 768.0 }, { 919.0, 600.0 }, { 1015.0, 600.0 }, { 1111.5, 600.0 } }, 5.0, EKind::Street, 9.0);
+	AddRoad({ { 1015.0, 770.0 }, { 1015.0, 684.0 }, { 1015.0, 600.0 } }, 4.5, EKind::Street);
 	AddRoad({ { 919.0, 642.0 }, { 1111.0, 642.0 } }, 4.5, EKind::Street);
 	AddRoad({ { 919.0, 726.0 }, { 1111.0, 726.0 } }, 4.5, EKind::Street);
 	AddRoad({ { 967.0, 600.0 }, { 967.0, 768.0 } }, 4.0, EKind::Street);
 	AddRoad({ { 1063.0, 600.0 }, { 1063.0, 726.0 } }, 4.0, EKind::Street);
-	AddRoad({ { 1111.0, 684.0 }, { 1135.0, 690.0 }, { 1158.0, 712.0 }, { 1172.0, 745.0 }, { 1178.0, 780.0 }, { 1180.0, 820.0 }, { 1179.0, 858.0 } }, 5.0,
-		EKind::Local).End.Kind = EEnd::Pad;
-	//   The road south over the old timber bridge past the brick fields and the palace's south gate to the highway below
-	//   Old Town; the palace's two approaches off it and off the highway.
-	AddRoad({ Timber.At(Timber.RampEnd), Timber.At(Timber.RampEnd + 12.0), { 430.0, 596.0 }, { 500.0, 590.0 }, { 580.0, 582.0 }, { 660.0, 585.0 }, { 750.0, 590.0 },
-		{ 830.0, 580.0 }, { 900.0, 568.0 }, { 960.0, 563.0 }, { 1022.0, 570.0 } }, 6.0, EKind::Local);
-	AddRoad({ { 750.0, 891.0 }, { 750.0, 850.0 }, { 750.0, 809.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
-	AddRoad({ { 750.0, 590.0 }, { 750.0, 650.0 }, { 750.0, 711.0 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
-	//   The village road north from the highway by the market, in at the village's south lane.
-	AddRoad({ { 490.0, 861.0 }, { 492.0, 905.0 }, { 497.0, 950.0 }, { 510.0, 990.0 }, { 540.0, 1012.0 }, { 552.0, 1035.0 } }, 5.5, EKind::Local);
-	//   The clinic road: off the highway north past the clinic and up the tea hills, past the factory, to the manor's
-	//   forecourt.
-	AddRoad({ { 875.0, 872.0 }, { 900.0, 905.0 }, { 912.0, 945.0 }, { 920.0, 985.0 }, { 935.0, 1020.0 }, { 962.0, 1060.0 }, { 995.0, 1098.0 }, { 1030.0, 1130.0 },
-		{ 1045.0, 1150.0 }, { 1060.0, 1176.0 }, { 1082.0, 1187.0 }, { 1100.0, 1190.0 }, { 1100.0, 1206.9 } }, 6.0, EKind::Local).End.Kind = EEnd::Pad;
-	//   The cantonment's avenue, off the clinic road in at its east gate to the parade ground; the village's road east
-	//   to the clinic road, south of the cantonment.
-	AddRoad({ { 1030.0, 1130.0 }, { 1005.0, 1165.0 }, { 985.0, 1195.0 }, { 960.0, 1205.0 }, { 947.0, 1205.0 }, { 791.0, 1205.0 } }, 5.5, EKind::Local).End.Kind = EEnd::Pad;
-	AddRoad({ { 662.0, 1088.0 }, { 720.0, 1098.0 }, { 800.0, 1102.0 }, { 880.0, 1100.0 }, { 930.0, 1085.0 }, { 962.0, 1060.0 } }, 5.0, EKind::Local);
-	//   The west island's road from the Arch Bridge round behind the resort, running on as the track south.
-	AddRoad({ Arch.At(Arch.RampStart), Arch.At(Arch.RampStart - 14.0), { 232.0, 888.0 }, { 238.0, 860.0 }, { 252.0, 830.0 } }, 5.0, EKind::Local);
-	//   The shipyard's road off the south road down to its loading apron, the quarry's road from the port's east gate.
-	AddRoad({ { 800.0, 585.0 }, { 798.0, 520.0 }, { 800.0, 440.0 }, { 800.0, 388.0 } }, 5.0, EKind::Local).End.Kind = EEnd::Pad;
-	{
-		FRoad& Road = AddRoad({ { 1170.0, 289.0 }, { 1170.0, 353.0 }, { 1180.0, 400.0 }, { 1205.0, 445.0 }, { 1230.0, 482.0 }, { 1240.0, 503.0 } }, 5.0, EKind::Local);
-		Road.Start.Kind = EEnd::Pad;
-		Road.End.Kind = EEnd::Pad;
-	}
-
-	// Earth tracks to the compounds, farms and ghats, each into the yard it serves.
-	//   The village's lanes: in from the east past the haat to the west para's yard, south to the village road, up into
-	//   the north and east paras' yards.
-	AddRoad({ { 662.0, 1088.0 }, { 610.0, 1096.0 }, { 552.0, 1100.0 }, { 495.0, 1112.0 }, { 472.0, 1128.0 }, { 462.0, 1142.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	AddRoad({ { 552.0, 1100.0 }, { 552.0, 1035.0 } }, 3.5, EKind::Track);
-	AddRoad({ { 552.0, 1100.0 }, { 560.0, 1150.0 }, { 578.0, 1198.0 } }, 3.0, EKind::Track).End.Kind = EEnd::Pad;
-	AddRoad({ { 642.0, 1091.0 }, { 642.0, 1116.0 } }, 3.0, EKind::Track).End.Kind = EEnd::Pad;
-	//   The north farm, up past the village's east side from the village's road.
-	AddRoad({ { 700.0, 1095.0 }, { 696.0, 1150.0 }, { 682.0, 1210.0 }, { 658.0, 1258.0 }, { 640.0, 1274.0 }, { 632.0, 1282.0 } }, 3.0, EKind::Track).End.Kind = EEnd::Pad;
-	//   The farm off the village road.
-	AddRoad({ { 503.0, 968.0 }, { 532.0, 970.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	//   The launch ghat on the river below the market, off the highway.
-	AddRoad({ { 428.0, 890.0 }, { 412.0, 850.0 }, { 402.0, 800.0 }, { 396.0, 772.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	//   The farm west of the palace and the Sundarbans' forest office, off the south road; the brick fields' yard.
-	AddRoad({ { 480.0, 592.0 }, { 470.0, 620.0 }, { 458.0, 647.0 }, { 455.0, 655.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	AddRoad({ { 438.0, 595.0 }, { 442.0, 540.0 }, { 452.0, 470.0 }, { 462.0, 400.0 }, { 468.0, 360.0 }, { 470.0, 346.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	AddRoad({ { 600.0, 583.0 }, { 596.0, 545.0 }, { 590.0, 520.0 }, { 585.0, 505.0 }, { 584.0, 490.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	//   The farm below Old Town's south-west corner, off the south road.
-	AddRoad({ { 880.0, 570.0 }, { 880.0, 513.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	//   The farm below the tea hills, off the clinic road, and the fishing hamlet on the north-east shore past the tea
-	//   factory.
-	AddRoad({ { 935.0, 1020.0 }, { 980.0, 1018.0 }, { 1040.0, 1013.0 }, { 1087.0, 1010.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	AddRoad({ { 1045.0, 1150.0 }, { 1062.0, 1138.0 }, { 1100.0, 1140.0 }, { 1145.0, 1163.0 }, { 1180.0, 1186.0 } }, 3.0, EKind::Track).End.Kind = EEnd::Pad;
-	//   The police post's drive off the fort road where that road is level with the post's apron, square on to its
-	//   middle.
-	AddRoad({ { 1150.5, 704.8 }, { 1144.0, 722.0 }, { 1140.0, 730.0 }, { 1140.0, 737.6 } }, 4.0, EKind::Local).End.Kind = EEnd::Pad;
-	//   The west island: north from its road to the lighthouse; south behind the resort to the old timber bridge, and on
-	//   from there to the rice mill.
-	AddRoad({ { 232.0, 888.0 }, { 230.0, 930.0 }, { 238.0, 970.0 }, { 248.0, 1003.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
-	AddRoad({ { 252.0, 830.0 }, { 256.0, 760.0 }, { 256.0, 700.0 }, { 252.0, 625.0 }, { Timber.At(Timber.RampStart - 12.0) }, { Timber.At(Timber.RampStart) } }, 3.5, EKind::Track);
-	AddRoad({ { 251.0, 613.0 }, { 238.0, 590.0 }, { 233.0, 565.0 }, { 232.0, 551.0 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
+	//   The port's gate, off the main road; the cantonment's road from the main road in at its east gate and down its
+	//   avenue to the parade ground.
+	AddRoad({ { 1085.0, 353.0 }, { 1085.0, 320.0 }, { 1085.0, 289.0 } }, 5.5, EKind::Local).End.Kind = EEnd::Pad;
+	//   (It climbs along the foot of the tea gardens' slope, and comes in at the gate straight along the avenue.)
+	AddRoad({ { 955.0, 1045.0 }, { 958.0, 1100.0 }, { 960.0, 1160.0 }, { 961.0, 1188.0 }, { 957.0, 1203.0 }, { 946.0, 1205.0 }, { 880.0, 1205.0 }, { 791.0, 1205.0 } },
+		5.5, EKind::Local).End.Kind = EEnd::Pad;
 
 	FinishRoads();
 
@@ -801,7 +1068,8 @@ void FIronveilMapGeography::BuildRoads()
 		// The fort's ground reaches out past its gate for the forecourt the road ends on.
 		{ On(Fort, { 1572.0, 1250.0 }), { 80.0, 62.0 }, NaturalLevel, 40.0 },
 		{ On(Port, { 1487.0, 296.0 }), { 82.0, 61.0 }, 300.f, 30.0 },
-		{ On(TeaGardens, { 1420.0, 1672.0 }), { 42.0, 32.0 }, NaturalLevel, 25.0 },
+		// The factory's terrace on the tea slope, its banks long enough to stay walkable down it.
+		{ On(TeaGardens, { 1420.0, 1672.0 }), { 42.0, 32.0 }, NaturalLevel, 45.0 },
 		{ On(TeaGardens, { 1452.0, 1742.0 }), { 24.0, 28.0 }, NaturalLevel, 34.0 },
 		{ On(Sundarbans, { 420.0, 560.0 }), { 14.0, 12.0 }, 160.f, 12.0 },
 		// The new places: the palace on its raised ground, the resort behind its beach, the quarry cut into the
@@ -819,12 +1087,12 @@ void FIronveilMapGeography::BuildRoads()
 		// The compounds (IronveilMapCompounds), the farmyards and landings trodden bare.
 		{ { 460.0, 895.0 }, { 34.0, 22.0 }, NaturalLevel, 18.0 },
 		{ { 630.0, 1295.0 }, { 26.0, 24.0 }, NaturalLevel, 16.0, 0.5f },
-		{ { 545.0, 970.0 }, { 26.0, 24.0 }, NaturalLevel, 16.0, 0.5f },
-		{ { 455.0, 668.0 }, { 26.0, 24.0 }, NaturalLevel, 16.0, 0.5f },
 		{ { 241.5, 526.0 }, { 30.0, 24.0 }, NaturalLevel, 16.0, 0.45f },
 		{ { 1100.0, 1010.0 }, { 26.0, 24.0 }, NaturalLevel, 20.0, 0.5f },
-		{ { 880.0, 500.0 }, { 26.0, 24.0 }, NaturalLevel, 16.0, 0.5f },
-		{ { 1208.0, 1190.0 }, { 28.0, 18.0 }, NaturalLevel, 28.0, 0.35f },
+		{ { 488.0, 1253.0 }, { 28.0, 18.0 }, NaturalLevel, 28.0, 0.35f },
+		// The hilltops (IronveilMapHilltops): the relay station's yard on Signal Hill, the gun post on Lookout Hill.
+		{ IronveilMapLayout::SignalHillCenter, { 23.0, 18.0 }, NaturalLevel, 12.0, 0.25f },
+		{ IronveilMapLayout::LookoutHillCenter, { 13.0, 11.0 }, NaturalLevel, 10.0, 0.3f },
 		{ { 924.0, 969.0 }, { 22.0, 18.0 }, NaturalLevel, 14.0 },
 		{ { 1140.0, 750.0 }, { 18.0, 15.0 }, NaturalLevel, 12.0 },
 		{ { 388.0, 759.0 }, { 14.0, 12.0 }, NaturalLevel, 12.0, 0.4f },
@@ -1245,82 +1513,31 @@ float FIronveilMapGeography::RawHeight(const FVector2D& P) const
 {
 	const double X = P.X;
 	const double Y = P.Y;
-	const double Inland = -SeaDistance(P);
-	// The island rises from its shores: low by the sea, about 7 m a few hundred metres inland, never quite level.
-	double Height = 60.0 + 640.0 * SmoothStep(-10.0, 200.0, Inland) + 150.0 * (Fbm(X / 300.0, Y / 300.0, 3, 1) - 0.5);
+	// The landform (MacroHeight): the low west and shores, the mid ground over the middle, the high east.
+	double Height = MacroHeight(P);
 
-	// Rolling country: broad swells and hollows 300-400 m across (about 4 m either way), smaller rises on them and a
-	// little unevenness underfoot, eased round the places so their ground is level, and on the paddies.
+	// On it, rolling country: swells and hollows 300-400 m across (a metre or two either way), folds 100-150 m across (a
+	// metre or two, enough to hide a player lying down from one standing a field away), smaller rises and a little
+	// unevenness underfoot; down the slopes, gullies and the spurs between them; knolls and broken ground on the high
+	// ground. All eased round the places so their ground is level, at the river and the coast, and on the paddies.
 	const double Relief = ReliefWeight(P, 40.0);
 	if (Relief > 0.0)
 	{
-		double Rolling = 900.0 * (Fbm(X / 360.0, Y / 360.0, 3, 21) - 0.5) + 380.0 * (Fbm(X / 120.0, Y / 120.0, 3, 22) - 0.5)
-			+ 70.0 * (Fbm(X / 30.0, Y / 30.0, 2, 23) - 0.5);
+		double Rolling = 400.0 * (Fbm(X / 360.0, Y / 360.0, 3, 21) - 0.5) + 700.0 * (Fbm(X / 120.0, Y / 120.0, 3, 22) - 0.5)
+			+ 320.0 * (Fbm(X / 55.0, Y / 55.0, 2, 25) - 0.5) + 70.0 * (Fbm(X / 30.0, Y / 30.0, 2, 23) - 0.5);
 		// Hollows stay shallower than the swells rise.
 		if (Rolling < 0.0)
 		{
 			Rolling *= 0.6;
 		}
+		// Gullies: sharp-bottomed lines where the noise crosses its middle, broad spurs between, only where the land falls.
+		const double Fall = SmoothStep(0.05, 0.16, MacroSlope(P));
+		if (Fall > 0.0)
+		{
+			Rolling += 900.0 * Fall * (FMath::Abs(2.0 * Fbm(X / 85.0, Y / 85.0, 3, 27) - 1.0) - 0.2);
+		}
+		Rolling += 300.0 * SmoothStep(3400.0, 4800.0, Height) * (Fbm(X / 32.0, Y / 32.0, 2, 29) - 0.5);
 		Height += Relief * Rolling;
-	}
-	// Single rises over the open country and the tea estate's hills.
-	const double HillWeight = ReliefWeight(P, 25.0);
-	for (const FHill& Hill : CountryHills)
-	{
-		const double Distance = FVector2D::Distance(P, Hill.Center) / Hill.Radius;
-		if (Distance < 1.0 && HillWeight > 0.0)
-		{
-			Height += HillWeight * Hill.Height * (0.5 + 0.5 * FMath::Cos(PI * Distance)) * (0.8 + 0.4 * Fbm(X / 60.0, Y / 60.0, 2, 24));
-		}
-	}
-	for (const FHill& Hill : TeaHills)
-	{
-		const double Distance = FVector2D::Distance(P, Hill.Center) / Hill.Radius;
-		if (Distance < 1.0)
-		{
-			Height += Hill.Height * (0.5 + 0.5 * FMath::Cos(PI * Distance)) * (0.85 + 0.3 * Fbm(X / 70.0, Y / 70.0, 2, 3));
-		}
-	}
-
-	// The river's plateau: the land rises toward the river on both sides, so it runs deep between high banks, and
-	// falls away again toward its mouths.
-	{
-		const double RiverEdge = FMath::Abs(X - RiverCenterX(Y)) - RiverHalfWidth(Y);
-		const double MouthFade = SmoothStep(15.0, 140.0, FMath::Min(Y - RiverSouthMouth, RiverNorthMouth - Y));
-		Height += 650.0 * (1.0 - SmoothStep(30.0, 200.0, RiverEdge)) * MouthFade;
-	}
-
-	// The palace's raised ground in the middle of the map: a broad flat top and gentle flanks.
-	Height += PalaceRise * RectangleWeight(P, IronveilMapLayout::PalaceCenter, PalaceTopHalf, PalaceFlank);
-
-	// The eastern upland along the coast: the ridge's height, falling gently west and more steeply east, roughened.
-	{
-		double Mountain = 0.0;
-		for (int32 Index = 0; Index + 1 < UE_ARRAY_COUNT(Ridge); ++Index)
-		{
-			double T = 0.0;
-			const double Distance = SegmentDistance(P, Ridge[Index].P, Ridge[Index + 1].P, T);
-			const FVector2D OnRidge = FMath::Lerp(Ridge[Index].P, Ridge[Index + 1].P, T);
-			const double Peak = FMath::Lerp(static_cast<double>(Ridge[Index].Height), static_cast<double>(Ridge[Index + 1].Height), T);
-			// West and east of the ridge blend over 40 m, so beyond its two ends (where the nearest point of the ridge is
-			// its end) the land does not step between the gentle west profile and the steep east one.
-			const double West = 0.55 * (1.0 - SmoothStep(0.0, RidgeUpper, Distance)) + 0.45 * (1.0 - SmoothStep(0.0, RidgeWest, Distance));
-			const double East = 1.0 - SmoothStep(0.0, RidgeEast, Distance);
-			const double Profile = FMath::Lerp(West, East, SmoothStep(-20.0, 20.0, P.X - OnRidge.X));
-			Mountain = FMath::Max(Mountain, Peak * Profile);
-		}
-		if (Mountain > 0.0)
-		{
-			Height += Mountain * (0.92 + 0.16 * Fbm(X / 120.0, Y / 120.0, 3, 31) + 0.2 * (Fbm(X / 45.0, Y / 45.0, 3, 37) - 0.5));
-		}
-	}
-	for (const FHill& Basin : Basins)
-	{
-		const double Distance = FVector2D::Distance(P, Basin.Center) / Basin.Radius;
-		if (Distance < 1.0)
-		{
-			Height -= Basin.Height * (0.5 + 0.5 * FMath::Cos(PI * Distance));
-		}
 	}
 
 	// The Sundarbans lie just above the water.
@@ -1517,7 +1734,15 @@ void FIronveilMapGeography::BuildHeights()
 				if (-Sea < Reach)
 				{
 					const double ShoreHeight = FMath::Lerp(FMath::Lerp(35.0, 20.0, Mangrove), 10.0, Flat);
-					const double Target = FMath::Lerp(ShoreHeight, static_cast<double>(Height), SmoothStep(0.0, Reach, -Sea));
+					double Target = FMath::Lerp(ShoreHeight, static_cast<double>(Height), SmoothStep(0.0, Reach, -Sea));
+					// A place's levelled ground near the shore (the resort, a farmyard, the hamlet) keeps its level: the beach
+					// falls away from its edge, over half its feather, instead of cutting into it.
+					double Pad = 0.0;
+					for (const FLevelledArea& Area : Levelled)
+					{
+						Pad = FMath::Max(Pad, RectangleWeight(P, Area.Center, Area.HalfSize, Area.Feather * 0.5));
+					}
+					Target = FMath::Lerp(Target, static_cast<double>(Height), Pad);
 					Height = FMath::Min(Height, static_cast<float>(Target));
 				}
 			}
@@ -1539,7 +1764,10 @@ void FIronveilMapGeography::BuildHeights()
 			const FVector2D P(-Margin + IX * GridSpacing, -Margin + IY * GridSpacing);
 			const float Height = Heights[IY * GridPoints + IX];
 			const float Slope = SlopeAt(P);
-			double Dirt = SmoothStep(0.16, 0.36, Slope);
+			// Bare earth on the steep slopes, in patches over the moderate ones and over the high ground, so no hill is
+			// all lawn (the terrain material lays rock on the steepest).
+			double Dirt = FMath::Max(SmoothStep(0.16, 0.36, Slope), SmoothStep(0.05, 0.13, Slope) * SmoothStep(0.5, 0.66, Fbm(P.X / 24.0, P.Y / 24.0, 2, 61)) * 0.6);
+			Dirt = FMath::Max(Dirt, SmoothStep(3400.0, 5000.0, static_cast<double>(Height)) * SmoothStep(0.55, 0.7, Fbm(P.X / 18.0, P.Y / 18.0, 2, 67)) * 0.45);
 			double Sand = 0.0;
 			double Mud = 0.0;
 			double Field = 0.0;

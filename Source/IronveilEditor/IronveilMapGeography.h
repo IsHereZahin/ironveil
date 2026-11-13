@@ -3,9 +3,9 @@
 #include "CoreMinimal.h"
 
 /**
- * The Bengal Delta's land and water, as functions and a heightfield: a roughly round island in the sea, an upland
- * along its east coast, a deep river with high banks cutting a small island off in the west, the land rolling
- * everywhere between.
+ * The Bengal Delta's land and water, as functions and a heightfield: a roughly round island in the sea, one landform
+ * low in the west and along the shores and rising over the middle to a ridge along its east coast, a deep river cutting
+ * a small island off in the west, the land rolling everywhere on it.
  *
  * Positions are in metres: x east from the map's west edge, y north from its south edge, (0, 0) the south-west corner
  * of the 1.5 km square. In the world, north is +X and east +Y, the map is centred on the origin, and the water lies at
@@ -177,6 +177,8 @@ public:
 	/** How far into the Sundarbans' swamp a point is (map metres): 1 inside its ragged oval, 0 Feather metres out. */
 	static double SwampWeight(const FVector2D& Map, double Feather);
 	double SeaDistance(const FVector2D& Metres) const;
+	/** Whether the shore near a point (design metres) is rock falling into the sea (the cliffs under the high ground), not a beach. */
+	bool IsRockCoast(const FVector2D& Metres) const;
 	/** Distance to the nearest river or channel centreline beyond its half-width (negative inside it), metres. */
 	double RiverDistance(const FVector2D& Metres) const;
 	/** Distance to the nearest road's edge in metres (negative on it). */

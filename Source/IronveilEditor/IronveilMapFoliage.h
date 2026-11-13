@@ -11,14 +11,14 @@ class UTexture2D;
 /**
  * The Bengal Delta's plants, made in code under ArtRoot.
  *
- * The trees, palms, bamboo, mangroves and bushes (IronveilMapTrees.cpp: BuildPlants, CrownRadius):
- * - T_BD_LeafAtlas: one painted spray per species (mango rosettes, bipinnate rain-tree shoots, hanging mast-tree and
- *   bamboo sprays, black pine needle tufts, mangrove leaves, cherry blossom, maple leaves, two bush sprays) and the
- *   palm frond, for M_BD_Leaves (masked, two-sided);
- * - T_BD_Bark<Type> and its _N normal map (roughness in the albedo's alpha) for fissured, plated, smooth, palm and
- *   bamboo bark, MI_BD_Bark<Type> instances of M_BD_Bark;
- * - each plant grown from its species' recipe: trunk, limbs, branches and twigs as continuous tubes aimed into the
- *   crown's envelope, spray cards on the outer branches, three LODs from one skeleton.
+ * The trees, palms and bushes (IronveilMapTrees.cpp: BuildPlants, CrownRadius), the map's three species and its bushes:
+ * - T_BD_LeafAtlas: one painted clump of leaves per species (the rain tree's feathery leaflets, the casuarina's hanging
+ *   needle twigs, a bush's glossy leaves, ixora flowers), solid through their middles, and the palm frond, for
+ *   M_BD_Leaves (masked, two-sided);
+ * - T_BD_Bark<Type> and its _N normal map (roughness in the albedo's alpha) for fissured, plated, smooth and palm bark,
+ *   MI_BD_Bark<Type> instances of M_BD_Bark;
+ * - each plant grown from its species' recipe: trunk, limbs and branches as continuous tubes, the crown as clumps of
+ *   leaves (a solid core under leaf cards, each lit as a ball), three LODs from one plan.
  *
  * The ground cover (here): M_BD_Grass and the clumps (short grass, tall grass, flowers, reeds) scattered at run time by
  * AIronveilGroundCover. Bark, leaves and grass all sway in one wind and the grass fades into the ground at the edge of

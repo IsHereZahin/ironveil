@@ -3,8 +3,10 @@
 #include "CoreMinimal.h"
 
 /**
- * Where the Bengal Delta's places stand on the map: a compact, roughly round island about 1.2 km across in the sea,
- * a low upland along its east coast, and a small island in the west cut off by a deep river. Each place's builder
+ * Where the Bengal Delta's places stand on the map: a compact, roughly round island about 1.2 km across in the sea, one
+ * landmass low in the west and along the shores, mid ground over the middle (Signal Hill's crest, the palace's rise, Old
+ * Town's plateau, the Lookout spur) and high in the east (a ridge along the coast, the north-east summit), and a small
+ * island in the west cut off by a deep river. Each place stands at the height of the land there. Each place's builder
  * (IronveilMapPlaces) and the ground made for it are written in the coordinates of its own design; the place is moved
  * onto the map whole, by its shift, so its streets and buildings keep their sizes and layout.
  */
@@ -31,6 +33,10 @@ namespace IronveilMapLayout
 	inline const FVector2D QuarryCenter(1240.0, 540.0);
 	/** The lighthouse on the west island's northern point. */
 	inline const FVector2D LighthouseCenter(255.0, 1022.0);
+	/** Signal Hill west of the palace, the relay station on its flat top. */
+	inline const FVector2D SignalHillCenter(560.0, 700.0);
+	/** Lookout Hill south of the palace, the old gun post on its top. */
+	inline const FVector2D LookoutHillCenter(850.0, 525.0);
 
 	/** The square the map's picture and its minimap show (map metres): the island with a little sea round it. */
 	inline const FVector2D ViewMin(100.0, 100.0);

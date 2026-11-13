@@ -4,6 +4,7 @@
 #include "IronveilMapArt.h"
 #include "IronveilMapCompounds.h"
 #include "IronveilMapFoliage.h"
+#include "IronveilMapHilltops.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapPalace.h"
@@ -132,6 +133,17 @@ namespace IronveilMapShowcaseDetail
 			Out.Add({ TEXT("Rocks"), FString::Printf(TEXT("Rock at %.1fx"), Scale), FVector2D(3.0 * Scale), [Scale](FIronveilMapKit& Kit, const FVector2D& Center)
 			{
 				Kit.Mesh(EMapMesh::Rock, FTransform(FRotator(0.f, 30.f, 0.f), Kit.Geography.GroundAt(Center, -20.f * Scale), FVector(Scale)), EMapCollision::Block, EMapCull::Prop);
+			} });
+		}
+		// The two other rock shapes the outcrops and boulder clusters mix with the first.
+		struct FRockShape { EMapMesh Kind; const TCHAR* Name; float Scale; };
+		for (const FRockShape& Shape : { FRockShape{ EMapMesh::RockSlab, TEXT("Rock slab"), 1.f }, FRockShape{ EMapMesh::RockTall, TEXT("Tall boulder"), 1.2f } })
+		{
+			const EMapMesh Kind = Shape.Kind;
+			const float Scale = Shape.Scale;
+			Out.Add({ TEXT("Rocks"), Shape.Name, FVector2D(3.2 * Scale), [Kind, Scale](FIronveilMapKit& Kit, const FVector2D& Center)
+			{
+				Kit.Mesh(Kind, FTransform(FRotator(0.f, 30.f, 0.f), Kit.Geography.GroundAt(Center, -20.f * Scale), FVector(Scale)), EMapCollision::Block, EMapCull::Prop);
 			} });
 		}
 	}
@@ -271,6 +283,7 @@ FIronveilShowcaseList IronveilMapShowcase::Items()
 	IronveilMapResort::AddShowcaseItems(Out);
 	IronveilMapQuarry::AddShowcaseItems(Out);
 	IronveilMapRiver::AddShowcaseItems(Out);
+	IronveilMapHilltops::AddShowcaseItems(Out);
 	AddPlants(Out);
 	AddLoot(Out);
 	return Out;

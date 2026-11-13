@@ -354,7 +354,7 @@ namespace IronveilMapCompoundsDetail
 		Grove(Kit, FVector2D(530.0, 395.0), 32.0, 3, Random);
 	}
 
-	/** The fishing hamlet on the east beach: a hut and fish drying on a bamboo rack. */
+	/** The fishing hamlet on the beach north of the village: a hut and fish drying on a bamboo rack. */
 	void FishingHamlet(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(8301);
@@ -591,8 +591,8 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 		JamunaGhat(Kit);
 	}
 	{
-		// On the north-east shore below the tea hills.
-		const FShift Shift(FVector2D(-202.0, 575.0));
+		// On the beach north of the village, where the land comes gently down to the sea.
+		const FShift Shift(FVector2D(-922.0, 638.0));
 		FishingHamlet(Kit);
 	}
 	Clinic(Kit);
