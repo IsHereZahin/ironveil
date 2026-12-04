@@ -25,3 +25,6 @@ Build/
 # Local, never committed: the Game Animation Sample project, the Android emulator and the APK for the phone.
 /Local/
 
+
+# Per-machine engine settings (holds the Android file server token; never commit)
+Config/User*.ini
