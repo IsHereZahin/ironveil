@@ -2130,19 +2130,19 @@ double IronveilMapFoliage::CrownRadius(EMapMesh Kind)
 	switch (Kind)
 	{
 	case EMapMesh::TreeBroad:
-	case EMapMesh::Maple: return 6.8;
-	case EMapMesh::TreeBroad2: return 5.0;
+	case EMapMesh::Maple: return 6.7;
+	case EMapMesh::TreeBroad2: return 5.3;
 	case EMapMesh::TreeBroad3: return 2.7;
 	case EMapMesh::TreeColumn2: return 1.9;
 	case EMapMesh::TreeRain:
 	case EMapMesh::Cherry: return 10.5;
 	case EMapMesh::TreeRain2: return 8.3;
-	case EMapMesh::Banyan: return 11.1;
-	case EMapMesh::Pine: return 4.8;
+	case EMapMesh::Banyan: return 11.3;
+	case EMapMesh::Pine: return 5.0;
 	case EMapMesh::Palm:
 	case EMapMesh::Palm2:
 	case EMapMesh::Mangrove: return 5.2;
-	case EMapMesh::Bamboo: return 5.9;
+	case EMapMesh::Bamboo: return 6.9;
 	case EMapMesh::Banana: return 2.6;
 	case EMapMesh::Bush2: return 1.5;
 	default: return 1.0;
