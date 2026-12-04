@@ -562,7 +562,7 @@ namespace
 		const EMapSurface Roofs[] = { EMapSurface::TinRust, EMapSurface::TinGrey, EMapSurface::TinRed, EMapSurface::TinGreen, EMapSurface::TinBlue };
 		const EMapSurface Goods[] = { EMapSurface::CanvasYellow, EMapSurface::CanvasRed, EMapSurface::PlasterMint, EMapSurface::PlasterOchre };
 
-		// The haat: a stall at the lanes' crossing, under a great rain tree.
+		// The haat: a stall at the lanes' crossing, under a great banyan.
 		struct FStall { FVector2D Center; float Yaw; };
 		const FStall Stalls[] = { { { 279.0, 1253.0 }, FaceSouth } };
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Stalls); ++Index)
@@ -586,8 +586,8 @@ namespace
 			}
 		}
 		const FVector2D BigTree(247.0, 1272.0);
-		Kit.Mesh(EMapMesh::TreeRain, FTransform(FRotator(0.f, 40.f, 0.f), Kit.Geography.GroundAt(BigTree, -15.f), FVector(1.12f)), EMapCollision::Block, EMapCull::Tree);
-		Kit.Marks.AddDot(BigTree, 9.f, TreeMark);
+		Kit.Mesh(EMapMesh::Banyan, FTransform(FRotator(0.f, 40.f, 0.f), Kit.Geography.GroundAt(BigTree, -15.f)), EMapCollision::Block, EMapCull::Tree);
+		Kit.Marks.AddDot(BigTree, 10.f, TreeMark);
 		Kit.Reserve(BigTree, FVector2D(1.5), 0.f, 0.5);
 
 		// The school: two floors round its yard.
@@ -2421,7 +2421,9 @@ namespace
 				}
 				else if (bVillage)
 				{
-					Kind = Roll < 0.05 ? EMapMesh::Bamboo : (Roll < 0.09 ? EMapMesh::TreeBroad3 : (Roll < 0.14 ? EMapMesh::Palm : (Roll < 0.18 ? EMapMesh::TreeBroad : EMapMesh::Count)));
+					// Round the homesteads: bamboo, mast trees, palms, mangoes and bananas.
+					Kind = Roll < 0.05 ? EMapMesh::Bamboo
+						: (Roll < 0.09 ? EMapMesh::TreeBroad3 : (Roll < 0.14 ? EMapMesh::Palm : (Roll < 0.18 ? EMapMesh::TreeBroad : (Roll < 0.21 ? EMapMesh::Banana : EMapMesh::Count))));
 				}
 				else if (Sea > -120.0)
 				{

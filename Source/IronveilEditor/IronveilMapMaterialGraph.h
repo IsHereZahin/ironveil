@@ -35,6 +35,13 @@ public:
 	FPin TextureParameter(FName Name, UTexture2D* Default, const FPin& UV, bool bNormalMap = false);
 	FPin TexCoord(int32 Index = 0);
 	FPin WorldPosition();
+	/** The pixel's position from the camera (cm, plain floats, not large world coordinates), for maths on the view. */
+	FPin CameraRelativePosition();
+	/**
+	 * A surface's own flat normal (pointing to either side), from how Position changes across the screen: a card's
+	 * true facing, where its vertex normals are bent for lighting. Pixel shader only.
+	 */
+	FPin FaceNormal(const FPin& Position);
 	FPin VertexNormal();
 	FPin VertexColor();
 	FPin CameraPosition();
@@ -46,6 +53,8 @@ public:
 	 */
 	FPin CustomData(FName Name, int32 Index);
 	FPin Time();
+	/** 0 .. 1, different for every instance of an instanced mesh (0.5 on a single mesh): per-plant variation. */
+	FPin PerInstanceRandom();
 	/** 1 on a two-sided material's front faces, -1 on its back faces. */
 	FPin TwoSidedSign();
 	/**
@@ -62,6 +71,8 @@ public:
 	FPin Max(const FPin& A, const FPin& B);
 	FPin Append(const FPin& A, const FPin& B);
 	FPin Dot(const FPin& A, const FPin& B);
+	FPin Cross(const FPin& A, const FPin& B);
+	FPin Normalize(const FPin& In);
 	FPin Distance(const FPin& A, const FPin& B);
 	FPin Lerp(const FPin& A, const FPin& B, const FPin& Alpha);
 	/** 1 where X >= Y, else 0. */

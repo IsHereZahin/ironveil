@@ -11,6 +11,9 @@
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionCrossProduct.h"
+#include "Materials/MaterialExpressionDDX.h"
+#include "Materials/MaterialExpressionDDY.h"
 #include "Materials/MaterialExpressionDistance.h"
 #include "Materials/MaterialExpressionDivide.h"
 #include "Materials/MaterialExpressionDotProduct.h"
@@ -19,9 +22,11 @@
 #include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMax.h"
 #include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionNormalize.h"
 #include "Materials/MaterialExpressionObjectPositionWS.h"
 #include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionPanner.h"
+#include "Materials/MaterialExpressionPerInstanceRandom.h"
 #include "Materials/MaterialExpressionPower.h"
 #include "Materials/MaterialExpressionSaturate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -122,11 +127,28 @@ FIronveilMaterialPin FIronveilMaterialGraph::TexCoord(int32 Index)
 }
 
 FIronveilMaterialPin FIronveilMaterialGraph::WorldPosition() { return { New<UMaterialExpressionWorldPosition>() }; }
+
+FIronveilMaterialPin FIronveilMaterialGraph::CameraRelativePosition()
+{
+	auto* Node = New<UMaterialExpressionWorldPosition>();
+	Node->WorldPositionShaderOffset = WPT_CameraRelative;
+	return { Node };
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::FaceNormal(const FPin& Position)
+{
+	auto* AcrossX = New<UMaterialExpressionDDX>();
+	AcrossX->Value.Connect(Position.Output, Position.Expression);
+	auto* AcrossY = New<UMaterialExpressionDDY>();
+	AcrossY->Value.Connect(Position.Output, Position.Expression);
+	return Normalize(Cross({ AcrossX }, { AcrossY }));
+}
 FIronveilMaterialPin FIronveilMaterialGraph::VertexNormal() { return { New<UMaterialExpressionVertexNormalWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::VertexColor() { return { New<UMaterialExpressionVertexColor>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::CameraPosition() { return { New<UMaterialExpressionCameraPositionWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::ObjectPosition() { return { New<UMaterialExpressionObjectPositionWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::Time() { return { New<UMaterialExpressionTime>() }; }
+FIronveilMaterialPin FIronveilMaterialGraph::PerInstanceRandom() { return { New<UMaterialExpressionPerInstanceRandom>() }; }
 
 FIronveilMaterialPin FIronveilMaterialGraph::CustomData(FName Name, int32 Index)
 {
@@ -163,6 +185,14 @@ FIronveilMaterialPin FIronveilMaterialGraph::Div(const FPin& A, const FPin& B) {
 FIronveilMaterialPin FIronveilMaterialGraph::Max(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionMax>(A, B); }
 FIronveilMaterialPin FIronveilMaterialGraph::Append(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionAppendVector>(A, B); }
 FIronveilMaterialPin FIronveilMaterialGraph::Dot(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionDotProduct>(A, B); }
+FIronveilMaterialPin FIronveilMaterialGraph::Cross(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionCrossProduct>(A, B); }
+
+FIronveilMaterialPin FIronveilMaterialGraph::Normalize(const FPin& In)
+{
+	auto* Node = New<UMaterialExpressionNormalize>();
+	Node->VectorInput.Connect(In.Output, In.Expression);
+	return { Node };
+}
 FIronveilMaterialPin FIronveilMaterialGraph::Distance(const FPin& A, const FPin& B) { return Binary<UMaterialExpressionDistance>(A, B); }
 
 FIronveilMaterialPin FIronveilMaterialGraph::Lerp(const FPin& A, const FPin& B, const FPin& Alpha)

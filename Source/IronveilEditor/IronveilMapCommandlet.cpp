@@ -358,15 +358,18 @@ namespace IronveilMapCommandletDetail
 	constexpr double PlantRowY = -52.0;
 
 	/**
-	 * Every tree, palm, bamboo, mangrove and bush in one row south of the houses, each clear of the next, on the
+	 * Every tree, palm, bamboo, banana and shrub in one row south of the houses, each clear of the next, on the
 	 * catalog's own ground: for pictures from near, middle and gameplay distances. Logs where each stands.
 	 */
 	void AddPlantRow(FIronveilMapKit& Kit, const FVector2D& Origin, float GroundHeight)
 	{
 		struct FPlant { EMapMesh Kind; const TCHAR* Name; };
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeRain, TEXT("rain tree") }, { EMapMesh::TreeRain2, TEXT("young rain tree") }, { EMapMesh::Pine, TEXT("casuarina") },
-			{ EMapMesh::Palm, TEXT("coconut palm") }, { EMapMesh::Palm2, TEXT("tall coconut palm") }, { EMapMesh::Bush, TEXT("bush") }, { EMapMesh::Bush2, TEXT("wide bush") } };
+			{ EMapMesh::TreeBroad, TEXT("mango") }, { EMapMesh::TreeBroad2, TEXT("young mango") }, { EMapMesh::TreeRain, TEXT("rain tree") },
+			{ EMapMesh::TreeRain2, TEXT("young rain tree") }, { EMapMesh::Banyan, TEXT("banyan") }, { EMapMesh::Pine, TEXT("casuarina") },
+			{ EMapMesh::TreeBroad3, TEXT("mast tree") }, { EMapMesh::TreeColumn2, TEXT("young mast tree") }, { EMapMesh::Palm, TEXT("coconut palm") },
+			{ EMapMesh::Palm2, TEXT("tall coconut palm") }, { EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Banana, TEXT("banana") }, { EMapMesh::Bush, TEXT("ixora") },
+			{ EMapMesh::Bush2, TEXT("dhol kolmi") } };
 		constexpr double Gap = 3.0;
 		double Total = 0.0;
 		for (const FPlant& Plant : Plants)
@@ -602,6 +605,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 			const int32* Refused = Kit.GetRefused().Find(Kind);
 			UE_LOG(LogIronveilContent, Display, TEXT("Map holds|%s|%d|left out %d"), *Kind, Kit.GetAllowed()[Kind], Refused ? *Refused : 0);
 		}
+		Kit.LogPlantMix();
 	}
 	// -ShowcaseOnly builds just the asset showcase (from the map's builders, the map itself not saved).
 	if (Params.Contains(TEXT("-ShowcaseOnly")))

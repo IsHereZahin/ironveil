@@ -117,8 +117,9 @@ public:
 	 */
 	bool Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
 	/**
-	 * The map's palette of plants: coconut palms, casuarinas (the pine) and rain trees, two bushes of each size; every
-	 * other kind stands as the nearest of them.
+	 * The map's palette of plants (redesigned 2026-12-04): mango, rain tree, mast tree (debdaru), casuarina (the pine),
+	 * banyan, coconut palm, bamboo, banana, and two bushes of each shrub; the garden trees and the mangrove stand as the
+	 * nearest of them.
 	 */
 	static EMapMesh ApprovedPlant(EMapMesh Kind);
 
@@ -163,6 +164,11 @@ public:
 	/** The least distance between two trees' trunks (metres). */
 	static constexpr double MinTreeGap = 7.5;
 	int32 TreeCount() const { return Trees.Num(); }
+	/**
+	 * Logs the plants placed, kind by kind ("Plant mix|kind|count|same-kind neighbour %"): how many of each, and how
+	 * often a tree's nearest neighbour is of its own kind, so a grove repeating one design shows in the log.
+	 */
+	void LogPlantMix() const;
 	/**
 	 * How far (metres) the nearest tree's trunk stands from a point (design metres), at most Reach (20 m or less), and
 	 * that tree's crown reach (0 when none is that near).
@@ -270,6 +276,7 @@ private:
 	{
 		FVector2D World;
 		float Crown;
+		EMapMesh Kind;
 	};
 	TArray<FTreeSpot> Trees;
 	TMap<FIntPoint, TArray<int32>> TreeCells;

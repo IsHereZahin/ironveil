@@ -28,3 +28,6 @@ Build/
 
 # Per-machine engine settings (holds the Android file server token; never commit)
 Config/User*.ini
+
+# A per-machine lock file; the reviewer definitions in .claude/agents are committed
+.claude/scheduled_tasks.lock

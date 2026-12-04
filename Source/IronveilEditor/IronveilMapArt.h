@@ -85,8 +85,8 @@ enum class EMapMesh : uint8
 	Hull,
 	HullOpen,
 	Umbrella,
-	/** Other trees of the same kinds, so no two neighbours are the same: a jackfruit and a tall silk-cotton among the
-	 * broadleaves, a second rain tree, a taller palm and a wider bush. */
+	/** The young of each design, so no two neighbours are the same: a young mango, a young rain tree, a taller palm, and
+	 * the second shrub (dhol kolmi beside the ixora). */
 	TreeBroad2,
 	TreeBroad3,
 	TreeRain2,
@@ -102,8 +102,9 @@ enum class EMapMesh : uint8
 	 */
 	Wedge,
 	/**
-	 * The map's big trees come in three designs, each in two sizes: the mango (TreeBroad, a young one TreeBroad2), the
-	 * rain tree (TreeRain, TreeRain2) and the tall narrow mast tree (TreeBroad3, a young one TreeColumn2).
+	 * The map's broadleaves and columns come in three designs, each in two sizes: the mango (TreeBroad, a young one
+	 * TreeBroad2), the rain tree (TreeRain, TreeRain2) and the tall narrow mast tree, debdaru (TreeBroad3, a young one
+	 * TreeColumn2). Pine is the casuarina (jhau); Bush the ixora, Bush2 the dhol kolmi.
 	 */
 	TreeColumn2,
 	/**
@@ -121,6 +122,10 @@ enum class EMapMesh : uint8
 	 */
 	RockSlab,
 	RockTall,
+	/** The bazaar's great banyan (bot), with pillar roots. */
+	Banyan,
+	/** A banana plant with its suckers and a bunch. */
+	Banana,
 	Count
 };
 

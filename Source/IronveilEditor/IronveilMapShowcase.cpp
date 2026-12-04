@@ -105,7 +105,7 @@ namespace IronveilMapShowcaseDetail
 		}
 	}
 
-	/** Every tree, palm and bush the map plants (FIronveilMapKit::ApprovedPlant), at full size. */
+	/** Every tree, palm, bamboo, banana and shrub the map plants (FIronveilMapKit::ApprovedPlant), at full size. */
 	void AddPlants(FIronveilShowcaseList& Out)
 	{
 		struct FPlant
@@ -114,8 +114,11 @@ namespace IronveilMapShowcaseDetail
 			const TCHAR* Name;
 		};
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeRain, TEXT("Rain tree") }, { EMapMesh::TreeRain2, TEXT("Young rain tree") }, { EMapMesh::Pine, TEXT("Casuarina (jhau)") },
-			{ EMapMesh::Palm, TEXT("Coconut palm") }, { EMapMesh::Palm2, TEXT("Tall coconut palm") }, { EMapMesh::Bush, TEXT("Bush") }, { EMapMesh::Bush2, TEXT("Wide bush") },
+			{ EMapMesh::TreeBroad, TEXT("Mango (aam)") }, { EMapMesh::TreeBroad2, TEXT("Young mango") }, { EMapMesh::TreeRain, TEXT("Rain tree (shirish)") },
+			{ EMapMesh::TreeRain2, TEXT("Young rain tree") }, { EMapMesh::Banyan, TEXT("Banyan (bot)") }, { EMapMesh::Pine, TEXT("Casuarina (jhau)") },
+			{ EMapMesh::TreeBroad3, TEXT("Mast tree (debdaru)") }, { EMapMesh::TreeColumn2, TEXT("Young mast tree") }, { EMapMesh::Palm, TEXT("Coconut palm") },
+			{ EMapMesh::Palm2, TEXT("Tall coconut palm") }, { EMapMesh::Bamboo, TEXT("Bamboo clump") }, { EMapMesh::Banana, TEXT("Banana plant") },
+			{ EMapMesh::Bush, TEXT("Ixora (rangan)") }, { EMapMesh::Bush2, TEXT("Wild morning glory (dhol kolmi)") },
 		};
 		for (const FPlant& Plant : Plants)
 		{
@@ -406,7 +409,10 @@ void IronveilMapShowcase::Build(FIronveilMapKit& Kit, const FPlan& Plan, const F
 		// Each object whole, as if it stood alone: the map's one-of-each counts do not carry from one to the next.
 		Kit.ResetAllowed();
 		Item.Build(Kit, Placed.Center);
-		UE_LOG(LogIronveilContent, Display, TEXT("Showcase|%s|%s|%.1f|%.1f|%.1f|%.1f"), *Item.Section, *Item.Name, Placed.Center.X, Placed.Center.Y, Item.Size.X, Item.Size.Y);
+		// Its world spot too (cm, on the ground), for cameras placed with ironveil.ViewFrom.
+		const FVector2D World = FIronveilMapGeography::ToWorld2D(Placed.Center);
+		UE_LOG(LogIronveilContent, Display, TEXT("Showcase|%s|%s|%.1f|%.1f|%.1f|%.1f|world %.0f %.0f %.0f"), *Item.Section, *Item.Name, Placed.Center.X, Placed.Center.Y, Item.Size.X,
+			Item.Size.Y, World.X, World.Y, GroundHeight);
 	}
 	// What stands by the roads on the map stands by them here: power poles, and a checkpoint on the highway.
 	if (Plan.Ground.Roads.Num() > 0)

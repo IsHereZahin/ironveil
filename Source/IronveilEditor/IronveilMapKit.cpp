@@ -138,18 +138,14 @@ bool FIronveilMapKit::Allow(const FString& Kind, int32 Limit)
 
 EMapMesh FIronveilMapKit::ApprovedPlant(EMapMesh Kind)
 {
+	// The garden trees and the mangrove are not Bengal Delta designs: the rain tree, the mango and the coconut palm
+	// stand in for them.
 	switch (Kind)
 	{
-	case EMapMesh::TreeBroad:
 	case EMapMesh::Cherry:
-	case EMapMesh::Maple:
 		return EMapMesh::TreeRain;
-	case EMapMesh::TreeBroad2:
-		return EMapMesh::TreeRain2;
-	case EMapMesh::TreeBroad3:
-	case EMapMesh::TreeColumn2:
-		return EMapMesh::Pine;
-	case EMapMesh::Bamboo:
+	case EMapMesh::Maple:
+		return EMapMesh::TreeBroad;
 	case EMapMesh::Mangrove:
 		return EMapMesh::Palm;
 	default:
@@ -176,10 +172,54 @@ bool FIronveilMapKit::Mesh(EMapMesh Kind, const FTransform& Transform, EMapColli
 	if (Cull == EMapCull::Tree)
 	{
 		const FVector2D World(Transform.GetLocation());
-		const int32 Index = Trees.Add({ World, static_cast<float>(IronveilMapFoliage::CrownRadius(Kind) * Transform.GetScale3D().X) });
+		const int32 Index = Trees.Add({ World, static_cast<float>(IronveilMapFoliage::CrownRadius(Kind) * Transform.GetScale3D().X), Kind });
 		TreeCells.FindOrAdd(FIntPoint(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm))).Add(Index);
 	}
 	return true;
+}
+
+void FIronveilMapKit::LogPlantMix() const
+{
+	TMap<EMapMesh, int32> Counts;
+	TMap<EMapMesh, int32> SameNeighbour;
+	for (int32 Index = 0; Index < Trees.Num(); ++Index)
+	{
+		const FTreeSpot& Tree = Trees[Index];
+		++Counts.FindOrAdd(Tree.Kind);
+		// The nearest other tree within the cells round this one (trees stand at least MinTreeGap apart).
+		const FIntPoint Cell(FMath::FloorToInt(Tree.World.X / TreeCellCm), FMath::FloorToInt(Tree.World.Y / TreeCellCm));
+		double Nearest = TNumericLimits<double>::Max();
+		EMapMesh NearestKind = EMapMesh::Count;
+		for (int32 DY = -1; DY <= 1; ++DY)
+		{
+			for (int32 DX = -1; DX <= 1; ++DX)
+			{
+				if (const TArray<int32>* Found = TreeCells.Find(Cell + FIntPoint(DX, DY)))
+				{
+					for (const int32 Other : *Found)
+					{
+						const double Distance = FVector2D::DistSquared(Tree.World, Trees[Other].World);
+						if (Other != Index && Distance < Nearest)
+						{
+							Nearest = Distance;
+							NearestKind = Trees[Other].Kind;
+						}
+					}
+				}
+			}
+		}
+		if (NearestKind == Tree.Kind)
+		{
+			++SameNeighbour.FindOrAdd(Tree.Kind);
+		}
+	}
+	for (const TPair<EMapMesh, int32>& Count : Counts)
+	{
+		const int32* Same = SameNeighbour.Find(Count.Key);
+		const UStaticMesh* Mesh = Art.Mesh(Count.Key);
+		UE_LOG(LogIronveilContent, Display, TEXT("Plant mix|%s|%d|same-kind neighbour %.0f%%"), Mesh ? *Mesh->GetName() : TEXT("?"), Count.Value,
+			100.0 * (Same ? *Same : 0) / FMath::Max(Count.Value, 1));
+	}
 }
 
 bool FIronveilMapKit::HasRoomForTree(const FVector2D& Metres, double Crown, double MinGap) const
