@@ -92,6 +92,8 @@ namespace IronveilUIStyle
 
 	/** Label plus an optional leading icon (0 for none). Buttons are at least MinWidth wide. */
 	UButton* MakeButton(UWidgetTree* Tree, const FText& Label, EButtonStyle Style = EButtonStyle::Secondary, TCHAR Icon = 0, float MinWidth = 300.f);
+	/** Changes the leading icon of a button MakeButton made with one; a button made without an icon is left as it is. */
+	void SetButtonIcon(UButton* Button, TCHAR Icon);
 
 	UImage* MakeImage(UWidgetTree* Tree, EIronveilUITexture Texture, const FVector2D& Size, const FLinearColor& Tint = FLinearColor::White);
 

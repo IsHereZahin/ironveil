@@ -19,6 +19,17 @@
 
 namespace
 {
+	/** A nine-slice brush from one of the generated glass textures: corners stay crisp, the middle stretches. */
+	FSlateBrush MakeGlassBrush(EIronveilUITexture Texture)
+	{
+		FSlateBrush Brush;
+		Brush.SetResourceObject(UIronveilUIResources::GetTexture(Texture));
+		Brush.ImageSize = FVector2D(64.f);
+		Brush.DrawAs = ESlateBrushDrawType::Box;
+		Brush.Margin = FMargin(0.25f);
+		return Brush;
+	}
+
 	struct FTextStyleSpec
 	{
 		EIronveilFont Font;
@@ -51,15 +62,13 @@ namespace
 		using namespace IronveilUIStyle;
 
 		const bool bPrimary = Style == EButtonStyle::Primary;
-		const FLinearColor Normal = bPrimary ? AccentColor : PanelRaisedColor;
-		const FLinearColor Hovered = Lighten(Normal, 0.1f);
-		const FLinearColor Pressed = bPrimary ? AccentPressedColor : PanelColor;
-		const float Edge = bPrimary ? 0.3f : 0.16f;
 
+		// Lit glass faces with cut corners; a touch screen has no hover, so hovered keeps the normal face.
 		FButtonStyle ButtonStyle;
-		ButtonStyle.SetNormal(MakeRoundedBrush(Normal, SmallCornerRadius, Lighten(Normal, Edge), 1.5f));
-		ButtonStyle.SetHovered(MakeRoundedBrush(Hovered, SmallCornerRadius, Lighten(Hovered, Edge), 1.5f));
-		ButtonStyle.SetPressed(MakeRoundedBrush(Pressed, SmallCornerRadius, Lighten(Pressed, Edge), 1.5f));
+		const FSlateBrush Face = MakeGlassBrush(bPrimary ? EIronveilUITexture::ButtonPrimary : EIronveilUITexture::ButtonSecondary);
+		ButtonStyle.SetNormal(Face);
+		ButtonStyle.SetHovered(Face);
+		ButtonStyle.SetPressed(MakeGlassBrush(bPrimary ? EIronveilUITexture::ButtonPrimaryPressed : EIronveilUITexture::ButtonSecondaryPressed));
 		ButtonStyle.SetDisabled(MakeRoundedBrush(PanelColor, SmallCornerRadius, Lighten(PanelColor, 0.1f), 1.f));
 		ButtonStyle.SetNormalPadding(FMargin(30.f, 14.f));
 		ButtonStyle.SetPressedPadding(FMargin(30.f, 15.f, 30.f, 13.f));
@@ -123,19 +132,8 @@ UTextBlock* IronveilUIStyle::MakeIcon(UWidgetTree* Tree, TCHAR Glyph, float Size
 UBorder* IronveilUIStyle::MakePanel(UWidgetTree* Tree, EPanelStyle Style)
 {
 	UBorder* Panel = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	switch (Style)
-	{
-	case EPanelStyle::Raised:
-		Panel->SetBrush(MakeRoundedBrush(PanelRaisedColor, SmallCornerRadius, Lighten(PanelRaisedColor, 0.12f), 1.f));
-		break;
-	case EPanelStyle::Pill:
-		Panel->SetBrush(MakeRoundedBrush(PanelColor, 0.f, Lighten(PanelColor, 0.12f), 1.f));
-		break;
-	case EPanelStyle::Card:
-	default:
-		Panel->SetBrush(MakeRoundedBrush(PanelColor, CornerRadius, Lighten(PanelColor, 0.12f), 1.f));
-		break;
-	}
+	// Top-lit glass with cut corners rather than flat fills: the depth a premium HUD has, from one texture.
+	Panel->SetBrush(MakeGlassBrush(Style == EPanelStyle::Raised ? EIronveilUITexture::PanelGlassRaised : EIronveilUITexture::PanelGlass));
 	Panel->SetPadding(FMargin(0.f));
 	return Panel;
 }
@@ -182,6 +180,18 @@ UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EBut
 		ContentSlot->SetVerticalAlignment(VAlign_Center);
 	}
 	return Button;
+}
+
+void IronveilUIStyle::SetButtonIcon(UButton* Button, TCHAR Icon)
+{
+	const USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr;
+	const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr;
+	// MakeButton puts the icon before the label; a button made without one has the label alone.
+	UTextBlock* IconText = Row && Row->GetChildrenCount() > 1 ? Cast<UTextBlock>(Row->GetChildAt(0)) : nullptr;
+	if (IconText)
+	{
+		IconText->SetText(UIronveilUIResources::GetIconText(Icon));
+	}
 }
 
 UImage* IronveilUIStyle::MakeImage(UWidgetTree* Tree, EIronveilUITexture Texture, const FVector2D& Size, const FLinearColor& Tint)

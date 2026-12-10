@@ -326,17 +326,33 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 		Title = LOCTEXT("MatchOver", "Match Over");
 		Detail = LOCTEXT("SpectatorDetail", "You join the next match.");
 	}
+	else if (Results.bVictory)
+	{
+		Title = LOCTEXT("Victory", "Victory");
+		Detail = Results.bFreeForAll ? LOCTEXT("VictoryFreeForAll", "Last one standing.") : LOCTEXT("VictoryTeam", "Your team won the match.");
+		Color = AccentColor;
+	}
+	else if (Results.bFreeForAll)
+	{
+		// Every operator for themselves has no draw: you were knocked out, or you were still standing when time ran out.
+		if (Results.bEliminated)
+		{
+			Title = LOCTEXT("Eliminated", "Eliminated");
+			Detail = LOCTEXT("EliminatedDetail", "Drop in again and outlast them.");
+			Color = DangerColor;
+		}
+		else
+		{
+			Title = LOCTEXT("TimeUp", "Time's Up");
+			Detail = LOCTEXT("TimeUpDetail", "You were still standing when the clock ran out.");
+			Color = InfoColor;
+		}
+	}
 	else if (Results.bDraw)
 	{
 		Title = LOCTEXT("Draw", "Draw");
 		Detail = LOCTEXT("DrawDetail", "No side came out ahead.");
 		Color = InfoColor;
-	}
-	else if (Results.bVictory)
-	{
-		Title = LOCTEXT("Victory", "Victory");
-		Detail = Results.bFreeForAll ? LOCTEXT("VictoryFreeForAll", "You won the match.") : LOCTEXT("VictoryTeam", "Your team won the match.");
-		Color = AccentColor;
 	}
 	else
 	{
@@ -447,7 +463,8 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 	SetButtonShown(SummaryButton, bResults && bResultsShowScoreboard);
 	// The settings screen has its own Done button and nothing else.
 	SetButtonShown(MainMenuButton, IsInteractive() && Screen != EScreen::Settings);
-	SetButtonShown(QuitButton, IsInteractive() && Screen != EScreen::Settings);
+	// Phones have no desktop to quit to; the system's own home and back gestures leave the app.
+	SetButtonShown(QuitButton, IsInteractive() && Screen != EScreen::Settings && !PLATFORM_ANDROID && !PLATFORM_IOS);
 
 	if (bChanged)
 	{

@@ -590,6 +590,11 @@ void UBagScreenWidget::UpdateActionBar()
 	DropLabel->SetText(Item ? FText::Format(LOCTEXT("DropStep", "Drops {0} at a time"), FMath::Min(Item->DropStep, Item->Count))
 		: FText::GetEmpty());
 	UseButton->SetVisibility(Item && Item->bUsable ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	if (Item && Item->bUsable && Item->Icon != 0)
+	{
+		// The item's own picture on Use: a grenade is not used with a first-aid icon.
+		IronveilUIStyle::SetButtonIcon(UseButton, Item->Icon);
+	}
 	const ESlateVisibility DropVisibility = Item ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
 	DropButton->SetVisibility(DropVisibility);
 	DropAllButton->SetVisibility(DropVisibility);

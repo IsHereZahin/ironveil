@@ -15,6 +15,9 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/Texture2D.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 #include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
 #include "World/IronveilMapInfo.h"
@@ -85,6 +88,31 @@ namespace
 		Brush.DrawAs = ESlateBrushDrawType::Image;
 		Brush.SetUVRegion(UVRegion);
 		return Brush;
+	}
+
+	/** Room kept round each place name, and between the names and the frame (clear of the grid's letters and numbers). */
+	constexpr float LabelPadding = 4.f;
+	constexpr float LabelFrameMargin = 30.f;
+
+	/** A label's drawn size in layout units, from the font itself. */
+	FVector2D MeasureMapLabel(const FString& Words, const FSlateFontInfo& Font)
+	{
+		if (!FSlateApplication::IsInitialized())
+		{
+			return FVector2D(Words.Len() * Font.Size * 0.6f, Font.Size * 1.4f);
+		}
+		return FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Words, Font);
+	}
+
+	/** Moves a label's centre so the whole label lies inside the map, off the grid's letters and numbers. */
+	FVector2D ClampInsideMap(const FVector2D& Center, const FVector2D& Size)
+	{
+		const FVector2D Half = Size * 0.5f;
+		const float Low = LabelFrameMargin;
+		const float High = FullMapSize - LabelFrameMargin * 0.5f;
+		return FVector2D(
+			FMath::Clamp(Center.X, Low + Half.X, FMath::Max(Low + Half.X, High - Half.X)),
+			FMath::Clamp(Center.Y, Low + Half.Y, FMath::Max(Low + Half.Y, High - Half.Y)));
 	}
 
 	void MapShadowed(UTextBlock* Text)
@@ -449,27 +477,74 @@ void UFullMapWidget::SetMap(const AIronveilMapInfo* Info)
 		NumberSlot->SetAlignment(FVector2D(0.f, 0.5f));
 		NumberSlot->SetPosition(FVector2D(8.f, (Index + 0.5f) * Cell));
 	}
-	for (const FIronveilMapPlace& Place : Info->Places)
+	// Place names: the big places first, then the small ones, each kept inside the frame and clear of every name
+	// already placed. Unplaced, names ran into each other ("Tailoring Workshop" over "BRICK FIELDS") and off the edge.
+	TArray<FBox2D> Taken;
+	for (const bool bMajorPass : { true, false })
 	{
-		// Long names (Ship-Breaking Yard) go on two lines, so neighbouring names do not run into each other.
-		FString Words = Place.Name.ToString();
-		if (Words.Len() > 12)
+		for (const FIronveilMapPlace& Place : Info->Places)
 		{
-			int32 Space = INDEX_NONE;
-			Words.FindLastChar(TEXT(' '), Space);
-			if (Space != INDEX_NONE)
+			if (Place.bMajor == bMajorPass)
 			{
-				Words[Space] = TEXT('\n');
+				AddPlaceLabel(Place, Taken);
 			}
 		}
-		UTextBlock* Name = MakeText(WidgetTree, FText::FromString(Words), Place.bMajor ? ETextStyle::Heading : ETextStyle::Label, TextColor);
-		Name->SetJustification(ETextJustify::Center);
-		MapShadowed(Name);
-		UCanvasPanelSlot* NameSlot = Labels->AddChildToCanvas(Name);
-		NameSlot->SetAutoSize(true);
-		NameSlot->SetAlignment(FVector2D(0.5f));
-		NameSlot->SetPosition(ToMap(FVector(Place.Location, 0.f)));
 	}
+}
+
+void UFullMapWidget::AddPlaceLabel(const FIronveilMapPlace& Place, TArray<FBox2D>& Taken)
+{
+	using namespace IronveilUIStyle;
+
+	// Long names (Ship-Breaking Yard) go on two lines.
+	FString Words = Place.Name.ToString();
+	if (Words.Len() > 12)
+	{
+		int32 Space = INDEX_NONE;
+		Words.FindLastChar(TEXT(' '), Space);
+		if (Space != INDEX_NONE)
+		{
+			Words[Space] = TEXT('\n');
+		}
+	}
+	const ETextStyle Style = Place.bMajor ? ETextStyle::Heading : ETextStyle::Label;
+	const FVector2D Size = MeasureMapLabel(Place.bMajor ? Words.ToUpper() : Words, GetFont(Style)) + FVector2D(LabelPadding * 2.f);
+	const FVector2D Anchor = ToMap(FVector(Place.Location, 0.f));
+
+	// Its own spot first, then a step above, below and to either side, then two steps up and down.
+	const float Step = Size.Y * 0.75f;
+	const FVector2D Tries[] = { { 0.f, 0.f }, { 0.f, -Step }, { 0.f, Step }, { Size.X * 0.4f, 0.f }, { -Size.X * 0.4f, 0.f },
+		{ 0.f, -Step * 2.f }, { 0.f, Step * 2.f } };
+	TOptional<FVector2D> Chosen;
+	for (const FVector2D& Try : Tries)
+	{
+		const FVector2D Center = ClampInsideMap(Anchor + Try, Size);
+		const FBox2D Box(Center - Size * 0.5f, Center + Size * 0.5f);
+		if (!Taken.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); }))
+		{
+			Chosen = Center;
+			Taken.Add(Box);
+			break;
+		}
+	}
+	if (!Chosen.IsSet())
+	{
+		if (!Place.bMajor)
+		{
+			// A small place with no room is left off rather than drawn over a bigger one.
+			return;
+		}
+		Chosen = ClampInsideMap(Anchor, Size);
+		Taken.Add(FBox2D(Chosen.GetValue() - Size * 0.5f, Chosen.GetValue() + Size * 0.5f));
+	}
+
+	UTextBlock* Name = MakeText(WidgetTree, FText::FromString(Words), Style, TextColor);
+	Name->SetJustification(ETextJustify::Center);
+	MapShadowed(Name);
+	UCanvasPanelSlot* NameSlot = Labels->AddChildToCanvas(Name);
+	NameSlot->SetAutoSize(true);
+	NameSlot->SetAlignment(FVector2D(0.5f));
+	NameSlot->SetPosition(Chosen.GetValue());
 }
 
 void UFullMapWidget::Refresh(const FMapView& View)

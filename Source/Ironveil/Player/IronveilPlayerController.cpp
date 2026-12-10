@@ -22,6 +22,7 @@
 #include "Weapons/ThrowComponent.h"
 #include "Weapons/WeaponDefinition.h"
 #include "TimerManager.h"
+#include "UI/FrontendHUD.h"
 #include "UI/IronveilHUD.h"
 
 namespace
@@ -193,6 +194,8 @@ void AIronveilPlayerController::AcknowledgePossession(APawn* P)
 {
 	Super::AcknowledgePossession(P);
 	SendLootPreferences();
+	// The engine names a player after the device ("localhost-…", "DESKTOP-…"); the match shows the lobby's callsign.
+	ServerChangeName(AFrontendHUD::MakeCallsign().ToString());
 	ScheduleTestCommands();
 }
 

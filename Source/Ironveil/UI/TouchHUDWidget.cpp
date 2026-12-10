@@ -65,6 +65,9 @@ namespace
 	constexpr float TouchWeaponBarGap = 10.f;
 	const FVector2D TouchVitalsAnchor(0.5f, 0.935f);
 	constexpr float TouchVitalsBarWidth = 470.f;
+	/** Health is the most-read number in a fight: a solid bar and a large figure, not a hairline. */
+	constexpr float TouchHealthBarHeight = 12.f;
+	constexpr float TouchHealthNumberWidth = 58.f;
 	constexpr float TouchGearChipHeight = 34.f;
 	/** Health this low turns the strip's number and bar red. */
 	constexpr float TouchLowHealthFraction = 0.3f;
@@ -346,6 +349,12 @@ void UTouchButtonWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 	}
 }
 
+void UTouchButtonWidget::SetPrimary(bool bInPrimary)
+{
+	bPrimary = bInPrimary;
+	ApplyLook();
+}
+
 void UTouchButtonWidget::ApplyLook()
 {
 	using namespace IronveilUIStyle;
@@ -354,6 +363,8 @@ void UTouchButtonWidget::ApplyLook()
 	{
 		// The brush keeps its size; only the art changes.
 		Disc->SetBrushFromTexture(UIronveilUIResources::GetTexture(IsHeld() ? EIronveilUITexture::TouchDiscPressed : EIronveilUITexture::TouchDisc));
+		// The white rim takes the accent's warmth and the dark face a hint of it.
+		Disc->SetColorAndOpacity(bPrimary ? FLinearColor(1.f, 0.72f, 0.32f, 1.f) : FLinearColor::White);
 	}
 	SetWidgetShown(ToggleRing, bToggled);
 	const FSlateColor ContentColor(bToggled ? AccentColor : TextColor);
@@ -767,6 +778,8 @@ void UTouchHUDWidget::BuildLayout()
 	BindAction(FireButton, EIronveilTouchAction::Fire, /*bAimsWhileHeld*/ true);
 	LeftFireButton = AddButton(Canvas, IronveilIcons::Fire, TouchLeftFireSpot.Anchor, TouchLeftFireSpot.Diameter);
 	BindAction(LeftFireButton, EIronveilTouchAction::Fire, /*bAimsWhileHeld*/ true);
+	FireButton->SetPrimary(true);
+	LeftFireButton->SetPrimary(true);
 
 	ScopeButton = AddButton(Canvas, IronveilIcons::Scope, TouchScopeSpot.Anchor, TouchScopeSpot.Diameter);
 	BindAction(ScopeButton, EIronveilTouchAction::Scope);
@@ -897,13 +910,14 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 	UHorizontalBoxSlot* HeartSlot = HealthRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Health, 18.f, TextColor));
 	HeartSlot->SetVerticalAlignment(VAlign_Center);
 	HeartSlot->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
-	HealthNumber = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
+	HealthNumber = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, TextColor);
 	HealthNumber->SetShadowOffset(FVector2D(1.f));
 	HealthNumber->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.7f));
-	UHorizontalBoxSlot* NumberSlot = HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthNumber, FVector2D(44.f, 24.f)));
+	UHorizontalBoxSlot* NumberSlot = HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthNumber, FVector2D(TouchHealthNumberWidth, TouchHealthBarHeight * 2.6f)));
 	NumberSlot->SetVerticalAlignment(VAlign_Center);
 	HealthBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
-	StyleProgressBar(HealthBar);
+	// A dark track under the fill, so the bar reads over bright ground and sky alike.
+	StyleProgressBar(HealthBar, FLinearColor(0.f, 0.f, 0.f, 0.62f));
 	HealthBar->SetFillColorAndOpacity(TextColor);
 	// Cut into four segments, as a soldier's HUD reads health at a glance.
 	UOverlay* HealthTrack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
@@ -918,13 +932,13 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 		Segments->AddChildToHorizontalBox(Gap)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		if (Segment + 1 < HealthSegments)
 		{
-			Segments->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, MakeFill(WidgetTree, FLinearColor(0.f, 0.f, 0.f, 0.75f)), FVector2D(2.f, 8.f)));
+			Segments->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, MakeFill(WidgetTree, FLinearColor(0.f, 0.f, 0.f, 0.8f)), FVector2D(3.f, TouchHealthBarHeight)));
 		}
 	}
 	UOverlaySlot* SegmentsSlot = HealthTrack->AddChildToOverlay(Segments);
 	SegmentsSlot->SetHorizontalAlignment(HAlign_Fill);
 	SegmentsSlot->SetVerticalAlignment(VAlign_Fill);
-	HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthTrack, FVector2D(TouchVitalsBarWidth, 8.f)))->SetVerticalAlignment(VAlign_Center);
+	HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthTrack, FVector2D(TouchVitalsBarWidth, TouchHealthBarHeight)))->SetVerticalAlignment(VAlign_Center);
 	Vitals->AddChildToVerticalBox(HealthRow);
 	auto AddThinBar = [this, Vitals](const FLinearColor& Color) -> UProgressBar*
 	{
@@ -964,9 +978,9 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	}
 	SetWidgetShown(Stick, bAlive, ESlateVisibility::Visible);
 
-	// Fire and scope stay while dead: they pick who to watch.
-	FireButton->SetShown(true);
-	ScopeButton->SetShown(true);
+	// Dead, the arrows beside the spectator panel pick who to watch: a fire button on a death screen reads as a bug.
+	FireButton->SetShown(bAlive);
+	ScopeButton->SetShown(bAlive);
 	ScopeButton->SetToggled(bAlive && Data.bAiming);
 	LeftFireButton->SetShown(bAlive && (!Controller || Controller->GetControlSettings().bLeftFireButton));
 

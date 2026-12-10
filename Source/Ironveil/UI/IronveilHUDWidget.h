@@ -185,7 +185,8 @@ public:
 	void ShowDamageNumber(const FVector& WorldLocation, float Amount, bool bHeadshot, bool bKilled);
 	void ShowDamageTaken();
 	void AddFeedEntry(const FIronveilFeedEntry& Entry);
-	void ShowCenterMessage(const FText& Message, const FLinearColor& Color);
+	/** The big centre callout for the player's own kills, knock-downs and death: an icon badge, an eyebrow and a headline. */
+	void ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, const FText& Headline, const FLinearColor& Color);
 
 	/** The in-match scoreboard, over the middle of the screen. */
 	void SetScoreboardVisible(bool bVisible);
@@ -282,6 +283,9 @@ private:
 	TObjectPtr<UTextBlock> KillsText;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> KillsCaption;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UWidget> KillsPill;
 
 	/** Time left in the match, beside the alive count; hidden when the match has no limit. */
@@ -364,6 +368,10 @@ private:
 		/** Spreads numbers from quick shots apart so they do not cover each other. */
 		FVector2D Offset = FVector2D::ZeroVector;
 		float Age = 0.f;
+		/** Time since the last hit added to this number; the pop restarts from it on every hit. */
+		float PunchAge = 0.f;
+		/** Damage of every hit merged into this number. */
+		float Total = 0.f;
 		float PeakScale = 1.f;
 		bool bHeadshot = false;
 		bool bActive = false;
@@ -374,8 +382,22 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBorder>> HitMarkerTicks;
 
+	/** The line that sweeps out under the callout's headline. */
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> CenterStripe;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CenterEyebrow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CenterIcon;
+
+	/** The callout badge's diamond, tinted with the event's colour. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> CenterBadge;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> CenterBadgeBox;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HealthIcon;

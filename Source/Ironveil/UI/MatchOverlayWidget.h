@@ -31,6 +31,8 @@ struct FMatchResultsView
 	/** False for someone who joined mid-match and only watched. */
 	bool bParticipant = true;
 	bool bFreeForAll = false;
+	/** This player was knocked out before the end (not standing when the match finished). */
+	bool bEliminated = false;
 	/** This player may start the next match (standalone, or the listen-server host). */
 	bool bCanRestart = true;
 	/** A listen-server client: the host starts the next match. */

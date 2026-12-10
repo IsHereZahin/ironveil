@@ -5,6 +5,7 @@
 #include "MapWidgets.generated.h"
 
 class AIronveilMapInfo;
+struct FIronveilMapPlace;
 class UButton;
 class UCanvasPanel;
 class UCanvasPanelSlot;
@@ -110,6 +111,8 @@ private:
 	void BuildLayout();
 	/** Where a world location falls on the map square, in layout units from its top left corner. */
 	FVector2D ToMap(const FVector& World) const;
+	/** Adds one place name where it fits: inside the frame and clear of the boxes in Taken, which it then joins. */
+	void AddPlaceLabel(const FIronveilMapPlace& Place, TArray<FBox2D>& Taken);
 
 	UFUNCTION()
 	void HandleCloseClicked();

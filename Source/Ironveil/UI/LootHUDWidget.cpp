@@ -20,7 +20,8 @@
 // A named namespace: the module builds in unity mode, where other files keep helpers of the same names.
 namespace IronveilLootHUDDetail
 {
-	constexpr float NearbyRowWidth = 350.f;
+	// Wide enough for an item's second line ("Carries 2x · yours is as good") without cutting it off.
+	constexpr float NearbyRowWidth = 430.f;
 	constexpr float NearbyRowHeight = 50.f;
 	constexpr float NearbyTileSize = 40.f;
 	constexpr float ToastSeconds = 2.8f;

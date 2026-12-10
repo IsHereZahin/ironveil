@@ -34,9 +34,17 @@ namespace
 	constexpr float DamageFlashMaxOpacity = 0.45f;
 	constexpr float DamageIndicatorDuration = 1.6f;
 	constexpr float LowHealthFraction = 0.3f;
-	constexpr float CenterMessageDuration = 2.5f;
+	constexpr float CenterMessageDuration = 2.8f;
 	constexpr float CenterMessageFadeTime = 0.5f;
-	constexpr float CenterMessageIntroTime = 0.35f;
+	/** The callout lands big and settles: a short punch, then the badge pops and the line sweeps out. */
+	constexpr float CallOutPunchTime = 0.22f;
+	constexpr float CallOutPunchScale = 1.35f;
+	constexpr float CallOutBadgeDelay = 0.08f;
+	constexpr float CallOutBadgePopTime = 0.3f;
+	constexpr float CallOutSweepDelay = 0.12f;
+	constexpr float CallOutSweepTime = 0.4f;
+	constexpr float CallOutBadgeSize = 72.f;
+	constexpr float CallOutDiamondSize = 50.f;
 	constexpr float CrosshairBaseGap = 7.f;
 	constexpr float CrosshairPixelsPerDegree = 8.f;
 	constexpr float CrosshairBarLength = 11.f;
@@ -51,7 +59,7 @@ namespace
 	/** The match timer turns to the danger colour for the last stretch. */
 	constexpr int32 TimerWarningSeconds = 30;
 
-	// Damage numbers: each shot's damage pops up where it hit, rises and fades.
+	// Damage numbers: a burst's damage adds up where it hit, then rises and fades once the burst ends.
 	constexpr int32 DamageNumberPoolSize = 12;
 	constexpr float DamageNumberLifetime = 0.9f;
 	constexpr float DamageNumberPopTime = 0.12f;
@@ -60,6 +68,10 @@ namespace
 	constexpr float DamageNumberFontSize = 30.f;
 	/** Headshot numbers are drawn this much larger, so the hit zone reads at a glance as well as by colour. */
 	constexpr float DamageNumberHeadScale = 1.2f;
+	/** A hit this soon after the last one on the same target adds to its number instead of starting a new one. */
+	constexpr float DamageNumberMergeWindow = 0.55f;
+	/** How close two hits must land (cm) to count as the same target: one body, not the next player over. */
+	constexpr float DamageNumberMergeDistance = 150.f;
 	const FLinearColor HeadshotNumberColor = FLinearColor::FromSRGBColor(FColor(236, 54, 42));
 	const FLinearColor BodyNumberColor = FLinearColor::FromSRGBColor(FColor(244, 204, 64));
 	/** The crosshair on an enemy, and the hit marker for a headshot or a kill. */
@@ -162,18 +174,44 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
 
-	// Centre banner: an accent stripe and a message, under the alive count.
+	// Centre callout for the player's own kills, knock-downs and death, under the alive count: a diamond badge with
+	// the event's icon, a coloured eyebrow, the name as a headline and a line that sweeps out under it.
 	UBorder* Banner = MakePanel(WidgetTree, EPanelStyle::Card);
+	Banner->SetPadding(FMargin(16.f, 12.f, 34.f, 14.f));
 	UHorizontalBox* BannerRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Banner->SetContent(BannerRow);
-	CenterStripe = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	CenterStripe->SetBrush(FSlateRoundedBoxBrush(AccentColor, FVector4(CornerRadius, 0.f, 0.f, CornerRadius)));
-	UHorizontalBoxSlot* StripeSlot = BannerRow->AddChildToHorizontalBox(MakeSized(WidgetTree, CenterStripe, FVector2D(6.f, 58.f)));
-	StripeSlot->SetVerticalAlignment(VAlign_Fill);
-	CenterMessage = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
-	UHorizontalBoxSlot* MessageSlot = BannerRow->AddChildToHorizontalBox(CenterMessage);
-	MessageSlot->SetVerticalAlignment(VAlign_Center);
-	MessageSlot->SetPadding(FMargin(20.f, 0.f, 26.f, 0.f));
+
+	UOverlay* Badge = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	CenterBadge = MakeFill(WidgetTree, AccentColor);
+	USizeBox* Diamond = MakeSized(WidgetTree, CenterBadge, FVector2D(CallOutDiamondSize));
+	Diamond->SetRenderTransformPivot(FVector2D(0.5f));
+	Diamond->SetRenderTransformAngle(45.f);
+	UOverlaySlot* DiamondSlot = Badge->AddChildToOverlay(Diamond);
+	DiamondSlot->SetHorizontalAlignment(HAlign_Center);
+	DiamondSlot->SetVerticalAlignment(VAlign_Center);
+	CenterIcon = MakeIcon(WidgetTree, IronveilIcons::Kill, 34.f, OnAccentColor);
+	CenterIcon->SetShadowColorAndOpacity(FLinearColor::Transparent);
+	UOverlaySlot* IconSlot = Badge->AddChildToOverlay(CenterIcon);
+	IconSlot->SetHorizontalAlignment(HAlign_Center);
+	IconSlot->SetVerticalAlignment(VAlign_Center);
+	CenterBadgeBox = MakeSized(WidgetTree, Badge, FVector2D(CallOutBadgeSize));
+	CenterBadgeBox->SetRenderTransformPivot(FVector2D(0.5f));
+	BannerRow->AddChildToHorizontalBox(CenterBadgeBox)->SetVerticalAlignment(VAlign_Center);
+
+	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	CenterEyebrow = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, AccentColor);
+	Words->AddChildToVerticalBox(CenterEyebrow);
+	CenterMessage = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Title);
+	Words->AddChildToVerticalBox(CenterMessage)->SetPadding(FMargin(0.f, -2.f, 0.f, 4.f));
+	CenterStripe = MakeFill(WidgetTree, AccentColor);
+	CenterStripe->SetRenderTransformPivot(FVector2D(0.f, 0.5f));
+	USizeBox* StripeBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	StripeBox->SetHeightOverride(3.f);
+	StripeBox->SetContent(CenterStripe);
+	Words->AddChildToVerticalBox(StripeBox)->SetHorizontalAlignment(HAlign_Fill);
+	UHorizontalBoxSlot* WordsSlot = BannerRow->AddChildToHorizontalBox(Words);
+	WordsSlot->SetVerticalAlignment(VAlign_Center);
+	WordsSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
 	CenterBanner = Banner;
 	AddToCanvas(Content, Banner, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 150.f));
 	Banner->SetRenderTransformPivot(FVector2D(0.5f));
@@ -217,7 +255,8 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	SkullSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
 	KillsText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
 	KillsRow->AddChildToHorizontalBox(KillsText)->SetVerticalAlignment(VAlign_Center);
-	UHorizontalBoxSlot* KillsCaptionSlot = KillsRow->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Kills", "Kills"), ETextStyle::Caption, MutedTextColor));
+	KillsCaption = MakeText(WidgetTree, LOCTEXT("Kills", "Kills"), ETextStyle::Caption, MutedTextColor);
+	UHorizontalBoxSlot* KillsCaptionSlot = KillsRow->AddChildToHorizontalBox(KillsCaption);
 	KillsCaptionSlot->SetVerticalAlignment(VAlign_Center);
 	KillsCaptionSlot->SetPadding(FMargin(10.f, 2.f, 0.f, 0.f));
 	KillsPill = NewKillsPill;
@@ -241,9 +280,10 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AddToCanvas(Content, SpectatePanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -ScreenMargin));
 	SpectatePanel->SetVisibility(ESlateVisibility::Collapsed);
 
-	// Added last so it draws over everything else.
+	// Added last so it draws over everything else. It hangs from just under the compass: centred, a full 16-player
+	// list reached down onto the weapon cards and the spectator panel.
 	Scoreboard = WidgetTree->ConstructWidget<UScoreboardWidget>(UScoreboardWidget::StaticClass(), TEXT("Scoreboard"));
-	AddToCanvas(Content, Scoreboard, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	AddToCanvas(Content, Scoreboard, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, 112.f));
 	Scoreboard->SetVisibility(ESlateVisibility::Collapsed);
 }
 
@@ -624,6 +664,10 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	if (KillsText)
 	{
 		KillsText->SetText(FText::AsNumber(Data.Kills));
+		if (KillsCaption)
+		{
+			KillsCaption->SetText(Data.Kills == 1 ? LOCTEXT("Kill", "Kill") : LOCTEXT("Kills", "Kills"));
+		}
 	}
 	UpdateMatchTimer(Data.MatchSecondsRemaining);
 	UpdateSpectating(Data);
@@ -1032,6 +1076,27 @@ void UIronveilHUDWidget::ShowDamageNumber(const FVector& WorldLocation, float Am
 		return;
 	}
 
+	// A burst on one target adds up into one number that stays on the target and punches with every hit. Separate
+	// numbers per bullet piled into an unreadable clump ("2220 20") at automatic fire rates.
+	for (int32 Index = 0; Index < DamageNumbers.Num(); ++Index)
+	{
+		FDamageNumberState& Existing = DamageNumbers[Index];
+		if (Existing.bActive && Existing.PunchAge < DamageNumberMergeWindow
+			&& FVector::DistSquared(Existing.WorldLocation, WorldLocation) < FMath::Square(DamageNumberMergeDistance))
+		{
+			Existing.Total += Amount;
+			Existing.PunchAge = 0.f;
+			// The rise waits until the burst ends, so the number does not crawl away while hits still land.
+			Existing.Age = FMath::Min(Existing.Age, DamageNumberPopTime);
+			Existing.bHeadshot |= bHeadshot;
+			Existing.PeakScale = bKilled ? 1.9f : (Existing.bHeadshot ? 1.5f : 1.3f);
+			UTextBlock* Merged = DamageNumberTexts[Index];
+			Merged->SetText(FText::AsNumber(FMath::Max(1, FMath::RoundToInt(Existing.Total))));
+			Merged->SetColorAndOpacity(FSlateColor(Existing.bHeadshot ? HeadshotNumberColor : BodyNumberColor));
+			return;
+		}
+	}
+
 	// A free slot, else the oldest number gives way.
 	int32 Chosen = 0;
 	for (int32 Index = 0; Index < DamageNumbers.Num(); ++Index)
@@ -1053,6 +1118,8 @@ void UIronveilHUDWidget::ShowDamageNumber(const FVector& WorldLocation, float Am
 	State.WorldLocation = WorldLocation;
 	State.Offset = FVector2D(((Sequence % 5) - 2) * 18.f, -18.f - ((Sequence / 5) % 3) * 12.f);
 	State.Age = 0.f;
+	State.PunchAge = 0.f;
+	State.Total = Amount;
 	State.PeakScale = bKilled ? 1.9f : (bHeadshot ? 1.7f : 1.45f);
 	State.bHeadshot = bHeadshot;
 	State.bActive = true;
@@ -1075,6 +1142,7 @@ void UIronveilHUDWidget::UpdateDamageNumbers(float DeltaSeconds)
 		}
 		UTextBlock* Number = DamageNumberTexts[Index];
 		State.Age += DeltaSeconds;
+		State.PunchAge += DeltaSeconds;
 		FVector2D Position;
 		const bool bOnScreen = Player && UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, State.WorldLocation, Position, /*bPlayerViewportRelative*/ false);
 		if (State.Age >= DamageNumberLifetime)
@@ -1091,7 +1159,7 @@ void UIronveilHUDWidget::UpdateDamageNumbers(float DeltaSeconds)
 
 		// Pops in large, settles, drifts up and fades at the end.
 		const float Life = State.Age / DamageNumberLifetime;
-		const float Settle = IronveilUIMotion::EaseOutCubic(FMath::Clamp(State.Age / DamageNumberPopTime, 0.f, 1.f));
+		const float Settle = IronveilUIMotion::EaseOutCubic(FMath::Clamp(State.PunchAge / DamageNumberPopTime, 0.f, 1.f));
 		const float Scale = FMath::Lerp(State.PeakScale, 1.f, Settle) * (State.bHeadshot ? DamageNumberHeadScale : 1.f);
 		DamageNumberSlots[Index]->SetPosition(Position + State.Offset - FVector2D(0.f, DamageNumberRise * IronveilUIMotion::EaseOutCubic(Life)));
 		Number->SetRenderScale(FVector2D(Scale));
@@ -1107,15 +1175,27 @@ void UIronveilHUDWidget::ShowDamageTaken()
 	GhostHoldTimeLeft = GhostHoldSeconds;
 }
 
-void UIronveilHUDWidget::ShowCenterMessage(const FText& Message, const FLinearColor& Color)
+void UIronveilHUDWidget::ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, const FText& Headline, const FLinearColor& Color)
 {
 	if (!CenterMessage)
 	{
 		return;
 	}
 
-	CenterMessage->SetText(Message);
-	CenterMessage->SetColorAndOpacity(FSlateColor(Color));
+	CenterMessage->SetText(Headline);
+	if (CenterEyebrow)
+	{
+		CenterEyebrow->SetText(Eyebrow);
+		CenterEyebrow->SetColorAndOpacity(FSlateColor(Color));
+	}
+	if (CenterIcon)
+	{
+		CenterIcon->SetText(UIronveilUIResources::GetIconText(Icon));
+	}
+	if (CenterBadge)
+	{
+		CenterBadge->SetBrushColor(Color);
+	}
 	if (CenterStripe)
 	{
 		CenterStripe->SetBrushColor(Color);
@@ -1246,7 +1326,17 @@ void UIronveilHUDWidget::UpdateTransientEffects(const FIronveilHUDViewData& Data
 		const float FadeOut = FMath::Clamp(CenterMessageTimeLeft / CenterMessageFadeTime, 0.f, 1.f);
 		CenterBanner->SetRenderOpacity(FadeIn * FadeOut);
 		CenterBanner->SetVisibility(CenterMessageTimeLeft > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
-		CenterBanner->SetRenderScale(FVector2D(FMath::Lerp(0.85f, 1.f, IronveilUIMotion::EaseOutBack(Elapsed / CenterMessageIntroTime))));
+		CenterBanner->SetRenderScale(FVector2D(FMath::Lerp(CallOutPunchScale, 1.f, IronveilUIMotion::EaseOutCubic(Elapsed / CallOutPunchTime))));
+		if (CenterBadgeBox)
+		{
+			const float BadgeAlpha = IronveilUIMotion::EaseOutBack((Elapsed - CallOutBadgeDelay) / CallOutBadgePopTime);
+			CenterBadgeBox->SetRenderScale(FVector2D(FMath::Lerp(0.4f, 1.f, BadgeAlpha)));
+		}
+		if (CenterStripe)
+		{
+			const float SweepAlpha = IronveilUIMotion::EaseOutCubic((Elapsed - CallOutSweepDelay) / CallOutSweepTime);
+			CenterStripe->SetRenderScale(FVector2D(FMath::Max(SweepAlpha, 0.001f), 1.f));
+		}
 	}
 }
 

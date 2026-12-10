@@ -34,6 +34,9 @@ public:
 	/** Development checks drive the lobby through this (the ironveil.Lobby console command). */
 	void RunTestAction(const TArray<FString>& Args);
 
+	/** The player's name in the lobby, and in the match (the player controller sends it to the server). */
+	static FText MakeCallsign();
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -50,7 +53,6 @@ private:
 	/** Finds the lobby's spots and stands the hero on the stage; false on a map without them. */
 	bool SetUpLobbyScene();
 	const FIronveilPlayableMap* GetChosenMap() const;
-	static FText MakeCallsign();
 
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
 	TSubclassOf<UMainMenuWidget> MainMenuWidgetClass;

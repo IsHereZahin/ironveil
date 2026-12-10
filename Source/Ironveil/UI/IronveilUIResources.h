@@ -39,6 +39,14 @@ enum class EIronveilUITexture : uint8
 	ScopeLens,
 	/** A red-dot sight's glowing dot. */
 	RedDot,
+	// Nine-slice panels and buttons (drawn as boxes, corners kept): a top-lit gradient, a bright top edge, a fine
+	// outline and two cut corners (top left, bottom right), the octagon controls' tactical language.
+	PanelGlass,
+	PanelGlassRaised,
+	ButtonPrimary,
+	ButtonPrimaryPressed,
+	ButtonSecondary,
+	ButtonSecondaryPressed,
 	Count
 };
 

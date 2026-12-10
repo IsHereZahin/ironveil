@@ -72,6 +72,8 @@ public:
 	void SetIcon(TCHAR Icon);
 	/** Hidden buttons take no touches; hiding one that is held releases it. */
 	void SetShown(bool bShown);
+	/** The screen's main action (fire): a warm accent rim, so it stands out from every other control. */
+	void SetPrimary(bool bInPrimary);
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
 	/** Buttons that also aim (the fire buttons) report the finger's movement while held. */
@@ -116,6 +118,7 @@ private:
 	int32 ShownBadge = INDEX_NONE;
 	TCHAR ShownIcon = 0;
 	bool bToggled = false;
+	bool bPrimary = false;
 };
 
 /**

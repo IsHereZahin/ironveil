@@ -80,9 +80,19 @@ namespace
 		{
 			return FText::GetEmpty();
 		}
-		if (GetDefault<UIronveilSettings>()->IsBlockoutMap(World))
+		const UIronveilSettings* Settings = GetDefault<UIronveilSettings>();
+		if (Settings->IsBlockoutMap(World))
 		{
 			return LOCTEXT("TestRangeMap", "Test Range");
+		}
+		// The lobby's name for the map ("Bengal Delta"), never the asset's file name ("L_BengalDelta").
+		const FString PackageName = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+		for (const FIronveilPlayableMap& Playable : Settings->PlayableMaps)
+		{
+			if (Playable.Map.GetLongPackageName() == PackageName && !Playable.Name.IsEmpty())
+			{
+				return FText::FromString(Playable.Name);
+			}
 		}
 		return FText::FromString(UWorld::RemovePIEPrefix(World->GetMapName()));
 	}
@@ -1548,12 +1558,13 @@ void AIronveilHUD::ShowResults()
 	// Teams are placed as a whole, so the count is of teams.
 	Results.ParticipantCount = bTeams ? 2 : (GameState ? GameState->CountParticipants() : 0);
 	Results.Eliminations = Participant ? Participant->GetKills() : 0;
+	Results.bEliminated = Participant && Participant->GetStatus() == EParticipantStatus::Eliminated;
 
 	// The winner (GameState) and placement and kills (PlayerState) can replicate after the match state, so this runs
 	// every tick of the results phase and rebuilds the screen only when something it shows has changed.
-	const FString Signature = FString::Printf(TEXT("%d%d%d%d%d%d|%d|%d|%d"), Results.bParticipant ? 1 : 0, Results.bVictory ? 1 : 0,
+	const FString Signature = FString::Printf(TEXT("%d%d%d%d%d%d%d|%d|%d|%d"), Results.bParticipant ? 1 : 0, Results.bVictory ? 1 : 0,
 		Results.bDraw ? 1 : 0, Results.bFreeForAll ? 1 : 0, Results.bCanRestart ? 1 : 0, Results.bWaitingForHost ? 1 : 0,
-		Results.Placement, Results.ParticipantCount, Results.Eliminations);
+		Results.bEliminated ? 1 : 0, Results.Placement, Results.ParticipantCount, Results.Eliminations);
 	if (OverlayWidget->GetMode() != EMatchOverlayMode::Results || Signature != ShownResultsSignature)
 	{
 		ShownResultsSignature = Signature;
@@ -1711,25 +1722,33 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 	{
 		if (OwnState && Report.Victim == OwnState)
 		{
-			HUDWidget->ShowCenterMessage(LOCTEXT("YouAreDown", "Knocked down: crawl to cover"), IronveilUIStyle::DangerColor);
+			HUDWidget->ShowCenterMessage(IronveilIcons::Health, LOCTEXT("YouAreDownEyebrow", "You're down"),
+				LOCTEXT("YouAreDown", "Crawl to cover"), IronveilUIStyle::DangerColor);
 		}
 		else if (OwnState && Report.Eliminator == OwnState)
 		{
-			HUDWidget->ShowCenterMessage(FText::Format(LOCTEXT("YouKnocked", "You knocked down {0}"), VictimName), IronveilUIStyle::AccentColor);
+			HUDWidget->ShowCenterMessage(IronveilIcons::Headshot, LOCTEXT("YouKnockedEyebrow", "Knocked down"), VictimName, IronveilUIStyle::AccentColor);
 		}
 		return;
 	}
 
 	if (OwnState && Report.Victim == OwnState)
 	{
-		HUDWidget->ShowCenterMessage(Report.Eliminator
-			? FText::Format(LOCTEXT("EliminatedBy", "Eliminated by {0}"), EliminatorName)
-			: LOCTEXT("EliminatedSelf", "You were eliminated"),
-			IronveilUIStyle::DangerColor);
+		if (Report.Eliminator && Report.Eliminator != OwnState)
+		{
+			HUDWidget->ShowCenterMessage(IronveilIcons::Kill, LOCTEXT("EliminatedByEyebrow", "Eliminated by"), EliminatorName, IronveilUIStyle::DangerColor);
+		}
+		else
+		{
+			HUDWidget->ShowCenterMessage(IronveilIcons::Kill, LOCTEXT("EliminatedEyebrow", "Eliminated"),
+				LOCTEXT("EliminatedSelf", "You're out"), IronveilUIStyle::DangerColor);
+		}
 	}
 	else if (OwnState && Report.Eliminator == OwnState)
 	{
-		HUDWidget->ShowCenterMessage(FText::Format(LOCTEXT("YouEliminated", "You eliminated {0}"), VictimName), IronveilUIStyle::AccentColor);
+		HUDWidget->ShowCenterMessage(IronveilIcons::Kill,
+			Report.bHeadshot ? LOCTEXT("YouEliminatedHeadshot", "Headshot elimination") : LOCTEXT("YouEliminatedEyebrow", "Eliminated"),
+			VictimName, IronveilUIStyle::AccentColor);
 	}
 }
 

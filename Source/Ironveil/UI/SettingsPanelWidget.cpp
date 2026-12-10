@@ -6,7 +6,10 @@
 #include "Components/ButtonSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/SizeBox.h"
+#include "Components/SizeBoxSlot.h"
 #include "Components/Slider.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -24,6 +27,13 @@ namespace
 	constexpr float SettingsSliderStep = 0.05f;
 	/** Fingers need a big thumb; this is its diameter in layout units. */
 	constexpr float SettingsThumbSize = 40.f;
+	/** On/off switches: a track the knob slides along, big enough for a thumb. */
+	constexpr float SwitchWidth = 96.f;
+	constexpr float SwitchHeight = 44.f;
+	constexpr float SwitchKnobSize = 34.f;
+	constexpr float SwitchInset = 5.f;
+	constexpr float SwitchTravel = SwitchWidth - SwitchKnobSize - SwitchInset * 2.f;
+	constexpr float SwitchSlideSpeed = 18.f;
 
 	FText FormatMultiplier(float Value)
 	{
@@ -91,6 +101,80 @@ USlider* USettingsPanelWidget::MakeSensitivitySlider()
 	return Slider;
 }
 
+UButton* USettingsPanelWidget::MakeSwitch(int32& OutIndex)
+{
+	using namespace IronveilUIStyle;
+
+	// The button only takes the touch: the switch draws itself.
+	UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
+	FButtonStyle Bare;
+	Bare.Normal.DrawAs = ESlateBrushDrawType::NoDrawType;
+	Bare.Hovered.DrawAs = ESlateBrushDrawType::NoDrawType;
+	Bare.Pressed.DrawAs = ESlateBrushDrawType::NoDrawType;
+	Bare.Disabled.DrawAs = ESlateBrushDrawType::NoDrawType;
+	Bare.NormalPadding = FMargin(0.f);
+	Bare.PressedPadding = FMargin(0.f);
+	Button->SetStyle(Bare);
+	Button->SetRenderTransformPivot(FVector2D(0.5f));
+
+	UOverlay* Body = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UBorder* Track = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Track->SetPadding(FMargin(0.f));
+	UOverlaySlot* TrackSlot = Body->AddChildToOverlay(Track);
+	TrackSlot->SetHorizontalAlignment(HAlign_Fill);
+	TrackSlot->SetVerticalAlignment(VAlign_Fill);
+	UTextBlock* State = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
+	Body->AddChildToOverlay(State)->SetVerticalAlignment(VAlign_Center);
+	UBorder* Knob = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Knob->SetBrush(MakeRoundedBrush(TextColor, SmallCornerRadius));
+	UOverlaySlot* KnobSlot = Body->AddChildToOverlay(MakeSettingsSized(WidgetTree, Knob, SwitchKnobSize, SwitchKnobSize));
+	KnobSlot->SetHorizontalAlignment(HAlign_Left);
+	KnobSlot->SetVerticalAlignment(VAlign_Center);
+	KnobSlot->SetPadding(FMargin(SwitchInset, 0.f, 0.f, 0.f));
+	if (UButtonSlot* BodySlot = Cast<UButtonSlot>(Button->AddChild(Body)))
+	{
+		BodySlot->SetPadding(FMargin(0.f));
+		BodySlot->SetHorizontalAlignment(HAlign_Fill);
+		BodySlot->SetVerticalAlignment(VAlign_Fill);
+	}
+
+	OutIndex = SwitchTracks.Add(Track);
+	SwitchKnobs.Add(Knob);
+	SwitchStates.Add(State);
+	SwitchSlide.Add(-1.f);
+	SwitchOn.Add(false);
+	return Button;
+}
+
+void USettingsPanelWidget::ShowSwitch(int32 Index, bool bOn)
+{
+	using namespace IronveilUIStyle;
+
+	if (!SwitchTracks.IsValidIndex(Index))
+	{
+		return;
+	}
+	SwitchOn[Index] = bOn;
+	if (SwitchSlide[Index] < 0.f)
+	{
+		SwitchSlide[Index] = bOn ? 1.f : 0.f;
+	}
+	const FLinearColor OffTrack(0.f, 0.f, 0.f, 0.5f);
+	SwitchTracks[Index]->SetBrush(bOn
+		? MakeRoundedBrush(AccentColor, SmallCornerRadius, Lighten(AccentColor, 0.35f), 1.5f)
+		: MakeRoundedBrush(OffTrack, SmallCornerRadius, Lighten(OffTrack, 0.3f), 1.5f));
+	SwitchKnobs[Index]->SetBrushColor(bOn ? FLinearColor::White : MutedTextColor);
+	// The word sits on the side the knob has left: ON at the left of a lit track, OFF at the right of a dark one.
+	UTextBlock* State = SwitchStates[Index];
+	State->SetText(bOn ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"));
+	State->SetColorAndOpacity(FSlateColor(bOn ? OnAccentColor : MutedTextColor));
+	if (UOverlaySlot* StateSlot = Cast<UOverlaySlot>(State->Slot))
+	{
+		StateSlot->SetHorizontalAlignment(bOn ? HAlign_Left : HAlign_Right);
+		StateSlot->SetPadding(bOn ? FMargin(13.f, 2.f, 0.f, 0.f) : FMargin(0.f, 2.f, 11.f, 0.f));
+	}
+}
+
 UWidget* USettingsPanelWidget::BuildRow(const FText& Label, UWidget* Control, UTextBlock*& OutValue)
 {
 	using namespace IronveilUIStyle;
@@ -125,18 +209,16 @@ void USettingsPanelWidget::BuildLayout()
 	Column->AddChildToVerticalBox(BuildRow(LOCTEXT("ScopeSensitivity", "Scope sensitivity"), ScopeSlider, ScopeValue))->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
 	ScopeValueText = ScopeValue;
 
-	// A plain secondary button whose label is the current value, so a tap flips it.
-	LeftFireButton = MakeButton(WidgetTree, FText::GetEmpty(), EButtonStyle::Secondary, 0, 160.f);
-	LeftFireButton->ClearChildren();
-	UTextBlock* LeftFireLabel = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Button, TextColor);
-	if (UButtonSlot* LabelSlot = Cast<UButtonSlot>(LeftFireButton->AddChild(LeftFireLabel)))
-	{
-		LabelSlot->SetHorizontalAlignment(HAlign_Center);
-		LabelSlot->SetVerticalAlignment(VAlign_Center);
-	}
-	LeftFireValueText = LeftFireLabel;
+	LeftFireButton = MakeSwitch(LeftFireSwitch);
 	UTextBlock* UnusedValue = nullptr;
-	UWidget* Row = BuildRow(LOCTEXT("LeftFire", "Left fire button"), LeftFireButton, UnusedValue);
+	USizeBox* LeftFireSwitchBox = MakeSettingsSized(WidgetTree, LeftFireButton, SwitchWidth, SwitchHeight);
+	UWidget* Row = BuildRow(LOCTEXT("LeftFire", "Left fire button"), LeftFireSwitchBox, UnusedValue);
+	// The control column is wider than a switch: keep it its own size, at the column's start.
+	if (USizeBoxSlot* SwitchSlot = Cast<USizeBoxSlot>(LeftFireSwitchBox->Slot))
+	{
+		SwitchSlot->SetHorizontalAlignment(HAlign_Left);
+		SwitchSlot->SetVerticalAlignment(VAlign_Center);
+	}
 	Column->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
 	LeftFireRow = Row;
 
@@ -155,25 +237,19 @@ void USettingsPanelWidget::BuildLayout()
 			Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 			Column->AddChildToVerticalBox(Line)->SetPadding(FMargin(0.f, Index == 0 ? 0.f : 8.f, 0.f, 0.f));
 		}
-		UButton* Toggle = MakeButton(WidgetTree, FText::GetEmpty(), EButtonStyle::Secondary, 0, 100.f);
-		Toggle->ClearChildren();
-		UTextBlock* Value = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Button, TextColor);
-		if (UButtonSlot* ValueSlot = Cast<UButtonSlot>(Toggle->AddChild(Value)))
-		{
-			ValueSlot->SetHorizontalAlignment(HAlign_Center);
-			ValueSlot->SetVerticalAlignment(VAlign_Center);
-		}
+		int32 SwitchIndex = INDEX_NONE;
+		UButton* Toggle = MakeSwitch(SwitchIndex);
+		FirstLootSwitch = Index == 0 ? SwitchIndex : FirstLootSwitch;
 		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, MakeText(WidgetTree, LootLabels[Index], ETextStyle::Label, TextColor), 250.f))
 			->SetVerticalAlignment(VAlign_Center);
-		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Toggle, 100.f, 48.f))->SetPadding(FMargin(0.f, 0.f, 15.f, 0.f));
+		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Toggle, SwitchWidth, SwitchHeight))->SetPadding(FMargin(0.f, 0.f, 19.f, 0.f));
 		LootButtons.Add(Toggle);
-		LootValues.Add(Value);
 	}
 
 	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	ResetButton = MakeButton(WidgetTree, LOCTEXT("Reset", "Reset"), EButtonStyle::Secondary, IronveilIcons::Replay, 220.f);
 	Actions->AddChildToHorizontalBox(ResetButton)->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
-	DoneButton = MakeButton(WidgetTree, LOCTEXT("Done", "Done"), EButtonStyle::Primary, IronveilIcons::Play, 260.f);
+	DoneButton = MakeButton(WidgetTree, LOCTEXT("Done", "Done"), EButtonStyle::Primary, IronveilIcons::Check, 260.f);
 	Actions->AddChildToHorizontalBox(DoneButton);
 	UVerticalBoxSlot* ActionsSlot = Column->AddChildToVerticalBox(Actions);
 	ActionsSlot->SetHorizontalAlignment(HAlign_Right);
@@ -212,15 +288,14 @@ void USettingsPanelWidget::ShowValues()
 	{
 		ScopeValueText->SetText(FormatMultiplier(Current.ScopeSensitivity));
 	}
-	if (LeftFireValueText)
+	ShowSwitch(LeftFireSwitch, Current.bLeftFireButton);
+	for (int32 Index = 0; Index < LootButtons.Num(); ++Index)
 	{
-		LeftFireValueText->SetText(Current.bLeftFireButton ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"));
-	}
-	for (int32 Index = 0; Index < LootValues.Num(); ++Index)
-	{
-		LootValues[Index]->SetText(LootFlag(Index) ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off"));
+		ShowSwitch(FirstLootSwitch + Index, LootFlag(Index));
 		// With pickup by walking off, the other choices have nothing to decide.
-		LootButtons[Index]->SetIsEnabled(Index == 0 || Current.Loot.bAutoPickup);
+		const bool bEnabled = Index == 0 || Current.Loot.bAutoPickup;
+		LootButtons[Index]->SetIsEnabled(bEnabled);
+		LootButtons[Index]->SetRenderOpacity(bEnabled ? 1.f : 0.4f);
 	}
 }
 
@@ -301,6 +376,13 @@ void USettingsPanelWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 	}
 	IronveilUIStyle::UpdatePressFeedback(ResetButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(DoneButton, InDeltaTime);
+
+	for (int32 Index = 0; Index < SwitchKnobs.Num(); ++Index)
+	{
+		float& Slide = SwitchSlide[Index];
+		Slide = FMath::FInterpTo(FMath::Max(Slide, 0.f), SwitchOn[Index] ? 1.f : 0.f, InDeltaTime, SwitchSlideSpeed);
+		SwitchKnobs[Index]->SetRenderTranslation(FVector2D(Slide * SwitchTravel, 0.f));
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

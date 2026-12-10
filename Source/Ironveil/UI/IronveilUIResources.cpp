@@ -129,6 +129,84 @@ namespace
 		return Texel;
 	}
 
+	/** The nine-slice panels' and buttons' texture size; the outer quarter on each side is the unstretched border. */
+	constexpr int32 GlassTextureSize = 64;
+
+	struct FGlassSpec
+	{
+		FVector3f Top;
+		FVector3f Bottom;
+		float Alpha = 1.f;
+		/** The cut on the top-left and bottom-right corners, in texels. */
+		float Chamfer = 8.f;
+		FVector3f Outline = FVector3f(1.f);
+		float OutlineAlpha = 0.f;
+		/** The bright line just under the top edge, as if lit from above. */
+		float HighlightAlpha = 0.f;
+		/** A darker line just over the bottom edge, giving the face some thickness. */
+		float ShadeAlpha = 0.f;
+	};
+
+	FTexel EvaluateGlass(const FGlassSpec& Spec, float U, float V)
+	{
+		const float Size = static_cast<float>(GlassTextureSize);
+		const float PX = U * Size;
+		const float PY = V * Size;
+		// Signed distance in texels to the shape's edge, negative inside: the square less its two cut corners.
+		const float Square = FMath::Max(FMath::Max(0.5f - PX, PX - (Size - 0.5f)), FMath::Max(0.5f - PY, PY - (Size - 0.5f)));
+		const float CutTopLeft = (Spec.Chamfer - (PX + PY)) * UE_INV_SQRT_2;
+		const float CutBottomRight = (Spec.Chamfer - ((Size - PX) + (Size - PY))) * UE_INV_SQRT_2;
+		const float Distance = FMath::Max3(Square, CutTopLeft, CutBottomRight);
+		const float Inside = Coverage(Distance, 1.f);
+
+		FTexel Face = Tinted(FMath::Lerp(Spec.Top, Spec.Bottom, FMath::SmoothStep(0.f, 1.f, V)), Spec.Alpha * Inside);
+		const float Highlight = Spec.HighlightAlpha * Coverage(FMath::Abs(PY - 2.f) - 0.5f, 1.f) * Coverage(Distance + 1.5f, 1.f);
+		Face = Over(White(Highlight), Face);
+		const float Shade = Spec.ShadeAlpha * Coverage(FMath::Abs(PY - (Size - 2.f)) - 0.5f, 1.f) * Coverage(Distance + 1.5f, 1.f);
+		Face = Over(Tinted(FVector3f(0.f), Shade), Face);
+		const float Outline = Spec.OutlineAlpha * Coverage(FMath::Abs(Distance + 0.75f) - 0.5f, 1.f);
+		FTexel Result = Over(Tinted(Spec.Outline, Outline), Face);
+		if (Result.Alpha <= KINDA_SMALL_NUMBER)
+		{
+			// Bilinear filtering blends in the clear texels' colour: keep it the rim's, or the edge picks up a fringe.
+			Result.Color = Spec.OutlineAlpha > 0.f ? Spec.Outline : Spec.Bottom;
+		}
+		return Result;
+	}
+
+	FVector3f Srgb(uint8 R, uint8 G, uint8 B)
+	{
+		return FVector3f(R / 255.f, G / 255.f, B / 255.f);
+	}
+
+	FGlassSpec GetGlassSpec(EIronveilUITexture Texture)
+	{
+		FGlassSpec Spec;
+		switch (Texture)
+		{
+		case EIronveilUITexture::PanelGlassRaised:
+			Spec = { Srgb(54, 58, 58), Srgb(32, 35, 35), 0.93f, 5.f, FVector3f(1.f), 0.11f, 0.14f, 0.f };
+			break;
+		case EIronveilUITexture::ButtonPrimary:
+			Spec = { Srgb(250, 200, 98), Srgb(220, 152, 46), 1.f, 7.f, Srgb(150, 98, 24), 0.9f, 0.55f, 0.2f };
+			break;
+		case EIronveilUITexture::ButtonPrimaryPressed:
+			Spec = { Srgb(208, 148, 50), Srgb(184, 124, 36), 1.f, 7.f, Srgb(130, 84, 20), 0.9f, 0.12f, 0.f };
+			break;
+		case EIronveilUITexture::ButtonSecondary:
+			Spec = { Srgb(48, 52, 52), Srgb(22, 24, 25), 0.94f, 7.f, FVector3f(1.f), 0.2f, 0.16f, 0.15f };
+			break;
+		case EIronveilUITexture::ButtonSecondaryPressed:
+			Spec = { Srgb(18, 20, 20), Srgb(14, 15, 16), 0.96f, 7.f, FVector3f(1.f), 0.34f, 0.f, 0.f };
+			break;
+		case EIronveilUITexture::PanelGlass:
+		default:
+			Spec = { Srgb(30, 33, 34), Srgb(9, 10, 11), 0.88f, 9.f, FVector3f(1.f), 0.09f, 0.13f, 0.f };
+			break;
+		}
+		return Spec;
+	}
+
 	FTexel EvaluateTexel(EIronveilUITexture Texture, float X, float Y, float U, float V, float Edge)
 	{
 		const float Distance = FMath::Sqrt(X * X + Y * Y);
@@ -214,6 +292,13 @@ namespace
 			const float Glow = 0.5f * FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.f);
 			return Over(Tinted(Red, Coverage(Distance - 0.3f, Edge)), Tinted(Red, Glow));
 		}
+		case EIronveilUITexture::PanelGlass:
+		case EIronveilUITexture::PanelGlassRaised:
+		case EIronveilUITexture::ButtonPrimary:
+		case EIronveilUITexture::ButtonPrimaryPressed:
+		case EIronveilUITexture::ButtonSecondary:
+		case EIronveilUITexture::ButtonSecondaryPressed:
+			return EvaluateGlass(GetGlassSpec(Texture), U, V);
 		default:
 			return White(1.f);
 		}
@@ -228,6 +313,13 @@ namespace
 		// Drawn the full height of the screen, so its reticle lines need the extra resolution.
 		case EIronveilUITexture::ScopeLens: return FIntPoint(1024, 1024);
 		case EIronveilUITexture::RedDot: return FIntPoint(64, 64);
+		case EIronveilUITexture::PanelGlass:
+		case EIronveilUITexture::PanelGlassRaised:
+		case EIronveilUITexture::ButtonPrimary:
+		case EIronveilUITexture::ButtonPrimaryPressed:
+		case EIronveilUITexture::ButtonSecondary:
+		case EIronveilUITexture::ButtonSecondaryPressed:
+			return FIntPoint(GlassTextureSize, GlassTextureSize);
 		default: return FIntPoint(256, 256);
 		}
 	}
