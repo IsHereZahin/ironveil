@@ -131,7 +131,7 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	// The menu and results sit on a dark band across the screen, edged with an accent hairline above and a faint one
 	// below: a frame for the moment, where the bare column floated on the dimmed arena.
-	UOverlay* Sheet = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UOverlay* SheetOverlay = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	USizeBox* BandBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	BandBox->SetWidthOverride(SheetBandWidth);
 	UVerticalBox* Band = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -148,15 +148,17 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	BodySlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	BodySlot->SetHorizontalAlignment(HAlign_Fill);
 	AddHairline(FLinearColor(1.f, 1.f, 1.f, 0.12f));
-	UOverlaySlot* BandSlot = Sheet->AddChildToOverlay(BandBox);
+	UOverlaySlot* BandSlot = SheetOverlay->AddChildToOverlay(BandBox);
 	BandSlot->SetHorizontalAlignment(HAlign_Center);
 	BandSlot->SetVerticalAlignment(VAlign_Fill);
 	SheetBand = BandBox;
-	UOverlaySlot* ColumnSlot = Sheet->AddChildToOverlay(Column);
+	UOverlaySlot* ColumnSlot = SheetOverlay->AddChildToOverlay(Column);
 	ColumnSlot->SetHorizontalAlignment(HAlign_Center);
 	ColumnSlot->SetVerticalAlignment(VAlign_Center);
 	ColumnSlot->SetPadding(FMargin(0.f, SheetPadding));
-	AddToCanvas(Content, Sheet, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	AddToCanvas(Content, SheetOverlay, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	SheetOverlay->SetRenderTransformPivot(FVector2D(0.5f));
+	Sheet = SheetOverlay;
 	Column->SetRenderTransformPivot(FVector2D(0.5f));
 	ContentColumn = Column;
 	auto AddCentered = [Column](UWidget* Child, float TopPadding)
@@ -541,6 +543,23 @@ void UMatchOverlayWidget::UpdateResultsCountUp()
 	}
 }
 
+void UMatchOverlayWidget::FitSheetToScreen()
+{
+	const UWidget* Area = Sheet ? Sheet->GetParent() : nullptr;
+	if (!Area)
+	{
+		return;
+	}
+	// Layout ignores render scale, so the desired height stays the unscaled one and the fit does not feed back on itself.
+	const float Available = Area->GetCachedGeometry().GetLocalSize().Y;
+	const float Needed = Sheet->GetDesiredSize().Y;
+	const float Scale = Available > 0.f && Needed > Available ? Available / Needed : 1.f;
+	if (!FMath::IsNearlyEqual(Sheet->GetRenderTransform().Scale.X, Scale, 0.005f))
+	{
+		Sheet->SetRenderScale(FVector2D(Scale));
+	}
+}
+
 void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
@@ -549,6 +568,8 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	{
 		return;
 	}
+
+	FitSheetToScreen();
 
 	if (!EntranceTween.IsFinished())
 	{

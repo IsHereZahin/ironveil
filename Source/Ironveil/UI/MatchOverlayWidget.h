@@ -108,6 +108,8 @@ private:
 	};
 
 	void BuildDefaultLayout();
+	/** Shrinks the sheet, never enlarges it, so a column taller than the screen (16 results rows) still fits whole. */
+	void FitSheetToScreen();
 	UWidget* BuildStatCard(TCHAR Icon, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutDetail);
 	void SetTitle(const FText& Title, const FLinearColor& Color, bool bLarge);
 	/** Shows the parts each screen uses and plays the entrance when the screen changes. */
@@ -145,6 +147,10 @@ private:
 	/** The band across the screen behind the menu, settings and results. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> SheetBand;
+
+	/** The band and the column together; scaled down when the column is taller than the screen (a full results table). */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> Sheet;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> TitleText;
