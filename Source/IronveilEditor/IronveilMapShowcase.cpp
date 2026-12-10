@@ -105,7 +105,7 @@ namespace IronveilMapShowcaseDetail
 		}
 	}
 
-	/** Every tree, palm, bamboo, banana and shrub the map plants (FIronveilMapKit::ApprovedPlant), at full size. */
+	/** Every tree, palm, bamboo, banana, mangrove and shrub the map plants (FIronveilMapKit::ApprovedPlant), at full size, each mangrove over its roots. */
 	void AddPlants(FIronveilShowcaseList& Out)
 	{
 		struct FPlant
@@ -116,9 +116,9 @@ namespace IronveilMapShowcaseDetail
 		const FPlant Plants[] = {
 			{ EMapMesh::TreeRain, TEXT("Great spreading tree") }, { EMapMesh::TreeRain2, TEXT("Spreading tree") }, { EMapMesh::Banyan, TEXT("Giant spreading tree") },
 			{ EMapMesh::TreeBroad, TEXT("Upright tree") }, { EMapMesh::TreeBroad2, TEXT("Young upright tree") }, { EMapMesh::Pine, TEXT("Pine") },
-			{ EMapMesh::TreeBroad3, TEXT("Slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("Small bushy tree") }, { EMapMesh::Palm, TEXT("Coconut palm") },
-			{ EMapMesh::Palm2, TEXT("Tall coconut palm") }, { EMapMesh::Bamboo, TEXT("Bamboo clump") }, { EMapMesh::Banana, TEXT("Banana plant") },
-			{ EMapMesh::Bush, TEXT("Low shrub") }, { EMapMesh::Bush2, TEXT("Tall shrub") },
+			{ EMapMesh::TreeBroad3, TEXT("Slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("Small bushy tree") }, { EMapMesh::Mangrove, TEXT("Mangrove") },
+			{ EMapMesh::Mangrove2, TEXT("Two-stemmed mangrove") }, { EMapMesh::Palm, TEXT("Coconut palm") }, { EMapMesh::Palm2, TEXT("Tall coconut palm") },
+			{ EMapMesh::Bamboo, TEXT("Bamboo clump") }, { EMapMesh::Banana, TEXT("Banana plant") }, { EMapMesh::Bush, TEXT("Low shrub") }, { EMapMesh::Bush2, TEXT("Tall shrub") },
 		};
 		for (const FPlant& Plant : Plants)
 		{
@@ -129,6 +129,10 @@ namespace IronveilMapShowcaseDetail
 				const bool bSolid = Kind != EMapMesh::Bush && Kind != EMapMesh::Bush2;
 				Kit.Mesh(Kind, FTransform(FRotator::ZeroRotator, Kit.Geography.GroundAt(Center, -15.f)), bSolid ? EMapCollision::Block : EMapCollision::None,
 					bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
+				if (Kind == EMapMesh::Mangrove || Kind == EMapMesh::Mangrove2)
+				{
+					Kit.Mesh(EMapMesh::MangroveRoots, FTransform(FRotator::ZeroRotator, Kit.Geography.GroundAt(Center)), EMapCollision::None, EMapCull::Small, nullptr, false);
+				}
 			} });
 		}
 		for (const float Scale : { 0.8f, 1.5f, 2.2f })

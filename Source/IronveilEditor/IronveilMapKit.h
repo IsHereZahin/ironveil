@@ -117,8 +117,8 @@ public:
 	 */
 	bool Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
 	/**
-	 * The map's palette of plants: spreading, upright, slim and bushy trees, the pine, coconut palm, bamboo, banana
-	 * and two shrubs; the garden trees and the mangrove stand as the nearest of them.
+	 * The map's palette of plants: spreading, upright, slim and bushy trees, the pine, coconut palm, bamboo, banana,
+	 * the mangrove (two growths) and two shrubs; the garden trees stand as the nearest of them.
 	 */
 	static EMapMesh ApprovedPlant(EMapMesh Kind);
 
@@ -488,19 +488,27 @@ namespace IronveilMapBuild
 		Both
 	};
 
-	/** A railing's build: posts and rails (iron or timber), or a solid wall a hand's width thick (brick, concrete). */
+	/**
+	 * A railing's build: posts and rails (iron or timber), a solid wall a hand's width thick (brick, concrete), or
+	 * Concrete: the cast railing of the coast's jetties, panels painted in the railing's look every 1.6 m or so, each
+	 * framing two openings, with a top and a middle rail of bare concrete running through them (EMapMesh::RailPanel and
+	 * RailBar); up a stair painted posts take the panels' place (RailPost), spaced evenly at most 1.8 m apart, the one at
+	 * its head as tall as the panels it meets there.
+	 */
 	enum class ERailStyle : uint8
 	{
 		Posts,
-		Solid
+		Solid,
+		Concrete
 	};
 
 	/** How high a railing stands above what it guards. */
 	inline constexpr float RailHeight = 95.f;
 
 	/**
-	 * A level railing from From to To (local, at the floor it stands on): posts, a top rail and a middle rail, with an
-	 * unseen panel so no player slips between the posts; or, Solid, a low wall.
+	 * A railing along From..To (local points on what it stands on; the line may climb a stair, where posts sink 40 cm into
+	 * the steps and a solid wall steps with them): Posts or Concrete (see ERailStyle), with an unseen panel so no player
+	 * slips through; or, Solid, a low wall.
 	 */
 	void Railing(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, EMapSurface Look, ERailStyle Style = ERailStyle::Posts);
 
@@ -549,6 +557,25 @@ namespace IronveilMapBuild
 	bool Bus(FIronveilMapKit& Kit, const FVector& Location, float Yaw, int32 Seed);
 	/** A shipping container (6 m) at Center, its base at Center.Z. */
 	void Container(FIronveilMapKit& Kit, const FVector& Base, float Yaw, EMapSurface Look);
+
+	/**
+	 * A small boat (Kind: EMapMesh::Speedboat, EngineBoat or CountryBoat) with what it carries, its keel's lowest point
+	 * at Keel (world), its bow toward Yaw, heeled Heel degrees: the speedboat's padded benches, helm, canopy on steel posts,
+	 * twin outboards and fenders; the engine boat's cabin under an arched tin roof, its engine and exhaust, mast and
+	 * rudder, sacks in its hold; the country boat's bamboo hood, thwarts, oars and steering oar. Returns its frame (X to
+	 * the bow, Z = 0 at the keel), to tie it up by.
+	 */
+	FMapFrame SmallBoat(FIronveilMapKit& Kit, EMapMesh Kind, const FVector& Keel, float Yaw, float Heel);
+	/** Where a small boat's keel lies over Ground (world cm): afloat at its draft where the water is deep enough, else on the bed or the bank. */
+	float SmallBoatKeel(EMapMesh Kind, float Ground);
+	/** Where along a small boat (0 at its stern, 1 at its bow) the cleat on its foredeck stands. */
+	constexpr float SmallBoatBowCleatAt = 0.93f;
+	/** The cleat on a small boat's foredeck (world), where its bow line is made fast. */
+	FVector SmallBoatBowCleat(const FMapFrame& Boat, EMapMesh Kind);
+	/** A rope from From to To (world), sagging a little at its middle: a mooring line. */
+	void MooringLine(FIronveilMapKit& Kit, const FVector& From, const FVector& To);
+	/** A full sack (a squashed sphere, Size cm across, its corners standing out at its middle) lying at Local in Frame, turned Yaw degrees. */
+	void Sack(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, const FVector& Size, float Yaw, EMapCollision Collision = EMapCollision::Block);
 
 	/** A stack of sandbags Rows high (each bag 100 x 50 x 30 cm) standing at Local in Frame, turned by LocalYaw (degrees). */
 	void SandbagStack(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, float LocalYaw, int32 Rows = 3);

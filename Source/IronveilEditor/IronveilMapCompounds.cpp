@@ -142,14 +142,16 @@ namespace IronveilMapCompoundsDetail
 		Run(D, A, 0.5, 0.0);
 	}
 
-	/** Wooden country boats drawn up or moored, heeled a little. */
-	void Boat(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, float Heel, float Lift)
+	/**
+	 * The wooden country boat under its bamboo hood, moored or drawn up and heeled Heel degrees: afloat at its draught on
+	 * the water, or resting on the bank where there is none.
+	 */
+	void Boat(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, float Heel)
 	{
 		const FVector2D World = FGeo::ToWorld2D(P);
-		const FTransform Hull(FRotator(0.f, Yaw, Heel), FVector(World.X, World.Y, FMath::Max(Kit.Geography.HeightAt(P), -20.f) + Lift), FVector(0.1f, 0.11f, 0.12f));
-		Kit.Mesh(EMapMesh::Hull, Hull, EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(EMapSurface::WoodDark));
-		Kit.Marks.AddRect(P, FVector2D(6.0, 1.1), 90.f - Yaw, FLinearColor(0.45f, 0.34f, 0.24f));
-		Kit.Reserve(P, FVector2D(6.2, 1.3), Yaw, 0.5);
+		SmallBoat(Kit, EMapMesh::CountryBoat, FVector(World.X, World.Y, SmallBoatKeel(EMapMesh::CountryBoat, Kit.Geography.HeightAt(P))), Yaw, Heel);
+		Kit.Marks.AddRect(P, FVector2D(4.5, 0.95), 90.f - Yaw, FLinearColor(0.45f, 0.34f, 0.24f));
+		Kit.Reserve(P, FVector2D(4.7, 1.15), Yaw, 0.5);
 	}
 
 	/** A jetty of planks on posts from the bank out over the water along Direction, Length metres. */
@@ -350,7 +352,7 @@ namespace IronveilMapCompoundsDetail
 		const FVector2D Edge = WaterEdge(Kit, FVector2D(596.0, 390.0), FVector2D(1.0, 0.0));
 		Jetty(Kit, Edge - FVector2D(1.0, 0.0), FVector2D(1.0, 0.0), 12.0);
 		// The map's one country boat, moored by the jetty.
-		Boat(Kit, Edge + FVector2D(13.0, -4.0), 0.f, 6.f, -10.f);
+		Boat(Kit, Edge + FVector2D(13.0, -4.0), 0.f, 3.f);
 		Grove(Kit, FVector2D(530.0, 395.0), 32.0, 3, Random);
 	}
 
@@ -514,8 +516,7 @@ namespace IronveilMapCompoundsDetail
 	}
 
 	/**
-	 * The ship-breaking yard's loading apron, where its road ends and the track from the footbridge comes in: cut plate
-	 * waiting to be loaded.
+	 * The ship-breaking yard's loading apron: cut plate waiting to be loaded.
 	 */
 	void ShipyardApron(FIronveilMapKit& Kit)
 	{
@@ -606,8 +607,8 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 		LaunchGhat(Kit);
 	}
 	{
-		// Behind the ship-breaking yard's hulls, between its two winch sheds.
-		const FShift Shift(FVector2D(-93.0, -28.0));
+		// Behind the ship-breaking yard's hull on the south-west beach, below the brick fields.
+		const FShift Shift(FVector2D(-373.0, -55.0));
 		ShipyardApron(Kit);
 	}
 	UE_LOG(LogIronveilContent, Display, TEXT("Compounds: the market, two farmsteads, the rice mill, the island ghat, the fishing hamlet, the clinic, the police post, the launch ghat and the ship-breaking yard's apron."));
@@ -627,7 +628,18 @@ void IronveilMapCompounds::AddShowcaseItems(FIronveilShowcaseList& Out)
 		Kit.Box(EMapSurface::Concrete, Kit.Geography.GroundAt(Center, -6.f), FVector(1300.f, 1900.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
 		FuelCanopy(Kit, FMapFrame(Kit.Geography.GroundAt(Center), FaceWalk));
 	} });
-	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Country boat"), FVector2D(14.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Boat(Kit, Center, 0.f, 0.f, 10.f); } });
+	// The boats lie along their rows, bows east (yaw 90), their starboard sides to the walk.
+	Out.Add({ TEXT("Vehicles, boats and aircraft"), TEXT("Country boat"), FVector2D(12.0, 3.5), [](FIronveilMapKit& Kit, const FVector2D& Center) { Boat(Kit, Center, 90.f, 0.f); } });
+	for (const EMapMesh Kind : { EMapMesh::Speedboat, EMapMesh::EngineBoat })
+	{
+		const bool bSpeedboat = Kind == EMapMesh::Speedboat;
+		Out.Add({ TEXT("Vehicles, boats and aircraft"), bSpeedboat ? TEXT("Passenger speedboat") : TEXT("Engine boat"), bSpeedboat ? FVector2D(10.0, 3.5) : FVector2D(12.0, 4.0),
+			[Kind](FIronveilMapKit& Kit, const FVector2D& Center)
+			{
+				const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
+				SmallBoat(Kit, Kind, FVector(World.X, World.Y, SmallBoatKeel(Kind, Kit.Geography.HeightAt(Center))), 90.f, 0.f);
+			} });
+	}
 	Out.Add({ TEXT("Bridges and waterside"), TEXT("River jetty"), FVector2D(4.0, 14.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		Jetty(Kit, Center + FVector2D(0.0, 6.0), FVector2D(0.0, -1.0), 12.0);

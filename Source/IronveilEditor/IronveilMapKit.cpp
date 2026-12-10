@@ -138,16 +138,13 @@ bool FIronveilMapKit::Allow(const FString& Kind, int32 Limit)
 
 EMapMesh FIronveilMapKit::ApprovedPlant(EMapMesh Kind)
 {
-	// The garden trees and the mangrove have no design of their own: the spreading tree, the upright tree and the
-	// coconut palm stand in for them.
+	// The garden trees have no design of their own: the spreading tree and the upright tree stand in for them.
 	switch (Kind)
 	{
 	case EMapMesh::Cherry:
 		return EMapMesh::TreeRain;
 	case EMapMesh::Maple:
 		return EMapMesh::TreeBroad;
-	case EMapMesh::Mangrove:
-		return EMapMesh::Palm;
 	default:
 		return Kind;
 	}
@@ -319,7 +316,8 @@ int32 FIronveilMapKit::AuditKeepClear() const
 	}
 	const TSet<UStaticMesh*> Plain = { Art.Mesh(EMapMesh::Cube), Art.Mesh(EMapMesh::Cylinder), Art.Mesh(EMapMesh::Prism), Art.Mesh(EMapMesh::Wedge), Art.Mesh(EMapMesh::Sphere),
 		Art.Mesh(EMapMesh::ArchEnd), Art.Mesh(EMapMesh::Rock), Art.Mesh(EMapMesh::RockSlab), Art.Mesh(EMapMesh::RockTall), Art.Mesh(EMapMesh::Hull), Art.Mesh(EMapMesh::HullOpen),
-		Art.Mesh(EMapMesh::Chimney) };
+		Art.Mesh(EMapMesh::Chimney), Art.Mesh(EMapMesh::RailPost), Art.Mesh(EMapMesh::RailBar), Art.Mesh(EMapMesh::RailPanel), Art.Mesh(EMapMesh::Speedboat),
+		Art.Mesh(EMapMesh::EngineBoat), Art.Mesh(EMapMesh::CountryBoat) };
 	int32 Found = 0;
 	TSet<int32> Reported;
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)
@@ -936,6 +934,14 @@ namespace IronveilMapKitDetail
 	/** How far apart a railing's posts stand (a player, 68 cm across, is kept off by its unseen panel anyway). */
 	constexpr float RailPostSpacing = 110.f;
 	constexpr float RailPost = 5.f;
+	/** The gap a cast railing leaves between its panels, where only its two bare rails run, as on the coast's jetties. */
+	constexpr float CastPanelGap = 60.f;
+	/** A level cast railing shorter than this (with its ends) is one solid block of the casting: no room for openings. */
+	constexpr float CastStubLength = 70.f;
+	/** Up a stair a cast railing stands on posts instead of panels, spaced evenly at most this far apart. */
+	constexpr float CastPostSpacing = 180.f;
+	/** How far a cast railing's posts stand above its top rail, their sloped heads clear of it. */
+	constexpr float CastPostProud = 3.f;
 
 	FString PlaceName(const FString& Label, const FVector2D& CenterMetres)
 	{
@@ -956,8 +962,9 @@ namespace IronveilMapKitDetail
 	}
 
 	/**
-	 * A railing following the line From..To (local points on what it stands on, which may climb): posts up from the
-	 * line, a top rail and a middle rail along it, and the unseen panel that stops players; or a solid wall.
+	 * A railing following the line From..To (local points on what it stands on, which may climb): posts (or a cast
+	 * railing's panels) up from the line, a top rail and a middle rail along it, and the unseen panel that stops
+	 * players; or a solid wall.
 	 */
 	void RailingAlong(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& From, const FVector& To, EMapSurface Look, IronveilMapBuild::ERailStyle Style)
 	{
@@ -989,14 +996,92 @@ namespace IronveilMapKitDetail
 		}
 		// On a stair the posts reach down into the steps, so none stands clear of the step under it.
 		const float Sink = FMath::Abs(Span.Z) > 1.f ? 40.f : 0.f;
-		const int32 Gaps = FMath::Max(1, FMath::CeilToInt(Across / RailPostSpacing));
-		for (int32 Post = 0; Post <= Gaps; ++Post)
+		if (Style == ERailStyle::Concrete)
 		{
-			const FVector Foot = From + Span * (static_cast<float>(Post) / Gaps);
-			Kit.Box(Frame, Look, Foot + FVector(0.f, 0.f, (RailHeight - Sink) * 0.5f), FVector(RailPost, RailPost, RailHeight + Sink), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			// Cast concrete as on the coast's jetties: the panels (or a stair's posts) painted in Look, and two rails of
+			// bare concrete running through their top and middle bars from end to end, as one casting.
+			using namespace IronveilMapArt;
+			UMaterialInterface* Paint = Kit.Art.Surface(Look);
+			UMaterialInterface* Bare = Kit.Art.Surface(EMapSurface::Paving);
+			const FVector Along = Span.GetSafeNormal();
+			const float HeightScale = RailHeight / RailPanelHeight;
+			const float TopRail = (RailPanelTopBar + RailPanelHeight) * 0.5f * HeightScale;
+			const float MiddleRail = (RailPanelMiddleBar + RailPanelMiddleBarTop) * 0.5f * HeightScale;
+			// How far the last panel or post reaches past each end of the line, and how far past each end the rails run.
+			float EndReach = RailPanelDepth * 0.5f;
+			float PastFrom = EndReach - 3.f;
+			float PastTo = EndReach - 3.f;
+			if (Sink == 0.f)
+			{
+				// Level: a panel every 1.6 m or so, all stretched alike to fill the line exactly; the end ones reach half
+				// their depth past its ends, so two lines meeting at a corner close it.
+				const float Run = Across + RailPanelDepth;
+				const FQuat Facing = FRotationMatrix::MakeFromX(FVector(Span.X, Span.Y, 0.f)).ToQuat();
+				if (Run < CastStubLength)
+				{
+					Kit.Box(Frame, Look, From + Span * 0.5f + FVector(0.f, 0.f, RailHeight * 0.5f), FVector(Run, RailPanelDepth, RailHeight), Facing, EMapCollision::Block, EMapCull::Prop);
+				}
+				else
+				{
+					int32 Panels = FMath::Max(1, FMath::RoundToInt((Run + CastPanelGap) / (RailPanelWidth + CastPanelGap)));
+					if (Panels == 1 && Run > RailPanelWidth * 1.3f)
+					{
+						Panels = 2;
+					}
+					const float Fit = Run / (Panels * RailPanelWidth + (Panels - 1) * CastPanelGap);
+					for (int32 Panel = 0; Panel < Panels; ++Panel)
+					{
+						const float Centre = (Panel * (RailPanelWidth + CastPanelGap) + RailPanelWidth * 0.5f) * Fit - RailPanelDepth * 0.5f;
+						Kit.Mesh(EMapMesh::RailPanel, FTransform(Frame.Rotation(Facing), Frame.World(From + Along * Centre), FVector(Fit, 1.f, HeightScale)), EMapCollision::Block,
+							EMapCull::Prop, Paint);
+					}
+				}
+			}
+			else
+			{
+				// Up a stair, where a panel cannot follow the pitch: posts, stretched to stand a little above the top rail.
+				// The top rail climbs through each and stands taller on the slant, so they rise by as much to keep their
+				// heads above it on the uphill side. The one at the stair's head stands on the level the stair climbs to,
+				// where the panels it meets are: as tall as they are, the rails ending at its middle, well inside it.
+				const float Slope = FMath::Abs(Span.Z) / Across;
+				const float PostTop = TopRail + RailBarDepth * 0.5f * FMath::Sqrt(1.f + Slope * Slope) + RailPostWidth * 0.5f * Slope + CastPostProud;
+				const FVector PostScale(1.f, 1.f, (PostTop + Sink) / RailPostHeight);
+				const FVector HeadScale(1.f, 1.f, (RailHeight + Sink) / RailPostHeight);
+				const int32 Gaps = FMath::Max(1, FMath::CeilToInt(Across / CastPostSpacing));
+				const int32 Head = Span.Z > 0.f ? Gaps : 0;
+				for (int32 Post = 0; Post <= Gaps; ++Post)
+				{
+					const FVector Foot = From + Span * (static_cast<float>(Post) / Gaps) - FVector(0.f, 0.f, Sink);
+					Kit.Mesh(EMapMesh::RailPost, FTransform(Frame.Rotation(FQuat::Identity), Frame.World(Foot), Post == Head ? HeadScale : PostScale), EMapCollision::Block,
+						EMapCull::Prop, Paint);
+				}
+				EndReach = RailPostWidth * 0.5f;
+				PastFrom = Head == 0 ? 0.f : EndReach - 3.f;
+				PastTo = Head == Gaps ? 0.f : EndReach - 3.f;
+			}
+			// Short of the last panels' or posts' outer faces, so a rail's flat end never shows.
+			auto Rail = [&](float Height, EMapCollision Collision)
+			{
+				const FVector A = Frame.World(From - Along * PastFrom + FVector(0.f, 0.f, Height));
+				const FVector B = Frame.World(To + Along * PastTo + FVector(0.f, 0.f, Height));
+				const FVector Scale(FVector::Dist(A, B) / RailBarLength, 1.f, 1.f);
+				Kit.Mesh(EMapMesh::RailBar, FTransform(FRotationMatrix::MakeFromX(B - A).ToQuat(), A, Scale), Collision, EMapCull::Prop, Bare);
+			};
+			Rail(TopRail, EMapCollision::Block);
+			Rail(MiddleRail, EMapCollision::None);
 		}
-		Beam(Kit, Frame, Look, From + Up, To + Up, 6.f, 5.f, EMapCollision::Block);
-		Beam(Kit, Frame, Look, From + Up * 0.5f, To + Up * 0.5f, 4.f, 4.f, EMapCollision::None, EMapCull::Prop);
+		else
+		{
+			const int32 Gaps = FMath::Max(1, FMath::CeilToInt(Across / RailPostSpacing));
+			for (int32 Post = 0; Post <= Gaps; ++Post)
+			{
+				const FVector Foot = From + Span * (static_cast<float>(Post) / Gaps);
+				Kit.Box(Frame, Look, Foot + FVector(0.f, 0.f, (RailHeight - Sink) * 0.5f), FVector(RailPost, RailPost, RailHeight + Sink), FQuat::Identity, EMapCollision::Block,
+					EMapCull::Prop);
+			}
+			Beam(Kit, Frame, Look, From + Up, To + Up, 6.f, 5.f, EMapCollision::Block);
+			Beam(Kit, Frame, Look, From + Up * 0.5f, To + Up * 0.5f, 4.f, 4.f, EMapCollision::None, EMapCull::Prop);
+		}
 		// The panel reaches from just above the floor to the top rail, so nothing walks under or between.
 		Beam(Kit, Frame, Look, From + FVector(0.f, 0.f, RailHeight * 0.5f + 5.f), To + FVector(0.f, 0.f, RailHeight * 0.5f + 5.f), 4.f, RailHeight - 10.f, EMapCollision::Railing);
 	}
@@ -1204,8 +1289,8 @@ float IronveilMapBuild::Stairs(FIronveilMapKit& Kit, const FMapFrame& Frame, con
 	}
 	const float Run = Steps * StepDepthValue;
 	// The railing follows the line of the step edges, from the foot of the first step to the head of the last, set
-	// in a little from the stair's side so a solid one does not overhang it.
-	const float Inset = RailStyle == ERailStyle::Solid ? 9.f : 4.f;
+	// in a little from the stair's side so a solid one (or a cast one's stout posts) does not overhang it.
+	const float Inset = RailStyle == ERailStyle::Posts ? 4.f : 9.f;
 	for (const float Side : { 1.f, -1.f })
 	{
 		const bool bWanted = Rails == EStairRail::Both || (Side > 0.f ? Rails == EStairRail::Left : Rails == EStairRail::Right);
@@ -3827,6 +3912,307 @@ void IronveilMapBuild::Container(FIronveilMapKit& Kit, const FVector& Base, floa
 		(Look == EMapSurface::ContainerGreen ? FLinearColor(0.3f, 0.6f, 0.35f) : (Look == EMapSurface::ContainerOrange ? FLinearColor(0.9f, 0.55f, 0.2f) : FLinearColor(0.6f, 0.62f, 0.65f)))));
 }
 
+namespace
+{
+	/** A square bar Thick across from From to To in Frame: an oar's loom, a tiller, a rail. */
+	void BoatBar(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, const FVector& From, const FVector& To, float Thick, EMapCollision Collision = EMapCollision::None)
+	{
+		const FVector Span = To - From;
+		if (Span.SizeSquared() > 1.0)
+		{
+			Kit.Box(Frame, Look, (From + To) * 0.5, FVector(Span.Size(), Thick, Thick), FRotationMatrix::MakeFromX(Span).ToQuat(), Collision, EMapCull::Small);
+		}
+	}
+
+	/** An upright cylinder, Diameter by Height and centred at Local in Frame, turned by LocalRotation. */
+	void BoatCylinder(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, const FVector& Local, float Diameter, float Height, const FQuat& LocalRotation = FQuat::Identity,
+		EMapCollision Collision = EMapCollision::None, EMapCull Cull = EMapCull::Small)
+	{
+		Kit.Cylinder(Look, Frame.World(Local), Diameter, Height, Frame.Rotation(LocalRotation), Collision, Cull);
+	}
+
+	/**
+	 * The passenger speedboat's fittings: four benches across it (a white moulded base, a blue seat and back cushion),
+	 * the helm to starboard ahead of them (console, raked windscreen, wheel), a blue canopy over the benches on six steel
+	 * posts standing on the gunwales, twin outboards on the transom and white fenders hung over each side.
+	 */
+	void SpeedboatFittings(FIronveilMapKit& Kit, const FMapFrame& Boat, const IronveilMapArt::FBoatHull& Hull)
+	{
+		const float Floor = Hull.FloorHeight;
+		// Each part as wide as the inside where it is narrowest, so none shows through the hull's flared sides.
+		constexpr float SeatTop = 42.f;
+		for (const float U : { 0.13f, 0.26f, 0.39f, 0.52f })
+		{
+			const float X = Hull.X(U);
+			const float Base = Hull.InsideHalfWidth(U, Floor) - 2.f;
+			const float Cushion = Hull.InsideHalfWidth(U, Floor + SeatTop - 7.f) - 4.f;
+			Kit.Box(Boat, EMapSurface::PaintWhite, FVector(X, 0.f, Floor + (SeatTop - 7.f) * 0.5f), FVector(40.f, Base * 2.f, SeatTop - 7.f), FQuat::Identity, EMapCollision::Block,
+				EMapCull::Prop);
+			Kit.Box(Boat, EMapSurface::CanvasBlue, FVector(X + 1.f, 0.f, Floor + SeatTop - 3.5f), FVector(38.f, Cushion * 2.f, 7.f), FQuat::Identity, EMapCollision::Block,
+				EMapCull::Small);
+			// Its back cushion, leaning aft.
+			Kit.Box(Boat, EMapSurface::CanvasBlue, FVector(X - 21.f, 0.f, Floor + SeatTop + 16.f), FVector(7.f, Cushion * 2.f, 32.f), FQuat(FVector::RightVector, -0.2f),
+				EMapCollision::Block, EMapCull::Small);
+		}
+		// The helm to starboard (local +Y).
+		const float HelmX = Hull.X(0.65f);
+		const float HelmY = Hull.InsideHalfWidth(0.65f, Floor) - 34.f;
+		Kit.Box(Boat, EMapSurface::PaintWhite, FVector(HelmX, HelmY, Floor + 45.f), FVector(52.f, 62.f, 90.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Boat, EMapSurface::Window, FVector(HelmX + 8.f, HelmY, Floor + 106.f), FVector(4.f, 62.f, 38.f), FQuat(FVector::RightVector, -0.55f), EMapCollision::None,
+			EMapCull::Small);
+		BoatCylinder(Kit, Boat, EMapSurface::PaintBlack, FVector(HelmX - 30.f, HelmY, Floor + 84.f), 34.f, 4.f, FQuat(FVector::RightVector, -1.1f));
+
+		// The canopy: flat over the middle, its sides falling to the gunwales' line, a valance hanging under its edges all
+		// round (the fore and aft ones following its shape).
+		constexpr float Flat = 55.f;
+		constexpr float Fall = 0.26f;
+		const float CanopyTop = Hull.Depth + 158.f;
+		const float CanopyHalf = Hull.Beam * 0.5f + 4.f;
+		const float Slope = (CanopyHalf - Flat) * 0.5f;
+		const float Eave = CanopyTop - (CanopyHalf - Flat) * FMath::Tan(Fall);
+		const float X0 = Hull.X(0.08f);
+		const float X1 = Hull.X(0.6f);
+		const float MidX = (X0 + X1) * 0.5f;
+		auto CanopyPanel = [&](float Y, float Z, float Width, float Angle)
+		{
+			const FQuat Tilt(FVector::ForwardVector, Angle);
+			Kit.Box(Boat, EMapSurface::CanvasBlue, FVector(MidX, Y, Z), FVector(X1 - X0, Width, 3.f), Tilt, EMapCollision::None, EMapCull::Prop);
+			for (const float X : { X0, X1 })
+			{
+				Kit.Box(Boat, EMapSurface::CanvasBlue, FVector(X, Y, Z) + Tilt.RotateVector(FVector(0.f, 0.f, -9.5f)), FVector(2.f, Width, 16.f), Tilt, EMapCollision::None,
+					EMapCull::Small);
+			}
+		};
+		CanopyPanel(0.f, CanopyTop, Flat * 2.f, 0.f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			CanopyPanel(Side * (Flat + Slope), CanopyTop - Slope * FMath::Tan(Fall), Slope * 2.f / FMath::Cos(Fall) + 1.f, -Side * Fall);
+			Kit.Box(Boat, EMapSurface::CanvasBlue, FVector(MidX, Side * CanopyHalf, Eave - 10.f), FVector(X1 - X0, 2.f, 20.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		}
+		for (const float U : { 0.1f, 0.34f, 0.58f })
+		{
+			const float PostY = Hull.HalfBeam(U) - 6.f;
+			const float Foot = Hull.Gunwale(U);
+			// Up into the canvas, so no gap shows between a post's head and the slope it holds.
+			const float Head = CanopyTop - (PostY - Flat) * FMath::Tan(Fall) - 1.f;
+			for (const float Side : { -1.f, 1.f })
+			{
+				Kit.Box(Boat, EMapSurface::Metal, FVector(Hull.X(U), Side * PostY, (Foot + Head) * 0.5f), FVector(5.f, 5.f, Head - Foot), FQuat::Identity, EMapCollision::Block,
+					EMapCull::Prop);
+			}
+		}
+
+		// The outboards, each clamped over the transom's top: its hood a long black block with a domed top, sitting on a
+		// narrower lower cowling with a steel band at the seam between them, so it reads as a motor rather than a ball;
+		// its slim leg down into the water with the cavitation plate and gearcase.
+		const float Transom = Hull.X(0.f);
+		const float Top = Hull.Gunwale(0.f);
+		const float MotorX = Transom - 33.f;
+		for (const float Y : { -44.f, 44.f })
+		{
+			Kit.Box(Boat, EMapSurface::PaintBlack, FVector(Transom - 6.f, Y, Top - 8.f), FVector(12.f, 20.f, 26.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+			Kit.Box(Boat, EMapSurface::PaintBlack, FVector(MotorX + 2.f, Y, Top - 1.f), FVector(44.f, 30.f, 18.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+			Kit.Box(Boat, EMapSurface::Metal, FVector(MotorX, Y, Top + 8.5f), FVector(57.f, 37.f, 2.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			Kit.Box(Boat, EMapSurface::PaintBlack, FVector(MotorX, Y, Top + 19.f), FVector(56.f, 36.f, 22.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+			Kit.Mesh(EMapMesh::Sphere, FTransform(Boat.Rotation(), Boat.World(FVector(MotorX, Y, Top + 30.f)), FVector(0.56f, 0.36f, 0.24f)), EMapCollision::Block, EMapCull::Small,
+				Kit.Art.Surface(EMapSurface::PaintBlack));
+			// The leg reaches up into the lower cowling, so no gap shows under it.
+			Kit.Box(Boat, EMapSurface::PaintBlack, FVector(MotorX + 3.f, Y, (Top - 1.f) * 0.5f), FVector(24.f, 10.f, Top - 11.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+			Kit.Box(Boat, EMapSurface::PaintBlack, FVector(MotorX + 2.f, Y, Hull.Draft - 6.f), FVector(34.f, 24.f, 2.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			Kit.Box(Boat, EMapSurface::PaintBlack, FVector(MotorX + 2.f, Y, 4.f), FVector(42.f, 11.f, 16.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		}
+		// Fenders hung against the hull on lanyards from the gunwale.
+		constexpr float FenderDiameter = 17.f;
+		for (const float U : { 0.3f, 0.55f })
+		{
+			for (const float Side : { -1.f, 1.f })
+			{
+				const float Gunwale = Hull.Gunwale(U);
+				const float Middle = Gunwale - 34.f;
+				const float Y = Side * (Hull.InsideHalfWidth(U, Middle) + Hull.Shell + FenderDiameter * 0.5f);
+				BoatCylinder(Kit, Boat, EMapSurface::PaintWhite, FVector(Hull.X(U), Y, Middle), FenderDiameter, 44.f);
+				BoatBar(Kit, Boat, EMapSurface::Sandbag, FVector(Hull.X(U), Y, Gunwale - 12.f), FVector(Hull.X(U), Side * (Hull.HalfBeam(U) - 2.f), Gunwale + 1.f), 1.5f);
+			}
+		}
+	}
+
+	/**
+	 * The engine boat's fittings: over its after half a cabin open at the sides, an arched roof of green corrugated sheets
+	 * on six posts standing on the gunwales, a rail along each side and thwarts under it; the engine abaft it, its exhaust
+	 * standing up past the roof's edge; the rudder and tiller over the transom; a mast with a red pennant on the foredeck;
+	 * sacks and a crate in the hold.
+	 */
+	void EngineBoatFittings(FIronveilMapKit& Kit, const FMapFrame& Boat, const IronveilMapArt::FBoatHull& Hull)
+	{
+		const float Floor = Hull.FloorHeight;
+		constexpr float CabinFrom = 0.19f;
+		constexpr float CabinTo = 0.45f;
+		// The roof: sheets round an arc of Radius from eave to eave, wide enough to cover the beam.
+		constexpr float Eave = 262.f;
+		constexpr float Radius = 230.f;
+		constexpr float Spread = 0.66f;
+		constexpr int32 Sheets = 7;
+		const float CenterZ = Eave - Radius * FMath::Cos(Spread);
+		const float RoofX0 = Hull.X(CabinFrom) - 30.f;
+		const float RoofX1 = Hull.X(CabinTo) + 30.f;
+		for (int32 Sheet = 0; Sheet < Sheets; ++Sheet)
+		{
+			const float Angle = -Spread + (Sheet + 0.5f) * 2.f * Spread / Sheets;
+			Kit.Box(Boat, EMapSurface::TinGreen, FVector((RoofX0 + RoofX1) * 0.5f, Radius * FMath::Sin(Angle), CenterZ + Radius * FMath::Cos(Angle)),
+				FVector(RoofX1 - RoofX0, 2.f * Spread * Radius / Sheets + 2.f, 3.f), FQuat(FVector::ForwardVector, -Angle), EMapCollision::Block, EMapCull::Prop);
+		}
+		const float PostUs[] = { CabinFrom, (CabinFrom + CabinTo) * 0.5f, CabinTo };
+		for (const float Side : { -1.f, 1.f })
+		{
+			auto PostAt = [&](float U, float Z) { return FVector(Hull.X(U), Side * (Hull.HalfBeam(U) - 4.f), Z); };
+			for (const float U : PostUs)
+			{
+				const float Y = Hull.HalfBeam(U) - 4.f;
+				const float Foot = Hull.Gunwale(U);
+				const float Head = CenterZ + FMath::Sqrt(FMath::Max(Radius * Radius - Y * Y, 0.f)) - 2.f;
+				Kit.Box(Boat, EMapSurface::WoodDark, PostAt(U, (Foot + Head) * 0.5f), FVector(8.f, 8.f, Head - Foot), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			}
+			for (int32 Post = 0; Post + 1 < UE_ARRAY_COUNT(PostUs); ++Post)
+			{
+				BoatBar(Kit, Boat, EMapSurface::WoodDark, PostAt(PostUs[Post], Hull.Gunwale(PostUs[Post]) + 55.f), PostAt(PostUs[Post + 1], Hull.Gunwale(PostUs[Post + 1]) + 55.f), 7.f,
+					EMapCollision::Block);
+			}
+		}
+		for (const float U : { 0.25f, 0.39f })
+		{
+			const float Z = Hull.Gunwale(U) - 16.f;
+			Kit.Box(Boat, EMapSurface::Wood, FVector(Hull.X(U), 0.f, Z), FVector(28.f, Hull.InsideHalfWidth(U, Z - 3.f) * 2.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+		}
+
+		const float EngineX = Hull.X(0.1f);
+		Kit.Box(Boat, EMapSurface::PaintGreen, FVector(EngineX, 0.f, Floor + 27.f), FVector(80.f, 64.f, 54.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Boat, EMapSurface::PaintBlack, FVector(EngineX, 0.f, Floor + 58.f), FVector(60.f, 44.f, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+		constexpr float ExhaustTop = 330.f;
+		BoatCylinder(Kit, Boat, EMapSurface::PaintBlack, FVector(EngineX + 20.f, 22.f, (Floor + 62.f + ExhaustTop) * 0.5f), 12.f, ExhaustTop - Floor - 62.f);
+
+		const float Stern = Hull.X(0.f);
+		const float SternTop = Hull.Gunwale(0.f);
+		Kit.Box(Boat, EMapSurface::WoodDark, FVector(Stern - 24.f, 0.f, 48.f), FVector(40.f, 6.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Boat, EMapSurface::WoodDark, FVector(Stern - 8.f, 0.f, (98.f + SternTop + 18.f) * 0.5f), FVector(8.f, 8.f, SternTop + 18.f - 98.f), FQuat::Identity,
+			EMapCollision::Block, EMapCull::Small);
+		BoatBar(Kit, Boat, EMapSurface::WoodDark, FVector(Stern - 8.f, 0.f, SternTop + 12.f), FVector(Stern + 120.f, 0.f, SternTop + 26.f), 7.f);
+
+		constexpr float MastAt = 0.86f;
+		const float MastFoot = Hull.DeckTop(MastAt);
+		BoatCylinder(Kit, Boat, EMapSurface::WoodDark, FVector(Hull.X(MastAt), 0.f, MastFoot + 160.f), 11.f, 320.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Boat, EMapSurface::PaintRed, FVector(Hull.X(MastAt) - 38.f, 0.f, MastFoot + 298.f), FVector(68.f, 2.f, 30.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+
+		const float HoldX = Hull.X(0.6f);
+		IronveilMapBuild::Sack(Kit, Boat, FVector(HoldX, -40.f, Floor + 15.f), FVector(95.f, 58.f, 32.f), 8.f);
+		IronveilMapBuild::Sack(Kit, Boat, FVector(HoldX + 8.f, 22.f, Floor + 15.f), FVector(95.f, 58.f, 32.f), -5.f);
+		IronveilMapBuild::Sack(Kit, Boat, FVector(HoldX + 2.f, -10.f, Floor + 42.f), FVector(92.f, 56.f, 30.f), 3.f);
+		Kit.Box(Boat, EMapSurface::Wood, FVector(Hull.X(0.7f), 10.f, Floor + 30.f), FVector(70.f, 60.f, 60.f), FQuat(FVector::UpVector, 0.15f), EMapCollision::Block, EMapCull::Prop);
+	}
+
+	/**
+	 * The country boat's fittings: its hood (the chhoi) of bamboo matting arched over the middle from gunwale to gunwale,
+	 * bound to a dark cane hoop at each end; thwarts across it; two oars lying along it; and the long steering oar over
+	 * its stern, its blade down in the water.
+	 */
+	void CountryBoatFittings(FIronveilMapKit& Kit, const FMapFrame& Boat, const IronveilMapArt::FBoatHull& Hull)
+	{
+		constexpr float HoodFrom = 0.38f;
+		constexpr float HoodTo = 0.64f;
+		constexpr float Radius = 110.f;
+		constexpr float Spread = 1.f;
+		constexpr int32 Slats = 9;
+		const float Spring = FMath::Max(Hull.Gunwale(HoodFrom), Hull.Gunwale(HoodTo)) + 2.f;
+		const float CenterZ = Spring - Radius * FMath::Cos(Spread);
+		const float X0 = Hull.X(HoodFrom);
+		const float X1 = Hull.X(HoodTo);
+		const float SlatWidth = 2.f * Spread * Radius / Slats + 1.5f;
+		for (int32 Slat = 0; Slat < Slats; ++Slat)
+		{
+			const float Angle = -Spread + (Slat + 0.5f) * 2.f * Spread / Slats;
+			const FQuat Turn(FVector::ForwardVector, -Angle);
+			const FVector Out(0.f, FMath::Sin(Angle), FMath::Cos(Angle));
+			const FVector Arc = Out * Radius + FVector(0.f, 0.f, CenterZ);
+			Kit.Box(Boat, EMapSurface::Bamboo, Arc + FVector((X0 + X1) * 0.5f, 0.f, 0.f), FVector(X1 - X0, SlatWidth, 3.f), Turn, EMapCollision::Block, EMapCull::Prop);
+			for (const float X : { X0 + 3.f, X1 - 3.f })
+			{
+				Kit.Box(Boat, EMapSurface::WoodDark, Arc + Out * 2.5f + FVector(X, 0.f, 0.f), FVector(6.f, SlatWidth, 3.f), Turn, EMapCollision::None, EMapCull::Small);
+			}
+		}
+		for (const float U : { 0.24f, 0.72f, 0.79f })
+		{
+			const float Z = Hull.Gunwale(U) - 12.f;
+			Kit.Box(Boat, EMapSurface::Wood, FVector(Hull.X(U), 0.f, Z), FVector(24.f, Hull.InsideHalfWidth(U, Z - 3.f) * 2.f, 5.f), FQuat::Identity, EMapCollision::Block,
+				EMapCull::Small);
+		}
+		for (const float Side : { -1.f, 1.f })
+		{
+			const FVector Grip(Hull.X(0.24f) + 10.f, Side * 30.f, Hull.Gunwale(0.24f) - 6.f);
+			const FVector Tip(Hull.X(0.7f), Side * 42.f, Hull.Gunwale(0.72f) - 6.f);
+			BoatBar(Kit, Boat, EMapSurface::WoodDark, Grip, Tip, 6.f);
+			const FVector Along = (Tip - Grip).GetSafeNormal();
+			Kit.Box(Boat, EMapSurface::WoodDark, Tip + Along * 24.f, FVector(50.f, 16.f, 2.5f), FRotationMatrix::MakeFromX(Along).ToQuat(), EMapCollision::None, EMapCull::Small);
+		}
+		const FVector Pivot(Hull.X(0.07f), 22.f, Hull.DeckTop(0.07f) + 20.f);
+		const FVector Blade(Hull.X(0.f) - 150.f, 34.f, Hull.Draft - 40.f);
+		const FVector Down = (Blade - Pivot).GetSafeNormal();
+		BoatBar(Kit, Boat, EMapSurface::WoodDark, Pivot - Down * 60.f, Blade, 8.f);
+		Kit.Box(Boat, EMapSurface::WoodDark, Blade + Down * 20.f, FVector(60.f, 4.f, 24.f), FRotationMatrix::MakeFromX(Down).ToQuat(), EMapCollision::None, EMapCull::Small);
+	}
+}
+
+FMapFrame IronveilMapBuild::SmallBoat(FIronveilMapKit& Kit, EMapMesh Kind, const FVector& Keel, float Yaw, float Heel)
+{
+	const IronveilMapArt::FBoatHull& Hull = IronveilMapArt::BoatHull(Kind);
+	const FMapFrame Boat(FTransform(FRotator(0.f, Yaw, Heel), Keel));
+	Kit.Mesh(Kind, Boat.Transform, EMapCollision::Block, EMapCull::Prop);
+	switch (Kind)
+	{
+	case EMapMesh::Speedboat:
+		SpeedboatFittings(Kit, Boat, Hull);
+		break;
+	case EMapMesh::EngineBoat:
+		EngineBoatFittings(Kit, Boat, Hull);
+		break;
+	default:
+		CountryBoatFittings(Kit, Boat, Hull);
+		break;
+	}
+	Kit.Box(Boat, EMapSurface::Metal, FVector(Hull.X(SmallBoatBowCleatAt), 0.f, Hull.DeckTop(SmallBoatBowCleatAt) + 2.f), FVector(18.f, 6.f, 5.f), FQuat::Identity,
+		EMapCollision::None, EMapCull::Small);
+	return Boat;
+}
+
+float IronveilMapBuild::SmallBoatKeel(EMapMesh Kind, float Ground)
+{
+	return FMath::Max(Ground - 3.f, FIronveilMapGeography::WaterLevel - IronveilMapArt::BoatHull(Kind).Draft);
+}
+
+FVector IronveilMapBuild::SmallBoatBowCleat(const FMapFrame& Boat, EMapMesh Kind)
+{
+	const IronveilMapArt::FBoatHull& Hull = IronveilMapArt::BoatHull(Kind);
+	return Boat.World(FVector(Hull.X(SmallBoatBowCleatAt), 0.f, Hull.DeckTop(SmallBoatBowCleatAt) + 4.f));
+}
+
+void IronveilMapBuild::MooringLine(FIronveilMapKit& Kit, const FVector& From, const FVector& To)
+{
+	const FVector Middle = (From + To) * 0.5 - FVector(0.0, 0.0, FVector::Dist(From, To) * 0.06);
+	for (const FVector& End : { From, To })
+	{
+		const FVector Span = Middle - End;
+		Kit.Box(EMapSurface::Sandbag, (End + Middle) * 0.5, FVector(Span.Size() + 2.0, 3.0, 3.0), FRotationMatrix::MakeFromX(Span).ToQuat(), EMapCollision::None, EMapCull::Small);
+	}
+}
+
+void IronveilMapBuild::Sack(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& Local, const FVector& Size, float Yaw, EMapCollision Collision)
+{
+	const FQuat Turn = Frame.Rotation(FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw)));
+	const FVector Center = Frame.World(Local);
+	Kit.Mesh(EMapMesh::Sphere, FTransform(Turn, Center, Size / 100.0), Collision, EMapCull::Prop, Kit.Art.Surface(EMapSurface::Sandbag));
+	// A thin slab round its middle whose corners stand out of the bulge: the seam and the four corners of a filled sack
+	// lying flat, so it reads as a sack, not a stone.
+	Kit.Box(EMapSurface::Sandbag, Center, FVector(Size.X * 0.92, Size.Y * 0.86, Size.Z * 0.25), Turn, EMapCollision::None, EMapCull::Prop);
+}
+
 void IronveilMapBuild::AddShowcaseItems(FIronveilShowcaseList& Out)
 {
 	using IronveilMapShowcase::FaceWalk;
@@ -3881,6 +4267,10 @@ void IronveilMapBuild::AddShowcaseItems(FIronveilShowcaseList& Out)
 	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Parapet, stone"), FVector2D(8.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		Railing(Kit, Frame(Kit, Center), FVector(-400.f, 0.f, 0.f), FVector(400.f, 0.f, 0.f), EMapSurface::Stone, ERailStyle::Solid);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Railing, jetty concrete"), FVector2D(8.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Railing(Kit, Frame(Kit, Center), FVector(-400.f, 0.f, 0.f), FVector(400.f, 0.f, 0.f), EMapSurface::PaintAzure, ERailStyle::Concrete);
 	} });
 	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Wall with a door and a window"), FVector2D(8.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center)
 	{

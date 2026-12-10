@@ -66,6 +66,15 @@ enum class EMapSurface : uint8
 	Trim,
 	/** Pale cast-concrete paving: the palace's compound, laid in slabs (their joints are placed as thin strips). */
 	Paving,
+	/** Azure emulsion on cast concrete, matt, the concrete's pores showing through: the coast's jetty railings. */
+	PaintAzure,
+	/** Painted timber, signal red: a wooden boat's band under its gunwale, a pennant. */
+	PaintRed,
+	/**
+	 * Cast concrete stained dark and green by the tides: a jetty's columns below the high-water line, its landing and
+	 * the stair's foot (ConcreteDark stays clean inland).
+	 */
+	ConcreteTidal,
 	Count
 };
 
@@ -126,6 +135,41 @@ enum class EMapMesh : uint8
 	Banyan,
 	/** A banana plant with its suckers and a bunch. */
 	Banana,
+	/**
+	 * A cast-concrete railing post (IronveilMapArt::RailPostHeight tall from its foot at the origin): RailPostWidth
+	 * square, its edges softened as cast concrete's are and its head sloped off all round, rising straight out of what
+	 * it stands on. A stair's concrete railing stands on these, where a panel cannot follow the pitch.
+	 */
+	RailPost,
+	/**
+	 * A cast-concrete rail running RailBarLength along +X from the origin, centred on the X axis (RailBarWidth across,
+	 * RailBarDepth deep), its long edges softened. Its ends are left open (they always lie inside a panel or a post), so
+	 * it stretches along X to any length.
+	 */
+	RailBar,
+	/**
+	 * A cast-concrete railing panel, as on the coast's jetties: RailPanelWidth along X centred on its foot at the origin,
+	 * RailPanelDepth across and RailPanelHeight tall, two uprights with a top, a middle and a bottom bar between them
+	 * framing two openings one over the other, every edge softened. The rails run through its top and middle bars.
+	 */
+	RailPanel,
+	/**
+	 * The Sundarbans' mangrove (Mangrove, above), the low round-crowned baen of the coast's mud, in two growths: three
+	 * stems (Mangrove) or two (Mangrove2) leaning out of one short trunk on pale grey-green bark. MangroveRoots is laid
+	 * on the mud round a mangrove's foot as a mesh of its own, so a tree set down into the mud never buries it:
+	 * pencil-thin breathing roots standing out of the mud and a few arching roots that leave the foot and dive back in.
+	 */
+	Mangrove2,
+	MangroveRoots,
+	/**
+	 * Small boats, each a hull of its own (IronveilMapArt::BoatHull gives its lines, for the fittings placed in it): the
+	 * passenger speedboat (white, a blue band, a raked bow and a wide transom for its outboards), the wooden engine boat
+	 * (a high bow, a tarred hull under a red band, a narrow transom for its rudder) and the country boat (long and narrow,
+	 * both its ends sweeping up to a point). Inside each, a floor above its waterline and a deck over the bow.
+	 */
+	Speedboat,
+	EngineBoat,
+	CountryBoat,
 	Count
 };
 
@@ -141,7 +185,8 @@ enum class EMapMesh : uint8
  *   M_BD_Water (translucent, river-brown to sea-green by a mask), M_BD_Foliage (vertex colours, two-sided),
  *   M_BD_RoadPaved (asphalt with painted edge and centre lines) and M_BD_RoadTrack (packed earth, ruts, grass between);
  * - meshes: a unit cube and cylinder for instanced building parts, a brick-kiln chimney, rocks, ship hulls (one cut
- *   open to fight inside) and a beach umbrella; the plants and ground cover come from IronveilMapFoliage.
+ *   open to fight inside), three small boats, a beach umbrella and a concrete railing's panel, post and rail; the plants
+ *   and ground cover come from IronveilMapFoliage.
  */
 namespace IronveilMapArt
 {
@@ -166,6 +211,86 @@ namespace IronveilMapArt
 
 	/** Where the generated art lives. */
 	extern const FString ArtRoot;
+
+	/**
+	 * The concrete railing's parts as modelled (cm): RailPanel's width, depth and height, and the heights over its foot
+	 * of its top bar (from RailPanelTopBar up) and its middle bar (RailPanelMiddleBar to RailPanelMiddleBarTop), whose
+	 * middles the two rails run through; RailPost's height and width; RailBar's length and section. The rail is
+	 * slimmer than the panel's bars and the post, so it passes through them hidden and ends inside the last one.
+	 */
+	inline constexpr float RailPanelWidth = 100.f;
+	inline constexpr float RailPanelDepth = 15.f;
+	inline constexpr float RailPanelHeight = 95.f;
+	inline constexpr float RailPanelTopBar = 80.f;
+	inline constexpr float RailPanelMiddleBar = 42.f;
+	inline constexpr float RailPanelMiddleBarTop = 56.f;
+	inline constexpr float RailPostHeight = 90.f;
+	inline constexpr float RailPostWidth = 16.f;
+	inline constexpr float RailBarLength = 100.f;
+	inline constexpr float RailBarWidth = 11.f;
+	inline constexpr float RailBarDepth = 12.f;
+
+	/**
+	 * A small boat's lines (cm), as its hull mesh is drawn, for what is placed in and on it: bow toward +X, the keel's
+	 * lowest point on Z = 0 under the origin, U running along it from the stern (0) to the stem (1). Its plan widens from
+	 * the transom (or a pointed stern) to its widest at WidestAt and closes to the stem; its keel sweeps up to the stem
+	 * (and to a pointed stern's post); its gunwale rises toward the ends by the sheer.
+	 */
+	struct FBoatHull
+	{
+		float Length = 800.f;
+		float Beam = 230.f;
+		/** Keel to gunwale where the gunwale is lowest. */
+		float Depth = 95.f;
+		/** How deep it floats (cm), always under the floor so the water never shows inside it. */
+		float Draft = 30.f;
+		/** The transom's width as a share of the beam; 0 for a pointed stern. */
+		float Transom = 0.8f;
+		float WidestAt = 0.45f;
+		/** How full the plan stays toward the stem (and a pointed stern): 2 fine, 3 bluff. */
+		float BowFullness = 2.f;
+		float SternFullness = 2.f;
+		/** Where (U) the gunwale is lowest, and how much higher it stands at the stem and at the stern. */
+		float LowestAt = 0.5f;
+		float SheerBow = 20.f;
+		float SheerStern = 0.f;
+		/**
+		 * From where (U) the keel sweeps up to the stem, to StemDrop under the gunwale there: with StemPower as
+		 * rise * t^StemPower (a raked stem), without it a quarter ellipse (upright at its head).
+		 */
+		float ForefootFrom = 0.55f;
+		float StemDrop = 10.f;
+		float StemPower = 0.f;
+		/** A pointed stern's: to where (U) the keel sweeps up to the sternpost (a quarter ellipse), to SternDrop under the gunwale. */
+		float AftfootTo = 0.f;
+		float SternDrop = 10.f;
+		/** The half-section from the keel (0, 0) out and up to the gunwale (1, 1), as shares of the half-beam and of the height. */
+		TArray<FVector2f> Section;
+		/** The section's points from this one up are rounded over (a round bilge); those below are hard chines. */
+		int32 SmoothFrom = 0;
+		/** The coloured band under the gunwale (0 for none), the shell's thickness, the floor's height over the keel. */
+		float Band = 16.f;
+		float Shell = 4.f;
+		float FloorHeight = 40.f;
+		/** The foredeck from DeckFrom to the stem, an aft deck from the stern to AftDeckTo (0 for none), and their camber (cm). */
+		float DeckFrom = 0.8f;
+		float AftDeckTo = 0.f;
+		float Camber = 4.f;
+
+		float X(float U) const { return (U - 0.5f) * Length; }
+		float HalfBeam(float U) const;
+		float Keel(float U) const;
+		float Gunwale(float U) const;
+		/** The deck's top over the middle at U (the gunwale raised by the camber). */
+		float DeckTop(float U) const { return Gunwale(U) + Camber; }
+		/** The half-section at U on the +Y side, keel to gunwale, as (Y, Z): the shell's outside, and its inside. */
+		void SectionAt(float U, TArray<FVector2f>& Outside, TArray<FVector2f>& Inside) const;
+		/** How far the inside of the shell stands from the middle at U and height Z (0 below its bottom). */
+		float InsideHalfWidth(float U, float Z) const;
+	};
+
+	/** A small boat's lines (Kind: EMapMesh::Speedboat, EngineBoat or CountryBoat). */
+	const FBoatHull& BoatHull(EMapMesh Kind);
 
 	/**
 	 * Builds every texture, material and mesh. WaterMask (sea 1, river 0 across the map, north up) tells the water

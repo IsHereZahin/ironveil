@@ -16,13 +16,17 @@ namespace IronveilMapLayout
 	inline const FVector2D Village(290.0, -140.0);
 	inline const FVector2D Cantonment(380.0, -168.0);
 	inline const FVector2D BrickFields(65.0, -430.0);
-	inline const FVector2D Sundarbans(50.0, -225.0);
+	/** The Sundarbans on the middle of the south coast (since 2026-12-12, where the ship-breaking yard stood before). */
+	inline const FVector2D Sundarbans(395.0, -225.0);
 	inline const FVector2D TeaGardens(-352.0, -517.0);
 	inline const FVector2D OldTown(-186.0, -550.0);
 	/** The fort, on the saddle of the eastern upland above Old Town. */
 	inline const FVector2D Fort(-318.0, -390.0);
-	/** The ship-breaking yard on the south beach, and the port on the south-east coast. */
-	inline const FVector2D ShipYard(-415.0, -67.0);
+	/**
+	 * The ship-breaking yard on the south-west beach (since 2026-12-12, where the Sundarbans stood before), and the port
+	 * on the south-east coast.
+	 */
+	inline const FVector2D ShipYard(-680.0, -57.0);
 	inline const FVector2D Port(-360.0, -63.0);
 
 	/** The middle of the map: the abandoned palace on its raised concrete ground. */

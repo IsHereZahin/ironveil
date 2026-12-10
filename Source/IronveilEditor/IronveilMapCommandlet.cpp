@@ -372,8 +372,9 @@ namespace IronveilMapCommandletDetail
 	constexpr double PlantRowY = -52.0;
 
 	/**
-	 * Every tree, palm, bamboo, banana and shrub in one row south of the houses, each clear of the next, on the
-	 * catalog's own ground: for pictures from near, middle and gameplay distances. Logs where each stands.
+	 * Every tree, palm, bamboo, banana, mangrove and shrub in one row south of the houses, each clear of the next, on the
+	 * catalog's own ground (each mangrove over its roots): for pictures from near, middle and gameplay distances. Logs
+	 * where each stands.
 	 */
 	void AddPlantRow(FIronveilMapKit& Kit, const FVector2D& Origin, float GroundHeight)
 	{
@@ -381,9 +382,9 @@ namespace IronveilMapCommandletDetail
 		const FPlant Plants[] = {
 			{ EMapMesh::TreeRain, TEXT("great spreading tree") }, { EMapMesh::TreeRain2, TEXT("spreading tree") }, { EMapMesh::Banyan, TEXT("giant spreading tree") },
 			{ EMapMesh::TreeBroad, TEXT("upright tree") }, { EMapMesh::TreeBroad2, TEXT("young upright tree") }, { EMapMesh::Pine, TEXT("pine") },
-			{ EMapMesh::TreeBroad3, TEXT("slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("small bushy tree") }, { EMapMesh::Palm, TEXT("coconut palm") },
-			{ EMapMesh::Palm2, TEXT("tall coconut palm") }, { EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Banana, TEXT("banana") }, { EMapMesh::Bush, TEXT("low shrub") },
-			{ EMapMesh::Bush2, TEXT("tall shrub") } };
+			{ EMapMesh::TreeBroad3, TEXT("slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("small bushy tree") }, { EMapMesh::Mangrove, TEXT("mangrove") },
+			{ EMapMesh::Mangrove2, TEXT("two-stemmed mangrove") }, { EMapMesh::Palm, TEXT("coconut palm") }, { EMapMesh::Palm2, TEXT("tall coconut palm") },
+			{ EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Banana, TEXT("banana") }, { EMapMesh::Bush, TEXT("low shrub") }, { EMapMesh::Bush2, TEXT("tall shrub") } };
 		constexpr double Gap = 3.0;
 		double Total = 0.0;
 		for (const FPlant& Plant : Plants)
@@ -399,6 +400,10 @@ namespace IronveilMapCommandletDetail
 			const bool bSolid = Plant.Kind != EMapMesh::Bush && Plant.Kind != EMapMesh::Bush2;
 			Kit.Mesh(Plant.Kind, FTransform(FRotator::ZeroRotator, FVector(World, GroundHeight - 15.f)), bSolid ? EMapCollision::Block : EMapCollision::None,
 				bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
+			if (Plant.Kind == EMapMesh::Mangrove || Plant.Kind == EMapMesh::Mangrove2)
+			{
+				Kit.Mesh(EMapMesh::MangroveRoots, FTransform(FRotator::ZeroRotator, FVector(World, GroundHeight)), EMapCollision::None, EMapCull::Small, nullptr, false);
+			}
 			UE_LOG(LogIronveilContent, Display, TEXT("Plant row: %s at world (%.0f, %.0f, %.0f), crown %.1f m."), Plant.Name, World.X, World.Y, GroundHeight, Radius);
 			X += Radius + Gap * 0.5;
 		}

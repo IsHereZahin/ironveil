@@ -56,6 +56,8 @@ public:
 	int32 NumTriangles() const;
 	FBox3f GetBounds() const;
 	const TArray<FVertex>& GetVertices() const { return Vertices; }
+	/** A section's triangles, three vertex indices each. */
+	const TArray<int32>& GetSectionIndices(int32 Section) const { return SectionIndices[Section]; }
 
 	void ToMeshDescription(FMeshDescription& Description) const;
 

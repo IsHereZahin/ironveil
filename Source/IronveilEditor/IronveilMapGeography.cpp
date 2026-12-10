@@ -245,9 +245,12 @@ namespace
 		return 21.0 + 2.0 * FMath::Sin(Y / 63.0) + 10.0 * (1.0 - SmoothStep(0.0, 90.0, Mouth));
 	}
 
-	/** The Sundarbans' patch of mangrove swamp on the south-west coast, east of the river's mouth. */
-	const FVector2D SwampCenter(460.0, 258.0);
-	const FVector2D SwampHalfSize(112.0, 70.0);
+	/**
+	 * The Sundarbans' patch of mangrove swamp in the middle of the south coast: the forest on low mud, a bare mudflat
+	 * between it and the sea, and the jetty from the land behind them out across both to the water.
+	 */
+	const FVector2D SwampCenter(795.0, 265.0);
+	const FVector2D SwampHalfSize(100.0, 70.0);
 
 	/** The port's quay, where the sea is deep at once (map metres). */
 	bool IsQuay(const FVector2D& P)
@@ -255,21 +258,16 @@ namespace
 		return P.X > 1045.0 && P.X < 1210.0 && P.Y < 280.0;
 	}
 
-	/** The ship-breaking yard's beach: a shelving tidal flat, fading out into the beaches either side. */
+	/** The ship-breaking yard's beach in the south-west: a shelving tidal flat, fading out into the beaches either side. */
 	double TidalFlatWeight(const FVector2D& P)
 	{
-		return SmoothStep(690.0, 725.0, P.X) * (1.0 - SmoothStep(885.0, 920.0, P.X)) * (1.0 - SmoothStep(310.0, 345.0, P.Y));
+		return SmoothStep(423.0, 458.0, P.X) * (1.0 - SmoothStep(618.0, 653.0, P.X)) * (1.0 - SmoothStep(320.0, 355.0, P.Y));
 	}
 
-	/** The mangroves' muddy shore, fading out into the beaches either side. */
+	/** The mangroves' muddy shore in the middle of the south coast, fading out into the beaches either side. */
 	double MangroveCoastWeight(const FVector2D& P)
 	{
-		return SmoothStep(325.0, 355.0, P.X) * (1.0 - SmoothStep(565.0, 600.0, P.X)) * (1.0 - SmoothStep(325.0, 360.0, P.Y));
-	}
-
-	bool IsMangroveCoast(const FVector2D& P)
-	{
-		return MangroveCoastWeight(P) > 0.5;
+		return SmoothStep(665.0, 695.0, P.X) * (1.0 - SmoothStep(895.0, 925.0, P.X)) * (1.0 - SmoothStep(325.0, 360.0, P.Y));
 	}
 
 	/**
@@ -295,7 +293,7 @@ namespace
 
 	/**
 	 * The coast: a closed curve through these points (map metres, counter-clockwise from the south-west), so the island
-	 * is roughly round and compact, the port's quay and the ship-breaking beach run straight along the south, the
+	 * is roughly round and compact, the ship-breaking beach, the mangroves' mud and the port's quay run along the south, the
 	 * upland meets the sea in the east and the west island's beach curves round its west side between the river's
 	 * two mouths.
 	 */
@@ -331,7 +329,7 @@ namespace
 		// A little natural raggedness along it, more on the rocky and mangrove shores than on the sand.
 		for (FVector2D& Point : CoastLine)
 		{
-			const double Ragged = IsQuay(Point) ? 0.0 : (IsMangroveCoast(Point) ? 7.0 : 3.5);
+			const double Ragged = IsQuay(Point) ? 0.0 : (FIronveilMapGeography::IsMangroveCoast(Point) ? 7.0 : 3.5);
 			Point += FVector2D((ValueNoise(Point.X / 23.0, Point.Y / 23.0, 401) - 0.5) * Ragged, (ValueNoise(Point.X / 23.0, Point.Y / 23.0, 409) - 0.5) * Ragged);
 		}
 		CoastIndex.Reset();
@@ -450,7 +448,7 @@ namespace
 	/**
 	 * The landform's control heights. Each place's ground is given at the height it stands at, so it sits on a natural
 	 * bench of the land, and places next to each other differ by no more than a gentle slope climbs: the low west (the
-	 * river's banks 7 to 10 m, the market, the village's hollow, the brick fields, the Sundarbans at the water), the mid
+	 * river's banks 7 to 10 m, the market, the village's hollow, the brick fields, the shores at the water), the mid
 	 * ground in the middle (Signal Hill's crest 32 m falling east to the palace's rise at 25 m, Old Town's plateau 30 m,
 	 * the Lookout spur 30.5 m), the high east (the ridge's summits about 52 and 54 m, the fort's saddle 39 m, the quarry
 	 * cut into its south flank) and the north-east (the tea gardens about 24 m on the summit's lower slope, the
@@ -484,7 +482,7 @@ namespace
 		}
 
 		// The low west: the launch ghat on the high bank, the market, the relief camp, the village's hollow, the north
-		// farmstead, the paddy by the market, the brick fields and the Sundarbans.
+		// farmstead, the paddy by the market and the brick fields.
 		AddMacroGround(Out, { 388.0, 759.0 }, { 14.0, 12.0 }, 10.0);
 		AddMacroGround(Out, { 460.0, 895.0 }, { 34.0, 22.0 }, 9.0);
 		AddMacroGround(Out, { 485.0, 820.0 }, { 19.0, 17.0 }, 14.5);
@@ -492,10 +490,6 @@ namespace
 		AddMacroGround(Out, { 630.0, 1295.0 }, { 26.0, 24.0 }, 6.0);
 		AddMacroGround(Out, { 457.5, 960.0 }, { 27.5, 25.0 }, 8.0);
 		AddMacroGround(Out, On(BrickFields, { 520.0, 880.0 }), { 98.0, 68.0 }, 7.5);
-		Point(470.0, 300.0, 1.5);
-		Point(400.0, 300.0, 1.5);
-		Point(530.0, 290.0, 1.5);
-		Point(470.0, 340.0, 1.8);
 
 		// Signal Hill: the west's high ground, a crest running north-east from over the main road, the relay station at its
 		// top, down to the palace's rise; long flanks to the river's bank, the market and the brick fields.
@@ -530,10 +524,15 @@ namespace
 		Point(800.0, 470.0, 15.0);
 		Point(850.0, 455.0, 18.0);
 
-		// The shores: the ship-breaking yard's apron and beach, the stranded ship, the port; the fishing hamlet on the beach
-		// north of the village.
-		AddMacroGround(Out, { 800.0, 372.0 }, { 24.0, 16.0 }, 5.0);
-		Point(800.0, 300.0, 2.5);
+		// The shores: the ship-breaking yard's apron and beach in the south-west; the Sundarbans just above the water in the
+		// middle of the south coast, the land at the head of its jetty behind them; the stranded ship, the port; the
+		// fishing hamlet on the beach north of the village.
+		AddMacroGround(Out, { 520.0, 345.0 }, { 24.0, 16.0 }, 5.0);
+		Point(538.0, 300.0, 2.5);
+		Point(725.0, 295.0, 1.5);
+		Point(795.0, 300.0, 1.5);
+		Point(865.0, 290.0, 1.5);
+		AddMacroGround(Out, On(Sundarbans, { 396.0, 595.0 }), { 18.0, 11.0 }, 3.5);
 		Point(975.0, 300.0, 2.5);
 		Point(900.0, 390.0, 6.5);
 		Point(1000.0, 365.0, 6.5);
@@ -837,6 +836,11 @@ double FIronveilMapGeography::SwampWeight(const FVector2D& Map, double Feather)
 	return 1.0 - SmoothStep(1.0, 1.0 + Feather / 90.0, Reach);
 }
 
+bool FIronveilMapGeography::IsMangroveCoast(const FVector2D& Map)
+{
+	return MangroveCoastWeight(Map) > 0.5;
+}
+
 double FIronveilMapGeography::SeaDistance(const FVector2D& Design) const
 {
 	if (bFlat)
@@ -882,8 +886,8 @@ void FIronveilMapGeography::BuildWaterways()
 		const double Y = FMath::Lerp(RiverNorthMouth + 70.0, RiverSouthMouth - 70.0, S);
 		return FVector3d(RiverCenterX(Y), Y, RiverHalfWidth(Y));
 	}, 180, -135.f, 60.0);
-	// The Sundarbans' winding channels, 5 to 11 m wide, out to the sea, and one across them (8 to 9 m: the creek the
-	// jetty in the middle of the swamp stands over).
+	// The Sundarbans' one creek (a khal), 5 to 12 m wide, winding out of the forest east of the jetty to the sea, about
+	// 30 m east of the jetty's landing.
 	struct FChannel
 	{
 		FVector2D Start;
@@ -895,9 +899,7 @@ void FIronveilMapGeography::BuildWaterways()
 		double HalfEnd;
 	};
 	const FChannel Channels[] = {
-		{ { 430.0, 330.0 }, { 380.0, 215.0 }, 10.0, 3.0, 1.0, 2.5, 5.0 },
-		{ { 510.0, 316.0 }, { 532.0, 150.0 }, 10.0, 3.0, 2.0, 3.0, 5.5 },
-		{ { 362.0, 285.0 }, { 556.0, 256.0 }, 8.0, 4.0, 0.5, 4.0, 4.5 },
+		{ { 842.0, 322.0 }, { 828.0, 140.0 }, 9.0, 3.0, 1.2, 2.5, 6.0 },
 	};
 	for (const FChannel& Channel : Channels)
 	{
@@ -909,7 +911,7 @@ void FIronveilMapGeography::BuildWaterways()
 			return FVector3d(Point.X, Point.Y, FMath::Lerp(Channel.HalfStart, Channel.HalfEnd, S));
 		}, 50, -80.f, 4.0);
 	}
-	// The map has no ponds (removed 2026-12-12): the only water is the sea, the river and the swamp's channels. The
+	// The map has no ponds (removed 2026-12-12): the only water is the sea, the river and the swamp's creek. The
 	// list stays so a pond can be dug again by naming its centre and radius (map metres) here.
 	Ponds.Reset();
 
@@ -1028,7 +1030,7 @@ void FIronveilMapGeography::BuildRoads()
 		{ 254.0, 825.0 }, { 245.0, 862.0 }, { 233.0, 888.0 }, Arch.At(Arch.RampStart - 14.0), Arch.At(Arch.RampStart) }, 7.5, EKind::Highway);
 	//   On the mainland, from the Arch Bridge past the market, north-east up the valley under the village and the
 	//   cantonment, over the shoulder below the tea gardens, south along the ridge's west flank below the fort and down
-	//   Old Town's east side, down to the port's gate and along the shore past the ship-breaking yard, between the Lookout
+	//   Old Town's east side, down to the port's gate and along the shore past the Sundarbans, between the Lookout
 	//   spur and the brick fields and under Signal Hill back to the Old Timber Bridge.
 	AddRoad({ Arch.At(Arch.RampEnd), Arch.At(Arch.RampEnd + 14.0), { 428.0, 890.0 }, { 445.0, 870.0 }, { 475.0, 863.0 }, { 515.0, 867.0 }, { 552.0, 882.0 },
 		{ 585.0, 908.0 }, { 612.0, 942.0 }, { 642.0, 980.0 }, { 682.0, 1017.0 }, { 725.0, 1044.0 }, { 780.0, 1059.0 }, { 840.0, 1062.0 }, { 900.0, 1053.0 },
@@ -1072,7 +1074,9 @@ void FIronveilMapGeography::BuildRoads()
 		// The factory's terrace on the tea slope, its banks long enough to stay walkable down it.
 		{ On(TeaGardens, { 1420.0, 1672.0 }), { 42.0, 32.0 }, NaturalLevel, 45.0 },
 		{ On(TeaGardens, { 1452.0, 1742.0 }), { 24.0, 28.0 }, NaturalLevel, 34.0 },
-		{ On(Sundarbans, { 420.0, 560.0 }), { 14.0, 12.0 }, 160.f, 12.0 },
+		// The land at the head of the Sundarbans' jetty: the forest office and the forecourt the jetty starts from, just
+		// under its deck.
+		{ On(Sundarbans, { 396.0, 595.0 }), { 18.0, 11.0 }, 350.f, 14.0, 0.45f },
 		// The new places: the palace on its raised ground, the resort behind its beach, the quarry cut into the
 		// upland, the lighthouse on the island's point, the resort's garden.
 		{ IronveilMapLayout::PalaceCenter, { 57.0, 50.0 }, NaturalLevel, 22.0 },
@@ -1097,7 +1101,7 @@ void FIronveilMapGeography::BuildRoads()
 		{ { 924.0, 969.0 }, { 22.0, 18.0 }, NaturalLevel, 14.0 },
 		{ { 1140.0, 750.0 }, { 18.0, 15.0 }, NaturalLevel, 12.0 },
 		{ { 388.0, 759.0 }, { 14.0, 12.0 }, NaturalLevel, 12.0, 0.4f },
-		{ { 800.0, 372.0 }, { 24.0, 16.0 }, NaturalLevel, 12.0 },
+		{ { 520.0, 345.0 }, { 24.0, 16.0 }, NaturalLevel, 12.0 },
 	};
 	// The bridges' abutments, level with their decks.
 	for (const FBridge& Bridge : Bridges)
@@ -1674,7 +1678,7 @@ void FIronveilMapGeography::BuildHeights()
 			}
 
 			// The river: its banks (RiverBankHeight), cut below whatever the land was, except under the bridges' abutments,
-			// which hold the bank there. The Sundarbans' channels: a flat bed with sloping banks.
+			// which hold the bank there. The Sundarbans' creek: a flat bed with sloping banks.
 			if (const FSegmentIndex::FSegment* Water = WaterIndex.Nearest(P, EdgeDistance, T))
 			{
 				if (Water->Owner == 0)

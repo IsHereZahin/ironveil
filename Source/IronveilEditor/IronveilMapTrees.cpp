@@ -693,6 +693,8 @@ namespace IronveilMapTreesDetail
 		int32 Seed = 1;
 		int32 Stems = 1;
 		float StemSpread = 0.f;
+		/** Over 0 with more than one stem: the stems fork this high off one short trunk instead of each rising from the ground. */
+		float ForkHeight = 0.f;
 		/** To the fork, or to the top for a tree with a leader (bExcurrent). */
 		float TrunkHeight = 300.f;
 		float TrunkRadius = 35.f;
@@ -726,6 +728,8 @@ namespace IronveilMapTreesDetail
 		FSkeleton Tree;
 		const FEnvelope& Crown = Species.Envelope;
 		const float StartYaw = Random.FRandRange(0.f, 2.f * PI);
+		// A clump forking low leaves its stems from inside the top of one short trunk (added last, so no limb grows on it).
+		const bool bForked = Species.Stems > 1 && Species.ForkHeight > 0.f;
 		for (int32 Index = 0; Index < Species.Stems; ++Index)
 		{
 			const float Yaw = StartYaw + 2.f * PI * Index / Species.Stems + Random.FRandRange(-0.35f, 0.35f);
@@ -733,15 +737,17 @@ namespace IronveilMapTreesDetail
 			const float Spread = Species.Stems > 1 ? FMath::DegreesToRadians(Species.StemSpread * Random.FRandRange(0.7f, 1.2f)) : 0.f;
 			const float LeanYaw = Random.FRandRange(0.f, 2.f * PI);
 			const FVector3f LeanDirection(FMath::Cos(LeanYaw), FMath::Sin(LeanYaw), 0.f);
-			const FVector3f Base = Out * (Species.Stems > 1 ? Species.TrunkRadius * 0.9f : 0.f) + FVector3f(0.f, 0.f, -40.f);
+			// A forked stem starts on the trunk's axis, so its open lower end stays inside the trunk however it leans.
+			const FVector3f Base = bForked ? FVector3f(0.f, 0.f, Species.ForkHeight - 20.f)
+				: Out * (Species.Stems > 1 ? Species.TrunkRadius * 0.9f : 0.f) + FVector3f(0.f, 0.f, -40.f);
 			const FVector3f Up = FVector3f::UpVector * FMath::Cos(Spread) + Out * FMath::Sin(Spread);
 			const float Height = Species.TrunkHeight * (Species.Stems > 1 ? Random.FRandRange(0.85f, 1.1f) : 1.f);
-			const FVector3f Top = Base + Up * (Height + 40.f) + LeanDirection * Species.Lean * Height;
+			const FVector3f Top = Base + Up * (Height - Base.Z) + LeanDirection * Species.Lean * Height;
 			const FVector3f TopDirection = (Up + LeanDirection * Species.Lean * 0.6f).GetSafeNormal();
 			FStem Trunk = MakeStem(Base, Up, Top, TopDirection, Species.TrunkRadius, Species.TrunkRadius * Species.TrunkTip, Species.Sinuous, Random, 20);
 			Trunk.Level = 0;
 			Trunk.WindEnd = Species.bExcurrent ? 0.3f * Species.Wind : 0.06f * Species.Wind;
-			Trunk.Flare = Species.Flare;
+			Trunk.Flare = bForked ? 0.f : Species.Flare;
 			Trunk.FlareLobes = Species.FlareLobes;
 			Trunk.FlareHeight = Species.FlareHeight;
 			Trunk.FlarePhase = Random.FRandRange(0.f, 2.f * PI);
@@ -832,6 +838,23 @@ namespace IronveilMapTreesDetail
 			}
 			First = NextFirst;
 			Last = Tree.Stems.Num();
+		}
+		if (bForked)
+		{
+			// The short trunk the stems fork from, as thick as they are together, flared into the ground; its rounded top
+			// stands in the crotch between them.
+			const float Radius = Species.TrunkRadius * FMath::Sqrt(static_cast<float>(Species.Stems));
+			FStem Foot = MakeStem(FVector3f(0.f, 0.f, -40.f), FVector3f::UpVector, FVector3f(0.f, 0.f, Species.ForkHeight + 15.f), FVector3f::UpVector, Radius * 1.1f, Radius, 0.02f,
+				Random, 6);
+			Foot.Level = 0;
+			Foot.Flare = Species.Flare;
+			Foot.FlareLobes = Species.FlareLobes;
+			Foot.FlareHeight = Species.FlareHeight;
+			Foot.FlarePhase = Random.FRandRange(0.f, 2.f * PI);
+			Foot.Bumpy = Species.Bumpy;
+			Foot.BumpPhase = Random.FRandRange(0.f, 2.f * PI);
+			Foot.bGrounded = true;
+			Tree.Stems.Add(MoveTemp(Foot));
 		}
 		return Tree;
 	}
@@ -2031,6 +2054,88 @@ namespace IronveilMapTreesDetail
 		return Shapes;
 	}
 
+	/**
+	 * A clump's collision, from its own skeleton: upright capsules up its trunk and each of its stems, one for every 30 cm
+	 * a stem leans across, each wide enough to hold the stem over its part, so a player meets every stem where it stands.
+	 */
+	FIronveilMeshCollisionShapes ClumpShape(const FSpecies& Species)
+	{
+		FIronveilMeshCollisionShapes Shapes;
+		const FSkeleton Skeleton = GrowTree(Species);
+		for (const FStem& Stem : Skeleton.Stems)
+		{
+			if (Stem.Level > 0)
+			{
+				continue;
+			}
+			const FVector3f Foot = Stem.At(0.f);
+			const FVector3f Head = Stem.At(1.f);
+			const int32 Parts = FMath::Clamp(FMath::CeilToInt(FVector2f(Head.X - Foot.X, Head.Y - Foot.Y).Size() / 30.f), 1, 4);
+			for (int32 Part = 0; Part < Parts; ++Part)
+			{
+				const float From = static_cast<float>(Part) / Parts;
+				const float To = static_cast<float>(Part + 1) / Parts;
+				const FVector3f Low = Stem.At(From);
+				const FVector3f High = Stem.At(To);
+				const float Bottom = FMath::Max(Low.Z, 0.f);
+				if (High.Z <= Bottom)
+				{
+					continue;
+				}
+				const float Radius = Stem.RadiusAt(From) + FVector2f(High.X - Low.X, High.Y - Low.Y).Size() * 0.5f;
+				// Cap centres at the part's ends, so the rounded caps overlap the next part's and no shot slips through a bend.
+				Shapes.Capsules.Add({ FVector3f((Low.X + High.X) * 0.5f, (Low.Y + High.Y) * 0.5f, (Bottom + High.Z) * 0.5f), Radius, FMath::Max(High.Z - Bottom, 0.f) });
+			}
+		}
+		return Shapes;
+	}
+
+	// -------------------------------------------------------------------------------------------------------------------
+	// The mangrove's roots.
+
+	/**
+	 * The roots round a mangrove's foot (the origin, on the mud), laid as a mesh of their own so a tree set down into the
+	 * mud never buries them: a few roots arching out of the foot's wood half a metre over the mud and diving back into it
+	 * one to two metres out, and a carpet of pencil-thin breathing roots standing a hand's height out of the mud all
+	 * round, blunt-tipped and paler than the arches, lightening toward their tips. Bark alone, the arches dark where they
+	 * meet the mud; the farthest LOD keeps the arches alone.
+	 */
+	void BuildMangroveRoots(FIronveilMeshBuilder& Mesh, float Tile, const FLinearColor& Tint, int32 LOD)
+	{
+		FRandomStream Random(71);
+		const int32 Detail = FMath::Clamp(LOD, 0, 2);
+		constexpr int32 ArchSides[] = { 6, 4, 3 };
+		constexpr int32 ArchRings[] = { 6, 4, 2 };
+		const float Start = Random.FRandRange(0.f, 2.f * PI);
+		for (int32 Arch = 0; Arch < 6; ++Arch)
+		{
+			const float Yaw = Start + Arch * GoldenAngle + Random.FRandRange(-0.25f, 0.25f);
+			const FVector3f Out(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
+			// Starting near the foot's axis, so its open end stays inside the wood even on a tilted, deep-set tree.
+			const FVector3f From = Out * 2.f + FVector3f(0.f, 0.f, Random.FRandRange(20.f, 40.f));
+			const FVector3f To = Out * Random.FRandRange(120.f, 220.f) - FVector3f(0.f, 0.f, 15.f);
+			FStem Root = MakeStem(From, (Out + FVector3f(0.f, 0.f, 0.6f)).GetSafeNormal(), To, (Out * 0.3f - FVector3f::UpVector).GetSafeNormal(), 5.5f, 2.f, 0.08f, Random, 8);
+			Root.bGrounded = true;
+			Root.bBuried = true;
+			AddStemMesh(Mesh, Root, ArchSides[Detail], ArchRings[Detail], Tint, Tile, false);
+		}
+		// The breathing roots a sixth paler than the arches, their weathered tips paler still (they are not grounded).
+		const FLinearColor PencilTint(Tint.R * 1.16f, Tint.G * 1.16f, Tint.B * 1.16f, Tint.A);
+		constexpr int32 Pencils[] = { 60, 26, 0 };
+		for (int32 Pencil = 0; Pencil < Pencils[Detail]; ++Pencil)
+		{
+			const float Yaw = Pencil * GoldenAngle + Random.FRandRange(-0.4f, 0.4f);
+			// Spread evenly by distance, so they thin out away from the tree as on the mud.
+			const float Distance = FMath::Lerp(35.f, 250.f, Random.FRand());
+			const FVector3f Foot(FMath::Cos(Yaw) * Distance, FMath::Sin(Yaw) * Distance, -6.f);
+			const FVector3f Up = FVector3f(Random.FRandRange(-0.15f, 0.15f), Random.FRandRange(-0.15f, 0.15f), 1.f).GetSafeNormal();
+			// A little thicker farther off, so they still read once fewer are drawn; blunt at the tip, not spikes.
+			const float Radius = Detail == 0 ? 1.5f : 2.f;
+			FStem Stem = MakeStem(Foot, Up, Foot + Up * Random.FRandRange(18.f, 36.f), Up, Radius, Radius * 0.66f, 0.f, Random, 1);
+			AddStemMesh(Mesh, Stem, Detail == 0 ? 6 : 3, 1, PencilTint, Tile, false);
+		}
+	}
+
 	// -------------------------------------------------------------------------------------------------------------------
 	// The trees, each a design of its own: its trunk, the way it branches, its crown's shape and its leaves.
 
@@ -2245,6 +2350,33 @@ namespace IronveilMapTreesDetail
 	}
 
 	/**
+	 * The Sundarbans' mangrove, the low round-crowned baen of the coast's mud: the small bushy tree's crown, at the same
+	 * height off the ground, on Stems slim leaning stems that fork off one short trunk 0.7 to 0.85 m up, its bark pale
+	 * grey-green and its leaves a darker, duller green than the bushy tree's. Its roots are a mesh of their own
+	 * (BuildMangroveRoots).
+	 */
+	FSpecies Mangrove(int32 Seed, int32 Stems)
+	{
+		FSpecies Species = Bushy();
+		Species.Seed = Seed;
+		Species.Stems = Stems;
+		Species.StemSpread = 17.f;
+		Species.ForkHeight = Stems > 2 ? 70.f : 85.f;
+		Species.TrunkHeight = 190.f;
+		Species.TrunkRadius = Stems > 2 ? 9.f : 10.5f;
+		Species.Lean = 0.08f;
+		Species.Flare = 0.15f;
+		Species.FlareHeight = 35.f;
+		Species.Levels[0].Count = Stems > 2 ? 2 : 3;
+		Species.Envelope.Lumps = 0.16f;
+		Species.Envelope.Phase = 2.2f;
+		// The green held back most, so the shrubs' glossy green comes out a darker, duller green than the bushy tree's.
+		Species.Leaves.Tint = FLinearColor(0.93f, 0.8f, 0.88f);
+		Species.BarkTint = FLinearColor(0.78f, 0.78f, 0.7f);
+		return Species;
+	}
+
+	/**
 	 * The pine: a straight trunk to a pointed top, branches all the way up from about 2.4 m, long and sagging low down
 	 * and short near the top, each carrying a bough of dark blue-green needles: a tall cone.
 	 */
@@ -2388,30 +2520,46 @@ namespace IronveilMapTreesDetail
 			return false;
 		}
 
+		// bLeaves false: bark alone (a mangrove's roots), one section.
 		auto Save = [&](EMapMesh Kind, const TCHAR* Name, EBark Bark, ESheet Sheet, TFunctionRef<void(FIronveilMeshBuilder&, int32)> BuildIt, const FIronveilMeshCollisionShapes& Shapes,
-			const TArray<float>& ScreenSizes)
+			const TArray<float>& ScreenSizes, bool bLeaves = true)
 		{
 			TArray<FIronveilMeshBuilder> LODs;
 			TArray<const FIronveilMeshBuilder*> Pointers;
 			LODs.Reserve(ScreenSizes.Num());
 			for (int32 LOD = 0; LOD < ScreenSizes.Num(); ++LOD)
 			{
-				BuildIt(LODs.Emplace_GetRef(2), LOD);
+				BuildIt(LODs.Emplace_GetRef(bLeaves ? 2 : 1), LOD);
 			}
 			for (const FIronveilMeshBuilder& LOD : LODs)
 			{
 				Pointers.Add(&LOD);
 			}
+			TArray<UMaterialInterface*> Materials = { BarkMaterials[static_cast<int32>(Bark)] };
+			if (bLeaves)
+			{
+				Materials.Add(LeafMaterials[static_cast<int32>(Sheet)]);
+			}
 			const EIronveilMeshCollision Collision = (Shapes.Boxes.Num() + Shapes.Capsules.Num()) > 0 ? EIronveilMeshCollision::Simple : EIronveilMeshCollision::None;
-			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / Name, Pointers, ScreenSizes,
-				{ BarkMaterials[static_cast<int32>(Bark)], LeafMaterials[static_cast<int32>(Sheet)] }, Collision, Shapes);
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / Name, Pointers, ScreenSizes, Materials, Collision, Shapes);
 			Out.Meshes[static_cast<int32>(Kind)] = Mesh;
-			// One line per plant for the vegetation review: triangles per LOD, its height and how far its crown reaches.
+			// One line per plant for the vegetation review: triangles per LOD, its height, how far its crown reaches and how
+			// high its lowest leaf hangs.
 			const FBox3f Bounds = LODs[0].GetBounds();
 			const float Reach = FMath::Max(FMath::Max(-Bounds.Min.X, Bounds.Max.X), FMath::Max(-Bounds.Min.Y, Bounds.Max.Y));
-			UE_LOG(LogIronveilContent, Display, TEXT("Vegetation|%s|%d|%d|%d|%d|height %.0f cm|reach %.0f cm|collision %d"), Name, LODs[0].NumTriangles(),
+			FString LowestLeaf = TEXT("no leaves");
+			if (bLeaves && LODs[0].GetSectionIndices(LeafSection).Num() > 0)
+			{
+				float Lowest = TNumericLimits<float>::Max();
+				for (const int32 Vertex : LODs[0].GetSectionIndices(LeafSection))
+				{
+					Lowest = FMath::Min(Lowest, LODs[0].GetVertices()[Vertex].Position.Z);
+				}
+				LowestLeaf = FString::Printf(TEXT("leaves from %.0f cm"), Lowest);
+			}
+			UE_LOG(LogIronveilContent, Display, TEXT("Vegetation|%s|%d|%d|%d|%d|height %.0f cm|reach %.0f cm|%s|collision %d"), Name, LODs[0].NumTriangles(),
 				LODs.Num() > 1 ? LODs[1].NumTriangles() : 0, LODs.Num() > 2 ? LODs[2].NumTriangles() : 0, LODs.Num() > 3 ? LODs[3].NumTriangles() : 0, Bounds.Max.Z, Reach,
-				Shapes.Capsules.Num() + Shapes.Boxes.Num());
+				*LowestLeaf, Shapes.Capsules.Num() + Shapes.Boxes.Num());
 			bOk &= Mesh != nullptr;
 		};
 		auto Tree = [&](EMapMesh Kind, const TCHAR* Name, const FSpecies& Species, FIronveilMeshCollisionShapes Shapes, const TArray<float>& ScreenSizes)
@@ -2438,6 +2586,17 @@ namespace IronveilMapTreesDetail
 		Tree(EMapMesh::Pine, TEXT("SM_BD_Pine"), Pine(), TrunkShape(22.f, 480.f), TreeLODs);
 		Tree(EMapMesh::TreeBroad3, TEXT("SM_BD_Birch"), Birch(), TrunkShape(13.f, 420.f), TreeLODs);
 		Tree(EMapMesh::TreeColumn2, TEXT("SM_BD_BushyTree"), Bushy(), TrunkShape(15.f, 195.f), TreeLODs);
+		// The mangrove in two growths, and the roots laid on the mud round each.
+		const FSpecies ThreeStemmed = Mangrove(61, 3);
+		const FSpecies TwoStemmed = Mangrove(64, 2);
+		Tree(EMapMesh::Mangrove, TEXT("SM_BD_Mangrove"), ThreeStemmed, ClumpShape(ThreeStemmed), TreeLODs);
+		Tree(EMapMesh::Mangrove2, TEXT("SM_BD_Mangrove2"), TwoStemmed, ClumpShape(TwoStemmed), TreeLODs);
+		{
+			const float Tile = Barks[static_cast<int32>(ThreeStemmed.Bark)].TileCm;
+			const FLinearColor Tint = ThreeStemmed.BarkTint;
+			Save(EMapMesh::MangroveRoots, TEXT("SM_BD_MangroveRoots"), ThreeStemmed.Bark, ThreeStemmed.Leaves.Sheet,
+				[Tile, Tint](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildMangroveRoots(Mesh, Tile, Tint, LOD); }, {}, { 1.f, 0.4f, 0.15f }, false);
+		}
 		// The shrubs.
 		Tree(EMapMesh::Bush, TEXT("SM_BD_Shrub"), Shrub(false), {}, ShrubLODs);
 		Tree(EMapMesh::Bush2, TEXT("SM_BD_Shrub2"), Shrub(true), {}, ShrubLODs);
@@ -2464,7 +2623,7 @@ namespace IronveilMapTreesDetail
 
 		// The kinds the map does not plant share designed meshes (FIronveilMapKit::ApprovedPlant), so nothing that
 		// still names one draws nothing.
-		const TPair<EMapMesh, EMapMesh> Aliases[] = { { EMapMesh::Cherry, EMapMesh::TreeRain }, { EMapMesh::Maple, EMapMesh::TreeBroad }, { EMapMesh::Mangrove, EMapMesh::Palm } };
+		const TPair<EMapMesh, EMapMesh> Aliases[] = { { EMapMesh::Cherry, EMapMesh::TreeRain }, { EMapMesh::Maple, EMapMesh::TreeBroad } };
 		for (const TPair<EMapMesh, EMapMesh>& Alias : Aliases)
 		{
 			Out.Meshes[static_cast<int32>(Alias.Key)] = Out.Meshes[static_cast<int32>(Alias.Value)];
@@ -2490,14 +2649,15 @@ double IronveilMapFoliage::CrownRadius(EMapMesh Kind)
 	case EMapMesh::TreeBroad2: return 3.3;
 	case EMapMesh::TreeBroad3: return 2.0;
 	case EMapMesh::TreeColumn2: return 2.5;
+	case EMapMesh::Mangrove:
+	case EMapMesh::Mangrove2: return 2.6;
 	case EMapMesh::TreeRain:
 	case EMapMesh::Cherry: return 4.4;
 	case EMapMesh::TreeRain2: return 4.1;
 	case EMapMesh::Banyan: return 5.8;
 	case EMapMesh::Pine: return 2.5;
 	case EMapMesh::Palm:
-	case EMapMesh::Palm2:
-	case EMapMesh::Mangrove: return 3.0;
+	case EMapMesh::Palm2: return 3.0;
 	case EMapMesh::Bamboo: return 4.9;
 	case EMapMesh::Banana: return 2.6;
 	case EMapMesh::Bush2: return 1.5;

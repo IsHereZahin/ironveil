@@ -173,9 +173,11 @@ public:
 	float SlopeAt(const FVector2D& Metres) const;
 	bool IsWater(const FVector2D& Metres, float Below = -10.f) const { return HeightAt(Metres) < WaterLevel + Below; }
 
-	/** Distance into the sea from the shoreline in metres (negative on land). */
 	/** How far into the Sundarbans' swamp a point is (map metres): 1 inside its ragged oval, 0 Feather metres out. */
 	static double SwampWeight(const FVector2D& Map, double Feather);
+	/** Whether a point (map metres) lies on the Sundarbans' stretch of the south coast, its shore mud and not beach. */
+	static bool IsMangroveCoast(const FVector2D& Map);
+	/** Distance into the sea from the shoreline in metres (negative on land). */
 	double SeaDistance(const FVector2D& Metres) const;
 	/** Whether the shore near a point (design metres) is rock falling into the sea (the cliffs under the high ground), not a beach. */
 	bool IsRockCoast(const FVector2D& Metres) const;

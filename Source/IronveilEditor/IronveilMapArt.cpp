@@ -658,6 +658,157 @@ namespace
 	}
 
 	/**
+	 * The ring round a bar's section: a rectangle HalfY by HalfZ whose corners are rounded to Round in Segments steps,
+	 * with the outward normal at each point.
+	 */
+	void RoundedSection(float HalfY, float HalfZ, float Round, int32 Segments, TArray<FVector2f>& Ring, TArray<FVector2f>& Normals)
+	{
+		const FVector2f Corners[] = { { 1.f, 1.f }, { -1.f, 1.f }, { -1.f, -1.f }, { 1.f, -1.f } };
+		for (int32 Corner = 0; Corner < 4; ++Corner)
+		{
+			const FVector2f Middle(Corners[Corner].X * (HalfY - Round), Corners[Corner].Y * (HalfZ - Round));
+			for (int32 Step = 0; Step <= Segments; ++Step)
+			{
+				const float Angle = HALF_PI * (Corner + static_cast<float>(Step) / Segments);
+				const FVector2f Normal(FMath::Cos(Angle), FMath::Sin(Angle));
+				Ring.Add(Middle + Normal * Round);
+				Normals.Add(Normal);
+			}
+		}
+	}
+
+	/**
+	 * A bar along X from 0 to Length, its section a rectangle HalfY by HalfZ whose corners are rounded to Round in
+	 * Segments steps, the normals bending smoothly round them so its edges catch the light as a cast edge does. Its
+	 * start is flat, so it can be stretched along X without the rounding changing; its end is flat too, or with HeadSlope
+	 * sloped off all round over the last HeadSlope of its length, as a cast post's head is to shed the rain. An end that
+	 * always lies hidden inside another piece is left open (bStartCap, bEndCap), so it costs nothing to draw.
+	 */
+	void AddRoundedBar(FIronveilMeshBuilder& Mesh, float Length, float HalfY, float HalfZ, float Round, int32 Segments, float HeadSlope = 0.f, bool bStartCap = true,
+		bool bEndCap = true)
+	{
+		TArray<FVector2f> Ring;
+		TArray<FVector2f> Normals;
+		RoundedSection(HalfY, HalfZ, Round, Segments, Ring, Normals);
+		const int32 Count = Ring.Num();
+		const float SideEnd = Length - HeadSlope;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const int32 Next = (Index + 1) % Count;
+			const FVector3f NormalA(0.f, Normals[Index].X, Normals[Index].Y);
+			const FVector3f NormalB(0.f, Normals[Next].X, Normals[Next].Y);
+			const int32 A = Mesh.AddVertex(FVector3f(0.f, Ring[Index].X, Ring[Index].Y), NormalA);
+			const int32 B = Mesh.AddVertex(FVector3f(SideEnd, Ring[Index].X, Ring[Index].Y), NormalA);
+			const int32 C = Mesh.AddVertex(FVector3f(SideEnd, Ring[Next].X, Ring[Next].Y), NormalB);
+			const int32 D = Mesh.AddVertex(FVector3f(0.f, Ring[Next].X, Ring[Next].Y), NormalB);
+			Mesh.AddQuad(0, A, B, C, D, (NormalA + NormalB).GetSafeNormal());
+		}
+		// The head: the same section drawn in by HeadSlope (its corners keep their rounding), a sloped band up to it.
+		TArray<FVector2f> Head;
+		TArray<FVector2f> HeadNormals;
+		RoundedSection(HalfY - HeadSlope, HalfZ - HeadSlope, Round, Segments, Head, HeadNormals);
+		if (HeadSlope > 0.f)
+		{
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const int32 Next = (Index + 1) % Count;
+				const FVector3f NormalA = FVector3f(1.f, Normals[Index].X, Normals[Index].Y).GetSafeNormal();
+				const FVector3f NormalB = FVector3f(1.f, Normals[Next].X, Normals[Next].Y).GetSafeNormal();
+				const int32 A = Mesh.AddVertex(FVector3f(SideEnd, Ring[Index].X, Ring[Index].Y), NormalA);
+				const int32 B = Mesh.AddVertex(FVector3f(Length, Head[Index].X, Head[Index].Y), NormalA);
+				const int32 C = Mesh.AddVertex(FVector3f(Length, Head[Next].X, Head[Next].Y), NormalB);
+				const int32 D = Mesh.AddVertex(FVector3f(SideEnd, Ring[Next].X, Ring[Next].Y), NormalB);
+				Mesh.AddQuad(0, A, B, C, D, (NormalA + NormalB).GetSafeNormal());
+			}
+		}
+		for (const float X : { 0.f, Length })
+		{
+			if (!(X > 0.f ? bEndCap : bStartCap))
+			{
+				continue;
+			}
+			const TArray<FVector2f>& Cap = X > 0.f ? Head : Ring;
+			const FVector3f Out(X > 0.f ? 1.f : -1.f, 0.f, 0.f);
+			const int32 Middle = Mesh.AddVertex(FVector3f(X, 0.f, 0.f), Out);
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const int32 Next = (Index + 1) % Count;
+				Mesh.AddTriangle(0, Middle, Mesh.AddVertex(FVector3f(X, Cap[Index].X, Cap[Index].Y), Out), Mesh.AddVertex(FVector3f(X, Cap[Next].X, Cap[Next].Y), Out), Out);
+			}
+		}
+	}
+
+	/**
+	 * The concrete railing's post: RailPostWidth square from its foot (the origin) to RailPostHeight, its upright edges
+	 * softened as cast concrete's are and its head sloped off all round, cast in one with what it stands on (its foot,
+	 * always set into a step or a kerb, is left open). Far off, a plain post.
+	 */
+	void BuildRailPost(FIronveilMeshBuilder& Near, FIronveilMeshBuilder& Far)
+	{
+		using IronveilMapArt::RailPostHeight;
+		constexpr float PostHalf = IronveilMapArt::RailPostWidth * 0.5f;
+		FIronveilMeshBuilder Shaft;
+		AddRoundedBar(Shaft, RailPostHeight, PostHalf, PostHalf, 1.2f, 2, 2.f, false);
+		// The shaft is built along X; stood up, its X runs up the post.
+		Near.Append(Shaft, FTransform3f(FRotator3f(90.f, 0.f, 0.f), FVector3f::ZeroVector));
+		Far.AddBox(0, FVector3f(0.f, 0.f, RailPostHeight * 0.5f), FVector3f(PostHalf, PostHalf, RailPostHeight * 0.5f), FQuat4f::Identity, FLinearColor::White);
+	}
+
+	/**
+	 * The concrete railing's panel: RailPanelWidth along X centred on its foot (the origin), RailPanelDepth across and
+	 * RailPanelHeight tall. A top bar the panel's full width, two uprights 13 cm wide under it, and a bottom and a middle
+	 * bar between them, framing two openings one over the other; each piece reaches a little into the next, so they read
+	 * as one casting, and only the top bar's ends, which show, are closed. Far off, the same pieces as plain boxes; they
+	 * are its collision too, so shots pass the openings.
+	 */
+	void BuildRailPanel(FIronveilMeshBuilder& Near, FIronveilMeshBuilder& Far, FIronveilMeshCollisionShapes& Shapes)
+	{
+		using namespace IronveilMapArt;
+		constexpr float Round = 1.2f;
+		constexpr float Upright = 13.f;
+		constexpr float BottomBar = 12.f;
+		constexpr float Overlap = 2.f;
+		const float HalfWidth = RailPanelWidth * 0.5f;
+		const float HalfDepth = RailPanelDepth * 0.5f;
+		// Each piece as a box (centre and half size), the axis it runs along (X along the panel, Z up it) and whether its
+		// ends show: the uprights' run into the top bar and down on to the kerb, the lower bars' into the uprights.
+		struct FPiece
+		{
+			FVector3f Center;
+			FVector3f Half;
+			bool bUpright;
+			bool bCapped;
+		};
+		const float Inner = HalfWidth - Upright + Overlap;
+		const float UprightTop = RailPanelTopBar + Overlap;
+		const FPiece Pieces[] = {
+			{ FVector3f(0.f, 0.f, (RailPanelTopBar + RailPanelHeight) * 0.5f), FVector3f(HalfWidth, HalfDepth, (RailPanelHeight - RailPanelTopBar) * 0.5f), false, true },
+			{ FVector3f(-HalfWidth + Upright * 0.5f, 0.f, UprightTop * 0.5f), FVector3f(Upright * 0.5f, HalfDepth, UprightTop * 0.5f), true, false },
+			{ FVector3f(HalfWidth - Upright * 0.5f, 0.f, UprightTop * 0.5f), FVector3f(Upright * 0.5f, HalfDepth, UprightTop * 0.5f), true, false },
+			{ FVector3f(0.f, 0.f, BottomBar * 0.5f), FVector3f(Inner, HalfDepth, BottomBar * 0.5f), false, false },
+			{ FVector3f(0.f, 0.f, (RailPanelMiddleBar + RailPanelMiddleBarTop) * 0.5f), FVector3f(Inner, HalfDepth, (RailPanelMiddleBarTop - RailPanelMiddleBar) * 0.5f), false,
+				false },
+		};
+		for (const FPiece& Piece : Pieces)
+		{
+			FIronveilMeshBuilder Bar;
+			if (Piece.bUpright)
+			{
+				// Built along X from its foot, then stood up: its X runs up the panel and its section's Z along it.
+				AddRoundedBar(Bar, Piece.Half.Z * 2.f, Piece.Half.Y, Piece.Half.X, Round, 2, 0.f, Piece.bCapped, Piece.bCapped);
+				Near.Append(Bar, FTransform3f(FRotator3f(90.f, 0.f, 0.f), Piece.Center - FVector3f(0.f, 0.f, Piece.Half.Z)));
+			}
+			else
+			{
+				AddRoundedBar(Bar, Piece.Half.X * 2.f, Piece.Half.Y, Piece.Half.Z, Round, 2, 0.f, Piece.bCapped, Piece.bCapped);
+				Near.Append(Bar, FTransform3f(FQuat4f::Identity, Piece.Center - FVector3f(Piece.Half.X, 0.f, 0.f)));
+			}
+			Far.AddBox(0, Piece.Center, Piece.Half, FQuat4f::Identity, FLinearColor::White);
+			Shapes.Boxes.Add(FBox3f(Piece.Center - Piece.Half, Piece.Center + Piece.Half));
+		}
+	}
+
+	/**
 	 * A beached ship's hull, 120 m long (bow toward +X), 20 m wide and 16 m to the deck, keel on Z = 0. Open: a 20 m
 	 * section of the port side is cut away down to the bottom, with bulkheads either side, a floor inside and a deck
 	 * above, so the inside can be fought through.
@@ -778,6 +929,540 @@ namespace
 			Floor(60.f, -Half * 0.85f, Half * 0.85f);
 			Floor(Depth * 0.5f, -Half, Half * 0.2f);
 		}
+	}
+
+	/** A flat polygon (convex, its points in order round it) as a fan of triangles from its middle, facing Normal. */
+	void AddFan(FIronveilMeshBuilder& Mesh, int32 Section, const TArray<FVector3f>& Outline, const FVector3f& Normal)
+	{
+		FVector3f Center = FVector3f::ZeroVector;
+		for (const FVector3f& Point : Outline)
+		{
+			Center += Point;
+		}
+		Center /= static_cast<float>(FMath::Max(Outline.Num(), 1));
+		const int32 Middle = Mesh.AddVertex(Center, Normal);
+		for (int32 Index = 0; Index < Outline.Num(); ++Index)
+		{
+			const FVector3f& A = Outline[Index];
+			const FVector3f& B = Outline[(Index + 1) % Outline.Num()];
+			if (FVector3f::DistSquared(A, B) > 0.01f)
+			{
+				Mesh.AddTriangle(Section, Middle, Mesh.AddVertex(A, Normal), Mesh.AddVertex(B, Normal), Normal);
+			}
+		}
+	}
+
+	/**
+	 * A small boat's hull from its lines (IronveilMapArt::FBoatHull), Stations along it, closer together toward the ends
+	 * where it curves most. Section 0 is the shell's outside, 1 the band under the gunwale and the cap along the gunwale,
+	 * 2 everything within: between the decks the shell's inside, the floor and a bulkhead under each deck's edge, and
+	 * the decks themselves. Hard chines stay sharp and a round bilge is lit round. A transom is closed outside (the band
+	 * carried round it) and in, a shell's thickness apart, and capped along its top.
+	 */
+	void BuildBoatHull(FIronveilMeshBuilder& Mesh, const IronveilMapArt::FBoatHull& Hull, int32 Stations)
+	{
+		constexpr int32 Outside = 0;
+		constexpr int32 Band = 1;
+		constexpr int32 Inside = 2;
+		const bool bTransom = Hull.Transom > 0.f;
+		// The inside lies open from the transom (or the aft deck's edge) to the foredeck's edge.
+		const float OpenFrom = bTransom ? 0.f : Hull.AftDeckTo;
+		const float OpenTo = Hull.DeckFrom;
+		const int32 Points = Hull.Section.Num();
+
+		// The stations, the decks' edges among them; each a ring of the half-section on the +Y side as (Y, Z), outside
+		// (the band's lower edge among its points) and inside.
+		TArray<float> Us;
+		for (int32 Station = 0; Station <= Stations; ++Station)
+		{
+			Us.Add(0.5f - 0.5f * FMath::Cos(PI * Station / Stations));
+		}
+		Us.Add(OpenTo);
+		if (OpenFrom > 0.f)
+		{
+			Us.Add(OpenFrom);
+		}
+		Us.Sort();
+		struct FRing
+		{
+			float U = 0.f;
+			float X = 0.f;
+			TArray<FVector2f> Out;
+			TArray<FVector2f> In;
+		};
+		TArray<FRing> Rings;
+		for (const float U : Us)
+		{
+			if (Rings.Num() > 0 && U - Rings.Last().U < 0.002f)
+			{
+				// A station right by a deck's edge: the edge stays, the station goes.
+				if (U != OpenTo && U != OpenFrom)
+				{
+					continue;
+				}
+				Rings.Pop();
+			}
+			FRing& Ring = Rings.AddDefaulted_GetRef();
+			Ring.U = U;
+			Ring.X = Hull.X(U);
+			Hull.SectionAt(U, Ring.Out, Ring.In);
+			if (Hull.Band > 0.f)
+			{
+				// The band's lower edge on the section's last segment, Band under the gunwale (less where the hull is shallow).
+				const FVector2f Top = Ring.Out[Points - 1];
+				const FVector2f Under = Ring.Out[Points - 2];
+				const float Share = FMath::Min(Hull.Band / FMath::Max(Top.Y - Under.Y, 1.f), 0.9f);
+				Ring.Out.Insert(FMath::Lerp(Top, Under, Share), Points - 1);
+			}
+		}
+		const int32 Count = Rings.Num();
+		const int32 Rows = Rings[0].Out.Num();
+		const int32 BandRow = Hull.Band > 0.f ? Points - 1 : -1;
+		const int32 TopRow = Rows - 1;
+		auto RingAt = [&Rings](float U) { return Rings.IndexOfByPredicate([U](const FRing& Ring) { return Ring.U == U; }); };
+		auto Outer = [&Rings](int32 Ring, int32 Row) { return FVector3f(Rings[Ring].X, Rings[Ring].Out[Row].X, Rings[Ring].Out[Row].Y); };
+		auto Inner = [&Rings](int32 Ring, int32 Row) { return FVector3f(Rings[Ring].X, Rings[Ring].In[Row].X, Rings[Ring].In[Row].Y); };
+		auto Mirror = [](const FVector3f& Point, float Side) { return FVector3f(Point.X, Point.Y * Side, Point.Z); };
+
+		// The outside: each strip between two rows lit by its own normal (outward: down under the bottom, out on the side,
+		// forward toward the stem), shared with the strip beyond a row where the hull is rounded there.
+		TArray<FVector3f> Faces;
+		Faces.SetNum(Count * TopRow);
+		for (int32 Ring = 0; Ring < Count; ++Ring)
+		{
+			const int32 Before = FMath::Max(Ring - 1, 0);
+			const int32 After = FMath::Min(Ring + 1, Count - 1);
+			for (int32 Strip = 0; Strip < TopRow; ++Strip)
+			{
+				const FVector3f Across = Outer(Ring, Strip + 1) - Outer(Ring, Strip);
+				const FVector3f Along = Outer(After, Strip) + Outer(After, Strip + 1) - Outer(Before, Strip) - Outer(Before, Strip + 1);
+				Faces[Ring * TopRow + Strip] = FVector3f::CrossProduct(Across, Along).GetSafeNormal(UE_SMALL_NUMBER, FVector3f(0.f, 1.f, 0.f));
+			}
+		}
+		auto IsRounded = [&](int32 Row) { return Row == BandRow || (Row < TopRow && Row >= Hull.SmoothFrom); };
+		auto RowNormal = [&](int32 Ring, int32 Strip, int32 Row)
+		{
+			const FVector3f Own = Faces[Ring * TopRow + Strip];
+			if (!IsRounded(Row))
+			{
+				return Own;
+			}
+			// The strip on the row's other side; at the keel, this one's mirror across the middle.
+			const int32 Other = Row == Strip ? Strip - 1 : Strip + 1;
+			const FVector3f Beyond = Other < 0 ? FVector3f(Own.X, -Own.Y, Own.Z) : (Other < TopRow ? Faces[Ring * TopRow + Other] : Own);
+			return (Own + Beyond).GetSafeNormal(UE_SMALL_NUMBER, Own);
+		};
+		for (const float Side : { -1.f, 1.f })
+		{
+			for (int32 Ring = 0; Ring + 1 < Count; ++Ring)
+			{
+				for (int32 Strip = 0; Strip < TopRow; ++Strip)
+				{
+					const FVector3f NA = Mirror(RowNormal(Ring, Strip, Strip), Side);
+					const FVector3f NB = Mirror(RowNormal(Ring + 1, Strip, Strip), Side);
+					const FVector3f NC = Mirror(RowNormal(Ring + 1, Strip, Strip + 1), Side);
+					const FVector3f ND = Mirror(RowNormal(Ring, Strip, Strip + 1), Side);
+					const int32 A = Mesh.AddVertex(Mirror(Outer(Ring, Strip), Side), NA);
+					const int32 B = Mesh.AddVertex(Mirror(Outer(Ring + 1, Strip), Side), NB);
+					const int32 C = Mesh.AddVertex(Mirror(Outer(Ring + 1, Strip + 1), Side), NC);
+					const int32 D = Mesh.AddVertex(Mirror(Outer(Ring, Strip + 1), Side), ND);
+					Mesh.AddQuad(Strip == BandRow ? Band : Outside, A, B, C, D, (NA + NB + NC + ND).GetSafeNormal(UE_SMALL_NUMBER, NA));
+				}
+			}
+		}
+		// The stem's narrow face where the sides close in (and a pointed stern's).
+		auto EndFace = [&](int32 Ring, const FVector3f& Facing)
+		{
+			for (int32 Strip = 0; Strip < TopRow; ++Strip)
+			{
+				const int32 A = Mesh.AddVertex(Mirror(Outer(Ring, Strip), -1.f), Facing);
+				const int32 B = Mesh.AddVertex(Outer(Ring, Strip), Facing);
+				const int32 C = Mesh.AddVertex(Outer(Ring, Strip + 1), Facing);
+				const int32 D = Mesh.AddVertex(Mirror(Outer(Ring, Strip + 1), -1.f), Facing);
+				Mesh.AddQuad(Strip == BandRow ? Band : Outside, A, B, C, D, Facing);
+			}
+		};
+		EndFace(Count - 1, FVector3f(1.f, 0.f, 0.f));
+		if (!bTransom)
+		{
+			EndFace(0, FVector3f(-1.f, 0.f, 0.f));
+		}
+
+		// Between the decks: the shell's inside (lit facing in, rounded throughout) and the cap along the gunwale over the
+		// shell's thickness.
+		auto InnerNormal = [&](int32 Ring, int32 Row)
+		{
+			const TArray<FVector2f>& Section = Rings[Ring].In;
+			auto Face = [&Section](int32 Segment)
+			{
+				const FVector2f Along = Section[Segment + 1] - Section[Segment];
+				return FVector2f(-Along.Y, Along.X).GetSafeNormal();
+			};
+			const FVector2f Above = Face(FMath::Min(Row, Points - 2));
+			const FVector2f Below = Row > 0 ? Face(Row - 1) : FVector2f(-Above.X, Above.Y);
+			const FVector2f Normal = (Above + Below).GetSafeNormal();
+			return FVector3f(0.f, Normal.X, Normal.Y);
+		};
+		auto IsOpen = [&](int32 Ring) { return Rings[Ring].U >= OpenFrom && Rings[Ring + 1].U <= OpenTo; };
+		const FVector3f Up = FVector3f::UpVector;
+		for (const float Side : { -1.f, 1.f })
+		{
+			for (int32 Ring = 0; Ring + 1 < Count; ++Ring)
+			{
+				if (!IsOpen(Ring))
+				{
+					continue;
+				}
+				for (int32 Row = 0; Row + 1 < Points; ++Row)
+				{
+					const FVector3f NA = Mirror(InnerNormal(Ring, Row), Side);
+					const FVector3f NB = Mirror(InnerNormal(Ring + 1, Row), Side);
+					const FVector3f NC = Mirror(InnerNormal(Ring + 1, Row + 1), Side);
+					const FVector3f ND = Mirror(InnerNormal(Ring, Row + 1), Side);
+					const int32 A = Mesh.AddVertex(Mirror(Inner(Ring, Row), Side), NA);
+					const int32 B = Mesh.AddVertex(Mirror(Inner(Ring + 1, Row), Side), NB);
+					const int32 C = Mesh.AddVertex(Mirror(Inner(Ring + 1, Row + 1), Side), NC);
+					const int32 D = Mesh.AddVertex(Mirror(Inner(Ring, Row + 1), Side), ND);
+					Mesh.AddQuad(Inside, A, B, C, D, (NA + NB + NC + ND).GetSafeNormal(UE_SMALL_NUMBER, NA));
+				}
+				const int32 A = Mesh.AddVertex(Mirror(Outer(Ring, TopRow), Side), Up);
+				const int32 B = Mesh.AddVertex(Mirror(Outer(Ring + 1, TopRow), Side), Up);
+				const int32 C = Mesh.AddVertex(Mirror(Inner(Ring + 1, Points - 1), Side), Up);
+				const int32 D = Mesh.AddVertex(Mirror(Inner(Ring, Points - 1), Side), Up);
+				Mesh.AddQuad(Band, A, B, C, D, Up);
+			}
+		}
+
+		// The floor from side to side of the inside at its height, starting a shell's thickness inside a transom, and
+		// brought to a point where the bottom rises above it toward a pointed end.
+		const float FloorStart = bTransom ? Hull.X(0.f) + Hull.Shell : -TNumericLimits<float>::Max();
+		for (int32 Ring = 0; Ring + 1 < Count; ++Ring)
+		{
+			const float XA = FMath::Max(Rings[Ring].X, FloorStart);
+			const float XB = Rings[Ring + 1].X;
+			const float HalfA = Hull.InsideHalfWidth(Rings[Ring].U, Hull.FloorHeight);
+			const float HalfB = Hull.InsideHalfWidth(Rings[Ring + 1].U, Hull.FloorHeight);
+			if (!IsOpen(Ring) || XB <= XA || (HalfA <= 0.f && HalfB <= 0.f))
+			{
+				continue;
+			}
+			const float Z = Hull.FloorHeight;
+			const int32 A0 = Mesh.AddVertex(FVector3f(XA, -HalfA, Z), Up);
+			const int32 A1 = Mesh.AddVertex(FVector3f(XA, HalfA, Z), Up);
+			const int32 B0 = Mesh.AddVertex(FVector3f(XB, -HalfB, Z), Up);
+			const int32 B1 = Mesh.AddVertex(FVector3f(XB, HalfB, Z), Up);
+			if (HalfA <= 0.f)
+			{
+				Mesh.AddTriangle(Inside, A0, B0, B1, Up);
+			}
+			else if (HalfB <= 0.f)
+			{
+				Mesh.AddTriangle(Inside, A0, B0, A1, Up);
+			}
+			else
+			{
+				Mesh.AddQuad(Inside, A0, B0, B1, A1, Up);
+			}
+		}
+
+		// The decks over the bow (and the stern), level with the gunwale at their sides and cambered across.
+		constexpr int32 Across = 4;
+		auto DeckPoint = [&](int32 Ring, int32 Step)
+		{
+			const FVector2f Edge = Rings[Ring].Out[TopRow];
+			const float Share = 2.f * Step / Across - 1.f;
+			return FVector3f(Rings[Ring].X, Edge.X * Share, Edge.Y + Hull.Camber * (1.f - Share * Share));
+		};
+		auto DeckNormal = [&](int32 Ring, int32 Step)
+		{
+			const FVector3f Along = DeckPoint(FMath::Min(Ring + 1, Count - 1), Step) - DeckPoint(FMath::Max(Ring - 1, 0), Step);
+			const FVector3f Sideways = DeckPoint(Ring, FMath::Min(Step + 1, Across)) - DeckPoint(Ring, FMath::Max(Step - 1, 0));
+			return FVector3f::CrossProduct(Along, Sideways).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
+		};
+		for (int32 Ring = 0; Ring + 1 < Count; ++Ring)
+		{
+			if (Rings[Ring].U < OpenTo && !(OpenFrom > 0.f && Rings[Ring + 1].U <= OpenFrom))
+			{
+				continue;
+			}
+			for (int32 Step = 0; Step < Across; ++Step)
+			{
+				const FVector3f NA = DeckNormal(Ring, Step);
+				const FVector3f NB = DeckNormal(Ring + 1, Step);
+				const FVector3f NC = DeckNormal(Ring + 1, Step + 1);
+				const FVector3f ND = DeckNormal(Ring, Step + 1);
+				const int32 A = Mesh.AddVertex(DeckPoint(Ring, Step), NA);
+				const int32 B = Mesh.AddVertex(DeckPoint(Ring + 1, Step), NB);
+				const int32 C = Mesh.AddVertex(DeckPoint(Ring + 1, Step + 1), NC);
+				const int32 D = Mesh.AddVertex(DeckPoint(Ring, Step + 1), ND);
+				Mesh.AddQuad(Inside, A, B, C, D, (NA + NB + NC + ND).GetSafeNormal(UE_SMALL_NUMBER, Up));
+			}
+		}
+		// Under each deck's open edge a bulkhead from the keel up to the deck's underside (the deck's own facets, so they
+		// meet exactly), from side to side of the inside, facing into the boat.
+		auto Bulkhead = [&](int32 Ring, float Facing)
+		{
+			const FVector3f Edge = DeckPoint(Ring, Across);
+			const FVector3f Inward = DeckPoint(Ring, Across - 1);
+			const FVector3f InnerTop = Inner(Ring, Points - 1);
+			const float Share = (Edge.Y - InnerTop.Y) / FMath::Max(Edge.Y - Inward.Y, 1.f);
+			const FVector3f Shoulder(InnerTop.X, InnerTop.Y, FMath::Lerp(Edge.Z, Inward.Z, Share));
+			TArray<FVector3f> Outline;
+			for (int32 Row = Points - 1; Row >= 0; --Row)
+			{
+				Outline.Add(Mirror(Inner(Ring, Row), -1.f));
+			}
+			for (int32 Row = 1; Row < Points; ++Row)
+			{
+				Outline.Add(Inner(Ring, Row));
+			}
+			Outline.Add(Shoulder);
+			for (int32 Step = Across - 1; Step >= 1; --Step)
+			{
+				Outline.Add(DeckPoint(Ring, Step));
+			}
+			Outline.Add(Mirror(Shoulder, -1.f));
+			AddFan(Mesh, Inside, Outline, FVector3f(Facing, 0.f, 0.f));
+		};
+		Bulkhead(RingAt(OpenTo), -1.f);
+		if (OpenFrom > 0.f)
+		{
+			Bulkhead(RingAt(OpenFrom), 1.f);
+		}
+
+		if (bTransom)
+		{
+			// The transom: outside in the hull's colour up to the band and the band across its top, inside a shell's
+			// thickness in, and the cap between the gunwale's caps over the gap.
+			const FVector3f Aft(-1.f, 0.f, 0.f);
+			const int32 Highest = BandRow >= 0 ? BandRow : TopRow;
+			TArray<FVector3f> Outline;
+			for (int32 Row = Highest; Row >= 0; --Row)
+			{
+				Outline.Add(Mirror(Outer(0, Row), -1.f));
+			}
+			for (int32 Row = 1; Row <= Highest; ++Row)
+			{
+				Outline.Add(Outer(0, Row));
+			}
+			AddFan(Mesh, Outside, Outline, Aft);
+			if (BandRow >= 0)
+			{
+				const int32 A = Mesh.AddVertex(Mirror(Outer(0, BandRow), -1.f), Aft);
+				const int32 B = Mesh.AddVertex(Outer(0, BandRow), Aft);
+				const int32 C = Mesh.AddVertex(Outer(0, TopRow), Aft);
+				const int32 D = Mesh.AddVertex(Mirror(Outer(0, TopRow), -1.f), Aft);
+				Mesh.AddQuad(Band, A, B, C, D, Aft);
+			}
+			const FVector3f In(Hull.Shell, 0.f, 0.f);
+			Outline.Reset();
+			for (int32 Row = Points - 1; Row >= 0; --Row)
+			{
+				Outline.Add(Mirror(Inner(0, Row), -1.f) + In);
+			}
+			for (int32 Row = 1; Row < Points; ++Row)
+			{
+				Outline.Add(Inner(0, Row) + In);
+			}
+			AddFan(Mesh, Inside, Outline, -Aft);
+			const FVector3f Edge = Inner(0, Points - 1);
+			const int32 A = Mesh.AddVertex(Mirror(Edge, -1.f), Up);
+			const int32 B = Mesh.AddVertex(Edge, Up);
+			const int32 C = Mesh.AddVertex(Edge + In, Up);
+			const int32 D = Mesh.AddVertex(Mirror(Edge, -1.f) + In, Up);
+			Mesh.AddQuad(Band, A, B, C, D, Up);
+		}
+	}
+}
+
+float IronveilMapArt::FBoatHull::HalfBeam(float U) const
+{
+	float Share;
+	if (U < WidestAt)
+	{
+		const float S = (WidestAt - U) / WidestAt;
+		// A transom keeps most of the width to the stern; a pointed stern closes as the bow does.
+		Share = Transom > 0.f ? 1.f - (1.f - Transom) * FMath::Pow(S, 2.2f) : 1.f - FMath::Pow(S, SternFullness);
+	}
+	else
+	{
+		Share = 1.f - FMath::Pow((U - WidestAt) / (1.f - WidestAt), BowFullness);
+	}
+	// The stem (and a pointed stern's post) keeps a little thickness.
+	return FMath::Max(Beam * 0.5f * Share, 2.f);
+}
+
+float IronveilMapArt::FBoatHull::Gunwale(float U) const
+{
+	const float Bow = U > LowestAt ? FMath::Pow((U - LowestAt) / (1.f - LowestAt), 2.2f) : 0.f;
+	const float Stern = U < LowestAt ? FMath::Pow((LowestAt - U) / LowestAt, 2.2f) : 0.f;
+	return Depth + SheerBow * Bow + SheerStern * Stern;
+}
+
+float IronveilMapArt::FBoatHull::Keel(float U) const
+{
+	// A sweep up over T (0 to 1): with a power a raked curve, else a quarter ellipse, upright at its head.
+	auto Sweep = [](float T, float Power) { return Power > 0.f ? FMath::Pow(T, Power) : 1.f - FMath::Sqrt(FMath::Max(1.f - T * T, 0.f)); };
+	if (U > ForefootFrom)
+	{
+		return (Gunwale(1.f) - StemDrop) * Sweep((U - ForefootFrom) / (1.f - ForefootFrom), StemPower);
+	}
+	if (U < AftfootTo)
+	{
+		return (Gunwale(0.f) - SternDrop) * Sweep((AftfootTo - U) / AftfootTo, 0.f);
+	}
+	return 0.f;
+}
+
+void IronveilMapArt::FBoatHull::SectionAt(float U, TArray<FVector2f>& Outside, TArray<FVector2f>& Inside) const
+{
+	const float Half = HalfBeam(U);
+	const float Low = Keel(U);
+	const float High = Gunwale(U);
+	const int32 Count = Section.Num();
+	Outside.Reset(Count);
+	Inside.Reset(Count);
+	for (const FVector2f& Share : Section)
+	{
+		Outside.Add(FVector2f(Half * Share.X, Low + (High - Low) * Share.Y));
+	}
+	// The inside a shell's thickness in from each face: each point moved in along the mean of its two faces' normals (at
+	// the keel, the first face's and its mirror's), far enough that both faces stay that thick, at most twice it at a
+	// sharp chine. The gunwale's inside lies straight in from its outside, so the cap over the shell lies flat.
+	auto Normal = [&Outside](int32 Segment)
+	{
+		const FVector2f Along = Outside[Segment + 1] - Outside[Segment];
+		return FVector2f(Along.Y, -Along.X).GetSafeNormal();
+	};
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		if (Index == Count - 1)
+		{
+			Inside.Add(FVector2f(FMath::Max(Outside[Index].X - Shell, 0.f), Outside[Index].Y));
+			continue;
+		}
+		const FVector2f After = Normal(Index);
+		const FVector2f Before = Index > 0 ? Normal(Index - 1) : FVector2f(-After.X, After.Y);
+		const FVector2f Miter = (Before + After).GetSafeNormal();
+		const float Reach = FMath::Min(Shell / FMath::Max(FVector2f::DotProduct(Miter, After), 0.5f), Shell * 2.f);
+		const FVector2f Point = Outside[Index] - Miter * Reach;
+		Inside.Add(FVector2f(FMath::Max(Point.X, 0.f), Point.Y));
+	}
+}
+
+float IronveilMapArt::FBoatHull::InsideHalfWidth(float U, float Z) const
+{
+	TArray<FVector2f> Outside;
+	TArray<FVector2f> Inside;
+	SectionAt(U, Outside, Inside);
+	if (Inside.Num() < 2 || Z < Inside[0].Y)
+	{
+		return 0.f;
+	}
+	for (int32 Index = 0; Index + 1 < Inside.Num(); ++Index)
+	{
+		const FVector2f& A = Inside[Index];
+		const FVector2f& B = Inside[Index + 1];
+		if (Z <= B.Y)
+		{
+			return B.Y > A.Y ? FMath::Lerp(A.X, B.X, (Z - A.Y) / (B.Y - A.Y)) : B.X;
+		}
+	}
+	return Inside.Last().X;
+}
+
+const IronveilMapArt::FBoatHull& IronveilMapArt::BoatHull(EMapMesh Kind)
+{
+	// The passenger speedboat of the coast's ghats: a deep vee with hard chines, a raked bow rising a little and a wide
+	// transom for its twin outboards; 8 m by 2.3 m.
+	static const FBoatHull Speedboat = []
+	{
+		FBoatHull Hull;
+		Hull.Length = 800.f;
+		Hull.Beam = 230.f;
+		Hull.Depth = 95.f;
+		Hull.Draft = 30.f;
+		Hull.Transom = 0.86f;
+		Hull.WidestAt = 0.42f;
+		Hull.BowFullness = 2.2f;
+		Hull.LowestAt = 0.4f;
+		Hull.SheerBow = 22.f;
+		Hull.ForefootFrom = 0.5f;
+		Hull.StemDrop = 6.f;
+		Hull.StemPower = 2.6f;
+		Hull.Section = { { 0.f, 0.f }, { 0.68f, 0.22f }, { 0.82f, 0.27f }, { 0.95f, 0.6f }, { 1.f, 1.f } };
+		Hull.SmoothFrom = 3;
+		Hull.Band = 16.f;
+		Hull.Shell = 4.f;
+		Hull.FloorHeight = 40.f;
+		Hull.DeckFrom = 0.76f;
+		Hull.Camber = 5.f;
+		return Hull;
+	}();
+	// The wooden engine boat that carries passengers and cargo along the coast: a round bilge, a high sweeping bow with
+	// an upright stem head, a narrow transom for its rudder; 10 m by 2.6 m.
+	static const FBoatHull EngineBoat = []
+	{
+		FBoatHull Hull;
+		Hull.Length = 1000.f;
+		Hull.Beam = 260.f;
+		Hull.Depth = 115.f;
+		Hull.Draft = 40.f;
+		Hull.Transom = 0.5f;
+		Hull.WidestAt = 0.48f;
+		Hull.BowFullness = 2.4f;
+		Hull.LowestAt = 0.45f;
+		Hull.SheerBow = 75.f;
+		Hull.SheerStern = 28.f;
+		Hull.ForefootFrom = 0.62f;
+		Hull.StemDrop = 30.f;
+		Hull.Section = { { 0.f, 0.f }, { 0.36f, 0.03f }, { 0.66f, 0.12f }, { 0.86f, 0.3f }, { 0.96f, 0.58f }, { 1.f, 1.f } };
+		Hull.SmoothFrom = 0;
+		Hull.Band = 22.f;
+		Hull.Shell = 6.f;
+		Hull.FloorHeight = 50.f;
+		Hull.DeckFrom = 0.82f;
+		Hull.Camber = 6.f;
+		return Hull;
+	}();
+	// The country boat of the rivers: long and narrow on a round bilge, both its ends sweeping up high to a point; 9 m
+	// by 1.9 m.
+	static const FBoatHull CountryBoat = []
+	{
+		FBoatHull Hull;
+		Hull.Length = 900.f;
+		Hull.Beam = 190.f;
+		Hull.Depth = 75.f;
+		Hull.Draft = 22.f;
+		Hull.Transom = 0.f;
+		Hull.WidestAt = 0.5f;
+		Hull.BowFullness = 2.f;
+		Hull.SternFullness = 2.f;
+		Hull.LowestAt = 0.5f;
+		Hull.SheerBow = 95.f;
+		Hull.SheerStern = 80.f;
+		Hull.ForefootFrom = 0.68f;
+		Hull.StemDrop = 8.f;
+		Hull.AftfootTo = 0.32f;
+		Hull.SternDrop = 8.f;
+		Hull.Section = { { 0.f, 0.f }, { 0.42f, 0.04f }, { 0.74f, 0.16f }, { 0.91f, 0.38f }, { 0.98f, 0.66f }, { 1.f, 1.f } };
+		Hull.SmoothFrom = 0;
+		Hull.Band = 0.f;
+		Hull.Shell = 5.f;
+		Hull.FloorHeight = 30.f;
+		Hull.DeckFrom = 0.86f;
+		Hull.AftDeckTo = 0.14f;
+		Hull.Camber = 3.f;
+		return Hull;
+	}();
+	switch (Kind)
+	{
+	case EMapMesh::EngineBoat:
+		return EngineBoat;
+	case EMapMesh::CountryBoat:
+		return CountryBoat;
+	default:
+		return Speedboat;
 	}
 }
 
@@ -929,6 +1614,12 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// Painted timber at a fine scale, so a narrow frame or sill shows grain instead of a smear of one colour.
 		{ EMapSurface::Trim, TEXT("Trim"), PhotoWood, FLinearColor(0.82f, 0.8f, 0.74f), 45.f, 0.55f, 0.f },
 		{ EMapSurface::Paving, TEXT("Paving"), PhotoConcrete, FLinearColor(0.86f, 0.86f, 0.84f), 500.f, 0.85f, 0.f },
+		// Emulsion over cast concrete: matt, the concrete's pores and pitting showing through the paint, as on the railings
+		// of the coast's jetties (a brighter tint than raw, since the photograph is darker than the drawn plaster).
+		{ EMapSurface::PaintAzure, TEXT("PaintAzure"), PhotoConcrete, FLinearColor(0.09f, 0.4f, 0.92f), 160.f, 0.86f, 0.f },
+		{ EMapSurface::PaintRed, TEXT("PaintRed"), PhotoWood, FLinearColor(0.5f, 0.07f, 0.05f), 150.f, 0.6f, 0.f },
+		// The weathered photograph, dark and green: the tides' stain on a jetty's columns.
+		{ EMapSurface::ConcreteTidal, TEXT("ConcreteTidal"), PhotoGrime, FLinearColor(0.27f, 0.29f, 0.23f), 300.f, 0.92f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
@@ -967,7 +1658,38 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Out.Meshes[static_cast<int32>(EMapMesh::Chimney)] = SaveMesh(TEXT("SM_BD_Chimney"), Chimney, &Low, Out.Surface(EMapSurface::BrickRed), EIronveilMeshCollision::Exact, {}, 0.04f);
 	}
 
-	bool bOk = Out.Mesh(EMapMesh::Cube) && Out.Mesh(EMapMesh::Cylinder) && Out.Mesh(EMapMesh::Chimney);
+	{
+		// The concrete railing: panels, posts for its stairs, and a rail to stretch through them (each painted or left bare
+		// per use; the jetties' panels and posts are azure).
+		FIronveilMeshBuilder Panel;
+		FIronveilMeshBuilder PanelFar;
+		FIronveilMeshCollisionShapes PanelShape;
+		BuildRailPanel(Panel, PanelFar, PanelShape);
+		Out.Meshes[static_cast<int32>(EMapMesh::RailPanel)] =
+			SaveMesh(TEXT("SM_BD_RailPanel"), Panel, &PanelFar, Out.Surface(EMapSurface::PaintAzure), EIronveilMeshCollision::Simple, PanelShape, 0.05f);
+		FIronveilMeshBuilder Post;
+		FIronveilMeshBuilder PostFar;
+		BuildRailPost(Post, PostFar);
+		FIronveilMeshCollisionShapes PostShape;
+		const float PostHalf = IronveilMapArt::RailPostWidth * 0.5f;
+		PostShape.Boxes.Add(FBox3f(FVector3f(-PostHalf, -PostHalf, 0.f), FVector3f(PostHalf, PostHalf, IronveilMapArt::RailPostHeight)));
+		Out.Meshes[static_cast<int32>(EMapMesh::RailPost)] =
+			SaveMesh(TEXT("SM_BD_RailPost"), Post, &PostFar, Out.Surface(EMapSurface::PaintAzure), EIronveilMeshCollision::Simple, PostShape, 0.06f);
+		const float HalfWidth = IronveilMapArt::RailBarWidth * 0.5f;
+		const float HalfDepth = IronveilMapArt::RailBarDepth * 0.5f;
+		FIronveilMeshBuilder Bar;
+		// Its ends always lie inside a panel, a post or a lamp post, so they are left open.
+		AddRoundedBar(Bar, IronveilMapArt::RailBarLength, HalfWidth, HalfDepth, 1.2f, 2, 0.f, false, false);
+		FIronveilMeshBuilder BarFar;
+		BarFar.AddBox(0, FVector3f(IronveilMapArt::RailBarLength * 0.5f, 0.f, 0.f), FVector3f(IronveilMapArt::RailBarLength * 0.5f, HalfWidth, HalfDepth), FQuat4f::Identity, FLinearColor::White);
+		FIronveilMeshCollisionShapes BarShape;
+		BarShape.Boxes.Add(FBox3f(FVector3f(0.f, -HalfWidth, -HalfDepth), FVector3f(IronveilMapArt::RailBarLength, HalfWidth, HalfDepth)));
+		Out.Meshes[static_cast<int32>(EMapMesh::RailBar)] =
+			SaveMesh(TEXT("SM_BD_RailBar"), Bar, &BarFar, Out.Surface(EMapSurface::Paving), EIronveilMeshCollision::Simple, BarShape, 0.02f);
+	}
+
+	bool bOk = Out.Mesh(EMapMesh::Cube) && Out.Mesh(EMapMesh::Cylinder) && Out.Mesh(EMapMesh::Chimney) && Out.Mesh(EMapMesh::RailPost) && Out.Mesh(EMapMesh::RailBar) &&
+		Out.Mesh(EMapMesh::RailPanel);
 	bOk &= IronveilMapFoliage::BuildPlants(Macro, Out);
 	bOk &= IronveilMapFoliage::BuildGroundCover(Macro, Out.GroundCover);
 	{
@@ -1117,6 +1839,35 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		const EMapMesh Kind = bOpen ? EMapMesh::HullOpen : EMapMesh::Hull;
 		Out.Meshes[static_cast<int32>(Kind)] = SaveMesh(bOpen ? TEXT("SM_BD_HullOpen") : TEXT("SM_BD_Hull"), Hull, nullptr, Out.Surface(EMapSurface::Rust), EIronveilMeshCollision::Exact);
 		bOk &= Out.Mesh(Kind) != nullptr;
+	}
+	{
+		// The small boats, each drawn from its lines and painted per section: outside, the band and the gunwale's cap,
+		// everything within. The speedboat white with a blue band (the blue of its canopy), the engine boat tarred under
+		// a red band and bare timber inside, the country boat tarred all over.
+		struct FBoatLook
+		{
+			EMapMesh Kind;
+			const TCHAR* Name;
+			EMapSurface Outside;
+			EMapSurface Band;
+			EMapSurface Inside;
+		};
+		const FBoatLook Boats[] = {
+			{ EMapMesh::Speedboat, TEXT("SM_BD_Speedboat"), EMapSurface::PaintWhite, EMapSurface::CanvasBlue, EMapSurface::PaintWhite },
+			{ EMapMesh::EngineBoat, TEXT("SM_BD_EngineBoat"), EMapSurface::WoodDark, EMapSurface::PaintRed, EMapSurface::Wood },
+			{ EMapMesh::CountryBoat, TEXT("SM_BD_CountryBoat"), EMapSurface::WoodDark, EMapSurface::WoodDark, EMapSurface::Wood },
+		};
+		for (const FBoatLook& Boat : Boats)
+		{
+			const IronveilMapArt::FBoatHull& Lines = IronveilMapArt::BoatHull(Boat.Kind);
+			FIronveilMeshBuilder Near(3);
+			BuildBoatHull(Near, Lines, 26);
+			FIronveilMeshBuilder Far(3);
+			BuildBoatHull(Far, Lines, 10);
+			Out.Meshes[static_cast<int32>(Boat.Kind)] = IronveilMeshAssets::SaveStaticMesh(MeshPath(Boat.Name), { &Near, &Far }, { 1.f, 0.15f },
+				{ Out.Surface(Boat.Outside), Out.Surface(Boat.Band), Out.Surface(Boat.Inside) }, EIronveilMeshCollision::Exact);
+			bOk &= Out.Mesh(Boat.Kind) != nullptr;
+		}
 	}
 	{
 		// A beach umbrella: a pole and an eight-panel canopy in alternating colours.
