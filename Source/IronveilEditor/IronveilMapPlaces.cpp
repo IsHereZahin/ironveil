@@ -912,9 +912,101 @@ namespace
 		Building(Kit, Workshop);
 	}
 
+	/**
+	 * The Sundarbans' jetty, in the middle of the swamp: a broad timber pier on piles from the plank walks (joined at
+	 * From, where their deck is StartTop high) toward Toward, out over the first creek it meets. It ends in a landing
+	 * stage across its head (a T), mooring piles standing through the deck at its corners, a tin-roofed waiting
+	 * shelter on one side, and steps down into the creek off its end. Returns the landing stage's two loot spots.
+	 */
+	TArray<FVector> SwampJetty(FIronveilMapKit& Kit, const FVector2D& From, const FVector2D& Toward, float StartTop)
+	{
+		constexpr float Width = 300.f;
+		constexpr float Wing = 400.f;
+		const FVector2D Direction = (Toward - From).GetSafeNormal();
+		// The creek: the pier ends just short of its middle, so the steps off its end go down into the water.
+		double Enter = -1.0;
+		double Leave = -1.0;
+		const double Reach = FVector2D::Distance(From, Toward);
+		for (double S = 8.0; S < Reach && Leave < 0.0; S += 0.5)
+		{
+			const bool bWater = Kit.Geography.IsWater(From + Direction * S, 0.f);
+			if (bWater && Enter < 0.0)
+			{
+				Enter = S;
+			}
+			else if (!bWater && Enter >= 0.0)
+			{
+				Leave = S;
+			}
+		}
+		const double Length = Enter < 0.0 ? Reach : (Leave < 0.0 ? Enter + 3.0 : (Enter + Leave) * 0.5 - 0.5);
+		const FVector2D End = From + Direction * Length;
+		// The pier's spans as Walkway lays them, so the landing stage's wings meet its last two exactly.
+		const int32 Count = FMath::Max(1, FMath::CeilToInt(Length / 4.0));
+		const double Span = Length / Count;
+		const TArray<FVector2D> Open = { From + Direction * (Span * (Count - 1.5)), From + Direction * (Span * (Count - 0.5)) };
+		const TArray<FVector> Decks = Walkway(Kit, { From, End }, Width, 110.f, EMapSurface::Wood, EMapSurface::WoodDark, StartTop, Open);
+		const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Direction.X, Direction.Y));
+		const float SpanCm = static_cast<float>(Span * 100.0);
+		const float Inner = Width * 0.5f;
+		const float Outer = Inner + Wing;
+		TArray<FVector> LootSpots;
+		for (int32 Index = 0; Index < Open.Num(); ++Index)
+		{
+			const FVector2D P = Open[Index];
+			const float Top = DeckNear(Decks, P);
+			const FVector2D World = FGeo::ToWorld2D(P);
+			const FMapFrame Frame(FVector(World.X, World.Y, Top), Yaw);
+			const float Bed = FMath::Min(Kit.Geography.HeightAt(P), 0.f) - 100.f;
+			const bool bLast = Index == Open.Num() - 1;
+			for (const float Side : { -1.f, 1.f })
+			{
+				// The wing's deck, its piles under the outer edge, and its railings: along the outer edge and across the end.
+				Kit.Box(Frame, EMapSurface::Wood, FVector(0.f, Side * (Inner + Wing * 0.5f), -4.f), FVector(SpanCm + 4.f, Wing, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				for (const float Along : { -0.3f, 0.3f })
+				{
+					Kit.Box(Frame, EMapSurface::WoodDark, FVector(Along * SpanCm, Side * (Outer - 10.f), (Bed - Top) * 0.5f), FVector(14.f, 14.f, Top - Bed), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+				}
+				Railing(Kit, Frame, FVector(-SpanCm * 0.5f, Side * (Outer - 6.f), 0.f), FVector(SpanCm * 0.5f, Side * (Outer - 6.f), 0.f), EMapSurface::WoodDark);
+				const float EndX = (bLast ? 0.5f : -0.5f) * SpanCm - (bLast ? 6.f : -6.f);
+				Railing(Kit, Frame, FVector(EndX, Side * (Inner + 6.f), 0.f), FVector(EndX, Side * (Outer - 6.f), 0.f), EMapSurface::WoodDark);
+				// A mooring pile at each outer corner, standing waist-high through the deck.
+				const float CornerX = (bLast ? 0.5f : -0.5f) * SpanCm;
+				Kit.Box(Frame, EMapSurface::WoodDark, FVector(CornerX, Side * Outer, (Bed - Top + 110.f) * 0.5f), FVector(24.f, 24.f, Top + 110.f - Bed), FQuat::Identity, EMapCollision::Block,
+					EMapCull::Small);
+			}
+			LootSpots.Add(Frame.World(FVector(0.f, (bLast ? -1.f : 1.f) * (Inner + Wing * 0.5f), 0.f)));
+			Kit.Marks.AddRect(P, FVector2D(Span * 0.5, (Width + 2.f * Wing) / 200.0), 90.f - Yaw, FLinearColor(0.55f, 0.42f, 0.28f));
+			Kit.Reserve(P, FVector2D(Span * 0.5 + 0.5, (Width + 2.f * Wing) / 200.0 + 0.5), Yaw, 1.5);
+		}
+		// The waiting shelter over the landing stage's right wing: four posts, tie beams, a tin gable roof, a bench.
+		{
+			const FVector2D Middle = (Open[0] + Open[1]) * 0.5;
+			const FVector2D World = FGeo::ToWorld2D(Middle);
+			const FMapFrame Frame(FVector(World.X, World.Y, DeckNear(Decks, Open[1])), Yaw);
+			const float Y = Inner + Wing * 0.5f;
+			const float HalfX = SpanCm - 60.f;
+			const float HalfY = Wing * 0.5f - 40.f;
+			constexpr float Eaves = 240.f;
+			for (const float X : { -1.f, 1.f })
+			{
+				for (const float Side : { -1.f, 1.f })
+				{
+					Kit.Box(Frame, EMapSurface::WoodDark, FVector(X * HalfX, Y + Side * HalfY, Eaves * 0.5f), FVector(16.f, 16.f, Eaves), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				}
+				Kit.Box(Frame, EMapSurface::WoodDark, FVector(X * HalfX, Y, Eaves - 8.f), FVector(14.f, 2.f * HalfY, 16.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			}
+			Kit.Mesh(EMapMesh::Prism, FTransform(Frame.Rotation(), Frame.World(FVector(0.f, Y, Eaves)), FVector((2.f * HalfX + 90.f) / 100.f, (2.f * HalfY + 110.f) / 100.f, 1.1f)), EMapCollision::Block,
+				EMapCull::Prop, Kit.Art.Surface(EMapSurface::TinGreen));
+			Kit.Box(Frame, EMapSurface::Wood, FVector(0.f, Y + HalfY - 30.f, 22.f), FVector(260.f, 45.f, 44.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+		}
+		return LootSpots;
+	}
+
 	void BuildSundarbans(FIronveilMapKit& Kit)
 	{
-		// The forest office at the edge of the mangroves and the plank walks out over them.
+		// The forest office at the edge of the mangroves, the plank walks out over them, and the jetty in the middle of
+		// the swamp, on the creek that crosses it.
 		FRandomStream Random(1401);
 		FBuildingSpec Office;
 		Office.Center = FVector2D(420.0, 560.0);
@@ -937,11 +1029,16 @@ namespace
 		const TArray<FVector> MainWalk = Walkway(Kit, { { 420.0, 549.0 }, { 395.0, 535.0 }, { 370.0, 515.0 }, { 358.0, 511.0 } }, 200.f, 110.f, EMapSurface::Wood, EMapSurface::WoodDark, -1.f,
 			{ { 395.0, 535.0 } });
 		const TArray<FVector> EastWalk = Walkway(Kit, { { 431.0, 549.0 }, { 470.0, 530.0 }, { 505.0, 505.0 } }, 200.f, 110.f, EMapSurface::Wood, EMapSurface::WoodDark);
-		const TArray<FVector> SouthWalk = Walkway(Kit, { { 395.0, 535.0 }, { 405.0, 483.0 } }, 180.f, 100.f, EMapSurface::Wood, EMapSurface::WoodDark, DeckNear(MainWalk, FVector2D(395.0, 535.0)));
-		// Loot on the walkways' decks: the middle of the west one, the far ends of the others.
-		for (const FVector& Deck : { MainWalk[MainWalk.Num() / 3], EastWalk.Last(), SouthWalk.Last() })
+		const TArray<FVector> JettyLoot = SwampJetty(Kit, FVector2D(395.0, 535.0), FVector2D(405.0, 483.0), DeckNear(MainWalk, FVector2D(395.0, 535.0)));
+		// Loot on the walkways' decks (the middle of the west one, the far end of the east one) and, better, on the
+		// jetty's landing stage.
+		for (const FVector& Deck : { MainWalk[MainWalk.Num() / 3], EastWalk.Last() })
 		{
 			Kit.Loot(FVector(FGeo::ToWorld2D(FVector2D(Deck)), Deck.Z), ELootTier::Basic, Random);
+		}
+		for (const FVector& Spot : JettyLoot)
+		{
+			Kit.Loot(Spot, ELootTier::Medium, Random);
 		}
 	}
 

@@ -882,7 +882,8 @@ void FIronveilMapGeography::BuildWaterways()
 		const double Y = FMath::Lerp(RiverNorthMouth + 70.0, RiverSouthMouth - 70.0, S);
 		return FVector3d(RiverCenterX(Y), Y, RiverHalfWidth(Y));
 	}, 180, -135.f, 60.0);
-	// The Sundarbans' winding channels, 5 to 11 m wide, out to the sea, and one across them.
+	// The Sundarbans' winding channels, 5 to 11 m wide, out to the sea, and one across them (8 to 9 m: the creek the
+	// jetty in the middle of the swamp stands over).
 	struct FChannel
 	{
 		FVector2D Start;
@@ -896,7 +897,7 @@ void FIronveilMapGeography::BuildWaterways()
 	const FChannel Channels[] = {
 		{ { 430.0, 330.0 }, { 380.0, 215.0 }, 10.0, 3.0, 1.0, 2.5, 5.0 },
 		{ { 510.0, 316.0 }, { 532.0, 150.0 }, 10.0, 3.0, 2.0, 3.0, 5.5 },
-		{ { 362.0, 285.0 }, { 556.0, 256.0 }, 8.0, 4.0, 0.5, 2.5, 3.0 },
+		{ { 362.0, 285.0 }, { 556.0, 256.0 }, 8.0, 4.0, 0.5, 4.0, 4.5 },
 	};
 	for (const FChannel& Channel : Channels)
 	{
