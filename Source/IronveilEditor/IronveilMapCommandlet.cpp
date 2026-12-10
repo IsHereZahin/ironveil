@@ -68,6 +68,10 @@ namespace IronveilMapCommandletDetail
 		return World;
 	}
 
+	/** How strongly the sky lights what the sun does not reach, and how much of the sun a shadow takes away. */
+	constexpr float SkyFillIntensity = 2.2f;
+	constexpr float SunShadowAmount = 0.85f;
+
 	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun turns to SunRotation. */
 	void PrepareTemplate(UWorld& World, const FRotator& SunRotation)
 	{
@@ -92,9 +96,11 @@ namespace IronveilMapCommandletDetail
 			for (ULightComponent* Light : Lights)
 			{
 				Light->SetMobility(EComponentMobility::Movable);
-				if (Light->IsA<UDirectionalLightComponent>())
+				if (UDirectionalLightComponent* Sun = Cast<UDirectionalLightComponent>(Light))
 				{
 					It->SetActorRotation(SunRotation);
+					UE_LOG(LogIronveilContent, Display, TEXT("Lighting|sun intensity %.2f|shadow amount %.2f"), Sun->Intensity, Sun->ShadowAmount);
+					Sun->SetShadowAmount(SunShadowAmount);
 				}
 			}
 			TArray<USkyLightComponent*> SkyLights;
@@ -109,6 +115,10 @@ namespace IronveilMapCommandletDetail
 				Sky->bLowerHemisphereIsBlack = true;
 				Sky->LowerHemisphereColor = FLinearColor(0.2f, 0.18f, 0.15f);
 				Sky->SetLightColor(FLinearColor(1.f, 0.93f, 0.85f));
+				// A player in a tree's or a wall's shade, or indoors, must stay plain to see from out in the sun: the sky
+				// fills every shadow strongly, so shade is a soft step down in light and never a dark hiding place.
+				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|sky intensity %.2f"), Sky->Intensity);
+				Sky->SetIntensity(SkyFillIntensity);
 			}
 		}
 		if (AWorldSettings* Settings = World.GetWorldSettings())
@@ -140,6 +150,10 @@ namespace IronveilMapCommandletDetail
 		Settings.VignetteIntensity = 0.32f;
 		Settings.bOverride_BloomIntensity = true;
 		Settings.BloomIntensity = 0.4f;
+		// No motion blur: it smears leaves swaying in the wind into the bright sky behind them (a crown's sunny edge
+		// turned milky and see-through), and a shooter wants a sharp picture when the camera turns.
+		Settings.bOverride_MotionBlurAmount = true;
+		Settings.MotionBlurAmount = 0.f;
 		Volume->SetActorLabel(TEXT("BD_PostProcess"));
 		Volume->SetFolderPath(TEXT("BengalDelta"));
 	}
@@ -365,11 +379,11 @@ namespace IronveilMapCommandletDetail
 	{
 		struct FPlant { EMapMesh Kind; const TCHAR* Name; };
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeBroad, TEXT("mango") }, { EMapMesh::TreeBroad2, TEXT("young mango") }, { EMapMesh::TreeRain, TEXT("rain tree") },
-			{ EMapMesh::TreeRain2, TEXT("young rain tree") }, { EMapMesh::Banyan, TEXT("banyan") }, { EMapMesh::Pine, TEXT("casuarina") },
-			{ EMapMesh::TreeBroad3, TEXT("mast tree") }, { EMapMesh::TreeColumn2, TEXT("young mast tree") }, { EMapMesh::Palm, TEXT("coconut palm") },
-			{ EMapMesh::Palm2, TEXT("tall coconut palm") }, { EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Banana, TEXT("banana") }, { EMapMesh::Bush, TEXT("ixora") },
-			{ EMapMesh::Bush2, TEXT("dhol kolmi") } };
+			{ EMapMesh::TreeRain, TEXT("great spreading tree") }, { EMapMesh::TreeRain2, TEXT("spreading tree") }, { EMapMesh::Banyan, TEXT("giant spreading tree") },
+			{ EMapMesh::TreeBroad, TEXT("upright tree") }, { EMapMesh::TreeBroad2, TEXT("young upright tree") }, { EMapMesh::Pine, TEXT("pine") },
+			{ EMapMesh::TreeBroad3, TEXT("slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("small bushy tree") }, { EMapMesh::Palm, TEXT("coconut palm") },
+			{ EMapMesh::Palm2, TEXT("tall coconut palm") }, { EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Banana, TEXT("banana") }, { EMapMesh::Bush, TEXT("low shrub") },
+			{ EMapMesh::Bush2, TEXT("tall shrub") } };
 		constexpr double Gap = 3.0;
 		double Total = 0.0;
 		for (const FPlant& Plant : Plants)

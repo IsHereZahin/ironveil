@@ -352,7 +352,7 @@ namespace IronveilMapPalaceDetail
 	}
 
 	/**
-	 * The palace's old outer gardens on the flanks of its raised ground, long gone wild: rain trees and casuarinas round
+	 * The palace's old outer gardens on the flanks of its raised ground, long gone wild: spreading trees and pines round
 	 * it and a broken stretch of the old garden wall, so the compound can be reached under cover from more than one
 	 * side.
 	 */

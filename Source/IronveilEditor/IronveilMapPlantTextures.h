@@ -6,27 +6,26 @@ class UTexture2D;
 
 /**
  * The Bengal Delta plants' textures, painted in code (IronveilMapTrees.cpp grows the plants that wear them):
- * - one bark per species, drawn after the real tree's: a tiling albedo (roughness in its alpha) and a normal map;
- * - one leaf sheet per species: each cell a spray of that species' leaves on its twig, cut out by alpha, painted the
- *   way the leaves really grow (a mango's whorl at the shoot's tip, a rain tree's feathery compound leaves, a
- *   casuarina's hanging needles), or a clump of several such sprays on a branchlet, which fills a crown with few
- *   cards; the coconut frond (unchanged since 2026-11-13) and the banana's leaves as long strips.
+ * - one bark per kind of tree: a tiling albedo (roughness in its alpha) and a normal map;
+ * - one leaf sheet per kind: four cells, each a whole leafy cluster cut out by alpha (broadleaves and shrubs) or a
+ *   bough of needles (the pine), or sprays on their twigs (bamboo); the coconut frond and the banana's leaves as long
+ *   strips.
  * Copies of every texture go to Saved/Vegetation as PNGs, for review outside the editor.
  */
 namespace IronveilMapPlantTextures
 {
 	enum class EBark : uint8
 	{
-		/** Dark grey-brown, broken into small blocky scales. */
-		Mango,
-		/** Deep vertical furrows between long corky ridges. */
-		Rain,
-		/** Smooth pale grey, wrinkled, with sinews where aerial roots fused. */
-		Banyan,
-		/** Grey-brown strips peeling over reddish inner bark. */
-		Casuarina,
-		/** Smooth grey with lenticels: the mast tree and the shrubs' stems. */
-		Debdaru,
+		/** Dark grey-brown, broken into small blocky scales: the upright trees. */
+		Oak,
+		/** Deep vertical furrows between long corky ridges: the great spreading trees. */
+		Furrowed,
+		/** Papery off-white, thin dark lenticel lines, black scars: the slim pale tree. */
+		Birch,
+		/** Grey-brown plates over reddish inner bark: the pine. */
+		Pine,
+		/** Smooth grey with lenticels: shrubs and the small bushy tree. */
+		Smooth,
 		/** A coconut palm's ring scars. */
 		Palm,
 		/** One internode of a bamboo culm, its node near the top. */
@@ -49,14 +48,17 @@ namespace IronveilMapPlantTextures
 
 	enum class ESheet : uint8
 	{
-		Mango,
-		Rain,
-		Banyan,
-		Casuarina,
-		Debdaru,
-		Bamboo,
-		/** Ixora (two cells: leaves, flowering) and the wild morning-glory shrub (the same). */
+		/** Broad wavy-edged leaves, a full mid green: the great spreading trees. */
+		Canopy,
+		/** Pointed toothed leaves, lighter: the upright trees. */
+		Shade,
+		/** Small leaves hanging on fine twigs: the slim pale tree. */
+		Birch,
+		/** Boughs of needles. */
+		Pine,
+		/** Small glossy leaves: the shrubs and the small bushy tree. */
 		Shrub,
+		Bamboo,
 		/** Two strips: a green leaf and a dead one. */
 		Banana,
 		/** One strip: the coconut frond. */

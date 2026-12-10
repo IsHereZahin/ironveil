@@ -138,8 +138,8 @@ bool FIronveilMapKit::Allow(const FString& Kind, int32 Limit)
 
 EMapMesh FIronveilMapKit::ApprovedPlant(EMapMesh Kind)
 {
-	// The garden trees and the mangrove are not Bengal Delta designs: the rain tree, the mango and the coconut palm
-	// stand in for them.
+	// The garden trees and the mangrove have no design of their own: the spreading tree, the upright tree and the
+	// coconut palm stand in for them.
 	switch (Kind)
 	{
 	case EMapMesh::Cherry:
@@ -226,7 +226,7 @@ bool FIronveilMapKit::HasRoomForTree(const FVector2D& Metres, double Crown, doub
 {
 	const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres);
 	const FIntPoint Cell(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm));
-	// The biggest crowns (rain trees, about 10 m) side by side keep 15 m apart: always within the next cell.
+	// The biggest crowns (the spreading trees) side by side keep 15 m apart: always within the next cell.
 	for (int32 DY = -1; DY <= 1; ++DY)
 	{
 		for (int32 DX = -1; DX <= 1; ++DX)

@@ -54,7 +54,7 @@ namespace IronveilMapCompoundsDetail
 		Kit.Reserve(P, FVector2D(1.0), 0.f, 0.5);
 	}
 
-	/** A homestead's grove round it: coconut palms, a casuarina and a shade tree or two, never a ring of one kind. */
+	/** A homestead's grove round it: coconut palms, a pine and a shade tree or two, never a ring of one kind. */
 	void Grove(FIronveilMapKit& Kit, const FVector2D& Center, double Radius, int32 Count, FRandomStream& Random)
 	{
 		const EMapMesh Kinds[] = { EMapMesh::Palm, EMapMesh::Pine, EMapMesh::TreeRain2, EMapMesh::Palm2, EMapMesh::TreeRain };

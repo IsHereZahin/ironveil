@@ -556,13 +556,13 @@ namespace
 	void BuildVillage(FIronveilMapKit& Kit)
 	{
 		// In map metres. A Bengal village is homesteads in clusters (paras), each round a shared yard on its raised
-		// ground with a pond and a grove, the haat (market) where the lanes cross, a school, a two-storey pakka house,
+		// ground with a grove, the haat (market) where the lanes cross, a school, a two-storey pakka house,
 		// and the paddy fields all round.
 		FRandomStream Random(1101);
 		const EMapSurface Roofs[] = { EMapSurface::TinRust, EMapSurface::TinGrey, EMapSurface::TinRed, EMapSurface::TinGreen, EMapSurface::TinBlue };
 		const EMapSurface Goods[] = { EMapSurface::CanvasYellow, EMapSurface::CanvasRed, EMapSurface::PlasterMint, EMapSurface::PlasterOchre };
 
-		// The haat: a stall at the lanes' crossing, under a great banyan.
+		// The haat: a stall at the lanes' crossing, under the giant spreading tree.
 		struct FStall { FVector2D Center; float Yaw; };
 		const FStall Stalls[] = { { { 279.0, 1253.0 }, FaceSouth } };
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Stalls); ++Index)
@@ -689,7 +689,7 @@ namespace
 		// In the cantonment's design: a compact base on its plateau above the Padma, nothing in it without a use. The
 		// avenue runs in from the east gate on the west road to the parade ground; the barracks, the mess and the
 		// headquarters face it from the north, the hangar, the motor pool and the helipad from the south; the quarter
-		// guard and the armoury stand by the gates, the officer's house in the north-west corner. Rain trees line the
+		// guard and the armoury stand by the gates, the officer's house in the north-west corner. Spreading trees line the
 		// avenue.
 		FRandomStream Random(1201);
 		const FVector2D Center(450.0, 1373.0);
@@ -803,7 +803,7 @@ namespace
 			Kit.Loot(Kit.Geography.GroundAt(FVector2D(411.0, 1301.0)), ELootTier::Good, Random, ELootTheme::Military);
 		}
 		Bunker(Kit, FVector2D(460.0, 1301.0), FaceSouth, 3300);
-		// Rain trees along the avenue, well apart.
+		// Spreading trees along the avenue, well apart.
 		for (double X = 424.0; X < 560.0; X += 34.0)
 		{
 			for (const double Y : { 1364.0, 1382.0 })
@@ -825,7 +825,7 @@ namespace
 	{
 		FRandomStream Random(1301);
 		// One working yard round one bull's-trench kiln: a long oval of brick round a tall chimney, the fired bricks
-		// stacked by its arches waiting for the trucks, the clay pit the earth is dug from (flooded now, a pond), the
+		// stacked by its arches waiting for the trucks, the
 		// workers' sheds and the tailoring workshop their families worked in. Nothing laid out for its own sake.
 		BrickKiln(Kit, FVector2D(495.0, 898.0), FaceNorth, Random);
 		// Fired bricks in a head-high stack by the kiln's arches, where they were drawn out and wait to be loaded: cover
@@ -1850,7 +1850,7 @@ namespace
 
 	/**
 	 * Ways out of the water for the walk check: from the middle of every river and channel every 150 m to the land on
-	 * each bank, from 25 m out at sea on to the beach every 200 m, and out of every pond, wherever nothing built or
+	 * each bank, from 25 m out at sea on to the beach every 200 m, and out of every pond (the map has none now), wherever nothing built or
 	 * planted stands in the way (so what is checked is the bank itself).
 	 */
 	void BuildWaterRoutes(FIronveilMapKit& Kit)
@@ -2173,7 +2173,7 @@ namespace
 	}
 
 	/**
-	 * Trees along the roads, as the delta plants them: mangoes, rain trees and mast trees at intervals on both verges of
+	 * Trees along the roads, as the delta plants them: upright, spreading and slim trees at intervals on both verges of
 	 * the paved roads, palms nearer the sea, a palm, a bamboo clump or a mast tree now and then along the tracks; on the
 	 * west island its pines, cherries and maples. Not in the built-up places, on the bridges, in the water or on the
 	 * fields, and never crowding a tree already there.
@@ -2399,7 +2399,7 @@ namespace
 				}
 				else if (IsOnIsland(P))
 				{
-					// The west island: casuarinas along the beach and its bluffs, groves inland (each kind as it is approved).
+					// The west island: pines along the beach and its bluffs, groves inland (each kind as it is approved).
 					if (Sea > -70.0)
 					{
 						Kind = Roll < 0.12 ? EMapMesh::Pine : (Roll < 0.17 ? EMapMesh::Bush : EMapMesh::Count);
@@ -2415,13 +2415,13 @@ namespace
 				}
 				else if (bMountain)
 				{
-					// Casuarinas and rain trees in copses up the hills, a lone tree in the clearings.
+					// Pines and spreading trees in copses up the hills, a lone tree in the clearings.
 					Kind = bClearing ? (Roll < 0.03 ? EMapMesh::TreeBroad3 : (Roll < 0.05 ? EMapMesh::TreeRain : EMapMesh::Count))
 						: (Roll < 0.22 ? EMapMesh::TreeBroad3 : (Roll < 0.36 ? EMapMesh::TreeBroad : (Roll < 0.46 ? EMapMesh::TreeRain : EMapMesh::Count)));
 				}
 				else if (bVillage)
 				{
-					// Round the homesteads: bamboo, mast trees, palms, mangoes and bananas.
+					// Round the homesteads: bamboo, slim trees, palms, upright trees and bananas.
 					Kind = Roll < 0.05 ? EMapMesh::Bamboo
 						: (Roll < 0.09 ? EMapMesh::TreeBroad3 : (Roll < 0.14 ? EMapMesh::Palm : (Roll < 0.18 ? EMapMesh::TreeBroad : (Roll < 0.21 ? EMapMesh::Banana : EMapMesh::Count))));
 				}

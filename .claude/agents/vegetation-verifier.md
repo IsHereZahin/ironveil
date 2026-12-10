@@ -27,9 +27,11 @@ Score each plant on each point:
 
 1. **Realistic look**: reads as a real plant at play distances, not as a game placeholder or a diagram.
 2. **Trunk true to the species**: structure, bark pattern, shape and natural branching match the real tree.
-   Reference species: mango (aam), rain tree (shirish), banyan (bot, with pillar and aerial roots), casuarina (jhau),
-   mast tree (debdaru, *Polyalthia longifolia* 'Pendula'), coconut palm, bamboo clump (bash), banana (kola),
-   ixora (rangan), wild morning glory (dhol kolmi, *Ipomoea carnea*).
+   The set (redesigned 2026-12-12 to the owner's battle royale brief: game-scale trees of 4.5 to 8.5 m with full,
+   rounded crowns that stay clear of the ground): spreading trees (the oak's place, three sizes), upright trees (the
+   maple's place, two sizes), pine, slim pale tree (the birch's place), small bushy tree, coconut palm (two), bamboo
+   clump (bash), banana (kola), low shrub and tall shrub. Judge each against the real tree type it stands for; do not
+   fail a tree for being smaller than its species grows in nature, since the sizes are the owner's choice.
 3. **Proportion and silhouette**: height, crown width, trunk girth and crown shape are right for the species and the
    plant's age; the silhouette is distinctive and natural from every side.
 4. **Game-quality materials and textures**: bark and leaves are detailed, lit naturally, without obvious tiling,

@@ -117,9 +117,8 @@ public:
 	 */
 	bool Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
 	/**
-	 * The map's palette of plants (redesigned 2026-12-04): mango, rain tree, mast tree (debdaru), casuarina (the pine),
-	 * banyan, coconut palm, bamboo, banana, and two bushes of each shrub; the garden trees and the mangrove stand as the
-	 * nearest of them.
+	 * The map's palette of plants: spreading, upright, slim and bushy trees, the pine, coconut palm, bamboo, banana
+	 * and two shrubs; the garden trees and the mangrove stand as the nearest of them.
 	 */
 	static EMapMesh ApprovedPlant(EMapMesh Kind);
 

@@ -11,10 +11,10 @@
 
 /*
  * Painted the way bark and leaves are in a good game's foliage: the bark from layers of tiling noise and cells shaped
- * after the real bark (scales, ridges, strips, rings), dark in its cracks, its normal map from the same heights; the
- * leaves as sprays on their twigs, each leaf shaded (midrib, veins, a fold, gloss) and the sprays built leaf by leaf
- * the way the species grows them, deepest leaves first and darkest. No spray has a solid middle: the crowns get their
- * fullness from how many sprays hang on their twigs, not from a painted blob.
+ * after real bark (scales, ridges, plates, papery bands, rings), dark in its cracks, its normal map from the same
+ * heights; a broadleaf's leaves as whole clusters, each leaf shaded (midrib, veins, a fold, gloss), gathered in tufts
+ * that are light in their middle and dark at their rim, so a crown built from them is full and reads as masses of
+ * leaves; a conifer's as boughs of needles on their twigs.
  */
 namespace IronveilMapPlantTexturesDetail
 {
@@ -280,93 +280,113 @@ namespace IronveilMapPlantTexturesDetail
 		return 1.f - FMath::Abs(2.f * TileFbm(U, V, PeriodX, PeriodY, 3, Seed) - 1.f);
 	}
 
-	FBarkSample MangoBark(float U, float V)
+	/**
+	 * Furrowed bark, as on a real trunk: ridges that run up it side by side and wander together, with narrow furrows
+	 * between them that open and close along their length (so ridges part and join again) but never turn back on
+	 * themselves: no cells, no loops. Finer furrows split some ridges; short cracks cut across them here and there,
+	 * each ridge cracked at its own heights.
+	 */
+	struct FBarkRidges
 	{
-		// Mango: dark grey-brown and rough, broken by wandering fissures into small thick scales about twice as tall as
-		// wide, a few of them split again by finer cracks, each tilted so one edge stands proud; the fissures reddish
-		// brown inside, darkest at the bottom; crumbly, flaking surfaces; grey-green lichen in patches.
-		const FBarkPlates Scales = RaggedPlates(U, V, 14, 7, 103, 0.0065f, 0.4f);
-		const FBarkPlates Splits = RaggedPlates(U, V, 30, 15, 140, 0.0028f, 0.35f);
-		const float Split = Splits.Fissure * FMath::SmoothStep(0.5f, 0.68f, TileNoise(U, V, 7, 6, 141)) * Scales.Body;
-		const float Tilt = FMath::Clamp(0.5f + Scales.Offset.Y * 1.1f * (Scales.Plate - 0.5f), 0.f, 1.f);
-		const float Rough = Flaky(U, V, 40, 28, 106);
-		const float Crumbs = TileNoise(U, V, 192, 192, 107);
-		const float Tone = TileFbm(U, V, 5, 4, 3, 109);
-		FBarkSample Out;
-		Out.Height = (1.f - Scales.Fissure) * (0.42f + 0.26f * Scales.Body + 0.1f * Tilt + 0.07f * Scales.Plate) - 0.16f * Split + 0.09f * Rough * Scales.Body + 0.03f * Crumbs;
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.082f, 0.07f, 0.058f), FLinearColor(0.2f, 0.178f, 0.152f), 0.3f * Scales.Plate + 0.35f * Rough + 0.2f * Scales.Body + 0.15f * Tone);
-		Color = FMath::Lerp(Color, FLinearColor(0.15f, 0.1f, 0.07f), FMath::SmoothStep(0.55f, 0.8f, Tone) * 0.4f);
-		const float Inside = FMath::Max(Scales.Fissure, Split * 0.8f);
-		Color = FMath::Lerp(Color, FLinearColor(0.085f, 0.05f, 0.035f), FMath::SmoothStep(0.f, 0.45f, Inside));
-		Color = FMath::Lerp(Color, FLinearColor(0.024f, 0.018f, 0.014f), FMath::SmoothStep(0.45f, 1.f, Inside));
-		const float Lichen = FMath::SmoothStep(0.64f, 0.7f, TileFbm(U, V, 6, 5, 5, 108)) * Scales.Body;
-		Color = FMath::Lerp(Color, FMath::Lerp(FLinearColor(0.22f, 0.23f, 0.18f), FLinearColor(0.3f, 0.31f, 0.25f), Crumbs), Lichen * 0.55f);
-		Out.Color = Scaled(Color, 0.9f + 0.2f * Crumbs);
-		Out.Roughness = FMath::Lerp(0.96f, 0.8f, Scales.Body * (1.f - Split));
+		/** 0 on a ridge, 1 at the bottom of a furrow. */
+		float Furrow = 0.f;
+		/** 0 beside a furrow, rising to 1 on the ridge's crown. */
+		float Body = 1.f;
+		/** A crack across a ridge: 0 none, 1 its bottom. */
+		float Break = 0.f;
+	};
+
+	FBarkRidges Ridged(float U, float V, int32 Across, int32 Along, float Breaks, int32 Seed)
+	{
+		// The ridges' sideways wander, in ridge widths: slow and large, with a quicker small one on top.
+		const float Wander = (TileFbm(U, V, 2, Along, 3, Seed + 1) - 0.5f) * 2.4f + (TileFbm(U, V, 6, Along * 3, 2, Seed + 2) - 0.5f) * 0.8f;
+		auto Stripes = [&](float Count, float Shift, float& Edge, int32& Id)
+		{
+			const float X = U * Count + Wander * Shift;
+			const float Whole = FMath::FloorToFloat(X);
+			const float Phase = X - Whole;
+			Id = WrapIndex(static_cast<int32>(Whole), static_cast<int32>(Count));
+			Edge = FMath::Min(Phase, 1.f - Phase);
+		};
+		float Edge = 0.f;
+		int32 Ridge = 0;
+		Stripes(static_cast<float>(Across), 1.f, Edge, Ridge);
+		const float Width = 0.07f + 0.14f * TileFbm(U, V, Across, Along * 2, 2, Seed + 3);
+		const float Open = FMath::SmoothStep(0.34f, 0.52f, TileNoise(U, V, FMath::Max(Across / 2, 2), Along * 2, Seed + 4));
+		float FineEdge = 0.f;
+		int32 FineRidge = 0;
+		Stripes(static_cast<float>(Across * 2), 1.6f, FineEdge, FineRidge);
+		const float Split = (1.f - FMath::SmoothStep(0.f, 0.1f, FineEdge)) * FMath::SmoothStep(0.56f, 0.7f, TileNoise(U, V, 5, Along * 2, Seed + 5));
+		FBarkRidges Out;
+		Out.Furrow = FMath::Max((1.f - FMath::SmoothStep(0.f, Width, Edge)) * FMath::Lerp(0.2f, 1.f, Open), 0.45f * Split);
+		Out.Body = FMath::Pow(FMath::SmoothStep(Width * 0.5f, 0.5f, Edge), 0.6f) * (1.f - 0.3f * Split);
+		const float Y = V * Along * 5.f + Hash01(Ridge, 0, Seed + 7) + (TileFbm(U, V, Across, 3, 2, Seed + 6) - 0.5f) * 0.6f;
+		const float Level = Y - FMath::FloorToFloat(Y);
+		Out.Break = (1.f - FMath::SmoothStep(0.f, 0.05f, FMath::Min(Level, 1.f - Level))) * Breaks * Out.Body
+			* FMath::SmoothStep(0.52f, 0.66f, TileNoise(U, V, Across, Along * 4, Seed + 8));
 		return Out;
 	}
 
-	FBarkSample RainBark(float U, float V)
+	FBarkSample RidgedBark(float U, float V, const FBarkRidges& Ridges, const FLinearColor& Dark, const FLinearColor& Light, int32 Seed)
 	{
-		// Rain tree: deep V-shaped furrows between long corky ridges that wander, fork and rejoin, the ridges broken
-		// across at long uneven intervals by narrower cracks; corky and fibrous along the ridges; dark grey-brown, paler
-		// and lichened on the ridges' crowns.
-		const FBarkPlates Ridges = RaggedPlates(U, V, 9, 3, 113, 0.013f, 0.45f);
-		const float Crown = FMath::Pow(Ridges.Body, 0.6f);
-		const float Fibres = TileFbm(U, V, 80, 10, 3, 116);
-		const float Cork = Flaky(U, V, 36, 18, 119);
-		const float Pits = TileNoise(U, V, 140, 90, 117);
-		const float Tone = TileFbm(U, V, 4, 3, 3, 120);
+		const float Fibres = TileFbm(U, V, 96, 9, 3, Seed + 6);
+		const float Flakes = Flaky(U, V, 52, 30, Seed + 7);
+		const float Grit = TileNoise(U, V, 200, 200, Seed + 8);
+		const float Tone = TileFbm(U, V, 4, 3, 3, Seed + 9);
+		const float Deep = FMath::Max(Ridges.Furrow, Ridges.Break * 0.8f);
 		FBarkSample Out;
-		Out.Height = (1.f - Ridges.Fissure) * (0.3f + 0.42f * Crown + 0.12f * Ridges.Plate) + 0.1f * Fibres * Crown + 0.06f * Cork * Crown + 0.03f * Pits;
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.078f, 0.066f, 0.054f), FLinearColor(0.18f, 0.158f, 0.132f), 0.35f * Fibres + 0.25f * Cork + 0.2f * Ridges.Plate + 0.2f * Tone);
-		Color = FMath::Lerp(FLinearColor(0.07f, 0.045f, 0.032f), Color, FMath::SmoothStep(0.05f, 0.55f, Crown));
-		Color = FMath::Lerp(Color, FLinearColor(0.02f, 0.015f, 0.012f), FMath::SmoothStep(0.4f, 1.f, Ridges.Fissure));
-		const float Lichen = FMath::SmoothStep(0.62f, 0.7f, TileFbm(U, V, 5, 4, 5, 118)) * FMath::SmoothStep(0.5f, 0.9f, Crown);
-		Color = FMath::Lerp(Color, FMath::Lerp(FLinearColor(0.22f, 0.23f, 0.19f), FLinearColor(0.3f, 0.31f, 0.26f), Pits), Lichen * 0.5f);
-		Out.Color = Scaled(Color, 0.92f + 0.16f * Pits);
-		Out.Roughness = FMath::Lerp(0.97f, 0.84f, Crown);
+		Out.Height = (1.f - Deep) * (0.3f + 0.4f * Ridges.Body) + 0.12f * Fibres * Ridges.Body + 0.1f * Flakes * Ridges.Body + 0.04f * Grit;
+		FLinearColor Color = FMath::Lerp(Dark, Light, FMath::Clamp(0.4f * Ridges.Body + 0.25f * Fibres + 0.2f * Flakes + 0.25f * Tone - 0.05f, 0.f, 1.f));
+		// The furrows: warm brown on their sides, near black at the bottom.
+		Color = FMath::Lerp(Color, FLinearColor(Dark.R * 0.8f, Dark.G * 0.68f, Dark.B * 0.58f), FMath::SmoothStep(0.f, 0.5f, Deep));
+		Color = FMath::Lerp(Color, FLinearColor(0.028f, 0.021f, 0.016f), FMath::SmoothStep(0.5f, 1.f, Deep) * 0.6f);
+		const float Lichen = FMath::SmoothStep(0.66f, 0.74f, TileFbm(U, V, 6, 5, 5, Seed + 10)) * FMath::SmoothStep(0.5f, 0.9f, Ridges.Body);
+		Color = FMath::Lerp(Color, FMath::Lerp(FLinearColor(0.15f, 0.17f, 0.12f), FLinearColor(0.21f, 0.23f, 0.17f), Grit), Lichen * 0.4f);
+		Out.Color = Scaled(Color, 0.88f + 0.24f * Grit);
+		Out.Roughness = FMath::Lerp(0.97f, 0.84f, Ridges.Body * (1.f - Deep));
 		return Out;
 	}
 
-	FBarkSample BanyanBark(float U, float V)
+	FBarkSample OakBark(float U, float V)
 	{
-		// Banyan: smooth pale grey, fine horizontal wrinkles all over and deep folds bunched in patches (where the trunk
-		// bends), fine vertical cracks here and there, shallow sinews along the stem where aerial roots fused into it,
-		// small lenticels, dark streaks where rain runs down, pale lichen.
-		const float Sinew = TileFbm(U, V, 10, 2, 3, 131);
-		const float WrinklePhase = V * 46.f + 2.f * TileFbm(U, V, 6, 3, 2, 132);
-		const float Wrinkle = FMath::SmoothStep(0.72f, 1.f, FMath::Max(FMath::Sin(2.f * PI * WrinklePhase), 0.f));
-		const float Bunch = FMath::SmoothStep(0.45f, 0.72f, TileFbm(U, V, 3, 5, 3, 133));
-		// Each crease broken into short pieces of uneven length round the stem, never a ruled line all the way round;
-		// faint between the patches, deep and dark in them.
-		const float Pieces = FMath::SmoothStep(0.38f, 0.62f, TileFbm(U, V, 18, 46, 2, 141));
-		const float Folds = Wrinkle * Pieces * (0.12f + 0.88f * Bunch);
-		const FBarkPlates Cracks = RaggedPlates(U, V, 22, 4, 139, 0.0025f, 0.3f);
-		const float Crack = Cracks.Fissure * FMath::SmoothStep(0.4f, 0.65f, TileFbm(U, V, 4, 3, 3, 140));
-		const FCells Pores = TileCells(U, V, 14, 30, 134);
-		const float Dash = FMath::Sqrt(FMath::Square(Pores.Offset.X / 0.018f) + FMath::Square(Pores.Offset.Y / 0.004f));
-		const float Lenticel = (1.f - FMath::SmoothStep(0.6f, 1.f, Dash)) * (Hash01(Pores.Id, 3, 135) > 0.45f ? 1.f : 0.f);
-		const float Mottle = TileFbm(U, V, 5, 5, 4, 136);
-		const float Streak = FMath::SmoothStep(0.55f, 0.8f, TileFbm(U, V, 18, 2, 3, 137));
-		const float Lichen = FMath::SmoothStep(0.66f, 0.74f, TileFbm(U, V, 6, 6, 4, 138));
+		// The upright trees: grey-brown, in short thick ridges cut across often, so it breaks into rough blocks.
+		return RidgedBark(U, V, Ridged(U, V, 22, 3, 1.f, 103), FLinearColor(0.06f, 0.05f, 0.042f), FLinearColor(0.17f, 0.15f, 0.128f), 103);
+	}
+
+	FBarkSample FurrowedBark(float U, float V)
+	{
+		// The great spreading trees: long heavy ridges and deep furrows, dark brown, seldom cut across.
+		return RidgedBark(U, V, Ridged(U, V, 16, 2, 0.4f, 113), FLinearColor(0.052f, 0.04f, 0.031f), FLinearColor(0.155f, 0.128f, 0.1f), 113);
+	}
+
+	FBarkSample BirchBark(float U, float V)
+	{
+		// The slim pale tree: papery off-white bark banded faintly round the stem, crossed by thin dark lenticel lines,
+		// broken by rough black scars where branches were shed; a warmer inner bark where a sheet has peeled.
+		const float Mottle = TileFbm(U, V, 5, 5, 4, 131);
+		const float Bands = TileFbm(U, V, 3, 40, 3, 132);
+		const FCells Pores = TileCells(U, V, 7, 30, 134);
+		const float Dash = FMath::Sqrt(FMath::Square(Pores.Offset.X / 0.05f) + FMath::Square(Pores.Offset.Y / 0.0035f));
+		const float Lenticel = (1.f - FMath::SmoothStep(0.6f, 1.f, Dash)) * (Hash01(Pores.Id, 3, 135) > 0.3f ? 1.f : 0.f);
+		const float Rough = Flaky(U, V, 48, 32, 140);
+		const FCells Scars = TileCells(U + (TileFbm(U, V, 6, 6, 2, 136) - 0.5f) * 0.05f, V, 3, 4, 137);
+		const float ScarShape = FMath::Sqrt(FMath::Square(Scars.Offset.X / 0.09f) + FMath::Square(Scars.Offset.Y / 0.045f)) + 0.35f * (TileFbm(U, V, 24, 24, 3, 138) - 0.5f);
+		const float Scar = (1.f - FMath::SmoothStep(0.55f, 1.f, ScarShape)) * (Hash01(Scars.Id, 5, 139) > 0.45f ? 1.f : 0.f);
+		const float Peel = FMath::SmoothStep(0.6f, 0.68f, TileFbm(U, V, 4, 9, 4, 141));
 		FBarkSample Out;
-		Out.Height = 0.45f + 0.25f * Sinew - 0.32f * Folds - 0.18f * Crack + 0.08f * Lenticel + 0.03f * Mottle;
-		// The pale mottle kept soft: the bark reads by its wrinkles and sinews, not by blotches.
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.135f, 0.128f, 0.115f), FLinearColor(0.235f, 0.225f, 0.205f), 0.2f + 0.3f * Mottle + 0.5f * Sinew);
-		Color = FMath::Lerp(Color, Scaled(Color, 0.42f), Folds * 0.9f);
-		Color = FMath::Lerp(Color, FLinearColor(0.07f, 0.062f, 0.054f), Crack * 0.75f);
-		Color = FMath::Lerp(Color, FLinearColor(0.11f, 0.1f, 0.088f), Streak * 0.45f);
-		Color = FMath::Lerp(Color, FLinearColor(0.24f, 0.16f, 0.1f), Lenticel * 0.6f);
-		Color = FMath::Lerp(Color, FLinearColor(0.3f, 0.31f, 0.27f), Lichen * 0.5f);
+		Out.Height = 0.55f + 0.05f * Bands - 0.12f * Lenticel - 0.3f * Scar * (0.5f + 0.5f * Rough) + 0.08f * Peel;
+		FLinearColor Color = FMath::Lerp(FLinearColor(0.3f, 0.285f, 0.255f), FLinearColor(0.5f, 0.485f, 0.44f), 0.5f * Mottle + 0.5f * Bands);
+		Color = FMath::Lerp(Color, FLinearColor(0.36f, 0.27f, 0.19f), Peel * 0.5f);
+		Color = FMath::Lerp(Color, FLinearColor(0.05f, 0.042f, 0.036f), Lenticel * 0.85f);
+		Color = FMath::Lerp(Color, Scaled(FLinearColor(0.045f, 0.04f, 0.035f), 0.6f + 0.8f * Rough), Scar);
 		Out.Color = Color;
-		Out.Roughness = 0.74f + 0.12f * Folds + 0.08f * Crack - 0.06f * Streak;
+		Out.Roughness = 0.62f + 0.3f * Scar + 0.08f * Lenticel;
 		return Out;
 	}
 
-	FBarkSample CasuarinaBark(float U, float V)
+	FBarkSample PineBark(float U, float V)
 	{
-		// Casuarina: rough grey-brown, split by narrow fissures into long thin strips that lift and curl at their edges,
+		// The pine: rough grey-brown, split by narrow fissures into long thin strips that lift and curl at their edges,
 		// flaking, the reddish inner bark showing in the fissures and where flakes have fallen.
 		const FBarkPlates Strips = RaggedPlates(U, V, 16, 3, 122, 0.0045f, 0.4f);
 		const float Lift = Strips.Body * (1.f - FMath::SmoothStep(0.35f, 0.8f, Strips.Body));
@@ -385,9 +405,9 @@ namespace IronveilMapPlantTexturesDetail
 		return Out;
 	}
 
-	FBarkSample DebdaruBark(float U, float V)
+	FBarkSample SmoothBark(float U, float V)
 	{
-		// The mast tree (debdaru): smooth grey bark, faintly striped up the stem, small raised lenticels across it, a few
+		// Shrubs and small trees: smooth grey bark, faintly striped up the stem, small raised lenticels across it, a few
 		// shallow cracks where it is old.
 		const float Streaks = TileFbm(U, V, 30, 3, 3, 141);
 		const float Mottle = TileFbm(U, V, 4, 4, 4, 142);
@@ -398,9 +418,9 @@ namespace IronveilMapPlantTexturesDetail
 		const FPlates Cracks = TilePlates(U + (TileFbm(U, V, 4, 2, 2, 145) - 0.5f) * 0.02f, V, 12, 2, 146);
 		const float Crack = (1.f - FMath::SmoothStep(0.f, 0.0018f, Cracks.Edge)) * (1.f - Cracks.Across) * FMath::SmoothStep(0.55f, 0.7f, TileFbm(U, V, 3, 3, 2, 147));
 		FBarkSample Out;
-		Out.Height = 0.5f + 0.07f * Streaks + 0.22f * Lenticel - 0.3f * Crack + 0.04f * Mottle;
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.105f, 0.098f, 0.086f), FLinearColor(0.19f, 0.178f, 0.158f), 0.6f * Mottle + 0.4f * Streaks);
-		Color = FMath::Lerp(Color, FLinearColor(0.31f, 0.28f, 0.23f), Lenticel * 0.6f);
+		Out.Height = 0.5f + 0.14f * Streaks + 0.3f * Lenticel - 0.3f * Crack + 0.06f * Mottle;
+		FLinearColor Color = FMath::Lerp(FLinearColor(0.075f, 0.068f, 0.058f), FLinearColor(0.21f, 0.195f, 0.17f), FMath::Clamp(0.5f * Mottle + 0.5f * Streaks + 0.25f * (TileFbm(U, V, 2, 2, 2, 148) - 0.5f), 0.f, 1.f));
+		Color = FMath::Lerp(Color, FLinearColor(0.34f, 0.3f, 0.24f), Lenticel * 0.85f);
 		Color = FMath::Lerp(Color, FLinearColor(0.06f, 0.05f, 0.042f), Crack * 0.8f);
 		Out.Color = Color;
 		Out.Roughness = 0.7f + 0.1f * Streaks + 0.15f * Crack;
@@ -447,18 +467,18 @@ namespace IronveilMapPlantTexturesDetail
 		// with the fallen sheath's scar as a thin line, a band of pale wax just below the node, faint dark specks.
 		const float Streaks = TileFbm(U, V, 60, 2, 3, 161);
 		const float Node = FMath::Exp(-FMath::Square((V - 0.9f) / 0.014f));
-		const float Scar = FMath::Exp(-FMath::Square((V - 0.918f) / 0.004f));
+		const float Scar = FMath::Exp(-FMath::Square((V - 0.918f) / 0.009f));
 		const float Wax = FMath::SmoothStep(0.7f, 0.85f, V) * (1.f - FMath::SmoothStep(0.86f, 0.885f, V));
 		const float Speck = FMath::SmoothStep(0.8f, 0.9f, TileNoise(U, V, 90, 70, 162));
 		const float Mottle = TileFbm(U, V, 4, 3, 3, 163);
 		FBarkSample Out;
 		Out.Height = 0.5f + 0.35f * Node - 0.25f * Scar + 0.03f * Streaks;
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.055f, 0.12f, 0.028f), FLinearColor(0.1f, 0.19f, 0.045f), 0.55f * Streaks + 0.45f * Mottle);
-		Color = FMath::Lerp(Color, FLinearColor(0.22f, 0.25f, 0.19f), Wax * 0.5f);
+		FLinearColor Color = FMath::Lerp(FLinearColor(0.04f, 0.095f, 0.022f), FLinearColor(0.095f, 0.17f, 0.04f), 0.55f * Streaks + 0.45f * Mottle);
+		Color = FMath::Lerp(Color, FLinearColor(0.24f, 0.27f, 0.2f), Wax * 0.75f);
 		Color = FMath::Lerp(Color, Scaled(Color, 1.12f), Node * 0.5f);
-		Color = FMath::Lerp(Color, FLinearColor(0.08f, 0.07f, 0.035f), Scar * 0.8f + Speck * 0.35f);
+		Color = FMath::Lerp(Color, FLinearColor(0.05f, 0.045f, 0.022f), FMath::Min(Scar * 0.95f + Speck * 0.35f, 1.f));
 		Out.Color = Color;
-		Out.Roughness = 0.42f + 0.2f * Wax + 0.1f * Speck;
+		Out.Roughness = 0.6f + 0.2f * Wax + 0.1f * Speck;
 		return Out;
 	}
 
@@ -903,325 +923,170 @@ namespace IronveilMapPlantTexturesDetail
 	}
 
 	// -------------------------------------------------------------------------------------------------------------------
-	// The sprays, species by species. Each cell is painted as the card it becomes: the anchor is where it joins its
-	// twig in the crown, and the spray reaches out about one cell from there.
+	// The crowns' cards. A broadleaf's card is a whole leafy cluster, the way a game's foliage is built: a branchlet's
+	// tufts of leaves filling the card, dense in its middle and ragged at its rim, each tuft lit as a small ball (its
+	// middle leaves in front and light, its rim behind and dark), the upper tufts lighter than the lower. A conifer's
+	// card is a bough: the twig, its side twigs either side shortening to the tip, all set with needles.
 
-	/**
-	 * Mango (card about 85 cm): a shoot ending in a whorl of long, narrow, pointed leaves, dark and glossy, pale midribs,
-	 * a few older leaves along the shoot below it; one cell with a flush of soft copper-red young leaves hanging from
-	 * the tip, one a side shoot with its leaves along it.
-	 */
-	void PaintMango(const FPainter& Painter, int32 Seed, int32 Variant)
+	/** How a broadleaf's cluster is painted. Lengths are shares of the cell. */
+	struct FClusterStyle
+	{
+		/** From deep in the cluster (painted first) to its sunlit top. */
+		TArray<FLinearColor> Palette;
+		/** A second colour for a share of the leaves: a flush of young growth or a few turning leaves. */
+		TArray<FLinearColor> Accent;
+		float AccentShare = 0.f;
+		FLeafStyle Leaf;
+		FVector2f LeafLength = FVector2f(0.075f, 0.095f);
+		/** A leaf's width as a share of its length. */
+		float LeafWidth = 0.5f;
+		int32 Leaves = 330;
+		/** The tufts its leaves gather in. */
+		int32 Tufts = 11;
+		/** The cluster's half width and half height. */
+		FVector2f Radii = FVector2f(0.4f, 0.4f);
+		/** Lobes round its outline. */
+		float Lumps = 0.14f;
+		/** 0: each tuft's leaves held out all round it; toward 1: hanging. */
+		float Hang = 0.f;
+		FLinearColor Wood = FLinearColor(0.07f, 0.055f, 0.04f);
+	};
+
+	void PaintCluster(const FPainter& Painter, int32 Seed, const FClusterStyle& Style)
 	{
 		FRandomStream Random(Seed);
-		const TArray<FLinearColor> Green = { { 0.012f, 0.032f, 0.01f }, { 0.02f, 0.052f, 0.015f }, { 0.034f, 0.08f, 0.022f }, { 0.055f, 0.115f, 0.03f }, { 0.085f, 0.155f, 0.042f } };
-		const TArray<FLinearColor> Copper = { { 0.14f, 0.04f, 0.025f }, { 0.22f, 0.07f, 0.035f }, { 0.3f, 0.12f, 0.05f } };
-		FLeafStyle Leaf;
-		Leaf.WidestAt = 0.42f;
-		Leaf.BaseShape = 0.8f;
-		Leaf.TipShape = 1.3f;
-		Leaf.Fold = 0.35f;
-		Leaf.Rib = 0.4f;
-		Leaf.Veins = 0.35f;
-		Leaf.VeinCount = 16.f;
-		Leaf.VeinSlant = 0.28f;
-		Leaf.Gloss = 0.55f;
-		Leaf.Wave = 0.025f;
-		Leaf.WaveCount = 4.f;
-		Leaf.Petiole = 0.1f;
-		FLeafStyle Young = Leaf;
-		Young.Gloss = 0.15f;
-		Young.Veins = 0.1f;
-		Young.Rib = 0.2f;
-		Young.Fold = 0.5f;
-		const bool bSide = Variant == 3;
-		const float Heading = 0.5f * PI + Random.FRandRange(-0.2f, 0.2f);
-		const TArray<FVector2f> Shoot = Curve(FVector2f::ZeroVector, Heading, bSide ? 0.66f : 0.4f, Random.FRandRange(-0.3f, 0.3f), 6);
-		Twig(Painter, Shoot, 0.016f, 0.008f, FLinearColor(0.07f, 0.06f, 0.035f));
+		const FVector2f Center(0.f, 0.49f);
+		const float Phase = Random.FRandRange(0.f, 2.f * PI);
+		auto Rim = [&](float Angle) { return 1.f + Style.Lumps * (0.6f * FMath::Sin(3.f * Angle + Phase) + 0.4f * FMath::Sin(5.f * Angle + Phase * 1.9f)); };
+		const float StemLength = Style.Radii.Y * 1.5f;
+		const TArray<FVector2f> Stem = Curve(FVector2f(0.f, 0.03f), 0.5f * PI + Random.FRandRange(-0.15f, 0.15f), StemLength, Random.FRandRange(-0.3f, 0.3f), 6);
+		Twig(Painter, Stem, 0.02f, 0.006f, Style.Wood);
+
+		struct FTuft
+		{
+			FVector2f At = FVector2f::ZeroVector;
+			float Radius = 0.1f;
+			float Light = 0.5f;
+		};
+		TArray<FTuft> Tufts;
+		for (int32 Index = 0; Index < Style.Tufts; ++Index)
+		{
+			const float Share = FMath::Sqrt((Index + 0.5f) / Style.Tufts) * 0.78f;
+			const float Angle = Index * 2.39996f + Phase;
+			FTuft& Tuft = Tufts.AddDefaulted_GetRef();
+			Tuft.At = Center + FVector2f(FMath::Cos(Angle) * Style.Radii.X, FMath::Sin(Angle) * Style.Radii.Y) * (Share * Rim(Angle))
+				+ FVector2f(Random.FRandRange(-0.02f, 0.02f), Random.FRandRange(-0.02f, 0.02f));
+			Tuft.Radius = FMath::Min(Style.Radii.X, Style.Radii.Y) * Random.FRandRange(0.34f, 0.46f);
+			// Lit from above: the upper tufts lighter, each a little its own.
+			Tuft.Light = FMath::Clamp(0.5f + 0.4f * (Tuft.At.Y - Center.Y) / Style.Radii.Y + Random.FRandRange(-0.2f, 0.2f), 0.f, 1.f);
+			float Heading = 0.f;
+			const FVector2f From = PointOn(Stem, FMath::Clamp((Tuft.At.Y - 0.03f) / StemLength - 0.15f, 0.05f, 0.95f), Heading);
+			Painter.Line(From, Tuft.At, 0.008f, 0.004f, Style.Wood);
+		}
+
 		FJobs Jobs;
 		Jobs.Random = &Random;
-		const int32 Along = bSide ? 8 : 3;
-		for (int32 Index = 0; Index < Along; ++Index)
+		for (int32 Index = 0; Index < Style.Leaves; ++Index)
 		{
-			float Dir = 0.f;
-			const float T = 0.2f + 0.72f * (Index + 0.5f) / Along;
-			const FVector2f At = PointOn(Shoot, T, Dir);
-			const float Side = Index % 2 ? 1.f : -1.f;
-			const float Depth = Random.FRandRange(0.05f, 0.5f);
-			Jobs.Add(At, Dir + Side * Random.FRandRange(0.7f, 1.15f), Random.FRandRange(0.26f, 0.33f), Random.FRandRange(0.055f, 0.07f), Depth, Pick(Green, Depth, Random));
-		}
-		float TipDir = Heading;
-		const FVector2f Tip = PointOn(Shoot, 1.f, TipDir);
-		const int32 Whorl = bSide ? 5 : Random.RandRange(11, 15);
-		for (int32 Index = 0; Index < Whorl; ++Index)
-		{
-			const float Spread = FMath::Lerp(-2.05f, 2.05f, (Index + Random.FRandRange(0.2f, 0.8f)) / Whorl);
-			const float Facing = 1.f - FMath::Abs(Spread) / 2.05f;
-			const float Depth = FMath::Clamp(0.35f + 0.6f * Facing + Random.FRandRange(-0.1f, 0.1f), 0.f, 1.f);
-			Jobs.Add(Tip, TipDir + Spread, Random.FRandRange(0.27f, 0.36f) * (0.85f + 0.15f * Facing), Random.FRandRange(0.06f, 0.078f), Depth, Pick(Green, Depth, Random));
-		}
-		if (Variant == 2)
-		{
-			for (int32 Index = 0; Index < 6; ++Index)
+			const FTuft& Tuft = Tufts[Index % Tufts.Num()];
+			const float Share = FMath::Sqrt(Random.FRand());
+			const float Around = Random.FRandRange(0.f, 2.f * PI);
+			const FVector2f At = Tuft.At + Dir2(Around) * (Tuft.Radius * Share);
+			const FVector2f Offset = (At - Center) / Style.Radii;
+			if (Offset.Size() > Rim(FMath::Atan2(Offset.Y, Offset.X)))
 			{
-				Jobs.Add(Tip, -0.5f * PI + Random.FRandRange(-0.55f, 0.55f), Random.FRandRange(0.24f, 0.32f), Random.FRandRange(0.04f, 0.05f), 0.92f + 0.01f * Index,
-					Pick(Copper, Random.FRand(), Random), 1);
+				continue;
 			}
+			const FVector2f Heading = Dir2(Around + Random.FRandRange(-0.5f, 0.5f)) * (1.f - Style.Hang) + FVector2f(Random.FRandRange(-0.35f, 0.35f), -1.f) * Style.Hang;
+			// The middle of a tuft is nearest the eye: painted last and lightest.
+			const float Front = 1.f - Share;
+			const float Depth = FMath::Clamp(0.12f + 0.5f * Tuft.Light + 0.32f * Front + Random.FRandRange(-0.12f, 0.12f), 0.f, 1.f);
+			const bool bAccent = Style.Accent.Num() > 0 && Random.FRand() < Style.AccentShare;
+			const float Length = Random.FRandRange(Style.LeafLength.X, Style.LeafLength.Y) * (0.85f + 0.15f * Front);
+			Jobs.Add(At, FMath::Atan2(Heading.Y, Heading.X), Length, Length * Style.LeafWidth * Random.FRandRange(0.85f, 1.1f), Depth, Pick(bAccent ? Style.Accent : Style.Palette, Depth, Random));
 		}
-		PaintJobs(Painter, Jobs.List, { Leaf, Young });
+		PaintJobs(Painter, Jobs.List, { Style.Leaf });
 	}
 
+	/** How a conifer's bough is painted. Lengths are shares of the cell. */
+	struct FBoughStyle
+	{
+		TArray<FLinearColor> Palette;
+		FLinearColor Wood = FLinearColor(0.075f, 0.05f, 0.035f);
+		float NeedleLength = 0.045f;
+		/** Needles this far apart along every twig, either side of it. */
+		float Spacing = 0.0075f;
+		int32 SideTwigs = 24;
+		/** The longest side twigs' length. */
+		float Width = 0.36f;
+	};
+
 	/**
-	 * Rain tree (card about 120 cm): three or four twice-compound leaves fanning from a twig, each a rachis with pairs
-	 * of pinnae and on them pairs of small oblong leaflets, the outer ones biggest: a fine, feathery spray of fresh
-	 * mid-green; one cell with pink powder-puff flowers.
+	 * A conifer's bough growing from its anchor: the twig, side twigs either side of it (longest a quarter of the way
+	 * out, shortening to the tip, the longer ones forked again), every twig set with needles either side, the shaded
+	 * twigs painted first and the lit ones over them.
 	 */
-	void PaintRain(const FPainter& Painter, int32 Seed, int32 Leaves, bool bFlowers)
+	void PaintBough(const FPainter& Painter, int32 Seed, const FBoughStyle& Style)
 	{
 		FRandomStream Random(Seed);
-		const TArray<FLinearColor> Green = { { 0.018f, 0.042f, 0.012f }, { 0.03f, 0.068f, 0.017f }, { 0.048f, 0.1f, 0.024f }, { 0.074f, 0.138f, 0.033f }, { 0.105f, 0.18f, 0.045f } };
-		FLeafStyle Leaflet;
-		Leaflet.WidestAt = 0.5f;
-		Leaflet.BaseShape = 0.5f;
-		Leaflet.TipShape = 0.6f;
-		Leaflet.Fold = 0.25f;
-		Leaflet.Rib = 0.12f;
-		Leaflet.Gloss = 0.25f;
-		const TArray<FVector2f> Shoot = Curve(FVector2f::ZeroVector, 0.5f * PI + Random.FRandRange(-0.15f, 0.15f), 0.22f, Random.FRandRange(-0.3f, 0.3f), 3);
-		Twig(Painter, Shoot, 0.014f, 0.009f, FLinearColor(0.06f, 0.05f, 0.035f));
-		FJobs Jobs;
-		Jobs.Random = &Random;
-		for (int32 LeafIndex = 0; LeafIndex < Leaves; ++LeafIndex)
+		struct FTwig
 		{
-			float Dir = 0.f;
-			const FVector2f Base = PointOn(Shoot, 0.25f + 0.75f * (LeafIndex + 0.5f) / Leaves, Dir);
-			const float Spread = FMath::Lerp(-0.85f, 0.85f, (LeafIndex + Random.FRandRange(0.3f, 0.7f)) / Leaves);
-			const float Rachis = Random.FRandRange(0.42f, 0.54f) * (1.f - 0.18f * FMath::Abs(Spread));
-			const float LeafDepth = Random.FRand();
-			const TArray<FVector2f> Line = Curve(Base, 0.5f * PI + Spread, Rachis, Random.FRandRange(-0.25f, 0.25f), 6);
-			Twig(Painter, Line, 0.006f, 0.003f, FLinearColor(0.07f, 0.09f, 0.03f));
-			const int32 Pairs = Random.RandRange(3, 4);
-			for (int32 Pair = 0; Pair < Pairs; ++Pair)
+			TArray<FVector2f> Points;
+			float Length = 0.f;
+			float Light = 0.5f;
+		};
+		TArray<FTwig> Twigs;
+		const TArray<FVector2f> Main = Curve(FVector2f::ZeroVector, 0.5f * PI + Random.FRandRange(-0.06f, 0.06f), 0.9f, Random.FRandRange(-0.18f, 0.18f), 10);
+		for (int32 Index = 0; Index < Style.SideTwigs; ++Index)
+		{
+			const float T = 0.06f + 0.88f * (Index + Random.FRandRange(0.2f, 0.8f)) / Style.SideTwigs;
+			float Heading = 0.f;
+			const FVector2f At = PointOn(Main, T, Heading);
+			const float Side = Index % 2 ? 1.f : -1.f;
+			const float Profile = T < 0.25f ? FMath::Lerp(0.55f, 1.f, T / 0.25f) : FMath::Lerp(1.f, 0.12f, (T - 0.25f) / 0.75f);
+			FTwig& Twig0 = Twigs.AddDefaulted_GetRef();
+			Twig0.Length = Style.Width * Profile * Random.FRandRange(0.85f, 1.1f);
+			Twig0.Points = Curve(At, Heading + Side * Random.FRandRange(0.85f, 1.05f), Twig0.Length, -Side * Random.FRandRange(0.15f, 0.4f), 4);
+			Twig0.Light = FMath::Clamp(Random.FRandRange(0.2f, 0.7f) + 0.25f * T, 0.f, 1.f);
+			Twig(Painter, Twig0.Points, 0.008f * Profile + 0.003f, 0.003f, Style.Wood);
+			if (Twig0.Length > 0.16f)
 			{
-				float RachisDir = 0.f;
-				const float S = 0.22f + 0.78f * (Pair + 0.5f) / Pairs;
-				const FVector2f At = PointOn(Line, S, RachisDir);
+				const TArray<FVector2f> Parent = Twig0.Points;
+				const float ParentLength = Twig0.Length;
+				const float ParentLight = Twig0.Light;
+				for (int32 Fork = 0; Fork < 2; ++Fork)
+				{
+					float ForkHeading = 0.f;
+					const FVector2f ForkAt = PointOn(Parent, 0.35f + 0.28f * Fork + Random.FRandRange(-0.05f, 0.05f), ForkHeading);
+					FTwig& Sub = Twigs.AddDefaulted_GetRef();
+					Sub.Length = ParentLength * Random.FRandRange(0.3f, 0.42f);
+					Sub.Points = Curve(ForkAt, ForkHeading + (Fork % 2 ? 1.f : -1.f) * Side * Random.FRandRange(0.55f, 0.8f), Sub.Length, 0.f, 2);
+					Sub.Light = FMath::Clamp(ParentLight + Random.FRandRange(-0.15f, 0.15f), 0.f, 1.f);
+				}
+			}
+		}
+		Twig(Painter, Main, 0.016f, 0.005f, Style.Wood);
+		FTwig& Leader = Twigs.AddDefaulted_GetRef();
+		Leader.Points = Main;
+		Leader.Length = 0.9f;
+		Leader.Light = 0.8f;
+		Twigs.StableSort([](const FTwig& A, const FTwig& B) { return A.Light < B.Light; });
+		for (const FTwig& Each : Twigs)
+		{
+			const int32 Count = FMath::Max(2, FMath::RoundToInt(Each.Length / Style.Spacing));
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
 				for (const float Side : { -1.f, 1.f })
 				{
-					const TArray<FVector2f> Pinna = Curve(At, RachisDir + Side * Random.FRandRange(0.8f, 1.05f), Random.FRandRange(0.15f, 0.21f) * (0.7f + 0.45f * S),
-						-Side * Random.FRandRange(0.1f, 0.3f), 4);
-					Twig(Painter, Pinna, 0.003f, 0.002f, FLinearColor(0.08f, 0.1f, 0.035f));
-					const int32 Leaflets = Random.RandRange(6, 8);
-					for (int32 K = 0; K < Leaflets; ++K)
-					{
-						float PinnaDir = 0.f;
-						const float Q = 0.12f + 0.88f * (K + 0.5f) / Leaflets;
-						const FVector2f LeafletAt = PointOn(Pinna, Q, PinnaDir);
-						const float Size = 0.75f + 0.45f * Q;
-						for (const float LeafSide : { -1.f, 1.f })
-						{
-							const float Depth = FMath::Clamp(LeafDepth * 0.6f + Q * 0.25f + Random.FRandRange(-0.1f, 0.1f), 0.f, 1.f);
-							Jobs.Add(LeafletAt, PinnaDir + LeafSide * Random.FRandRange(0.95f, 1.3f), Random.FRandRange(0.028f, 0.036f) * Size, Random.FRandRange(0.014f, 0.018f) * Size,
-								Depth, Pick(Green, Depth, Random), 0, 0.1f);
-						}
-					}
-				}
-			}
-		}
-		PaintJobs(Painter, Jobs.List, { Leaflet });
-		if (bFlowers)
-		{
-			// Powder puffs: long pink stamens, white at their bases, standing out of the leaves.
-			for (int32 Head = 0; Head < 3; ++Head)
-			{
-				const FVector2f Center(Random.FRandRange(-0.22f, 0.22f), Random.FRandRange(0.35f, 0.7f));
-				for (int32 Stamen = 0; Stamen < 70; ++Stamen)
-				{
-					const float Angle = Random.FRandRange(0.f, 2.f * PI);
-					const FVector2f End = Center + Dir2(Angle) * Random.FRandRange(0.03f, 0.055f);
-					Painter.Line(Center, End, 0.0028f, 0.0018f, FMath::Lerp(FLinearColor(0.75f, 0.62f, 0.62f), FLinearColor(0.62f, 0.12f, 0.28f), Random.FRandRange(0.5f, 1.f)));
-					Painter.Disc(End, 0.0025f, FLinearColor(0.55f, 0.05f, 0.12f), 0.f);
+					float Heading = 0.f;
+					const FVector2f At = PointOn(Each.Points, (Index + Random.FRand()) / Count, Heading);
+					const float Angle = Heading + Side * Random.FRandRange(0.5f, 1.f);
+					const float Depth = FMath::Clamp(Each.Light + Random.FRandRange(-0.3f, 0.3f), 0.f, 1.f);
+					Painter.Line(At, At + Dir2(Angle) * (Style.NeedleLength * Random.FRandRange(0.75f, 1.15f)), 0.0055f, 0.002f, Pick(Style.Palette, Depth, Random));
 				}
 			}
 		}
 	}
-
-	/**
-	 * Banyan (card about 85 cm): a stout twig with broad, blunt, leathery leaves alternate along it, very dark green,
-	 * their pale veins and midribs showing, a pointed bud at the tip; one cell with pairs of small red figs in the axils.
-	 */
-	void PaintBanyan(const FPainter& Painter, int32 Seed, bool bFigs)
-	{
-		FRandomStream Random(Seed);
-		const TArray<FLinearColor> Green = { { 0.01f, 0.026f, 0.01f }, { 0.017f, 0.044f, 0.015f }, { 0.028f, 0.068f, 0.022f }, { 0.045f, 0.098f, 0.032f }, { 0.068f, 0.135f, 0.045f } };
-		FLeafStyle Leaf;
-		Leaf.WidestAt = 0.46f;
-		Leaf.BaseShape = 0.45f;
-		Leaf.TipShape = 0.55f;
-		Leaf.Fold = 0.18f;
-		Leaf.Rib = 0.6f;
-		Leaf.Veins = 0.75f;
-		Leaf.VeinCount = 6.5f;
-		Leaf.VeinSlant = 0.32f;
-		Leaf.Gloss = 0.5f;
-		Leaf.Petiole = 0.16f;
-		FLeafStyle Bud;
-		Bud.WidestAt = 0.3f;
-		Bud.TipShape = 2.f;
-		Bud.Fold = 0.4f;
-		const TArray<FVector2f> Shoot = Curve(FVector2f::ZeroVector, 0.5f * PI + Random.FRandRange(-0.22f, 0.22f), 0.7f, Random.FRandRange(-0.35f, 0.35f), 7);
-		Twig(Painter, Shoot, 0.018f, 0.008f, FLinearColor(0.09f, 0.075f, 0.05f));
-		FJobs Jobs;
-		Jobs.Random = &Random;
-		TArray<TPair<FVector2f, float>> Axils;
-		const int32 Count = Random.RandRange(7, 9);
-		for (int32 Index = 0; Index < Count; ++Index)
-		{
-			float Dir = 0.f;
-			const float T = 0.1f + 0.82f * (Index + 0.5f) / Count;
-			const FVector2f At = PointOn(Shoot, T, Dir);
-			const float Side = Index % 2 ? 1.f : -1.f;
-			const float Depth = Random.FRandRange(0.1f, 0.85f);
-			Jobs.Add(At, Dir + Side * Random.FRandRange(0.5f, 0.95f), Random.FRandRange(0.19f, 0.24f) * (0.85f + 0.2f * T), Random.FRandRange(0.1f, 0.125f) * (0.85f + 0.2f * T), Depth,
-				Pick(Green, Depth, Random));
-			Axils.Add({ At, Dir + Side * 0.4f });
-		}
-		float TipDir = 0.f;
-		const FVector2f Tip = PointOn(Shoot, 1.f, TipDir);
-		Jobs.Add(Tip, TipDir, 0.06f, 0.016f, 1.f, FLinearColor(0.11f, 0.16f, 0.05f), 1, 0.f);
-		PaintJobs(Painter, Jobs.List, { Leaf, Bud });
-		if (bFigs)
-		{
-			for (int32 Index = 0; Index < Axils.Num(); Index += 2)
-			{
-				for (int32 Fig = 0; Fig < 2; ++Fig)
-				{
-					const FVector2f At = Axils[Index].Key + Dir2(Axils[Index].Value + (Fig ? 0.6f : -0.2f)) * 0.024f;
-					const FLinearColor Color = FMath::Lerp(FLinearColor(0.42f, 0.07f, 0.03f), FLinearColor(0.6f, 0.2f, 0.05f), Random.FRand());
-					Painter.Disc(At, Random.FRandRange(0.014f, 0.018f), Color, 1.f);
-				}
-			}
-		}
-	}
-
-	/**
-	 * Casuarina (hanging card about 70 cm): a thin woody twig across the top, hundreds of fine jointed needle-like
-	 * branchlets hanging from it in tassels, one from each of its nodes with a gap between, splaying a little and turning
-	 * straight down under their weight (so a crown reads as soft hanging streaks, even far off, not a solid curtain),
-	 * grey-green, paler at their tips, a few dry and brown; one cell with small cones on the twig.
-	 */
-	void PaintCasuarina(const FPainter& Painter, int32 Seed, int32 Count, bool bCones)
-	{
-		FRandomStream Random(Seed);
-		const TArray<FLinearColor> Palette = { { 0.045f, 0.064f, 0.044f }, { 0.07f, 0.094f, 0.062f }, { 0.1f, 0.128f, 0.082f }, { 0.135f, 0.165f, 0.104f }, { 0.18f, 0.21f, 0.132f } };
-		const float Out = Random.FRandRange(0.15f, 0.45f);
-		const float Heading = Random.FRand() < 0.5f ? Out : PI - Out;
-		const TArray<FVector2f> Shoot = Curve(FVector2f::ZeroVector, Heading, 0.4f, Random.FRandRange(-0.4f, 0.4f), 5);
-		Twig(Painter, Shoot, 0.011f, 0.005f, FLinearColor(0.09f, 0.065f, 0.045f));
-		struct FStrand
-		{
-			FVector2f Start;
-			float Angle = 0.f;
-			/** Its own gentle curve, so neighbours never lie parallel. */
-			float Curl = 0.f;
-			float Length = 0.f;
-			float Depth = 0.f;
-			FLinearColor Color;
-		};
-		TArray<FStrand> Strands;
-		const int32 Tassels = FMath::Max(Count / 28, 4);
-		for (int32 Tassel = 0; Tassel < Tassels; ++Tassel)
-		{
-			const float At = 0.06f + 0.94f * (Tassel + Random.FRandRange(0.2f, 0.8f)) / Tassels;
-			const float Hang = Random.FRandRange(0.38f, 0.72f);
-			const float Lean = Random.FRandRange(-0.25f, 0.25f);
-			const float TasselDepth = Random.FRand();
-			const int32 InTassel = FMath::Max(FMath::RoundToInt(Count / static_cast<float>(Tassels) * static_cast<float>(Random.FRandRange(0.7f, 1.3f))), 6);
-			for (int32 Index = 0; Index < InTassel; ++Index)
-			{
-				FStrand& Strand = Strands.AddDefaulted_GetRef();
-				float Dir = 0.f;
-				Strand.Start = PointOn(Shoot, FMath::Clamp(At + static_cast<float>(Random.FRandRange(-0.015f, 0.015f)), 0.f, 1.f), Dir);
-				// Splayed about 15-25 degrees either way, a soft tassel rather than a stiff fringe.
-				const float Splay = Lean + Random.FRandRange(-0.42f, 0.42f);
-				Strand.Angle = 0.5f * PI + Splay;
-				Strand.Curl = Random.FRandRange(-0.05f, 0.05f);
-				Strand.Length = Hang * Random.FRandRange(0.55f, 1.f) * (1.f - 0.3f * FMath::Abs(Splay));
-				Strand.Depth = FMath::Clamp(TasselDepth + Random.FRandRange(-0.12f, 0.12f), 0.f, 1.f);
-				Strand.Color = Random.FRand() < 0.05f ? Scaled(FLinearColor(0.16f, 0.11f, 0.06f), Random.FRandRange(0.8f, 1.2f)) : Pick(Palette, Strand.Depth, Random);
-			}
-		}
-		Strands.StableSort([](const FStrand& A, const FStrand& B) { return A.Depth < B.Depth; });
-		constexpr int32 Segments = 7;
-		for (const FStrand& Strand : Strands)
-		{
-			FVector2f At = Strand.Start;
-			float Angle = Strand.Angle;
-			for (int32 Segment = 0; Segment < Segments; ++Segment)
-			{
-				// Weight turns it down slowly; its own curve bends it on the way.
-				Angle = FMath::Lerp(Angle, 0.5f * PI, 0.12f) + Strand.Curl;
-				const FVector2f Next = At + Dir2(Angle) * (Strand.Length / Segments);
-				const float T0 = static_cast<float>(Segment) / Segments;
-				const float T1 = (Segment + 1.f) / Segments;
-				const FLinearColor Color = Segment == Segments - 1 ? FMath::Lerp(Strand.Color, FLinearColor(0.12f, 0.13f, 0.08f), 0.4f) : Strand.Color;
-				// Fine as a needle: a tassel reads as threads with sky between them, not as a brush or a pane.
-				Painter.Line(At, Next, FMath::Lerp(0.0034f, 0.002f, T0), FMath::Lerp(0.0034f, 0.002f, T1), Color);
-				// The joint: a faint sheath of tiny scale leaves, barely wider than the needle.
-				const FVector2f Along = Dir2(Angle) * 0.0015f;
-				Painter.Line(Next - Along, Next + Along, 0.004f, 0.004f, Scaled(Strand.Color, 0.78f));
-				At = Next;
-			}
-		}
-		if (bCones)
-		{
-			for (int32 Cone = 0; Cone < 4; ++Cone)
-			{
-				float Dir = 0.f;
-				const FVector2f At = PointOn(Shoot, Random.FRandRange(0.2f, 0.9f), Dir) + FVector2f(0.f, 0.02f);
-				Painter.Disc(At, Random.FRandRange(0.012f, 0.016f), FLinearColor(0.12f, 0.08f, 0.05f), 1.f);
-			}
-		}
-	}
-
-	/**
-	 * Mast tree, debdaru (hanging card about 75 cm): a short twig with long, narrow leaves hanging from it, their margins
-	 * strongly waved, dark glossy green: the drooping curtain the tree is known for.
-	 */
-	void PaintDebdaru(const FPainter& Painter, int32 Seed, int32 Count)
-	{
-		FRandomStream Random(Seed);
-		const TArray<FLinearColor> Green = { { 0.01f, 0.03f, 0.011f }, { 0.017f, 0.05f, 0.017f }, { 0.028f, 0.076f, 0.025f }, { 0.044f, 0.105f, 0.035f }, { 0.066f, 0.14f, 0.046f } };
-		FLeafStyle Leaf;
-		Leaf.WidestAt = 0.3f;
-		Leaf.BaseShape = 0.75f;
-		Leaf.TipShape = 1.55f;
-		Leaf.Fold = 0.4f;
-		Leaf.Rib = 0.35f;
-		Leaf.Veins = 0.25f;
-		Leaf.VeinCount = 14.f;
-		Leaf.VeinSlant = 0.2f;
-		Leaf.Gloss = 0.6f;
-		Leaf.Wave = 0.2f;
-		Leaf.WaveCount = 5.5f;
-		Leaf.Twist = 0.22f;
-		Leaf.Petiole = 0.04f;
-		const float Out = Random.FRandRange(0.25f, 0.6f);
-		const TArray<FVector2f> Shoot = Curve(FVector2f::ZeroVector, Random.FRand() < 0.5f ? Out : PI - Out, 0.26f, Random.FRandRange(-0.3f, 0.3f), 4);
-		Twig(Painter, Shoot, 0.012f, 0.006f, FLinearColor(0.08f, 0.07f, 0.05f));
-		FJobs Jobs;
-		Jobs.Random = &Random;
-		for (int32 Index = 0; Index < Count; ++Index)
-		{
-			float Dir = 0.f;
-			const FVector2f At = PointOn(Shoot, 0.08f + 0.92f * (Index + 0.5f) / Count, Dir);
-			const float Depth = Random.FRand();
-			Jobs.Add(At, 0.5f * PI + Random.FRandRange(-0.4f, 0.4f) + (Index % 2 ? 0.12f : -0.12f), Random.FRandRange(0.3f, 0.42f), Random.FRandRange(0.038f, 0.05f), Depth,
-				Pick(Green, Depth, Random), 0, 0.2f);
-		}
-		PaintJobs(Painter, Jobs.List, { Leaf });
-	}
-
 	/**
 	 * Bamboo (card about 70 cm): a thin twig with two or three branchlets, each ending in a fan of long, narrow leaves
 	 * drawn out to a fine point, parallel-veined; one cell yellower, as on older culms, and a few leaves dry.
@@ -1277,131 +1142,6 @@ namespace IronveilMapPlantTexturesDetail
 			}
 		}
 		PaintJobs(Painter, Jobs.List, { Leaf });
-	}
-
-	/**
-	 * Ixora (card about 50 cm): a stem with opposite pairs of glossy oblong leaves, every other pair turned toward the
-	 * eye; flowering, a domed head of small four-petalled scarlet flowers at its tip.
-	 */
-	void PaintIxora(const FPainter& Painter, int32 Seed, bool bFlowers)
-	{
-		FRandomStream Random(Seed);
-		const TArray<FLinearColor> Green = { { 0.014f, 0.04f, 0.013f }, { 0.024f, 0.066f, 0.02f }, { 0.04f, 0.1f, 0.03f }, { 0.062f, 0.14f, 0.042f }, { 0.092f, 0.185f, 0.058f } };
-		FLeafStyle Leaf;
-		Leaf.WidestAt = 0.5f;
-		Leaf.BaseShape = 0.7f;
-		Leaf.TipShape = 0.9f;
-		Leaf.Fold = 0.3f;
-		Leaf.Rib = 0.3f;
-		Leaf.Veins = 0.35f;
-		Leaf.VeinCount = 9.f;
-		Leaf.VeinSlant = 0.3f;
-		Leaf.Gloss = 0.6f;
-		Leaf.Petiole = 0.05f;
-		FLeafStyle Petal;
-		Petal.WidestAt = 0.55f;
-		Petal.BaseShape = 0.5f;
-		Petal.TipShape = 0.5f;
-		Petal.Fold = 0.1f;
-		Petal.Rib = 0.f;
-		const TArray<FVector2f> Stem = Curve(FVector2f::ZeroVector, 0.5f * PI + Random.FRandRange(-0.15f, 0.15f), 0.58f, Random.FRandRange(-0.25f, 0.25f), 6);
-		Twig(Painter, Stem, 0.014f, 0.008f, FLinearColor(0.08f, 0.07f, 0.05f));
-		FJobs Jobs;
-		Jobs.Random = &Random;
-		int32 PairIndex = 0;
-		for (float S = 0.14f; S <= 0.98f; S += 0.11f, ++PairIndex)
-		{
-			float Dir = 0.f;
-			const FVector2f At = PointOn(Stem, S, Dir);
-			const float Turned = PairIndex % 2 ? 0.55f : 1.f;
-			for (const float Side : { -1.f, 1.f })
-			{
-				const float Depth = FMath::Clamp(0.3f + 0.5f * S + Random.FRandRange(-0.15f, 0.15f), 0.f, 1.f);
-				Jobs.Add(At, Dir + Side * Random.FRandRange(0.6f, 0.95f), Random.FRandRange(0.17f, 0.22f) * (1.f - 0.15f * S) * Turned, Random.FRandRange(0.06f, 0.075f), Depth,
-					Pick(Green, Depth, Random));
-			}
-		}
-		PaintJobs(Painter, Jobs.List, { Leaf });
-		if (bFlowers)
-		{
-			float Dir = 0.f;
-			const FVector2f Head = PointOn(Stem, 1.f, Dir) + Dir2(Dir) * 0.06f;
-			struct FFloret
-			{
-				FVector2f At;
-				float Spin;
-				FLinearColor Color;
-			};
-			TArray<FFloret> Florets;
-			for (int32 Index = 0; Index < 42; ++Index)
-			{
-				const FVector2f Offset = Dir2(Random.FRandRange(0.f, 2.f * PI)) * FMath::Sqrt(Random.FRand()) * 0.085f;
-				Florets.Add({ Head + FVector2f(Offset.X, Offset.Y * 0.75f), static_cast<float>(Random.FRandRange(0.f, 0.5f * PI)),
-					FMath::Lerp(FLinearColor(0.6f, 0.025f, 0.018f), FLinearColor(0.86f, 0.07f, 0.03f), Random.FRand()) });
-			}
-			Florets.StableSort([](const FFloret& A, const FFloret& B) { return A.At.Y < B.At.Y; });
-			for (const FFloret& Floret : Florets)
-			{
-				for (int32 PetalIndex = 0; PetalIndex < 4; ++PetalIndex)
-				{
-					Painter.Leaf(Floret.At, Floret.Spin + PetalIndex * 0.5f * PI, 0.022f, 0.016f, Floret.Color, Petal);
-				}
-				Painter.Disc(Floret.At, 0.0035f, Scaled(Floret.Color, 0.55f), 0.f);
-			}
-		}
-	}
-
-	/**
-	 * Wild morning glory, dhol kolmi (card about 55 cm): a stem with heart-shaped leaves alternate on long stalks, soft
-	 * mid-green; flowering, pale pink funnels with a dark magenta throat.
-	 */
-	void PaintKolmi(const FPainter& Painter, int32 Seed, bool bFlowers)
-	{
-		FRandomStream Random(Seed);
-		const TArray<FLinearColor> Green = { { 0.02f, 0.045f, 0.014f }, { 0.032f, 0.07f, 0.02f }, { 0.05f, 0.1f, 0.028f }, { 0.075f, 0.135f, 0.038f }, { 0.105f, 0.17f, 0.05f } };
-		FLeafStyle Leaf;
-		Leaf.WidestAt = 0.3f;
-		Leaf.BaseShape = 0.3f;
-		Leaf.TipShape = 1.3f;
-		Leaf.Fold = 0.2f;
-		Leaf.Rib = 0.3f;
-		Leaf.Veins = 0.5f;
-		Leaf.VeinCount = 7.f;
-		Leaf.VeinSlant = 0.35f;
-		Leaf.Gloss = 0.2f;
-		Leaf.Petiole = 0.3f;
-		const TArray<FVector2f> Stem = Curve(FVector2f::ZeroVector, 0.5f * PI + Random.FRandRange(-0.15f, 0.15f), 0.72f, Random.FRandRange(-0.3f, 0.3f), 7);
-		Twig(Painter, Stem, 0.012f, 0.007f, FLinearColor(0.1f, 0.12f, 0.06f));
-		FJobs Jobs;
-		Jobs.Random = &Random;
-		const int32 Count = Random.RandRange(5, 7);
-		for (int32 Index = 0; Index < Count; ++Index)
-		{
-			float Dir = 0.f;
-			const FVector2f At = PointOn(Stem, 0.1f + 0.85f * (Index + 0.5f) / Count, Dir);
-			const float Side = Index % 2 ? 1.f : -1.f;
-			const float Depth = Random.FRand();
-			Jobs.Add(At, Dir + Side * Random.FRandRange(0.55f, 1.05f), Random.FRandRange(0.28f, 0.34f), Random.FRandRange(0.17f, 0.21f), Depth, Pick(Green, Depth, Random));
-		}
-		PaintJobs(Painter, Jobs.List, { Leaf });
-		if (bFlowers)
-		{
-			float Dir = 0.f;
-			const FVector2f Top = PointOn(Stem, 1.f, Dir);
-			const int32 Flowers = Random.RandRange(3, 5);
-			for (int32 Flower = 0; Flower < Flowers; ++Flower)
-			{
-				const FVector2f At = Top + Dir2(Dir + Random.FRandRange(-0.9f, 0.9f)) * Random.FRandRange(0.03f, 0.14f);
-				const float Radius = Random.FRandRange(0.045f, 0.055f);
-				Painter.Disc(At, Radius, FMath::Lerp(FLinearColor(0.55f, 0.2f, 0.4f), FLinearColor(0.7f, 0.32f, 0.53f), Random.FRand()), 0.25f);
-				for (int32 Rib = 0; Rib < 5; ++Rib)
-				{
-					const float Angle = Rib * 2.f * PI / 5.f + Random.FRandRange(-0.1f, 0.1f);
-					Painter.Line(At, At + Dir2(Angle) * Radius * 0.92f, 0.003f, 0.0015f, FLinearColor(0.42f, 0.12f, 0.3f));
-				}
-				Painter.Disc(At, Radius * 0.32f, FLinearColor(0.32f, 0.05f, 0.18f), 0.f);
-			}
-		}
 	}
 
 	/**
@@ -1735,7 +1475,7 @@ namespace IronveilMapPlantTexturesDetail
 
 	/**
 	 * A texture with alpha whose mips keep the leaves' coverage, so far crowns do not thin out; with bFineMips its mips
-	 * are sharpened, so leaves finer than a pixel at range (casuarina needles) stay separate strands instead of
+	 * are sharpened, so leaves finer than a pixel at range (pine needles) stay separate strands instead of
 	 * averaging to a flat green.
 	 */
 	UTexture2D* SaveSheetTexture(const FString& Name, const FPaintCanvas& Canvas, bool bFineMips = false)
@@ -1792,7 +1532,7 @@ namespace IronveilMapPlantTexturesDetail
 			Shape.LeafScale = LeafScales[Cell];
 		}
 		PadColours(Canvas, Regions);
-		Out.Texture = SaveSheetTexture(FString::Printf(TEXT("T_BD_Leaves_%s"), IronveilMapPlantTextures::SheetName(Sheet)), Canvas, Sheet == ESheet::Casuarina);
+		Out.Texture = SaveSheetTexture(FString::Printf(TEXT("T_BD_Leaves_%s"), IronveilMapPlantTextures::SheetName(Sheet)), Canvas, Sheet == ESheet::Pine);
 		return Out;
 	}
 
@@ -1821,11 +1561,11 @@ const TCHAR* IronveilMapPlantTextures::BarkName(EBark Bark)
 {
 	switch (Bark)
 	{
-	case EBark::Mango: return TEXT("Mango");
-	case EBark::Rain: return TEXT("Rain");
-	case EBark::Banyan: return TEXT("Banyan");
-	case EBark::Casuarina: return TEXT("Casuarina");
-	case EBark::Debdaru: return TEXT("Debdaru");
+	case EBark::Oak: return TEXT("Oak");
+	case EBark::Furrowed: return TEXT("Furrowed");
+	case EBark::Birch: return TEXT("Birch");
+	case EBark::Pine: return TEXT("Pine");
+	case EBark::Smooth: return TEXT("Smooth");
 	case EBark::Palm: return TEXT("Palm");
 	case EBark::Bamboo: return TEXT("Bamboo");
 	case EBark::Banana: return TEXT("Banana");
@@ -1837,11 +1577,10 @@ const TCHAR* IronveilMapPlantTextures::SheetName(ESheet Sheet)
 {
 	switch (Sheet)
 	{
-	case ESheet::Mango: return TEXT("Mango");
-	case ESheet::Rain: return TEXT("Rain");
-	case ESheet::Banyan: return TEXT("Banyan");
-	case ESheet::Casuarina: return TEXT("Casuarina");
-	case ESheet::Debdaru: return TEXT("Debdaru");
+	case ESheet::Canopy: return TEXT("Canopy");
+	case ESheet::Shade: return TEXT("Shade");
+	case ESheet::Birch: return TEXT("Birch");
+	case ESheet::Pine: return TEXT("Pine");
 	case ESheet::Bamboo: return TEXT("Bamboo");
 	case ESheet::Shrub: return TEXT("Shrub");
 	case ESheet::Banana: return TEXT("Banana");
@@ -1862,11 +1601,11 @@ bool IronveilMapPlantTextures::BuildBarks(FBark (&Out)[static_cast<int32>(EBark:
 		float TileCm;
 	};
 	const FDesign Designs[] = {
-		{ EBark::Mango, 1024, 9.f, &MangoBark, 90.f },
-		{ EBark::Rain, 1024, 11.f, &RainBark, 115.f },
-		{ EBark::Banyan, 1024, 5.f, &BanyanBark, 140.f },
-		{ EBark::Casuarina, 512, 8.f, &CasuarinaBark, 70.f },
-		{ EBark::Debdaru, 512, 5.f, &DebdaruBark, 70.f },
+		{ EBark::Oak, 1024, 9.f, &OakBark, 90.f },
+		{ EBark::Furrowed, 1024, 11.f, &FurrowedBark, 115.f },
+		{ EBark::Birch, 512, 5.f, &BirchBark, 64.f },
+		{ EBark::Pine, 512, 8.f, &PineBark, 70.f },
+		{ EBark::Smooth, 512, 5.f, &SmoothBark, 70.f },
 		{ EBark::Palm, 1024, 8.f, &PalmBark, 108.f },
 		{ EBark::Bamboo, 512, 6.f, &BambooCulm, 30.f },
 		{ EBark::Banana, 512, 5.f, &BananaStem, 70.f } };
@@ -1897,87 +1636,113 @@ bool IronveilMapPlantTextures::BuildSheets(FSheet (&Out)[static_cast<int32>(EShe
 {
 	using namespace IronveilMapPlantTexturesDetail;
 	auto At = [&Out](ESheet Sheet) -> FSheet& { return Out[static_cast<int32>(Sheet)]; };
-	// Every sheet: cells 0 and 1 single sprays (for a crown's edge and close by), 2 and 3 clumps of them (its mass).
-	auto Upright = [](int32 Count, float Share, float Fan, float Stalk, const FLinearColor& Wood)
+	// Each broadleaf sheet: four leaf clusters, no two alike, so a crown never shows one painting copied.
+	FLeafStyle Ovate;
+	Ovate.WidestAt = 0.45f;
+	Ovate.BaseShape = 0.7f;
+	Ovate.TipShape = 0.8f;
+	Ovate.Wave = 0.07f;
+	Ovate.WaveCount = 4.f;
+	Ovate.Fold = 0.3f;
+	Ovate.Rib = 0.25f;
+	Ovate.Veins = 0.25f;
+	Ovate.Gloss = 0.25f;
+	FLeafStyle Pointed;
+	Pointed.WidestAt = 0.35f;
+	Pointed.BaseShape = 0.5f;
+	Pointed.TipShape = 1.2f;
+	Pointed.Teeth = 0.22f;
+	Pointed.TeethCount = 9.f;
+	Pointed.Fold = 0.35f;
+	Pointed.Rib = 0.25f;
+	Pointed.Veins = 0.2f;
+	Pointed.Gloss = 0.15f;
+	FLeafStyle Small;
+	Small.WidestAt = 0.3f;
+	Small.BaseShape = 0.45f;
+	Small.TipShape = 1.1f;
+	Small.Teeth = 0.18f;
+	Small.TeethCount = 12.f;
+	Small.Fold = 0.3f;
+	Small.Rib = 0.2f;
+	Small.Petiole = 0.12f;
+	FLeafStyle Glossy;
+	Glossy.WidestAt = 0.45f;
+	Glossy.BaseShape = 0.8f;
+	Glossy.TipShape = 0.9f;
+	Glossy.Fold = 0.35f;
+	Glossy.Rib = 0.3f;
+	Glossy.Gloss = 0.5f;
+
+	// The great spreading tree: broad wavy-edged leaves, a full mid green.
+	FClusterStyle Canopy;
+	Canopy.Palette = { { 0.014f, 0.04f, 0.01f }, { 0.025f, 0.07f, 0.014f }, { 0.045f, 0.115f, 0.02f }, { 0.075f, 0.17f, 0.028f }, { 0.12f, 0.24f, 0.04f } };
+	Canopy.Leaf = Ovate;
+	Canopy.LeafLength = FVector2f(0.075f, 0.095f);
+	Canopy.LeafWidth = 0.55f;
+	// The upright tree: pointed, toothed leaves, lighter and a little yellower, a few already turning.
+	FClusterStyle Shade;
+	Shade.Palette = { { 0.02f, 0.05f, 0.008f }, { 0.04f, 0.09f, 0.012f }, { 0.07f, 0.15f, 0.02f }, { 0.11f, 0.22f, 0.03f }, { 0.17f, 0.3f, 0.045f } };
+	Shade.Accent = { { 0.14f, 0.2f, 0.02f }, { 0.22f, 0.3f, 0.035f }, { 0.3f, 0.36f, 0.05f } };
+	Shade.AccentShare = 0.05f;
+	Shade.Leaf = Pointed;
+	Shade.LeafLength = FVector2f(0.08f, 0.1f);
+	Shade.LeafWidth = 0.6f;
+	Shade.Leaves = 300;
+	// The slim pale tree: small leaves hanging on fine twigs, light and airy.
+	FClusterStyle Birch;
+	Birch.Palette = { { 0.03f, 0.065f, 0.01f }, { 0.055f, 0.11f, 0.016f }, { 0.09f, 0.17f, 0.025f }, { 0.14f, 0.25f, 0.035f }, { 0.2f, 0.33f, 0.05f } };
+	Birch.Accent = { { 0.2f, 0.24f, 0.03f }, { 0.3f, 0.34f, 0.045f }, { 0.4f, 0.42f, 0.06f } };
+	Birch.AccentShare = 0.06f;
+	Birch.Leaf = Small;
+	Birch.LeafLength = FVector2f(0.052f, 0.068f);
+	Birch.LeafWidth = 0.7f;
+	Birch.Leaves = 300;
+	Birch.Tufts = 13;
+	Birch.Radii = FVector2f(0.37f, 0.41f);
+	Birch.Lumps = 0.22f;
+	Birch.Hang = 0.55f;
+	Birch.Wood = FLinearColor(0.05f, 0.04f, 0.035f);
+	// The shrubs and the small bushy tree: small glossy leaves, a deep green, pale new growth on two of the cells.
+	FClusterStyle Shrub;
+	Shrub.Palette = { { 0.012f, 0.035f, 0.01f }, { 0.022f, 0.06f, 0.014f }, { 0.04f, 0.1f, 0.02f }, { 0.065f, 0.15f, 0.028f }, { 0.1f, 0.21f, 0.04f } };
+	Shrub.Accent = { { 0.1f, 0.2f, 0.04f }, { 0.16f, 0.3f, 0.06f }, { 0.22f, 0.38f, 0.08f } };
+	Shrub.Leaf = Glossy;
+	Shrub.LeafLength = FVector2f(0.06f, 0.08f);
+	Shrub.LeafWidth = 0.5f;
+	Shrub.Leaves = 400;
+	Shrub.Tufts = 13;
+	const TPair<ESheet, FClusterStyle*> Clusters[] = { { ESheet::Canopy, &Canopy }, { ESheet::Shade, &Shade }, { ESheet::Birch, &Birch }, { ESheet::Shrub, &Shrub } };
+	for (const TPair<ESheet, FClusterStyle*>& Each : Clusters)
 	{
-		FClump Clump;
-		Clump.Count = Count;
-		Clump.Share = Share;
-		Clump.Fan = Fan;
-		Clump.Stalk = Stalk;
-		Clump.Wood = Wood;
-		return Clump;
-	};
-	auto Hanging = [](int32 Count, float Share, const FVector2f& Spread, const FLinearColor& Wood)
-	{
-		FClump Clump;
-		Clump.Count = Count;
-		Clump.Share = Share;
-		Clump.bHanging = true;
-		Clump.Spread = Spread;
-		Clump.Wood = Wood;
-		Clump.WoodWidth = 0.016f;
-		return Clump;
-	};
-	At(ESheet::Mango) = SpraySheet(ESheet::Mango, false, [&](const FPainter& Painter, int32 Cell)
-	{
-		if (Cell < 2)
+		const ESheet Sheet = Each.Key;
+		const FClusterStyle& Base = *Each.Value;
+		At(Sheet) = SpraySheet(Sheet, false, [&](const FPainter& Painter, int32 Cell)
 		{
-			// A whorl; a flush of copper young leaves.
-			PaintMango(Painter, 1201 + Cell, Cell == 0 ? 0 : 2);
+			FClusterStyle Style = Base;
+			Style.Tufts += Cell % 2 ? 2 : 0;
+			Style.Radii.X *= Cell == 1 ? 0.92f : 1.f;
+			Style.Radii.Y *= Cell == 2 ? 0.92f : 1.f;
+			if (Sheet == ESheet::Shrub)
+			{
+				Style.AccentShare = Cell >= 2 ? 0.14f : 0.f;
+			}
+			PaintCluster(Painter, 1201 + static_cast<int32>(Sheet) * 20 + Cell, Style);
 			return 1.f;
-		}
-		const FClump Clump = Upright(Cell == 2 ? 4 : 5, 0.5f, 1.05f, 0.22f, FLinearColor(0.07f, 0.06f, 0.035f));
-		PaintClump(Painter, 1301 + Cell, Clump, [Cell](const FPainter& Sub, int32 Index) { PaintMango(Sub, 1311 + Cell * 10 + Index, Index % 3 == 1 ? 3 : 0); });
-		return Clump.Share;
-	});
-	At(ESheet::Rain) = SpraySheet(ESheet::Rain, false, [&](const FPainter& Painter, int32 Cell)
+		});
+	}
+	// The pine: four boughs of dark blue-green needles, paler at the lit twigs.
+	FBoughStyle Bough;
+	Bough.Palette = { { 0.008f, 0.026f, 0.014f }, { 0.014f, 0.042f, 0.02f }, { 0.024f, 0.066f, 0.027f }, { 0.038f, 0.095f, 0.034f }, { 0.062f, 0.14f, 0.044f } };
+	At(ESheet::Pine) = SpraySheet(ESheet::Pine, false, [&](const FPainter& Painter, int32 Cell)
 	{
-		if (Cell < 2)
-		{
-			PaintRain(Painter, 1211 + Cell, 4, Cell == 1);
-			return 1.f;
-		}
-		const FClump Clump = Upright(4, 0.5f, 0.9f, 0.2f, FLinearColor(0.06f, 0.05f, 0.035f));
-		PaintClump(Painter, 1321 + Cell, Clump, [Cell, &Clump](const FPainter& Sub, int32 Index) { PaintRain(Sub, 1331 + Cell * 10 + Index, 3 + Index % 2, Cell == 3 && Index == Clump.Count - 1); });
-		return Clump.Share;
+		FBoughStyle Style = Bough;
+		Style.SideTwigs = Cell % 2 ? 22 : 26;
+		Style.Width = Cell >= 2 ? 0.32f : 0.37f;
+		PaintBough(Painter, 1301 + Cell, Style);
+		return 1.f;
 	});
-	At(ESheet::Banyan) = SpraySheet(ESheet::Banyan, false, [&](const FPainter& Painter, int32 Cell)
-	{
-		if (Cell < 2)
-		{
-			PaintBanyan(Painter, 1221 + Cell, Cell == 1);
-			return 1.f;
-		}
-		const FClump Clump = Upright(4, 0.5f, 0.95f, 0.18f, FLinearColor(0.09f, 0.075f, 0.05f));
-		PaintClump(Painter, 1341 + Cell, Clump, [Cell](const FPainter& Sub, int32 Index) { PaintBanyan(Sub, 1351 + Cell * 10 + Index, Cell == 3 && Index % 2 == 1); });
-		return Clump.Share;
-	});
-	At(ESheet::Casuarina) = SpraySheet(ESheet::Casuarina, true, [&](const FPainter& Painter, int32 Cell)
-	{
-		if (Cell < 2)
-		{
-			// Loose tassels with sky between them: fewer strands than a brush.
-			PaintCasuarina(Painter, 1231 + Cell, Cell == 1 ? 125 : 160, Cell == 1);
-			return 1.f;
-		}
-		// Separate wisps with sky between them, spread wide and at different depths, so even a far crown reads as
-		// drooping tassels and not one blob.
-		const FClump Clump = Hanging(Cell == 2 ? 4 : 5, 0.5f, FVector2f(0.24f, 0.2f), FLinearColor(0.09f, 0.065f, 0.045f));
-		PaintClump(Painter, 1361 + Cell, Clump, [Cell](const FPainter& Sub, int32 Index) { PaintCasuarina(Sub, 1371 + Cell * 10 + Index, 70, Cell == 3 && Index == 0); });
-		return Clump.Share;
-	});
-	At(ESheet::Debdaru) = SpraySheet(ESheet::Debdaru, true, [&](const FPainter& Painter, int32 Cell)
-	{
-		if (Cell < 2)
-		{
-			PaintDebdaru(Painter, 1241 + Cell, 9 + Cell);
-			return 1.f;
-		}
-		const FClump Clump = Hanging(Cell == 2 ? 4 : 5, 0.6f, FVector2f(0.15f, 0.2f), FLinearColor(0.08f, 0.07f, 0.05f));
-		PaintClump(Painter, 1381 + Cell, Clump, [Cell](const FPainter& Sub, int32 Index) { PaintDebdaru(Sub, 1391 + Cell * 10 + Index, 8 + Index % 3); });
-		return Clump.Share;
-	});
+	const FLinearColor BambooWood(0.12f, 0.14f, 0.05f);
 	At(ESheet::Bamboo) = SpraySheet(ESheet::Bamboo, false, [&](const FPainter& Painter, int32 Cell)
 	{
 		if (Cell < 2)
@@ -1985,38 +1750,13 @@ bool IronveilMapPlantTextures::BuildSheets(FSheet (&Out)[static_cast<int32>(EShe
 			PaintBamboo(Painter, 1251 + Cell, Cell == 1);
 			return 1.f;
 		}
-		const FClump Clump = Upright(4, 0.5f, 0.9f, 0.15f, FLinearColor(0.12f, 0.14f, 0.05f));
+		FClump Clump;
+		Clump.Count = 4;
+		Clump.Share = 0.5f;
+		Clump.Fan = 0.9f;
+		Clump.Stalk = 0.15f;
+		Clump.Wood = BambooWood;
 		PaintClump(Painter, 1401 + Cell, Clump, [Cell](const FPainter& Sub, int32 Index) { PaintBamboo(Sub, 1411 + Cell * 10 + Index, Cell == 3 && Index == 0); });
-		return Clump.Share;
-	});
-	At(ESheet::Shrub) = SpraySheet(ESheet::Shrub, false, [&](const FPainter& Painter, int32 Cell)
-	{
-		// Ixora: a spray and a flowering clump; dhol kolmi: the same.
-		const bool bIxora = Cell % 2 == 0;
-		if (Cell < 2)
-		{
-			if (bIxora)
-			{
-				PaintIxora(Painter, 1261, false);
-			}
-			else
-			{
-				PaintKolmi(Painter, 1263, false);
-			}
-			return 1.f;
-		}
-		const FClump Clump = bIxora ? Upright(3, 0.6f, 0.7f, 0.12f, FLinearColor(0.08f, 0.07f, 0.05f)) : Upright(3, 0.55f, 0.5f, 0.1f, FLinearColor(0.1f, 0.12f, 0.06f));
-		PaintClump(Painter, 1421 + Cell, Clump, [bIxora](const FPainter& Sub, int32 Index)
-		{
-			if (bIxora)
-			{
-				PaintIxora(Sub, 1431 + Index, Index != 0);
-			}
-			else
-			{
-				PaintKolmi(Sub, 1441 + Index, Index == 2);
-			}
-		});
 		return Clump.Share;
 	});
 	At(ESheet::Banana) = StripSheet(ESheet::Banana, 1024, 1024, 2, [](FPaintCanvas& Canvas, const FPixelRect& Rect, int32 Strip) { PaintBananaLeaf(Canvas, Rect, 1271 + Strip, Strip == 1); });

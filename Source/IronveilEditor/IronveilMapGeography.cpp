@@ -908,9 +908,9 @@ void FIronveilMapGeography::BuildWaterways()
 			return FVector3d(Point.X, Point.Y, FMath::Lerp(Channel.HalfStart, Channel.HalfEnd, S));
 		}, 50, -80.f, 4.0);
 	}
-	// Ponds (map metres): one by each of the village's paras, where the earth for their mounds was dug, one by the north
-	// farm, and the brick fields' flooded clay pit.
-	Ponds = { FVector3d(440.0, 1082.0, 14.0), FVector3d(522.0, 1198.0, 12.0), FVector3d(638.0, 1056.0, 11.0), FVector3d(588.0, 1300.0, 9.0), FVector3d(640.0, 412.0, 12.0) };
+	// The map has no ponds (removed 2026-12-12): the only water is the sea, the river and the swamp's channels. The
+	// list stays so a pond can be dug again by naming its centre and radius (map metres) here.
+	Ponds.Reset();
 
 	for (int32 Way = 0; Way < Waterways.Num(); ++Way)
 	{

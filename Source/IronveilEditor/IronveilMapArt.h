@@ -85,8 +85,8 @@ enum class EMapMesh : uint8
 	Hull,
 	HullOpen,
 	Umbrella,
-	/** The young of each design, so no two neighbours are the same: a young mango, a young rain tree, a taller palm, and
-	 * the second shrub (dhol kolmi beside the ixora). */
+	/** A second of each design, so no two neighbours are the same: a young upright tree, a smaller spreading tree, a
+	 * taller palm, and the tall shrub beside the low one. */
 	TreeBroad2,
 	TreeBroad3,
 	TreeRain2,
@@ -102,9 +102,9 @@ enum class EMapMesh : uint8
 	 */
 	Wedge,
 	/**
-	 * The map's broadleaves and columns come in three designs, each in two sizes: the mango (TreeBroad, a young one
-	 * TreeBroad2), the rain tree (TreeRain, TreeRain2) and the tall narrow mast tree, debdaru (TreeBroad3, a young one
-	 * TreeColumn2). Pine is the casuarina (jhau); Bush the ixora, Bush2 the dhol kolmi.
+	 * The map's trees (IronveilMapTrees.cpp): the upright tree (TreeBroad, a young one TreeBroad2), the great spreading
+	 * tree (TreeRain, a smaller one TreeRain2, the one giant Banyan), the slim pale tree (TreeBroad3), the small bushy
+	 * tree (TreeColumn2) and the pine (Pine); Bush is the low shrub, Bush2 the tall one.
 	 */
 	TreeColumn2,
 	/**
@@ -122,7 +122,7 @@ enum class EMapMesh : uint8
 	 */
 	RockSlab,
 	RockTall,
-	/** The bazaar's great banyan (bot), with pillar roots. */
+	/** The bazaar's giant spreading tree. */
 	Banyan,
 	/** A banana plant with its suckers and a bunch. */
 	Banana,

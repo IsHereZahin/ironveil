@@ -13,12 +13,13 @@ class UTexture2D;
  *
  * The trees, palms, bamboo, bananas and shrubs (IronveilMapTrees.cpp: BuildPlants, CrownRadius; their textures from
  * IronveilMapPlantTextures):
- * - T_BD_Leaves_<Species>: each species' painted sprays of leaves on their twigs (the palm's frond and the banana's
- *   leaves as strips), MI_BD_Leaves_<Species> instances of M_BD_Leaves (masked, two-sided foliage);
- * - T_BD_Bark_<Species> and its _N normal map (roughness in the albedo's alpha), each drawn after the real bark,
- *   MI_BD_Bark_<Species> instances of M_BD_Bark;
- * - each plant grown from its species: trunk, limbs, branches and shoots as continuous tubes, leaf sprays anchored on
- *   the shoots and lit as one crown, four LODs from one plan.
+ * - T_BD_Leaves_<Kind>: painted leaf clusters (broadleaves, shrubs), boughs of needles (the pine) or sprays (bamboo),
+ *   the palm's frond and the banana's leaves as strips; MI_BD_Leaves_<Kind> instances of M_BD_Leaves (masked,
+ *   two-sided foliage);
+ * - T_BD_Bark_<Kind> and its _N normal map (roughness in the albedo's alpha), MI_BD_Bark_<Kind> instances of
+ *   M_BD_Bark;
+ * - each tree grown from its design: trunk, limbs and branches as continuous tubes, rounded masses of leaf clusters
+ *   on the branch ends lit as masses, four LODs from one plan.
  *
  * The ground cover (here): M_BD_Grass and the clumps (short grass, tall grass, flowers, reeds) scattered at run time by
  * AIronveilGroundCover, and the cover map of where each grows (meadows, banks, field edges, dunes, round trees; never on

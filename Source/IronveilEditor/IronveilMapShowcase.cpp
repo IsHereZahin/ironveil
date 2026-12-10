@@ -114,11 +114,11 @@ namespace IronveilMapShowcaseDetail
 			const TCHAR* Name;
 		};
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeBroad, TEXT("Mango (aam)") }, { EMapMesh::TreeBroad2, TEXT("Young mango") }, { EMapMesh::TreeRain, TEXT("Rain tree (shirish)") },
-			{ EMapMesh::TreeRain2, TEXT("Young rain tree") }, { EMapMesh::Banyan, TEXT("Banyan (bot)") }, { EMapMesh::Pine, TEXT("Casuarina (jhau)") },
-			{ EMapMesh::TreeBroad3, TEXT("Mast tree (debdaru)") }, { EMapMesh::TreeColumn2, TEXT("Young mast tree") }, { EMapMesh::Palm, TEXT("Coconut palm") },
+			{ EMapMesh::TreeRain, TEXT("Great spreading tree") }, { EMapMesh::TreeRain2, TEXT("Spreading tree") }, { EMapMesh::Banyan, TEXT("Giant spreading tree") },
+			{ EMapMesh::TreeBroad, TEXT("Upright tree") }, { EMapMesh::TreeBroad2, TEXT("Young upright tree") }, { EMapMesh::Pine, TEXT("Pine") },
+			{ EMapMesh::TreeBroad3, TEXT("Slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("Small bushy tree") }, { EMapMesh::Palm, TEXT("Coconut palm") },
 			{ EMapMesh::Palm2, TEXT("Tall coconut palm") }, { EMapMesh::Bamboo, TEXT("Bamboo clump") }, { EMapMesh::Banana, TEXT("Banana plant") },
-			{ EMapMesh::Bush, TEXT("Ixora (rangan)") }, { EMapMesh::Bush2, TEXT("Wild morning glory (dhol kolmi)") },
+			{ EMapMesh::Bush, TEXT("Low shrub") }, { EMapMesh::Bush2, TEXT("Tall shrub") },
 		};
 		for (const FPlant& Plant : Plants)
 		{
