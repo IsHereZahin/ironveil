@@ -16,6 +16,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/LobbyWidgets.h"
 
 #define LOCTEXT_NAMESPACE "IronveilSettingsPanel"
 
@@ -34,6 +35,8 @@ namespace
 	constexpr float SwitchInset = 5.f;
 	constexpr float SwitchTravel = SwitchWidth - SwitchKnobSize - SwitchInset * 2.f;
 	constexpr float SwitchSlideSpeed = 18.f;
+	// Between the left switch of a loot line and the next label.
+	constexpr float LootLineGap = 24.f;
 
 	FText FormatMultiplier(float Value)
 	{
@@ -77,6 +80,7 @@ void USettingsPanelWidget::NativeOnInitialized()
 	}
 	ResetButton->OnClicked.AddDynamic(this, &ThisClass::HandleResetClicked);
 	DoneButton->OnClicked.AddDynamic(this, &ThisClass::HandleDoneClicked);
+	CloseButton->OnClicked.AddDynamic(this, &ThisClass::HandleDoneClicked);
 	ShowValues();
 }
 
@@ -199,6 +203,19 @@ void USettingsPanelWidget::BuildLayout()
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Card->SetContent(Column);
 
+	// The title sits inside the panel, with a close button, like every other dialog.
+	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UVerticalBox* Titles = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Titles->AddChildToVerticalBox(MakeText(WidgetTree, LOCTEXT("SettingsEyebrow", "Controls"), ETextStyle::Caption, AccentColor));
+	Titles->AddChildToVerticalBox(MakeText(WidgetTree, LOCTEXT("SettingsTitle", "Settings"), ETextStyle::Title, TextColor));
+	NoteText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
+	Titles->AddChildToVerticalBox(NoteText)->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+	UHorizontalBoxSlot* TitlesSlot = Header->AddChildToHorizontalBox(Titles);
+	TitlesSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	CloseButton = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close, 52.f, 28.f);
+	Header->AddChildToHorizontalBox(CloseButton)->SetVerticalAlignment(VAlign_Top);
+	Column->AddChildToVerticalBox(Header)->SetPadding(FMargin(0.f, 0.f, 0.f, 22.f));
+
 	LookSlider = MakeSensitivitySlider();
 	UTextBlock* LookValue = nullptr;
 	Column->AddChildToVerticalBox(BuildRow(LOCTEXT("LookSensitivity", "Look sensitivity"), LookSlider, LookValue));
@@ -226,7 +243,7 @@ void USettingsPanelWidget::BuildLayout()
 	UTextBlock* LootHeading = MakeText(WidgetTree, LOCTEXT("LootHeading", "Loot"), ETextStyle::Caption, MutedTextColor);
 	Column->AddChildToVerticalBox(LootHeading)->SetPadding(FMargin(0.f, 22.f, 0.f, 6.f));
 	const FText LootLabels[LootToggleCount] = {
-		LOCTEXT("AutoPickup", "Pick up by walking over"), LOCTEXT("OnlyUsableAmmo", "Only ammo for my guns"),
+		LOCTEXT("AutoPickup", "Pick up by walking over"), LOCTEXT("OnlyUsableAmmo", "Matching ammo only"),
 		LOCTEXT("AutoAttachments", "Attachments that fit"), LOCTEXT("AutoHealing", "Healing items"), LOCTEXT("AutoThrowables", "Grenades"),
 	};
 	UHorizontalBox* Line = nullptr;
@@ -240,9 +257,12 @@ void USettingsPanelWidget::BuildLayout()
 		int32 SwitchIndex = INDEX_NONE;
 		UButton* Toggle = MakeSwitch(SwitchIndex);
 		FirstLootSwitch = Index == 0 ? SwitchIndex : FirstLootSwitch;
-		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, MakeText(WidgetTree, LootLabels[Index], ETextStyle::Label, TextColor), 250.f))
+		// The left switch of a line under the left-fire switch; the right one closes the line at the panel's edge.
+		const bool bLeftOfLine = Index % 2 == 0;
+		const float LabelWidth = bLeftOfLine ? SettingsLabelWidth : SettingsControlWidth + SettingsValueWidth - SwitchWidth * 2.f - LootLineGap;
+		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, MakeText(WidgetTree, LootLabels[Index], ETextStyle::Label, TextColor), LabelWidth))
 			->SetVerticalAlignment(VAlign_Center);
-		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Toggle, SwitchWidth, SwitchHeight))->SetPadding(FMargin(0.f, 0.f, 19.f, 0.f));
+		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Toggle, SwitchWidth, SwitchHeight))->SetPadding(FMargin(0.f, 0.f, bLeftOfLine ? LootLineGap : 0.f, 0.f));
 		LootButtons.Add(Toggle);
 	}
 
@@ -265,6 +285,15 @@ void USettingsPanelWidget::SetSettings(const FIronveilControlSettings& Settings,
 		LeftFireRow->SetVisibility(bShowTouchOptions ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	ShowValues();
+}
+
+void USettingsPanelWidget::SetNote(const FText& Note)
+{
+	if (NoteText)
+	{
+		NoteText->SetText(Note);
+		NoteText->SetVisibility(Note.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	}
 }
 
 void USettingsPanelWidget::ShowValues()
@@ -291,9 +320,9 @@ void USettingsPanelWidget::ShowValues()
 	ShowSwitch(LeftFireSwitch, Current.bLeftFireButton);
 	for (int32 Index = 0; Index < LootButtons.Num(); ++Index)
 	{
-		ShowSwitch(FirstLootSwitch + Index, LootFlag(Index));
-		// With pickup by walking off, the other choices have nothing to decide.
+		// With pickup by walking off, the other choices have nothing to decide: they show off (their choice is kept).
 		const bool bEnabled = Index == 0 || Current.Loot.bAutoPickup;
+		ShowSwitch(FirstLootSwitch + Index, bEnabled && LootFlag(Index));
 		LootButtons[Index]->SetIsEnabled(bEnabled);
 		LootButtons[Index]->SetRenderOpacity(bEnabled ? 1.f : 0.4f);
 	}
@@ -376,6 +405,7 @@ void USettingsPanelWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 	}
 	IronveilUIStyle::UpdatePressFeedback(ResetButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(DoneButton, InDeltaTime);
+	IronveilUIStyle::UpdatePressFeedback(CloseButton, InDeltaTime);
 
 	for (int32 Index = 0; Index < SwitchKnobs.Num(); ++Index)
 	{

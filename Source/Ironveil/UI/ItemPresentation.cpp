@@ -270,7 +270,7 @@ namespace IronveilItemPresentation
 			switch (Throwable->Effect)
 			{
 			case EThrowableEffect::Smoke: return LOCTEXT("Smoke", "Smoke cloud");
-			case EThrowableEffect::Flash: return LOCTEXT("Flash", "Blinds who sees it");
+			case EThrowableEffect::Flash: return LOCTEXT("Flash", "Blinds anyone facing it");
 			case EThrowableEffect::Fire: return LOCTEXT("Fire", "Sets the ground alight");
 			default: return LOCTEXT("Frag", "Blast and shrapnel");
 			}
@@ -280,9 +280,13 @@ namespace IronveilItemPresentation
 			const AController* Controller = Character ? Character->GetController() : nullptr;
 			const UInventoryComponent* Inventory = Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
 			const FText Carries = FText::Format(LOCTEXT("BagDetail", "Carries {0}x"), FText::AsNumber(Bag->CapacityMultiplier));
-			if (Inventory && Inventory->GetBagLevel() >= Bag->Level)
+			if (Inventory && Inventory->GetBagLevel() > Bag->Level)
 			{
-				return FText::Format(LOCTEXT("BagWorse", "{0}  ·  yours is as big"), Carries);
+				return FText::Format(LOCTEXT("BagSmaller", "{0}  ·  yours is bigger"), Carries);
+			}
+			if (Inventory && Inventory->GetBagLevel() == Bag->Level)
+			{
+				return FText::Format(LOCTEXT("BagSame", "{0}  ·  same as yours"), Carries);
 			}
 			return Carries;
 		}

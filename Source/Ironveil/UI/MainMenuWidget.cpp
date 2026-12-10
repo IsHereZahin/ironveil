@@ -77,10 +77,10 @@ namespace
 	const TArray<FLobbyEventSlide>& LobbyEvents()
 	{
 		static const TArray<FLobbyEventSlide> Slides = {
-			{ LOCTEXT("EventMonsoonTag", "Limited event"), LOCTEXT("EventMonsoonTitle", "Monsoon Offensive"),
-				LOCTEXT("EventMonsoonLine", "Double experience on the Bengal Delta all week."), FBox2f(FVector2f(0.f, 0.08f), FVector2f(1.f, 0.55f)), 0, ELobbyEventClock::Week },
+			{ LOCTEXT("EventVeilbreakTag", "Limited event"), LOCTEXT("EventVeilbreakTitle", "Operation Veilbreak"),
+				LOCTEXT("EventVeilbreakLine", "Double experience in every match, all week."), FBox2f(FVector2f(0.f, 0.08f), FVector2f(1.f, 0.55f)), 0, ELobbyEventClock::Week },
 			{ LOCTEXT("EventMapTag", "New map"), LOCTEXT("EventMapTitle", "Bengal Delta"),
-				LOCTEXT("EventMapLine", "Rivers, old town alleys, tea gardens and the Sundarbans."), FBox2f(FVector2f(0.f, 0.46f), FVector2f(1.f, 0.93f)), 0, ELobbyEventClock::OutNow },
+				LOCTEXT("EventMapLine", "Rivers, old town alleys, a busy port and a mangrove forest."), FBox2f(FVector2f(0.f, 0.46f), FVector2f(1.f, 0.93f)), 0, ELobbyEventClock::OutNow },
 			{ LOCTEXT("EventSeasonTag", "Season 01"), LOCTEXT("EventSeasonTitle", "First Deployment"),
 				LOCTEXT("EventSeasonLine", "Finish your first match to earn the Recruit crate."), TOptional<FBox2f>(), IronveilIcons::Rank, ELobbyEventClock::Season },
 		};
@@ -234,7 +234,7 @@ namespace
 		case ELobbyFeature::Friends: return { LOCTEXT("SoonFriends", "Friends and Clans"), LOCTEXT("SoonFriendsLine", "Friends, clans and invites will be available soon.") };
 		case ELobbyFeature::Squad: return { LOCTEXT("SoonSquad", "Squad Invites"), LOCTEXT("SoonSquadLine", "Dropping in with a squad of friends will be available soon.") };
 		case ELobbyFeature::Ranked: return { LOCTEXT("SoonRanked", "Ranked"), LOCTEXT("SoonRankedLine", "This mode will be available soon.") };
-		case ELobbyFeature::ClashSquad: return { LOCTEXT("SoonClash", "Clash Squad"), LOCTEXT("SoonClashLine", "This mode will be available soon.") };
+		case ELobbyFeature::IronRounds: return { LOCTEXT("SoonRounds", "Iron Rounds"), LOCTEXT("SoonRoundsLine", "This mode will be available soon.") };
 		case ELobbyFeature::Training: return { LOCTEXT("SoonTraining", "Training Ground"), LOCTEXT("SoonTrainingLine", "This mode will be available soon.") };
 		case ELobbyFeature::SearchLocked: return { LOCTEXT("SearchLocked", "Matchmaking"), LOCTEXT("SearchLockedLine", "Cancel the search to change the map or the mode.") };
 		default: return { LOCTEXT("SoonGeneric", "Coming Soon"), LOCTEXT("SoonGenericLine", "This feature will be available soon.") };
@@ -365,7 +365,8 @@ void UMainMenuWidget::BuildLayout()
 	SettingsPanel = WidgetTree->ConstructWidget<USettingsPanelWidget>(USettingsPanelWidget::StaticClass(), TEXT("SettingsPanel"));
 	SettingsPanel->OnChanged.AddUObject(this, &ThisClass::HandleSettingsChanged);
 	SettingsPanel->OnDone.AddUObject(this, &ThisClass::HandleSettingsDone);
-	for (UWidget* Panel : { ModeSelectPanel.Get(), ManualPanel.Get(), QuitPanel.Get(), static_cast<UWidget*>(SettingsPanel.Get()) })
+	SettingsFrame = IronveilLobbyStyle::MakeBrackets(WidgetTree, SettingsPanel, AccentColor, 22.f, 3.f, 8.f);
+	for (UWidget* Panel : { ModeSelectPanel.Get(), ManualPanel.Get(), QuitPanel.Get(), SettingsFrame.Get() })
 	{
 		AddToCanvas(Panels, Panel, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
 		Panel->SetVisibility(ESlateVisibility::Collapsed);
@@ -483,7 +484,11 @@ UWidget* UMainMenuWidget::BuildWallet()
 	AddButton(IronveilIcons::Mail, [this] { ShowComingSoon(ELobbyFeature::Inbox); }, 8.f);
 	AddButton(IronveilIcons::Friends, [this] { ShowComingSoon(ELobbyFeature::Friends); }, 8.f);
 	AddButton(IronveilIcons::Settings, [this] { OpenSettings(); }, 8.f);
-	AddButton(IronveilIcons::Power, [this] { ShowPanel(QuitPanel); }, 8.f);
+	// Phones leave an app from the system, so only computers get a quit button.
+	if (!PLATFORM_ANDROID && !PLATFORM_IOS)
+	{
+		AddButton(IronveilIcons::Power, [this] { ShowPanel(QuitPanel); }, 8.f);
+	}
 	return Row;
 }
 
@@ -960,7 +965,7 @@ UWidget* UMainMenuWidget::BuildModeSelect()
 	};
 	const FLockedMode Locked[] = {
 		{ LOCTEXT("Ranked", "Ranked"), LOCTEXT("RankedLine", "Climb the tiers each season, from Recruit up."), ELobbyFeature::Ranked },
-		{ LOCTEXT("ClashSquad", "Clash Squad"), LOCTEXT("ClashSquadLine", "Four against four, round by round, with a buy phase."), ELobbyFeature::ClashSquad },
+		{ LOCTEXT("IronRounds", "Iron Rounds"), LOCTEXT("IronRoundsLine", "Four against four, round by round, with a buy phase."), ELobbyFeature::IronRounds },
 		{ LOCTEXT("Training", "Training Ground"), LOCTEXT("TrainingLine", "Every weapon on the range, with no one shooting back."), ELobbyFeature::Training },
 	};
 	UHorizontalBox* LockedRow = LobbyLayout<UHorizontalBox>(WidgetTree);
@@ -1051,8 +1056,9 @@ UWidget* UMainMenuWidget::BuildQuitConfirm()
 
 	UVerticalBox* Column = LobbyLayout<UVerticalBox>(WidgetTree);
 	LobbyAddColumn(Column, LobbyPassive(MakeText(WidgetTree, LOCTEXT("QuitTitle", "Leave Ironveil?"), ETextStyle::Title)));
-	LobbyAddColumn(Column, LobbyPassive(MakeText(WidgetTree, LOCTEXT("QuitLine", "Your settings are saved on this device. Come back any time."), ETextStyle::Body, MutedTextColor)),
-		FMargin(0.f, 10.f, 0.f, 28.f));
+	UTextBlock* QuitLine = MakeText(WidgetTree, LOCTEXT("QuitLine", "Your settings are saved on this device. Come back any time."), ETextStyle::Body, MutedTextColor);
+	QuitLine->SetAutoWrapText(true);
+	LobbyAddColumn(Column, LobbyPassive(QuitLine), FMargin(0.f, 10.f, 0.f, 28.f));
 	UHorizontalBox* Buttons = LobbyLayout<UHorizontalBox>(WidgetTree);
 	UButton* Stay = MakeButton(WidgetTree, LOCTEXT("Stay", "Stay"), EButtonStyle::Primary, 0, 200.f);
 	OnClick(Stay, [this] { HidePanels(); });
@@ -1063,7 +1069,7 @@ UWidget* UMainMenuWidget::BuildQuitConfirm()
 	LobbyAddColumn(Column, Buttons);
 
 	UBorder* Panel = IronveilLobbyStyle::MakePanel(WidgetTree, BackdropColor.CopyWithNewOpacity(0.96f), 0.16f);
-	Panel->SetPadding(FMargin(36.f, 28.f, 36.f, 30.f));
+	Panel->SetPadding(FMargin(40.f, 30.f, 40.f, 32.f));
 	Panel->SetContent(IronveilLobbyStyle::Sized(WidgetTree, Column, FVector2D(600.f, 0.f)));
 	return IronveilLobbyStyle::MakeBrackets(WidgetTree, Panel, AccentColor, 18.f, 3.f, 8.f);
 }
@@ -1317,7 +1323,7 @@ void UMainMenuWidget::ShowPanel(UWidget* Panel)
 void UMainMenuWidget::HidePanels()
 {
 	PanelShade->SetVisibility(ESlateVisibility::Collapsed);
-	for (UWidget* Panel : { ModeSelectPanel.Get(), ManualPanel.Get(), QuitPanel.Get(), static_cast<UWidget*>(SettingsPanel.Get()) })
+	for (UWidget* Panel : { ModeSelectPanel.Get(), ManualPanel.Get(), QuitPanel.Get(), SettingsFrame.Get() })
 	{
 		Panel->SetVisibility(ESlateVisibility::Collapsed);
 	}
@@ -1382,7 +1388,7 @@ void UMainMenuWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	}
 
 	// The open panel fades in.
-	for (UWidget* Panel : { ModeSelectPanel.Get(), ManualPanel.Get(), QuitPanel.Get(), static_cast<UWidget*>(SettingsPanel.Get()) })
+	for (UWidget* Panel : { ModeSelectPanel.Get(), ManualPanel.Get(), QuitPanel.Get(), SettingsFrame.Get() })
 	{
 		if (Panel && Panel->IsVisible() && Panel->GetRenderOpacity() < 1.f)
 		{
@@ -1521,8 +1527,9 @@ void UMainMenuWidget::OpenSettings()
 {
 	// The same settings as in a match, saved on the device.
 	SettingsPanel->SetSettings(UIronveilUserSettings::Load(), IronveilTouchControls::ShouldShow());
+	SettingsPanel->SetNote(LOCTEXT("LobbySettingsNote", "Saved on this device."));
 	PendingSettings.Reset();
-	ShowPanel(SettingsPanel);
+	ShowPanel(SettingsFrame);
 }
 
 void UMainMenuWidget::HandleStartPressed()

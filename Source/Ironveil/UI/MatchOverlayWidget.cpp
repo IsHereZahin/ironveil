@@ -9,6 +9,7 @@
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -19,6 +20,33 @@
 namespace
 {
 	constexpr float SpinnerDegreesPerSecond = 300.f;
+	/** The band behind the menu and results: wider than any screen, so only its faded ends show at the sides. */
+	constexpr float SheetBandWidth = 3200.f;
+	constexpr float SheetPadding = 44.f;
+	constexpr float SheetHairline = 2.f;
+
+	/** A strip that is solid in the middle and fades out towards both ends. */
+	UHorizontalBox* MakeFadedStrip(UWidgetTree* Tree, const FLinearColor& Color)
+	{
+		using namespace IronveilUIStyle;
+
+		UHorizontalBox* Strip = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		for (int32 Part = 0; Part < 3; ++Part)
+		{
+			UWidget* Piece = Part == 1 ? static_cast<UWidget*>(MakeFill(Tree, Color))
+				: static_cast<UWidget*>(MakeImage(Tree, EIronveilUITexture::HorizontalFade, FVector2D(256.f, 4.f), Color));
+			if (Part == 0)
+			{
+				// The fade runs solid to clear from left to right; mirrored, the left end fades out instead.
+				Piece->SetRenderTransformPivot(FVector2D(0.5f));
+				Piece->SetRenderScale(FVector2D(-1.f, 1.f));
+			}
+			UHorizontalBoxSlot* PieceSlot = Strip->AddChildToHorizontalBox(Piece);
+			PieceSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			PieceSlot->SetVerticalAlignment(VAlign_Fill);
+		}
+		return Strip;
+	}
 
 	void SetShown(UWidget* Widget, bool bShown)
 	{
@@ -101,7 +129,34 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	AddToCanvas(Content, Column, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	// The menu and results sit on a dark band across the screen, edged with an accent hairline above and a faint one
+	// below: a frame for the moment, where the bare column floated on the dimmed arena.
+	UOverlay* Sheet = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	USizeBox* BandBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	BandBox->SetWidthOverride(SheetBandWidth);
+	UVerticalBox* Band = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	BandBox->SetContent(Band);
+	auto AddHairline = [this, Band](const FLinearColor& Color)
+	{
+		USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Line->SetHeightOverride(SheetHairline);
+		Line->SetContent(MakeFadedStrip(WidgetTree, Color));
+		Band->AddChildToVerticalBox(Line)->SetHorizontalAlignment(HAlign_Fill);
+	};
+	AddHairline(FLinearColor(AccentColor.R, AccentColor.G, AccentColor.B, 0.7f));
+	UVerticalBoxSlot* BodySlot = Band->AddChildToVerticalBox(MakeFadedStrip(WidgetTree, FLinearColor(BackdropColor.R, BackdropColor.G, BackdropColor.B, 0.84f)));
+	BodySlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	BodySlot->SetHorizontalAlignment(HAlign_Fill);
+	AddHairline(FLinearColor(1.f, 1.f, 1.f, 0.12f));
+	UOverlaySlot* BandSlot = Sheet->AddChildToOverlay(BandBox);
+	BandSlot->SetHorizontalAlignment(HAlign_Center);
+	BandSlot->SetVerticalAlignment(VAlign_Fill);
+	SheetBand = BandBox;
+	UOverlaySlot* ColumnSlot = Sheet->AddChildToOverlay(Column);
+	ColumnSlot->SetHorizontalAlignment(HAlign_Center);
+	ColumnSlot->SetVerticalAlignment(VAlign_Center);
+	ColumnSlot->SetPadding(FMargin(0.f, SheetPadding));
+	AddToCanvas(Content, Sheet, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
 	Column->SetRenderTransformPivot(FVector2D(0.5f));
 	ContentColumn = Column;
 	auto AddCentered = [Column](UWidget* Child, float TopPadding)
@@ -302,14 +357,11 @@ void UMatchOverlayWidget::ShowMenu(bool bCanRestart)
 
 void UMatchOverlayWidget::ShowSettings(const FIronveilControlSettings& Settings, bool bShowTouchOptions)
 {
+	// The panel carries its own title and close button, like the lobby's.
 	if (SettingsPanel)
 	{
 		SettingsPanel->SetSettings(Settings, bShowTouchOptions);
-	}
-	SetTitle(LOCTEXT("SettingsTitle", "Settings"), IronveilUIStyle::TextColor, false);
-	if (DetailText)
-	{
-		DetailText->SetText(LOCTEXT("SettingsDetail", "Saved on this device. The match keeps running."));
+		SettingsPanel->SetNote(LOCTEXT("SettingsDetail", "Saved on this device. The match keeps running."));
 	}
 	ApplyScreen(EScreen::Settings, EMatchOverlayMode::Menu);
 }
@@ -440,8 +492,8 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 
 	if (Backdrop)
 	{
-		// The pre-match screens hide the arena; the menu and results let it show through.
-		const float Opacity = Mode == EMatchOverlayMode::PreMatch ? 0.9f : 0.72f;
+		// The pre-match screens hide the arena; the menu and results let it show through around their band.
+		const float Opacity = Mode == EMatchOverlayMode::PreMatch ? 0.9f : 0.5f;
 		Backdrop->SetBrushColor(FLinearColor(IronveilUIStyle::BackdropColor.R, IronveilUIStyle::BackdropColor.G, IronveilUIStyle::BackdropColor.B, Opacity));
 	}
 
@@ -449,12 +501,14 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 	SetShown(Spinner, Screen == EScreen::Lobby && bLobbyWaiting);
 	SetShown(SubtitleText, Screen == EScreen::Lobby || Screen == EScreen::Countdown);
 	// The results table is tall, so it replaces the sentence and the summary cards rather than adding to them.
-	SetShown(DetailText, !(bResults && bResultsShowScoreboard));
+	SetShown(TitleText, Screen != EScreen::Settings);
+	SetShown(DetailText, Screen != EScreen::Settings && !(bResults && bResultsShowScoreboard));
 	SetShown(StatsRow, bResults && !bResultsShowScoreboard);
 	SetShown(Roster, Screen == EScreen::Lobby || (bResults && bResultsShowScoreboard));
 	SetShown(StatusText, bResults && StatusText && !StatusText->GetText().IsEmpty());
 	SetShown(TitleGlow, bResults);
 	SetShown(SettingsPanel, Screen == EScreen::Settings);
+	SetShown(SheetBand, Screen == EScreen::Menu || Screen == EScreen::Settings || Screen == EScreen::Results);
 	SetButtonShown(ResumeButton, Screen == EScreen::Menu);
 	SetButtonShown(SettingsButton, Screen == EScreen::Menu);
 	SetButtonShown(RestartButton, Screen == EScreen::Menu && bMenuCanRestart);

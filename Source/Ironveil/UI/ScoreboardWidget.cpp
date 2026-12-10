@@ -47,7 +47,8 @@ namespace
 
 	FText GetScoreboardPing(const FScoreboardRow& Row)
 	{
-		return Row.PingMs >= 0 ? FText::Format(LOCTEXT("PingValue", "{0} ms"), Row.PingMs) : LOCTEXT("BotPing", "Bot");
+		// No measured ping (a bot, or a player whose ping has not arrived yet): a dash, like an empty cell.
+		return Row.PingMs >= 0 ? FText::Format(LOCTEXT("PingValue", "{0} ms"), Row.PingMs) : LOCTEXT("NoPing", "\u2013");
 	}
 
 	FString MakeScoreboardSignature(const FScoreboardView& View)

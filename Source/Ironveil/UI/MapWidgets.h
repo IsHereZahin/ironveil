@@ -135,6 +135,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> WhereText;
 
+	/** The legend's teammate entry, shown only while there are teammates to mark. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> TeamLegend;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> CloseButton;
 

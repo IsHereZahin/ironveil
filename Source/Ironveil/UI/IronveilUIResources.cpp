@@ -137,7 +137,8 @@ namespace
 		FVector3f Top;
 		FVector3f Bottom;
 		float Alpha = 1.f;
-		/** The cut on the top-left and bottom-right corners, in texels. */
+		/** The cut on the top-left and bottom-right corners, in texels: big enough to read as the kit's shape on a phone
+		 *  (a few texels looked like a chipped corner), and under the 16-texel nine-slice border so it never stretches. */
 		float Chamfer = 8.f;
 		FVector3f Outline = FVector3f(1.f);
 		float OutlineAlpha = 0.f;
@@ -185,23 +186,23 @@ namespace
 		switch (Texture)
 		{
 		case EIronveilUITexture::PanelGlassRaised:
-			Spec = { Srgb(54, 58, 58), Srgb(32, 35, 35), 0.93f, 5.f, FVector3f(1.f), 0.11f, 0.14f, 0.f };
+			Spec = { Srgb(54, 58, 58), Srgb(32, 35, 35), 0.93f, 10.f, FVector3f(1.f), 0.11f, 0.14f, 0.f };
 			break;
 		case EIronveilUITexture::ButtonPrimary:
-			Spec = { Srgb(250, 200, 98), Srgb(220, 152, 46), 1.f, 7.f, Srgb(150, 98, 24), 0.9f, 0.55f, 0.2f };
+			Spec = { Srgb(250, 200, 98), Srgb(220, 152, 46), 1.f, 12.f, Srgb(150, 98, 24), 0.9f, 0.55f, 0.2f };
 			break;
 		case EIronveilUITexture::ButtonPrimaryPressed:
-			Spec = { Srgb(208, 148, 50), Srgb(184, 124, 36), 1.f, 7.f, Srgb(130, 84, 20), 0.9f, 0.12f, 0.f };
+			Spec = { Srgb(208, 148, 50), Srgb(184, 124, 36), 1.f, 12.f, Srgb(130, 84, 20), 0.9f, 0.12f, 0.f };
 			break;
 		case EIronveilUITexture::ButtonSecondary:
-			Spec = { Srgb(48, 52, 52), Srgb(22, 24, 25), 0.94f, 7.f, FVector3f(1.f), 0.2f, 0.16f, 0.15f };
+			Spec = { Srgb(48, 52, 52), Srgb(22, 24, 25), 0.94f, 12.f, FVector3f(1.f), 0.2f, 0.16f, 0.15f };
 			break;
 		case EIronveilUITexture::ButtonSecondaryPressed:
-			Spec = { Srgb(18, 20, 20), Srgb(14, 15, 16), 0.96f, 7.f, FVector3f(1.f), 0.34f, 0.f, 0.f };
+			Spec = { Srgb(18, 20, 20), Srgb(14, 15, 16), 0.96f, 12.f, FVector3f(1.f), 0.34f, 0.f, 0.f };
 			break;
 		case EIronveilUITexture::PanelGlass:
 		default:
-			Spec = { Srgb(30, 33, 34), Srgb(9, 10, 11), 0.88f, 9.f, FVector3f(1.f), 0.09f, 0.13f, 0.f };
+			Spec = { Srgb(30, 33, 34), Srgb(9, 10, 11), 0.88f, 14.f, FVector3f(1.f), 0.09f, 0.13f, 0.f };
 			break;
 		}
 		return Spec;

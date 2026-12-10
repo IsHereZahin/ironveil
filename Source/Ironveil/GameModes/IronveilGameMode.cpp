@@ -37,6 +37,39 @@ namespace
 	/** Lets a joining client finish loading before its view is moved onto someone else. */
 	constexpr float LateJoinSpectateDelay = 1.f;
 
+	/**
+	 * Bots' callsigns, dealt out in a random order each match: the kill feed and scoreboard read like a lobby of players
+	 * rather than "Bot 1" to "Bot 15" (their ping cell shows a dash: they have none to show).
+	 */
+	const TCHAR* const BotCallsigns[] = {
+		TEXT("Kestrel09"), TEXT("IronMoth"), TEXT("QuietRiver"), TEXT("Halcyon7"), TEXT("BrakeLine"),
+		TEXT("SableFox"), TEXT("Nightjar"), TEXT("ColdBrew"), TEXT("Static_Ox"), TEXT("Tarmac"),
+		TEXT("LowTide"), TEXT("Fennec22"), TEXT("OakAndAsh"), TEXT("Zero_Mile"), TEXT("RustBucket"),
+		TEXT("Paper_Crane"), TEXT("Driftwood"), TEXT("MudLark"), TEXT("Sixgill"), TEXT("BlueFuse"),
+	};
+
+	/** The callsigns in a fresh random order; a name repeats (with a number) only past the end of the list. */
+	TArray<FString> DealBotCallsigns(int32 Count)
+	{
+		TArray<int32> Order;
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(BotCallsigns); ++Index)
+		{
+			Order.Add(Index);
+		}
+		for (int32 Index = Order.Num() - 1; Index > 0; --Index)
+		{
+			Order.Swap(Index, FMath::RandRange(0, Index));
+		}
+		TArray<FString> Names;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const int32 Round = Index / Order.Num();
+			const FString Base = BotCallsigns[Order[Index % Order.Num()]];
+			Names.Add(Round == 0 ? Base : FString::Printf(TEXT("%s%d"), *Base, Round + 1));
+		}
+		return Names;
+	}
+
 	FItemGrant MakeGrant(TSubclassOf<UItemDefinition> Item, int32 Count)
 	{
 		FItemGrant Grant;
@@ -507,6 +540,7 @@ void AIronveilGameMode::SpawnBots()
 	}
 
 	const int32 BotsToSpawn = CalculateBotCount();
+	const TArray<FString> BotNames = DealBotCallsigns(BotsToSpawn);
 
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -522,7 +556,7 @@ void AIronveilGameMode::SpawnBots()
 
 		if (APlayerState* BotPlayerState = Bot->PlayerState)
 		{
-			BotPlayerState->SetPlayerName(FString::Printf(TEXT("Bot %d"), Index + 1));
+			BotPlayerState->SetPlayerName(BotNames[Index]);
 		}
 		Bot->SetSkill(BotSkill);
 		RegisterParticipant(Bot, ChooseTeam(/*bHuman*/ false));

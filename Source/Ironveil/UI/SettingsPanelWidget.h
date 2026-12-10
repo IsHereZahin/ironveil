@@ -24,6 +24,8 @@ class IRONVEIL_API USettingsPanelWidget : public UUserWidget
 
 public:
 	void SetSettings(const FIronveilControlSettings& Settings, bool bShowTouchOptions);
+	/** The line under the panel's title: where the settings are kept, and whether the match goes on meanwhile. */
+	void SetNote(const FText& Note);
 
 	FOnControlSettingsChanged OnChanged;
 	FSimpleMulticastDelegate OnDone;
@@ -116,6 +118,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> DoneButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> CloseButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> NoteText;
 
 	FIronveilControlSettings Current;
 	/** Set while values are pushed into the sliders, so that does not count as the player changing them. */

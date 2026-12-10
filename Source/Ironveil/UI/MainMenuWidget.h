@@ -61,7 +61,7 @@ enum class ELobbyFeature : uint8
 	Friends,
 	Squad,
 	Ranked,
-	ClashSquad,
+	IronRounds,
 	Training,
 	/** Not a feature: the map and mode are locked while a match search runs. */
 	SearchLocked
@@ -303,6 +303,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USettingsPanelWidget> SettingsPanel;
+
+	/** The settings panel in the corner brackets the other lobby dialogs wear; this is what opens and closes. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> SettingsFrame;
 
 	/** The Select Mode panel's map cards and mode rows, with the rows' radio marks and player counts. */
 	UPROPERTY(Transient)

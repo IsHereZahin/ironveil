@@ -142,6 +142,10 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Backdrop;
 
+	/** The band across the screen behind the menu, settings and results. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> SheetBand;
+
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> TitleText;
 

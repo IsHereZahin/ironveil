@@ -417,9 +417,13 @@ void UFullMapWidget::BuildLayout()
 	UHorizontalBox* Legend = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Legend->AddChildToHorizontalBox(MakeIcon(WidgetTree, ArrowGlyph, 24.f, AccentColor))->SetVerticalAlignment(VAlign_Center);
 	Legend->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("LegendYou", "You"), ETextStyle::Label))->SetPadding(FMargin(8.f, 0.f, 22.f, 0.f));
+	UHorizontalBox* Team = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	UWidget* LegendDot = IronveilUIStyle::MakeImage(WidgetTree, EIronveilUITexture::SoftDisc, FVector2D(16.f), TeammateColor);
-	Legend->AddChildToHorizontalBox(LegendDot)->SetVerticalAlignment(VAlign_Center);
-	Legend->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("LegendTeam", "Teammates"), ETextStyle::Label))->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
+	Team->AddChildToHorizontalBox(LegendDot)->SetVerticalAlignment(VAlign_Center);
+	Team->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("LegendTeam", "Teammates"), ETextStyle::Label))->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
+	Legend->AddChildToHorizontalBox(Team)->SetVerticalAlignment(VAlign_Center);
+	Team->SetVisibility(ESlateVisibility::Collapsed);
+	TeamLegend = Team;
 	Side->AddChildToVerticalBox(Legend)->SetPadding(FMargin(0.f, 26.f, 0.f, 0.f));
 	AddToCanvas(Safe, Side, FAnchors(0.f, 0.f), FVector2D(0.f, 0.f), FVector2D(48.f, 48.f));
 
@@ -571,6 +575,10 @@ void UFullMapWidget::Refresh(const FMapView& View)
 				DotSlot->SetPosition(ToMap(View.Teammates[Index]));
 			}
 		}
+	}
+	if (TeamLegend)
+	{
+		TeamLegend->SetVisibility(View.Teammates.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	}
 	const FText Grid = GridName(ToMap(View.PlayerLocation) / FullMapSize);
 	WhereText->SetText(View.PlaceName.IsEmpty()

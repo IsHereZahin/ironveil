@@ -892,7 +892,7 @@ void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 		}
 		else
 		{
-			InspectTeamText->SetText(Data.bSpectatingTeammate ? LOCTEXT("InspectTeamWaiting", "Team details arriving") : LOCTEXT("InspectHidden", "Supplies and ammunition are not visible"));
+			InspectTeamText->SetText(Data.bSpectatingTeammate ? LOCTEXT("InspectTeamWaiting", "Team details arriving") : LOCTEXT("InspectHidden", "Enemy loadout hidden"));
 			InspectTeamText->SetColorAndOpacity(FSlateColor(MutedTextColor));
 		}
 	}
