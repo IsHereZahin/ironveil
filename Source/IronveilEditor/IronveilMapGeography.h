@@ -223,6 +223,12 @@ public:
 	static bool IsPaddy(const FVector2D& Metres);
 	/** The paddy fields (map metres). */
 	static TArray<FBox2D> GetPaddyFields();
+	/** The plot of the west field already harvested (map metres): stubble and the straw stack, no standing grain. */
+	static FBox2D GetHarvestedPlot();
+	/** Where the earth bunds between a field's plots run across one of its axes (From and To are its edges). */
+	static TArray<double> PaddyBundLines(double From, double To);
+	/** How far a point in a field is from the nearest bund's middle (metres); very large outside the fields. */
+	static double PaddyBundGap(const FVector2D& Metres);
 	/** How strongly a place's rectangle (with feathered edges) covers a point, 0..1. */
 	static double RectangleWeight(const FVector2D& Metres, const FVector2D& Center, const FVector2D& HalfSize, double Feather);
 

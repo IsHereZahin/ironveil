@@ -218,12 +218,18 @@ namespace
 		FVector2D Max;
 	};
 
-	/** Paddy fields (map metres): two small fields of rice, each beside the farm that works it, south of the village and
-	 * below the tea slopes. */
+	/** The fields (map metres): two small fields of ripe grain, each beside the farm that works it, south of the village
+	 * and below the tea slopes. */
 	const FPaddy PaddyFields[] = {
 		{ { 430.0, 935.0 }, { 485.0, 985.0 } },
 		{ { 1030.0, 975.0 }, { 1078.0, 1005.0 } },
 	};
+
+	/** The plot of the west field already cut (between its bunds, nearest the farms south of it), its straw stacked. */
+	const FPaddy HarvestedPlot = { { 430.0, 935.0 }, { 460.0, 965.0 } };
+
+	/** The bunds between a field's plots run every 30 m from its west and south edges, and along its far edges. */
+	constexpr double BundSpacing = 30.0;
 
 	/** The shift of the place being built (FIronveilMapGeography::FScopedShift); zero for everything else. */
 	FVector2D GMapPlaceShift = FVector2D::ZeroVector;
@@ -848,6 +854,43 @@ TArray<FBox2D> FIronveilMapGeography::GetPaddyFields()
 		Fields.Add(FBox2D(Field.Min, Field.Max));
 	}
 	return Fields;
+}
+
+FBox2D FIronveilMapGeography::GetHarvestedPlot()
+{
+	return FBox2D(HarvestedPlot.Min, HarvestedPlot.Max);
+}
+
+TArray<double> FIronveilMapGeography::PaddyBundLines(double From, double To)
+{
+	TArray<double> Lines;
+	for (double At = From; At < To - BundSpacing * 0.2; At += BundSpacing)
+	{
+		Lines.Add(At);
+	}
+	Lines.Add(To);
+	return Lines;
+}
+
+double FIronveilMapGeography::PaddyBundGap(const FVector2D& Metres)
+{
+	double Gap = TNumericLimits<double>::Max();
+	for (const FPaddy& Field : PaddyFields)
+	{
+		if (Metres.X < Field.Min.X || Metres.X > Field.Max.X || Metres.Y < Field.Min.Y || Metres.Y > Field.Max.Y)
+		{
+			continue;
+		}
+		for (const double X : PaddyBundLines(Field.Min.X, Field.Max.X))
+		{
+			Gap = FMath::Min(Gap, FMath::Abs(Metres.X - X));
+		}
+		for (const double Y : PaddyBundLines(Field.Min.Y, Field.Max.Y))
+		{
+			Gap = FMath::Min(Gap, FMath::Abs(Metres.Y - Y));
+		}
+	}
+	return Gap;
 }
 
 double FIronveilMapGeography::SwampWeight(const FVector2D& Map, double Feather)

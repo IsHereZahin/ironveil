@@ -589,8 +589,8 @@ namespace IronveilMapBuild
 	/** A flagpole Height cm tall at the frame's origin, its flag of FlagLook flying toward local -Y. */
 	void FlagPole(FIronveilMapKit& Kit, const FMapFrame& At, float Height, EMapSurface FlagLook);
 	/**
-	 * The map's haystack, Size cm across, standing on Ground (world): its mound, its shoulder and the pole through its
-	 * top. False when the map already has it.
+	 * The map's straw stack (EMapMesh::StrawStack), about Size cm across, standing on Ground (world). False when the map
+	 * already has it.
 	 */
 	bool Haystack(FIronveilMapKit& Kit, const FVector& Ground, float Size);
 	/** The map's hand-pumped tube well on its little concrete apron, on Ground (world); one on the map. */

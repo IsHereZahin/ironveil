@@ -29,7 +29,7 @@ namespace
 	TAutoConsoleVariable<int32> CVarGroundCover(
 		TEXT("ironveil.GroundCover"),
 		1,
-		TEXT("Draw grass, flowers and reeds round the player (1) or not (0)."));
+		TEXT("Draw grass, flowers and grain round the player (1) or not (0)."));
 
 	TAutoConsoleVariable<float> CVarGroundCoverDensity(
 		TEXT("ironveil.GroundCoverDensity"),
@@ -39,7 +39,7 @@ namespace
 	TAutoConsoleVariable<float> CVarGroundCoverDistance(
 		TEXT("ironveil.GroundCoverDistance"),
 		DefaultGroundCoverDistance,
-		TEXT("How far ground cover is drawn, as a fraction of each kind's own distance (tall grass and reeds, which hide players, never less than their full distance)."));
+		TEXT("How far ground cover is drawn, as a fraction of each kind's own distance (tall grass and grain, which hide players, never less than their full distance)."));
 
 	TAutoConsoleVariable<int32> CVarGroundCoverStats(
 		TEXT("ironveil.GroundCoverStats"),
@@ -78,7 +78,7 @@ namespace
 	constexpr float MaxLean = 7.f;
 	/** Grass kinds that hide a player lying in them: drawn as far on every platform, so nobody sees what others cannot. */
 	constexpr int32 TallGrassChannel = 1;
-	constexpr int32 ReedsChannel = 3;
+	constexpr int32 GrainChannel = 3;
 
 	const FName FadeStartParameter(TEXT("FadeStart"));
 	const FName FadeEndParameter(TEXT("FadeEnd"));
@@ -186,7 +186,7 @@ void AIronveilGroundCover::Tick(float DeltaSeconds)
 	{
 		const FIronveilGroundCoverKind& Kind = Kinds[KindIndex];
 		FKindState& State = States[KindIndex];
-		const bool bConceals = Kind.Channel == TallGrassChannel || Kind.Channel == ReedsChannel;
+		const bool bConceals = Kind.Channel == TallGrassChannel || Kind.Channel == GrainChannel;
 		const float Radius = Kind.Distance * (bConceals && DistanceScale > 0.f ? FMath::Max(DistanceScale, 1.f) : DistanceScale);
 		if (!FMath::IsNearlyEqual(Radius, State.Radius) || !FMath::IsNearlyEqual(DensityScale, State.Density))
 		{

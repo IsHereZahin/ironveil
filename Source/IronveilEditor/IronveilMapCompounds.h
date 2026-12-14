@@ -23,7 +23,7 @@ namespace IronveilMapCompounds
 {
 	void Build(FIronveilMapKit& Kit);
 
-	/** The raised earth paths between every paddy field's plots. */
+	/** The raised earth bunds between every field's plots, and the straw stack on the west field's harvested plot. */
 	void BuildPaddyPaths(FIronveilMapKit& Kit);
 	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */
 	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);

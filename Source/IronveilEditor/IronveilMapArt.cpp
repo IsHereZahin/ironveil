@@ -4,8 +4,10 @@
 #include "Engine/Texture2D.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapFoliage.h"
+#include "IronveilMapGeography.h"
 #include "IronveilMapMaterialGraph.h"
 #include "IronveilMapPhotos.h"
+#include "IronveilMapProps.h"
 #include "IronveilMeshBuilder.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -34,6 +36,22 @@ namespace
 		const float FX = FMath::SmoothStep(0.f, 1.f, X - IX);
 		const float FY = FMath::SmoothStep(0.f, 1.f, Y - IY);
 		auto At = [&](int32 CX, int32 CY) { return Hash2(((CX % Period) + Period) % Period, ((CY % Period) + Period) % Period, Seed); };
+		return FMath::Lerp(FMath::Lerp(At(IX, IY), At(IX + 1, IY), FX), FMath::Lerp(At(IX, IY + 1), At(IX + 1, IY + 1), FX), FY);
+	}
+
+	/**
+	 * Value noise 0..1 stretched one way: CellsX cells across the texture and CellsY down it, wrapping each way, for
+	 * features long in one direction (strands of straw).
+	 */
+	float StreakNoise(float U, float V, int32 CellsX, int32 CellsY, int32 Seed)
+	{
+		const float X = U * CellsX;
+		const float Y = V * CellsY;
+		const int32 IX = FMath::FloorToInt(X);
+		const int32 IY = FMath::FloorToInt(Y);
+		const float FX = FMath::SmoothStep(0.f, 1.f, X - IX);
+		const float FY = FMath::SmoothStep(0.f, 1.f, Y - IY);
+		auto At = [&](int32 CX, int32 CY) { return Hash2(((CX % CellsX) + CellsX) % CellsX, ((CY % CellsY) + CellsY) % CellsY, Seed); };
 		return FMath::Lerp(FMath::Lerp(At(IX, IY), At(IX + 1, IY), FX), FMath::Lerp(At(IX, IY + 1), At(IX + 1, IY + 1), FX), FY);
 	}
 
@@ -74,6 +92,10 @@ namespace
 	{
 		return FMath::Lerp(A, B, FMath::Clamp(Alpha, 0.f, 1.f));
 	}
+
+	/** The rocks' vertex shading (a multiplier on their texture): under a rock, and over its whole far LOD. */
+	const FLinearColor RockUnderside(0.55f, 0.54f, 0.52f);
+	const FLinearColor RockAverage(0.82f, 0.81f, 0.8f);
 
 	// ---------------------------------------------------------------------------------------------------------------
 	// The tiling textures. Each covers the tile size its material uses (noted per texture), so features are true to size.
@@ -122,15 +144,40 @@ namespace
 		return Mix(Color, FLinearColor(0.05f, 0.06f, 0.06f), Puddle * 0.7f);
 	}
 
-	/** 4 m: rows of paddy shoots over wet earth. */
+	/**
+	 * 4 m: a ripe grain field from above (2026-12-14, the user's reference field): pale straw in drill rows 25 cm apart
+	 * over dry earth, the rows wavering, the cut stalks in each a fine speckle, loose straw lying about and bare earth
+	 * showing in soft patches; under the standing grain, and the stubble of the cut plot.
+	 */
 	FLinearColor FieldPixel(float U, float V)
 	{
-		const float Row = FMath::Fmod(U * 16.f, 1.f);
-		const float Clump = FMath::Fmod(V * 16.f + TileNoise(U * 16.f, V * 4.f, 16, 51) * 0.5f, 1.f);
-		const float Shoot = (1.f - FMath::SmoothStep(0.25f, 0.45f, FMath::Abs(Row - 0.5f))) * (0.6f + 0.4f * FMath::Sin(Clump * PI));
-		const FLinearColor Ground = Mix(FLinearColor(0.07f, 0.07f, 0.04f), FLinearColor(0.1f, 0.11f, 0.06f), TileFbm(U, V, 4, 3, 52));
-		const FLinearColor Green = Mix(FLinearColor(0.12f, 0.26f, 0.04f), FLinearColor(0.22f, 0.34f, 0.06f), TileFbm(U, V, 3, 3, 53));
-		return Mix(Ground, Green, Shoot);
+		const float Wobble = (TileFbm(U, V, 8, 2, 55) - 0.5f) * 0.25f;
+		const float Row = FMath::Fmod(U * 16.f + Wobble, 1.f);
+		const float InRow = 1.f - FMath::SmoothStep(0.15f, 0.45f, FMath::Abs(Row - 0.5f));
+		const float Stalks = TileNoise(U * 256.f, V * 256.f, 256, 51);
+		const float Loose = StreakNoise(U, V, 48, 192, 57);
+		const float Straw = FMath::Clamp(InRow * (0.4f + 0.6f * Stalks) * 0.65f + 0.25f * Loose + 0.1f * Stalks, 0.f, 1.f);
+		const float Bare = FMath::SmoothStep(0.6f, 0.76f, TileFbm(U, V, 3, 3, 58));
+		const FLinearColor Earth = Mix(FLinearColor(0.12f, 0.085f, 0.045f), FLinearColor(0.17f, 0.12f, 0.065f), TileFbm(U, V, 4, 3, 52));
+		const FLinearColor Gold = Mix(FLinearColor(0.28f, 0.21f, 0.09f), FLinearColor(0.4f, 0.31f, 0.14f), TileFbm(U, V, 3, 3, 53));
+		return Mix(Mix(Earth, Gold, 0.3f + 0.7f * Straw), Earth, Bare * 0.5f);
+	}
+
+	/**
+	 * 1.6 m: stacked straw, its stalks hanging down the sides in strands (the surface material runs V down a wall): old
+	 * gold and brown, dark in the gaps between strands, greyed in patches where the weather has bleached the outer stalks.
+	 */
+	FLinearColor StrawPixel(float U, float V)
+	{
+		const float Warp = TileFbm(U, V, 6, 2, 61) - 0.5f;
+		const float Strand = StreakNoise(U + Warp * 0.04f, V, 120, 8, 62);
+		const float Fine = StreakNoise(U + Warp * 0.03f, V, 256, 20, 63);
+		const float Fibre = Strand * 0.6f + Fine * 0.4f;
+		const float Gap = 1.f - FMath::SmoothStep(0.12f, 0.38f, Fibre);
+		const float Bleached = FMath::SmoothStep(0.52f, 0.72f, TileFbm(U, V, 5, 3, 64));
+		FLinearColor Color = Mix(FLinearColor(0.2f, 0.135f, 0.045f), FLinearColor(0.42f, 0.31f, 0.12f), Fibre);
+		Color = Mix(Color, FLinearColor(0.27f, 0.25f, 0.2f), Bleached * 0.55f);
+		return Mix(Color, FLinearColor(0.05f, 0.035f, 0.015f), Gap * 0.85f);
 	}
 
 	/** 1 m: red bricks 25 x 7 cm in running bond, with mortar. */
@@ -398,8 +445,10 @@ namespace
 	}
 
 	/**
-	 * M_BD_Surface: Pattern projected along the face's main axis at TileSize, times Tint and the macro variation. Walls
-	 * take (horizontal, -height) so rows run level; floors and roofs take world X and Y.
+	 * M_BD_Surface: Pattern projected along the face's main axis at TileSize, times Tint, the vertex colours and the macro
+	 * variation. Walls take (horizontal, -height) so rows run level; floors and roofs take world X and Y. The vertex
+	 * colours carry a modelled prop's shading (IronveilMapProps: darker in its hollows and where it meets the ground);
+	 * plain parts are white, so it changes nothing on them.
 	 */
 	UMaterial* MakeSurfaceMaterial(UTexture2D* DefaultPattern, UTexture2D* Macro)
 	{
@@ -421,7 +470,8 @@ namespace
 		const FPin Wall = Graph.Lerp(FacingY, FacingX, Graph.Step(NY, NX));
 		const FPin UV = Graph.Lerp(Wall, Graph.Mask(Position, true, true), Graph.Step(Graph.Max(NX, NY), NZ));
 		const FPin Pattern = Graph.TextureParameter(TEXT("Pattern"), DefaultPattern, UV);
-		const FPin Tinted = Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White));
+		const FPin Shading = Graph.Mask(Graph.VertexColor(), true, true, true);
+		const FPin Tinted = Graph.Mul(Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), Shading);
 		Graph.Output(Graph.Mul(Tinted, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
 		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), MP_Roughness);
 		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
@@ -448,12 +498,14 @@ namespace
 	const FLinearColor TerrainGrassTint(0.44f, 0.57f, 0.29f);
 	const FLinearColor TerrainDirtTint(0.74f, 0.57f, 0.41f);
 	const FLinearColor TerrainRockTint(0.5f, 0.46f, 0.4f);
+	/** The ripe grain's gold as a mass seen from afar (linear: the ears' and stalks' vertex colours, shaded). */
+	const FLinearColor TerrainCropTint(0.2f, 0.14f, 0.037f);
 
 	/**
 	 * M_BD_Terrain, seen from above in 4 m tiles: grass (with patches of moss green over tens of metres against the
-	 * repetition), overlaid by paddy (vertex alpha), dirt (red), rock where the ground is steep, mud (blue) and sand
-	 * (green); normal maps for the grass, the dirt and the rock. Eleven textures, so phones' sampler limit holds with
-	 * the renderer's own shadow and sky textures.
+	 * repetition), overlaid by the fields' stubble (vertex alpha; the crop's gold far off), dirt (red), rock where the
+	 * ground is steep, mud (blue) and sand (green); normal maps for the grass, the dirt and the rock. Eleven textures, so
+	 * phones' sampler limit holds with the renderer's own shadow and sky textures.
 	 */
 	UMaterial* MakeTerrainMaterial(const FTerrainLayers& Layers)
 	{
@@ -481,8 +533,30 @@ namespace
 		const FPin RockShare = Graph.Add(Graph.Scalar(0.25f), Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(RockPatches, Graph.Scalar(0.32f)), Graph.Scalar(3.f))), Graph.Scalar(0.75f)));
 		const FPin Steep = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Scalar(0.88f), Graph.Mask(Graph.VertexNormal(), false, false, true)), Graph.Scalar(8.f))), RockShare);
 
+		// The fields: their stubble near by; past about 33 m, where the grain on them starts shrinking away (gone at 55 m),
+		// the ground turns the crop's gold, so from a rise or the air the standing crop still shows. The harvested plot keeps
+		// its stubble at every distance, so it stands out from the crop as it does close up.
+		FPin Field = Graph.Texture(Layers.Field, UV);
+		{
+			constexpr float NearSquared = 3300.f * 3300.f;
+			constexpr float FarSquared = 5500.f * 5500.f;
+			const FPin FromCamera = Graph.CameraRelativePosition();
+			const FPin Far = Graph.Saturate(Graph.Div(Graph.Sub(Graph.Dot(FromCamera, FromCamera), Graph.Scalar(NearSquared)), Graph.Scalar(FarSquared - NearSquared)));
+			const FBox2D Cut = FIronveilMapGeography::GetHarvestedPlot().ExpandBy(0.3);
+			const FVector2D CornerA = FIronveilMapGeography::ToWorld2D(Cut.Min);
+			const FVector2D CornerB = FIronveilMapGeography::ToWorld2D(Cut.Max);
+			const FPin WorldX = Graph.Mask(Graph.WorldPosition(), true, false);
+			const FPin WorldY = Graph.Mask(Graph.WorldPosition(), false, true);
+			auto Between = [&](const FPin& Value, double A, double B)
+			{
+				return Graph.Mul(Graph.Step(Graph.Scalar(static_cast<float>(FMath::Min(A, B))), Value), Graph.Step(Value, Graph.Scalar(static_cast<float>(FMath::Max(A, B)))));
+			};
+			const FPin InCut = Graph.Mul(Between(WorldX, CornerA.X, CornerB.X), Between(WorldY, CornerA.Y, CornerB.Y));
+			const FPin Crop = Graph.Mul(Graph.Mul(Far, Graph.OneMinus(InCut)), Graph.Scalar(0.85f));
+			Field = Graph.Lerp(Field, Graph.Color(TerrainCropTint), Crop);
+		}
 		FPin Ground = Grass;
-		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Field, UV), { Weights.Expression, 4 });
+		Ground = Graph.Lerp(Ground, Field, { Weights.Expression, 4 });
 		Ground = Graph.Lerp(Ground, Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), DirtWeight);
 		{
 			// Rock faces are seen from the side, so the rock is laid on them from the side: along world X on faces
@@ -1545,6 +1619,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* DrawnWood = SaveTexture(TEXT("T_BD_Wood"), Size, Draw(Size, WoodPixel), true, false, true);
 	UTexture2D* Asphalt = SaveTexture(TEXT("T_BD_Asphalt"), Size, Draw(Size, AsphaltPixel), true, false, true);
 	UTexture2D* Container = SaveTexture(TEXT("T_BD_Container"), Size, Draw(Size, ContainerPixel), true, false, true);
+	UTexture2D* Straw = SaveTexture(TEXT("T_BD_Straw"), Size, Draw(Size, StrawPixel), true, false, true);
 	UTexture2D* RoofTile = SaveTexture(TEXT("T_BD_RoofTile"), Size, Draw(Size, [](float U, float V) { return RoofTilePixel(U, V, false); }), true, false, true);
 	UTexture2D* RoofTileTurned = SaveTexture(TEXT("T_BD_RoofTileTurned"), Size, Draw(Size, [](float U, float V) { return RoofTilePixel(U, V, true); }), true, false, true);
 	UTexture2D* Slate = SaveTexture(TEXT("T_BD_Slate"), Size, Draw(Size, [](float U, float V) { return SlatePixel(U, V, false); }), true, false, true);
@@ -1555,7 +1630,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
 	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Asphalt && Container && Macro && WaterNormals
-		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned;
+		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw;
 	if (!bTextures || !WaterMask)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("Bengal Delta art: a texture could not be made."));
@@ -1658,6 +1733,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PaintRed, TEXT("PaintRed"), PhotoWood, FLinearColor(0.5f, 0.07f, 0.05f), 150.f, 0.6f, 0.f },
 		// The weathered photograph, dark and green: the tides' stain on a jetty's columns.
 		{ EMapSurface::ConcreteTidal, TEXT("ConcreteTidal"), PhotoGrime, FLinearColor(0.27f, 0.29f, 0.23f), 300.f, 0.92f, 0.f },
+		{ EMapSurface::Straw, TEXT("Straw"), Straw, FLinearColor::White, 160.f, 0.95f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
@@ -1732,12 +1808,13 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	bOk &= IronveilMapFoliage::BuildGroundCover(Macro, Out.GroundCover);
 	{
 		FIronveilMeshBuilder Rock;
+		// The vertex colours shade the rock texture (M_BD_Surface multiplies them in): darker underneath, full on top.
 		Rock.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 2, 0.3f, 77, [](const FVector3f& Direction)
 		{
-			return Mix(FLinearColor(0.1f, 0.095f, 0.085f), FLinearColor(0.22f, 0.21f, 0.19f), Direction.Z * 0.5f + 0.5f);
+			return Mix(RockUnderside, FLinearColor::White, Direction.Z * 0.5f + 0.5f);
 		});
 		FIronveilMeshBuilder Low;
-		Low.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 1, 0.3f, 77, [](const FVector3f&) { return FLinearColor(0.16f, 0.15f, 0.13f); });
+		Low.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 1, 0.3f, 77, [](const FVector3f&) { return RockAverage; });
 		Out.Meshes[static_cast<int32>(EMapMesh::Rock)] = SaveMesh(TEXT("SM_BD_Rock"), Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
 		bOk &= Out.Mesh(EMapMesh::Rock) != nullptr;
 	}
@@ -1751,11 +1828,11 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		};
 		for (const FRockShape& Shape : Shapes)
 		{
-			auto Shade = [](const FVector3f& Direction) { return Mix(FLinearColor(0.1f, 0.095f, 0.085f), FLinearColor(0.22f, 0.21f, 0.19f), Direction.Z * 0.5f + 0.5f); };
+			auto Shade = [](const FVector3f& Direction) { return Mix(RockUnderside, FLinearColor::White, Direction.Z * 0.5f + 0.5f); };
 			FIronveilMeshBuilder Rock;
 			Rock.AddBlob(0, Shape.Center, Shape.Radii, 2, Shape.Roughness, Shape.Seed, Shade);
 			FIronveilMeshBuilder Low;
-			Low.AddBlob(0, Shape.Center, Shape.Radii, 1, Shape.Roughness, Shape.Seed, [](const FVector3f&) { return FLinearColor(0.16f, 0.15f, 0.13f); });
+			Low.AddBlob(0, Shape.Center, Shape.Radii, 1, Shape.Roughness, Shape.Seed, [](const FVector3f&) { return RockAverage; });
 			Out.Meshes[static_cast<int32>(Shape.Kind)] = SaveMesh(Shape.Name, Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
 			bOk &= Out.Mesh(Shape.Kind) != nullptr;
 		}
@@ -1924,5 +2001,6 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Out.Meshes[static_cast<int32>(EMapMesh::Umbrella)] = SaveMesh(TEXT("SM_BD_Umbrella"), Umbrella, nullptr, Out.Foliage, EIronveilMeshCollision::None);
 		bOk &= Out.Mesh(EMapMesh::Umbrella) != nullptr;
 	}
+	bOk &= IronveilMapProps::Build(Out);
 	return bOk;
 }

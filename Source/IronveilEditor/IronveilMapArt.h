@@ -75,6 +75,8 @@ enum class EMapSurface : uint8
 	 * the stair's foot (ConcreteDark stays clean inland).
 	 */
 	ConcreteTidal,
+	/** Stacked straw, golden with grey weathered stalks, its strands hanging down the sides: the field's straw stack. */
+	Straw,
 	Count
 };
 
@@ -170,6 +172,17 @@ enum class EMapMesh : uint8
 	Speedboat,
 	EngineBoat,
 	CountryBoat,
+	/**
+	 * The modelled props (IronveilMapProps), each shaped as the real thing is and shaded in its vertex colours. The straw
+	 * stack: straw built up round a bamboo pole, swelling out over a flared foot and drawn in to a capped top, about 3 m
+	 * across and 3.3 m tall at scale 1, its pole standing out of the top; its foot on the origin.
+	 */
+	StrawStack,
+	/**
+	 * An earth bund between a field's plots: a low ridge about 1.2 m across and 18 cm high, its top rounded and trodden,
+	 * IronveilMapProps::FieldBundLength along X centred on the origin (stretched along X to fit a run).
+	 */
+	FieldBund,
 	Count
 };
 
@@ -186,7 +199,7 @@ enum class EMapMesh : uint8
  *   M_BD_RoadPaved (asphalt with painted edge and centre lines) and M_BD_RoadTrack (packed earth, ruts, grass between);
  * - meshes: a unit cube and cylinder for instanced building parts, a brick-kiln chimney, rocks, ship hulls (one cut
  *   open to fight inside), three small boats, a beach umbrella and a concrete railing's panel, post and rail; the plants
- *   and ground cover come from IronveilMapFoliage.
+ *   and ground cover come from IronveilMapFoliage, the modelled props from IronveilMapProps.
  */
 namespace IronveilMapArt
 {

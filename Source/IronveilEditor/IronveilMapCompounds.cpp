@@ -6,6 +6,7 @@
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
+#include "IronveilMapProps.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of
 // the same names in their anonymous namespaces.
@@ -539,33 +540,46 @@ namespace IronveilMapCompoundsDetail
 
 void IronveilMapCompounds::BuildPaddyPaths(FIronveilMapKit& Kit)
 {
-	// Raised earth paths every 30 m each way, on which the farmers walk the fields.
+	// Raised earth bunds between the plots, every 30 m each way and round the far edges, on which the farmers walk; each
+	// run laid in equal pieces of about a bund's length (the bund stretched to fit), so none overshoots its field and
+	// each follows the ground. A run along the map's north (world X) is turned 0, along its east 90.
+	auto Run = [&Kit](const FVector2D& From, const FVector2D& To)
+	{
+		const double Length = FVector2D::Distance(From, To) * 100.0;
+		const int32 Pieces = FMath::Max(1, FMath::RoundToInt(Length / IronveilMapProps::FieldBundLength));
+		const FVector2D Step = (To - From) / Pieces;
+		const float Yaw = FMath::Abs(Step.Y) > FMath::Abs(Step.X) ? 0.f : 90.f;
+		const float Stretch = static_cast<float>(Length / Pieces / IronveilMapProps::FieldBundLength);
+		for (int32 Index = 0; Index < Pieces; ++Index)
+		{
+			const FVector2D P = From + Step * (Index + 0.5);
+			if (!Kit.Geography.IsWater(P, 10.f) && Kit.Geography.RoadDistance(P) > 1.0)
+			{
+				Kit.Mesh(EMapMesh::FieldBund, FTransform(FRotator(0.f, Yaw, 0.f), Kit.Geography.GroundAt(P, -2.f), FVector(Stretch, 1.f, 1.f)), EMapCollision::None, EMapCull::Small);
+			}
+		}
+	};
 	for (const FBox2D& Field : FIronveilMapGeography::GetPaddyFields())
 	{
-		for (double X = Field.Min.X; X <= Field.Max.X + 0.1; X += 30.0)
+		// Bunds along Y lie at fixed X (world Y) and run the field's length, the others across it.
+		for (const double X : FIronveilMapGeography::PaddyBundLines(Field.Min.X, Field.Max.X))
 		{
-			for (double Y = Field.Min.Y; Y < Field.Max.Y; Y += 10.0)
-			{
-				const FVector2D P(X, Y + 5.0);
-				if (!Kit.Geography.IsWater(P, 10.f) && Kit.Geography.RoadDistance(P) > 1.0)
-				{
-					Kit.Box(EMapSurface::Earth, Kit.Geography.GroundAt(P, 10.f), FVector(1000.f, 60.f, 40.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-				}
-			}
+			Run(FVector2D(X, Field.Min.Y), FVector2D(X, Field.Max.Y));
 		}
-		for (double Y = Field.Min.Y; Y <= Field.Max.Y + 0.1; Y += 30.0)
+		for (const double Y : FIronveilMapGeography::PaddyBundLines(Field.Min.Y, Field.Max.Y))
 		{
-			for (double X = Field.Min.X; X < Field.Max.X; X += 10.0)
-			{
-				const FVector2D P(X + 5.0, Y);
-				if (!Kit.Geography.IsWater(P, 10.f) && Kit.Geography.RoadDistance(P) > 1.0)
-				{
-					Kit.Box(EMapSurface::Earth, Kit.Geography.GroundAt(P, 10.f), FVector(60.f, 1000.f, 40.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-				}
-			}
+			Run(FVector2D(Field.Min.X, Y), FVector2D(Field.Max.X, Y));
 		}
-		// The field itself stays open: no trees and no scattered cover on the young rice.
+		// The field itself stays open: no trees and no scattered cover in the standing grain.
 		Kit.Reserve(Field.GetCenter(), Field.GetExtent(), 90.f, 0.0);
+	}
+	// The cut plot's straw, stacked round its pole on the farms' side of the plot, as in the user's reference field
+	// (2026-12-14). Built before the farms and the village yards, so the map's one straw stack stands here.
+	const FBox2D Plot = FIronveilMapGeography::GetHarvestedPlot();
+	const FVector2D StackAt(Plot.Min.X + 10.0, Plot.Min.Y + 9.0);
+	if (IronveilMapBuild::Haystack(Kit, Kit.Geography.GroundAt(StackAt, -12.f), 330.f))
+	{
+		Kit.Marks.AddDot(StackAt, 1.7f, FLinearColor(0.7f, 0.62f, 0.4f));
 	}
 }
 

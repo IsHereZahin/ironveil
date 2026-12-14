@@ -21,7 +21,7 @@ class UTexture2D;
  * - each tree grown from its design: trunk, limbs and branches as continuous tubes, rounded masses of leaf clusters
  *   on the branch ends lit as masses, four LODs from one plan.
  *
- * The ground cover (here): M_BD_Grass and the clumps (short grass, tall grass, flowers, reeds) scattered at run time by
+ * The ground cover (here): M_BD_Grass and the clumps (short grass, tall grass, flowers, grain) scattered at run time by
  * AIronveilGroundCover, and the cover map of where each grows (meadows, banks, field edges, dunes, round trees; never on
  * worked ground). Bark, leaves and grass all sway in one wind; each grass clump shrinks into its root at the edge of
  * its ring round the player.
@@ -34,7 +34,8 @@ namespace IronveilMapFoliage
 		Grass,
 		TallGrass,
 		Flowers,
-		Reeds,
+		/** Ripe grain in the fields. */
+		Grain,
 		Count
 	};
 

@@ -93,9 +93,14 @@ namespace
 	// One level of detail each: a farther, lighter clump with fewer blades would visibly thin the grass in patches as
 	// the player moves, and the clumps shrink away into the ground before they are small enough to need one.
 
-	/** One blade from Base, leaning along Bend as it rises; Segments quads tapering to a point. */
+	/**
+	 * One blade from Base, leaning along Bend as it rises; Segments quads tapering to a point. Its vertex alpha (how far
+	 * the wind moves it) runs from SwayRoot at its root to 1 at its tip: 0 for a blade out of the ground, 1 for a head or
+	 * an ear on the tip of its stalk, so it sways with the stalk instead of hanging still while the stalk moves under it.
+	 * With TipWidth, it tapers no narrower than that and ends square instead of in a point (a stalk an ear sits on).
+	 */
 	void AddBlade(FIronveilMeshBuilder& Mesh, const FVector3f& Base, float Yaw, float Height, float Width, float Bend, int32 Segments,
-		const FLinearColor& Root, const FLinearColor& Tip)
+		const FLinearColor& Root, const FLinearColor& Tip, float SwayRoot = 0.f, float TipWidth = 0.f)
 	{
 		const FVector3f Facing(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
 		const FVector3f Across(-Facing.Y, Facing.X, 0.f);
@@ -108,14 +113,14 @@ namespace
 			const float T = static_cast<float>(Step) / Segments;
 			const FVector3f Spine = Base + FVector3f(0.f, 0.f, Height * T * (1.f - 0.25f * Bend * T)) + Facing * Bend * Height * T * T;
 			FLinearColor Color = FMath::Lerp(Root, Tip, T);
-			Color.A = T;
-			if (Step == Segments)
+			Color.A = FMath::Lerp(SwayRoot, 1.f, T);
+			if (Step == Segments && TipWidth <= 0.f)
 			{
 				const int32 Point = Mesh.AddVertex(Spine, Normal, Color);
 				Mesh.AddTriangle(0, PreviousLeft, PreviousRight, Point, Facing);
 				break;
 			}
-			const float Half = Width * 0.5f * FMath::Pow(1.f - T, 0.8f);
+			const float Half = FMath::Max(Width * 0.5f * FMath::Pow(1.f - T, 0.8f), TipWidth * 0.5f);
 			const int32 Left = Mesh.AddVertex(Spine - Across * Half, Normal, Color);
 			const int32 Right = Mesh.AddVertex(Spine + Across * Half, Normal, Color);
 			if (Step > 0)
@@ -172,7 +177,7 @@ namespace
 			const FVector3f Head = Base + FVector3f(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f) * 0.12f * Height + FVector3f(0.f, 0.f, Height * 0.97f);
 			for (int32 Side = 0; Side < 2; ++Side)
 			{
-				AddBlade(Mesh, Head - FVector3f(0.f, 0.f, 12.f), Yaw + Side * PI * 0.5f, 13.f, 1.3f, 0.f, 1, Straw, Scaled(Straw, 1.1f));
+				AddBlade(Mesh, Head - FVector3f(0.f, 0.f, 12.f), Yaw + Side * PI * 0.5f, 13.f, 1.3f, 0.f, 1, Straw, Scaled(Straw, 1.1f), 1.f);
 			}
 		}
 	}
@@ -210,38 +215,103 @@ namespace
 		}
 	}
 
-	void BuildReeds(FIronveilMeshBuilder& Mesh)
+	/**
+	 * A ripe ear of grain from Base, rising on from its stalk and nodding over along Yaw in one smooth arc (Droop 1 turns it
+	 * 120 degrees from upright, its tip pointing down past level): spindle-shaped, narrow where it leaves the stalk, fullest a third of the way along and drawn to a point,
+	 * darker at its root than at its tip; bearded with Awns fine hairs from its upper half, fanning out past its tip. So it
+	 * reads as a head of grain, not a flake. It sways with its stalk (vertex alpha 1 all along).
+	 */
+	void AddEar(FIronveilMeshBuilder& Mesh, FRandomStream& Random, const FVector3f& Base, float Yaw, float Length, float Width, float Droop, const FLinearColor& Color,
+		int32 Awns)
+	{
+		const FVector3f Facing(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
+		// Its width turned 40 degrees up from level, so it shows its shape from the side as well as from above.
+		const FVector3f Across = (FVector3f(-Facing.Y, Facing.X, 0.f) * 0.77f + FVector3f::UpVector * 0.64f).GetSafeNormal();
+		const FVector3f Normal = (FVector3f::UpVector * 0.75f + Facing * 0.25f).GetSafeNormal();
+		// An arc of Length turning Bend from upright: no corner where it leaves the stalk, none along it.
+		const float Bend = FMath::DegreesToRadians(120.f) * Droop;
+		const float Radius = Length / Bend;
+		auto SpineAt = [&](float T) { return Base + Facing * Radius * (1.f - FMath::Cos(Bend * T)) + FVector3f::UpVector * Radius * FMath::Sin(Bend * T); };
+		auto TangentAt = [&](float T) { return Facing * FMath::Sin(Bend * T) + FVector3f::UpVector * FMath::Cos(Bend * T); };
+		const FLinearColor Root = Scaled(Color, 0.72f);
+		constexpr int32 Segments = 4;
+		int32 PreviousLeft = INDEX_NONE;
+		int32 PreviousRight = INDEX_NONE;
+		for (int32 Step = 0; Step <= Segments; ++Step)
+		{
+			const float T = static_cast<float>(Step) / Segments;
+			const FVector3f Spine = SpineAt(T);
+			FLinearColor Shade = FMath::Lerp(Root, Color, T);
+			Shade.A = 1.f;
+			if (Step == Segments)
+			{
+				const int32 Point = Mesh.AddVertex(Spine, Normal, Shade);
+				Mesh.AddTriangle(0, PreviousLeft, PreviousRight, Point, Facing);
+				break;
+			}
+			const float Half = Width * 0.5f * FMath::Sin(PI * (0.08f + 0.92f * T));
+			const int32 Left = Mesh.AddVertex(Spine - Across * Half, Normal, Shade);
+			const int32 Right = Mesh.AddVertex(Spine + Across * Half, Normal, Shade);
+			if (Step > 0)
+			{
+				Mesh.AddQuad(0, PreviousLeft, PreviousRight, Right, Left, Facing);
+			}
+			PreviousLeft = Left;
+			PreviousRight = Right;
+		}
+		// The awns: each a hair 6 to 9 cm long from the ear's upper half, along the ear's line where it leaves it, fanned up
+		// to 20 degrees to either side and lifted a little, so the beard stands out past the tip.
+		FLinearColor Hair = Scaled(Color, 1.08f);
+		Hair.A = 1.f;
+		for (int32 Awn = 0; Awn < Awns; ++Awn)
+		{
+			const float T = 0.55f + 0.35f * (Awns > 1 ? static_cast<float>(Awn) / (Awns - 1) : 0.5f);
+			const FVector3f From = SpineAt(T);
+			const FVector3f Along = TangentAt(T);
+			const float Fan = FMath::DegreesToRadians(Random.FRandRange(-20.f, 20.f));
+			const FVector3f Turned(Along.X * FMath::Cos(Fan) - Along.Y * FMath::Sin(Fan), Along.X * FMath::Sin(Fan) + Along.Y * FMath::Cos(Fan), Along.Z);
+			const FVector3f Direction = (Turned + FVector3f(0.f, 0.f, 0.35f)).GetSafeNormal();
+			FVector3f Side = FVector3f::CrossProduct(Direction, FVector3f::UpVector);
+			Side = Side.SizeSquared() > 0.01f ? Side.GetSafeNormal() : FVector3f(-Facing.Y, Facing.X, 0.f);
+			const int32 Left = Mesh.AddVertex(From - Side * 0.2f, Normal, Hair);
+			const int32 Right = Mesh.AddVertex(From + Side * 0.2f, Normal, Hair);
+			const int32 End = Mesh.AddVertex(From + Direction * Random.FRandRange(6.f, 9.f), Normal, Hair);
+			Mesh.AddTriangle(0, Left, Right, End, Facing);
+		}
+	}
+
+	/**
+	 * Ripe grain, as in the user's reference field (2026-12-14): a stool of golden stalks about a metre tall, each with its
+	 * bearded ear nodding over at the top, and a few dry leaves round the foot. Thin and opaque; about 230 triangles a
+	 * clump, a field of it a little more than a meadow's short and long grass together.
+	 */
+	void BuildGrain(FIronveilMeshBuilder& Mesh)
 	{
 		FRandomStream Random(304);
-		const FLinearColor ReedRoot(0.03f, 0.04f, 0.015f);
-		const FLinearColor ReedTips[] = { { 0.11f, 0.16f, 0.04f }, { 0.15f, 0.17f, 0.05f }, { 0.08f, 0.13f, 0.03f } };
-		const int32 Blades = 14;
-		for (int32 Blade = 0; Blade < Blades; ++Blade)
+		const FLinearColor StalkRoot(0.19f, 0.15f, 0.06f);
+		const FLinearColor StalkTips[] = { { 0.46f, 0.34f, 0.11f }, { 0.42f, 0.3f, 0.095f }, { 0.49f, 0.37f, 0.14f } };
+		// About 12 per cent apart, so neighbouring ears differ.
+		const FLinearColor Ears[] = { { 0.51f, 0.37f, 0.12f }, { 0.45f, 0.32f, 0.1f }, { 0.57f, 0.42f, 0.16f } };
+		const int32 Stalks = 17;
+		for (int32 Stalk = 0; Stalk < Stalks; ++Stalk)
 		{
-			AddBlade(Mesh, ClumpPoint(Random, 30.f), Random.FRandRange(0.f, 2.f * PI), Random.FRandRange(120.f, 190.f), Random.FRandRange(2.4f, 3.4f),
-				Random.FRandRange(0.12f, 0.35f), 4, ReedRoot, ReedTips[Random.RandHelper(UE_ARRAY_COUNT(ReedTips))]);
+			const FVector3f Base = ClumpPoint(Random, 32.f);
+			const float Yaw = Random.FRandRange(0.f, 2.f * PI);
+			const float Height = Random.FRandRange(80.f, 106.f);
+			const float Bend = Random.FRandRange(0.05f, 0.18f);
+			const FLinearColor& Tip = StalkTips[Random.RandHelper(UE_ARRAY_COUNT(StalkTips))];
+			AddBlade(Mesh, Base, Yaw, Height, 1.2f, Bend, 2, StalkRoot, Tip, 0.f, 0.4f);
+			// The ear, from just under the stalk's square tip, nodding on over the way the stalk leans.
+			const FVector3f Facing(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
+			const FVector3f Top = Base + FVector3f(0.f, 0.f, Height * (1.f - 0.25f * Bend)) + Facing * Bend * Height;
+			AddEar(Mesh, Random, Top - FVector3f(0.f, 0.f, 1.5f), Yaw, Random.FRandRange(12.f, 16.f), Random.FRandRange(2.f, 2.6f), Random.FRandRange(0.75f, 1.1f),
+				Ears[Random.RandHelper(UE_ARRAY_COUNT(Ears))], 2);
 		}
-		const FLinearColor Cattail(0.13f, 0.075f, 0.035f);
-		for (int32 Head = 0; Head < 3; ++Head)
+		// Dry leaves round the foot, paler toward their tips.
+		for (int32 Leaf = 0; Leaf < 4; ++Leaf)
 		{
-			const FVector3f Base = ClumpPoint(Random, 16.f);
-			const float Height = Random.FRandRange(150.f, 185.f);
-			AddBlade(Mesh, Base, Random.FRandRange(0.f, 2.f * PI), Height, 1.f, 0.f, 1, ReedRoot, FLinearColor(0.1f, 0.12f, 0.04f));
-			// The brown spike just under the stalk's tip, as a slim four-sided column.
-			const FVector3f Bottom = Base + FVector3f(0.f, 0.f, Height - 26.f);
-			for (int32 Side = 0; Side < 4; ++Side)
-			{
-				const float A0 = PI * 0.5f * Side;
-				const float A1 = A0 + PI * 0.5f;
-				const FVector3f D0(FMath::Cos(A0), FMath::Sin(A0), 0.f);
-				const FVector3f D1(FMath::Cos(A1), FMath::Sin(A1), 0.f);
-				const FVector3f Out = (D0 + D1).GetSafeNormal();
-				const int32 B0 = Mesh.AddVertex(Bottom + D0 * 1.6f, Out, FLinearColor(Cattail.R, Cattail.G, Cattail.B, 0.85f));
-				const int32 B1 = Mesh.AddVertex(Bottom + D1 * 1.6f, Out, FLinearColor(Cattail.R, Cattail.G, Cattail.B, 0.85f));
-				const int32 T0 = Mesh.AddVertex(Bottom + D0 * 1.6f + FVector3f(0.f, 0.f, 20.f), Out, FLinearColor(Cattail.R, Cattail.G, Cattail.B, 0.95f));
-				const int32 T1 = Mesh.AddVertex(Bottom + D1 * 1.6f + FVector3f(0.f, 0.f, 20.f), Out, FLinearColor(Cattail.R, Cattail.G, Cattail.B, 0.95f));
-				Mesh.AddQuad(0, B0, B1, T1, T0, Out);
-			}
+			AddBlade(Mesh, ClumpPoint(Random, 22.f), Random.FRandRange(0.f, 2.f * PI), Random.FRandRange(38.f, 58.f), Random.FRandRange(2.f, 2.6f), Random.FRandRange(0.5f, 0.8f),
+				2, StalkRoot, FLinearColor(0.42f, 0.35f, 0.16f));
 		}
 	}
 
@@ -352,10 +422,24 @@ namespace
 		/** The meadow field and the flower drift field (noise, before thresholds). */
 		double Meadow = 0.0;
 		double Drift = 0.0;
+		/** Ripe grain over a field's plots (0..1). */
+		double Grain = 0.0;
 		bool bEligible = false;
 		bool bBare = false;
-		bool bWet = false;
 	};
+
+	/**
+	 * Ripe grain fills a field's plots (both fields, 2026-12-14, as in the user's reference): none on the bunds between
+	 * them, which stay bare earth to walk, on the plot already cut, at the water or on a road.
+	 */
+	double GrainAt(const FIronveilMapGeography& Geography, const FVector2D& P, double Road)
+	{
+		if (!FIronveilMapGeography::IsPaddy(P) || FIronveilMapGeography::GetHarvestedPlot().ExpandBy(0.3).IsInside(P) || Geography.IsWater(P, 10.f))
+		{
+			return 0.0;
+		}
+		return FMath::SmoothStep(0.45, 0.9, FIronveilMapGeography::PaddyBundGap(P)) * FMath::SmoothStep(1.0, 2.0, Road);
+	}
 
 	FCoverTerms CoverTermsAt(const FIronveilMapKit& Kit, const TArray<FPlaceGround>& Places, const FVector2D& P, float Height)
 	{
@@ -367,14 +451,7 @@ namespace
 			FMath::Max(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::PalaceCenter, FVector2D(56.0, 49.0), 1.0),
 				FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::QuarryCenter, FVector2D(41.0, 36.0), 1.0)));
 		Terms.bBare = !Kit.IsFree(P, 0.4) || Terms.Road < 0.7 || Paved > 0.5;
-		const double Sea = Geography.SeaDistance(P);
-		double PondEdge = 1.0e6;
-		for (const FVector3d& Pond : Geography.GetPonds())
-		{
-			PondEdge = FMath::Min(PondEdge, FVector2D::Distance(P, FVector2D(Pond.X, Pond.Y)) - Pond.Z);
-		}
-		// Reeds by ponds only: the river's and the creek's edges are bare sand and mud (the user, 2026-12-14).
-		Terms.bWet = Sea < -6.0 && PondEdge < 6.0 && Height > -55.f && Height < 75.f;
+		Terms.Grain = GrainAt(Geography, P, Terms.Road);
 
 		const FLinearColor Ground = Geography.GroundWeights(P);
 		Terms.Slope = Geography.SlopeAt(P);
@@ -458,22 +535,18 @@ namespace
 
 	FColor GroundCoverAt(const FIronveilMapKit& Kit, const FCoverTerms& Terms, const FCoverThresholds& Cut, const FVector2D& P, float Height)
 	{
-		if (Terms.bBare)
+		// The fields are reserved ground (nothing else stands in them), so their grain comes before the bare test.
+		if (Terms.Grain > 0.0)
+		{
+			return FColor(0, 0, 0, CoverByte(Terms.Grain));
+		}
+		if (Terms.bBare || Height < 12.f)
 		{
 			return FColor(0, 0, 0, 0);
 		}
 		const FIronveilMapGeography& Geography = Kit.Geography;
 		// Breaks along the banks (where people and cattle come down to the water), about a third of their length.
 		const double Gaps = FMath::SmoothStep(-0.15, 0.05, Perlin(P, 40.0, { 61.7, -23.3 }));
-		double Reeds = 0.0;
-		if (Terms.bWet)
-		{
-			Reeds = 0.9 * FMath::SmoothStep(-55.0, -25.0, static_cast<double>(Height)) * (1.0 - FMath::SmoothStep(35.0, 75.0, static_cast<double>(Height))) * Gaps * (1.0 - Terms.Hill);
-		}
-		if (Height < 12.f)
-		{
-			return FColor(0, 0, 0, CoverByte(Reeds * Terms.PlaceClear));
-		}
 
 		// Trees: thinner grass in a crown's shade, long grass round the foot of the trunk, none through it.
 		double Crown = 0.0;
@@ -514,7 +587,7 @@ namespace
 				FMath::Max(0.45 * PondBank * Gaps * HardClear, 0.6 * TreeFoot * Meadow * Terms.PlaceClear)),
 			0.55 * Dune * (1.0 - Ground.R) * (1.0 - Ground.B) * Terms.PlaceClear * RoadTall);
 		const double Flowers = Terms.Turf * Terms.ShoreClear * Terms.PlaceClear * RoadShort * Meadow * Drift * 0.6 * (1.0 - Terms.Hill) * Shade * TrunkClear * (1.0 - Terms.Lawn);
-		return FColor(CoverByte(Short), CoverByte(Tall), CoverByte(Flowers), CoverByte(Reeds * HardClear));
+		return FColor(CoverByte(Short), CoverByte(Tall), CoverByte(Flowers), 0);
 	}
 }
 
@@ -535,7 +608,7 @@ bool IronveilMapFoliage::BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*
 		{ TEXT("SM_BD_GrassShort"), TEXT("MI_BD_GrassShort"), &BuildShortGrass },
 		{ TEXT("SM_BD_GrassTall"), TEXT("MI_BD_GrassTall"), &BuildTallGrass },
 		{ TEXT("SM_BD_Flowers"), TEXT("MI_BD_Flowers"), &BuildFlowers },
-		{ TEXT("SM_BD_Reeds"), TEXT("MI_BD_Reeds"), &BuildReeds },
+		{ TEXT("SM_BD_Grain"), TEXT("MI_BD_Grain"), &BuildGrain },
 	};
 	static_assert(UE_ARRAY_COUNT(Kinds) == static_cast<int32>(ECover::Count), "One clump per cover channel.");
 	bool bOk = true;
@@ -627,7 +700,8 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 		{ 1.5f, 0.75f, 1.25f, 3500.f, 1600.f },
 		{ 0.55f, 0.8f, 1.3f, 5000.f, 2400.f },
 		{ 0.22f, 0.8f, 1.2f, 3000.f, 1600.f },
-		{ 0.9f, 0.8f, 1.3f, 5500.f, 2400.f },
+		// Grain: close enough that the stools meet into one standing crop at eye height.
+		{ 1.9f, 0.85f, 1.15f, 5500.f, 2400.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Specs) == static_cast<int32>(ECover::Count), "One spec per cover channel.");
 	Cover.Kinds.Reset();
@@ -644,7 +718,7 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 	}
 
 	// A picture of where each kind grows (Saved/BengalDelta_GroundCover.png, north up, not in source control), to judge
-	// the placement outside the editor: short grass light green, tall grass dark green, flowers pink, reeds teal, bare
+	// the placement outside the editor: short grass light green, tall grass dark green, flowers pink, grain gold, bare
 	// land sand, the sea blue.
 	{
 		TArray<FColor> Pixels;
@@ -658,7 +732,7 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 				Color = FMath::Lerp(Color, FLinearColor(0.45f, 0.75f, 0.3f), Value.R / 255.f);
 				Color = FMath::Lerp(Color, FLinearColor(0.12f, 0.38f, 0.1f), Value.G / 255.f);
 				Color = FMath::Lerp(Color, FLinearColor(0.9f, 0.35f, 0.6f), Value.B / 255.f);
-				Color = FMath::Lerp(Color, FLinearColor(0.1f, 0.6f, 0.6f), Value.A / 255.f);
+				Color = FMath::Lerp(Color, FLinearColor(0.85f, 0.68f, 0.2f), Value.A / 255.f);
 				Pixels[(Points - 1 - I) * Points + J] = Color.ToFColor(true);
 			}
 		}
@@ -683,6 +757,6 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 		Covered[3] += Value.A > 10;
 	}
 	const double LandShare = 100.0 / FMath::Max<int64>(Land, 1);
-	UE_LOG(LogIronveilContent, Display, TEXT("Ground cover: %d x %d points; of the land, grass on %.0f%%, tall grass %.0f%%, flowers %.1f%%, reeds %.1f%%; meadows over %.0f%% of the open land."),
+	UE_LOG(LogIronveilContent, Display, TEXT("Ground cover: %d x %d points; of the land, grass on %.0f%%, tall grass %.0f%%, flowers %.1f%%, grain %.1f%%; meadows over %.0f%% of the open land."),
 		Points, Points, Covered[0] * LandShare, Covered[1] * LandShare, Covered[2] * LandShare, Covered[3] * LandShare, MeadowShare * 100.0);
 }

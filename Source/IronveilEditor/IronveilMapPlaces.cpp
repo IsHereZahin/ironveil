@@ -3032,11 +3032,12 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	using namespace IronveilMapLayout;
 	ReserveRoads(Kit);
 	IronveilMapRiver::BuildBridges(Kit);
+	// The fields before the village, so the harvested plot keeps the map's one straw stack.
+	IronveilMapCompounds::BuildPaddyPaths(Kit);
 	{
 		const FGeo::FScopedShift Shift(Village);
 		BuildVillage(Kit);
 	}
-	IronveilMapCompounds::BuildPaddyPaths(Kit);
 	IronveilMapCompounds::Build(Kit);
 	// The three new places: the palace in the middle, the resort on the island's beach, the quarry in the upland.
 	IronveilMapPalace::Build(Kit);

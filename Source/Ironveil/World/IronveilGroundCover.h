@@ -8,7 +8,7 @@ class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UStaticMesh;
 
-/** One kind of ground cover (a grass, flower or reed clump) and where it grows: one channel of the cover map. */
+/** One kind of ground cover (a grass, flower or grain clump) and where it grows: one channel of the cover map. */
 USTRUCT()
 struct FIronveilGroundCoverKind
 {
@@ -41,7 +41,7 @@ struct FIronveilGroundCoverKind
 };
 
 /**
- * Grass, flowers and reeds round the player, so the land reads as a real place up close without storing millions of
+ * Grass, flowers and grain round the player, so the land reads as a real place up close without storing millions of
  * instances in the map. The map's generator bakes two grids over the playable area: the ground's height (matching the
  * terrain mesh exactly) and how much of each kind grows there.
  *

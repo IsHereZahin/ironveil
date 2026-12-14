@@ -317,7 +317,7 @@ int32 FIronveilMapKit::AuditKeepClear() const
 	const TSet<UStaticMesh*> Plain = { Art.Mesh(EMapMesh::Cube), Art.Mesh(EMapMesh::Cylinder), Art.Mesh(EMapMesh::Prism), Art.Mesh(EMapMesh::Wedge), Art.Mesh(EMapMesh::Sphere),
 		Art.Mesh(EMapMesh::ArchEnd), Art.Mesh(EMapMesh::Rock), Art.Mesh(EMapMesh::RockSlab), Art.Mesh(EMapMesh::RockTall), Art.Mesh(EMapMesh::Hull), Art.Mesh(EMapMesh::HullOpen),
 		Art.Mesh(EMapMesh::Chimney), Art.Mesh(EMapMesh::RailPost), Art.Mesh(EMapMesh::RailBar), Art.Mesh(EMapMesh::RailPanel), Art.Mesh(EMapMesh::Speedboat),
-		Art.Mesh(EMapMesh::EngineBoat), Art.Mesh(EMapMesh::CountryBoat) };
+		Art.Mesh(EMapMesh::EngineBoat), Art.Mesh(EMapMesh::CountryBoat), Art.Mesh(EMapMesh::StrawStack) };
 	int32 Found = 0;
 	TSet<int32> Reported;
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)
@@ -3657,9 +3657,10 @@ bool IronveilMapBuild::Haystack(FIronveilMapKit& Kit, const FVector& Ground, flo
 	{
 		return false;
 	}
-	Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.4f), Size, Size * 0.8f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	Kit.Cylinder(EMapSurface::Bamboo, Ground + FVector(0.f, 0.f, Size * 0.95f), Size * 0.65f, Size * 0.3f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	Kit.Cylinder(EMapSurface::WoodDark, Ground + FVector(0.f, 0.f, Size * 1.15f), 12.f, 120.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	// The modelled stack is 3 m across at scale 1. Turned by where it stands, so its lumps never face the same way twice;
+	// drawn as far as buildings are, as it stands out over the open fields.
+	const float Yaw = static_cast<float>(FMath::Frac(Ground.X * 0.000137 + Ground.Y * 0.000071) * 360.0);
+	Kit.Mesh(EMapMesh::StrawStack, FTransform(FRotator(0.f, Yaw, 0.f), Ground, FVector(Size / 300.f)), EMapCollision::Block, EMapCull::Building);
 	return true;
 }
 
