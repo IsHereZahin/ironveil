@@ -86,6 +86,8 @@ public:
 	FPin Power(const FPin& Base, float Exponent);
 	FPin Panner(const FPin& Coordinate, float SpeedX, float SpeedY);
 	FPin Fresnel(float Exponent);
+	/** A translucent surface's opacity, faded out where it comes within FadeDistance (cm) of what lies behind it. */
+	FPin DepthFade(const FPin& Opacity, float FadeDistance);
 
 	/** A slow variation in (1 - Strength)..(1 + Strength) from the macro texture, by world XY every 64 m. */
 	FPin MacroVariation(UTexture2D* Macro, float Strength);

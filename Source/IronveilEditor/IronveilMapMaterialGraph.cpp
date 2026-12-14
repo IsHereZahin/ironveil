@@ -14,6 +14,7 @@
 #include "Materials/MaterialExpressionCrossProduct.h"
 #include "Materials/MaterialExpressionDDX.h"
 #include "Materials/MaterialExpressionDDY.h"
+#include "Materials/MaterialExpressionDepthFade.h"
 #include "Materials/MaterialExpressionDistance.h"
 #include "Materials/MaterialExpressionDivide.h"
 #include "Materials/MaterialExpressionDotProduct.h"
@@ -247,6 +248,14 @@ FIronveilMaterialPin FIronveilMaterialGraph::Fresnel(float Exponent)
 {
 	auto* Node = New<UMaterialExpressionFresnel>();
 	Node->Exponent = Exponent;
+	return { Node };
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::DepthFade(const FPin& Opacity, float FadeDistance)
+{
+	auto* Node = New<UMaterialExpressionDepthFade>();
+	Node->InOpacity.Connect(Opacity.Output, Opacity.Expression);
+	Node->FadeDistanceDefault = FadeDistance;
 	return { Node };
 }
 

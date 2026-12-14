@@ -19,6 +19,8 @@ public:
 	static constexpr double Margin = 500.0;
 	static constexpr double GridSpacing = 3.125;
 	static constexpr float WaterLevel = 0.f;
+	/** How high (cm) the river's sand beaches rise over their width, from the water to the foot of the bank. */
+	static constexpr double RiverBeachTop = 50.0;
 
 	struct FRoad
 	{

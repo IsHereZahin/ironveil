@@ -286,7 +286,9 @@ void IronveilMapRiver::BuildBanks(FIronveilMapKit& Kit)
 {
 	using namespace IronveilMapRiverDetail;
 	// Along both banks every few metres: boulders out of the ledges and the bank tops (cover to fight from at every
-	// height), rocks and driftwood at the water's edge. Only where nothing is built or kept clear.
+	// height), rocks at the bank's foot, where the beach's sand ends, and driftwood along the beach's top, where a flood
+	// would leave it (the sand itself stays bare, as in the user's reference of 2026-12-14). Only where nothing is built
+	// or kept clear.
 	FRandomStream Random(6100);
 	int32 Rocks = 0;
 	int32 Logs = 0;
@@ -296,15 +298,26 @@ void IronveilMapRiver::BuildBanks(FIronveilMapKit& Kit)
 		{
 			const double Center = FGeo::RiverCenter(Y);
 			const double Edge = Center + Side * FGeo::RiverHalf(Y);
-			// Walk out from the water, noting where the bank's ledge is and where its top is.
+			// Walk out from the water, noting where the beach's slope ends, where its sand ends, where the bank's ledge is
+			// and where its top is.
+			double BeachTopAt = -1.0;
+			double FootAt = -1.0;
 			double LedgeAt = -1.0;
 			double TopAt = -1.0;
 			const float Land = Kit.Geography.HeightAt(FVector2D(Center + Side * (FGeo::RiverHalf(Y) + 70.0), Y));
-			for (double Out = 3.0; Out < 60.0; Out += 1.0)
+			for (double Out = 3.0; Out < 60.0; Out += 0.5)
 			{
 				const FVector2D P(Edge + Side * Out, Y);
 				const float Height = Kit.Geography.HeightAt(P);
 				const float Slope = Kit.Geography.SlopeAt(P);
+				if (BeachTopAt < 0.0 && Height >= FGeo::RiverBeachTop)
+				{
+					BeachTopAt = Out;
+				}
+				if (FootAt < 0.0 && Kit.Geography.GroundWeights(P).G < 0.05f)
+				{
+					FootAt = Out;
+				}
 				if (LedgeAt < 0.0 && Height > 220.f && Height < Land - 300.f && Slope < 0.08f)
 				{
 					LedgeAt = Out;
@@ -324,8 +337,9 @@ void IronveilMapRiver::BuildBanks(FIronveilMapKit& Kit)
 				}
 				if (bLog)
 				{
-					const float Yaw = Random.FRandRange(-40.f, 40.f);
-					const FVector Ground = Kit.Geography.GroundAt(P, 12.f);
+					// Washed up along the beach's top, lying along the river so it rests level across the slope.
+					const float Yaw = 90.f + Random.FRandRange(-12.f, 12.f);
+					const FVector Ground = Kit.Geography.GroundAt(P, 2.f);
 					Kit.Cylinder(EMapSurface::WoodDark, Ground, Random.FRandRange(30.f, 45.f), Random.FRandRange(380.f, 620.f), FQuat(FRotator(0.f, Yaw, 90.f)), EMapCollision::Block, EMapCull::Prop);
 					Kit.Reserve(P, FVector2D(3.0, 0.6), Yaw, 0.5);
 					++Logs;
@@ -346,13 +360,13 @@ void IronveilMapRiver::BuildBanks(FIronveilMapKit& Kit)
 			{
 				Place(TopAt + Random.FRandRange(0.5, 3.0), Random.FRandRange(0.9f, 1.7f), false);
 			}
-			else if (Roll < 0.36f)
+			else if (FootAt > 0.0 && Roll < 0.36f)
 			{
-				Place(Random.FRandRange(1.0, 3.0), Random.FRandRange(0.7f, 1.2f), false);
+				Place(FootAt + Random.FRandRange(1.0, 2.5), Random.FRandRange(0.7f, 1.2f), false);
 			}
-			else if (Roll < 0.4f)
+			else if (BeachTopAt > 0.0 && Roll < 0.4f)
 			{
-				Place(Random.FRandRange(1.0, 2.5), 1.f, true);
+				Place(BeachTopAt + Random.FRandRange(0.5, 1.0), 1.f, true);
 			}
 		}
 	}

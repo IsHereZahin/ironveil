@@ -100,14 +100,17 @@ namespace
 		return Color * (0.85f + 0.3f * Fine);
 	}
 
-	/** 4 m: beach sand with wind ripples. */
+	/**
+	 * 4 m: pale grey-white sand with wind ripples, as on the user's reference beach (2026-12-14): the ripples' crests
+	 * sharp and their troughs soft, so they read as ridges rather than stripes.
+	 */
 	FLinearColor SandPixel(float U, float V)
 	{
 		const float Warp = TileFbm(U, V, 4, 3, 31);
-		const float Ripple = 0.5f + 0.5f * FMath::Sin((U * 18.f + Warp * 3.f) * 2.f * PI);
+		const float Ripple = FMath::Pow(0.5f + 0.5f * FMath::Sin((U * 18.f + Warp * 3.f) * 2.f * PI), 3.f);
 		const float Fine = TileNoise(U * 380.f, V * 380.f, 380, 32);
-		FLinearColor Color = Mix(FLinearColor(0.52f, 0.42f, 0.27f), FLinearColor(0.68f, 0.58f, 0.4f), TileFbm(U, V, 3, 3, 33));
-		return Color * (0.9f + 0.08f * Ripple + 0.12f * (Fine - 0.5f));
+		FLinearColor Color = Mix(FLinearColor(0.46f, 0.44f, 0.39f), FLinearColor(0.63f, 0.61f, 0.55f), TileFbm(U, V, 3, 3, 33));
+		return Color * (0.88f + 0.16f * Ripple + 0.12f * (Fine - 0.5f));
 	}
 
 	/** 4 m: wet delta mud with shiny puddles. */
@@ -486,6 +489,13 @@ namespace
 		}
 		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Mud, UV), { Weights.Expression, 3 });
 		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Sand, UV), { Weights.Expression, 2 });
+		// Wet ground along the waterline: darker and with a soft sheen from the water's edge to about 20 cm over it (a
+		// metre or two up a beach), all wet below it, so land and water meet through a wet band rather than a line.
+		const FPin OverWater = Graph.Sub(Graph.Mask(Graph.WorldPosition(), false, false, true), Graph.ScalarParameter(IronveilMapArt::TerrainWaterLevel, 0.f));
+		const FPin Wet = Graph.OneMinus(Graph.Saturate(Graph.Div(OverWater, Graph.Scalar(20.f))));
+		// Darker still as it goes under, so the sand seen through the shallows sinks into the water's colour.
+		const FPin Under = Graph.Saturate(Graph.Div(OverWater, Graph.Scalar(-40.f)));
+		Ground = Graph.Mul(Ground, Graph.Mul(Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(0.7f), Wet), Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(0.6f), Under)));
 		Graph.Output(Graph.Mul(Ground, Variation), MP_BaseColor);
 
 		if (Layers.GrassNormal && Layers.DirtNormal && Layers.RockNormal)
@@ -496,7 +506,7 @@ namespace
 			// Softened: the shapes come from the land itself, the maps only add grain.
 			Graph.Output(Graph.Lerp(Normal, Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Scalar(0.35f)), MP_Normal);
 		}
-		Graph.Output(Graph.Lerp(Graph.Scalar(0.94f), Graph.Scalar(0.55f), { Weights.Expression, 3 }), MP_Roughness);
+		Graph.Output(Graph.Lerp(Graph.Lerp(Graph.Scalar(0.94f), Graph.Scalar(0.55f), { Weights.Expression, 3 }), Graph.Scalar(0.45f), Wet), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.3f), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
@@ -575,7 +585,7 @@ namespace
 
 	/**
 	 * M_BD_Water: translucent; muddy green-brown in the rivers and blue-green at sea (by the water mask), small waves
-	 * from two panning normal maps, more opaque at grazing angles.
+	 * from two panning normal maps, more opaque at grazing angles, clear where it is shallow.
 	 */
 	UMaterial* MakeWaterMaterial(UTexture2D* Normals, UTexture2D* WaterMask, float MapWorldSize, const FVector2D& MapWorldMin)
 	{
@@ -600,7 +610,10 @@ namespace
 		const FPin Sea = { Graph.Texture(WaterMask, Graph.Append(MaskU, MaskV)).Expression, 1 };
 		Graph.Output(Graph.Lerp(Graph.Color(FLinearColor(0.07f, 0.075f, 0.035f)), Graph.Color(FLinearColor(0.012f, 0.07f, 0.08f)), Sea), MP_BaseColor);
 		const FPin Opacity = Graph.Add(Graph.Lerp(Graph.Scalar(0.86f), Graph.Scalar(0.74f), Sea), Graph.Mul(Graph.Fresnel(4.f), Graph.Scalar(0.2f)));
-		Graph.Output(Graph.Saturate(Opacity), MP_Opacity);
+		// Clear in the shallows: the water fades out within about a metre of the ground under it, so the sand shows
+		// through at the edge and the land runs into the water with no line between them (the user's reference,
+		// 2026-12-14).
+		Graph.Output(Graph.DepthFade(Graph.Saturate(Opacity), 100.f), MP_Opacity);
 		Graph.Output(Graph.Scalar(0.12f), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.5f), MP_Specular);
 		return FinishMaterial(Material, Graph);
@@ -1489,6 +1502,20 @@ UTexture2D* IronveilMapArt::SaveTexture(const FString& Name, int32 Size, const T
 	Texture->AddressY = bWrap ? TA_Wrap : TA_Clamp;
 	Texture->PostEditChange();
 	return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
+}
+
+UMaterialInterface* IronveilMapArt::MakeTerrainInstance(UMaterialInterface* Terrain, const FString& Name, float WaterLevel)
+{
+	UPackage* Package = Terrain ? IronveilEditorAssets::MakeFreshPackage(ArtRoot / Name, FPackageName::GetAssetPackageExtension()) : nullptr;
+	if (!Package)
+	{
+		return nullptr;
+	}
+	UMaterialInstanceConstant* Instance = NewObject<UMaterialInstanceConstant>(Package, *Name, RF_Public | RF_Standalone);
+	Instance->SetParentEditorOnly(Terrain);
+	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainWaterLevel), WaterLevel);
+	Instance->PostEditChange();
+	return IronveilEditorAssets::SaveAsset(Instance) ? Instance : nullptr;
 }
 
 bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVector2D& MapWorldMin, FLibrary& Out)

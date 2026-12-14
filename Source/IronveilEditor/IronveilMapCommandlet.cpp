@@ -210,6 +210,9 @@ namespace IronveilMapCommandletDetail
 		UE_LOG(LogIronveilContent, Display, TEXT("Navigation built in %.0f s."), FPlatformTime::Seconds() - Start);
 	}
 
+	/** The height (cm) of the lobby's sea, below its beach. */
+	constexpr float LobbyWaterLevel = -45.f;
+
 	/**
 	 * L_Lobby, the main menu's scene: a round wooden stage on a beach at golden hour, palms, umbrellas and a boat on
 	 * the sand, the sea behind. Target points tagged LobbyHero and LobbyCamera tell AFrontendHUD where to stand the
@@ -249,7 +252,10 @@ namespace IronveilMapCommandletDetail
 				Ground.AddQuad(0, Indices[IY * Row + IX], Indices[IY * Row + IX + 1], Indices[(IY + 1) * Row + IX + 1], Indices[(IY + 1) * Row + IX], FVector3f::UpVector);
 			}
 		}
-		UStaticMesh* GroundMesh = IronveilMeshAssets::SaveStaticMesh(TEXT("/Game/Maps/BengalDelta/Lobby/SM_BD_LobbyGround"), { &Ground }, { 1.f }, { Art.Terrain }, EIronveilMeshCollision::None);
+		// The lobby's water lies below the map's, so its ground takes its wet band from there.
+		UMaterialInterface* GroundLook = IronveilMapArt::MakeTerrainInstance(Art.Terrain, TEXT("MI_BD_LobbyTerrain"), LobbyWaterLevel);
+		UStaticMesh* GroundMesh = GroundLook ? IronveilMeshAssets::SaveStaticMesh(TEXT("/Game/Maps/BengalDelta/Lobby/SM_BD_LobbyGround"), { &Ground }, { 1.f }, { GroundLook },
+			EIronveilMeshCollision::None) : nullptr;
 		UWorld* Lobby = GroundMesh ? CopyTemplateWorld(LobbyPackage) : nullptr;
 		if (!Lobby)
 		{
@@ -325,7 +331,7 @@ namespace IronveilMapCommandletDetail
 			// Golden hour from behind the camera's left: the hero lit from the front, long shadows toward the sea.
 			PrepareTemplate(World, FRotator(-27.f, 205.f, 0.f));
 			PlaceMesh(World, GroundMesh, FVector::ZeroVector, TEXT("BD_LobbyGround"), TEXT("Lobby"), false);
-			AStaticMeshActor* WaterActor = PlaceMesh(World, Water, FVector(0.f, 0.f, -45.f), TEXT("BD_LobbyWater"), TEXT("Lobby"), false);
+			AStaticMeshActor* WaterActor = PlaceMesh(World, Water, FVector(0.f, 0.f, LobbyWaterLevel), TEXT("BD_LobbyWater"), TEXT("Lobby"), false);
 			WaterActor->GetStaticMeshComponent()->SetCastShadow(false);
 			Kit.Place(World);
 

@@ -686,23 +686,45 @@ namespace
 		UE_LOG(LogIronveilContent, Display, TEXT("Landform: %d control heights, the surface within %.1f m of each."), Count, Miss);
 	}
 
+	/** The seed of a river bank's own noise, Side -1 west, +1 east. */
+	int32 RiverBankSeed(double Side)
+	{
+		return Side > 0.0 ? 700 : 760;
+	}
+
+	/**
+	 * The width (m) of the river's sand beach on one Side, Along metres down the river: 4 to 9 m, rising
+	 * RiverBeachTop over it from the water to the foot of the bank (the user's reference, 2026-12-14).
+	 */
+	double RiverBeachWidth(double Along, double Side)
+	{
+		return 4.0 + 5.0 * static_cast<double>(ValueNoise(Along / 70.0, 0.37, RiverBankSeed(Side) + 1));
+	}
+
 	/**
 	 * A river bank's height (cm) Edge metres from the water's edge, Along metres down the river, on one Side (-1 west,
-	 * +1 east): never one long wall. A strip of mud at the water, a lower bank up to a terrace or ledge (a place to stand
-	 * and fight from halfway up), then the upper bank to the land; stretches where it all comes down gently (ways down
-	 * to the water), and short stretches of bare rock bluff. Every part changes along the river on its own, each side
-	 * on its own. Walkable everywhere but the bluffs (under 40 degrees).
+	 * +1 east): never one long wall. A beach of pale sand shelving into the water, a lower bank up to a terrace or ledge
+	 * (a place to stand and fight from halfway up), then the upper bank to the land; stretches where it all comes down
+	 * gently (ways down to the water), and short stretches of bare rock bluff. Every part changes along the river on its
+	 * own, each side on its own. Walkable everywhere but the bluffs (under 40 degrees).
 	 */
 	float RiverBankHeight(double Edge, double Along, double Side, const FVector2D& P)
 	{
+		const int32 Seed = RiverBankSeed(Side);
+		auto Noise = [&](double Scale, int32 Offset) { return static_cast<double>(ValueNoise(Along / Scale, 0.37, Seed + Offset)); };
+		constexpr double BeachTop = FIronveilMapGeography::RiverBeachTop;
+		const double Margin = RiverBeachWidth(Along, Side);
+		// The ground passes through the water level on the beach's own slope, so the waterline is the edge itself: a
+		// step at the edge left the terrain's grid drawing it as a staircase.
+		const double EdgeSlope = BeachTop / Margin;
 		if (Edge < 0.0)
 		{
-			// The bed shelves from the edge to about a wader's chest in the middle.
-			return static_cast<float>(FMath::Lerp(-135.0, -10.0, SmoothStep(-15.0, 0.0, Edge)));
+			// The bed shelves from the edge, leaving it at that slope, to about a wader's chest 15 m out (a cubic easing
+			// in to the level of the channel).
+			const double U = FMath::Min(-Edge / 15.0, 1.0);
+			const double Shelf = EdgeSlope * 15.0 * (U * U * U - 2.0 * U * U + U);
+			return static_cast<float>(-(Shelf + 135.0 * (3.0 * U * U - 2.0 * U * U * U)));
 		}
-		const int32 Seed = Side > 0.0 ? 700 : 760;
-		auto Noise = [&](double Scale, int32 Offset) { return static_cast<double>(ValueNoise(Along / Scale, 0.37, Seed + Offset)); };
-		const double Margin = 1.5 + 4.5 * Noise(70.0, 1);
 		const double Access = SmoothStep(0.6, 0.72, Noise(105.0, 2));
 		const double Bluff = SmoothStep(0.68, 0.76, Noise(85.0, 3)) * (1.0 - Access);
 		const double Lower = FMath::Lerp(FMath::Lerp(0.55, 0.72, Noise(38.0, 4)), 0.3, Access);
@@ -713,15 +735,15 @@ namespace
 		double Height;
 		if (Edge < Margin)
 		{
-			Height = 10.0 + 20.0 * Edge / Margin;
+			Height = EdgeSlope * Edge;
 		}
 		else
 		{
 			double Up = Edge - Margin;
-			const double LowerRun = TerraceWidth > 0.0 ? (TerraceTop - 30.0) / (LowerGrade * 100.0) : 1.0e6;
+			const double LowerRun = TerraceWidth > 0.0 ? (TerraceTop - BeachTop) / (LowerGrade * 100.0) : 1.0e6;
 			if (Up < LowerRun)
 			{
-				Height = 30.0 + Up * LowerGrade * 100.0;
+				Height = BeachTop + Up * LowerGrade * 100.0;
 			}
 			else
 			{
@@ -1723,14 +1745,16 @@ void FIronveilMapGeography::BuildHeights()
 			const double Flat = TidalFlatWeight(P);
 			const double Mangrove = MangroveCoastWeight(P);
 			const double Rock = RockCoastWeight(P);
+			const double ShoreHeight = FMath::Lerp(FMath::Lerp(35.0, 20.0, Mangrove), 10.0, Flat);
+			// The ground crosses the waterline on one even slope, the same just out to sea as just up the shore, so the
+			// water's edge is the coastline itself: a step there left the terrain's grid drawing it as a staircase.
+			constexpr double WaterlineRamp = 4.0;
+			const double WaterlineSlope = ShoreHeight / WaterlineRamp;
 			if (Sea > 0.0)
 			{
 				constexpr double Shelf = 30.0;
 				double Bed = Sea < Shelf ? FMath::Lerp(-8.0, -46.0, Sea / Shelf) : (Sea < Shelf + 30.0 ? FMath::Lerp(-46.0, -420.0, (Sea - Shelf) / 30.0) : -420.0 - FMath::Min((Sea - Shelf - 30.0) * 3.0, 380.0));
-				if (bQuay)
-				{
-					Bed = -420.0;
-				}
+				Bed = bQuay ? -420.0 : FMath::Max(Bed, -WaterlineSlope * Sea);
 				Height = FMath::Min(Height, static_cast<float>(Bed));
 			}
 			else if (!bQuay)
@@ -1738,7 +1762,6 @@ void FIronveilMapGeography::BuildHeights()
 				const double Reach = FMath::Lerp(FMath::Lerp(FMath::Lerp(70.0, 26.0, Rock), 70.0, Mangrove), 110.0, Flat);
 				if (-Sea < Reach)
 				{
-					const double ShoreHeight = FMath::Lerp(FMath::Lerp(35.0, 20.0, Mangrove), 10.0, Flat);
 					double Target = FMath::Lerp(ShoreHeight, static_cast<double>(Height), SmoothStep(0.0, Reach, -Sea));
 					// A place's levelled ground near the shore (the resort, a farmyard, the hamlet) keeps its level: the beach
 					// falls away from its edge, over half its feather, instead of cutting into it.
@@ -1747,7 +1770,7 @@ void FIronveilMapGeography::BuildHeights()
 					{
 						Pad = FMath::Max(Pad, RectangleWeight(P, Area.Center, Area.HalfSize, Area.Feather * 0.5));
 					}
-					Target = FMath::Lerp(Target, static_cast<double>(Height), Pad);
+					Target = FMath::Lerp(Target, static_cast<double>(Height), Pad) * FMath::Min(-Sea / WaterlineRamp, 1.0);
 					Height = FMath::Min(Height, static_cast<float>(Target));
 				}
 			}
@@ -1791,10 +1814,25 @@ void FIronveilMapGeography::BuildHeights()
 			double T = 0.0;
 			if (const FSegmentIndex::FSegment* Water = WaterIndex.Nearest(P, RiverEdge, T))
 			{
-				Mud = FMath::Max(Mud, 1.0 - SmoothStep(2.0, 8.0, RiverEdge));
-				if (Water->Owner == 0 && RiverEdge < 55.0)
+				if (Water->Owner == 0)
 				{
-					Dirt = FMath::Max(Dirt, SmoothStep(0.08, 0.2, static_cast<double>(Slope)) * 0.9);
+					// The river's beaches (the user's reference, 2026-12-14): pale sand from under the shallows up to the
+					// foot of the bank, both sides all the way along; the bed's mud only out in the deep, where the water
+					// hides it (the material lays sand over mud).
+					// The sand fades out by distance up the foot of the bank, over more than a cell of the terrain's grid: by
+					// height, on a steep bank, it went within one cell and the grid drew its edge as long teeth.
+					const double Width = RiverBeachWidth(P.Y, P.X > RiverCenterX(P.Y) ? 1.0 : -1.0);
+					const double Beach = (1.0 - SmoothStep(Width + 1.0, Width + 4.5, RiverEdge)) * (1.0 - SmoothStep(200.0, 350.0, static_cast<double>(Height)))
+						* SmoothStep(-40.0, -15.0, static_cast<double>(Height));
+					Sand = FMath::Max(Sand, Beach);
+					if (RiverEdge < 55.0)
+					{
+						Dirt = FMath::Max(Dirt, SmoothStep(0.08, 0.2, static_cast<double>(Slope)) * 0.9);
+					}
+				}
+				else
+				{
+					Mud = FMath::Max(Mud, 1.0 - SmoothStep(2.0, 8.0, RiverEdge));
 				}
 			}
 			for (const FVector3d& Pond : Ponds)
@@ -2050,6 +2088,7 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 	const int32 TilesPerSide = FMath::RoundToInt(FIronveilMapGeography::MapSize / TileMetres);
 	const int32 MarginPoints = FMath::RoundToInt(FIronveilMapGeography::Margin / FIronveilMapGeography::GridSpacing);
 	bool bOk = true;
+	int32 WatersideTiles = 0;
 	for (int32 TY = 0; TY < TilesPerSide; ++TY)
 	{
 		for (int32 TX = 0; TX < TilesPerSide; ++TX)
@@ -2061,14 +2100,28 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 				FIronveilMeshBuilder& Mesh = LODs.Emplace_GetRef(2);
 				BuildTileMesh(Geography, MarginPoints + TX * TileQuads, MarginPoints + TY * TileQuads, TileQuads / Stride, Stride, Center, true, Mesh);
 			}
+			// Along the river and the creek the beaches are narrower than a coarser level's cells, which would draw their
+			// edges as teeth, so those tiles keep their detail about two and a half times as far.
+			bool bWaterside = false;
+			for (double Y = -TileMetres * 0.5; Y <= TileMetres * 0.5 && !bWaterside; Y += 12.5)
+			{
+				for (double X = -TileMetres * 0.5; X <= TileMetres * 0.5 && !bWaterside; X += 12.5)
+				{
+					bWaterside = Geography.RiverDistance(Center + FVector2D(X, Y)) < 40.0;
+				}
+			}
+			WatersideTiles += bWaterside ? 1 : 0;
+			const TArray<float> ScreenSizes = bWaterside ? TArray<float>{ 1.f, 0.2f, 0.1f, 0.05f } : TArray<float>{ 1.f, 0.5f, 0.25f, 0.12f };
 			const FString Name = FString::Printf(TEXT("SM_BD_Terrain_%02d_%02d"), TX, TY);
-			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(TerrainRoot / Name, { &LODs[0], &LODs[1], &LODs[2], &LODs[3] }, { 1.f, 0.5f, 0.25f, 0.12f },
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(TerrainRoot / Name, { &LODs[0], &LODs[1], &LODs[2], &LODs[3] }, ScreenSizes,
 				{ Material, Material }, EIronveilMeshCollision::Exact, FIronveilMeshCollisionShapes(), /*CollisionSections*/ 1);
 			bOk &= Mesh != nullptr;
 			const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
 			OutTiles.Add({ Mesh, FVector(World.X, World.Y, 0.0), true });
 		}
 	}
+
+	UE_LOG(LogIronveilContent, Display, TEXT("Terrain: %d of %d tiles by the river or the creek keep their detail further."), WatersideTiles, TilesPerSide * TilesPerSide);
 
 	// The surroundings: 500 m tiles at 15.6 m detail, for the hills and sea beyond the edges.
 	constexpr double OuterMetres = 500.0;

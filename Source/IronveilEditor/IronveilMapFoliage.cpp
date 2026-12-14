@@ -248,10 +248,10 @@ namespace
 	// ---------------------------------------------------------------------------------------------------------------
 	// Where the ground cover grows (2026-11-14: the user found grass sprinkled at random over the whole island). It grows
 	// where it would: in fallow meadows (coherent patches over about a third of the open country, more on the hills and
-	// by the river), along river and pond banks, round the paddies, at the back of the beaches and round the trees; not
-	// on the ground people work and walk (the places' yards and a band round them, the roads' verges), nor on sand, mud,
-	// rock or the swamp. Gone-wild places (the palace's old gardens, the abandoned tea estate) are long grass; lawns
-	// (the fort's court, the resort's garden) short grass only.
+	// by the river), along the river's banks above their beaches and round ponds, round the paddies, at the back of the
+	// sea's beaches and round the trees; not on the ground people work and walk (the places' yards and a band round them,
+	// the roads' verges), nor on sand, mud, rock or the swamp. Gone-wild places (the palace's old gardens, the abandoned
+	// tea estate) are long grass; lawns (the fort's court, the resort's garden) short grass only.
 
 	/** How a place's ground is kept. */
 	enum class EPlaceGround : uint8
@@ -338,6 +338,8 @@ namespace
 		double Turf = 0.0;
 		/** 1 away from worked ground, 0 on it and in its bare band. */
 		double PlaceClear = 1.0;
+		/** 0 on the river's sand and on mud (to their last trace), 1 where they have faded out. */
+		double ShoreClear = 1.0;
 		double Lawn = 0.0;
 		double Wild = 0.0;
 		double Village = 0.0;
@@ -366,13 +368,13 @@ namespace
 				FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::QuarryCenter, FVector2D(41.0, 36.0), 1.0)));
 		Terms.bBare = !Kit.IsFree(P, 0.4) || Terms.Road < 0.7 || Paved > 0.5;
 		const double Sea = Geography.SeaDistance(P);
-		const double River = Geography.RiverDistance(P);
 		double PondEdge = 1.0e6;
 		for (const FVector3d& Pond : Geography.GetPonds())
 		{
 			PondEdge = FMath::Min(PondEdge, FVector2D::Distance(P, FVector2D(Pond.X, Pond.Y)) - Pond.Z);
 		}
-		Terms.bWet = Sea < -6.0 && (River < 8.0 || PondEdge < 6.0) && Height > -55.f && Height < 75.f;
+		// Reeds by ponds only: the river's and the creek's edges are bare sand and mud (the user, 2026-12-14).
+		Terms.bWet = Sea < -6.0 && PondEdge < 6.0 && Height > -55.f && Height < 75.f;
 
 		const FLinearColor Ground = Geography.GroundWeights(P);
 		Terms.Slope = Geography.SlopeAt(P);
@@ -380,6 +382,27 @@ namespace
 		const double Rock = FMath::Clamp((Terms.Slope - 0.12) * 8.0, 0.0, 1.0);
 		const double Swamp = FIronveilMapGeography::SwampWeight(P, 30.0);
 		Terms.Turf = (1.0 - Ground.R) * (1.0 - Ground.G) * (1.0 - Ground.B) * (1.0 - Ground.A) * (1.0 - Rock) * (1.0 - Swamp);
+		Terms.MainEdge = P.Y > 400.0 && P.Y < 1120.0 ? FMath::Abs(P.X - FIronveilMapGeography::RiverCenter(P.Y)) - FIronveilMapGeography::RiverHalf(P.Y) : 1.0e6;
+		// The river's sand and the bare earth of its banks, and all mud, stay bare to their last trace (the user,
+		// 2026-12-14: no grass at all on the white and grey ground along the river, as in their reference): the grass
+		// starts where they have faded out.
+		// By the river the cells around the point count too: the terrain blends its colours across a whole cell, so
+		// a tuft on a cell next to sand would still stand on greyish ground.
+		double RiverBare = 0.0;
+		if (Terms.MainEdge < 45.0)
+		{
+			constexpr double Cell = FIronveilMapGeography::GridSpacing;
+			for (int32 DY = -1; DY <= 1; ++DY)
+			{
+				for (int32 DX = -1; DX <= 1; ++DX)
+				{
+					const FLinearColor Near = DX == 0 && DY == 0 ? Ground : Geography.GroundWeights(P + FVector2D(DX * Cell, DY * Cell));
+					RiverBare = FMath::Max(RiverBare, static_cast<double>(FMath::Max(Near.G, Near.R)));
+				}
+			}
+		}
+		const double Bare = FMath::Max(static_cast<double>(Ground.B), RiverBare);
+		Terms.ShoreClear = 1.0 - FMath::SmoothStep(0.02, 0.08, Bare);
 
 		double Hard = 0.0;
 		for (const FPlaceGround& Place : Places)
@@ -405,7 +428,6 @@ namespace
 		// A lawn or wild ground is not cleared by the worked ground round or under it (the fort's yard, the palace's).
 		Terms.PlaceClear = 1.0 - Hard * (1.0 - FMath::Max(Terms.Lawn, Terms.Wild));
 
-		Terms.MainEdge = P.Y > 400.0 && P.Y < 1120.0 ? FMath::Abs(P.X - FIronveilMapGeography::RiverCenter(P.Y)) - FIronveilMapGeography::RiverHalf(P.Y) : 1.0e6;
 		Terms.Hill = FMath::SmoothStep(2400.0, 3600.0, static_cast<double>(Height));
 
 		// The meadows: a warped (so it has no grid of its own), three-octave noise field, cut later at a share of the
@@ -460,7 +482,7 @@ namespace
 		const double Shade = Crown > 0.0 && Trunk < Crown ? 1.0 - 0.5 * (1.0 - FMath::SmoothStep(0.35, 0.9, Trunk / Crown)) : 1.0;
 		const double TreeFoot = FMath::SmoothStep(0.8, 1.5, Trunk) * (1.0 - FMath::SmoothStep(1.5, 4.0, Trunk));
 
-		// Banks: the river's (a belt of kash grass above the reeds) and the ponds'; the paddies' bunds; the dunes.
+		// Banks: the river's (a belt of kash grass above its beach) and the ponds'; the paddies' bunds; the dunes.
 		const double Bank = FMath::SmoothStep(2.5, 5.0, Terms.MainEdge) * (1.0 - FMath::SmoothStep(16.0, 26.0, Terms.MainEdge));
 		double PondEdge = 1.0e6;
 		for (const FVector3d& Pond : Geography.GetPonds())
@@ -485,13 +507,13 @@ namespace
 		const double RoadShort = FMath::SmoothStep(3.5, 7.0, Terms.Road);
 		const double RoadTall = FMath::SmoothStep(7.0, 14.0, Terms.Road);
 
-		const double Short = Terms.Turf * RoadShort * Shade * TrunkClear
+		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear
 			* FMath::Max(FMath::Max(0.85 * Meadow * Terms.PlaceClear, 0.6 * Bank * HardClear), FMath::Max3(0.5 * PondBank * HardClear, 0.5 * FieldEdge * Terms.PlaceClear, 0.6 * Terms.Lawn));
-		const double Tall = TrunkClear * (1.0 - Terms.Lawn) * FMath::Max(
+		const double Tall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * FMath::Max(
 			Terms.Turf * RoadTall * FMath::Max(FMath::Max3(0.75 * Core * Meadow * Terms.PlaceClear, 0.7 * Bank * Gaps * HardClear, 0.55 * FieldEdge * Terms.PlaceClear),
 				FMath::Max(0.45 * PondBank * Gaps * HardClear, 0.6 * TreeFoot * Meadow * Terms.PlaceClear)),
 			0.55 * Dune * (1.0 - Ground.R) * (1.0 - Ground.B) * Terms.PlaceClear * RoadTall);
-		const double Flowers = Terms.Turf * Terms.PlaceClear * RoadShort * Meadow * Drift * 0.6 * (1.0 - Terms.Hill) * Shade * TrunkClear * (1.0 - Terms.Lawn);
+		const double Flowers = Terms.Turf * Terms.ShoreClear * Terms.PlaceClear * RoadShort * Meadow * Drift * 0.6 * (1.0 - Terms.Hill) * Shade * TrunkClear * (1.0 - Terms.Lawn);
 		return FColor(CoverByte(Short), CoverByte(Tall), CoverByte(Flowers), CoverByte(Reeds * HardClear));
 	}
 }

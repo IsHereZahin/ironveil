@@ -300,4 +300,10 @@ namespace IronveilMapArt
 
 	/** A texture saved under ArtRoot from linear colours (Size x Size, wrapping, with mips). */
 	UTexture2D* SaveTexture(const FString& Name, int32 Size, const TArray<FLinearColor>& Pixels, bool bSRGB, bool bNormalMap, bool bWrap);
+
+	/** M_BD_Terrain's scalar parameter: the world height (cm) of the water its ground meets, where it lays its wet band. */
+	inline constexpr const TCHAR* TerrainWaterLevel = TEXT("WaterLevel");
+
+	/** An instance of M_BD_Terrain saved under ArtRoot, for ground that meets water at another height than the map's. */
+	UMaterialInterface* MakeTerrainInstance(UMaterialInterface* Terrain, const FString& Name, float WaterLevel);
 }
