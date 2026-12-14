@@ -338,6 +338,29 @@ namespace IronveilMapHilltopsDetail
 	}
 
 	/**
+	 * A heap of the limbs trimmed off the felled pines at Frame, dragged together along its X: thin poles each of its own
+	 * girth and length, lying roughly one way as they were thrown down, the first few on the ground and the rest low over
+	 * them.
+	 */
+	void BrushPile(FIronveilMapKit& Kit, const FMapFrame& Frame, FRandomStream& Random)
+	{
+		constexpr int32 Limbs = 11;
+		constexpr int32 OnGround = 5;
+		for (int32 Limb = 0; Limb < Limbs; ++Limb)
+		{
+			const float Thick = Random.FRandRange(0.25f, 0.42f);
+			const float Long = Random.FRandRange(0.34f, 0.62f);
+			const float Turn = FMath::DegreesToRadians(Random.FRandRange(-32.f, 32.f));
+			const bool bLow = Limb < OnGround;
+			const float Lift = (Random.FRand() < 0.5f ? -1.f : 1.f) * (bLow ? Random.FRandRange(0.f, 0.03f) : Random.FRandRange(0.04f, 0.14f));
+			const float Radius = LogRadius(EMapMesh::Pole) * Thick;
+			const FVector Middle(Random.FRandRange(-70.f, 70.f), Random.FRandRange(-40.f, 40.f), Radius + (bLow ? 0.f : Random.FRandRange(1.4f, 2.6f) * Radius));
+			PlaceLog(Kit, Frame, EMapMesh::Pole, Middle, FVector(FMath::Cos(Turn), FMath::Sin(Turn), Lift), Thick, Long, Random);
+		}
+		Kit.Marks.AddDot(FGeo::FromWorld2D(FVector2D(Frame.World(FVector::ZeroVector))), 1.2f, FLinearColor(0.5f, 0.4f, 0.28f));
+	}
+
+	/**
 	 * The camp's shelter in Frame (local X along it, its open sides facing ±Y): four pine posts stood on end, log plates
 	 * along the tops of its long sides and tie beams across its ends, a rusted tin roof, and a plank table between two
 	 * log benches on short stumps.
@@ -431,6 +454,24 @@ namespace IronveilMapHilltopsDetail
 			Kit.Mesh(EMapMesh::Stump, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Ground(Stump.X, Stump.Y) - FVector(0.f, 0.f, 4.f), FVector(Size)), EMapCollision::Block,
 				EMapCull::Prop);
 		}
+		// The limbs trimmed off them, heaped where they fell, clear of the way up to the shelter; and two more stumps
+		// where the log track was cut through to the yard. Their own stream, so the rest of the camp keeps its draws.
+		{
+			FRandomStream Trimmed(16110);
+			for (const FVector2D& Heap : { FVector2D(1750.f, 1150.f), FVector2D(450.f, 1950.f) })
+			{
+				BrushPile(Kit, At(Heap.X, Heap.Y, Trimmed.FRandRange(0.f, 360.f)), Trimmed);
+			}
+			// The firewood split off the rounds, stacked by the chopping block.
+			Kit.Mesh(EMapMesh::WoodStack, At(1000.f, 400.f, 20.f).Transform, EMapCollision::Block, EMapCull::Prop);
+			for (const FVector2D& Stump : { FVector2D(300.f, -1800.f), FVector2D(-700.f, -2600.f) })
+			{
+				const FVector Foot = Ground(Stump.X, Stump.Y) - FVector(0.f, 0.f, 4.f);
+				Kit.Mesh(EMapMesh::Stump, FTransform(FRotator(0.f, Trimmed.FRandRange(0.f, 360.f), 0.f), Foot, FVector(Trimmed.FRandRange(0.9f, 1.2f))), EMapCollision::Block,
+					EMapCull::Prop);
+				Kit.Reserve(FGeo::FromWorld2D(FVector2D(Foot)), FVector2D(0.5, 0.5), 0.f, 0.5);
+			}
+		}
 		// The shelter on the knoll, its open side toward the yard.
 		const FVector2D ShelterLocal = FVector2D(Shelter.Y - Center.Y, Shelter.X - Center.X) * 100.0;
 		const float ToYard = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-ShelterLocal.Y, -ShelterLocal.X)));
@@ -446,15 +487,23 @@ namespace IronveilMapHilltopsDetail
 			Kit.Mesh(EMapMesh::Pine, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Foot, FVector(Random.FRandRange(0.95f, 1.12f))), EMapCollision::Block, EMapCull::Tree);
 			Kit.Marks.AddDot(FGeo::FromWorld2D(FVector2D(Foot)), 4.f, FLinearColor(0.36f, 0.5f, 0.32f));
 		}
-		// Loot by the piles, the crates and in the shelter.
-		Kit.Loot(BigPile.World(FVector(0.f, 260.f, 0.f)), ELootTier::Medium, Random);
-		Kit.Loot(SmallPile.World(FVector(0.f, -230.f, 0.f)), ELootTier::Basic, Random);
+		// Loot by the piles, the crates and in the shelter. The yard is not dead level, so each pile's loot sits on the
+		// ground under it, not at the height of the pile's middle.
+		auto GroundUnder = [&](const FVector& World) { return Kit.Geography.GroundAt(FGeo::FromWorld2D(FVector2D(World))); };
+		Kit.Loot(GroundUnder(BigPile.World(FVector(0.f, 260.f, 0.f))), ELootTier::Medium, Random);
+		Kit.Loot(GroundUnder(SmallPile.World(FVector(0.f, -230.f, 0.f))), ELootTier::Basic, Random);
 		Kit.Loot(Ground(-560.f, 40.f), ELootTier::Basic, Random);
 		Kit.Loot(Hut.World(FVector(-180.f, 0.f, 0.f)), ELootTier::Medium, Random);
 		// The walks: from the yard up the slope into the shelter, and along the yard between the piles.
 		Kit.Route(TEXT("Timber Camp: from the yard up the slope into the shelter"), { Ground(0.f, 0.f), Ground(-60.f, 720.f), Ground(800.f, 900.f), Hut.World(FVector(0.f, -330.f, 0.f)),
 			Hut.World(FVector(-180.f, 0.f, 0.f)) });
 		Kit.Route(TEXT("Timber Camp: along the yard between the log piles"), { Ground(-450.f, -120.f), Ground(-100.f, -150.f), Ground(150.f, -20.f), Ground(650.f, -20.f) });
+		// On the map, up its log track from the main road (the showcase has no track).
+		if (Center.Equals(IronveilMapLayout::TimberCampCenter))
+		{
+			Kit.Route(TEXT("Timber Camp: up the log track from the main road into the yard"), { Kit.Geography.GroundAt(FVector2D(1150.0, 1027.0)),
+				Kit.Geography.GroundAt(FVector2D(1184.0, 1031.5)), Kit.Geography.GroundAt(FVector2D(1204.0, 1036.0)), Ground(-100.f, -900.f) });
+		}
 		// The yard and the slope stay clear of the woods and the open ground's cover; the crest's pines are the camp's own.
 		Kit.Reserve(Center + FVector2D(10.0, 12.0), FVector2D(19.0, 20.0), 0.f, 0.5);
 	}

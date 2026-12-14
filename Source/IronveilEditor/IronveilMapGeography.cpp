@@ -1084,8 +1084,9 @@ void FIronveilMapGeography::BuildRoads()
 
 	// Few roads (2026-11-13), as a battle royale island has them: one main road round the whole map, winding with the
 	// land, over both bridges and round the west island; one shortcut through the middle, past the palace; Old Town's
-	// streets; and a short road where a place cannot do without one (the port's gate, the cantonment's gate). No road
-	// runs to a house, a farm, a ghat or a hilltop: the land between is crossed on foot, under cover. Every road finishes
+	// streets; and a short road where a place cannot do without one (the port's gate, the cantonment's gate, the timber
+	// camp's log track). No other road runs to a house, a farm, a ghat or a hilltop: the land between is crossed on foot,
+	// under cover. Every road finishes
 	// at something (another road, a bridge, a gate or a yard); each meets a bridge square to it, the last stretch straight
 	// along the deck; a road that ends on another is narrower than it.
 	//
@@ -1123,6 +1124,10 @@ void FIronveilMapGeography::BuildRoads()
 	//   (It climbs along the foot of the tea gardens' slope, and comes in at the gate straight along the avenue.)
 	AddRoad({ { 955.0, 1045.0 }, { 958.0, 1100.0 }, { 960.0, 1160.0 }, { 961.0, 1188.0 }, { 957.0, 1203.0 }, { 946.0, 1205.0 }, { 880.0, 1205.0 }, { 791.0, 1205.0 } },
 		5.5, EKind::Local).End.Kind = EEnd::Pad;
+	//   The timber camp's log track: earth, off the main road where it turns south over the shoulder, up the slope to
+	//   the foot of the camp's yard, where the lorries load (IronveilMapHilltops). It stops short of the yard's levelled
+	//   ground, so its own grade does not pull the yard down.
+	AddRoad({ { 1143.5, 1024.5 }, { 1162.0, 1030.0 }, { 1184.0, 1031.5 }, { 1204.0, 1036.0 }, { 1213.0, 1037.5 } }, 3.5, EKind::Track);
 
 	FinishRoads();
 
@@ -1291,7 +1296,8 @@ void FIronveilMapGeography::FinishRoads()
 	{
 		for (const bool bStart : { true, false })
 		{
-			if ((bStart ? Roads[Index].Start : Roads[Index].End).Kind == EEnd::Cap)
+			// A track may peter out in the yard it serves; any other road finishes at something.
+			if ((bStart ? Roads[Index].Start : Roads[Index].End).Kind == EEnd::Cap && Roads[Index].Kind != FRoad::EKind::Track)
 			{
 				const FVector2D& At = bStart ? Roads[Index].Points[0] : Roads[Index].Points.Last();
 				UE_LOG(LogIronveilContent, Warning, TEXT("Road %d ends in the open at (%.0f, %.0f): give it a junction, a yard or a gate."), Index, At.X, At.Y);
