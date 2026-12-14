@@ -77,6 +77,12 @@ enum class EMapSurface : uint8
 	ConcreteTidal,
 	/** Stacked straw, golden with grey weathered stalks, its strands hanging down the sides: the field's straw stack. */
 	Straw,
+	/**
+	 * Furniture veneer: a fine straight grain with soft growth-ring bands and no boards or joints, light (table and desk
+	 * tops, a sideboard's top) and dark (cabinets, bed frames, legs).
+	 */
+	Veneer,
+	VeneerDark,
 	Count
 };
 
@@ -183,6 +189,26 @@ enum class EMapMesh : uint8
 	 * IronveilMapProps::FieldBundLength along X centred on the origin (stretched along X to fit a run).
 	 */
 	FieldBund,
+	/**
+	 * The furniture (IronveilMapProps), each with its back to +Y and its foot on the origin, at its real size: a sofa
+	 * (2 x 0.88 m), a double bed (1.64 x 2.13 m, its head to +Y), a two-door wardrobe (1.15 m wide, 1.92 m tall), a
+	 * sideboard (1.65 m wide, 90 cm tall), a steel shelving unit with goods (1.2 m wide, 2 m tall), the two kitchen
+	 * base cabinets (60 cm wide, 86 cm tall) and the worktop over a run of them (1 m long, stretched to fit), a dining
+	 * table (1.6 x 0.9 m) and a small table (1.2 x 0.7 m), both stretched to the size asked for, a desk (1.4 x 0.7 m) and
+	 * a slatted crate (1.05 x 0.52 m, 55 cm high).
+	 */
+	Sofa,
+	Bed,
+	Wardrobe,
+	Sideboard,
+	ShelfUnit,
+	CounterDoors,
+	CounterDrawers,
+	CounterTop,
+	DiningTable,
+	SmallTable,
+	Desk,
+	Crate,
 	Count
 };
 

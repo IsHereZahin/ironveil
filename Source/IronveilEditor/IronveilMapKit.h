@@ -600,11 +600,17 @@ namespace IronveilMapBuild
 	void FurnitureTable(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Width);
 	/** A sofa covered in Fabric (a canvas that goes with the room's walls). */
 	void FurnitureSofa(FIronveilMapKit& Kit, const FMapFrame& At, EMapSurface Fabric = EMapSurface::CanvasBlue);
-	void FurnitureBed(FIronveilMapKit& Kit, const FMapFrame& At);
-	/** A wardrobe, shelves or a sideboard, Length long and Height tall. */
+	/** A double bed, its blanket in Fabric. */
+	void FurnitureBed(FIronveilMapKit& Kit, const FMapFrame& At, EMapSurface Fabric = EMapSurface::CanvasBlue);
+	/** Wardrobes (Height 1.5 m and over) or a sideboard, Length long and Height tall. */
 	void FurnitureCupboard(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Height);
+	/** A run of steel shelving with goods on it, Length long and 2 m tall, for a store. */
+	void FurnitureShelves(FIronveilMapKit& Kit, const FMapFrame& At, float Length);
+	/** A run of kitchen cabinets under a worktop, Length long. */
 	void FurnitureCounter(FIronveilMapKit& Kit, const FMapFrame& At, float Length);
 	void FurnitureDesk(FIronveilMapKit& Kit, const FMapFrame& At);
+	/** A stack of three crates, 1.1 m square and 1.1 m tall: chest-high cover in a store. */
+	void FurnitureCrates(FIronveilMapKit& Kit, const FMapFrame& At);
 
 	/**
 	 * The objects above, for the asset showcase (IronveilMapShowcase): sheds, towers, vehicles, containers, stairs,

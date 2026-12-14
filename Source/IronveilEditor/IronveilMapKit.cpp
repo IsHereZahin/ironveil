@@ -317,7 +317,9 @@ int32 FIronveilMapKit::AuditKeepClear() const
 	const TSet<UStaticMesh*> Plain = { Art.Mesh(EMapMesh::Cube), Art.Mesh(EMapMesh::Cylinder), Art.Mesh(EMapMesh::Prism), Art.Mesh(EMapMesh::Wedge), Art.Mesh(EMapMesh::Sphere),
 		Art.Mesh(EMapMesh::ArchEnd), Art.Mesh(EMapMesh::Rock), Art.Mesh(EMapMesh::RockSlab), Art.Mesh(EMapMesh::RockTall), Art.Mesh(EMapMesh::Hull), Art.Mesh(EMapMesh::HullOpen),
 		Art.Mesh(EMapMesh::Chimney), Art.Mesh(EMapMesh::RailPost), Art.Mesh(EMapMesh::RailBar), Art.Mesh(EMapMesh::RailPanel), Art.Mesh(EMapMesh::Speedboat),
-		Art.Mesh(EMapMesh::EngineBoat), Art.Mesh(EMapMesh::CountryBoat), Art.Mesh(EMapMesh::StrawStack) };
+		Art.Mesh(EMapMesh::EngineBoat), Art.Mesh(EMapMesh::CountryBoat), Art.Mesh(EMapMesh::StrawStack), Art.Mesh(EMapMesh::Sofa), Art.Mesh(EMapMesh::Bed),
+		Art.Mesh(EMapMesh::Wardrobe), Art.Mesh(EMapMesh::Sideboard), Art.Mesh(EMapMesh::ShelfUnit), Art.Mesh(EMapMesh::CounterDoors), Art.Mesh(EMapMesh::CounterDrawers),
+		Art.Mesh(EMapMesh::CounterTop), Art.Mesh(EMapMesh::DiningTable), Art.Mesh(EMapMesh::SmallTable), Art.Mesh(EMapMesh::Desk), Art.Mesh(EMapMesh::Crate) };
 	int32 Found = 0;
 	TSet<int32> Reported;
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)
@@ -3136,14 +3138,11 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		// The pieces (IronveilMapBuild's furniture), each in its own frame with its back (local +Y) to its wall.
 		auto Table = [&](const FMapFrame& At, float Length, float TableWidth) { FurnitureTable(Kit, At, Length, TableWidth); };
 		auto Sofa = [&](const FMapFrame& At) { FurnitureSofa(Kit, At, Fabric); };
-		auto Bed = [&](const FMapFrame& At) { FurnitureBed(Kit, At); };
+		auto Bed = [&](const FMapFrame& At) { FurnitureBed(Kit, At, Fabric); };
 		auto Cupboard = [&](const FMapFrame& At, float Length, float Height) { FurnitureCupboard(Kit, At, Length, Height); };
 		auto Counter = [&](const FMapFrame& At, float Length) { FurnitureCounter(Kit, At, Length); };
 		auto Desk = [&](const FMapFrame& At) { FurnitureDesk(Kit, At); };
-		auto CrateStack = [&](const FMapFrame& At)
-		{
-			Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 55.f), FVector(110.f, 110.f, 110.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		};
+		auto CrateStack = [&](const FMapFrame& At) { FurnitureCrates(Kit, At); };
 		if (Plans.IsValidIndex(Floor))
 		{
 			for (const FRoom& Room : Plans[Floor].Rooms)
@@ -3192,7 +3191,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 					const int32 Shelves = FMath::Clamp(FMath::RoundToInt(RoomArea(Room) / 35.f), MaxCupboards, 5);
 					for (int32 Shelf = 0; Shelf < Shelves; ++Shelf)
 					{
-						TryPlace([&] { return Against(240.f, 50.f, 3.f); }, [&](const FMapFrame& At) { Cupboard(At, 240.f, 200.f); });
+						TryPlace([&] { return Against(240.f, 50.f, 3.f); }, [&](const FMapFrame& At) { FurnitureShelves(Kit, At, 240.f); });
 					}
 					for (int32 Stack = 0, Stacks = FMath::Clamp(FMath::FloorToInt((RoomArea(Room) - 40.f) / 30.f), 0, 4); Stack < Stacks; ++Stack)
 					{
@@ -3675,46 +3674,107 @@ void IronveilMapBuild::TubeWell(FIronveilMapKit& Kit, const FVector& Ground)
 	Kit.Box(EMapSurface::PaintGreen, Ground + FVector(0.f, 25.f, 92.f), FVector(10.f, 60.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
 }
 
+namespace IronveilMapKitDetail
+{
+	/** A piece of modelled furniture at Local in At's frame, turned LocalYaw more and stretched by Scale; Cover replaces its first section's surface. */
+	void PlaceFurniture(FIronveilMapKit& Kit, const FMapFrame& At, EMapMesh Kind, const FVector& Local, const FVector& Scale, UMaterialInterface* Cover = nullptr,
+		float LocalYaw = 0.f)
+	{
+		Kit.Mesh(Kind, FTransform(At.Rotation(FQuat(FVector::UpVector, FMath::DegreesToRadians(LocalYaw))), At.World(Local), Scale), EMapCollision::Block, EMapCull::Prop, Cover);
+	}
+
+	/** The surface to cover a piece in Fabric: none when it is the cover the piece is modelled in, so they draw together. */
+	UMaterialInterface* CoverIn(FIronveilMapKit& Kit, EMapSurface Fabric)
+	{
+		return Fabric == EMapSurface::CanvasBlue ? nullptr : Kit.Art.Surface(Fabric);
+	}
+}
+
 void IronveilMapBuild::FurnitureTable(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Width)
 {
-	Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 74.f), FVector(Length, Width, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	for (const FVector2D& Leg : { FVector2D(-1, -1), FVector2D(1, -1), FVector2D(-1, 1), FVector2D(1, 1) })
+	// The dining table's design from 1.4 m long, the small table's below that; either stretched to the size asked for.
+	using namespace IronveilMapKitDetail;
+	if (Length >= 140.f)
 	{
-		Kit.Box(At, EMapSurface::Wood, FVector(Leg.X * (Length * 0.5f - 8.f), Leg.Y * (Width * 0.5f - 8.f), 36.f), FVector(6.f, 6.f, 72.f), FQuat::Identity, EMapCollision::None,
-			EMapCull::Small);
+		PlaceFurniture(Kit, At, EMapMesh::DiningTable, FVector::ZeroVector, FVector(Length / 160.f, Width / 90.f, 1.f));
+	}
+	else
+	{
+		PlaceFurniture(Kit, At, EMapMesh::SmallTable, FVector::ZeroVector, FVector(Length / 120.f, Width / 70.f, 1.f));
 	}
 }
 
 void IronveilMapBuild::FurnitureSofa(FIronveilMapKit& Kit, const FMapFrame& At, EMapSurface Fabric)
 {
-	Kit.Box(At, Fabric, FVector(0.f, -5.f, 22.f), FVector(200.f, 85.f, 44.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	Kit.Box(At, Fabric, FVector(0.f, 33.f, 55.f), FVector(200.f, 20.f, 66.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	using namespace IronveilMapKitDetail;
+	PlaceFurniture(Kit, At, EMapMesh::Sofa, FVector::ZeroVector, FVector::OneVector, CoverIn(Kit, Fabric));
 }
 
-void IronveilMapBuild::FurnitureBed(FIronveilMapKit& Kit, const FMapFrame& At)
+void IronveilMapBuild::FurnitureBed(FIronveilMapKit& Kit, const FMapFrame& At, EMapSurface Fabric)
 {
-	Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, -5.f, 25.f), FVector(150.f, 200.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, 100.f, 50.f), FVector(160.f, 8.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	// Its headboard is 2 cm deeper than the space it is given: drawn forward off the wall by that.
+	using namespace IronveilMapKitDetail;
+	PlaceFurniture(Kit, At, EMapMesh::Bed, FVector(0.f, -2.f, 0.f), FVector::OneVector, CoverIn(Kit, Fabric));
 }
 
 void IronveilMapBuild::FurnitureCupboard(FIronveilMapKit& Kit, const FMapFrame& At, float Length, float Height)
 {
-	Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, 0.f, Height * 0.5f), FVector(Length, 50.f, Height), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	// Low, a sideboard; tall, wardrobes side by side, as many as the length takes at about their own width, each stretched
+	// a little to fill it.
+	using namespace IronveilMapKitDetail;
+	if (Height < 150.f)
+	{
+		PlaceFurniture(Kit, At, EMapMesh::Sideboard, FVector::ZeroVector, FVector(Length / 165.f, 1.f, Height / 90.f));
+		return;
+	}
+	const int32 Count = FMath::Max(1, FMath::RoundToInt(Length / 115.f));
+	const float Width = Length / Count;
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		PlaceFurniture(Kit, At, EMapMesh::Wardrobe, FVector(-Length * 0.5f + Width * (Index + 0.5f), 0.f, 0.f), FVector(Width / 115.f, 1.f, Height / 192.f));
+	}
+}
+
+void IronveilMapBuild::FurnitureShelves(FIronveilMapKit& Kit, const FMapFrame& At, float Length)
+{
+	using namespace IronveilMapKitDetail;
+	const int32 Count = FMath::Max(1, FMath::RoundToInt(Length / 120.f));
+	const float Width = Length / Count;
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		PlaceFurniture(Kit, At, EMapMesh::ShelfUnit, FVector(-Length * 0.5f + Width * (Index + 0.5f), 0.f, 0.f), FVector(Width / 120.f, 1.f, 1.f));
+	}
 }
 
 void IronveilMapBuild::FurnitureCounter(FIronveilMapKit& Kit, const FMapFrame& At, float Length)
 {
-	Kit.Box(At, EMapSurface::PaintWhite, FVector(0.f, 0.f, 44.f), FVector(Length, 60.f, 88.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	Kit.Box(At, EMapSurface::WoodDark, FVector(0.f, -2.f, 90.f), FVector(Length + 4.f, 64.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	// Base cabinets about 60 cm wide in a run, a bank of drawers first and every third after, one worktop over them all.
+	using namespace IronveilMapKitDetail;
+	const int32 Count = FMath::Max(1, FMath::RoundToInt(Length / 60.f));
+	const float Width = Length / Count;
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		PlaceFurniture(Kit, At, Index % 3 == 0 ? EMapMesh::CounterDrawers : EMapMesh::CounterDoors, FVector(-Length * 0.5f + Width * (Index + 0.5f), 0.f, 0.f),
+			FVector(Width / 60.f, 1.f, 1.f));
+	}
+	PlaceFurniture(Kit, At, EMapMesh::CounterTop, FVector::ZeroVector, FVector((Length + 4.f) / 100.f, 1.f, 1.f));
 }
 
 void IronveilMapBuild::FurnitureDesk(FIronveilMapKit& Kit, const FMapFrame& At)
 {
-	Kit.Box(At, EMapSurface::Wood, FVector(0.f, 0.f, 74.f), FVector(140.f, 70.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	for (const float End : { -1.f, 1.f })
-	{
-		Kit.Box(At, EMapSurface::WoodDark, FVector(End * 64.f, 0.f, 36.f), FVector(6.f, 64.f, 72.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-	}
+	using namespace IronveilMapKitDetail;
+	PlaceFurniture(Kit, At, EMapMesh::Desk, FVector::ZeroVector, FVector::OneVector);
+}
+
+void IronveilMapBuild::FurnitureCrates(FIronveilMapKit& Kit, const FMapFrame& At)
+{
+	// Two crates side by side and one across them on top, each set down a little askew (by where the stack stands).
+	using namespace IronveilMapKitDetail;
+	const FVector Where = At.World(FVector::ZeroVector);
+	const float Skew = static_cast<float>(FMath::Frac(Where.X * 0.0137 + Where.Y * 0.0071) * 6.0 - 3.0);
+	PlaceFurniture(Kit, At, EMapMesh::Crate, FVector(0.f, -28.5f, 0.f), FVector::OneVector, nullptr, Skew);
+	PlaceFurniture(Kit, At, EMapMesh::Crate, FVector(1.5f, 28.5f, 0.f), FVector::OneVector, nullptr, -Skew * 0.7f);
+	PlaceFurniture(Kit, At, EMapMesh::Crate, FVector(-2.f, 0.f, 55.f), FVector::OneVector, nullptr, 90.f + Skew * 1.5f);
 }
 
 void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThicknessCm,
@@ -4294,8 +4354,9 @@ void IronveilMapBuild::AddShowcaseItems(FIronveilShowcaseList& Out)
 	Out.Add({ TEXT("Furniture"), TEXT("Sofa"), FVector2D(3.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureSofa(Kit, Frame(Kit, Center)); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Bed"), FVector2D(2.5, 3.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureBed(Kit, Frame(Kit, Center)); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Wardrobe"), FVector2D(2.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 110.f, 190.f); } });
-	Out.Add({ TEXT("Furniture"), TEXT("Shelves"), FVector2D(3.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 240.f, 200.f); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Shelves"), FVector2D(3.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureShelves(Kit, Frame(Kit, Center), 240.f); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Sideboard"), FVector2D(2.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCupboard(Kit, Frame(Kit, Center), 160.f, 90.f); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Kitchen counter"), FVector2D(3.5, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCounter(Kit, Frame(Kit, Center), 240.f); } });
 	Out.Add({ TEXT("Furniture"), TEXT("Desk"), FVector2D(2.0, 1.5), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureDesk(Kit, Frame(Kit, Center)); } });
+	Out.Add({ TEXT("Furniture"), TEXT("Crate stack"), FVector2D(2.0, 2.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { FurnitureCrates(Kit, Frame(Kit, Center)); } });
 }

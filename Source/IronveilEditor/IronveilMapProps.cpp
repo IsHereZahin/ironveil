@@ -138,6 +138,88 @@ namespace IronveilMapPropsDetail
 		return Out;
 	}
 
+	/**
+	 * A box with its edges and corners rounded to Round (Steps facets round each quarter of a curve), Half its half size,
+	 * centred on Center and turned by Rotation. Puff swells the middle of each face out by that much, as a cushion or a
+	 * filled sack swells, FaceSteps rows across each face to carry the swelling (1 for a flat face); where the swelling
+	 * meets the rounded edge it leaves a seam, as a cushion's piping does.
+	 */
+	void AddSoftBox(FIronveilMeshBuilder& Mesh, int32 Section, const FVector3f& Center, const FVector3f& Half, float Round, const FQuat4f& Rotation, FShade Shade,
+		float Puff = 0.f, int32 Steps = 2, int32 FaceSteps = 1)
+	{
+		const float R = FMath::Min(Round, Half.GetMin() * 0.98f);
+		const FVector3f Inner = Half - FVector3f(R);
+		// The grid along each axis: the round from the far edge in, the flat middle, the round out to the near edge, spaced
+		// evenly in angle round the curves.
+		auto Coordinates = [&](int32 Axis)
+		{
+			TArray<float> Out;
+			for (int32 Step = Steps; Step >= 1; --Step)
+			{
+				Out.Add(-(Inner[Axis] + R * FMath::Tan(0.25f * PI * Step / Steps)));
+			}
+			for (int32 Step = 0; Step <= FaceSteps; ++Step)
+			{
+				Out.Add(-Inner[Axis] + 2.f * Inner[Axis] * Step / FaceSteps);
+			}
+			for (int32 Step = 1; Step <= Steps; ++Step)
+			{
+				Out.Add(Inner[Axis] + R * FMath::Tan(0.25f * PI * Step / Steps));
+			}
+			return Out;
+		};
+		const TArray<float> Grid[3] = { Coordinates(0), Coordinates(1), Coordinates(2) };
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const int32 U = (Axis + 1) % 3;
+			const int32 V = (Axis + 2) % 3;
+			for (const float Sign : { -1.f, 1.f })
+			{
+				FVector3f FaceNormal = FVector3f::ZeroVector;
+				FaceNormal[Axis] = Sign;
+				const int32 Columns = Grid[U].Num();
+				const int32 Rows = Grid[V].Num();
+				TArray<int32> Indices;
+				Indices.SetNumUninitialized(Columns * Rows);
+				for (int32 Row = 0; Row < Rows; ++Row)
+				{
+					for (int32 Column = 0; Column < Columns; ++Column)
+					{
+						FVector3f Q;
+						Q[Axis] = Sign * Half[Axis];
+						Q[U] = Grid[U][Column];
+						Q[V] = Grid[V][Row];
+						const FVector3f Core(FMath::Clamp(Q.X, -Inner.X, Inner.X), FMath::Clamp(Q.Y, -Inner.Y, Inner.Y), FMath::Clamp(Q.Z, -Inner.Z, Inner.Z));
+						FVector3f Normal = (Q - Core).GetSafeNormal(UE_SMALL_NUMBER, FaceNormal);
+						FVector3f Position = Core + Normal * R;
+						if (Puff > 0.f && Inner[U] > 0.f && Inner[V] > 0.f && FMath::Abs(Q[U]) <= Inner[U] + 0.01f && FMath::Abs(Q[V]) <= Inner[V] + 0.01f)
+						{
+							const float SU = Q[U] / Inner[U];
+							const float SV = Q[V] / Inner[V];
+							Position += FaceNormal * Puff * (1.f - SU * SU) * (1.f - SV * SV);
+							FVector3f Tilt = FVector3f::ZeroVector;
+							Tilt[U] = Puff * 2.f * SU / Inner[U] * (1.f - SV * SV);
+							Tilt[V] = Puff * 2.f * SV / Inner[V] * (1.f - SU * SU);
+							Normal = (FaceNormal + Tilt).GetSafeNormal();
+						}
+						const FVector3f World = Center + Rotation.RotateVector(Position);
+						const FVector3f WorldNormal = Rotation.RotateVector(Normal);
+						Indices[Row * Columns + Column] = Mesh.AddVertex(World, WorldNormal, Shade(World, WorldNormal));
+					}
+				}
+				const FVector3f Facing = Rotation.RotateVector(FaceNormal);
+				for (int32 Row = 0; Row + 1 < Rows; ++Row)
+				{
+					for (int32 Column = 0; Column + 1 < Columns; ++Column)
+					{
+						Mesh.AddQuad(Section, Indices[Row * Columns + Column], Indices[Row * Columns + Column + 1], Indices[(Row + 1) * Columns + Column + 1],
+							Indices[(Row + 1) * Columns + Column], Facing);
+					}
+				}
+			}
+		}
+	}
+
 	FString MeshPath(const TCHAR* Name)
 	{
 		return IronveilMapArt::ArtRoot / Name;
@@ -613,6 +695,431 @@ namespace IronveilMapPropsDetail
 		}
 		return bOk;
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// The furniture.
+
+	/** Furniture's shade: darker toward the floor it stands on and on the faces turned down, as a room's light falls. */
+	FLinearColor FurnitureShade(const FVector3f& Position, const FVector3f& Normal, float Tone)
+	{
+		const float Floor = FMath::Lerp(0.62f, 1.f, FMath::SmoothStep(0.f, 30.f, Position.Z));
+		const float Under = FMath::Lerp(0.7f, 1.f, FMath::SmoothStep(-0.7f, 0.1f, Normal.Z));
+		return AsSeen(Grey(Floor * Under * Tone));
+	}
+
+	/**
+	 * One piece of furniture being built into Mesh: near (edges rounded, cushions swollen, small parts) or far (edges
+	 * chamfered, the swelling halved). Tone darkens what is built next (a board, the dark inside of a crate).
+	 */
+	struct FPiece
+	{
+		FIronveilMeshBuilder& Mesh;
+		bool bNear;
+		/** The steps round each rounded edge when near; 1 chamfers them (for pieces made of many small parts). */
+		int32 RoundSteps = 2;
+		float Tone = 1.f;
+
+		/** A block from Min to Max, its edges rounded to Round, Puff swelling its faces as a cushion's do, turned by Rotation round its middle. */
+		void Block(int32 Section, const FVector3f& Min, const FVector3f& Max, float Round, float Puff = 0.f, const FQuat4f& Rotation = FQuat4f::Identity) const
+		{
+			const float Dark = Tone;
+			const auto Shade = [Dark](const FVector3f& Position, const FVector3f& Normal) { return FurnitureShade(Position, Normal, Dark); };
+			const int32 FaceSteps = Puff > 0.f ? (bNear ? 4 : 2) : 1;
+			AddSoftBox(Mesh, Section, (Min + Max) * 0.5f, (Max - Min) * 0.5f, Round, Rotation, Shade, bNear ? Puff : Puff * 0.5f, bNear ? RoundSteps : 1, FaceSteps);
+		}
+
+		/** A round leg standing on Base, Height tall, its radius from Bottom at the foot to Top; darker at the foot. */
+		void Leg(int32 Section, const FVector3f& Base, float Height, float Bottom, float Top) const
+		{
+			const FLinearColor Upper = AsSeen(Grey(0.9f * Tone));
+			Mesh.AddTube(Section, Base, FVector3f::UpVector, Height, Bottom, Top, bNear ? 10 : 6, AsSeen(Grey(0.62f * Tone)), true, &Upper);
+		}
+	};
+
+	/**
+	 * A three-seat sofa (EMapMesh::Sofa), 2 m wide and 88 cm deep, its back to +Y: a frame on short tapered legs, rolled
+	 * arms, two seat cushions and two back cushions leaning back against it, every edge rounded and the cushions
+	 * swollen. Section 0 is its cover (the fabric the house chooses), 1 the legs.
+	 */
+	void BuildSofa(FPiece& P)
+	{
+		for (const float X : { -90.f, 90.f })
+		{
+			for (const float Y : { -34.f, 36.f })
+			{
+				P.Leg(1, FVector3f(X, Y, 0.f), 11.f, 1.6f, 2.4f);
+			}
+		}
+		P.Block(0, FVector3f(-98.f, -40.f, 10.f), FVector3f(98.f, 42.f, 36.f), 4.f);
+		P.Block(0, FVector3f(-78.f, 26.f, 30.f), FVector3f(78.f, 45.f, 84.f), 7.f, 1.f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			P.Block(0, FVector3f(Side < 0.f ? -100.f : 77.f, -43.f, 10.f), FVector3f(Side < 0.f ? -77.f : 100.f, 45.f, 62.f), 9.f, 1.5f);
+			P.Block(0, FVector3f(Side < 0.f ? -77.f : 0.8f, -41.f, 36.f), FVector3f(Side < 0.f ? -0.8f : 77.f, 27.f, 52.f), 6.f, 2.5f);
+			const FVector3f Cushion(Side * 38.9f, 19.f, 70.f);
+			P.Block(0, Cushion - FVector3f(38.f, 9.f, 19.f), Cushion + FVector3f(38.f, 9.f, 19.f), 7.f, 3.5f, FQuat4f(FVector3f::ForwardVector, FMath::DegreesToRadians(-10.f)));
+		}
+	}
+
+	/**
+	 * A double bed (EMapMesh::Bed), 1.64 by 2.13 m, its head to +Y: a timber frame on square legs with a low footboard
+	 * and a panelled headboard, a mattress with rounded edges, two pillows propped against the headboard, a blanket
+	 * over the foot two thirds and the sheet turned down over it. Section 0 is the blanket (the fabric the house
+	 * chooses), 1 the linen, 2 the timber.
+	 */
+	void BuildBed(FPiece& P)
+	{
+		P.Block(2, FVector3f(-81.f, -105.f, 14.f), FVector3f(-76.f, 98.f, 38.f), 1.5f);
+		P.Block(2, FVector3f(76.f, -105.f, 14.f), FVector3f(81.f, 98.f, 38.f), 1.5f);
+		P.Block(2, FVector3f(-81.f, -106.f, 14.f), FVector3f(81.f, -100.f, 46.f), 2.f);
+		for (const float X : { -78.5f, 78.5f })
+		{
+			P.Block(2, FVector3f(X - 3.5f, -106.f, 0.f), FVector3f(X + 3.5f, -99.f, 16.f), 1.f);
+			P.Block(2, FVector3f(X - 4.f, 97.f, 0.f), FVector3f(X + 4.f, 106.f, 112.f), 2.f);
+		}
+		P.Block(2, FVector3f(-82.f, 96.f, 100.f), FVector3f(82.f, 107.f, 114.f), 4.f);
+		P.Block(2, FVector3f(-75.f, 99.5f, 34.f), FVector3f(75.f, 103.5f, 100.f), 1.f);
+		if (P.bNear)
+		{
+			// The headboard panel's moulded frame, standing proud of it.
+			P.Block(2, FVector3f(-75.f, 98.f, 90.f), FVector3f(75.f, 101.f, 96.f), 1.f);
+			P.Block(2, FVector3f(-75.f, 98.f, 38.f), FVector3f(75.f, 101.f, 44.f), 1.f);
+			for (const float X : { -37.5f, 0.f, 37.5f })
+			{
+				P.Block(2, FVector3f(X - 3.f, 98.f, 44.f), FVector3f(X + 3.f, 101.f, 90.f), 1.f);
+			}
+		}
+		P.Block(1, FVector3f(-76.f, -100.f, 36.f), FVector3f(76.f, 97.f, 60.f), 7.f, 1.f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			const FVector3f Pillow(Side * 36.f, 82.f, 68.f);
+			P.Block(1, Pillow - FVector3f(31.f, 13.f, 7.f), Pillow + FVector3f(31.f, 13.f, 7.f), 6.f, 4.f, FQuat4f(FVector3f::ForwardVector, FMath::DegreesToRadians(-14.f)));
+		}
+		P.Block(0, FVector3f(-80.f, -99.f, 42.f), FVector3f(80.f, 34.f, 63.f), 5.f, 1.2f);
+		P.Block(1, FVector3f(-80.5f, 26.f, 58.f), FVector3f(80.5f, 40.f, 65.f), 3.f, 1.f);
+	}
+
+	/**
+	 * A two-door wardrobe (EMapMesh::Wardrobe), 1.15 m wide, 52 cm deep and 1.92 m tall, its back to +Y: a carcass on a
+	 * recessed plinth under a stepped cornice, two doors with raised panels and a hairline gap between them, slim steel
+	 * pulls. Section 0 is the timber, 1 the steel.
+	 */
+	void BuildWardrobe(FPiece& P)
+	{
+		P.Block(0, FVector3f(-52.f, -20.f, 0.f), FVector3f(52.f, 24.f, 9.f), 0.5f);
+		P.Block(0, FVector3f(-55.f, -23.f, 8.f), FVector3f(55.f, 25.f, 184.f), 1.f);
+		P.Block(0, FVector3f(-56.f, -25.f, 181.f), FVector3f(56.f, 25.f, 186.f), 1.5f);
+		P.Block(0, FVector3f(-57.5f, -27.f, 185.f), FVector3f(57.5f, 25.f, 192.f), 2.f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			const FVector3f Min(Side < 0.f ? -54.f : 0.4f, -25.f, 10.f);
+			const FVector3f Max(Side < 0.f ? -0.4f : 54.f, -23.f, 180.f);
+			P.Block(0, Min, Max, 0.8f);
+			if (P.bNear)
+			{
+				P.Block(0, FVector3f(Min.X + 7.f, -26.2f, 24.f), FVector3f(Max.X - 7.f, -24.5f, 92.f), 2.5f);
+				P.Block(0, FVector3f(Min.X + 7.f, -26.2f, 100.f), FVector3f(Max.X - 7.f, -24.5f, 168.f), 2.5f);
+			}
+			P.Block(1, FVector3f(Side * 4.f - 0.8f, -29.f, 104.f), FVector3f(Side * 4.f + 0.8f, -25.f, 126.f), 0.6f);
+		}
+	}
+
+	/**
+	 * A sideboard (EMapMesh::Sideboard), 1.65 m wide, 51 cm deep and 90 cm tall, its back to +Y: a carcass on tapered
+	 * legs under a lighter top with a rounded edge, three drawers over three doors, steel pulls. Section 0 is the dark
+	 * timber, 1 the top's timber, 2 the steel.
+	 */
+	void BuildSideboard(FPiece& P)
+	{
+		for (const float X : { -74.f, 74.f })
+		{
+			for (const float Y : { -19.f, 19.f })
+			{
+				P.Leg(0, FVector3f(X, Y, 0.f), 13.f, 2.f, 2.8f);
+			}
+		}
+		P.Block(0, FVector3f(-80.f, -23.f, 12.f), FVector3f(80.f, 24.f, 86.f), 1.f);
+		P.Block(1, FVector3f(-82.5f, -26.f, 86.f), FVector3f(82.5f, 25.f, 90.f), 1.5f);
+		const FVector2f Columns[] = { { -78.f, -26.6f }, { -25.8f, 25.8f }, { 26.6f, 78.f } };
+		for (const FVector2f& Column : Columns)
+		{
+			P.Block(0, FVector3f(Column.X, -24.6f, 66.f), FVector3f(Column.Y, -22.6f, 83.5f), 0.8f);
+			P.Block(0, FVector3f(Column.X, -24.6f, 14.5f), FVector3f(Column.Y, -22.6f, 65.2f), 0.8f);
+			const float Middle = (Column.X + Column.Y) * 0.5f;
+			P.Block(2, FVector3f(Middle - 5.f, -27.f, 73.8f), FVector3f(Middle + 5.f, -24.6f, 75.8f), 0.6f);
+			P.Block(2, FVector3f(Middle - 1.f, -27.f, 52.f), FVector3f(Middle + 1.f, -24.6f, 60.f), 0.6f);
+		}
+	}
+
+	/**
+	 * A steel shelving unit (EMapMesh::ShelfUnit), 1.2 m wide, 45 cm deep and 2 m tall, open both sides: four angle
+	 * uprights, five shelves, cartons and jute sacks on the lower four, a gap here and there. Section 0 is the steel, 1
+	 * the cartons, 2 the sacks.
+	 */
+	void BuildShelfUnit(FPiece& P)
+	{
+		for (const float X : { -58.f, 58.f })
+		{
+			for (const float Y : { -20.5f, 20.5f })
+			{
+				P.Block(0, FVector3f(X - 2.f, Y - 2.f, 0.f), FVector3f(X + 2.f, Y + 2.f, 200.f), 0.4f);
+			}
+		}
+		const float Levels[] = { 8.f, 52.f, 96.f, 140.f, 184.f };
+		for (const float Z : Levels)
+		{
+			P.Block(0, FVector3f(-60.f, -22.5f, Z), FVector3f(60.f, 22.5f, Z + 3.f), 0.5f);
+		}
+		// The same goods near and far: the stream starts over for each.
+		FRandomStream Random(415);
+		for (int32 Level = 0; Level < 4; ++Level)
+		{
+			float X = -56.f;
+			for (int32 Item = 0;; ++Item)
+			{
+				const bool bSack = (Level == 0 && Item == 1) || (!(Level == 0 && Item == 0) && Random.FRand() < 0.4f);
+				const float Width = bSack ? Random.FRandRange(30.f, 40.f) : Random.FRandRange(22.f, 36.f);
+				if (X + Width > 56.f)
+				{
+					break;
+				}
+				const float Height = bSack ? Random.FRandRange(26.f, 34.f) : Random.FRandRange(18.f, 36.f);
+				const float Depth = bSack ? 36.f : Random.FRandRange(26.f, 38.f);
+				const float Base = Levels[Level] + 3.f;
+				const bool bGap = Item > 1 && Random.FRand() < 0.15f;
+				if (!bGap)
+				{
+					P.Tone = Random.FRandRange(0.85f, 1.f);
+					P.Block(bSack ? 2 : 1, FVector3f(X, -Depth * 0.5f, Base), FVector3f(X + Width, Depth * 0.5f, Base + Height), bSack ? 9.f : 1.f, bSack ? 4.f : 0.f);
+				}
+				X += Width + Random.FRandRange(1.5f, 6.f);
+			}
+		}
+		P.Tone = 1.f;
+	}
+
+	/**
+	 * A kitchen base cabinet (EMapMesh::CounterDoors, CounterDrawers), 60 cm wide and deep and 86 cm tall, its back to +Y,
+	 * set in a run under a worktop (CounterTop): a recessed plinth, a carcass, and a drawer over a door or three
+	 * drawers, each with a steel bar pull. Section 0 is the paint, 1 the steel.
+	 */
+	void BuildCounterCabinet(FPiece& P, bool bDrawers)
+	{
+		P.Block(0, FVector3f(-29.5f, -24.f, 0.f), FVector3f(29.5f, 30.f, 10.f), 0.4f);
+		P.Block(0, FVector3f(-30.f, -27.f, 9.5f), FVector3f(30.f, 30.f, 86.f), 0.6f);
+		auto Front = [&P](float Bottom, float Top)
+		{
+			P.Block(0, FVector3f(-29.6f, -28.8f, Bottom), FVector3f(29.6f, -27.f, Top), 0.8f);
+			const float Z = Top - 5.f;
+			P.Block(1, FVector3f(-9.f, -31.2f, Z - 0.8f), FVector3f(9.f, -28.8f, Z + 0.8f), 0.5f);
+		};
+		if (bDrawers)
+		{
+			Front(11.f, 35.f);
+			Front(35.6f, 60.f);
+			Front(60.6f, 85.f);
+		}
+		else
+		{
+			Front(11.f, 64.f);
+			Front(64.6f, 85.f);
+		}
+	}
+
+	/** The worktop over a run of kitchen cabinets (EMapMesh::CounterTop): 1 m long (stretched along X to fit the run), 62 cm deep and 4 cm thick, its front edge rounded. */
+	void BuildCounterTop(FPiece& P)
+	{
+		P.Block(0, FVector3f(-50.f, -32.f, 86.f), FVector3f(50.f, 30.f, 90.f), 1.2f);
+	}
+
+	/**
+	 * A dining table (EMapMesh::DiningTable), 1.6 m by 90 cm and 76 cm high (stretched to the size asked for): a top
+	 * with rounded edges over an apron of rails, on square legs. Section 0 is the timber.
+	 */
+	void BuildDiningTable(FPiece& P)
+	{
+		P.Block(0, FVector3f(-80.f, -45.f, 72.f), FVector3f(80.f, 45.f, 76.f), 1.5f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			P.Block(0, FVector3f(-70.f, Side * 38.5f - 1.2f, 63.f), FVector3f(70.f, Side * 38.5f + 1.2f, 72.f), 0.5f);
+			P.Block(0, FVector3f(Side * 72.5f - 1.2f, -36.f, 63.f), FVector3f(Side * 72.5f + 1.2f, 36.f, 72.f), 0.5f);
+		}
+		for (const float X : { -72.5f, 72.5f })
+		{
+			for (const float Y : { -38.5f, 38.5f })
+			{
+				P.Block(0, FVector3f(X - 3.f, Y - 3.f, 0.f), FVector3f(X + 3.f, Y + 3.f, 72.f), 0.8f);
+			}
+		}
+	}
+
+	/**
+	 * A small table (EMapMesh::SmallTable), 1.2 m by 70 cm and 75 cm high (stretched to the size asked for): a thinner
+	 * top with softer edges on turned legs, rails under it. Section 0 is the timber.
+	 */
+	void BuildSmallTable(FPiece& P)
+	{
+		P.Block(0, FVector3f(-60.f, -35.f, 72.f), FVector3f(60.f, 35.f, 75.f), 2.f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			P.Block(0, FVector3f(-50.f, Side * 29.f - 1.f, 64.f), FVector3f(50.f, Side * 29.f + 1.f, 72.f), 0.5f);
+			P.Block(0, FVector3f(Side * 54.f - 1.f, -25.f, 64.f), FVector3f(Side * 54.f + 1.f, 25.f, 72.f), 0.5f);
+		}
+		const FVector2f Profile[] = { { 0.f, 0.f }, { 1.8f, 0.f }, { 2.3f, 3.f }, { 1.9f, 8.f }, { 1.5f, 20.f }, { 2.2f, 34.f }, { 1.6f, 46.f }, { 1.9f, 56.f },
+			{ 2.7f, 60.f }, { 2.7f, 72.f }, { 0.f, 72.f } };
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal) { return FurnitureShade(Position, Normal, 1.f); };
+		const auto Round = [](const FVector3f&, float, float Radius) { return Radius; };
+		for (const float X : { -54.f, 54.f })
+		{
+			for (const float Y : { -29.f, 29.f })
+			{
+				AddLathe(P.Mesh, 0, FVector3f(X, Y, 0.f), Profile, P.bNear ? 10 : 5, Shade, Round);
+			}
+		}
+	}
+
+	/**
+	 * A desk (EMapMesh::Desk), 1.4 m by 70 cm and 75 cm high, its back to +Y: a top over a pedestal of three drawers on
+	 * the left, a side panel on the right and a modesty panel between them at the back. Section 0 is the top's timber, 1
+	 * the dark timber, 2 the steel pulls.
+	 */
+	void BuildDesk(FPiece& P)
+	{
+		P.Block(0, FVector3f(-70.f, -35.f, 72.f), FVector3f(70.f, 35.f, 75.f), 1.2f);
+		P.Block(1, FVector3f(-68.f, -32.f, 0.f), FVector3f(-28.f, 32.f, 72.f), 0.8f);
+		const FVector2f Drawers[] = { { 2.f, 24.f }, { 24.6f, 47.f }, { 47.6f, 70.f } };
+		for (const FVector2f& Drawer : Drawers)
+		{
+			P.Block(1, FVector3f(-67.4f, -33.6f, Drawer.X), FVector3f(-28.6f, -32.f, Drawer.Y), 0.7f);
+			P.Block(2, FVector3f(-54.f, -35.8f, Drawer.Y - 6.5f), FVector3f(-42.f, -33.6f, Drawer.Y - 5.f), 0.5f);
+		}
+		P.Block(1, FVector3f(63.f, -32.f, 0.f), FVector3f(67.f, 32.f, 72.f), 0.8f);
+		P.Block(1, FVector3f(-28.f, 27.f, 30.f), FVector3f(63.f, 29.5f, 71.f), 0.5f);
+	}
+
+	/**
+	 * A slatted timber crate (EMapMesh::Crate), 1.05 m by 52 cm and 55 cm high: boards with gaps between them over a dark
+	 * inner box, each board a little lighter or darker than the next, framed by battens round each face's edges with
+	 * a brace across each long side. Far off, a plain box with its braces. Section 0 is the timber.
+	 */
+	void BuildCrate(FPiece& P)
+	{
+		P.RoundSteps = 1;
+		if (!P.bNear)
+		{
+			P.Tone = 0.85f;
+			P.Block(0, FVector3f(-52.5f, -26.f, 0.f), FVector3f(52.5f, 26.f, 55.f), 0.5f);
+			P.Tone = 1.f;
+		}
+		else
+		{
+			P.Tone = 0.3f;
+			P.Block(0, FVector3f(-50.f, -23.5f, 1.f), FVector3f(50.f, 23.5f, 53.f), 0.5f);
+			FRandomStream Random(733);
+			const FVector2f Rows[] = { { 0.f, 17.f }, { 18.8f, 35.6f }, { 37.4f, 53.f } };
+			for (const FVector2f& Row : Rows)
+			{
+				for (const float Side : { -1.f, 1.f })
+				{
+					P.Tone = Random.FRandRange(0.8f, 1.f);
+					P.Block(0, FVector3f(-50.5f, Side < 0.f ? -26.f : 24.f, Row.X), FVector3f(50.5f, Side < 0.f ? -24.f : 26.f, Row.Y), 0.4f);
+					P.Tone = Random.FRandRange(0.8f, 1.f);
+					P.Block(0, FVector3f(Side < 0.f ? -52.5f : 50.5f, -24.f, Row.X), FVector3f(Side < 0.f ? -50.5f : 52.5f, 24.f, Row.Y), 0.4f);
+				}
+			}
+			for (int32 Board = 0; Board < 4; ++Board)
+			{
+				const float Y0 = -26.f + Board * 13.4f;
+				P.Tone = Random.FRandRange(0.8f, 1.f);
+				P.Block(0, FVector3f(-52.5f, Y0, 53.f), FVector3f(52.5f, Y0 + 12.f, 55.f), 0.4f);
+			}
+		}
+		// The battens round each long side's edges and the brace across it; the battens up each end's edges.
+		P.Tone = 0.92f;
+		for (const float Side : { -1.f, 1.f })
+		{
+			const float YMin = Side < 0.f ? -27.8f : 26.f;
+			const float YMax = Side < 0.f ? -26.f : 27.8f;
+			P.Block(0, FVector3f(-52.5f, YMin, 0.f), FVector3f(-45.5f, YMax, 55.f), 0.4f);
+			P.Block(0, FVector3f(45.5f, YMin, 0.f), FVector3f(52.5f, YMax, 55.f), 0.4f);
+			P.Block(0, FVector3f(-45.5f, YMin, 0.f), FVector3f(45.5f, YMax, 6.5f), 0.4f);
+			P.Block(0, FVector3f(-45.5f, YMin, 48.5f), FVector3f(45.5f, YMax, 55.f), 0.4f);
+			const float Rise = FMath::Atan2(42.f, 91.f);
+			const float Length = FMath::Sqrt(42.f * 42.f + 91.f * 91.f);
+			const FVector3f Middle(0.f, (YMin + YMax) * 0.5f, 27.5f);
+			P.Block(0, Middle - FVector3f(Length * 0.5f, 0.9f, 3.2f), Middle + FVector3f(Length * 0.5f, 0.9f, 3.2f), 0.4f, 0.f,
+				FQuat4f(FVector3f::RightVector, -Side * Rise));
+			const float XMin = Side < 0.f ? -54.3f : 52.5f;
+			const float XMax = Side < 0.f ? -52.5f : 54.3f;
+			P.Block(0, FVector3f(XMin, -27.8f, 0.f), FVector3f(XMax, -19.f, 55.f), 0.4f);
+			P.Block(0, FVector3f(XMin, 19.f, 0.f), FVector3f(XMax, 27.8f, 55.f), 0.4f);
+		}
+		P.Tone = 1.f;
+		P.RoundSteps = 2;
+	}
+
+	/**
+	 * Builds one piece near and far and saves it as Kind: Looks gives each section's surface, Shapes its collision
+	 * (Simple: boxes a player and bullets meet, the gaps under a table left open).
+	 */
+	bool SaveFurniture(IronveilMapArt::FLibrary& Out, EMapMesh Kind, const TCHAR* Name, TConstArrayView<EMapSurface> Looks, const FIronveilMeshCollisionShapes& Shapes,
+		TFunctionRef<void(FPiece&)> Build)
+	{
+		FIronveilMeshBuilder Near(Looks.Num());
+		FPiece NearPiece{ Near, true };
+		Build(NearPiece);
+		FIronveilMeshBuilder Far(Looks.Num());
+		FPiece FarPiece{ Far, false };
+		Build(FarPiece);
+		TArray<UMaterialInterface*> Materials;
+		for (const EMapSurface Look : Looks)
+		{
+			Materials.Add(Out.Surface(Look));
+		}
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(Name), { &Near, &Far }, { 1.f, 0.25f }, Materials, EIronveilMeshCollision::Simple, Shapes);
+		Out.Meshes[static_cast<int32>(Kind)] = Mesh;
+		return Mesh != nullptr;
+	}
+
+	FIronveilMeshCollisionShapes BoxShapes(std::initializer_list<FBox3f> Boxes)
+	{
+		FIronveilMeshCollisionShapes Shapes;
+		Shapes.Boxes.Append(Boxes);
+		return Shapes;
+	}
+
+	/** The furniture (2026-12-14: the user found every object a plain generic shape; each piece was one to three boxes). */
+	bool BuildFurniture(IronveilMapArt::FLibrary& Out)
+	{
+		using FV = FVector3f;
+		bool bOk = true;
+		bOk &= SaveFurniture(Out, EMapMesh::Sofa, TEXT("SM_BD_Sofa"), { EMapSurface::CanvasBlue, EMapSurface::VeneerDark },
+			BoxShapes({ FBox3f(FV(-100.f, -43.f, 0.f), FV(100.f, 45.f, 52.f)), FBox3f(FV(-100.f, 24.f, 0.f), FV(100.f, 45.f, 86.f)) }), [](FPiece& P) { BuildSofa(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::Bed, TEXT("SM_BD_Bed"), { EMapSurface::CanvasBlue, EMapSurface::PaintWhite, EMapSurface::VeneerDark },
+			BoxShapes({ FBox3f(FV(-82.f, -106.f, 0.f), FV(82.f, 107.f, 64.f)), FBox3f(FV(-82.f, 96.f, 0.f), FV(82.f, 107.f, 114.f)) }), [](FPiece& P) { BuildBed(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::Wardrobe, TEXT("SM_BD_Wardrobe"), { EMapSurface::VeneerDark, EMapSurface::Metal },
+			BoxShapes({ FBox3f(FV(-57.5f, -27.f, 0.f), FV(57.5f, 25.f, 192.f)) }), [](FPiece& P) { BuildWardrobe(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::Sideboard, TEXT("SM_BD_Sideboard"), { EMapSurface::VeneerDark, EMapSurface::Veneer, EMapSurface::Metal },
+			BoxShapes({ FBox3f(FV(-82.5f, -26.f, 0.f), FV(82.5f, 25.f, 90.f)) }), [](FPiece& P) { BuildSideboard(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::ShelfUnit, TEXT("SM_BD_ShelfUnit"), { EMapSurface::Metal, EMapSurface::Wood, EMapSurface::Sandbag },
+			BoxShapes({ FBox3f(FV(-60.f, -22.5f, 0.f), FV(60.f, 22.5f, 200.f)) }), [](FPiece& P) { BuildShelfUnit(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::CounterDoors, TEXT("SM_BD_CounterDoors"), { EMapSurface::PaintWhite, EMapSurface::Metal },
+			BoxShapes({ FBox3f(FV(-30.f, -29.f, 0.f), FV(30.f, 30.f, 86.f)) }), [](FPiece& P) { BuildCounterCabinet(P, false); });
+		bOk &= SaveFurniture(Out, EMapMesh::CounterDrawers, TEXT("SM_BD_CounterDrawers"), { EMapSurface::PaintWhite, EMapSurface::Metal },
+			BoxShapes({ FBox3f(FV(-30.f, -29.f, 0.f), FV(30.f, 30.f, 86.f)) }), [](FPiece& P) { BuildCounterCabinet(P, true); });
+		bOk &= SaveFurniture(Out, EMapMesh::CounterTop, TEXT("SM_BD_CounterTop"), { EMapSurface::WoodDark },
+			BoxShapes({ FBox3f(FV(-50.f, -32.f, 86.f), FV(50.f, 30.f, 90.f)) }), [](FPiece& P) { BuildCounterTop(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::DiningTable, TEXT("SM_BD_DiningTable"), { EMapSurface::Wood },
+			BoxShapes({ FBox3f(FV(-80.f, -45.f, 63.f), FV(80.f, 45.f, 76.f)) }), [](FPiece& P) { BuildDiningTable(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::SmallTable, TEXT("SM_BD_SmallTable"), { EMapSurface::Veneer },
+			BoxShapes({ FBox3f(FV(-60.f, -35.f, 64.f), FV(60.f, 35.f, 75.f)) }), [](FPiece& P) { BuildSmallTable(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::Desk, TEXT("SM_BD_Desk"), { EMapSurface::Veneer, EMapSurface::VeneerDark, EMapSurface::Metal },
+			BoxShapes({ FBox3f(FV(-70.f, -35.f, 64.f), FV(70.f, 35.f, 75.f)), FBox3f(FV(-68.f, -34.f, 0.f), FV(-28.f, 32.f, 72.f)), FBox3f(FV(63.f, -32.f, 0.f), FV(67.f, 32.f, 72.f)) }),
+			[](FPiece& P) { BuildDesk(P); });
+		bOk &= SaveFurniture(Out, EMapMesh::Crate, TEXT("SM_BD_Crate"), { EMapSurface::Wood }, BoxShapes({ FBox3f(FV(-54.f, -28.f, 0.f), FV(54.f, 28.f, 55.f)) }),
+			[](FPiece& P) { BuildCrate(P); });
+		return bOk;
+	}
 }
 
 bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
@@ -622,5 +1129,6 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bOk &= BuildStrawStacks(Out);
 	bOk &= BuildFieldBunds(Out);
 	bOk &= BuildRocks(Out);
+	bOk &= BuildFurniture(Out);
 	return bOk;
 }

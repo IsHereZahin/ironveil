@@ -314,6 +314,19 @@ namespace
 	}
 
 	/**
+	 * 1 m: furniture veneer, a fine straight grain running along V with the soft bands of the growth rings across it and
+	 * broad lighter and darker figure, no boards or joints, for cabinets, tops and frames seen up close (tinted per look).
+	 */
+	FLinearColor VeneerPixel(float U, float V)
+	{
+		const float Fibres = TileNoise(U * 160.f, V * 8.f, 8, 131);
+		const float Rings = 0.5f + 0.5f * FMath::Sin(2.f * PI * (U * 12.f + 0.35f * TileFbm(U, V, 4, 3, 132)));
+		const float Figure = TileFbm(U, V, 3, 3, 133);
+		const float Value = (0.78f + 0.22f * Fibres) * (0.86f + 0.14f * Rings) * (0.9f + 0.2f * Figure);
+		return Mix(FLinearColor(0.36f, 0.22f, 0.12f), FLinearColor(0.5f, 0.33f, 0.18f), Figure) * Value;
+	}
+
+	/**
 	 * 4 m: even mid-grey asphalt, as on the user's reference road (2026-12-14): fine aggregate in a weathered binder,
 	 * pale chips and dark pits among it, soft paler and darker patches, and only faint hairline cracks. Slightly warm,
 	 * so the blue sky light leaves it neutral grey rather than blue-black.
@@ -1613,6 +1626,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Tin = SaveTexture(TEXT("T_BD_Tin"), Size, Draw(Size, TinPixel), true, false, true);
 	UTexture2D* Rust = SaveTexture(TEXT("T_BD_Rust"), Size, Draw(Size, RustPixel), true, false, true);
 	UTexture2D* DrawnWood = SaveTexture(TEXT("T_BD_Wood"), Size, Draw(Size, WoodPixel), true, false, true);
+	UTexture2D* Veneer = SaveTexture(TEXT("T_BD_Veneer"), Size, Draw(Size, VeneerPixel), true, false, true);
 	UTexture2D* Asphalt = SaveTexture(TEXT("T_BD_Asphalt"), Size, Draw(Size, AsphaltPixel), true, false, true);
 	UTexture2D* Container = SaveTexture(TEXT("T_BD_Container"), Size, Draw(Size, ContainerPixel), true, false, true);
 	UTexture2D* Straw = SaveTexture(TEXT("T_BD_Straw"), Size, Draw(Size, StrawPixel), true, false, true);
@@ -1625,7 +1639,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
-	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Asphalt && Container && Macro && WaterNormals
+	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Veneer && Asphalt && Container && Macro && WaterNormals
 		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw;
 	if (!bTextures || !WaterMask)
 	{
@@ -1730,6 +1744,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// The weathered photograph, dark and green: the tides' stain on a jetty's columns.
 		{ EMapSurface::ConcreteTidal, TEXT("ConcreteTidal"), PhotoGrime, FLinearColor(0.27f, 0.29f, 0.23f), 300.f, 0.92f, 0.f },
 		{ EMapSurface::Straw, TEXT("Straw"), Straw, FLinearColor::White, 160.f, 0.95f, 0.f },
+		{ EMapSurface::Veneer, TEXT("Veneer"), Veneer, FLinearColor(1.35f, 1.22f, 1.08f), 100.f, 0.6f, 0.f },
+		{ EMapSurface::VeneerDark, TEXT("VeneerDark"), Veneer, FLinearColor(0.62f, 0.55f, 0.5f), 100.f, 0.55f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
