@@ -102,6 +102,8 @@ enum class EMapSurface : uint8
 	Weave,
 	/** Smoothed earth plaster with the hand's swirl marks: a mud house's walls, floors and its yard's oven. */
 	MudPlaster,
+	/** Red clay pavers in herringbone, sand in the joints: a town garden's paths and terrace. */
+	Pavers,
 	Count
 };
 
@@ -309,6 +311,18 @@ enum class EMapMesh : uint8
 	WallLamp,
 	/** A ceiling fan hanging from its rod (the ceiling at Z = 0), its blades 23 cm down. */
 	CeilingFan,
+	/** A 4 m run of a garden path's brick edging along X, bricks on end, their tops at Z = 0 and their face to -Y. */
+	BrickEdging,
+	/** A portable generator on its wheeled frame, 1 m long along X, its wheels at +X. */
+	Generator,
+	/** A garden's bollard light, 82 cm tall. */
+	Bollard,
+	/** A street litter bin, its lid's opening to -Y; red, or a placement's own paint. */
+	LitterBin,
+	/** A white plastic armchair facing +X. */
+	PlasticChair,
+	/** A round white plastic garden table. */
+	PlasticTable,
 	Count
 };
 

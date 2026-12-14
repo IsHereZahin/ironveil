@@ -336,7 +336,8 @@ int32 FIronveilMapKit::AuditKeepClear() const
 		Art.Mesh(EMapMesh::Wardrobe), Art.Mesh(EMapMesh::Sideboard), Art.Mesh(EMapMesh::ShelfUnit), Art.Mesh(EMapMesh::CounterDoors), Art.Mesh(EMapMesh::CounterDrawers),
 		Art.Mesh(EMapMesh::CounterTop), Art.Mesh(EMapMesh::DiningTable), Art.Mesh(EMapMesh::SmallTable), Art.Mesh(EMapMesh::Desk), Art.Mesh(EMapMesh::Crate), Art.Mesh(EMapMesh::Sandbag),
 		Art.Mesh(EMapMesh::FencePicket), Art.Mesh(EMapMesh::FenceRail), Art.Mesh(EMapMesh::FenceBamboo), Art.Mesh(EMapMesh::WaterDrum), Art.Mesh(EMapMesh::RoofTank),
-		Art.Mesh(EMapMesh::GardenBench), Art.Mesh(EMapMesh::WoodStack) };
+		Art.Mesh(EMapMesh::GardenBench), Art.Mesh(EMapMesh::WoodStack), Art.Mesh(EMapMesh::Generator), Art.Mesh(EMapMesh::Bollard), Art.Mesh(EMapMesh::LitterBin),
+		Art.Mesh(EMapMesh::PlasticChair), Art.Mesh(EMapMesh::PlasticTable) };
 	int32 Found = 0;
 	TSet<int32> Reported;
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)

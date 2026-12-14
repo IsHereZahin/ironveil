@@ -44,6 +44,13 @@ namespace IronveilMapLayout
 	/** The timber camp on the north-east summit: its yard on the summit's west shoulder, its shelter on the knoll above. */
 	inline const FVector2D TimberCampCenter(1236.0, 1040.0);
 	inline const FVector2D TimberCampShelter(1251.0, 1054.0);
+	/**
+	 * Old Town's garden, in the town's design (map = design + OldTown): the lot between the bank's back and the guest
+	 * house's, from the street west of it to the street east of it. Its lawn is the one ground in town where grass grows
+	 * (IronveilMapFoliage).
+	 */
+	inline const FVector2D TownGardenCenter(1225.0, 1234.5);
+	inline const FVector2D TownGardenHalf(18.4, 24.0);
 
 	/** The square the map's picture and its minimap show (map metres): the island with a little sea round it. */
 	inline const FVector2D ViewMin(100.0, 100.0);

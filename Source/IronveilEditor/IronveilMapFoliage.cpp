@@ -378,6 +378,8 @@ namespace
 		Out.Add({ PalaceCenter, { 93.0, 86.0 }, EPlaceGround::Wild });
 		Out.Add({ On(TeaGardens, { 1452.5, 1700.0 }), { 92.5, 100.0 }, EPlaceGround::Wild });
 		Out.Add({ { 820.0, 1010.0 }, { 20.0, 14.0 }, EPlaceGround::Wild });
+		// Old Town's garden: a mown lawn, inside the town's worked ground.
+		Out.Add({ On(OldTown, TownGardenCenter), TownGardenHalf, EPlaceGround::Lawn });
 		Out.Add({ { 485.0, 820.0 }, { 19.0, 17.0 }, EPlaceGround::Worked });
 		Out.Add({ { 271.0, 962.0 }, { 8.0, 8.0 }, EPlaceGround::Worked });
 		return Out;
@@ -446,7 +448,10 @@ namespace
 		const FIronveilMapGeography& Geography = Kit.Geography;
 		FCoverTerms Terms;
 		Terms.Road = Geography.RoadDistance(P);
-		const double Paved = FMath::Max3(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::OldTown, { 1201.0, 1240.0 }), FVector2D(116.0, 108.0), 1.0),
+		// Old Town, the port, the palace and the quarry are paved or bare, but for the town garden's lawn.
+		const double Garden = FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::OldTown, IronveilMapLayout::TownGardenCenter),
+			IronveilMapLayout::TownGardenHalf, 1.0);
+		const double Paved = (1.0 - Garden) * FMath::Max3(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::OldTown, { 1201.0, 1240.0 }), FVector2D(116.0, 108.0), 1.0),
 			FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::Port, { 1487.0, 296.0 }), FVector2D(80.0, 58.0), 1.0),
 			FMath::Max(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::PalaceCenter, FVector2D(56.0, 49.0), 1.0),
 				FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::QuarryCenter, FVector2D(41.0, 36.0), 1.0)));

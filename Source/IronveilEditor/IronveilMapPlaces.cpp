@@ -355,6 +355,364 @@ namespace
 		}
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------
+	// Old Town's garden (TownGarden).
+
+	/** A garden path's paving top over the lawn, and how far its slab reaches down under it. */
+	constexpr float PathTop = 14.f;
+	constexpr float PathSlab = 44.f;
+
+	/** The yaw (degrees) of a line heading from A toward B, as FMapFrame counts it (0 north, 90 east). */
+	float YawFrom(const FVector2D& A, const FVector2D& B)
+	{
+		const FVector2D Direction = (B - A).GetSafeNormal();
+		return static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Direction.X, Direction.Y)));
+	}
+
+	/** The ground under a point Along metres from A toward B and Side metres to its right. */
+	FVector PathGround(FIronveilMapKit& Kit, const FVector2D& A, const FVector2D& B, double Along, double Side)
+	{
+		const FVector2D Direction = (B - A).GetSafeNormal();
+		const FVector2D Right(Direction.Y, -Direction.X);
+		return Kit.Geography.GroundAt(A + Direction * Along + Right * Side);
+	}
+
+	/** Where a garden path's brick edging leaves off for something meeting it: the side (-1 left, 1 right) and the stretch (metres from its start). */
+	struct FPathOpening
+	{
+		int32 Side;
+		double From;
+		double To;
+	};
+
+	/**
+	 * A garden path of red pavers in herringbone from A to B (metres), Width wide, its top PathTop over the lawn: laid in
+	 * lengths of up to 4 m, each following the ground under it, and edged both sides with clay bricks on end. The edging
+	 * leaves off where something meets the path (Open), and crosses the path's ends where bCapStart or bCapEnd ask (an
+	 * end that meets the street or another path stays open). Its ground is kept: no grass through it.
+	 */
+	void GardenPath(FIronveilMapKit& Kit, const FVector2D& A, const FVector2D& B, double Width, TConstArrayView<FPathOpening> Open, bool bCapStart, bool bCapEnd)
+	{
+		const double Length = FVector2D::Distance(A, B);
+		const float Yaw = YawFrom(A, B);
+		const FVector2D Direction = (B - A).GetSafeNormal();
+		const FVector2D Right(Direction.Y, -Direction.X);
+		// A straight run from From to To (metres along the line Start..End, Offset metres to its right): a slab of paving
+		// Across wide, or (bEdging) the edging, its outer face away from the path on the side it is on.
+		auto Lay = [&](const FVector2D& Start, const FVector2D& End, double From, double To, double Offset, double Across, bool bEdging, bool bOuterRight)
+		{
+			const double Run = To - From;
+			if (Run < 0.05)
+			{
+				return;
+			}
+			const int32 Pieces = FMath::Max(1, FMath::CeilToInt(Run / 4.0));
+			const double Each = Run / Pieces;
+			const float LineYaw = YawFrom(Start, End);
+			for (int32 Piece = 0; Piece < Pieces; ++Piece)
+			{
+				const double P0 = From + Piece * Each;
+				const double P1 = P0 + Each;
+				const FVector G0 = PathGround(Kit, Start, End, P0, Offset);
+				const FVector G1 = PathGround(Kit, Start, End, P1, Offset);
+				const float Pitch = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(G1.Z - G0.Z, Each * 100.0)));
+				if (!bEdging)
+				{
+					const FVector Middle = (G0 + G1) * 0.5 + FVector(0.0, 0.0, PathTop - PathSlab * 0.5f);
+					Kit.Box(EMapSurface::Pavers, Middle, FVector(Each * 100.0 + 2.0, Across * 100.0, PathSlab), FQuat(FRotator(Pitch, LineYaw, 0.f)), EMapCollision::Block,
+						EMapCull::Prop);
+					continue;
+				}
+				// The edging mesh runs along its X with its face to -Y: on the right-hand side it is turned round, from the
+				// piece's far end.
+				const FVector Foot = (bOuterRight ? G1 : G0) + FVector(0.0, 0.0, PathTop);
+				const FRotator Turn(bOuterRight ? -Pitch : Pitch, bOuterRight ? LineYaw + 180.f : LineYaw, 0.f);
+				Kit.Mesh(EMapMesh::BrickEdging, FTransform(Turn, Foot, FVector(Each * 100.0 / 400.0, 1.0, 1.0)), EMapCollision::None, EMapCull::Small);
+			}
+		};
+		Lay(A, B, 0.0, Length, 0.0, Width, false, false);
+		const double Edge = Width * 0.5 + 0.05;
+		for (const int32 Side : { -1, 1 })
+		{
+			TArray<FPathOpening> Gaps;
+			for (const FPathOpening& Gap : Open)
+			{
+				if (Gap.Side == Side)
+				{
+					Gaps.Add(Gap);
+				}
+			}
+			Gaps.Sort([](const FPathOpening& L, const FPathOpening& R) { return L.From < R.From; });
+			// The edging runs a brick's depth past each capped end, so the corners close.
+			double At = bCapStart ? -0.1 : 0.0;
+			const double Last = bCapEnd ? Length + 0.1 : Length;
+			for (const FPathOpening& Gap : Gaps)
+			{
+				Lay(A, B, At, FMath::Min(Gap.From, Last), Side * Edge, 0.0, true, Side > 0);
+				At = FMath::Max(At, Gap.To);
+			}
+			Lay(A, B, At, Last, Side * Edge, 0.0, true, Side > 0);
+		}
+		// Across the ends: a run from the path's left edge to its right, facing out along it.
+		const double Half = Width * 0.5;
+		if (bCapStart)
+		{
+			const FVector2D Middle = A - Direction * 0.05;
+			Lay(Middle + Right * Half, Middle - Right * Half, 0.0, Width, 0.0, 0.0, true, false);
+		}
+		if (bCapEnd)
+		{
+			const FVector2D Middle = B + Direction * 0.05;
+			Lay(Middle - Right * Half, Middle + Right * Half, 0.0, Width, 0.0, 0.0, true, false);
+		}
+		Kit.Marks.AddRect((A + B) * 0.5, FVector2D(Length * 0.5, Width * 0.5), 90.f - Yaw, FLinearColor(0.62f, 0.34f, 0.26f));
+		Kit.Reserve((A + B) * 0.5, FVector2D(Length * 0.5, Half + 0.1), Yaw, 0.0);
+	}
+
+	/**
+	 * A garden's low wall along a street from A to B (metres): red brick 60 cm high under a concrete coping, in lengths of
+	 * up to 4 m, each set to the ground at its middle and footed below its low end, broken by gateways (Gaps, as for a
+	 * fence) with a brick pier capped in concrete either side. Waist-low: cover for a crouching player and no more.
+	 */
+	void GardenWall(FIronveilMapKit& Kit, const FVector2D& A, const FVector2D& B, TArray<FFenceGap> Gaps)
+	{
+		constexpr float High = 60.f;
+		constexpr float Thick = 30.f;
+		constexpr float Footing = 25.f;
+		constexpr float Pier = 42.f;
+		constexpr float PierHigh = 88.f;
+		const double Length = FVector2D::Distance(A, B);
+		const FVector2D Along = (B - A) / Length;
+		const float Yaw = YawFrom(A, B);
+		Gaps.Sort([](const FFenceGap& L, const FFenceGap& R) { return L.At < R.At; });
+		TArray<TPair<double, double>> Runs;
+		double At = 0.0;
+		for (const FFenceGap& Gap : Gaps)
+		{
+			Runs.Add({ At, Gap.At - Gap.Width * 0.5 });
+			At = Gap.At + Gap.Width * 0.5;
+		}
+		Runs.Add({ At, Length });
+		for (const TPair<double, double>& Run : Runs)
+		{
+			const double Span = Run.Value - Run.Key;
+			if (Span < 0.3)
+			{
+				continue;
+			}
+			const int32 Pieces = FMath::Max(1, FMath::CeilToInt(Span / 4.0));
+			const double Each = Span / Pieces;
+			for (int32 Piece = 0; Piece < Pieces; ++Piece)
+			{
+				const FMapFrame Frame(Kit.Geography.GroundAt(A + Along * (Run.Key + (Piece + 0.5) * Each)), Yaw);
+				const float Long = static_cast<float>(Each * 100.0) + 1.f;
+				Kit.Box(Frame, EMapSurface::BrickRed, FVector(0.f, 0.f, (High - Footing) * 0.5f), FVector(Long, Thick, High + Footing), FQuat::Identity, EMapCollision::Block,
+					EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, High + 3.f), FVector(Long + 1.f, Thick + 6.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			}
+			// A pier where the run meets a gateway.
+			for (const double End : { Run.Key, Run.Value })
+			{
+				if (End < 0.01 || End > Length - 0.01)
+				{
+					continue;
+				}
+				const double Inset = End == Run.Key ? Pier / 200.0 : -Pier / 200.0;
+				const FMapFrame Frame(Kit.Geography.GroundAt(A + Along * (End + Inset)), Yaw);
+				Kit.Box(Frame, EMapSurface::BrickRed, FVector(0.f, 0.f, (PierHigh - Footing) * 0.5f), FVector(Pier, Pier, PierHigh + Footing), FQuat::Identity, EMapCollision::Block,
+					EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, PierHigh + 3.f), FVector(Pier + 8.f, Pier + 8.f, 6.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			}
+			const FVector2D Middle = A + Along * ((Run.Key + Run.Value) * 0.5);
+			Kit.Marks.AddRect(Middle, FVector2D(Span * 0.5, 0.2), 90.f - Yaw, FLinearColor(0.6f, 0.32f, 0.24f));
+			Kit.Reserve(Middle, FVector2D(Span * 0.5, 0.2), Yaw, 0.2);
+		}
+	}
+
+	/** The garden's notice board, facing its frame's X: a blue board in a white frame on two dark posts, under a little ridge. */
+	void NoticeBoard(FIronveilMapKit& Kit, const FMapFrame& Frame)
+	{
+		for (const float Y : { -70.f, 70.f })
+		{
+			Kit.Box(Frame, EMapSurface::WoodDark, FVector(0.f, Y, 95.f), FVector(9.f, 9.f, 190.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
+		Kit.Box(Frame, EMapSurface::Trim, FVector(0.f, 0.f, 135.f), FVector(6.f, 132.f, 86.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Frame, EMapSurface::PaintBlue, FVector(3.2f, 0.f, 135.f), FVector(1.f, 120.f, 74.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		Kit.Box(Frame, EMapSurface::WoodDark, FVector(0.f, 0.f, 186.f), FVector(22.f, 150.f, 4.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	}
+
+	/**
+	 * The garden's feeder pillar at Foot (the ground), its door facing Yaw: a green steel cabinet on a concrete plinth,
+	 * where the lights' supply comes in from under the street. With the power off, the generator's cable is plugged into
+	 * its socket at the foot of the door and runs off over the grass to To (where it plugs in, Plug cm up), lifted over
+	 * a garden path's paving where it crosses one. Waist-high: cover for a crouching player.
+	 */
+	void FeederPillar(FIronveilMapKit& Kit, const FVector& Foot, float Yaw, const FVector2D& To, float Plug)
+	{
+		const FMapFrame Frame(Foot, Yaw);
+		Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, 2.f), FVector(52.f, 84.f, 24.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Frame, EMapSurface::DadoGreen, FVector(0.f, 0.f, 72.f), FVector(36.f, 70.f, 116.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		// The lid, overhanging a little and falling to the back, the door's seam and handle, the warning plate.
+		Kit.Box(Frame, EMapSurface::DadoGreen, FVector(-2.f, 0.f, 132.f), FVector(44.f, 78.f, 5.f), FQuat(FRotator(-4.f, 0.f, 0.f)), EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Frame, EMapSurface::PaintBlack, FVector(18.2f, 0.f, 72.f), FVector(0.6f, 0.8f, 104.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		Kit.Box(Frame, EMapSurface::Metal, FVector(19.f, 8.f, 80.f), FVector(2.f, 2.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		Kit.Box(Frame, EMapSurface::PaintWhite, FVector(18.4f, -18.f, 104.f), FVector(0.4f, 16.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		Kit.Box(Frame, EMapSurface::CanvasRed, FVector(18.7f, -18.f, 104.f), FVector(0.4f, 10.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		// The cable: out of the socket by the door's foot, down to the grass, then off over it in a lazy curve.
+		const FVector Start = Frame.World(FVector(19.f, -22.f, 26.f));
+		const FVector Down = Frame.World(FVector(30.f, -22.f, 2.f));
+		{
+			const FVector Span = Down - Start;
+			Kit.Box(EMapSurface::PaintBlack, (Start + Down) * 0.5, FVector(Span.Size() + 1.0, 2.0, 2.0), FQuat(FRotationMatrix::MakeFromX(Span).Rotator()), EMapCollision::None,
+				EMapCull::Small);
+		}
+		const FVector2D From = FGeo::FromWorld2D(FVector2D(Down));
+		const FVector2D Across = (To - From).GetSafeNormal();
+		const FVector2D Side(Across.Y, -Across.X);
+		const double Length = FVector2D::Distance(From, To);
+		const int32 Steps = FMath::Max(2, FMath::CeilToInt(Length));
+		FVector Last = Down;
+		for (int32 Step = 1; Step <= Steps; ++Step)
+		{
+			const double T = static_cast<double>(Step) / Steps;
+			const FVector2D P = FMath::Lerp(From, To, T) + Side * (0.6 * FMath::Sin(T * PI));
+			FVector Here = Kit.Geography.GroundAt(P, 1.5f);
+			if (!Kit.IsFree(P, 0.0))
+			{
+				// Over paving (or whatever stands there): lying on its top.
+				Here.Z += PathTop;
+			}
+			if (Step == Steps)
+			{
+				Here.Z += Plug;
+			}
+			const FVector Middle = (Last + Here) * 0.5;
+			const FVector Span = Here - Last;
+			Kit.Box(EMapSurface::PaintBlack, Middle, FVector(Span.Size() + 1.0, 2.0, 2.0), FQuat(FRotationMatrix::MakeFromX(Span).Rotator()), EMapCollision::None, EMapCull::Small);
+			Last = Here;
+		}
+		Kit.Marks.AddRect(FGeo::FromWorld2D(FVector2D(Foot)), FVector2D(0.26, 0.42), 90.f - Yaw, FLinearColor(0.3f, 0.4f, 0.34f));
+		Kit.Reserve(FGeo::FromWorld2D(FVector2D(Foot)), FVector2D(0.3, 0.45), Yaw, 0.2);
+	}
+
+	/**
+	 * The town garden on the lot between the bank's back and the guest house's (the user's reference park), round Center
+	 * (TownGardenCenter on the map): raised paths of red herringbone pavers edged in bricks on end round three sides of
+	 * a lawn under a great shade tree, a spur out to the east street and a paved terrace beside it with a white plastic
+	 * table and chairs; black bollard lights along the paths, benches, a red and a blue litter bin at the gate. The power
+	 * is off: the generator stands on the lawn, its cable run over the grass to the feeder pillar by the east wall. Low
+	 * brick walls along the streets with a gateway where each path meets one, a notice board at the north gate and a
+	 * tree in each corner for shade and cover, each its own kind. Grass grows on its lawn (IronveilMapFoliage): only what
+	 * is built is kept from it.
+	 */
+	void TownGarden(FIronveilMapKit& Kit, const FVector2D& Center, FRandomStream& Random)
+	{
+		using IronveilMapLayout::TownGardenHalf;
+		// The lot: the streets' fronts west and east, the bank's back to the south, the guest house's to the north.
+		const FVector2D O = Center - IronveilMapLayout::TownGardenCenter;
+		auto D = [&](double X, double Y) { return FVector2D(X, Y) + O; };
+		const double West = IronveilMapLayout::TownGardenCenter.X - TownGardenHalf.X + O.X;
+		const double East = IronveilMapLayout::TownGardenCenter.X + TownGardenHalf.X + O.X;
+		const double South = IronveilMapLayout::TownGardenCenter.Y - TownGardenHalf.Y + O.Y;
+		const double North = IronveilMapLayout::TownGardenCenter.Y + TownGardenHalf.Y + O.Y;
+		constexpr double PathWidth = 2.4;
+		const double Half = PathWidth * 0.5;
+		const double SouthY = 1216.0 + O.Y;
+		const double NorthY = 1252.0 + O.Y;
+		const double EastX = 1233.5 + O.X;
+		const double SpurY = 1234.0 + O.Y;
+		const FVector2D Terrace = D(1238.0, 1244.5);
+		const FVector2D TerraceHalf(3.3, 3.0);
+		// The east path runs the whole height, past both corners; the others meet it.
+		GardenPath(Kit, FVector2D(EastX, SouthY - Half), FVector2D(EastX, NorthY + Half), PathWidth,
+			{ FPathOpening{ -1, 0.0, PathWidth }, FPathOpening{ -1, NorthY - SouthY, NorthY - SouthY + PathWidth },
+				FPathOpening{ 1, SpurY - SouthY, SpurY - SouthY + PathWidth }, FPathOpening{ 1, Terrace.Y - TerraceHalf.Y - SouthY + Half, Terrace.Y + TerraceHalf.Y - SouthY + Half } },
+			true, true);
+		GardenPath(Kit, FVector2D(West, SouthY), FVector2D(EastX - Half, SouthY), PathWidth, {}, false, false);
+		GardenPath(Kit, FVector2D(West, NorthY), FVector2D(EastX - Half, NorthY), PathWidth, {}, false, false);
+		GardenPath(Kit, FVector2D(EastX + Half, SpurY), FVector2D(East, SpurY), PathWidth, {}, false, false);
+		// The terrace: a wide square of the same paving against the east path, open to it.
+		GardenPath(Kit, FVector2D(Terrace.X, Terrace.Y - TerraceHalf.Y), FVector2D(Terrace.X, Terrace.Y + TerraceHalf.Y), TerraceHalf.X * 2.0,
+			{ FPathOpening{ -1, 0.0, TerraceHalf.Y * 2.0 } }, true, true);
+		// The street walls, a gateway where each path comes in.
+		constexpr double Gateway = 2.7;
+		GardenWall(Kit, FVector2D(West - 0.15, South), FVector2D(West - 0.15, North), { { SouthY - South, Gateway }, { NorthY - South, Gateway } });
+		GardenWall(Kit, FVector2D(East + 0.15, South), FVector2D(East + 0.15, North), { { SpurY - South, Gateway } });
+
+		auto OnPaving = [&](const FVector2D& P) { return Kit.Geography.GroundAt(P, PathTop); };
+		auto OnLawn = [&](const FVector2D& P) { return Kit.Geography.GroundAt(P); };
+		auto Keep = [&](const FVector2D& P, double Radius) { Kit.Reserve(P, FVector2D(Radius, Radius), 0.f, 0.0); };
+		// The table and its four chairs on the terrace, pulled out at odd angles.
+		Kit.Mesh(EMapMesh::PlasticTable, FTransform(FRotator(0.f, 15.f, 0.f), OnPaving(Terrace)), EMapCollision::Block, EMapCull::Prop);
+		for (int32 Chair = 0; Chair < 4; ++Chair)
+		{
+			const float Around = 30.f + Chair * 90.f + Random.FRandRange(-14.f, 14.f);
+			const FVector2D Toward(FMath::Sin(FMath::DegreesToRadians(Around)), FMath::Cos(FMath::DegreesToRadians(Around)));
+			const FVector2D At = Terrace + Toward * Random.FRandRange(0.78, 0.95);
+			// Each faces the table, give or take.
+			Kit.Mesh(EMapMesh::PlasticChair, FTransform(FRotator(0.f, Around + 180.f + Random.FRandRange(-20.f, 20.f), 0.f), OnPaving(At)), EMapCollision::Block, EMapCull::Prop);
+		}
+		// The bollard lights, a little off the paths' edges, on alternate sides.
+		const FVector2D Bollards[] = { D(1213.0, 1217.65), D(1220.0, 1214.35), D(1227.0, 1217.65), D(1231.85, 1223.0), D(1235.15, 1228.0), D(1231.85, 1241.0),
+			D(1231.85, 1247.5), D(1227.0, 1250.35), D(1220.0, 1253.65), D(1213.0, 1250.35), D(1239.5, 1232.35) };
+		for (const FVector2D& Bollard : Bollards)
+		{
+			Kit.Mesh(EMapMesh::Bollard, FTransform(OnLawn(Bollard) - FVector(0.f, 0.f, 2.f)), EMapCollision::Block, EMapCull::Small);
+			Keep(Bollard, 0.15);
+		}
+		// Benches on the lawn's side of the north path, looking over it, and one by the east path facing the shade tree.
+		// (A bench's seat faces its -Y: yaw 270 looks south, 0 looks west.)
+		const struct { FVector2D At; float Yaw; } Benches[] = { { D(1216.5, 1250.2), 270.f }, { D(1223.5, 1250.2), 270.f }, { D(1231.6, 1238.0), 0.f } };
+		for (const auto& Bench : Benches)
+		{
+			Kit.Mesh(EMapMesh::GardenBench, FTransform(FRotator(0.f, Bench.Yaw, 0.f), OnLawn(Bench.At)), EMapCollision::Block, EMapCull::Prop);
+			Kit.Reserve(Bench.At, FVector2D(0.8, 0.35), Bench.Yaw, 0.1);
+		}
+		// The litter bins: a red and a blue by the west gate, another red at the terrace.
+		UMaterialInterface* Blue = Kit.Art.Surface(EMapSurface::CanvasBlue);
+		const FVector2D Bins[] = { D(1208.6, 1217.75), D(1209.25, 1217.8), D(1235.2, 1247.95) };
+		Kit.Mesh(EMapMesh::LitterBin, FTransform(FRotator(0.f, 180.f, 0.f), OnLawn(Bins[0])), EMapCollision::Block, EMapCull::Small);
+		Kit.Mesh(EMapMesh::LitterBin, FTransform(FRotator(0.f, 170.f, 0.f), OnLawn(Bins[1])), EMapCollision::Block, EMapCull::Small, Blue);
+		Kit.Mesh(EMapMesh::LitterBin, FTransform(FRotator(0.f, 90.f, 0.f), OnLawn(Bins[2])), EMapCollision::Block, EMapCull::Small);
+		for (const FVector2D& Bin : Bins)
+		{
+			Keep(Bin, 0.3);
+		}
+		// The great spreading tree in the middle of the lawn; the generator on the grass by the east path, its cable run to
+		// the feeder pillar.
+		const FVector2D Shade = D(1221.5, 1235.0);
+		Kit.Mesh(EMapMesh::TreeRain, FTransform(FRotator(0.f, 40.f, 0.f), OnLawn(Shade) - FVector(0.f, 0.f, 10.f)), EMapCollision::Block, EMapCull::Tree);
+		Kit.Marks.AddDot(Shade, 5.f, FLinearColor(0.36f, 0.5f, 0.32f));
+		Keep(Shade, 1.0);
+		const FVector2D Generator = D(1231.2, 1231.0);
+		Kit.Mesh(EMapMesh::Generator, FTransform(FRotator(0.f, 75.f, 0.f), OnLawn(Generator)), EMapCollision::Block, EMapCull::Prop);
+		Keep(Generator, 0.6);
+		FeederPillar(Kit, OnLawn(D(1241.4, 1227.0)), 270.f, Generator + FVector2D(0.15, 0.45), 30.f);
+		// A tree in each corner of the lot, each its own kind.
+		const struct { FVector2D At; EMapMesh Kind; float Scale; } Trees[] = { { D(1212.5, 1225.0), EMapMesh::TreeBroad, 0.95f }, { D(1213.0, 1244.0), EMapMesh::TreeBroad2, 0.9f },
+			{ D(1239.5, 1221.5), EMapMesh::TreeBroad3, 1.1f }, { D(1239.8, 1255.6), EMapMesh::TreeColumn2, 1.f } };
+		for (const auto& Tree : Trees)
+		{
+			Kit.Mesh(Tree.Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), OnLawn(Tree.At) - FVector(0.f, 0.f, 10.f), FVector(Tree.Scale)), EMapCollision::Block,
+				EMapCull::Tree);
+			Kit.Marks.AddDot(Tree.At, 3.f, FLinearColor(0.36f, 0.5f, 0.32f));
+			Keep(Tree.At, 0.8);
+		}
+		// The notice board inside the north gate, facing the path.
+		const FVector2D Notice = D(1209.6, 1254.2);
+		NoticeBoard(Kit, FMapFrame(OnLawn(Notice), 180.f));
+		Kit.Reserve(Notice, FVector2D(0.2, 0.8), 0.f, 0.1);
+		// Loot by the generator, on the terrace and by the notice board.
+		Kit.Loot(OnLawn(Generator + FVector2D(-1.4, 0.0)), ELootTier::Medium, Random);
+		Kit.Loot(OnPaving(Terrace + FVector2D(1.6, -1.8)), ELootTier::Basic, Random);
+		Kit.Loot(OnLawn(D(1211.5, 1254.6)), ELootTier::Basic, Random);
+		// The walks: in at the west gate, along the paths and out to the east street; and across the lawn.
+		Kit.Route(TEXT("Old Town: through the garden from the west street to the east street"), { OnLawn(FVector2D(West - 2.0, SouthY)), OnPaving(FVector2D(West + 0.5, SouthY)),
+			OnPaving(FVector2D(EastX, SouthY)), OnPaving(FVector2D(EastX, SpurY)), OnPaving(FVector2D(East - 0.5, SpurY)), OnLawn(FVector2D(East + 2.0, SpurY)) });
+		Kit.Route(TEXT("Old Town: from the garden's north gate over the lawn to the terrace"), { OnLawn(FVector2D(West - 2.0, NorthY)), OnPaving(FVector2D(West + 1.0, NorthY)),
+			OnLawn(D(1214.0, 1246.5)), OnLawn(D(1226.0, 1243.5)), OnPaving(FVector2D(EastX, 1243.5 + O.Y)), OnPaving(Terrace + FVector2D(-2.2, 2.2)) });
+	}
+
 	/**
 	 * A bull's-trench brick kiln at P: a long oval of brick round a tall chimney, arches along both sides where the fired
 	 * bricks are drawn out, a middle wall the fire runs round with gaps to cross through, loot by its ends.
@@ -1690,6 +2048,11 @@ namespace
 			Spec.LootTheme = ELootTheme::Warehouse;
 			Spec.MapColor = FLinearColor(0.5f, 0.45f, 0.42f);
 			TownBuilding(1, 3, 0, Spec);
+		}
+		// The garden on the lot between the bank's back and the guest house's.
+		{
+			FRandomStream Garden(1650);
+			TownGarden(Kit, IronveilMapLayout::TownGardenCenter, Garden);
 		}
 		// A car parked at the kerb of one of the town's streets.
 		int32 Cars = 0;
@@ -3808,6 +4171,43 @@ void IronveilMapPlaces::AddShowcaseItems(FIronveilShowcaseList& Out)
 	{
 		FRandomStream Random(6220);
 		BrickKiln(Kit, Center, 0.f, Random);
+	} });
+	Out.Add({ TEXT("Landmarks"), TEXT("Town garden (Old Town)"), FVector2D(40.0, 52.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(6230);
+		TownGarden(Kit, Center, Random);
+	} });
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Garden wall with a gateway"), FVector2D(12.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		GardenWall(Kit, Center - FVector2D(6.0, 0.0), Center + FVector2D(6.0, 0.0), { { 6.0, 2.7 } });
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Generator"), FVector2D(2.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Kit.Mesh(EMapMesh::Generator, FTransform(FRotator(0.f, FaceWalk, 0.f), Kit.Geography.GroundAt(Center)), EMapCollision::Block, EMapCull::Prop);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Bollard light"), FVector2D(1.0, 1.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Kit.Mesh(EMapMesh::Bollard, FTransform(Kit.Geography.GroundAt(Center)), EMapCollision::Block, EMapCull::Small);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Litter bins, red and blue"), FVector2D(2.0, 1.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Kit.Mesh(EMapMesh::LitterBin, FTransform(FRotator(0.f, FaceWalk, 0.f), Kit.Geography.GroundAt(Center - FVector2D(0.4, 0.0))), EMapCollision::Block, EMapCull::Small);
+		Kit.Mesh(EMapMesh::LitterBin, FTransform(FRotator(0.f, FaceWalk, 0.f), Kit.Geography.GroundAt(Center + FVector2D(0.4, 0.0))), EMapCollision::Block, EMapCull::Small,
+			Kit.Art.Surface(EMapSurface::CanvasBlue));
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Feeder pillar and cable"), FVector2D(6.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FeederPillar(Kit, Kit.Geography.GroundAt(Center - FVector2D(2.5, 0.0)), 90.f, Center + FVector2D(2.5, 0.0), 0.f);
+	} });
+	Out.Add({ TEXT("Furniture"), TEXT("Plastic table and chairs"), FVector2D(3.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Kit.Mesh(EMapMesh::PlasticTable, FTransform(Kit.Geography.GroundAt(Center)), EMapCollision::Block, EMapCull::Prop);
+		for (int32 Chair = 0; Chair < 2; ++Chair)
+		{
+			const float Around = 60.f + Chair * 180.f;
+			const FVector2D At = Center + FVector2D(FMath::Sin(FMath::DegreesToRadians(Around)), FMath::Cos(FMath::DegreesToRadians(Around))) * 0.85;
+			Kit.Mesh(EMapMesh::PlasticChair, FTransform(FRotator(0.f, Around + 180.f, 0.f), Kit.Geography.GroundAt(At)), EMapCollision::Block, EMapCull::Prop);
+		}
 	} });
 	Out.Add({ TEXT("Props"), TEXT("Old cannon"), FVector2D(4.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Cannon(Kit, Center, FaceWalk); } });
 	Out.Add({ TEXT("Props"), TEXT("Pipe stack"), FVector2D(10.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { PipeStack(Kit, Center, FaceWalk); } });

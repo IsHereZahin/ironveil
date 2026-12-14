@@ -565,6 +565,53 @@ namespace
 	}
 
 	/** 2 m: cast concrete with pores and faint formwork lines. */
+	/**
+	 * 1.6 m: red clay pavers 20 x 10 cm laid in herringbone, sand swept into the joints: each paver its own red, now and
+	 * then a dark over-fired one, worn paler where feet go most, moss in the joints in damp patches. Herringbone looks
+	 * the same along either axis, so a path takes it whichever way it runs.
+	 */
+	FLinearColor PaversPixel(float U, float V)
+	{
+		// In paver widths (10 cm): the bond repeats every 4 each way, so 16 fit the tile exactly.
+		constexpr int32 Units = 16;
+		const float X = U * Units;
+		const float Y = V * Units;
+		const int32 CX = FMath::FloorToInt(X);
+		const int32 CY = FMath::FloorToInt(Y);
+		const float FX = X - CX;
+		const float FY = Y - CY;
+		// Each 10 cm cell is half a paver; which half follows from the cell's diagonal (the bond climbs one cell each
+		// step): the paver's corner cell, whether it lies along X, and the point's place along it (0..1) and across it.
+		int32 BX = CX;
+		int32 BY = CY;
+		bool bAlongX = true;
+		float Along = 0.f;
+		float Across = 0.f;
+		switch (((CY - CX) % 4 + 4) % 4)
+		{
+		case 3: BX = CX - 1; Along = (1.f + FX) * 0.5f; Across = FY; break;
+		case 0: Along = FX * 0.5f; Across = FY; break;
+		case 1: bAlongX = false; Along = FY * 0.5f; Across = FX; break;
+		default: BY = CY - 1; bAlongX = false; Along = (1.f + FY) * 0.5f; Across = FX; break;
+		}
+		// How far in from the paver's nearest edge, in paver widths.
+		const float Edge = FMath::Min(FMath::Min(Along, 1.f - Along) * 2.f, FMath::Min(Across, 1.f - Across));
+		const float Joint = 1.f - FMath::SmoothStep(0.035f, 0.075f, Edge);
+		const float Arris = 1.f - FMath::SmoothStep(0.075f, 0.17f, Edge);
+		const int32 Key = (((BX % Units) + Units) % Units) * 64 + (((BY % Units) + Units) % Units) * 2 + (bAlongX ? 1 : 0);
+		const float Tone = Hash2(Key, 5, 171);
+		const float Burnt = FMath::SmoothStep(0.9f, 0.97f, Hash2(Key, 9, 172));
+		const float Grain = TileNoise(U * 320.f, V * 320.f, 320, 173);
+		const float Worn = FMath::SmoothStep(0.5f, 0.75f, TileFbm(U, V, 3, 3, 174));
+		const float Moss = FMath::SmoothStep(0.6f, 0.75f, TileFbm(U, V, 4, 3, 175));
+		FLinearColor Clay = Mix(FLinearColor(0.34f, 0.1f, 0.05f), FLinearColor(0.5f, 0.2f, 0.09f), Tone);
+		Clay = Mix(Clay, FLinearColor(0.2f, 0.07f, 0.045f), Burnt * 0.8f);
+		Clay = Mix(Clay, FLinearColor(0.52f, 0.33f, 0.24f), Worn * 0.3f);
+		Clay = Clay * (0.86f + 0.26f * Grain) * (1.f - 0.18f * Arris);
+		const FLinearColor Sand = Mix(FLinearColor(0.3f, 0.27f, 0.21f), FLinearColor(0.1f, 0.13f, 0.05f), Moss);
+		return Mix(Clay, Sand * (0.8f + 0.4f * Grain), Joint);
+	}
+
 	FLinearColor ConcretePixel(float U, float V)
 	{
 		const float Mottle = TileFbm(U, V, 5, 4, 81);
@@ -1984,6 +2031,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Batten = SaveTexture(TEXT("T_BD_Batten"), Size, Draw(Size, BattenPixel), true, false, true);
 	UTexture2D* Weave = SaveTexture(TEXT("T_BD_Weave"), Size, Draw(Size, WeavePixel), true, false, true);
 	UTexture2D* MudPlaster = SaveTexture(TEXT("T_BD_MudPlaster"), Size, Draw(Size, MudPlasterPixel), true, false, true);
+	UTexture2D* Pavers = SaveTexture(TEXT("T_BD_Pavers"), Size, Draw(Size, PaversPixel), true, false, true);
 	UTexture2D* Macro = SaveTexture(TEXT("T_BD_Macro"), 256, Draw(256, MacroPixel), false, false, true);
 	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
@@ -2110,6 +2158,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::BoardNatural, TEXT("BoardNatural"), Batten, FLinearColor(0.3f, 0.22f, 0.15f), 200.f, 0.85f, 0.f },
 		{ EMapSurface::Weave, TEXT("Weave"), Weave, FLinearColor::White, 100.f, 0.85f, 0.f },
 		{ EMapSurface::MudPlaster, TEXT("MudPlaster"), MudPlaster, FLinearColor::White, 200.f, 0.95f, 0.f },
+		// The town garden's herringbone pavers, drawn in their own reds.
+		{ EMapSurface::Pavers, TEXT("Pavers"), Pavers, FLinearColor::White, 160.f, 0.85f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)

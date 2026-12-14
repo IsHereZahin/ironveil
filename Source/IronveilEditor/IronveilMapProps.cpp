@@ -1538,6 +1538,392 @@ namespace IronveilMapPropsDetail
 		}
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------
+	// The town garden's pieces: the brick edging of its paths, the generator, the bollard lights, the litter bins and
+	// the white plastic table and chairs.
+
+	/** Outdoor kit's shade: darker toward the ground it stands on and on faces turned down, open sky over the rest. */
+	FLinearColor OutdoorShade(const FVector3f& Position, const FVector3f& Normal, float Tone)
+	{
+		const float Ground = FMath::Lerp(0.7f, 1.f, FMath::SmoothStep(0.f, 25.f, Position.Z));
+		const float Under = FMath::Lerp(0.66f, 1.f, FMath::SmoothStep(-0.7f, 0.2f, Normal.Z));
+		return AsSeen(Grey(Ground * Under * Tone));
+	}
+
+	/**
+	 * A 4 m run of a path's brick edging (EMapMesh::BrickEdging) along X from 0 to 400: clay bricks stood on end, side by
+	 * side, their tops level with the paving (the origin's height) and their outer faces to -Y showing 15 cm above the
+	 * lawn, each brick a shade of its own and a millimetre or two proud or sunk, dark joints between them. Only the faces
+	 * anyone sees are built: the top, the outer face and the rounded arris between. Far off it is one strip.
+	 */
+	void BuildBrickEdging(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float Run = 400.f;
+		constexpr float Deep = 10.f;
+		constexpr float Down = 24.f;
+		const FLinearColor Joint = AsSeen(Grey(0.34f));
+		// The joints' backing: a plane a little behind the bricks' faces and under their tops.
+		{
+			const int32 A = Mesh.AddVertex(FVector3f(0.f, -Deep * 0.5f + 0.6f, -Down), FVector3f(0.f, -1.f, 0.f), Joint);
+			const int32 B = Mesh.AddVertex(FVector3f(Run, -Deep * 0.5f + 0.6f, -Down), FVector3f(0.f, -1.f, 0.f), Joint);
+			const int32 C = Mesh.AddVertex(FVector3f(Run, -Deep * 0.5f + 0.6f, -0.6f), FVector3f(0.f, -1.f, 0.f), Joint);
+			const int32 D = Mesh.AddVertex(FVector3f(0.f, -Deep * 0.5f + 0.6f, -0.6f), FVector3f(0.f, -1.f, 0.f), Joint);
+			Mesh.AddQuad(0, A, B, C, D, FVector3f(0.f, -1.f, 0.f));
+			const int32 E = Mesh.AddVertex(FVector3f(0.f, -Deep * 0.5f, -0.6f), FVector3f::UpVector, Joint);
+			const int32 F = Mesh.AddVertex(FVector3f(Run, -Deep * 0.5f, -0.6f), FVector3f::UpVector, Joint);
+			const int32 G = Mesh.AddVertex(FVector3f(Run, Deep * 0.5f, -0.6f), FVector3f::UpVector, Joint);
+			const int32 H = Mesh.AddVertex(FVector3f(0.f, Deep * 0.5f, -0.6f), FVector3f::UpVector, Joint);
+			Mesh.AddQuad(0, E, F, G, H, FVector3f::UpVector);
+		}
+		if (!bNear)
+		{
+			const FLinearColor Clay = AsSeen(Grey(0.86f));
+			const int32 A = Mesh.AddVertex(FVector3f(0.f, -Deep * 0.5f, -Down), FVector3f(0.f, -1.f, 0.f), Clay);
+			const int32 B = Mesh.AddVertex(FVector3f(Run, -Deep * 0.5f, -Down), FVector3f(0.f, -1.f, 0.f), Clay);
+			const int32 C = Mesh.AddVertex(FVector3f(Run, -Deep * 0.5f, 0.f), FVector3f(0.f, -1.f, 0.f), Clay);
+			const int32 D = Mesh.AddVertex(FVector3f(0.f, -Deep * 0.5f, 0.f), FVector3f(0.f, -1.f, 0.f), Clay);
+			Mesh.AddQuad(0, A, B, C, D, FVector3f(0.f, -1.f, 0.f));
+			const int32 E = Mesh.AddVertex(FVector3f(0.f, -Deep * 0.5f, 0.f), FVector3f::UpVector, Clay);
+			const int32 F = Mesh.AddVertex(FVector3f(Run, -Deep * 0.5f, 0.f), FVector3f::UpVector, Clay);
+			const int32 G = Mesh.AddVertex(FVector3f(Run, Deep * 0.5f, 0.f), FVector3f::UpVector, Clay);
+			const int32 H = Mesh.AddVertex(FVector3f(0.f, Deep * 0.5f, 0.f), FVector3f::UpVector, Clay);
+			Mesh.AddQuad(0, E, F, G, H, FVector3f::UpVector);
+			return;
+		}
+		// Bricks 6.5 cm thick with 5 mm joints, as many as fill the run.
+		constexpr float Pitch = 7.f;
+		const int32 Bricks = FMath::RoundToInt(Run / Pitch);
+		const float Step = Run / Bricks;
+		constexpr float Arris = 0.8f;
+		for (int32 Brick = 0; Brick < Bricks; ++Brick)
+		{
+			const float X0 = Brick * Step + 0.25f;
+			const float X1 = (Brick + 1) * Step - 0.25f;
+			const float Proud = (Hash3(Brick, 1, 0, 401) - 0.5f) * 0.4f;
+			const float Top = (Hash3(Brick, 2, 0, 402) - 0.5f) * 0.5f;
+			const float Tone = FMath::Lerp(0.72f, 1.f, Hash3(Brick, 3, 0, 403)) * (Hash3(Brick, 4, 0, 404) > 0.92f ? 0.7f : 1.f);
+			const float Face = -Deep * 0.5f - Proud;
+			const FLinearColor Lit = AsSeen(Grey(Tone));
+			const FLinearColor Low = AsSeen(Grey(Tone * 0.78f));
+			const FVector3f Out(0.f, -1.f, 0.f);
+			const FVector3f Edge = FVector3f(0.f, -1.f, 1.f).GetSafeNormal();
+			// The outer face, from below the lawn up to the arris.
+			const int32 A = Mesh.AddVertex(FVector3f(X0, Face, -Down), Out, Low);
+			const int32 B = Mesh.AddVertex(FVector3f(X1, Face, -Down), Out, Low);
+			const int32 C = Mesh.AddVertex(FVector3f(X1, Face, Top - Arris), Out, Lit);
+			const int32 D = Mesh.AddVertex(FVector3f(X0, Face, Top - Arris), Out, Lit);
+			Mesh.AddQuad(0, A, B, C, D, Out);
+			// The arris, rounded off between the face and the top.
+			const int32 E = Mesh.AddVertex(FVector3f(X0, Face, Top - Arris), Edge, Lit);
+			const int32 F = Mesh.AddVertex(FVector3f(X1, Face, Top - Arris), Edge, Lit);
+			const int32 G = Mesh.AddVertex(FVector3f(X1, Face + Arris, Top), Edge, Lit);
+			const int32 H = Mesh.AddVertex(FVector3f(X0, Face + Arris, Top), Edge, Lit);
+			Mesh.AddQuad(0, E, F, G, H, Edge);
+			// The top, back to where the paving meets it.
+			const int32 I = Mesh.AddVertex(FVector3f(X0, Face + Arris, Top), FVector3f::UpVector, Lit);
+			const int32 J = Mesh.AddVertex(FVector3f(X1, Face + Arris, Top), FVector3f::UpVector, Lit);
+			const int32 K = Mesh.AddVertex(FVector3f(X1, Deep * 0.5f, Top), FVector3f::UpVector, Lit);
+			const int32 L = Mesh.AddVertex(FVector3f(X0, Deep * 0.5f, Top), FVector3f::UpVector, Lit);
+			Mesh.AddQuad(0, I, J, K, L, FVector3f::UpVector);
+			// The brick's ends, seen in the joints when it stands proud.
+			for (const float X : { X0, X1 })
+			{
+				const FVector3f Side(X == X0 ? -1.f : 1.f, 0.f, 0.f);
+				const int32 M = Mesh.AddVertex(FVector3f(X, Face, -Down), Side, Low);
+				const int32 N = Mesh.AddVertex(FVector3f(X, Face, Top - Arris), Side, Low);
+				const int32 O = Mesh.AddVertex(FVector3f(X, Deep * 0.5f, Top), Side, Low);
+				const int32 P = Mesh.AddVertex(FVector3f(X, Deep * 0.5f, -Down), Side, Low);
+				Mesh.AddQuad(0, M, N, O, P, Side);
+			}
+		}
+	}
+
+	bool BuildBrickEdgingMesh(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near;
+		BuildBrickEdging(Near, true);
+		FIronveilMeshBuilder Far;
+		BuildBrickEdging(Far, false);
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_BrickEdging")), { &Near, &Far }, { 1.f, 0.12f }, { Out.Surface(EMapSurface::RedOxide) },
+			EIronveilMeshCollision::None);
+		Out.Meshes[static_cast<int32>(EMapMesh::BrickEdging)] = Mesh;
+		return Mesh != nullptr;
+	}
+
+	/**
+	 * A portable generator on its wheeled frame (EMapMesh::Generator), 1 m long along X, its wheels at +X and its feet at
+	 * -X, standing on the origin: a cradle of bent tube round it, the red fuel tank across the top with its cap, the
+	 * engine on the -Y side with its finned head and the recoil starter facing -X, the alternator's drum on the +Y side,
+	 * the control panel across the +X end (sockets, a red switch, a meter) and two wheels on their axle. Section 0 is
+	 * the red paint, 1 the black frame, engine and tyres, 2 bare steel.
+	 */
+	void BuildGenerator(FPiece& P)
+	{
+		const int32 Sides = P.bNear ? 10 : 6;
+		const FLinearColor Frame = AsSeen(Grey(0.9f));
+		const FLinearColor Dark = AsSeen(Grey(0.7f));
+		const FLinearColor Steel = AsSeen(Grey(0.85f));
+		constexpr float Rail = 1.7f;
+		// The cradle: two side loops joined across at each end, top and bottom.
+		for (const float Y : { -31.f, 31.f })
+		{
+			P.Mesh.AddTube(1, FVector3f(-44.f, Y, 10.f), FVector3f::ForwardVector, 84.f, Rail, Rail, Sides, Frame);
+			P.Mesh.AddTube(1, FVector3f(-44.f, Y, 66.f), FVector3f::ForwardVector, 84.f, Rail, Rail, Sides, Frame);
+			for (const float X : { -44.f, 40.f })
+			{
+				P.Mesh.AddTube(1, FVector3f(X, Y, 8.5f), FVector3f::UpVector, 59.f, Rail, Rail, Sides, Frame);
+			}
+		}
+		for (const float X : { -44.f, 40.f })
+		{
+			P.Mesh.AddTube(1, FVector3f(X, -32.5f, 66.f), FVector3f::RightVector, 65.f, Rail, Rail, Sides, Frame);
+		}
+		P.Mesh.AddTube(1, FVector3f(-44.f, -32.5f, 10.f), FVector3f::RightVector, 65.f, Rail, Rail, Sides, Frame);
+		// The base plate the engine and alternator bolt to.
+		P.Block(1, FVector3f(-40.f, -28.f, 9.f), FVector3f(36.f, 28.f, 12.f), 0.8f);
+		// The fuel tank, its cap and the gauge on it.
+		P.Block(0, FVector3f(-40.f, -27.f, 52.f), FVector3f(30.f, 27.f, 64.f), 4.f, 0.4f);
+		P.Mesh.AddTube(2, FVector3f(-22.f, 12.f, 63.5f), FVector3f::UpVector, 3.f, 4.2f, 4.f, Sides, Steel);
+		P.Block(2, FVector3f(6.f, -8.f, 63.5f), FVector3f(14.f, 0.f, 65.f), 0.5f);
+		// The engine: its crankcase, the finned head leaning out under the tank and the recoil starter's housing.
+		P.Block(1, FVector3f(-36.f, -26.f, 12.f), FVector3f(0.f, -2.f, 34.f), 2.5f);
+		P.Block(1, FVector3f(-30.f, -27.f, 34.f), FVector3f(-6.f, -8.f, 48.f), 2.f);
+		if (P.bNear)
+		{
+			for (int32 Fin = 0; Fin < 5; ++Fin)
+			{
+				const float Z = 36.f + Fin * 2.6f;
+				P.Block(1, FVector3f(-31.f, -28.5f, Z), FVector3f(-5.f, -6.f, Z + 1.f), 0.3f);
+			}
+		}
+		P.Mesh.AddTube(1, FVector3f(-36.f, -14.f, 28.f), -FVector3f::ForwardVector, 6.f, 11.f, 10.f, P.bNear ? 14 : 8, Dark);
+		P.Mesh.AddTube(2, FVector3f(-42.f, -14.f, 28.f), -FVector3f::ForwardVector, 2.f, 3.f, 3.f, Sides, Steel);
+		// The muffler behind its guard, over the alternator's end.
+		P.Mesh.AddTube(2, FVector3f(-34.f, 4.f, 44.f), FVector3f::RightVector, 22.f, 5.5f, 5.5f, Sides, Steel);
+		// The alternator's drum and its end bell.
+		P.Mesh.AddTube(1, FVector3f(-2.f, 14.f, 30.f), FVector3f::ForwardVector, 30.f, 14.f, 14.f, P.bNear ? 16 : 8, Frame);
+		P.Mesh.AddTube(2, FVector3f(28.f, 14.f, 30.f), FVector3f::ForwardVector, 4.f, 13.f, 10.f, P.bNear ? 16 : 8, Steel);
+		// The control panel across the wheel end: two sockets, the switch, the meter.
+		P.Block(2, FVector3f(34.f, -26.f, 16.f), FVector3f(37.f, 26.f, 48.f), 0.8f);
+		for (const float Y : { -15.f, 15.f })
+		{
+			P.Mesh.AddTube(1, FVector3f(37.f, Y, 27.f), FVector3f::ForwardVector, 1.5f, 4.5f, 4.5f, Sides, Dark);
+		}
+		P.Block(0, FVector3f(37.f, -4.f, 38.f), FVector3f(39.f, 0.f, 43.f), 0.4f);
+		P.Block(1, FVector3f(37.f, 5.f, 37.f), FVector3f(38.5f, 13.f, 44.f), 0.4f);
+		// The wheels on their axle at +X, the rubber feet at -X.
+		P.Mesh.AddTube(2, FVector3f(30.f, -38.f, 12.f), FVector3f::RightVector, 76.f, 1.4f, 1.4f, Sides, Steel);
+		for (const float Y : { -38.f, 32.f })
+		{
+			P.Mesh.AddTube(1, FVector3f(30.f, Y, 12.f), FVector3f::RightVector, 6.f, 12.f, 12.f, P.bNear ? 18 : 10, Dark);
+			P.Mesh.AddTube(2, FVector3f(30.f, Y - 0.4f, 12.f), FVector3f::RightVector, 6.8f, 6.f, 6.f, Sides, Steel);
+		}
+		for (const float Y : { -31.f, 31.f })
+		{
+			P.Block(1, FVector3f(-48.f, Y - 4.f, 0.f), FVector3f(-38.f, Y + 4.f, 9.f), 1.5f);
+		}
+	}
+
+	bool BuildGeneratorMesh(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near(3);
+		FPiece NearPiece{ Near, true };
+		BuildGenerator(NearPiece);
+		FIronveilMeshBuilder Far(3);
+		FPiece FarPiece{ Far, false, 1 };
+		BuildGenerator(FarPiece);
+		FIronveilMeshCollisionShapes Shapes;
+		Shapes.Boxes.Add(FBox3f(FVector3f(-48.f, -38.f, 0.f), FVector3f(44.f, 38.f, 68.f)));
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_Generator")), { &Near, &Far }, { 1.f, 0.2f },
+			{ Out.Surface(EMapSurface::PaintRed), Out.Surface(EMapSurface::PaintBlack), Out.Surface(EMapSurface::Metal) }, EIronveilMeshCollision::Simple, Shapes);
+		Out.Meshes[static_cast<int32>(EMapMesh::Generator)] = Mesh;
+		return Mesh != nullptr;
+	}
+
+	/**
+	 * A garden's bollard light (EMapMesh::Bollard), 82 cm tall on the origin: a black post on a flanged foot, a band of
+	 * frosted lens round its top and a domed cap over it. Section 0 is the post's paint, 1 the lens.
+	 */
+	void BuildBollard(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const int32 Sides = bNear ? 16 : 8;
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal) { return OutdoorShade(Position, Normal, 1.f); };
+		const auto Round = [](const FVector3f&, float, float Radius) { return Radius; };
+		const FVector2f Post[] = { { 0.f, 0.f }, { 10.5f, 0.f }, { 10.5f, 1.5f }, { 9.f, 3.f }, { 8.6f, 5.f }, { 8.6f, 62.f }, { 9.4f, 63.f }, { 9.4f, 64.5f } };
+		AddLathe(Mesh, 0, FVector3f::ZeroVector, Post, Sides, Shade, Round);
+		const FVector2f Lens[] = { { 8.f, 64.4f }, { 8.f, 73.6f } };
+		AddLathe(Mesh, 1, FVector3f::ZeroVector, Lens, Sides, [](const FVector3f&, const FVector3f&) { return AsSeen(Grey(1.f)); }, Round);
+		const FVector2f Cap[] = { { 9.4f, 73.5f }, { 9.6f, 75.f }, { 9.6f, 78.f }, { 8.f, 80.5f }, { 4.f, 82.f }, { 0.f, 82.3f } };
+		AddLathe(Mesh, 0, FVector3f::ZeroVector, Cap, Sides, Shade, Round);
+	}
+
+	bool BuildBollardMesh(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near(2);
+		BuildBollard(Near, true);
+		FIronveilMeshBuilder Far(2);
+		BuildBollard(Far, false);
+		FIronveilMeshCollisionShapes Shapes;
+		Shapes.Capsules.Add({ FVector3f(0.f, 0.f, 41.f), 10.f, 62.f });
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_Bollard")), { &Near, &Far }, { 1.f, 0.15f },
+			{ Out.Surface(EMapSurface::PaintBlack), Out.Surface(EMapSurface::PaintWhite) }, EIronveilMeshCollision::Simple, Shapes);
+		Out.Meshes[static_cast<int32>(EMapMesh::Bollard)] = Mesh;
+		return Mesh != nullptr;
+	}
+
+	/**
+	 * A street litter bin (EMapMesh::LitterBin), 85 cm tall on the origin: a drum 46 cm across in its paint (section 0;
+	 * a placement gives it red or blue), rolled at its rim, on a dark plinth ring, under a domed dark lid with its
+	 * opening to -Y (section 1).
+	 */
+	void BuildLitterBin(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const int32 Sides = bNear ? 18 : 9;
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal) { return OutdoorShade(Position, Normal, 1.f); };
+		const auto Round = [](const FVector3f&, float, float Radius) { return Radius; };
+		const FVector2f Plinth[] = { { 0.f, 0.f }, { 20.5f, 0.f }, { 21.5f, 1.f }, { 21.5f, 6.f }, { 20.5f, 7.f } };
+		AddLathe(Mesh, 1, FVector3f::ZeroVector, Plinth, Sides, Shade, Round);
+		const FVector2f Drum[] = { { 20.5f, 6.5f }, { 21.6f, 8.f }, { 22.f, 20.f }, { 21.6f, 21.f }, { 22.f, 22.f }, { 22.6f, 60.f }, { 22.2f, 61.f }, { 22.6f, 62.f },
+			{ 23.f, 72.f }, { 24.2f, 73.f }, { 24.2f, 76.f }, { 23.f, 77.f } };
+		AddLathe(Mesh, 0, FVector3f::ZeroVector, Drum, Sides, Shade, Round);
+		const FVector2f Lid[] = { { 23.f, 76.5f }, { 24.6f, 77.f }, { 24.6f, 79.f }, { 22.5f, 81.f }, { 15.f, 84.f }, { 6.f, 85.2f }, { 0.f, 85.4f } };
+		AddLathe(Mesh, 1, FVector3f::ZeroVector, Lid, Sides, Shade, Round);
+		// The lid's opening, dark under its hood.
+		const FLinearColor Hollow = AsSeen(Grey(0.25f));
+		const FVector3f In(0.f, -1.f, 0.f);
+		const int32 A = Mesh.AddVertex(FVector3f(-9.f, -21.3f, 77.6f), In, Hollow);
+		const int32 B = Mesh.AddVertex(FVector3f(9.f, -21.3f, 77.6f), In, Hollow);
+		const int32 C = Mesh.AddVertex(FVector3f(9.f, -18.2f, 81.8f), In, Hollow);
+		const int32 D = Mesh.AddVertex(FVector3f(-9.f, -18.2f, 81.8f), In, Hollow);
+		Mesh.AddQuad(1, A, B, C, D, FVector3f(0.f, -0.8f, 0.6f));
+	}
+
+	bool BuildLitterBinMesh(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near(2);
+		BuildLitterBin(Near, true);
+		FIronveilMeshBuilder Far(2);
+		BuildLitterBin(Far, false);
+		FIronveilMeshCollisionShapes Shapes;
+		Shapes.Capsules.Add({ FVector3f(0.f, 0.f, 43.f), 24.f, 38.f });
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_LitterBin")), { &Near, &Far }, { 1.f, 0.15f },
+			{ Out.Surface(EMapSurface::CanvasRed), Out.Surface(EMapSurface::PaintBlack) }, EIronveilMeshCollision::Simple, Shapes);
+		Out.Meshes[static_cast<int32>(EMapMesh::LitterBin)] = Mesh;
+		return Mesh != nullptr;
+	}
+
+	/**
+	 * A white moulded plastic armchair (EMapMesh::PlasticChair) facing +X, standing on the origin: a dished seat 44 cm
+	 * up, four legs splayed out to the ground, arms sweeping forward from the back down into the front legs, and a back
+	 * of curved slats leaning back under a rolled top rail. All of it the one white plastic (section 0).
+	 */
+	void BuildPlasticChair(FPiece& P)
+	{
+		const int32 Sides = P.bNear ? 8 : 5;
+		const FLinearColor White = AsSeen(Grey(0.95f));
+		const FLinearColor Foot = AsSeen(Grey(0.8f));
+		P.Block(0, FVector3f(-20.f, -22.f, 41.f), FVector3f(22.f, 22.f, 44.5f), 1.6f, 0.5f);
+		// Legs from under the seat's corners out to the ground.
+		for (const FVector2f& Corner : { FVector2f(19.f, 19.f), FVector2f(19.f, -19.f), FVector2f(-17.f, 19.f), FVector2f(-17.f, -19.f) })
+		{
+			const FVector3f FootAt(Corner.X + FMath::Sign(Corner.X) * 6.f, Corner.Y + FMath::Sign(Corner.Y) * 5.f, 0.f);
+			const FVector3f Top(Corner.X, Corner.Y, 42.f);
+			P.Mesh.AddTube(0, FootAt, (Top - FootAt).GetSafeNormal(), FVector3f::Distance(Top, FootAt), 1.9f, 2.6f, Sides, Foot, true, &White);
+		}
+		// The arms, from the back's sides forward and down into the front legs.
+		for (const float Side : { -1.f, 1.f })
+		{
+			P.Block(0, FVector3f(-21.f, Side * 23.f - 2.f, 59.f), FVector3f(17.f, Side * 23.f + 2.f, 62.f), 1.4f, 0.f, FQuat4f(FVector3f::RightVector, FMath::DegreesToRadians(3.f)));
+			const FVector3f From(15.f, Side * 23.f, 59.f);
+			const FVector3f To(19.f, Side * 19.5f, 43.f);
+			P.Mesh.AddTube(0, To, (From - To).GetSafeNormal(), FVector3f::Distance(From, To), 2.f, 1.8f, Sides, White);
+		}
+		// The back: stiles at its sides and the slats between them, each curved round the sitter in three pieces,
+		// leaning back 12 degrees; the rolled top rail over them.
+		const FQuat4f Lean(FVector3f::RightVector, FMath::DegreesToRadians(-12.f));
+		const FVector3f Pivot(-20.f, 0.f, 44.f);
+		auto Back = [&](const FVector3f& Center, const FVector3f& Half, float Wrap)
+		{
+			const FVector3f Placed = Pivot + Lean.RotateVector(Center - Pivot);
+			const FQuat4f Turn = Lean * FQuat4f(FVector3f::UpVector, FMath::DegreesToRadians(Wrap));
+			P.Block(0, Placed - Half, Placed + Half, FMath::Min(Half.X, 1.2f), 0.f, Turn);
+		};
+		for (const float Side : { -1.f, 1.f })
+		{
+			Back(FVector3f(-19.f, Side * 21.5f, 62.f), FVector3f(1.6f, 1.6f, 18.f), 0.f);
+		}
+		const int32 Slats = P.bNear ? 4 : 2;
+		for (int32 Slat = 0; Slat < Slats; ++Slat)
+		{
+			const float Z = Slats == 4 ? 51.f + Slat * 6.5f : 54.f + Slat * 12.f;
+			const float Tall = Slats == 4 ? 2.4f : 5.f;
+			Back(FVector3f(-22.f, 0.f, Z), FVector3f(1.1f, 7.2f, Tall), 0.f);
+			Back(FVector3f(-20.6f, -13.6f, Z), FVector3f(1.1f, 6.6f, Tall), 18.f);
+			Back(FVector3f(-20.6f, 13.6f, Z), FVector3f(1.1f, 6.6f, Tall), -18.f);
+		}
+		Back(FVector3f(-22.f, 0.f, 79.f), FVector3f(1.8f, 7.6f, 2.6f), 0.f);
+		Back(FVector3f(-20.4f, -14.f, 78.5f), FVector3f(1.8f, 7.f, 2.6f), 18.f);
+		Back(FVector3f(-20.4f, 14.f, 78.5f), FVector3f(1.8f, 7.f, 2.6f), -18.f);
+	}
+
+	bool BuildPlasticChairMesh(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near(1);
+		FPiece NearPiece{ Near, true };
+		BuildPlasticChair(NearPiece);
+		FIronveilMeshBuilder Far(1);
+		FPiece FarPiece{ Far, false, 1 };
+		BuildPlasticChair(FarPiece);
+		FIronveilMeshCollisionShapes Shapes;
+		Shapes.Boxes.Add(FBox3f(FVector3f(-26.f, -26.f, 0.f), FVector3f(26.f, 26.f, 45.f)));
+		Shapes.Boxes.Add(FBox3f(FVector3f(-31.f, -25.f, 45.f), FVector3f(-17.f, 25.f, 82.f)));
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_PlasticChair")), { &Near, &Far }, { 1.f, 0.2f }, { Out.Surface(EMapSurface::PaintWhite) },
+			EIronveilMeshCollision::Simple, Shapes);
+		Out.Meshes[static_cast<int32>(EMapMesh::PlasticChair)] = Mesh;
+		return Mesh != nullptr;
+	}
+
+	/**
+	 * A white moulded plastic garden table (EMapMesh::PlasticTable), round, 86 cm across and 74 cm high on the origin: a
+	 * top with a rolled rim and a skirt under it, four legs splayed out to the ground.
+	 */
+	void BuildPlasticTable(FPiece& P)
+	{
+		const int32 Sides = P.bNear ? 28 : 12;
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal) { return OutdoorShade(Position, Normal, 1.f); };
+		const auto Round = [](const FVector3f&, float, float Radius) { return Radius; };
+		const FVector2f Top[] = { { 39.f, 66.f }, { 42.f, 66.5f }, { 43.f, 70.f }, { 43.f, 72.8f }, { 42.f, 74.f }, { 39.f, 74.2f }, { 2.f, 74.f }, { 0.f, 74.f } };
+		AddLathe(P.Mesh, 0, FVector3f::ZeroVector, Top, Sides, Shade, Round);
+		const FVector2f Under[] = { { 0.f, 70.5f }, { 39.f, 70.5f }, { 39.f, 66.f } };
+		AddLathe(P.Mesh, 0, FVector3f::ZeroVector, Under, Sides, Shade, Round);
+		const int32 LegSides = P.bNear ? 8 : 5;
+		const FLinearColor Upper = AsSeen(Grey(0.95f));
+		for (int32 Leg = 0; Leg < 4; ++Leg)
+		{
+			const float Angle = (45.f + Leg * 90.f) * PI / 180.f;
+			const FVector3f Direction(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+			const FVector3f FootAt = Direction * 40.f;
+			const FVector3f TopAt = Direction * 30.f + FVector3f(0.f, 0.f, 70.f);
+			P.Mesh.AddTube(0, FootAt, (TopAt - FootAt).GetSafeNormal(), FVector3f::Distance(TopAt, FootAt), 2.2f, 3.2f, LegSides, AsSeen(Grey(0.8f)), true, &Upper);
+		}
+	}
+
+	bool BuildPlasticTableMesh(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near(1);
+		FPiece NearPiece{ Near, true };
+		BuildPlasticTable(NearPiece);
+		FIronveilMeshBuilder Far(1);
+		FPiece FarPiece{ Far, false };
+		BuildPlasticTable(FarPiece);
+		FIronveilMeshCollisionShapes Shapes;
+		Shapes.Boxes.Add(FBox3f(FVector3f(-36.f, -36.f, 0.f), FVector3f(36.f, 36.f, 74.f)));
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_PlasticTable")), { &Near, &Far }, { 1.f, 0.2f }, { Out.Surface(EMapSurface::PaintWhite) },
+			EIronveilMeshCollision::Simple, Shapes);
+		Out.Meshes[static_cast<int32>(EMapMesh::PlasticTable)] = Mesh;
+		return Mesh != nullptr;
+	}
+
 	/** The roofs' and walls' parts, each near and far (the far one plainer), none of them colliding: the deck or wall under each does. */
 	bool BuildRoofParts(IronveilMapArt::FLibrary& Out)
 	{
@@ -1580,5 +1966,11 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bOk &= BuildSandbags(Out);
 	bOk &= BuildHandPumpMesh(Out);
 	bOk &= BuildRoofParts(Out);
+	bOk &= BuildBrickEdgingMesh(Out);
+	bOk &= BuildGeneratorMesh(Out);
+	bOk &= BuildBollardMesh(Out);
+	bOk &= BuildLitterBinMesh(Out);
+	bOk &= BuildPlasticChairMesh(Out);
+	bOk &= BuildPlasticTableMesh(Out);
 	return bOk;
 }
