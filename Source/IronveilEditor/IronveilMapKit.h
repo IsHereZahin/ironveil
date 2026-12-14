@@ -108,6 +108,11 @@ public:
 	void Box(EMapSurface Look, const FVector& Center, const FVector& Size, const FQuat& Rotation = FQuat::Identity, EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
 	void Box(const FMapFrame& Frame, EMapSurface Look, const FVector& LocalCenter, const FVector& Size, const FQuat& LocalRotation = FQuat::Identity,
 		EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
+	/**
+	 * A thin finish laid over a built surface (a wall's lining, a skirting, a socle band): a box with no collision that
+	 * casts no shadow, so it adds nothing to the physics or the shadow pass.
+	 */
+	void Finish(const FMapFrame& Frame, EMapSurface Look, const FVector& LocalCenter, const FVector& Size, EMapCull Cull = EMapCull::Prop);
 	/** An upright cylinder Diameter across and Height tall, centred at Center (turned by Rotation). */
 	void Cylinder(EMapSurface Look, const FVector& Center, float Diameter, float Height, const FQuat& Rotation = FQuat::Identity,
 		EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
@@ -317,9 +322,130 @@ struct FBuildingSpec
 	bool bRidgeAlongDepth = false;
 	/** Brick chimneys standing through a pitched roof at the ends of its ridge (0 to 2). */
 	int32 Chimneys = 0;
-	/** Painted shutters beside the windows on the front and back. */
+	/** Painted shutters folded back flat beside the windows, where the wall beside each has room for them. */
 	bool bShutters = false;
 	EMapSurface ShutterLook = EMapSurface::PaintGreen;
+	/** Louvred shutters, or ledged boards (a farm's). */
+	bool bBoardShutters = false;
+
+	// The dressing that makes a wall a house's (2026-12-14: walls read as one flat finish, inside and out, on cut stone).
+	// A field left at Count takes the default its comment gives.
+
+	/**
+	 * A darker band round the foot of the walls, up to SocleHeight over the floor, and the plinth below it (and the steps
+	 * outside its doors unless StepLook says otherwise): it grounds the house and hides where the wall meets the ground.
+	 */
+	EMapSurface Socle = EMapSurface::RenderGrey;
+	float SocleHeight = 30.f;
+	/** The steps, landings and balconies outside its doors (Count: the socle's). */
+	EMapSurface StepLook = EMapSurface::Count;
+	/** The upper floors' outer walls, gables and parapet (Count: Wall): brick below and render above. */
+	EMapSurface UpperWall = EMapSurface::Count;
+	/**
+	 * The rooms' walls: a lining on the outer walls' inner faces, and the partitions (Count: lime white, or the wall itself
+	 * where it is tin, timber, bamboo or earth, which show inside too).
+	 */
+	EMapSurface Interior = EMapSurface::Count;
+	/** A dado up the rooms' walls to DadoHeight (Count: none), and the skirting along their foot (Count: none). */
+	EMapSurface Dado = EMapSurface::Count;
+	float DadoHeight = 110.f;
+	EMapSurface Skirting = EMapSurface::WoodDark;
+	/** What fills the windows. */
+	enum class EWindows : uint8
+	{
+		/** Two glazed casement leaves opened into the room (European houses). */
+		Casement,
+		/** Two glazed leaves opened out flat against the wall (Bengal houses, flats). */
+		SteelOut,
+		/** Two plank shutters opened out flat, no glass (farms, tin and mud houses). */
+		Board,
+		/** A woven flap hinged at its head, propped out (a bamboo hut). */
+		Flap,
+		/** Bare openings (sheds, workshops). */
+		None
+	};
+	EWindows Windows = EWindows::Casement;
+	/** The casement or steel leaves' paint (Count: Trim). */
+	EMapSurface FrameLook = EMapSurface::Count;
+	/** Curtains drawn back beside each window inside (CurtainLook; Count: the furniture's fabric). */
+	bool bCurtains = false;
+	EMapSurface CurtainLook = EMapSurface::Count;
+	/** What stands over the windows and doors outside (instead of the plain head moulding). */
+	enum class EHood : uint8
+	{
+		None,
+		/** A rendered architrave round three sides, its head deeper. */
+		Surround,
+		/** A concrete sunshade slab over every opening (the Bengal pakka house's chajja). */
+		Chajja,
+		/** A timber lintel over each opening. */
+		Lintel,
+		/** A brick lintel, a course of bricks on end. */
+		BrickLintel,
+		/** A tin sheet on two brackets. */
+		TinHood
+	};
+	EHood Hood = EHood::None;
+	/** The surround's or the chajja's look (Count: Trim). */
+	EMapSurface HoodLook = EMapSurface::Count;
+	/** What marks the floor lines outside. */
+	enum class EFloorBand : uint8
+	{
+		Cornice,
+		/** The slab's edge showing as a plain band (a concrete-framed house's). */
+		SlabEdge,
+		None
+	};
+	EFloorBand FloorBand = EFloorBand::Cornice;
+	/** The band's look (Count: Trim). */
+	EMapSurface BandLook = EMapSurface::Count;
+	/** What dresses the four corners. */
+	enum class ECorners : uint8
+	{
+		None,
+		/** Dressed blocks, long and short in turn. */
+		Quoins,
+		/** A flat pilaster up each corner. */
+		Pilaster,
+		/** The concrete frame's columns showing at the corners (a Bengal pakka house's). */
+		Columns,
+		/** Timber corner boards (a clad house's). */
+		Boards
+	};
+	ECorners Corners = ECorners::None;
+	/** The corners' look (Count: Trim). */
+	EMapSurface CornerLook = EMapSurface::Count;
+	/** The leaves of its outer doors, folded back inside against the wall where it has room for them. */
+	enum class EDoors : uint8
+	{
+		Panelled,
+		/** Glazed above the lock rail (a flat's or a shop house's). */
+		Glazed,
+		/** Ledged and braced planks (a farm's, a village house's). */
+		Plank,
+		/** Open doorways. */
+		None
+	};
+	EDoors Doors = EDoors::Panelled;
+	EMapSurface DoorLook = EMapSurface::WoodDark;
+	/** A lantern on the wall beside the front door. */
+	bool bDoorLamp = false;
+	/** What hangs from each room's ceiling. */
+	enum class EFittings : uint8
+	{
+		None,
+		/** A lamp with a shade on a short cord (European homes). */
+		Pendant,
+		/** A ceiling fan (Bengal homes, flats, shops). */
+		Fan
+	};
+	EFittings Fittings = EFittings::None;
+	/** How far a pitched roof's eaves and verges reach past the walls (cm). */
+	float Eave = 45.f;
+	/** Air conditioners' outdoor units on the back and side walls, between the windows (up to this many). */
+	int32 WallUnits = 0;
+	/** A satellite dish on a side wall up by the roof. */
+	bool bDish = false;
 	/** A small pitched canopy over the front door, and a frame round it. */
 	bool bDoorCanopy = false;
 	/**
@@ -450,10 +576,11 @@ namespace IronveilMapBuild
 {
 	/**
 	 * A wall along the frame's local X from Start for Length, centred on local Y = Y, from Z0 for Height, with
-	 * openings (positions from Start). Outward (+1 or -1 along local Y) is the side its sills stand out on.
+	 * openings (positions from Start). Outward (+1 or -1 along local Y) is the side its sills stand out on. bHeadMould: a
+	 * moulding over each window outside (off where the building's hood stands there instead).
 	 */
 	void Wall(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, EMapSurface Trim, float Start, float Length, float Y, float Z0, float Height,
-		TArray<FMapOpening> Openings, float Outward, float Thickness = 20.f);
+		TArray<FMapOpening> Openings, float Outward, float Thickness = 20.f, bool bHeadMould = true);
 
 	/** A slab over Min..Max (local XY) with its top at Top, leaving out Hole when it is valid. */
 	void Slab(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, const FVector2D& Min, const FVector2D& Max, float Top, const FBox2D& Hole, float Thickness = 20.f);
@@ -471,10 +598,12 @@ namespace IronveilMapBuild
 	 * A pitched roof over a box Length along the frame's X and Span across it, from walls topped at Top: two slopes
 	 * meeting at a ridge along X, overhanging the walls, with triangular gable ends in WallLook filling the ends. A roof
 	 * of clay tiles or slates (RoofPanel) also gets ridge tiles, barge boards along its verges and fascias along its
-	 * eaves in TrimLook, and, with bGutters, gutters along its eaves with a downpipe from each down its wall.
+	 * eaves in TrimLook, and, with bGutters, gutters along its eaves with a downpipe from each down its wall. Overhang: how
+	 * far the eaves and verges reach past the walls.
 	 */
 	void PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThickness,
-		bool bFlushMinX = false, bool bFlushMaxX = false, bool bFlushMinY = false, bool bFlushMaxY = false, EMapSurface TrimLook = EMapSurface::Trim, bool bGutters = true);
+		bool bFlushMinX = false, bool bFlushMaxX = false, bool bFlushMinY = false, bool bFlushMaxY = false, EMapSurface TrimLook = EMapSurface::Trim, bool bGutters = true,
+		float Overhang = 45.f);
 
 	/**
 	 * One flat pitch of a roof, placed as Kit.Box places a box: Size (X along its eaves, Y up and down the slope, Z its

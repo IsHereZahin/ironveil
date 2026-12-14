@@ -1577,10 +1577,16 @@ namespace
 			TownBuilding(0, 0, 1, Spec);
 		}
 		{
-			// The bank: two floors of dressed stone, flat-roofed, its offices either side of the hall; the best loot in town.
+			// The bank: two floors of lime render with pilasters and surrounds on a tall grey socle, flat-roofed, its offices
+			// either side of the hall; the best loot in town.
 			FBuildingSpec Spec = TownSpec(TEXT("Bank"), 1600.f, 1200.f, 2, 4802);
 			Spec.FloorHeight = 340.f;
-			Spec.Wall = EMapSurface::Stone;
+			Spec.Wall = EMapSurface::PlasterWhite;
+			Spec.Corners = FBuildingSpec::ECorners::Pilaster;
+			Spec.CornerLook = EMapSurface::PlasterCream;
+			Spec.Hood = FBuildingSpec::EHood::Surround;
+			Spec.HoodLook = EMapSurface::PlasterCream;
+			Spec.SocleHeight = 60.f;
 			Spec.Trim = EMapSurface::PlasterWhite;
 			Spec.RoofKind = FBuildingSpec::ERoof::Flat;
 			Spec.bRoofAccess = true;

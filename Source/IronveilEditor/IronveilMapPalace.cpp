@@ -578,7 +578,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Gatehouse.Width = 650.f;
 		Gatehouse.Depth = 560.f;
 		Gatehouse.FloorHeight = 300.f;
-		Gatehouse.Wall = EMapSurface::Stone;
+		Gatehouse.Wall = EMapSurface::PlasterOchre;
 		Gatehouse.RoofKind = FBuildingSpec::ERoof::Flat;
 		Gatehouse.DoorAt = 0.5f;
 		Gatehouse.Loot = ELootTier::Medium;
@@ -597,7 +597,7 @@ void IronveilMapPalace::Build(FIronveilMapKit& Kit)
 		Stables.Width = 2000.f;
 		Stables.Depth = 800.f;
 		Stables.FloorHeight = 360.f;
-		Stables.Wall = EMapSurface::Stone;
+		Stables.Wall = EMapSurface::BrickOld;
 		Stables.Trim = EMapSurface::PlasterCream;
 		Stables.Roof = EMapSurface::RoofTile;
 		Stables.RoofKind = FBuildingSpec::ERoof::Gable;

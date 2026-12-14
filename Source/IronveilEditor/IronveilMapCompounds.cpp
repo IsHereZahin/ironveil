@@ -594,7 +594,7 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 	}
 	// Two farmsteads, each its own house design and wall, the yard's way in facing the track to it.
 	Farmstead(Kit, FVector2D(630.0, 1295.0), ToSouth, EHouseDesign::Farmhouse, false, EMapSurface::BrickOld, 8701);
-	Farmstead(Kit, FVector2D(1100.0, 1010.0), ToWest, EHouseDesign::BarnHouse, true, EMapSurface::Stone, 8704);
+	Farmstead(Kit, FVector2D(1100.0, 1010.0), ToWest, EHouseDesign::BarnHouse, true, EMapSurface::PlasterWhite, 8704);
 	{
 		// On the west island's bank, its ghat down into the river.
 		const FShift Shift(FVector2D(-306.5, 131.0));

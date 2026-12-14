@@ -83,6 +83,25 @@ enum class EMapSurface : uint8
 	 */
 	Veneer,
 	VeneerDark,
+	/** Cement render left grey, never painted: a house's socle and plinth, steps, slab edges, a builder's bare walls. */
+	RenderGrey,
+	/** Red oxide cement, polished: a village house's floors, plinth and steps, a bungalow's veranda. */
+	RedOxide,
+	/** Gloss paint on render, bottle green: a room's dado below the rail, a shop's tiled riser and fascia. */
+	DadoGreen,
+	/** Painted timber, teal: a village house's doors, window leaves and frames. */
+	Teal,
+	/** Indoor floors: honey pine boards, terracotta quarry tiles, terrazzo with brass strips (each drawn true to size). */
+	FloorBoards,
+	FloorQuarry,
+	Terrazzo,
+	/** Board-and-batten cladding, vertical: barn red and tarred brown. */
+	BoardRed,
+	BoardNatural,
+	/** Woven split bamboo (bera), in a diagonal twill: a bamboo hut's walls, mats, screens and a tin house's lining. */
+	Weave,
+	/** Smoothed earth plaster with the hand's swirl marks: a mud house's walls, floors and its yard's oven. */
+	MudPlaster,
 	Count
 };
 
@@ -259,6 +278,37 @@ enum class EMapMesh : uint8
 	Pole,
 	/** A sawn round of pine, 46 cm along X and 21 cm in radius, centred on the origin, straight: a chopping block. */
 	LogRound,
+	/**
+	 * A house's dressing (IronveilMapHouseParts): a glazed casement leaf 75 x 165 hinged on its X = 0 edge (frame in
+	 * slot 0, glass in slot 1); a louvred shutter of the same size; a panelled door leaf 75 x 250 (paint in slot 0)
+	 * and a glazed one; a curtain drawn to one side; fence sections 2 m along X from their middle; yard things.
+	 */
+	WindowLeaf,
+	LouvreShutter,
+	DoorLeaf,
+	DoorLeafGlazed,
+	/** A ledged and braced plank leaf 75 x 250, hinged on X = 0: plank doors, and board shutters (scaled to a window). */
+	DoorPlank,
+	Curtain,
+	FencePicket,
+	FenceRail,
+	FenceBamboo,
+	GasBottle,
+	WaterDrum,
+	RoofTank,
+	/** An air conditioner's outdoor unit, its back to a wall at +Y. */
+	ACUnit,
+	/** A satellite dish on its wall arm, the wall at Y = 0, the dish toward -Y. */
+	SatelliteDish,
+	GardenBench,
+	WoodStack,
+	ClayPots,
+	/** Washing pegged along a sagging line from X = 0 to 2.6 m, the line at Z = 0, the cloths hanging below it. */
+	Washing,
+	/** A wall lantern, its plate on the wall at Y = 0, the lantern toward -Y. */
+	WallLamp,
+	/** A ceiling fan hanging from its rod (the ceiling at Z = 0), its blades 23 cm down. */
+	CeilingFan,
 	Count
 };
 

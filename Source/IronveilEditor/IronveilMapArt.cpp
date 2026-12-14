@@ -5,6 +5,7 @@
 #include "IronveilEditorAssets.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
+#include "IronveilMapHouseParts.h"
 #include "IronveilMapMaterialGraph.h"
 #include "IronveilMapPhotos.h"
 #include "IronveilMapProps.h"
@@ -393,14 +394,174 @@ namespace
 		return Out;
 	}
 
-	/** 2 m: lime plaster, near white (the material tints it), mottled and streaked with damp. */
+	/**
+	 * 2 m: lime render, near white (the material tints it): a fine sand grain, broad patches where the trowel and the
+	 * paint went on unevenly, and faint soft runs down from the ledges. No narrow streaks: 5 cm ones read as boarding.
+	 */
 	FLinearColor PlasterPixel(float U, float V)
 	{
 		const float Mottle = TileFbm(U, V, 6, 4, 71);
-		const float Streak = TileNoise(U * 40.f, V * 2.f, 40, 72);
 		const float Fine = TileNoise(U * 256.f, V * 256.f, 256, 73);
-		const float Shade = 0.82f + 0.12f * Mottle - 0.12f * FMath::SmoothStep(0.6f, 0.9f, Streak) + 0.05f * Fine;
+		const float Trowel = TileFbm(U, V, 8, 3, 74);
+		// Runs about 50 cm wide and a metre long (V runs down a wall), never more than a shade darker.
+		const float Runs = FMath::SmoothStep(0.62f, 0.9f, StreakNoise(U, V, 4, 2, 75));
+		const float Shade = 0.9f + 0.1f * (Mottle - 0.5f) + 0.07f * (Trowel - 0.5f) + 0.05f * (Fine - 0.5f) - 0.05f * Runs;
 		return FLinearColor(Shade, Shade, Shade);
+	}
+
+
+	/**
+	 * 1 m: a boarded floor, eight honey-toned boards across with fine dark joints, each board butted end to end at its own
+	 * place, grain and growth figure along the boards, every board a shade of its own and the middle of each a little worn.
+	 */
+	FLinearColor BoardsPixel(float U, float V)
+	{
+		constexpr int32 Boards = 8;
+		const float BoardF = V * Boards;
+		const int32 Board = FMath::FloorToInt(BoardF);
+		const float Across = BoardF - Board;
+		// Each board in two lengths across the tile, the butt joint at its own place.
+		const float Joint = Hash2(Board, 0, 161);
+		const float Along = FMath::Frac(U - Joint);
+		const int32 Piece = Board * 2 + (U < Joint ? 0 : 1);
+		const bool bGap = Across < 0.05f || Along < 0.006f;
+		if (bGap)
+		{
+			return FLinearColor(0.07f, 0.045f, 0.025f);
+		}
+		const float Tone = Hash2(Piece, 1, 162);
+		const float Grain = TileNoise(U * 4.f, V * 160.f, 4, 163 + (Piece % 7));
+		const float Figure = 0.5f + 0.5f * FMath::Sin(2.f * PI * (V * Boards * 3.f + 2.f * TileFbm(U, V, 4, 3, 164)));
+		const float Worn = 1.f - FMath::Square((Across - 0.5f) * 2.f);
+		const FLinearColor Base = Mix(FLinearColor(0.38f, 0.23f, 0.12f), FLinearColor(0.56f, 0.37f, 0.2f), Tone);
+		return Base * (0.82f + 0.16f * Grain + 0.06f * Figure + 0.05f * Worn);
+	}
+
+	/** 1 m: unglazed quarry tiles, 25 cm square in four rows, each a burnt shade of its own, set in grey grout. */
+	FLinearColor TilesPixel(float U, float V)
+	{
+		constexpr float Count = 4.f;
+		const int32 TileX = FMath::FloorToInt(U * Count);
+		const int32 TileY = FMath::FloorToInt(V * Count);
+		const float InX = U * Count - TileX;
+		const float InY = V * Count - TileY;
+		const float Edge = FMath::Min(FMath::Min(InX, 1.f - InX), FMath::Min(InY, 1.f - InY));
+		const float Grain = TileNoise(U * 160.f, V * 160.f, 160, 171);
+		if (Edge < 0.025f)
+		{
+			return FLinearColor(0.42f, 0.4f, 0.37f) * (0.9f + 0.2f * Grain);
+		}
+		const float Tone = Hash2(TileX, TileY, 172);
+		const FLinearColor Clay = Mix(FLinearColor(0.42f, 0.17f, 0.09f), FLinearColor(0.6f, 0.29f, 0.16f), Tone);
+		// Worn paler toward the middle of each tile, darker at its edges where the dirt settles.
+		const float Rim = FMath::SmoothStep(0.025f, 0.12f, Edge);
+		return Clay * (0.8f + 0.12f * Rim + 0.14f * Grain);
+	}
+
+	/**
+	 * 1 m: terrazzo, the polished floor of town flats and offices: marble chips of white, grey, black and rust in a warm
+	 * grey cement, a brass dividing strip along the tile's edges (a metre grid).
+	 */
+	FLinearColor TerrazzoPixel(float U, float V)
+	{
+		if (U < 0.004f || V < 0.004f)
+		{
+			return FLinearColor(0.55f, 0.44f, 0.24f);
+		}
+		FLinearColor Color(0.62f, 0.6f, 0.56f);
+		for (int32 Layer = 0; Layer < 3; ++Layer)
+		{
+			const int32 Cells = 70 + Layer * 45;
+			const float X = U * Cells;
+			const float Y = V * Cells;
+			const int32 CX = FMath::FloorToInt(X);
+			const int32 CY = FMath::FloorToInt(Y);
+			// The chip in this cell: its middle jittered, its size and colour from the cell.
+			const float JX = CX + 0.2f + 0.6f * Hash2(CX % Cells, CY % Cells, 181 + Layer);
+			const float JY = CY + 0.2f + 0.6f * Hash2(CX % Cells, CY % Cells, 191 + Layer);
+			const float Size = 0.18f + 0.22f * Hash2(CX % Cells, CY % Cells, 201 + Layer);
+			const float Distance = FMath::Sqrt(FMath::Square(X - JX) + FMath::Square(Y - JY));
+			if (Distance < Size)
+			{
+				const float Kind = Hash2(CX % Cells, CY % Cells, 211 + Layer);
+				Color = Kind < 0.4f ? FLinearColor(0.82f, 0.8f, 0.76f) : (Kind < 0.7f ? FLinearColor(0.45f, 0.44f, 0.42f) : (Kind < 0.88f ? FLinearColor(0.16f, 0.15f, 0.15f) : FLinearColor(0.55f, 0.3f, 0.2f)));
+			}
+		}
+		return Color * (0.94f + 0.12f * TileNoise(U * 50.f, V * 50.f, 50, 221));
+	}
+
+	/**
+	 * 2 m: board-and-batten cladding: ten boards standing side by side, a batten 5 cm wide over each joint with its
+	 * shadow on the board beside it, the grain running down the boards and the weather patchy across them. Grey, so the
+	 * look's tint is its paint or tar.
+	 */
+	FLinearColor BattenPixel(float U, float V)
+	{
+		constexpr float Boards = 10.f;
+		const float BoardF = U * Boards;
+		const int32 Board = FMath::FloorToInt(BoardF);
+		const float Across = BoardF - Board;
+		const float Grain = StreakNoise(U, V, 300, 6, 241);
+		const float Weather = TileFbm(U, V, 4, 4, 242);
+		const float Tone = Hash2(Board, 0, 243);
+		float Shade = (0.8f + 0.1f * Tone) * (0.88f + 0.14f * Grain) * (0.92f + 0.16f * (Weather - 0.5f));
+		if (Across < 0.25f)
+		{
+			// The batten's face, lit, its edges darker.
+			Shade *= Across < 0.03f || Across > 0.22f ? 0.8f : 1.08f;
+		}
+		else if (Across < 0.33f)
+		{
+			Shade *= FMath::Lerp(0.45f, 0.9f, (Across - 0.25f) / 0.08f);
+		}
+		return FLinearColor(Shade, Shade, Shade);
+	}
+
+	/**
+	 * 1 m: woven split bamboo (bera) in a twill on the diagonal, its strips 2 cm wide, each rounded across, dipping where
+	 * it passes under, a shade of its own, the gaps between dark: drawn in its own golden colours.
+	 */
+	FLinearColor WeavePixel(float U, float V)
+	{
+		// An even count, so the weave's pattern repeats exactly across the texture's edges.
+		constexpr float Count = 32.f;
+		const float S = (U + V) * Count;
+		const float T = (U - V) * Count + 1024.f;
+		const int32 I = FMath::FloorToInt(S);
+		const int32 J = FMath::FloorToInt(T);
+		const bool bFirstOver = (((I + J) >> 1) & 1) == 0;
+		const float Across = bFirstOver ? S - I : T - J;
+		const float Along = bFirstOver ? ((J & 1) + (T - J)) * 0.5f : ((I & 1) + (S - I)) * 0.5f;
+		const int32 Strip = ((bFirstOver ? I : J) % 32 + 32) % 32;
+		const float Tone = Hash2(Strip, bFirstOver ? 0 : 1, 251);
+		const float Round = 0.72f + 0.28f * FMath::Sin(PI * Across);
+		const float Dip = 0.8f + 0.2f * FMath::Sin(PI * Along);
+		const float Edge = Across < 0.07f || Across > 0.93f ? 0.35f : 1.f;
+		const FLinearColor Base = Mix(FLinearColor(0.5f, 0.38f, 0.21f), FLinearColor(0.7f, 0.57f, 0.34f), Tone);
+		return Base * (Round * Dip * Edge * (0.92f + 0.12f * TileNoise(U * 128.f, V * 128.f, 128, 252)));
+	}
+
+	/**
+	 * 2 m: earth plaster smoothed by hand: warm clay with fine grit through it, broad lighter and darker sweeps, faint
+	 * rings where the palm went round, and a few fine shrinkage cracks; drawn in its own colours.
+	 */
+	FLinearColor MudPlasterPixel(float U, float V)
+	{
+		const float Broad = TileFbm(U, V, 3, 4, 261);
+		const float Grit = TileNoise(U * 300.f, V * 300.f, 300, 262);
+		constexpr int32 Cells = 7;
+		const float X = U * Cells;
+		const float Y = V * Cells;
+		const int32 CX = FMath::FloorToInt(X);
+		const int32 CY = FMath::FloorToInt(Y);
+		const float JX = CX + 0.3f + 0.4f * Hash2(CX % Cells, CY % Cells, 263);
+		const float JY = CY + 0.3f + 0.4f * Hash2(CX % Cells, CY % Cells, 264);
+		const float Distance = FMath::Sqrt(FMath::Square(X - JX) + FMath::Square(Y - JY));
+		const float Swirl = FMath::Sin(Distance * 2.f * PI * 5.f) * (1.f - FMath::SmoothStep(0.25f, 0.5f, Distance));
+		const float CrackLine = FMath::Abs(TileFbm(U, V, 5, 3, 265) - 0.5f);
+		const float Crack = (1.f - FMath::SmoothStep(0.004f, 0.01f, CrackLine)) * FMath::SmoothStep(0.62f, 0.7f, TileFbm(U, V, 2, 2, 266));
+		const FLinearColor Clay = Mix(FLinearColor(0.46f, 0.33f, 0.21f), FLinearColor(0.6f, 0.45f, 0.3f), Broad);
+		return Clay * ((0.92f + 0.1f * Grit) * (1.f + 0.05f * Swirl) * (1.f - 0.35f * Crack));
 	}
 
 	/** 2 m: cast concrete with pores and faint formwork lines. */
@@ -1817,13 +1978,20 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* ClayRidge = SaveTexture(TEXT("T_BD_RidgeClay"), Size, Draw(Size, [](float U, float V) { return RidgePixel(U, V, false); }), true, false, true);
 	UTexture2D* SlateRidge = SaveTexture(TEXT("T_BD_RidgeSlate"), Size, Draw(Size, [](float U, float V) { return RidgePixel(U, V, true); }), true, false, true);
 	UTexture2D* TinSheet = SaveTexture(TEXT("T_BD_TinSheet"), Size, Draw(Size, TinSheetPixel), true, false, true);
+	UTexture2D* Boards = SaveTexture(TEXT("T_BD_FloorBoards"), Size, Draw(Size, BoardsPixel), true, false, true);
+	UTexture2D* Quarry = SaveTexture(TEXT("T_BD_FloorQuarry"), Size, Draw(Size, TilesPixel), true, false, true);
+	UTexture2D* TerrazzoChips = SaveTexture(TEXT("T_BD_Terrazzo"), Size, Draw(Size, TerrazzoPixel), true, false, true);
+	UTexture2D* Batten = SaveTexture(TEXT("T_BD_Batten"), Size, Draw(Size, BattenPixel), true, false, true);
+	UTexture2D* Weave = SaveTexture(TEXT("T_BD_Weave"), Size, Draw(Size, WeavePixel), true, false, true);
+	UTexture2D* MudPlaster = SaveTexture(TEXT("T_BD_MudPlaster"), Size, Draw(Size, MudPlasterPixel), true, false, true);
 	UTexture2D* Macro = SaveTexture(TEXT("T_BD_Macro"), 256, Draw(256, MacroPixel), false, false, true);
 	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
 	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Veneer && Asphalt && Container && Macro && WaterNormals
-		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw && TileCourse && SlateCourse && ClayRidge && SlateRidge && TinSheet;
+		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw && TileCourse && SlateCourse && ClayRidge && SlateRidge && TinSheet
+		&& Boards && Quarry && TerrazzoChips && Batten && Weave && MudPlaster;
 	if (!bTextures || !WaterMask)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("Bengal Delta art: a texture could not be made."));
@@ -1869,16 +2037,16 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	}
 
 	const FSurfaceLook Looks[] = {
-		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.05f, 0.95f, 0.9f), 160.f, 0.88f, 0.f },
-		{ EMapSurface::BrickOld, TEXT("BrickOld"), PhotoBrick, FLinearColor(0.7f, 0.6f, 0.56f), 160.f, 0.92f, 0.f },
-		{ EMapSurface::PlasterOchre, TEXT("PlasterOchre"), Plaster, FLinearColor(0.78f, 0.5f, 0.17f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterPink, TEXT("PlasterPink"), Plaster, FLinearColor(0.8f, 0.45f, 0.45f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterBlue, TEXT("PlasterBlue"), Plaster, FLinearColor(0.35f, 0.55f, 0.75f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterMint, TEXT("PlasterMint"), Plaster, FLinearColor(0.45f, 0.72f, 0.52f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterCream, TEXT("PlasterCream"), Plaster, FLinearColor(0.9f, 0.8f, 0.6f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.3f, 1.0f, 0.88f), 80.f, 0.88f, 0.f },
+		{ EMapSurface::BrickOld, TEXT("BrickOld"), PhotoBrick, FLinearColor(0.9f, 0.72f, 0.64f), 80.f, 0.92f, 0.f },
+		{ EMapSurface::PlasterOchre, TEXT("PlasterOchre"), Plaster, FLinearColor(0.74f, 0.55f, 0.28f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterPink, TEXT("PlasterPink"), Plaster, FLinearColor(0.72f, 0.5f, 0.45f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterBlue, TEXT("PlasterBlue"), Plaster, FLinearColor(0.5f, 0.62f, 0.7f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterMint, TEXT("PlasterMint"), Plaster, FLinearColor(0.56f, 0.68f, 0.55f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterCream, TEXT("PlasterCream"), Plaster, FLinearColor(0.8f, 0.72f, 0.56f), 200.f, 0.9f, 0.f },
 		// Whites stay well short of full white: in the afternoon sun a brighter one blooms into a soft blur.
-		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.78f, 0.78f, 0.75f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Plaster, FLinearColor(0.7f, 0.32f, 0.18f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.76f, 0.74f, 0.68f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Plaster, FLinearColor(0.8f, 0.58f, 0.4f), 200.f, 0.9f, 0.f },
 		// Concrete: the weathered photograph for the walls and the paving, darker than raw so sunlit squares do not glare.
 		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.75f, 0.75f, 0.73f), 400.f, 0.9f, 0.f },
 		{ EMapSurface::ConcreteDark, TEXT("ConcreteDark"), PhotoConcrete, FLinearColor(0.42f, 0.42f, 0.41f), 400.f, 0.9f, 0.f },
@@ -1929,6 +2097,19 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::Straw, TEXT("Straw"), Straw, FLinearColor::White, 160.f, 0.95f, 0.f },
 		{ EMapSurface::Veneer, TEXT("Veneer"), Veneer, FLinearColor(1.35f, 1.22f, 1.08f), 100.f, 0.6f, 0.f },
 		{ EMapSurface::VeneerDark, TEXT("VeneerDark"), Veneer, FLinearColor(0.62f, 0.55f, 0.5f), 100.f, 0.55f, 0.f },
+		// The houses' own finishes (2026-12-14): a grey render socle, red oxide floors, a gloss dado, teal joinery, floors
+		// drawn true to size, board-and-batten, woven bamboo and earth plaster.
+		{ EMapSurface::RenderGrey, TEXT("RenderGrey"), Plaster, FLinearColor(0.34f, 0.34f, 0.33f), 200.f, 0.92f, 0.f },
+		{ EMapSurface::RedOxide, TEXT("RedOxide"), PhotoConcrete, FLinearColor(0.62f, 0.2f, 0.15f), 300.f, 0.45f, 0.f },
+		{ EMapSurface::DadoGreen, TEXT("DadoGreen"), Plaster, FLinearColor(0.12f, 0.26f, 0.2f), 200.f, 0.45f, 0.f },
+		{ EMapSurface::Teal, TEXT("Teal"), PhotoWood, FLinearColor(0.08f, 0.32f, 0.32f), 150.f, 0.6f, 0.f },
+		{ EMapSurface::FloorBoards, TEXT("FloorBoards"), Boards, FLinearColor(1.1f, 1.1f, 1.1f), 100.f, 0.6f, 0.f },
+		{ EMapSurface::FloorQuarry, TEXT("FloorQuarry"), Quarry, FLinearColor::White, 100.f, 0.7f, 0.f },
+		{ EMapSurface::Terrazzo, TEXT("Terrazzo"), TerrazzoChips, FLinearColor::White, 100.f, 0.35f, 0.f },
+		{ EMapSurface::BoardRed, TEXT("BoardRed"), Batten, FLinearColor(0.5f, 0.1f, 0.07f), 200.f, 0.8f, 0.f },
+		{ EMapSurface::BoardNatural, TEXT("BoardNatural"), Batten, FLinearColor(0.3f, 0.22f, 0.15f), 200.f, 0.85f, 0.f },
+		{ EMapSurface::Weave, TEXT("Weave"), Weave, FLinearColor::White, 100.f, 0.85f, 0.f },
+		{ EMapSurface::MudPlaster, TEXT("MudPlaster"), MudPlaster, FLinearColor::White, 200.f, 0.95f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
@@ -2194,5 +2375,6 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		bOk &= Out.Mesh(EMapMesh::Umbrella) != nullptr;
 	}
 	bOk &= IronveilMapProps::Build(Out);
+	bOk &= IronveilMapHouseParts::Build(Out);
 	return bOk;
 }
