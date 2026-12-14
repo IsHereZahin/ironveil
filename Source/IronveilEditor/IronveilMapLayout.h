@@ -59,6 +59,14 @@ namespace IronveilMapLayout
 	 */
 	inline const FVector2D DryHillsideCenter(920.0, 493.0);
 	inline const FVector2D DryHillsideHalf(72.0, 58.0);
+	/**
+	 * Redbrick Lane (map metres): a hamlet of brick houses up a street off the main road, on the ridge's west flank
+	 * between Old Town and the fort, the police post at its foot. Each house on its own terrace cut into the slope
+	 * (FIronveilMapGeography's levelled ground), the store's forecourt where the lane ends, a great tree on the green
+	 * beside it and birches along the slope above (IronveilMapCompounds).
+	 */
+	inline const FVector2D RedbrickLaneCenter(1172.0, 724.0);
+	inline const FVector2D RedbrickLaneHalf(60.0, 50.0);
 
 	/** The square the map's picture and its minimap show (map metres): the island with a little sea round it. */
 	inline const FVector2D ViewMin(100.0, 100.0);

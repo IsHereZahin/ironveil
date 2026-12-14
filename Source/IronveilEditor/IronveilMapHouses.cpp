@@ -197,6 +197,35 @@ namespace
 		YardThing(Kit, Frame, EMapMesh::ClayPots, X, Y, Yaw, false, bOnFloor);
 	}
 
+	/**
+	 * Washing out on a line between two poles on the ground, from (X, Y) along the frame's X: the line 1.85 m over the
+	 * higher pole's foot, each pole down into the ground at its own foot. Left out where a pole would stand in a door's
+	 * or a window's kept-clear space.
+	 */
+	void WashingLine(FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float Y)
+	{
+		const float Floor = static_cast<float>(Frame.World(FVector::ZeroVector).Z);
+		const float Xs[2] = { X, X + IronveilMapHouseParts::WashingLength };
+		float Feet[2];
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			const FVector2D Metres = FGeo::FromWorld2D(FVector2D(Frame.World(FVector(Xs[Index], Y, 0.f))));
+			if (Kit.NearKeepClear(Metres, 0.4))
+			{
+				return;
+			}
+			Feet[Index] = Kit.Geography.HeightAt(Metres) - Floor;
+		}
+		const float LineZ = FMath::Max(Feet[0], Feet[1]) + 185.f;
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			const float Bottom = Feet[Index] - 15.f;
+			const float Height = LineZ + 8.f - Bottom;
+			Kit.Box(Frame, EMapSurface::Metal, FVector(Xs[Index], Y, Bottom + Height * 0.5f), FVector(5.f, 5.f, Height), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		}
+		Kit.Mesh(EMapMesh::Washing, FTransform(Frame.Rotation(), Frame.World(FVector(X, Y, LineZ))), EMapCollision::None, EMapCull::Prop);
+	}
+
 	/** A whitewashed country cottage on a tar-black base: green or blue louvred shutters, a red tile roof, a picket-fenced garden. */
 	void Cottage(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
@@ -797,6 +826,214 @@ namespace
 		Building(Kit, Spec);
 	}
 
+	/**
+	 * A hillside house in bright red brick, two floors banded in white at the floor line and along the parapet's coping,
+	 * white sills and heads, steel windows painted white, quarry-tiled floors, a stair hut on its flat roof so the roof is
+	 * a lookout over the lane. Washing on a line behind it, a drum and pots by the door.
+	 */
+	void BandedBrickHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1000.f, 850.f, 2, Loot, Seed);
+		Spec.Label = IronveilMapHouses::Name(EHouseDesign::BandedBrickHouse);
+		Spec.Wall = EMapSurface::BrickRed;
+		Spec.Trim = EMapSurface::PlasterWhite;
+		Spec.Socle = EMapSurface::RenderGrey;
+		Spec.SocleHeight = 40.f;
+		Spec.FloorBand = FBuildingSpec::EFloorBand::Cornice;
+		Spec.BandLook = EMapSurface::PlasterWhite;
+		Spec.Windows = FBuildingSpec::EWindows::SteelOut;
+		Spec.FrameLook = EMapSurface::PaintWhite;
+		Spec.bCurtains = true;
+		Spec.CurtainLook = EMapSurface::CanvasRed;
+		Spec.Doors = FBuildingSpec::EDoors::Glazed;
+		Spec.DoorLook = EMapSurface::PaintWhite;
+		Spec.bDoorCanopy = true;
+		Spec.FloorLook = EMapSurface::FloorQuarry;
+		Spec.Interior = EMapSurface::PlasterCream;
+		Spec.Fittings = FBuildingSpec::EFittings::Fan;
+		Spec.WallUnits = 1;
+		Spec.RoofKind = FBuildingSpec::ERoof::Flat;
+		Spec.bRoofAccess = true;
+		Spec.DoorAt = 0.5f;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = FLinearColor(0.62f, 0.36f, 0.3f);
+		Building(Kit, Spec);
+		const FMapFrame Frame = FloorFrame(Kit, Center, Yaw, Spec.Width, Spec.Depth);
+		const float DoorX = Spec.Width * (Spec.DoorAt - 0.5f);
+		WashingLine(Kit, Frame, -Spec.Width * 0.5f + 100.f, Spec.Depth * 0.5f + 160.f);
+		YardThing(Kit, Frame, EMapMesh::WaterDrum, Spec.Width * 0.5f + 55.f, -Spec.Depth * 0.5f + 70.f, 0.f, true);
+		Pots(Kit, Frame, DoorX + 150.f, -Spec.Depth * 0.5f - 45.f, 20.f);
+	}
+
+	/**
+	 * A family house grown in two goes: the ground floor in red brick, the upper floor rendered pale blue over it, a white
+	 * slab band between them, white surrounds, blue casements and doors, a balcony in the middle of the front over the
+	 * door, black tanks and a dish on the flat roof. Two rooms a floor, the stair in the front door's.
+	 */
+	void BrickRenderHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		FBuildingSpec Spec = BaseSpec(Center, Yaw, 1300.f, 800.f, 2, Loot, Seed);
+		Spec.Label = IronveilMapHouses::Name(EHouseDesign::BrickRenderHouse);
+		Spec.Wall = EMapSurface::BrickRed;
+		Spec.UpperWall = EMapSurface::PlasterBlue;
+		Spec.Trim = EMapSurface::PlasterWhite;
+		Spec.Socle = EMapSurface::RenderGrey;
+		Spec.SocleHeight = 45.f;
+		Spec.FloorBand = FBuildingSpec::EFloorBand::SlabEdge;
+		Spec.BandLook = EMapSurface::PlasterWhite;
+		Spec.Hood = FBuildingSpec::EHood::Surround;
+		Spec.HoodLook = EMapSurface::PlasterWhite;
+		Spec.FrameLook = EMapSurface::PaintBlue;
+		Spec.DoorLook = EMapSurface::PaintBlue;
+		// One balcony, over the room away from the front door: its two rooms a floor meet on a wall down the middle.
+		Spec.bBalconies = true;
+		Spec.FloorLook = EMapSurface::Terrazzo;
+		Spec.Interior = EMapSurface::PlasterWhite;
+		Spec.Dado = EMapSurface::PlasterBlue;
+		Spec.DadoHeight = 100.f;
+		Spec.Skirting = EMapSurface::RedOxide;
+		Spec.Fittings = FBuildingSpec::EFittings::Fan;
+		Spec.bDish = true;
+		Spec.RoofKind = FBuildingSpec::ERoof::Flat;
+		Spec.bRoofTanks = true;
+		// The door toward one end: on a hillside lane, the end where the lane runs highest, so its steps stay short.
+		Spec.DoorAt = 0.72f;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = FLinearColor(0.6f, 0.66f, 0.72f);
+		Spec.FrontageLook = EMapSurface::Concrete;
+		Building(Kit, Spec);
+		// A bench by the front, gas bottles at a corner, pots beside the steps.
+		const FMapFrame Frame = FloorFrame(Kit, Center, Yaw, Spec.Width, Spec.Depth);
+		YardThing(Kit, Frame, EMapMesh::GardenBench, -Spec.Width * 0.5f + 160.f, -Spec.Depth * 0.5f - 110.f, 0.f, true);
+		YardThing(Kit, Frame, EMapMesh::GasBottle, Spec.Width * 0.5f + 40.f, Spec.Depth * 0.5f - 60.f, 0.f, false);
+		YardThing(Kit, Frame, EMapMesh::GasBottle, Spec.Width * 0.5f + 45.f, Spec.Depth * 0.5f - 100.f, 60.f, false);
+		Pots(Kit, Frame, -120.f, -Spec.Depth * 0.5f - 50.f, 70.f);
+	}
+
+	/**
+	 * A one-floor cottage in old, darker brick under a red tile roof and a chimney: a course of bricks on end over each
+	 * opening, green casements and a green plank door, a front garden behind a low brick wall with piers at its gate.
+	 */
+	void BrickCottage(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		constexpr float W = 950.f;
+		constexpr float D = 750.f;
+		constexpr float Garden = 350.f;
+		// The cottage stands at the back of its garden.
+		const FVector2D House = Offset(Center, Yaw, 0.f, Garden * 0.5f);
+		FBuildingSpec Spec = BaseSpec(House, Yaw, W, D, 1, Loot, Seed);
+		Spec.Label = IronveilMapHouses::Name(EHouseDesign::BrickCottage);
+		Spec.Wall = EMapSurface::BrickOld;
+		Spec.Trim = EMapSurface::RenderGrey;
+		Spec.SocleHeight = 35.f;
+		Spec.Windows = FBuildingSpec::EWindows::Casement;
+		Spec.FrameLook = EMapSurface::PaintGreen;
+		Spec.Hood = FBuildingSpec::EHood::BrickLintel;
+		Spec.HoodLook = EMapSurface::BrickRed;
+		Spec.Doors = FBuildingSpec::EDoors::Plank;
+		Spec.DoorLook = EMapSurface::PaintGreen;
+		Spec.Roof = EMapSurface::RoofTile;
+		Spec.RoofPitch = 32.f;
+		Spec.Eave = 40.f;
+		Spec.Chimneys = 1;
+		Spec.Interior = EMapSurface::PlasterWhite;
+		Spec.FloorLook = EMapSurface::RedOxide;
+		Spec.Skirting = EMapSurface::Count;
+		Spec.Fittings = FBuildingSpec::EFittings::Fan;
+		Spec.DoorAt = 0.35f;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = TileMark;
+		// A brick path from the steps through the garden's gate.
+		if (GGardenWanted)
+		{
+			Spec.Frontage = FBuildingSpec::EFrontage::Path;
+			Spec.FrontageDepth = Garden + 15.f;
+		}
+		Spec.FrontageLook = EMapSurface::BrickRed;
+		Building(Kit, Spec);
+		const FMapFrame Frame = FloorFrame(Kit, House, Yaw, W, D);
+		const float DoorX = W * (Spec.DoorAt - 0.5f);
+		FrontGarden(Kit, Frame, W, D, Garden, DoorX, EGardenEdge::Wall, EMapSurface::BrickOld, 60.f);
+		if (GGardenWanted)
+		{
+			// Pots inside the gate, firewood stacked along the far side wall.
+			const float FrontY = -D * 0.5f - Garden;
+			Pots(Kit, Frame, DoorX + 125.f, FrontY + 50.f, 30.f);
+			YardThing(Kit, Frame, EMapMesh::WoodStack, -DoorX > 0.f ? W * 0.5f - 60.f : -W * 0.5f + 60.f, FrontY + 120.f, 90.f, true);
+		}
+	}
+
+	/**
+	 * The hamlet's store: one room of red brick under a rusty tin shed roof, its whole front opened with a shutter and
+	 * shaded by a tin canopy on two posts, its name board along the canopy's edge, a concrete forecourt where the lane
+	 * ends, crates and gas bottles by its sides.
+	 */
+	void HamletStore(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
+	{
+		constexpr float W = 900.f;
+		constexpr float D = 750.f;
+		constexpr float Court = 700.f;
+		constexpr float Canopy = 220.f;
+		// The store stands at the back of its forecourt.
+		const FVector2D Store = Offset(Center, Yaw, 0.f, (Court + 80.f) * 0.5f);
+		FBuildingSpec Spec = BaseSpec(Store, Yaw, W, D, 1, Loot, Seed);
+		Spec.Label = IronveilMapHouses::Name(EHouseDesign::HamletStore);
+		Spec.FloorHeight = 320.f;
+		Spec.Wall = EMapSurface::BrickRed;
+		Spec.Trim = EMapSurface::RenderGrey;
+		Spec.SocleHeight = 45.f;
+		Spec.Windows = FBuildingSpec::EWindows::SteelOut;
+		Spec.FrameLook = EMapSurface::PaintGreen;
+		Spec.Hood = FBuildingSpec::EHood::TinHood;
+		Spec.HoodLook = EMapSurface::TinRust;
+		Spec.Doors = FBuildingSpec::EDoors::Plank;
+		Spec.DoorLook = EMapSurface::PaintGreen;
+		// One room, the shop: its counters and shelves (a store building's use would leave its windows bare holes).
+		Spec.bShopFront = true;
+		Spec.Plan = FBuildingSpec::EPlan::Open;
+		Spec.LootTheme = ELootTheme::Commercial;
+		Spec.FloorLook = EMapSurface::RenderGrey;
+		Spec.Interior = EMapSurface::PlasterWhite;
+		Spec.Fittings = FBuildingSpec::EFittings::Fan;
+		Spec.Roof = EMapSurface::TinRust;
+		Spec.RoofKind = FBuildingSpec::ERoof::Shed;
+		Spec.LootSpotsPerFloor = 2;
+		Spec.MapColor = FLinearColor(0.55f, 0.38f, 0.3f);
+		Spec.Frontage = FBuildingSpec::EFrontage::Court;
+		Spec.FrontageWidth = 1200.f;
+		Spec.FrontageDepth = Court;
+		Spec.FrontageLook = EMapSurface::Concrete;
+		Building(Kit, Spec);
+		const FMapFrame Frame = FloorFrame(Kit, Store, Yaw, W, D);
+		// The canopy falls toward the forecourt, its outer edge 2.6 m up, clear over the shutter's opening (2.7 m) where it
+		// meets the wall higher up.
+		const float Slope = FMath::DegreesToRadians(12.f);
+		const float FrontY = -D * 0.5f;
+		// Its inner edge sits just inside the wall (20 cm thick), 3.15 m up.
+		const float PanelDepth = Canopy / FMath::Cos(Slope) + 30.f;
+		const FVector2D Half(PanelDepth * 0.5f * FMath::Cos(Slope), PanelDepth * 0.5f * FMath::Sin(Slope));
+		const FVector PanelCenter(0.f, FrontY + 8.f - Half.X, 315.f - Half.Y);
+		RoofPanel(Kit, Frame, EMapSurface::TinRust, PanelCenter, FVector(W + 40.f, PanelDepth, 8.f), Slope);
+		const float EdgeY = PanelCenter.Y - Half.X;
+		const float EdgeZ = PanelCenter.Z - Half.Y;
+		// Two timber posts under its outer corners, outside the opening's width, down through the forecourt.
+		for (const float Side : { -1.f, 1.f })
+		{
+			const float Bottom = -80.f;
+			const float Top = EdgeZ - 6.f;
+			Kit.Box(Frame, EMapSurface::WoodDark, FVector(Side * (W * 0.5f - 15.f), EdgeY + 20.f, (Bottom + Top) * 0.5f), FVector(14.f, 14.f, Top - Bottom), FQuat::Identity,
+				EMapCollision::Block, EMapCull::Prop);
+		}
+		// The name board along the canopy's edge, blue with a white rule.
+		Kit.Box(Frame, EMapSurface::PaintBlue, FVector(0.f, EdgeY - 4.f, EdgeZ - 12.f), FVector(W + 40.f, 4.f, 34.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		Kit.Box(Frame, EMapSurface::PaintWhite, FVector(0.f, EdgeY - 7.f, EdgeZ - 24.f), FVector(W - 40.f, 2.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		// Crates by one side, gas bottles by the other, clear of the forecourt.
+		YardThing(Kit, Frame, EMapMesh::Crate, -W * 0.5f - 50.f, FrontY + 90.f, 10.f, true);
+		YardThing(Kit, Frame, EMapMesh::Crate, -W * 0.5f - 55.f, FrontY + 160.f, -8.f, true);
+		YardThing(Kit, Frame, EMapMesh::GasBottle, W * 0.5f + 40.f, FrontY + 70.f, 0.f, false);
+		YardThing(Kit, Frame, EMapMesh::GasBottle, W * 0.5f + 42.f, FrontY + 112.f, 50.f, false);
+	}
+
 	/** The landmark: a red-brick manor with white quoins, bands and surrounds, a white portico, a slate roof and tall stacks. */
 	void Manor(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, ELootTier Loot, FRandomStream& Random, int32 Seed)
 	{
@@ -885,6 +1122,10 @@ FVector2D IronveilMapHouses::HalfSize(EHouseDesign Design)
 	case EHouseDesign::MudHouse: return FVector2D(6.0, 4.6);
 	case EHouseDesign::BrickTinHouse: return FVector2D(5.5, 5.0);
 	case EHouseDesign::BambooHouse: return FVector2D(4.5, 3.75);
+	case EHouseDesign::BandedBrickHouse: return FVector2D(5.5, 6.0);
+	case EHouseDesign::BrickRenderHouse: return FVector2D(7.0, 5.2);
+	case EHouseDesign::BrickCottage: return FVector2D(6.0, 5.6);
+	case EHouseDesign::HamletStore: return FVector2D(6.0, 7.7);
 	default: return FVector2D(5.0);
 	}
 }
@@ -908,6 +1149,10 @@ const TCHAR* IronveilMapHouses::Name(EHouseDesign Design)
 	case EHouseDesign::MudHouse: return TEXT("Mud House");
 	case EHouseDesign::BrickTinHouse: return TEXT("Two-Storey Brick House");
 	case EHouseDesign::BambooHouse: return TEXT("Bamboo House");
+	case EHouseDesign::BandedBrickHouse: return TEXT("Banded Brick House");
+	case EHouseDesign::BrickRenderHouse: return TEXT("Brick and Render House");
+	case EHouseDesign::BrickCottage: return TEXT("Brick Cottage");
+	case EHouseDesign::HamletStore: return TEXT("Hamlet Store");
 	default: return TEXT("House");
 	}
 }
@@ -944,6 +1189,10 @@ void IronveilMapHouses::Build(FIronveilMapKit& Kit, EHouseDesign Design, const F
 	case EHouseDesign::MudHouse: MudHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::BrickTinHouse: BrickTinHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
 	case EHouseDesign::BambooHouse: BambooHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::BandedBrickHouse: BandedBrickHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::BrickRenderHouse: BrickRenderHouse(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::BrickCottage: BrickCottage(Kit, Center, Yaw, Loot, Random, Seed); break;
+	case EHouseDesign::HamletStore: HamletStore(Kit, Center, Yaw, Loot, Random, Seed); break;
 	default: break;
 	}
 }

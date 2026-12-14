@@ -2882,6 +2882,7 @@ namespace
 			{ SignalHillCenter, { 24.0, 19.0 } },
 			{ LookoutHillCenter, { 14.0, 12.0 } },
 			{ DryHillsideCenter, DryHillsideHalf * 0.85 },
+			{ RedbrickLaneCenter, RedbrickLaneHalf },
 		};
 		for (const FArea& Area : Areas)
 		{
@@ -3515,7 +3516,8 @@ TArray<FIronveilMapPlace> IronveilMapPlaces::Places()
 		{ TEXT("Island Ghat"), { 271.0, 962.0 }, 22.0, false },
 		{ TEXT("Fishing Hamlet"), { 485.0, 1251.0 }, 30.0, false },
 		{ TEXT("Clinic"), { 935.0, 965.0 }, 22.0, false },
-		{ TEXT("Police Post"), { 1140.0, 750.0 }, 22.0, false },
+		// The police post stands at the hamlet's foot: one name for both.
+		{ TEXT("Redbrick Lane"), IronveilMapLayout::RedbrickLaneCenter, 55.0, false },
 		{ TEXT("Launch Ghat"), { 388.0, 759.0 }, 22.0, false },
 		// The bridges to the west island (FIronveilMapGeography::GetBridges).
 		{ TEXT("Arch Bridge"), FVector2D(FGeo::RiverCenter(905.0), 905.0), 60.0, false },

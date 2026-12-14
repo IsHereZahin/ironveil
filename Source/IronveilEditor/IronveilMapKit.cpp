@@ -310,8 +310,10 @@ void FIronveilMapKit::KeepClear(const FString& What, const FVector& Center, cons
 
 int32 FIronveilMapKit::AuditKeepClear() const
 {
-	// The zones bucketed by 20 m cell, then every solid piece tested against those in its cells: its bounds (for a tree,
-	// only its trunk, which is all that stops a player) against the zone's turned box, and their heights.
+	// The zones bucketed by 20 m cell, then every solid piece tested against those in its cells: its own turned box on
+	// the ground (for a tree, only its trunk, which is all that stops a player) against the zone's turned box, and their
+	// heights. A turned piece's world bounds would reach far past it (a wall at 45 degrees fills a square), so a house
+	// standing at an angle would seem to block its own doors.
 	constexpr double Cell = 2000.0;
 	TMap<FIntPoint, TArray<int32>> Cells;
 	auto CellOf = [](double X, double Y) { return FIntPoint(FMath::FloorToInt(X / Cell), FMath::FloorToInt(Y / Cell)); };
@@ -351,6 +353,24 @@ int32 FIronveilMapKit::AuditKeepClear() const
 		for (const FTransform& Transform : Group.Value)
 		{
 			const FBox Bounds = bPlant ? FBox(Transform.GetLocation() - FVector(40.f, 40.f, 0.f), Transform.GetLocation() + FVector(40.f, 40.f, 400.f)) : MeshBounds.TransformBy(Transform);
+			// Its box on the ground: the bounds' square, or for an upright plain piece its own box turned with it (a
+			// pitched or sloping one's full extents, which only ever overstate its footprint).
+			FVector2D PieceCenter(Bounds.GetCenter());
+			FVector2D PieceAxisX(1.0, 0.0);
+			FVector2D PieceHalf(Bounds.GetExtent());
+			if (!bPlant)
+			{
+				const FVector Forward = Transform.GetRotation().GetAxisX();
+				const FVector2D Flat(Forward.X, Forward.Y);
+				if (Flat.SizeSquared() > 0.25)
+				{
+					const FVector Extent = MeshBounds.GetExtent() * Transform.GetScale3D().GetAbs();
+					PieceCenter = FVector2D(Transform.TransformPosition(MeshBounds.GetCenter()));
+					PieceAxisX = Flat.GetSafeNormal();
+					PieceHalf = FVector2D(Extent.X, Extent.Y);
+				}
+			}
+			const FVector2D PieceAxisY(-PieceAxisX.Y, PieceAxisX.X);
 			const FIntPoint Min = CellOf(Bounds.Min.X, Bounds.Min.Y);
 			const FIntPoint Max = CellOf(Bounds.Max.X, Bounds.Max.Y);
 			for (int32 X = Min.X; X <= Max.X; ++X)
@@ -369,19 +389,16 @@ int32 FIronveilMapKit::AuditKeepClear() const
 						{
 							continue;
 						}
-						// Separating axes: the world's X and Y (the piece's box), then the zone's own two.
+						// Separating axes: the piece's own two, then the zone's.
 						const FVector2D AxisY(-Zone.AxisX.Y, Zone.AxisX.X);
-						const FVector2D ZoneExtent = FVector2D(FMath::Abs(Zone.AxisX.X) * Zone.Half.X + FMath::Abs(AxisY.X) * Zone.Half.Y,
-							FMath::Abs(Zone.AxisX.Y) * Zone.Half.X + FMath::Abs(AxisY.Y) * Zone.Half.Y);
-						const FVector2D BoxCenter(Bounds.GetCenter());
-						const FVector2D BoxHalf(Bounds.GetExtent());
-						const FVector2D Delta = BoxCenter - Zone.Center;
-						bool bApart = FMath::Abs(Delta.X) > ZoneExtent.X + BoxHalf.X || FMath::Abs(Delta.Y) > ZoneExtent.Y + BoxHalf.Y;
-						for (const FVector2D& Axis : { Zone.AxisX, AxisY })
+						const FVector2D BoxCenter = PieceCenter;
+						const FVector2D Delta = PieceCenter - Zone.Center;
+						bool bApart = false;
+						for (const FVector2D& Axis : { PieceAxisX, PieceAxisY, Zone.AxisX, AxisY })
 						{
-							const double BoxReach = FMath::Abs(Axis.X) * BoxHalf.X + FMath::Abs(Axis.Y) * BoxHalf.Y;
-							const double ZoneReach = Axis == Zone.AxisX ? Zone.Half.X : Zone.Half.Y;
-							bApart |= FMath::Abs(FVector2D::DotProduct(Delta, Axis)) > BoxReach + ZoneReach;
+							const double PieceReach = FMath::Abs(FVector2D::DotProduct(Axis, PieceAxisX)) * PieceHalf.X + FMath::Abs(FVector2D::DotProduct(Axis, PieceAxisY)) * PieceHalf.Y;
+							const double ZoneReach = FMath::Abs(FVector2D::DotProduct(Axis, Zone.AxisX)) * Zone.Half.X + FMath::Abs(FVector2D::DotProduct(Axis, AxisY)) * Zone.Half.Y;
+							bApart |= FMath::Abs(FVector2D::DotProduct(Delta, Axis)) > PieceReach + ZoneReach;
 						}
 						if (bApart)
 						{

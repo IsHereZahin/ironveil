@@ -296,6 +296,11 @@ namespace
 
 	/** A height that means "the land's own height at the area's middle" (for buildings on hills). */
 	constexpr float NaturalLevel = -99999.f;
+	/**
+	 * A height that means "the ground's height at the area's middle as the areas listed before it leave it": a terrace
+	 * beside another place's levelled ground, level with the lane in front of it where that ground has moved the land.
+	 */
+	constexpr float GroundLevel = -99998.f;
 
 	/**
 	 * The coast: a closed curve through these points (map metres, counter-clockwise from the south-west), so the island
@@ -1091,7 +1096,7 @@ void FIronveilMapGeography::BuildRoads()
 	// Few roads (2026-11-13), as a battle royale island has them: one main road round the whole map, winding with the
 	// land, over both bridges and round the west island; one shortcut through the middle, past the palace; Old Town's
 	// streets; and a short road where a place cannot do without one (the port's gate, the cantonment's gate, the timber
-	// camp's log track). No other road runs to a house, a farm, a ghat or a hilltop: the land between is crossed on foot,
+	// camp's log track, Redbrick Lane's street). No other road runs to a house, a farm, a ghat or a hilltop: the land between is crossed on foot,
 	// under cover. Every road finishes
 	// at something (another road, a bridge, a gate or a yard); each meets a bridge square to it, the last stretch straight
 	// along the deck; a road that ends on another is narrower than it.
@@ -1134,6 +1139,10 @@ void FIronveilMapGeography::BuildRoads()
 	//   the foot of the camp's yard, where the lorries load (IronveilMapHilltops). It stops short of the yard's levelled
 	//   ground, so its own grade does not pull the yard down.
 	AddRoad({ { 1143.5, 1024.5 }, { 1162.0, 1030.0 }, { 1184.0, 1031.5 }, { 1204.0, 1036.0 }, { 1213.0, 1037.5 } }, 3.5, EKind::Track);
+	//   Redbrick Lane's street: off the main road opposite Old Town (clear of its cross streets), up the ridge's flank
+	//   along the slope, past the hamlet's houses (IronveilMapCompounds), to the store's forecourt where it ends.
+	AddRoad({ { 1111.0, 694.0 }, { 1132.0, 696.0 }, { 1155.0, 703.0 }, { 1176.0, 716.0 }, { 1192.0, 731.0 }, { 1202.0, 746.0 }, { 1205.0, 758.0 } }, 4.5, EKind::Street,
+		16.0).End.Kind = EEnd::Pad;
 
 	FinishRoads();
 
@@ -1179,6 +1188,18 @@ void FIronveilMapGeography::BuildRoads()
 		{ IronveilMapLayout::TimberCampShelter, { 4.0, 3.5 }, NaturalLevel, 6.0, 0.3f },
 		{ { 924.0, 969.0 }, { 22.0, 18.0 }, NaturalLevel, 14.0 },
 		{ { 1140.0, 750.0 }, { 18.0, 15.0 }, NaturalLevel, 12.0 },
+		// Redbrick Lane's terraces cut into the ridge's flank (IronveilMapCompounds), their yards trodden: the brick
+		// cottage's with its garden, the banded house's, the brick and render house's at the bend, the store's with its
+		// forecourt where the lane ends, and the green round the great tree beside it. Each is level with the ground at
+		// the lane in front of it (where Old Town's and the police post's ground have moved the land), since the lane
+		// levels the land beside it to its own surface: so a house's pad stays flat from its door to its back.
+		{ { 1131.0, 686.5 }, { 7.0, 6.5 }, GroundLevel, 8.0, 0.15f, FVector2D::ZeroVector, FVector2D(0.0, 7.0) },
+		{ { 1141.0, 710.0 }, { 7.5, 7.0 }, GroundLevel, 9.0, 0.3f, FVector2D::ZeroVector, FVector2D(1.5, -8.0) },
+		{ { 1172.5, 701.2 }, { 9.0, 7.7 }, GroundLevel, 9.0, 0.3f, FVector2D::ZeroVector, FVector2D(-4.0, 8.0) },
+		{ { 1207.0, 764.0 }, { 8.0, 9.5 }, GroundLevel, 10.0, 0.35f, FVector2D::ZeroVector, FVector2D(-2.0, -6.0) },
+		{ { 1191.0, 757.0 }, { 5.0, 5.0 }, GroundLevel, 7.0, 0.4f, FVector2D::ZeroVector, FVector2D(10.0, -4.0) },
+		// The half-built house's, between the police post and the green, trodden bare round the builders' stores.
+		{ { 1170.5, 741.0 }, { 6.5, 7.0 }, GroundLevel, 8.0, 0.45f },
 		{ { 388.0, 759.0 }, { 14.0, 12.0 }, NaturalLevel, 12.0, 0.4f },
 		{ { 520.0, 345.0 }, { 24.0, 16.0 }, NaturalLevel, 12.0 },
 	};
@@ -1706,12 +1727,29 @@ void FIronveilMapGeography::BuildRoadProfiles()
 
 void FIronveilMapGeography::BuildHeights()
 {
-	// Areas levelled at the land's own height take it from where they stand.
-	for (FLevelledArea& Area : Levelled)
+	// Areas levelled at the land's own height take it from where they stand; at the ground's, from the land as the areas
+	// before them have left it.
+	for (int32 Index = 0; Index < Levelled.Num(); ++Index)
 	{
+		FLevelledArea& Area = Levelled[Index];
+		const FVector2D At = Area.Center + Area.LevelFrom;
 		if (Area.Height == NaturalLevel)
 		{
-			Area.Height = RawHeight(Area.Center + Area.LevelFrom) - Area.Sink;
+			Area.Height = RawHeight(At) - Area.Sink;
+		}
+		else if (Area.Height == GroundLevel)
+		{
+			double Height = RawHeight(At);
+			for (int32 Before = 0; Before < Index; ++Before)
+			{
+				const FLevelledArea& Earlier = Levelled[Before];
+				const double Weight = RectangleWeight(At, Earlier.Center, Earlier.HalfSize, Earlier.Feather);
+				if (Weight > 0.0)
+				{
+					Height = FMath::Lerp(Height, static_cast<double>(Earlier.Height) + FVector2D::DotProduct(Earlier.Tilt, At - Earlier.Center), Weight);
+				}
+			}
+			Area.Height = static_cast<float>(Height) - Area.Sink;
 		}
 	}
 

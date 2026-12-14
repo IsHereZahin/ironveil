@@ -6,6 +6,7 @@
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
+#include "IronveilMapLayout.h"
 #include "IronveilMapProps.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of
@@ -536,6 +537,181 @@ namespace IronveilMapCompoundsDetail
 		Kit.Loot(Kit.Geography.GroundAt(FVector2D(884.0, 410.0)), ELootTier::Good, Random, ELootTheme::Industrial);
 	}
 
+	/**
+	 * A house left half-built while the money comes in: the ground floor's red brick walls up to a concrete roof slab on
+	 * a frame of columns, bare doorways and window holes under concrete lintels, rebar standing out of the columns' tops
+	 * for the next floor, the upper walls' first courses laid along the back and the front half of one side (cover on the
+	 * roof, stepped where the work stopped), and a concrete stair with no rail up that side to the roof. Cement bags,
+	 * stacked bricks and planks inside and on the roof. Its front (local -Y) faces Yaw.
+	 */
+	void UnfinishedHouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, FRandomStream& Random)
+	{
+		if (!Kit.Allow(TEXT("Unfinished house")))
+		{
+			return;
+		}
+		constexpr float W = 900.f;
+		constexpr float D = 800.f;
+		constexpr float FH = 300.f;
+		constexpr float SlabTop = FH + 20.f;
+		constexpr float HalfW = W * 0.5f;
+		constexpr float HalfD = D * 0.5f;
+		const FString Name = FString::Printf(TEXT("Unfinished house (%.0f, %.0f)"), Center.X, Center.Y);
+		float Lowest = 0.f;
+		const float Floor = GroundUnder(Kit, Center, Yaw, W, D, Lowest) + 20.f;
+		const FMapFrame Frame(FVector(FGeo::ToWorld2D(Center), Floor), Yaw);
+		auto GroundZ = [&](float X, float Y) { return Kit.Geography.HeightAt(FGeo::FromWorld2D(FVector2D(Frame.World(FVector(X, Y, 0.f))))) - Floor; };
+		// The plinth and floor: a concrete slab down into the ground at its lowest corner.
+		const float PlinthDepth = Floor - Lowest + 40.f;
+		Kit.Box(Frame, EMapSurface::RenderGrey, FVector(0.f, 0.f, -PlinthDepth * 0.5f), FVector(W + 30.f, D + 30.f, PlinthDepth));
+		// The walls: the front's doorway and a window, two windows at the back, a window toward the front of the stair's
+		// side, a second doorway toward the back of the other side.
+		Wall(Kit, Frame, EMapSurface::BrickRed, EMapSurface::RenderGrey, -HalfW, W, -HalfD + 10.f, 0.f, FH, { { 300.f, 160.f, 0.f, 250.f, false }, { 680.f, 150.f, 95.f, 215.f, true } }, -1.f);
+		Wall(Kit, Frame, EMapSurface::BrickRed, EMapSurface::RenderGrey, -HalfW, W, HalfD - 10.f, 0.f, FH, { { 250.f, 150.f, 95.f, 215.f, true }, { 650.f, 150.f, 95.f, 215.f, true } }, 1.f);
+		// Turned 90 degrees, a side wall runs along the depth from the front (-Y) to the back; the turned frame's +Y is the
+		// house's -X (the stair's side).
+		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
+		Wall(Kit, Side, EMapSurface::BrickRed, EMapSurface::RenderGrey, -HalfD + 20.f, D - 40.f, -HalfW + 10.f, 0.f, FH, { { 520.f, 160.f, 0.f, 250.f, false } }, -1.f);
+		Wall(Kit, Side, EMapSurface::BrickRed, EMapSurface::RenderGrey, -HalfD + 20.f, D - 40.f, HalfW - 10.f, 0.f, FH, { { 130.f, 150.f, 95.f, 215.f, true } }, 1.f);
+		// The frame: columns at the corners and the middles of the front and back, a little proud of the brick, the roof
+		// slab on them, and four bars of rebar out of each column's top, splayed a little.
+		const FVector2D Columns[] = { { -HalfW + 5.f, -HalfD + 5.f }, { HalfW - 5.f, -HalfD + 5.f }, { HalfW - 5.f, HalfD - 5.f }, { -HalfW + 5.f, HalfD - 5.f },
+			{ 0.f, -HalfD + 5.f }, { 0.f, HalfD - 5.f } };
+		for (const FVector2D& Column : Columns)
+		{
+			Kit.Box(Frame, EMapSurface::RenderGrey, FVector(Column, FH * 0.5f), FVector(34.f, 34.f, FH));
+			for (const FVector2D& Bar : { FVector2D(-7.f, -7.f), FVector2D(7.f, -7.f), FVector2D(7.f, 7.f), FVector2D(-7.f, 7.f) })
+			{
+				const FQuat Splay(FVector(-Bar.Y, Bar.X, 0.f).GetSafeNormal(), FMath::DegreesToRadians(Random.FRandRange(2.f, 7.f)));
+				Kit.Box(Frame, EMapSurface::RustDark, FVector(Column + Bar, SlabTop + 45.f), FVector(2.f, 2.f, 90.f), Splay, EMapCollision::None, EMapCull::Small);
+			}
+		}
+		Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, FH + 10.f), FVector(W + 24.f, D + 24.f, 20.f));
+		// The upper walls' first courses, stepped down where the bricklayers stopped: along the back from the stair's
+		// corner's far side, and along the stair's side over the front half.
+		const float BackCourses[] = { 120.f, 120.f, 120.f, 115.f, 100.f, 80.f, 55.f };
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(BackCourses); ++Index)
+		{
+			const float X = HalfW - 50.f - Index * 100.f;
+			Kit.Box(Frame, EMapSurface::BrickRed, FVector(X, HalfD - 10.f, SlabTop + BackCourses[Index] * 0.5f), FVector(100.f, 20.f, BackCourses[Index]));
+		}
+		const float SideCourses[] = { 120.f, 110.f, 95.f, 70.f };
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(SideCourses); ++Index)
+		{
+			const float Y = -HalfD + 50.f + Index * 100.f;
+			Kit.Box(Frame, EMapSurface::BrickRed, FVector(-HalfW + 10.f, Y, SlabTop + SideCourses[Index] * 0.5f), FVector(20.f, 100.f, SideCourses[Index]));
+		}
+		// The stair up the outside of that side, from the front half to the roof's back corner, no rail.
+		const FMapFrame StairFrame = Frame.Child(FVector(-HalfW - 80.f, 0.f, 0.f), 90.f);
+		const float Foot = GroundZ(-HalfW - 80.f, -60.f);
+		const float Run = StairRun(SlabTop - Foot);
+		const float StairStart = HalfD - 40.f - Run;
+		Stairs(Kit, StairFrame, FVector(StairStart, 0.f, Foot), SlabTop - Foot, 140.f, EMapSurface::Concrete);
+		// A footing under it, so the steps never stand clear of falling ground.
+		Kit.Box(StairFrame, EMapSurface::Concrete, FVector(StairStart + Run * 0.5f, 0.f, Foot - 30.f), FVector(Run, 140.f, 60.f), FQuat::Identity, EMapCollision::Block,
+			EMapCull::Prop);
+		// Steps at the doorways where the floor stands a step over the ground.
+		DoorSteps(Kit, Frame, -150.f, -HalfD - 10.f, -1.f, 260.f, EMapSurface::Concrete);
+		DoorSteps(Kit, Side, 140.f, -HalfW - 10.f, -1.f, 260.f, EMapSurface::Concrete);
+		// The site's stores: cement bags and a brick stack inside, planks along the back wall, cement bags on the roof.
+		SandbagStack(Kit, Frame, FVector(HalfW - 120.f, HalfD - 90.f, 0.f), 0.f, 3);
+		SandbagStack(Kit, Frame, FVector(HalfW - 120.f, HalfD - 160.f, 0.f), 4.f, 2);
+		Kit.Box(Frame, EMapSurface::BrickRed, FVector(-HalfW + 110.f, HalfD - 80.f, 38.f), FVector(110.f, 70.f, 76.f), FQuat(FVector::UpVector, 0.06f), EMapCollision::Block,
+			EMapCull::Prop);
+		for (int32 Plank = 0; Plank < 4; ++Plank)
+		{
+			Kit.Box(Frame, EMapSurface::Wood, FVector(-40.f + Plank * 4.f, HalfD - 40.f, 6.f + Plank * 5.f), FVector(320.f, 22.f, 4.f), FQuat(FVector::UpVector, Plank * 0.015f),
+				EMapCollision::None, EMapCull::Small);
+		}
+		SandbagStack(Kit, Frame, FVector(120.f, -60.f, SlabTop), 90.f, 2);
+		// Kept clear before both doorways, as a house's doors are.
+		Kit.KeepClear(Name + TEXT(": front doorway"), Frame.World(FVector(-150.f, -HalfD - 110.f, 0.f)), FVector2D(120.f, 100.f), Yaw, Floor + 30.f, Floor + 210.f);
+		Kit.KeepClear(Name + TEXT(": side doorway"), Side.World(FVector(140.f, -HalfW - 110.f, 0.f)), FVector2D(120.f, 100.f), Yaw + 90.f, Floor + 30.f, Floor + 210.f);
+		Kit.Reserve(Center, FVector2D(W / 200.0 + 1.6, D / 200.0 + 1.2), Yaw, 0.5);
+		Kit.Footprint(Center, FVector2D(W / 200.0, D / 200.0), Yaw, FLinearColor(0.6f, 0.4f, 0.34f));
+		Kit.Loot(Frame.World(FVector(-180.f, 60.f, 0.f)), ELootTier::Medium, Random);
+		Kit.Loot(Frame.World(FVector(150.f, 200.f, SlabTop)), ELootTier::Good, Random);
+		// In at the front, out at the side; up the stair on to the roof.
+		Kit.Route(Name + TEXT(": in at the front doorway and out at the side"), { Frame.World(FVector(-150.f, -HalfD - 220.f, GroundZ(-150.f, -HalfD - 220.f))),
+			Frame.World(FVector(-150.f, -HalfD + 120.f, 0.f)), Frame.World(FVector(HalfW - 120.f, 140.f, 0.f)), Frame.World(FVector(HalfW + 220.f, 140.f, GroundZ(HalfW + 220.f, 140.f))) });
+		Kit.Route(Name + TEXT(": up the outside stair on to the roof"), { StairFrame.World(FVector(StairStart - 80.f, 0.f, GroundZ(-HalfW - 80.f, StairStart - 80.f))),
+			StairFrame.World(FVector(StairStart + Run * 0.5f, 0.f, (Foot + SlabTop) * 0.5f)), StairFrame.World(FVector(StairStart + Run - 20.f, 0.f, SlabTop)),
+			Frame.World(FVector(-HalfW + 140.f, HalfD - 90.f, SlabTop)), Frame.World(FVector(0.f, 0.f, SlabTop)) });
+	}
+
+	/** How high the great tree's platform stands: two brick tiers, each a step up, under render tops. */
+	constexpr float PlatformStep = 22.f;
+
+	/**
+	 * A great shade tree on a round platform of old brick in two tiers, the village's seat round its trunk: each tier a
+	 * step up (22 cm) under a rendered top, the trunk rising through the upper one. Loot on the top.
+	 */
+	void TreePlatform(FIronveilMapKit& Kit, const FVector2D& At, FRandomStream& Random)
+	{
+		const FVector Ground = Kit.Geography.GroundAt(At);
+		Kit.Mesh(EMapMesh::TreeRain2, FTransform(FRotator(0.f, 35.f, 0.f), Ground - FVector(0.f, 0.f, 15.f), FVector(1.05f)), EMapCollision::Block, EMapCull::Tree);
+		Kit.Marks.AddDot(At, 4.f, TreeDot);
+		struct FTier { float Diameter; float Top; };
+		for (const FTier& Tier : { FTier{ 600.f, PlatformStep }, FTier{ 470.f, 2.f * PlatformStep } })
+		{
+			// From well under the ground, so a slight slope never shows a gap under it.
+			const float Bottom = -25.f;
+			Kit.Cylinder(EMapSurface::BrickOld, Ground + FVector(0.f, 0.f, (Bottom + Tier.Top - 4.f) * 0.5f), Tier.Diameter, Tier.Top - 4.f - Bottom, FQuat::Identity,
+				EMapCollision::Block, EMapCull::Prop);
+			Kit.Cylinder(EMapSurface::RenderGrey, Ground + FVector(0.f, 0.f, Tier.Top - 2.f), Tier.Diameter + 10.f, 4.f, FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
+		Kit.Reserve(At, FVector2D(3.1, 3.1), 0.f, 0.5);
+		Kit.Loot(Ground + FVector(160.f, -90.f, 2.f * PlatformStep), ELootTier::Basic, Random);
+	}
+
+	/**
+	 * Redbrick Lane: a hamlet of brick houses up a street off the main road, on the ridge's west flank between Old Town
+	 * and the fort, the police post at its foot. Each house fronts the lane square to the stretch before it, from its own
+	 * terrace (FIronveilMapGeography's levelled ground): the brick cottage behind its garden wall where the lane leaves
+	 * the main road, the banded house above it on the north side, the brick and render house at the bend, the store with
+	 * its forecourt where the lane ends. The great tree on its platform shades the green beside the store, birches stand
+	 * along the slope above the hamlet, shade trees and a palm in the yards.
+	 */
+	void RedbrickLane(FIronveilMapKit& Kit)
+	{
+		FRandomStream Random(8930);
+		struct FHome { EHouseDesign Design; FVector2D Center; float Yaw; ELootTier Loot; };
+		const FHome Homes[] = {
+			{ EHouseDesign::BrickCottage, { 1130.9, 686.5 }, 85.f, ELootTier::Basic },
+			{ EHouseDesign::BandedBrickHouse, { 1140.8, 710.2 }, -107.f, ELootTier::Medium },
+			{ EHouseDesign::BrickRenderHouse, { 1172.4, 701.7 }, 58.f, ELootTier::Medium },
+			{ EHouseDesign::HamletStore, { 1206.5, 763.9 }, -76.f, ELootTier::Basic },
+		};
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Homes); ++Index)
+		{
+			const FHome& Home = Homes[Index];
+			IronveilMapHouses::Build(Kit, Home.Design, Home.Center, Home.Yaw, Home.Loot, 8940 + Index * 7);
+		}
+		// Between the police post and the green, facing the green and the lane's bend: the house still being built.
+		UnfinishedHouse(Kit, { 1171.0, 741.0 }, ToEast, Random);
+		const FVector2D TreeAt(1191.0, 757.0);
+		TreePlatform(Kit, TreeAt, Random);
+		// Birches along the slope above, in a loose line up the flank like a field's old boundary.
+		const FVector2D Birches[] = { { 1222.0, 771.0 }, { 1229.0, 760.0 }, { 1226.0, 749.0 }, { 1233.0, 739.0 }, { 1230.0, 728.0 }, { 1237.0, 718.0 }, { 1234.0, 707.0 } };
+		for (const FVector2D& P : Birches)
+		{
+			Tree(Kit, EMapMesh::TreeBroad3, P, Random.FRandRange(0.92f, 1.1f), Random);
+		}
+		// The yards' trees: a palm by the cottage, shade trees behind the banded house and the brick and render house, a
+		// spreading tree in the field between them.
+		Tree(Kit, EMapMesh::Palm2, { 1141.0, 683.0 }, 1.f, Random);
+		Tree(Kit, EMapMesh::TreeBroad2, { 1129.0, 719.0 }, 0.95f, Random);
+		Tree(Kit, EMapMesh::TreeRain, { 1153.0, 684.0 }, 0.9f, Random);
+		Tree(Kit, EMapMesh::TreeBroad, { 1183.0, 689.0 }, 1.f, Random);
+		const FIronveilMapGeography& Geo = Kit.Geography;
+		Kit.Route(TEXT("Redbrick Lane: up the lane from the main road to the store"), { Geo.GroundAt(FVector2D(1116.0, 694.5)), Geo.GroundAt(FVector2D(1132.0, 696.0)),
+			Geo.GroundAt(FVector2D(1155.0, 703.0)), Geo.GroundAt(FVector2D(1176.0, 716.0)), Geo.GroundAt(FVector2D(1192.0, 731.0)), Geo.GroundAt(FVector2D(1203.0, 749.0)) });
+		Kit.Route(TEXT("Redbrick Lane: from the lane up on to the great tree's platform"), { Geo.GroundAt(FVector2D(1201.0, 754.0)), Geo.GroundAt(TreeAt + FVector2D(5.0, -1.0)),
+			Geo.GroundAt(TreeAt + FVector2D(1.7, -0.8)) + FVector(0.f, 0.f, 2.f * PlatformStep) });
+		Kit.Route(TEXT("Redbrick Lane: from the store's forecourt up the slope among the birches"), { Geo.GroundAt(FVector2D(1209.0, 757.0)), Geo.GroundAt(FVector2D(1221.0, 753.0)),
+			Geo.GroundAt(FVector2D(1231.0, 744.0)) });
+	}
+
 }
 
 void IronveilMapCompounds::BuildPaddyPaths(FIronveilMapKit& Kit)
@@ -615,6 +791,7 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 		const FShift Shift(FVector2D(68.0, -43.0));
 		PolicePost(Kit);
 	}
+	RedbrickLane(Kit);
 	{
 		// On the mainland's high bank below the market, across from the island.
 		const FShift Shift(FVector2D(-312.5, 0.0));
@@ -625,7 +802,7 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 		const FShift Shift(FVector2D(-373.0, -55.0));
 		ShipyardApron(Kit);
 	}
-	UE_LOG(LogIronveilContent, Display, TEXT("Compounds: the market, two farmsteads, the rice mill, the island ghat, the fishing hamlet, the clinic, the police post, the launch ghat and the ship-breaking yard's apron."));
+	UE_LOG(LogIronveilContent, Display, TEXT("Compounds: the market, two farmsteads, the rice mill, the island ghat, the fishing hamlet, the clinic, the police post, Redbrick Lane, the launch ghat and the ship-breaking yard's apron."));
 }
 
 void IronveilMapCompounds::AddShowcaseItems(FIronveilShowcaseList& Out)
@@ -654,6 +831,11 @@ void IronveilMapCompounds::AddShowcaseItems(FIronveilShowcaseList& Out)
 				SmallBoat(Kit, Kind, FVector(World.X, World.Y, SmallBoatKeel(Kind, Kit.Geography.HeightAt(Center))), 90.f, 0.f);
 			} });
 	}
+	Out.Add({ TEXT("Landmarks"), TEXT("Great tree on its brick platform (Redbrick Lane)"), FVector2D(14.0, 14.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(8931);
+		TreePlatform(Kit, Center, Random);
+	} });
 	Out.Add({ TEXT("Bridges and waterside"), TEXT("River jetty"), FVector2D(4.0, 14.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		Jetty(Kit, Center + FVector2D(0.0, 6.0), FVector2D(0.0, -1.0), 12.0);

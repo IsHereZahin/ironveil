@@ -44,6 +44,14 @@ enum class EHouseDesign : uint8
 	BrickTinHouse,
 	/** 9 x 7 m, one room of woven bamboo under a steep thatch-coloured roof. */
 	BambooHouse,
+	/** 10 x 8.5 m, two floors of red brick banded in white at the floor and the parapet, a stair hut on its flat roof. */
+	BandedBrickHouse,
+	/** 13 x 8 m, two floors: red brick below, pale blue render above, a balcony in the middle, tanks on its flat roof. */
+	BrickRenderHouse,
+	/** 9.5 x 7.5 m, one floor of old brick under a red tile roof, brick lintels and a brick-walled front garden. */
+	BrickCottage,
+	/** 9 x 7.5 m, one room of brick under a rusty tin shed roof, its front opened with a shutter under a tin canopy. */
+	HamletStore,
 	Count
 };
 
