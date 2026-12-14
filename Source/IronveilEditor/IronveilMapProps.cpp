@@ -1120,6 +1120,147 @@ namespace IronveilMapPropsDetail
 			[](FPiece& P) { BuildCrate(P); });
 		return bOk;
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// The sandbag and the hand pump.
+
+	/**
+	 * A closed surface over a SphereGrid's Faces: one point for each direction, normals from the faces round each
+	 * point, Shade(Point, Normal) its colour.
+	 */
+	void AddGridSurface(FIronveilMeshBuilder& Mesh, int32 Section, TConstArrayView<FVector3f> Directions, TConstArrayView<FIntVector> Faces, TConstArrayView<FVector3f> Points,
+		FShade Shade)
+	{
+		TArray<FVector3f> Normals;
+		Normals.Init(FVector3f::ZeroVector, Points.Num());
+		TArray<FVector3f> Facing;
+		Facing.Reserve(Faces.Num());
+		for (const FIntVector& Face : Faces)
+		{
+			FVector3f Normal = FVector3f::CrossProduct(Points[Face.Y] - Points[Face.X], Points[Face.Z] - Points[Face.X]);
+			if (FVector3f::DotProduct(Normal, Directions[Face.X] + Directions[Face.Y] + Directions[Face.Z]) < 0.f)
+			{
+				Normal = -Normal;
+			}
+			Facing.Add(Normal);
+			Normals[Face.X] += Normal;
+			Normals[Face.Y] += Normal;
+			Normals[Face.Z] += Normal;
+		}
+		TArray<int32> Indices;
+		Indices.SetNumUninitialized(Points.Num());
+		for (int32 Index = 0; Index < Points.Num(); ++Index)
+		{
+			const FVector3f Normal = Normals[Index].GetSafeNormal(UE_SMALL_NUMBER, Directions[Index]);
+			Indices[Index] = Mesh.AddVertex(Points[Index], Normal, Shade(Points[Index], Normal));
+		}
+		for (int32 Face = 0; Face < Faces.Num(); ++Face)
+		{
+			Mesh.AddTriangle(Section, Indices[Faces[Face].X], Indices[Faces[Face].Y], Indices[Faces[Face].Z], Facing[Face]);
+		}
+	}
+
+	/**
+	 * A filled sandbag (EMapMesh::Sandbag), 1 m by 50 cm and 30 cm high centred on the origin, as bags are laid in a
+	 * wall: a sack pressed flat by the bags on it and bellied out along its middle, its sewn end (-X) pinched flat with
+	 * its corners poking out as ears, its tied end (+X) gathered in, lumpy where the sand settled. Darker underneath
+	 * and down its sides, where the next bag presses.
+	 */
+	void BuildSandbag(FIronveilMeshBuilder& Mesh, int32 Detail)
+	{
+		TArray<FVector3f> Directions;
+		TArray<FIntVector> Faces;
+		SphereGrid(Detail, Directions, Faces);
+		// A little over half the 30 cm a row takes: each row presses down into the one under it, no daylight between.
+		const FVector3f Half(51.f, 25.5f, 16.5f);
+		constexpr float Squareness = 4.5f;
+		TArray<FVector3f> Points;
+		Points.Reserve(Directions.Num());
+		for (const FVector3f& Direction : Directions)
+		{
+			const float Norm = FMath::Pow(FMath::Pow(FMath::Abs(Direction.X), Squareness) + FMath::Pow(FMath::Abs(Direction.Y), Squareness)
+				+ FMath::Pow(FMath::Abs(Direction.Z), Squareness), 1.f / Squareness);
+			FVector3f Point = Direction / Norm * Half;
+			const float Along = Point.X / Half.X;
+			const float Belly = 1.f + 0.05f * (1.f - Along * Along);
+			const float Tied = 1.f - 0.2f * FMath::SmoothStep(0.7f, 1.f, Along);
+			const float Sewn = FMath::SmoothStep(-0.8f, -1.f, Along);
+			// Pressed flat on top and underneath by the bags over and under it.
+			const float Pressed = 1.f - 0.12f * FMath::Square(Direction.Z);
+			Point.Y *= Belly * Tied * (1.f + 0.04f * Sewn);
+			Point.Z *= Tied * Pressed * (1.f - 0.25f * Sewn);
+			Point += Direction * 2.4f * (Noise3(Point / 9.f, 61) - 0.5f);
+			Points.Add(Point);
+		}
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal)
+		{
+			const float Under = FMath::Lerp(0.58f, 1.f, FMath::SmoothStep(-13.f, 7.f, Position.Z));
+			const float Patches = 0.88f + 0.12f * Noise3(Position / 22.f, 62);
+			return AsSeen(Grey(Under * Patches));
+		};
+		AddGridSurface(Mesh, 0, Directions, Faces, Points, Shade);
+	}
+
+	bool BuildSandbags(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near;
+		BuildSandbag(Near, 3);
+		FIronveilMeshBuilder Far;
+		BuildSandbag(Far, 2);
+		FIronveilMeshCollisionShapes Shapes;
+		Shapes.Boxes.Add(FBox3f(FVector3f(-50.f, -25.f, -15.f), FVector3f(50.f, 25.f, 15.f)));
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_Sandbag")), { &Near, &Far }, { 1.f, 0.15f }, { Out.Surface(EMapSurface::Sandbag) },
+			EIronveilMeshCollision::Simple, Shapes);
+		Out.Meshes[static_cast<int32>(EMapMesh::Sandbag)] = Mesh;
+		return Mesh != nullptr;
+	}
+
+	/**
+	 * The village's hand pump (EMapMesh::HandPump) on its concrete apron, the apron's top on the origin and the spout to
+	 * -Y: a square apron 1.6 m across with a raised rim and a lip where the water runs off, a plinth, the cast column
+	 * with its flanged foot and rings, the head with its spout, and the long handle reaching back and up from its
+	 * pivot. Section 0 is the paint, 1 the steel, 2 the concrete.
+	 */
+	void BuildHandPump(FPiece& P)
+	{
+		P.Block(2, FVector3f(-80.f, -80.f, -12.f), FVector3f(80.f, 80.f, 0.f), 3.f);
+		P.Block(2, FVector3f(-80.f, -80.f, -2.f), FVector3f(-12.f, -72.f, 5.f), 2.f);
+		P.Block(2, FVector3f(12.f, -80.f, -2.f), FVector3f(80.f, -72.f, 5.f), 2.f);
+		P.Block(2, FVector3f(-80.f, 72.f, -2.f), FVector3f(80.f, 80.f, 5.f), 2.f);
+		P.Block(2, FVector3f(-80.f, -72.f, -2.f), FVector3f(-72.f, 72.f, 5.f), 2.f);
+		P.Block(2, FVector3f(72.f, -72.f, -2.f), FVector3f(80.f, 72.f, 5.f), 2.f);
+		P.Block(2, FVector3f(-10.f, -94.f, -8.f), FVector3f(10.f, -72.f, 1.f), 2.f);
+		P.Block(2, FVector3f(-20.f, -20.f, -2.f), FVector3f(20.f, 20.f, 22.f), 2.f);
+		const FVector2f Column[] = { { 0.f, 22.f }, { 13.f, 22.f }, { 13.f, 26.f }, { 9.f, 28.f }, { 7.5f, 36.f }, { 7.5f, 56.f }, { 9.f, 58.f }, { 9.f, 61.f }, { 7.5f, 63.f },
+			{ 7.5f, 80.f }, { 10.5f, 84.f }, { 10.5f, 102.f }, { 8.f, 104.f }, { 6.f, 108.f }, { 0.f, 110.f } };
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal) { return FurnitureShade(Position, Normal, 1.f); };
+		const auto Round = [](const FVector3f&, float, float Radius) { return Radius; };
+		AddLathe(P.Mesh, 0, FVector3f::ZeroVector, Column, P.bNear ? 16 : 8, Shade, Round);
+		const int32 Sides = P.bNear ? 10 : 6;
+		const FLinearColor Paint = AsSeen(Grey(0.95f));
+		const FLinearColor Steel = AsSeen(Grey(0.85f));
+		P.Mesh.AddTube(0, FVector3f(0.f, -6.f, 92.f), FVector3f(0.f, -0.94f, -0.34f).GetSafeNormal(), 24.f, 3.6f, 2.8f, Sides, Paint);
+		P.Block(1, FVector3f(-3.f, 6.f, 102.f), FVector3f(3.f, 14.f, 116.f), 0.8f);
+		const FVector3f Pivot(0.f, 10.f, 112.f);
+		const FVector3f Back = FVector3f(0.f, 0.96f, 0.28f).GetSafeNormal();
+		P.Mesh.AddTube(1, Pivot - Back * 14.f, Back, 120.f, 2.4f, 1.9f, Sides, Steel);
+		P.Mesh.AddTube(1, Pivot + Back * 88.f, Back, 18.f, 2.9f, 2.9f, Sides, Steel);
+		P.Mesh.AddTube(1, FVector3f(0.f, 0.f, 104.f), FVector3f::UpVector, 12.f, 1.2f, 1.2f, Sides, Steel);
+	}
+
+	bool BuildHandPumpMesh(IronveilMapArt::FLibrary& Out)
+	{
+		FIronveilMeshBuilder Near(3);
+		FPiece NearPiece{ Near, true };
+		BuildHandPump(NearPiece);
+		FIronveilMeshBuilder Far(3);
+		FPiece FarPiece{ Far, false };
+		BuildHandPump(FarPiece);
+		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_HandPump")), { &Near, &Far }, { 1.f, 0.2f },
+			{ Out.Surface(EMapSurface::PaintGreen), Out.Surface(EMapSurface::Metal), Out.Surface(EMapSurface::Paving) }, EIronveilMeshCollision::None);
+		Out.Meshes[static_cast<int32>(EMapMesh::HandPump)] = Mesh;
+		return Mesh != nullptr;
+	}
 }
 
 bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
@@ -1130,5 +1271,7 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bOk &= BuildFieldBunds(Out);
 	bOk &= BuildRocks(Out);
 	bOk &= BuildFurniture(Out);
+	bOk &= BuildSandbags(Out);
+	bOk &= BuildHandPumpMesh(Out);
 	return bOk;
 }

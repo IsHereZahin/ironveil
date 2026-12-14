@@ -319,7 +319,7 @@ int32 FIronveilMapKit::AuditKeepClear() const
 		Art.Mesh(EMapMesh::Chimney), Art.Mesh(EMapMesh::RailPost), Art.Mesh(EMapMesh::RailBar), Art.Mesh(EMapMesh::RailPanel), Art.Mesh(EMapMesh::Speedboat),
 		Art.Mesh(EMapMesh::EngineBoat), Art.Mesh(EMapMesh::CountryBoat), Art.Mesh(EMapMesh::StrawStack), Art.Mesh(EMapMesh::Sofa), Art.Mesh(EMapMesh::Bed),
 		Art.Mesh(EMapMesh::Wardrobe), Art.Mesh(EMapMesh::Sideboard), Art.Mesh(EMapMesh::ShelfUnit), Art.Mesh(EMapMesh::CounterDoors), Art.Mesh(EMapMesh::CounterDrawers),
-		Art.Mesh(EMapMesh::CounterTop), Art.Mesh(EMapMesh::DiningTable), Art.Mesh(EMapMesh::SmallTable), Art.Mesh(EMapMesh::Desk), Art.Mesh(EMapMesh::Crate) };
+		Art.Mesh(EMapMesh::CounterTop), Art.Mesh(EMapMesh::DiningTable), Art.Mesh(EMapMesh::SmallTable), Art.Mesh(EMapMesh::Desk), Art.Mesh(EMapMesh::Crate), Art.Mesh(EMapMesh::Sandbag) };
 	int32 Found = 0;
 	TSet<int32> Reported;
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)
@@ -3595,7 +3595,9 @@ void IronveilMapBuild::SandbagStack(FIronveilMapKit& Kit, const FMapFrame& Frame
 {
 	for (int32 Row = 0; Row < Rows; ++Row)
 	{
-		Kit.Box(Frame, EMapSurface::Sandbag, Local + FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(100.f, 50.f, 30.f), FQuat(FVector::UpVector, FMath::DegreesToRadians(LocalYaw)),
+		// Each row turned end for end from the one under it, as bags are laid, and a few degrees off true.
+		const float Yaw = LocalYaw + (Row % 2 ? 180.f : 0.f) + (Row - 1) * 2.5f;
+		Kit.Mesh(EMapMesh::Sandbag, FTransform(Frame.Rotation(FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw))), Frame.World(Local + FVector(0.f, 0.f, 15.f + Row * 30.f))),
 			EMapCollision::Block, EMapCull::Prop);
 	}
 }
@@ -3624,8 +3626,12 @@ void IronveilMapBuild::SandbagWall(FIronveilMapKit& Kit, const FMapFrame& Frame,
 			{
 				continue;
 			}
-			Kit.Box(Frame, EMapSurface::Sandbag, From + Dir * ((A + B) * 0.5f) + FVector(0.f, 0.f, 15.f + Row * 30.f), FVector(B - A - 4.f, 50.f, 30.f), Turn, EMapCollision::Block,
-				EMapCull::Prop);
+			// Bags turned end for end now and then, a degree or two off the line; their rounded ends just meet.
+			const bool bFlip = ((Index * 7 + Row * 3) % 5) < 2;
+			const float Skew = static_cast<float>(((Index * 13 + Row * 5) % 7) - 3) * 0.7f;
+			const FQuat Laid = Turn * FQuat(FVector::UpVector, FMath::DegreesToRadians((bFlip ? 180.f : 0.f) + Skew));
+			Kit.Mesh(EMapMesh::Sandbag, FTransform(Frame.Rotation(Laid), Frame.World(From + Dir * ((A + B) * 0.5f) + FVector(0.f, 0.f, 15.f + Row * 30.f)),
+				FVector((B - A + 2.f) / 100.f, 1.f, 1.f)), EMapCollision::Block, EMapCull::Prop);
 		}
 	}
 }
@@ -3669,9 +3675,9 @@ void IronveilMapBuild::TubeWell(FIronveilMapKit& Kit, const FVector& Ground)
 	{
 		return;
 	}
-	Kit.Box(EMapSurface::Concrete, Ground + FVector(0.f, 0.f, 4.f), FVector(160.f, 160.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-	Kit.Cylinder(EMapSurface::PaintGreen, Ground + FVector(0.f, 0.f, 50.f), 14.f, 90.f, FQuat::Identity, EMapCollision::None, EMapCull::Small);
-	Kit.Box(EMapSurface::PaintGreen, Ground + FVector(0.f, 25.f, 92.f), FVector(10.f, 60.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	// The modelled pump on its apron, the apron's top 8 cm over the ground, turned by where it stands.
+	const float Yaw = static_cast<float>(FMath::Frac(Ground.X * 0.00031 + Ground.Y * 0.00017) * 360.0);
+	Kit.Mesh(EMapMesh::HandPump, FTransform(FRotator(0.f, Yaw, 0.f), Ground + FVector(0.f, 0.f, 8.f)), EMapCollision::None, EMapCull::Small);
 }
 
 namespace IronveilMapKitDetail

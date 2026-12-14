@@ -209,6 +209,10 @@ enum class EMapMesh : uint8
 	SmallTable,
 	Desk,
 	Crate,
+	/** A filled sandbag, 1 m by 50 cm and 30 cm high, centred on the origin; its sewn end to -X, its tied end to +X. */
+	Sandbag,
+	/** The village's hand pump on its concrete apron (1.6 m square), the apron's top on the origin, its spout to -Y. */
+	HandPump,
 	Count
 };
 
