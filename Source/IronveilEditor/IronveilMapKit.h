@@ -469,10 +469,22 @@ namespace IronveilMapBuild
 
 	/**
 	 * A pitched roof over a box Length along the frame's X and Span across it, from walls topped at Top: two slopes
-	 * meeting at a ridge along X, overhanging the walls, with triangular gable ends in WallLook filling the ends.
+	 * meeting at a ridge along X, overhanging the walls, with triangular gable ends in WallLook filling the ends. A roof
+	 * of clay tiles or slates (RoofPanel) also gets ridge tiles, barge boards along its verges and fascias along its
+	 * eaves in TrimLook, and, with bGutters, gutters along its eaves with a downpipe from each down its wall.
 	 */
 	void PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThickness,
-		bool bFlushMinX = false, bool bFlushMaxX = false, bool bFlushMinY = false, bool bFlushMaxY = false);
+		bool bFlushMinX = false, bool bFlushMaxX = false, bool bFlushMinY = false, bool bFlushMaxY = false, EMapSurface TrimLook = EMapSurface::Trim, bool bGutters = true);
+
+	/**
+	 * One flat pitch of a roof, placed as Kit.Box places a box: Size (X along its eaves, Y up and down the slope, Z its
+	 * thickness) centred on LocalCenter, turned by Angle (radians) about the frame's X. Clay tiles and slates are laid on
+	 * a timber deck as modelled courses from its low edge up to its high edge, the lowest lip and the courses' ends
+	 * standing a little past the deck; painted tin as corrugated sheets in lapped rows; any other look covers the panel
+	 * as it is.
+	 */
+	void RoofPanel(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, const FVector& LocalCenter, const FVector& Size, float Angle,
+		EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
 
 	/** The roof look whose tile courses follow a ridge along Frame's X (see EMapSurface::RoofTileTurned). */
 	EMapSurface RoofLookAlong(EMapSurface Roof, const FMapFrame& Frame);

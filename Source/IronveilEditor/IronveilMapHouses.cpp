@@ -229,8 +229,7 @@ namespace
 			Kit.Box(Frame, EMapSurface::WoodDark, FVector(X, -D * 0.5f - Veranda + 20.f, 130.f), FVector(16.f, 16.f, 260.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
 		const float Slope = FMath::DegreesToRadians(12.f);
-		Kit.Box(Frame, RoofLookAlong(EMapSurface::RoofTile, Frame), FVector(0.f, -D * 0.5f - Veranda * 0.5f + 10.f, 278.f), FVector(W + 60.f, Veranda / FMath::Cos(Slope) + 40.f, 10.f),
-			FQuat(FVector::ForwardVector, Slope), EMapCollision::Block, EMapCull::Building);
+		RoofPanel(Kit, Frame, EMapSurface::RoofTile, FVector(0.f, -D * 0.5f - Veranda * 0.5f + 10.f, 278.f), FVector(W + 60.f, Veranda / FMath::Cos(Slope) + 40.f, 10.f), Slope);
 		// The veranda is open along its front, low enough to step on to anywhere, the steps at the door.
 	}
 
@@ -402,8 +401,7 @@ namespace
 		}
 		// Its low edge clear above the windows' heads behind it.
 		const float Slope = FMath::DegreesToRadians(10.f);
-		Kit.Box(Frame, EMapSurface::TinGrey, FVector(0.f, -D * 0.5f - Veranda * 0.5f + 10.f, 272.f), FVector(W + 60.f, Veranda / FMath::Cos(Slope) + 40.f, 8.f),
-			FQuat(FVector::ForwardVector, Slope), EMapCollision::Block, EMapCull::Building);
+		RoofPanel(Kit, Frame, EMapSurface::TinGrey, FVector(0.f, -D * 0.5f - Veranda * 0.5f + 10.f, 272.f), FVector(W + 60.f, Veranda / FMath::Cos(Slope) + 40.f, 8.f), Slope);
 	}
 
 	/** A village home of two floors in old brick under a tin roof: the day rooms below, two bedrooms above, a balcony. */

@@ -152,7 +152,7 @@ namespace
 			{
 				const float Angle = -Spread + 2.f * Spread * (Panel + 0.5f) / Panels;
 				const float Width = 2.f * Radius * FMath::Sin(Spread / Panels) + 40.f;
-				Kit.Box(Frame, Roof, FVector(0.f, Radius * FMath::Sin(Angle), CenterZ + Radius * FMath::Cos(Angle)), FVector(W + 60.f, Width, 10.f), FQuat(FVector::ForwardVector, -Angle));
+				RoofPanel(Kit, Frame, Roof, FVector(0.f, Radius * FMath::Sin(Angle), CenterZ + Radius * FMath::Cos(Angle)), FVector(W + 60.f, Width, 10.f), -Angle);
 			}
 			// The curved ends above the walls: a solid arch (the segment of a circle the roof follows), as thick as the wall.
 			UMaterialInterface* WallMaterial = Kit.Art.Surface(Walls);
@@ -164,21 +164,8 @@ namespace
 		}
 		else
 		{
-			const float Pitch = FMath::DegreesToRadians(14.f);
-			const float Half = D * 0.5f + 40.f;
-			const float Rise = D * 0.5f * FMath::Tan(Pitch);
-			for (const float SideSign : { -1.f, 1.f })
-			{
-				Kit.Box(Frame, Roof, FVector(0.f, SideSign * Half * 0.5f, H + Rise - Half * 0.5f * FMath::Tan(Pitch) + 5.f), FVector(W + 80.f, Half / FMath::Cos(Pitch), 10.f), FQuat(FVector::ForwardVector, -SideSign * Pitch));
-			}
-			for (const float End : { -1.f, 1.f })
-			{
-				for (int32 Step = 0; Step < 3; ++Step)
-				{
-					const float HalfWidth = (D * 0.5f - T) * (1.f - (Step + 0.5f) / 3.f);
-					Kit.Box(Frame, Walls, FVector(End * (W * 0.5f - T * 0.5f), 0.f, H + Rise * (Step + 0.5f) / 3.f), FVector(T, HalfWidth * 2.f, Rise / 3.f));
-				}
-			}
+			// Trimmed in the walls' own look: a works shed has no painted boards.
+			PitchedRoof(Kit, Frame, W, D, H, 14.f, Roof, Walls, T, false, false, false, false, Walls, false);
 		}
 		// Crates for cover and the loot among them.
 		// A stack or two of goods against the back wall: what a store holds, not crates strewn over its floor.
@@ -424,7 +411,7 @@ namespace
 			Kit.Box(Frame, EMapSurface::PlasterWhite, FVector(Side * 74.f, 0.f, 120.f), FVector(12.f, 152.f, 240.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		}
 		Kit.Box(Frame, EMapSurface::PlasterWhite, FVector(0.f, -70.f, 50.f), FVector(160.f, 12.f, 100.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::TinGreen, FVector(0.f, 0.f, 248.f), FVector(200.f, 200.f, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		RoofPanel(Kit, Frame, EMapSurface::TinGreen, FVector(0.f, 0.f, 248.f), FVector(200.f, 200.f, 8.f), -0.05f, EMapCollision::Block, EMapCull::Prop);
 		Kit.Footprint(Center, FVector2D(0.9), Yaw, FLinearColor(0.75f, 0.75f, 0.72f));
 	}
 
@@ -594,7 +581,7 @@ namespace
 			{
 				Kit.Box(Dais, EMapSurface::PaintWhite, FVector(Post.X, Post.Y, 200.f), FVector(16.f, 16.f, 280.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 			}
-			Kit.Box(Dais, EMapSurface::TinGreen, FVector(0.f, 0.f, 346.f), FVector(680.f, 380.f, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			RoofPanel(Kit, Dais, EMapSurface::TinGreen, FVector(0.f, 0.f, 346.f), FVector(680.f, 380.f, 8.f), -0.04f, EMapCollision::Block, EMapCull::Prop);
 			FlagPole(Kit, Dais.Child(FVector(420.f, 0.f, 0.f), 0.f), 1200.f, EMapSurface::PaintGreen);
 		}
 
@@ -660,7 +647,7 @@ namespace
 					Kit.Box(Shed, EMapSurface::Metal, FVector(X, Y, 230.f), FVector(20.f, 20.f, 460.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 				}
 			}
-			Kit.Box(Shed, EMapSurface::TinGreen, FVector(0.f, 0.f, 470.f), FVector(1500.f, 860.f, 10.f), FQuat(FVector::ForwardVector, 0.05f));
+			RoofPanel(Kit, Shed, EMapSurface::TinGreen, FVector(0.f, 0.f, 470.f), FVector(1500.f, 860.f, 10.f), 0.05f);
 			Kit.Footprint(Pool, FVector2D(22.0, 10.0), FaceNorth, RoofColor(EMapSurface::TinGreen));
 			Kit.Loot(Shed.World(FVector(0.f, 250.f, 0.f)), ELootTier::Good, Random, ELootTheme::Military);
 		}

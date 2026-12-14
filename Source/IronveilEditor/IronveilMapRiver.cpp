@@ -251,7 +251,7 @@ namespace IronveilMapRiverDetail
 				Kit.Box(Frame, EMapSurface::Wood, FVector(0.f, Side * (Width * 0.5f - 45.f), 23.f), FVector(ShelterLength - 120.f, 40.f, 46.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 			}
 			const FMapFrame Roof = Frame.Child(FVector(0.f, 0.f, 0.f), 0.f);
-			PitchedRoof(Kit, Roof, ShelterLength, Width, 274.f, 32.f, RoofLookAlong(EMapSurface::RoofTile, Roof), EMapSurface::WoodDark, 14.f);
+			PitchedRoof(Kit, Roof, ShelterLength, Width, 274.f, 32.f, EMapSurface::RoofTile, EMapSurface::WoodDark, 14.f, false, false, false, false, EMapSurface::WoodDark, false);
 		}
 		Abutments(Kit, Frame, Length, Width, 500.f, EMapSurface::Stone);
 		Kit.Loot(Frame.World(FVector(150.f, 0.f, 0.f)), ELootTier::Basic, Random);

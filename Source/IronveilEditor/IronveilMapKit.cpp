@@ -11,6 +11,7 @@
 #include "IronveilEditorAssets.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
+#include "IronveilMapProps.h"
 #include "Items/ItemPickup.h"
 
 namespace
@@ -2298,6 +2299,84 @@ namespace IronveilMapKitDetail
 	}
 }
 
+namespace IronveilMapKitDetail
+{
+	/**
+	 * How a roof look is laid: in modelled courses with ridge tiles (clay tiles, slates), in corrugated sheets under a
+	 * flashing (tin, painted by Material), or as a plain panel (Course is Count). Gauge is how far one course runs down
+	 * the roof, or the longest sheet.
+	 */
+	struct FRoofCover
+	{
+		EMapMesh Course = EMapMesh::Count;
+		EMapMesh Ridge = EMapMesh::Count;
+		float Gauge = 0.f;
+		bool bSlate = false;
+		bool bTin = false;
+		UMaterialInterface* Material = nullptr;
+
+		bool IsLaid() const { return Course != EMapMesh::Count; }
+	};
+
+	FRoofCover CoverOf(const FIronveilMapKit& Kit, EMapSurface Look)
+	{
+		switch (Look)
+		{
+		case EMapSurface::RoofTile:
+		case EMapSurface::RoofTileTurned:
+			return { EMapMesh::RoofCourseTile, EMapMesh::RidgeTile, IronveilMapProps::TileGauge };
+		case EMapSurface::RoofSlate:
+		case EMapSurface::RoofSlateTurned:
+			return { EMapMesh::RoofCourseSlate, EMapMesh::RidgeSlate, IronveilMapProps::SlateGauge, true };
+		default:
+			if (UMaterialInterface* Sheet = Kit.Art.TinSheets.FindRef(Look))
+			{
+				return { EMapMesh::TinSheet, EMapMesh::TinRidge, IronveilMapProps::TinSheetLength, false, true, Sheet };
+			}
+			return {};
+		}
+	}
+
+	/** The radius of the half-round ridge tiles (EMapMesh::RidgeTile). */
+	constexpr float RidgeRadius = 12.5f;
+
+	/**
+	 * Ridge tiles along a ridge on the frame's X from MinX to MaxX, whose deck tops meet at DeckTop over Y = 0 at Pitch
+	 * (radians): sunk until their edges rest on the courses either side.
+	 */
+	void RidgeTiles(FIronveilMapKit& Kit, const FMapFrame& Frame, const FRoofCover& Cover, float MinX, float MaxX, float DeckTop, float Pitch)
+	{
+		const EMapCull Cull = MaxX - MinX > 2500.f ? EMapCull::Never : EMapCull::Building;
+		if (Cover.bTin)
+		{
+			// The flashing's flaps fall 20 degrees: stretched up to lie on a steeper pitch, its crest over the sheets'.
+			const float Steeper = FMath::Max(1.f, FMath::Tan(Pitch) / FMath::Tan(FMath::DegreesToRadians(20.f)));
+			Kit.Mesh(Cover.Ridge, FTransform(Frame.Rotation(), Frame.World(FVector((MinX + MaxX) * 0.5f, 0.f, DeckTop + 2.8f)), FVector((MaxX - MinX + 4.f) / 100.f, 1.f, Steeper)),
+				EMapCollision::None, Cull, Cover.Material);
+			return;
+		}
+		const FVector Local((MinX + MaxX) * 0.5f, 0.f, DeckTop + 2.f - RidgeRadius * FMath::Tan(Pitch));
+		Kit.Mesh(Cover.Ridge, FTransform(Frame.Rotation(), Frame.World(Local), FVector((MaxX - MinX + 6.f) / 100.f, 1.f, 1.f)), EMapCollision::None, Cull);
+	}
+
+	/**
+	 * A moulded band (EMapMesh::Cornice, Scale times its size) round a W x D block at local height Z: the front and back
+	 * runs return round the corners, the sides run between them.
+	 */
+	void CorniceRound(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, float W, float D, float Z, float Scale)
+	{
+		UMaterialInterface* Material = Kit.Art.Surface(Look);
+		const float Return = 7.f * Scale;
+		for (const float Sign : { -1.f, 1.f })
+		{
+			Kit.Mesh(EMapMesh::Cornice, FTransform(Frame.Rotation(FQuat(FVector::UpVector, Sign > 0.f ? PI : 0.f)), Frame.World(FVector(0.f, Sign * D * 0.5f, Z)),
+				FVector((W + 2.f * Return) / 100.f, Scale, Scale)), EMapCollision::None, EMapCull::Prop, Material);
+			Kit.Mesh(EMapMesh::Cornice, FTransform(Frame.Rotation(FQuat(FVector::UpVector, Sign * HALF_PI)), Frame.World(FVector(Sign * W * 0.5f, 0.f, Z)),
+				FVector(D / 100.f, Scale, Scale)), EMapCollision::None, EMapCull::Prop, Material);
+		}
+	}
+}
+
 void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpec)
 {
 	using namespace IronveilMapKitDetail;
@@ -3040,7 +3119,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			Kit.Box(Frame, Spec.Trim, FVector(X, -D * 0.5f - 4.f, Z0 + MapDoorHeight + 8.f), FVector(MapDoorWidth + 32.f, 10.f, 16.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 			if (Spec.bDoorCanopy)
 			{
-				Kit.Box(Frame, Spec.Roof, FVector(X, -D * 0.5f - 50.f, Z0 + MapDoorHeight + 45.f), FVector(MapDoorWidth + 70.f, 110.f, 8.f), FQuat(FVector::ForwardVector, FMath::DegreesToRadians(18.f)),
+				RoofPanel(Kit, Frame, Spec.Roof, FVector(X, -D * 0.5f - 50.f, Z0 + MapDoorHeight + 45.f), FVector(MapDoorWidth + 70.f, 110.f, 8.f), FMath::DegreesToRadians(18.f),
 					EMapCollision::Block, EMapCull::Prop);
 				for (const float SideSign : { -1.f, 1.f })
 				{
@@ -3386,17 +3465,19 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	}
 
 	const float Top = Spec.Floors * FH;
-	// A band of trim round the building at each floor line: it marks the storeys from far away.
+	// A moulded band round the building at each floor line: it marks the storeys from far away.
+	UMaterialInterface* TrimMaterial = Kit.Art.Surface(Spec.Trim);
 	for (int32 Floor = 1; Floor < Spec.Floors; ++Floor)
 	{
 		const float Z = Floor * FH;
 		// The front's band stops either side of an upper door, so nothing lies across its threshold.
-		float BandStart = -W * 0.5f - 8.f;
+		float BandStart = -W * 0.5f - 7.f;
 		auto FrontBand = [&](float X0, float X1)
 		{
 			if (X1 - X0 > 1.f)
 			{
-				Kit.Box(Frame, Spec.Trim, FVector((X0 + X1) * 0.5f, -D * 0.5f, Z), FVector(X1 - X0, 16.f, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+				Kit.Mesh(EMapMesh::Cornice, FTransform(Frame.Rotation(), Frame.World(FVector((X0 + X1) * 0.5f, -D * 0.5f, Z)), FVector((X1 - X0) / 100.f, 1.f, 1.f)),
+					EMapCollision::None, EMapCull::Prop, TrimMaterial);
 			}
 		};
 		for (const FUpperDoorway& Doorway : Doorways)
@@ -3407,10 +3488,14 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				BandStart = Doorway.X + UpperDoorWidth * 0.5f;
 			}
 		}
-		FrontBand(BandStart, W * 0.5f + 8.f);
-		Kit.Box(Frame, Spec.Trim, FVector(0.f, D * 0.5f, Z), FVector(W + 16.f, 16.f, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(Frame, Spec.Trim, FVector(-W * 0.5f, 0.f, Z), FVector(16.f, D, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(Frame, Spec.Trim, FVector(W * 0.5f, 0.f, Z), FVector(16.f, D, 18.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		FrontBand(BandStart, W * 0.5f + 7.f);
+		Kit.Mesh(EMapMesh::Cornice, FTransform(Frame.Rotation(FQuat(FVector::UpVector, PI)), Frame.World(FVector(0.f, D * 0.5f, Z)), FVector((W + 14.f) / 100.f, 1.f, 1.f)),
+			EMapCollision::None, EMapCull::Prop, TrimMaterial);
+		for (const float Sign : { -1.f, 1.f })
+		{
+			Kit.Mesh(EMapMesh::Cornice, FTransform(Frame.Rotation(FQuat(FVector::UpVector, Sign * HALF_PI)), Frame.World(FVector(Sign * W * 0.5f, 0.f, Z)), FVector(D / 100.f, 1.f, 1.f)),
+				EMapCollision::None, EMapCull::Prop, TrimMaterial);
+		}
 	}
 	if (!Spec.bEnterable)
 	{
@@ -3434,12 +3519,39 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	{
 	case FBuildingSpec::ERoof::Flat:
 	{
-		// A parapet round the roof: chest-high cover, low enough to vault.
+		// A parapet round the roof (chest-high cover, low enough to vault): the walls carried on up past the roof under a
+		// coping in the trim's look, and a cornice along the roof's line.
 		const float Parapet = 80.f;
-		Kit.Box(Frame, Spec.Trim, FVector(0.f, -D * 0.5f + T * 0.5f, Top + Parapet * 0.5f), FVector(W, T, Parapet));
-		Kit.Box(Frame, Spec.Trim, FVector(0.f, D * 0.5f - T * 0.5f, Top + Parapet * 0.5f), FVector(W, T, Parapet));
-		Kit.Box(Frame, Spec.Trim, FVector(-W * 0.5f + T * 0.5f, 0.f, Top + Parapet * 0.5f), FVector(T, D - 2.f * T, Parapet));
-		Kit.Box(Frame, Spec.Trim, FVector(W * 0.5f - T * 0.5f, 0.f, Top + Parapet * 0.5f), FVector(T, D - 2.f * T, Parapet));
+		Kit.Box(Frame, Spec.Wall, FVector(0.f, -D * 0.5f + T * 0.5f, Top + Parapet * 0.5f), FVector(W, T, Parapet));
+		Kit.Box(Frame, Spec.Wall, FVector(0.f, D * 0.5f - T * 0.5f, Top + Parapet * 0.5f), FVector(W, T, Parapet));
+		Kit.Box(Frame, Spec.Wall, FVector(-W * 0.5f + T * 0.5f, 0.f, Top + Parapet * 0.5f), FVector(T, D - 2.f * T, Parapet));
+		Kit.Box(Frame, Spec.Wall, FVector(W * 0.5f - T * 0.5f, 0.f, Top + Parapet * 0.5f), FVector(T, D - 2.f * T, Parapet));
+		CorniceRound(Kit, Frame, Spec.Trim, W, D, Top - 6.f, 1.3f);
+		{
+			// The coping overhangs both faces; along the back it stops either side of the stair house standing on it.
+			constexpr float Over = 5.f;
+			auto Coping = [&](float From, float To, float Across, bool bAlongY)
+			{
+				if (To - From > 1.f)
+				{
+					const FVector Local = bAlongY ? FVector(Across, (From + To) * 0.5f, Top + Parapet) : FVector((From + To) * 0.5f, Across, Top + Parapet);
+					Kit.Mesh(EMapMesh::Coping, FTransform(Frame.Rotation(FQuat(FVector::UpVector, bAlongY ? HALF_PI : 0.f)), Frame.World(Local), FVector((To - From) / 100.f, T / 20.f, 1.f)),
+						EMapCollision::None, EMapCull::Prop, TrimMaterial);
+				}
+			};
+			Coping(-W * 0.5f - Over, W * 0.5f + Over, -D * 0.5f + T * 0.5f, false);
+			if (Spec.bEnterable && bRoofHut)
+			{
+				Coping(-W * 0.5f - Over, Core.CenterX - Core.OuterHalf(), D * 0.5f - T * 0.5f, false);
+				Coping(Core.CenterX + Core.OuterHalf(), W * 0.5f + Over, D * 0.5f - T * 0.5f, false);
+			}
+			else
+			{
+				Coping(-W * 0.5f - Over, W * 0.5f + Over, D * 0.5f - T * 0.5f, false);
+			}
+			Coping(-D * 0.5f + T + Over, D * 0.5f - T - Over, -W * 0.5f + T * 0.5f, true);
+			Coping(-D * 0.5f + T + Over, D * 0.5f - T - Over, W * 0.5f - T * 0.5f, true);
+		}
 		if (!Spec.bEnterable)
 		{
 			break;
@@ -3504,7 +3616,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			// frame's Y is the building's -X): a wall against a neighbour is a gable end in the one, an eave in the other.
 			const bool bAlongDepth = Spec.bRidgeAlongDepth;
 			PitchedRoof(Kit, RoofFrame, Length, Span, Top, Spec.RoofPitch, RoofLook, Spec.Wall, T, !bAlongDepth && Spec.bFlushLeft, !bAlongDepth && Spec.bFlushRight,
-				bAlongDepth && Spec.bFlushRight, bAlongDepth && Spec.bFlushLeft);
+				bAlongDepth && Spec.bFlushRight, bAlongDepth && Spec.bFlushLeft, Spec.Trim);
 			RidgeHeight = Span * 0.5f * FMath::Tan(FMath::DegreesToRadians(Spec.RoofPitch));
 		}
 		else
@@ -3520,10 +3632,10 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			UMaterialInterface* WallMaterial = Kit.Art.Surface(Spec.Wall);
 			for (const float SideSign : { -1.f, 1.f })
 			{
-				Kit.Box(RoofFrame, RoofLook, FVector(0.f, SideSign * (Half - Lower * 0.5f + 12.f), Top + LowerRise * 0.5f), FVector(Length + 60.f, LowerLength + 30.f, 10.f),
-					FQuat(FVector::ForwardVector, -SideSign * FMath::DegreesToRadians(62.f)));
-				Kit.Box(RoofFrame, RoofLook, FVector(0.f, SideSign * (Half - Lower) * 0.5f, Top + LowerRise + UpperRise * 0.5f + 4.f), FVector(Length + 60.f, UpperLength + 14.f, 10.f),
-					FQuat(FVector::ForwardVector, -SideSign * FMath::DegreesToRadians(Spec.RoofPitch)));
+				RoofPanel(Kit, RoofFrame, RoofLook, FVector(0.f, SideSign * (Half - Lower * 0.5f + 12.f), Top + LowerRise * 0.5f), FVector(Length + 60.f, LowerLength + 30.f, 10.f),
+					-SideSign * FMath::DegreesToRadians(62.f));
+				RoofPanel(Kit, RoofFrame, RoofLook, FVector(0.f, SideSign * (Half - Lower) * 0.5f, Top + LowerRise + UpperRise * 0.5f + 4.f), FVector(Length + 60.f, UpperLength + 14.f, 10.f),
+					-SideSign * FMath::DegreesToRadians(Spec.RoofPitch));
 			}
 			for (const float EndSign : { -1.f, 1.f })
 			{
@@ -3537,7 +3649,16 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				Kit.Mesh(EMapMesh::Prism, FTransform(RoofFrame.Rotation(), RoofFrame.World(FVector(X, 0.f, Top + LowerRise)), FVector(T / 100.f, 2.f * (Half - Lower) / 100.f, UpperRise / 100.f)),
 					EMapCollision::Block, EMapCull::Building, WallMaterial);
 			}
-			Kit.Box(RoofFrame, RoofLook, FVector(0.f, 0.f, Top + LowerRise + UpperRise + 8.f), FVector(Length + 60.f, 26.f, 14.f));
+			const FRoofCover Cover = CoverOf(Kit, RoofLook);
+			if (Cover.IsLaid())
+			{
+				const float UpperPitch = FMath::DegreesToRadians(Spec.RoofPitch);
+				RidgeTiles(Kit, RoofFrame, Cover, -Length * 0.5f - 30.f, Length * 0.5f + 30.f, Top + LowerRise + UpperRise + 4.f + 5.f / FMath::Cos(UpperPitch), UpperPitch);
+			}
+			else
+			{
+				Kit.Box(RoofFrame, RoofLook, FVector(0.f, 0.f, Top + LowerRise + UpperRise + 8.f), FVector(Length + 60.f, 26.f, 14.f));
+			}
 			RidgeHeight = LowerRise + UpperRise;
 		}
 		// Chimneys at the ends of the ridge, standing a little clear of it, with a capping slab: they rise from the
@@ -3547,7 +3668,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			const float X = (Chimney == 0 ? 1.f : -1.f) * (Length * 0.5f - 90.f);
 			const float Height = RidgeHeight + 130.f;
 			Kit.Box(RoofFrame, EMapSurface::BrickRed, FVector(X, Span * 0.12f, Top + 2.f + Height * 0.5f), FVector(70.f, 70.f, Height));
-			Kit.Box(RoofFrame, EMapSurface::ConcreteDark, FVector(X, Span * 0.12f, Top + Height + 8.f), FVector(90.f, 90.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			Kit.Mesh(EMapMesh::ChimneyTop, FTransform(RoofFrame.Rotation(), RoofFrame.World(FVector(X, Span * 0.12f, Top + 2.f + Height))), EMapCollision::None, EMapCull::Prop);
 		}
 		break;
 	}
@@ -3561,7 +3682,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		// stops flush over a side wall that stands against a neighbour.
 		const float MinX = -W * 0.5f - (Spec.bFlushLeft ? 0.f : Overhang);
 		const float MaxX = W * 0.5f + (Spec.bFlushRight ? 0.f : Overhang);
-		Kit.Box(Frame, Spec.Roof, FVector((MinX + MaxX) * 0.5f, 0.f, Top + Rise * 0.5f + 4.f), FVector(MaxX - MinX, PanelLength, 8.f), FQuat(FVector::ForwardVector, -Pitch));
+		RoofPanel(Kit, Frame, Spec.Roof, FVector((MinX + MaxX) * 0.5f, 0.f, Top + Rise * 0.5f + 4.f), FVector(MaxX - MinX, PanelLength, 8.f), -Pitch);
 		// The raised front wall fills up to the roof's high edge, and a wedge on each side wall closes the gap under
 		// the slope, so no daylight shows between the walls and the roof.
 		Kit.Box(Frame, Spec.Wall, FVector(0.f, -D * 0.5f + T * 0.5f, Top + Rise * 0.5f), FVector(W, T, Rise));
@@ -3783,16 +3904,74 @@ void IronveilMapBuild::FurnitureCrates(FIronveilMapKit& Kit, const FMapFrame& At
 	PlaceFurniture(Kit, At, EMapMesh::Crate, FVector(-2.f, 0.f, 55.f), FVector::OneVector, nullptr, 90.f + Skew * 1.5f);
 }
 
-void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThicknessCm,
-	bool bFlushMinX, bool bFlushMaxX, bool bFlushMinY, bool bFlushMaxY)
+void IronveilMapBuild::RoofPanel(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSurface Look, const FVector& LocalCenter, const FVector& Size, float Angle, EMapCollision Collision,
+	EMapCull Cull)
 {
+	using namespace IronveilMapKitDetail;
+	const FQuat Pitch(FVector::ForwardVector, Angle);
+	const FRoofCover Cover = CoverOf(Kit, Look);
+	if (!Cover.IsLaid())
+	{
+		Kit.Box(Frame, Look, LocalCenter, Size, Pitch, Collision, Cull);
+		return;
+	}
+	// The deck the courses are laid on: sawn boards seen from under the eaves; under tin, the sheets' own undersides.
+	Kit.Box(Frame, Cover.bTin ? Look : EMapSurface::WoodDark, LocalCenter, Size, Pitch, Collision, Cull);
+	// In the courses' own frame +Y runs down the slope (to the panel's +Y when it is turned the negative way about X)
+	// and +Z off the deck's top.
+	const FQuat Down = Angle <= 0.f ? Pitch : Pitch * FQuat(FVector::UpVector, PI);
+	// The lowest course's lip stands past the deck's low edge, and every course's ends past the deck's ends, as tiles
+	// overhang the barge boards and fascias they are laid over.
+	constexpr float LipPast = 6.f;
+	constexpr float EndsPast = 3.f;
+	const float Run = Size.Y + LipPast;
+	const int32 Courses = FMath::Max(1, FMath::CeilToInt(Run / Cover.Gauge));
+	const EMapCull CourseCull = Size.X > 2500.f && Cull == EMapCull::Building ? EMapCull::Never : Cull;
+	if (Cover.bTin)
+	{
+		// Sheets in rows of equal length down the roof, each row's lower end riding over the next one's top, sheets
+		// side by side across it (stretched a little to fill it), lifted off the deck so their troughs never touch it.
+		const float RowLength = Run / Courses;
+		const float Across = Size.X + 2.f * EndsPast;
+		const int32 Columns = FMath::Max(1, FMath::RoundToInt(Across / IronveilMapProps::TinSheetWidth));
+		const float Width = Across / Columns;
+		for (int32 Row = 0; Row < Courses; ++Row)
+		{
+			const float LipY = Size.Y * 0.5f + LipPast - Row * RowLength;
+			for (int32 Column = 0; Column < Columns; ++Column)
+			{
+				const FVector Local = LocalCenter + Down.RotateVector(FVector(-Across * 0.5f + (Column + 0.5f) * Width, LipY - RowLength, Size.Z * 0.5f + 0.3f));
+				Kit.Mesh(Cover.Course, FTransform(Frame.Rotation(Down), Frame.World(Local), FVector(Width / IronveilMapProps::TinSheetWidth, RowLength / 100.f, 1.f)),
+					EMapCollision::None, CourseCull, Cover.Material);
+			}
+		}
+		return;
+	}
+	for (int32 Course = 0; Course < Courses; ++Course)
+	{
+		// Up from the lowest lip: this course's lip and its upper edge, the top one cut short at the deck's high edge.
+		const float LipY = Size.Y * 0.5f + LipPast - Course * Cover.Gauge;
+		const float CourseLength = FMath::Min(Cover.Gauge, Run - Course * Cover.Gauge);
+		const FVector Local = LocalCenter + Down.RotateVector(FVector(0.f, LipY - CourseLength, Size.Z * 0.5f));
+		Kit.Mesh(Cover.Course, FTransform(Frame.Rotation(Down), Frame.World(Local), FVector((Size.X + 2.f * EndsPast) / 100.f, CourseLength / Cover.Gauge, 1.f)), EMapCollision::None,
+			CourseCull);
+	}
+}
+
+void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame, float Length, float Span, float Top, float PitchDegrees, EMapSurface RoofLook, EMapSurface WallLook, float WallThicknessCm,
+	bool bFlushMinX, bool bFlushMaxX, bool bFlushMinY, bool bFlushMaxY, EMapSurface TrimLook, bool bGutters)
+{
+	using namespace IronveilMapKitDetail;
 	constexpr float Overhang = 45.f;
 	constexpr float PanelThickness = 12.f;
 	const float Pitch = FMath::DegreesToRadians(PitchDegrees);
 	const float Rise = Span * 0.5f * FMath::Tan(Pitch);
+	const FRoofCover Cover = CoverOf(Kit, RoofLook);
 	// Along the ridge the roof overhangs both gable ends, but stops flush where a neighbour stands against one.
 	const float MinX = -Length * 0.5f - (bFlushMinX ? 0.f : Overhang);
 	const float MaxX = Length * 0.5f + (bFlushMaxX ? 0.f : Overhang);
+	// Where each pitch's deck top meets the ridge line over the middle.
+	const float RidgeTop = Top + Rise + PanelThickness * 0.5f + PanelThickness * 0.5f / FMath::Cos(Pitch);
 	for (const float SideSign : { -1.f, 1.f })
 	{
 		// Each slope's top edge meets the ridge over the middle; the eaves hang Overhang past the wall (or end over
@@ -3801,9 +3980,66 @@ void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame,
 		const float Half = Span * 0.5f + (bFlush ? 0.f : Overhang);
 		const float PanelLength = Half / FMath::Cos(Pitch);
 		const FVector Center((MinX + MaxX) * 0.5f, SideSign * Half * 0.5f, Top + Rise - Half * 0.5f * FMath::Tan(Pitch) + PanelThickness * 0.5f);
-		Kit.Box(Frame, RoofLook, Center, FVector(MaxX - MinX, PanelLength + 6.f, PanelThickness), FQuat(FVector::ForwardVector, -SideSign * Pitch));
+		RoofPanel(Kit, Frame, RoofLook, Center, FVector(MaxX - MinX, PanelLength + 6.f, PanelThickness), -SideSign * Pitch);
+		if (!Cover.IsLaid())
+		{
+			continue;
+		}
+		// The deck's top at its eave, out from the ridge line and down it.
+		const float EaveOut = Half + PanelThickness * 0.5f * FMath::Sin(Pitch) + 3.f * FMath::Cos(Pitch);
+		const float EaveTop = RidgeTop - EaveOut * FMath::Tan(Pitch);
+		// Barge boards under the courses' ends along each verge that stands free, eave to ridge.
+		const float SlopeLength = EaveOut / FMath::Cos(Pitch);
+		const FVector Normal(0.f, SideSign * FMath::Sin(Pitch), FMath::Cos(Pitch));
+		for (const float EndSign : { -1.f, 1.f })
+		{
+			if (EndSign < 0.f ? bFlushMinX : bFlushMaxX)
+			{
+				continue;
+			}
+			const FVector OnDeck((EndSign < 0.f ? MinX : MaxX) - EndSign * 2.f, SideSign * EaveOut * 0.5f, (RidgeTop + EaveTop) * 0.5f);
+			Kit.Box(Frame, TrimLook, OnDeck - Normal * 12.f, FVector(4.f, SlopeLength, 24.f), FQuat(FVector::ForwardVector, -SideSign * Pitch), EMapCollision::None, EMapCull::Prop);
+		}
+		if (bFlush)
+		{
+			continue;
+		}
+		// A fascia along the eave, the gutter hung under the courses' lips in front of it, and a downpipe from one end
+		// of it down the wall: white under clay tiles, black under slates.
+		const float MidX = (MinX + MaxX) * 0.5f;
+		Kit.Box(Frame, TrimLook, FVector(MidX, SideSign * (EaveOut + 1.5f), EaveTop - 10.f), FVector(MaxX - MinX, 3.f, 22.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		if (!bGutters || Cover.bTin)
+		{
+			continue;
+		}
+		const EMapSurface PipeLook = Cover.bSlate ? EMapSurface::PaintBlack : EMapSurface::PaintWhite;
+		const float GutterY = SideSign * (EaveOut + 3.f + 6.5f);
+		const float GutterTop = EaveTop - 4.f;
+		Kit.Mesh(EMapMesh::Gutter, FTransform(Frame.Rotation(FQuat(FVector::UpVector, SideSign < 0.f ? PI : 0.f)), Frame.World(FVector(MidX, GutterY, GutterTop)),
+			FVector((MaxX - MinX - 10.f) / 100.f, 1.f, 1.f)), EMapCollision::None, EMapCull::Prop, Cover.bSlate ? Kit.Art.Surface(EMapSurface::PaintBlack) : nullptr);
+		// Each side's downpipe at the other end from the opposite side's, beside the corner.
+		const float PipeX = SideSign * (Length * 0.5f - 18.f);
+		const float WallY = SideSign * (Span * 0.5f + 6.f);
+		const float NeckTop = GutterTop - 10.f;
+		const float NeckBottom = NeckTop - 30.f;
+		auto Pipe = [&](const FVector& From, const FVector& To)
+		{
+			const FVector Along = To - From;
+			Kit.Cylinder(PipeLook, Frame.World((From + To) * 0.5f), 7.f, Along.Size(), Frame.Rotation(FQuat::FindBetweenNormals(FVector::UpVector, Along.GetSafeNormal())),
+				EMapCollision::None, EMapCull::Prop);
+		};
+		Pipe(FVector(PipeX, GutterY, GutterTop - 4.f), FVector(PipeX, GutterY, NeckTop));
+		Pipe(FVector(PipeX, GutterY, NeckTop), FVector(PipeX, WallY, NeckBottom));
+		Pipe(FVector(PipeX, WallY, NeckBottom), FVector(PipeX, WallY, -20.f));
 	}
-	Kit.Box(Frame, RoofLook, FVector((MinX + MaxX) * 0.5f, 0.f, Top + Rise + PanelThickness), FVector(MaxX - MinX, 26.f, 16.f));
+	if (Cover.IsLaid())
+	{
+		RidgeTiles(Kit, Frame, Cover, MinX, MaxX, RidgeTop, Pitch);
+	}
+	else
+	{
+		Kit.Box(Frame, RoofLook, FVector((MinX + MaxX) * 0.5f, 0.f, Top + Rise + PanelThickness), FVector(MaxX - MinX, 26.f, 16.f));
+	}
 	// The gable ends: solid triangles as thick as the wall, in the wall's own look.
 	UMaterialInterface* WallMaterial = Kit.Art.Surface(WallLook);
 	for (const float EndSign : { -1.f, 1.f })
@@ -3867,7 +4103,7 @@ float IronveilMapBuild::OpenShed(FIronveilMapKit& Kit, const FVector2D& CenterMe
 	}
 	// The sheet: turned the negative way about X it falls toward +Y, the back; a fascia board along its front edge.
 	const float PanelLength = (Depth + 90.f) / FMath::Cos(Pitch);
-	Kit.Box(Frame, Roof, FVector(0.f, 0.f, (FrontTop + Height) * 0.5f + 28.f), FVector(Width + 70.f, PanelLength, 5.f), FQuat(FVector::ForwardVector, -Pitch), EMapCollision::Block, EMapCull::Prop);
+	RoofPanel(Kit, Frame, Roof, FVector(0.f, 0.f, (FrontTop + Height) * 0.5f + 28.f), FVector(Width + 70.f, PanelLength, 5.f), -Pitch, EMapCollision::Block, EMapCull::Prop);
 	Kit.Box(Frame, Posts, FVector(0.f, -Depth * 0.5f - 46.f, FrontTop + 24.f), FVector(Width + 74.f, 4.f, 20.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
 
 	// The use's screens and fittings, kept to the back half so the open front stays clear.

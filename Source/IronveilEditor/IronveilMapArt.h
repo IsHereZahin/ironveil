@@ -213,6 +213,40 @@ enum class EMapMesh : uint8
 	Sandbag,
 	/** The village's hand pump on its concrete apron (1.6 m square), the apron's top on the origin, its spout to -Y. */
 	HandPump,
+	/**
+	 * The roofs' and walls' modelled parts (IronveilMapProps), each 100 cm along X centred on the origin and stretched
+	 * along X to fit its run. One course of a tiled roof (clay tiles or slates) as laid on its deck: its upper edge on
+	 * the origin, the course running down to +Y for its gauge (IronveilMapProps::TileGauge or SlateGauge) to its lower
+	 * edge, which stands proud of the deck (+Z) as each course's lip stands over the one below; M_BD_Roof's instances
+	 * draw its tiles at their true width however far it is stretched.
+	 */
+	RoofCourseTile,
+	RoofCourseSlate,
+	/** Half-round ridge tiles bedded in mortar along a ridge on the origin, the mortar running down into both pitches. */
+	RidgeTile,
+	RidgeSlate,
+	/**
+	 * One corrugated tin sheet (IronveilMapProps::TinSheetWidth across X centred on the origin, 1 m down +Y from its
+	 * upper end on the origin, stretched to its length), its lower end lifted to ride over the sheet below; and the bent
+	 * flashing capping a tin ridge on the origin, its flaps falling 20 degrees either side (stretched up for a steeper
+	 * pitch). M_BD_Roof's tin instances paint them, one per tin look.
+	 */
+	TinSheet,
+	TinRidge,
+	/** A half-round gutter hung along an eave, its top rim on the origin, its back (against the fascia) to -Y. */
+	Gutter,
+	/**
+	 * The top of a brick chimney 70 cm square, set on the stack's top at the origin: a corbelled course, a concrete cap
+	 * with its sloped top and two clay pots.
+	 */
+	ChimneyTop,
+	/** A parapet's coping: a concrete capping over a wall 20 cm thick, its foot on the origin, sloped and throated both sides. */
+	Coping,
+	/**
+	 * A moulded band along a wall at a floor line: from the wall's face (Y = 0) out to -Y, centred on the origin's
+	 * height, with a sloped top shedding the rain and a throated drip under it.
+	 */
+	Cornice,
 	Count
 };
 
@@ -247,6 +281,13 @@ namespace IronveilMapArt
 		UMaterialInterface* Foliage = nullptr;
 		/** The ground cover clumps, one per IronveilMapFoliage::ECover. */
 		TArray<UStaticMesh*> GroundCover;
+		/** M_BD_Roof's instances: one course of clay tiles or of slates, and ridge tiles in clay and in grey. */
+		UMaterialInterface* TileCourses = nullptr;
+		UMaterialInterface* SlateCourses = nullptr;
+		UMaterialInterface* ClayRidge = nullptr;
+		UMaterialInterface* SlateRidge = nullptr;
+		/** M_BD_Roof's instances painting the tin sheets, by tin look (EMapSurface::TinBlue and the others). */
+		TMap<EMapSurface, UMaterialInterface*> TinSheets;
 
 		UMaterialInterface* Surface(EMapSurface Look) const { return Surfaces[static_cast<int32>(Look)]; }
 		UStaticMesh* Mesh(EMapMesh Kind) const { return Meshes[static_cast<int32>(Kind)]; }

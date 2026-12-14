@@ -48,6 +48,11 @@ public:
 	/** The object's origin in the world (for an instanced mesh, the instance's), for the vertex shader. */
 	FPin ObjectPosition();
 	/**
+	 * A direction in the mesh's own space turned and scaled into the world's (for an instanced mesh, by the instance's
+	 * transform), so its length is the mesh's scale along it. For the vertex shader (customized UVs).
+	 */
+	FPin LocalToWorldVector(const FPin& Direction);
+	/**
 	 * A value code sets per primitive (UPrimitiveComponent::SetCustomPrimitiveDataFloat at Index), with no draw call or
 	 * material instance of its own; 0 where it is never set.
 	 */

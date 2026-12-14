@@ -38,6 +38,7 @@
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionTime.h"
+#include "Materials/MaterialExpressionTransform.h"
 #include "Materials/MaterialExpressionTwoSidedSign.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
@@ -150,6 +151,15 @@ FIronveilMaterialPin FIronveilMaterialGraph::CameraPosition() { return { New<UMa
 FIronveilMaterialPin FIronveilMaterialGraph::ObjectPosition() { return { New<UMaterialExpressionObjectPositionWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::Time() { return { New<UMaterialExpressionTime>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::PerInstanceRandom() { return { New<UMaterialExpressionPerInstanceRandom>() }; }
+
+FIronveilMaterialPin FIronveilMaterialGraph::LocalToWorldVector(const FPin& Direction)
+{
+	auto* Node = New<UMaterialExpressionTransform>();
+	Node->Input.Connect(Direction.Output, Direction.Expression);
+	Node->TransformSourceType = TRANSFORMSOURCE_Local;
+	Node->TransformType = TRANSFORM_World;
+	return { Node };
+}
 
 FIronveilMaterialPin FIronveilMaterialGraph::CustomData(FName Name, int32 Index)
 {

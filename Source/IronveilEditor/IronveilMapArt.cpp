@@ -252,6 +252,147 @@ namespace
 		return FLinearColor(Shade, Shade * 1.04f, Shade * 1.12f);
 	}
 
+	/**
+	 * 2 m along one course of clay tiles (M_BD_Roof: U along the course, V from its upper edge down to its lip): eight
+	 * tiles side by side, each cambered across and a little different in colour, one in a few fired darker, a dark joint
+	 * between them widening where their lower corners are rounded off, grime gathered toward the lower edge where the
+	 * rain runs off, and a few pale spots of lichen.
+	 */
+	FLinearColor TileCoursePixel(float U, float V)
+	{
+		constexpr int32 Across = 8;
+		const float ColumnF = U * Across;
+		const int32 Column = FMath::FloorToInt(ColumnF) % Across;
+		const float In = ColumnF - FMath::FloorToInt(ColumnF);
+		const float Edge = FMath::Min(In, 1.f - In);
+		const float Corner = FMath::Max(0.f, (V - 0.88f) / 0.12f);
+		const float JointWidth = 0.02f + 0.1f * Corner * Corner;
+		const float Body = FMath::SmoothStep(JointWidth, JointWidth + 0.025f, Edge);
+		const float Camber = 0.82f + 0.18f * FMath::Sin(PI * In);
+		// The texture is 2 m across but one course (32 cm) down, so noise takes about six times the cells across as down
+		// to come out round.
+		FLinearColor Clay = Mix(FLinearColor(0.44f, 0.15f, 0.06f), FLinearColor(0.6f, 0.25f, 0.1f), Hash2(Column, 0, 301));
+		if (Hash2(Column, 1, 302) > 0.78f)
+		{
+			Clay = Mix(Clay, FLinearColor(0.3f, 0.11f, 0.055f), 0.7f);
+		}
+		const float Grain = StreakNoise(U, V, 128, 20, 303);
+		const float Grime = FMath::SmoothStep(0.5f, 1.f, V) * (0.4f + 0.6f * StreakNoise(U, V, 64, 4, 304));
+		const float Shaded = FMath::Lerp(0.82f, 1.f, FMath::SmoothStep(0.f, 0.2f, V));
+		FLinearColor Tile = Clay * Camber * Shaded * (0.86f + 0.28f * Grain) * (1.f - 0.3f * Grime);
+		const float Patches = 0.6f * StreakNoise(U, V, 32, 4, 305) + 0.4f * StreakNoise(U, V, 64, 8, 306);
+		const float Lichen = FMath::SmoothStep(0.73f, 0.79f, Patches);
+		Tile = Mix(Tile, FLinearColor(0.25f, 0.23f, 0.15f) * (0.85f + 0.3f * Grain), Lichen * 0.45f);
+		return Mix(FLinearColor(0.07f, 0.045f, 0.035f), Tile, Body);
+	}
+
+	/**
+	 * 2 m along one course of slates (as TileCoursePixel): seven slates of uneven widths with a fine dark joint between,
+	 * each its own blue-grey (one in a few purple), split along its cleavage in faint streaks running down it, and its
+	 * lower edge dressed rough and a shade darker.
+	 */
+	FLinearColor SlateCoursePixel(float U, float V)
+	{
+		constexpr int32 Count = 7;
+		// Each joint is moved a little off the even spacing, the same way every time round, so the course repeats.
+		const auto JointAt = [](int32 Index)
+		{
+			const int32 Wrapped = ((Index % Count) + Count) % Count;
+			return (Index + 0.32f * (Hash2(Wrapped, 0, 311) - 0.5f)) / Count;
+		};
+		int32 Slate = FMath::FloorToInt(U * Count);
+		if (U < JointAt(Slate))
+		{
+			--Slate;
+		}
+		else if (U >= JointAt(Slate + 1))
+		{
+			++Slate;
+		}
+		const int32 Id = ((Slate % Count) + Count) % Count;
+		const float Edge = FMath::Min(U - JointAt(Slate), JointAt(Slate + 1) - U) * Count;
+		const float Body = FMath::SmoothStep(0.012f, 0.03f, Edge);
+		FLinearColor Stone = Mix(FLinearColor(0.12f, 0.13f, 0.145f), FLinearColor(0.19f, 0.2f, 0.215f), Hash2(Id, 1, 312));
+		if (Hash2(Id, 2, 313) > 0.85f)
+		{
+			Stone = Mix(Stone, FLinearColor(0.18f, 0.155f, 0.175f), 0.5f);
+		}
+		const float Cleave = StreakNoise(U, V, 128, 4, 314);
+		const float Grain = StreakNoise(U, V, 256, 30, 315);
+		const float Rough = 0.955f - 0.035f * TileNoise(U * 96.f, 0.5f, 96, 316);
+		const float Dressed = V > Rough ? 0.7f : 1.f;
+		const float Shaded = FMath::Lerp(0.8f, 1.f, FMath::SmoothStep(0.f, 0.2f, V));
+		const FLinearColor Face = Stone * (0.86f + 0.2f * Cleave) * (0.92f + 0.16f * Grain) * Dressed * Shaded;
+		return Mix(FLinearColor(0.025f, 0.028f, 0.032f), Face, Body);
+	}
+
+	/**
+	 * 1.6 m of half-round ridge tiles (M_BD_Roof: U along the ridge, V round it, its first and last tenth the mortar
+	 * they are bedded in): four tiles, each a little different, mortar pointed into the joint where each overlaps the
+	 * next and a shadow under the overlap; clay, or the dark grey laid on a slate roof.
+	 */
+	FLinearColor RidgePixel(float U, float V, bool bSlate)
+	{
+		const float Grain = TileNoise(U * 160.f, V * 40.f, 160, 321);
+		const FLinearColor Mortar = FLinearColor(0.5f, 0.48f, 0.45f) * (0.8f + 0.35f * TileNoise(U * 80.f, V * 20.f, 80, 322));
+		if (V < 0.1f || V > 0.9f)
+		{
+			return Mortar;
+		}
+		constexpr int32 Across = 4;
+		const float ColumnF = U * Across;
+		const int32 Column = FMath::FloorToInt(ColumnF) % Across;
+		const float In = ColumnF - FMath::FloorToInt(ColumnF);
+		const float Tone = Hash2(Column, 0, 323);
+		const FLinearColor Base = bSlate ? Mix(FLinearColor(0.13f, 0.135f, 0.15f), FLinearColor(0.19f, 0.19f, 0.21f), Tone)
+			: Mix(FLinearColor(0.48f, 0.18f, 0.08f), FLinearColor(0.6f, 0.27f, 0.12f), Tone);
+		const float Shadow = 0.78f + 0.22f * FMath::SmoothStep(0.04f, 0.16f, In);
+		const float Joint = 1.f - FMath::SmoothStep(0.02f, 0.05f, In);
+		return Mix(Base * Shadow * (0.86f + 0.28f * Grain), Mortar, Joint);
+	}
+
+	/**
+	 * One painted corrugated sheet, for M_BD_Roof's tin (U across its 90 cm, V down its length; the corrugations are
+	 * modelled): chalky, patchy paint, which the material tints (alpha 1); rows of nail heads near both ends, rust bled
+	 * down from the upper row's, rust gathered along the lower edge and in patches, and dirt run down in streaks, left
+	 * bare of the tint (alpha 0).
+	 */
+	FLinearColor TinSheetPixel(float U, float V)
+	{
+		const float Chalk = 0.8f + 0.25f * TileFbm(U, V, 4, 4, 331);
+		const float Dirt = StreakNoise(U, V, 24, 2, 332);
+		// A nail through every second crest, 15 cm apart, in a row 6% in from each end of a sheet about 2 m long.
+		const float NailF = U * 6.f;
+		const int32 NailIndex = FMath::FloorToInt(NailF) % 6;
+		const float Across = (NailF - FMath::FloorToInt(NailF) - 0.5f) * 15.f;
+		float Head = 0.f;
+		for (const float Row : { 0.06f, 0.94f })
+		{
+			const float Distance = FMath::Sqrt(Across * Across + FMath::Square((V - Row) * 200.f));
+			Head = FMath::Max(Head, 1.f - FMath::SmoothStep(0.25f, 0.45f, Distance));
+		}
+		// Rust bleeds in a thin run from one or two of the upper row's nails, each its own way down: a few, so a long
+		// roof's rows of sheets never line up in a pattern.
+		const float Bleeds = Hash2(NailIndex, 1, 336) > 0.72f ? 1.f : 0.f;
+		const float Reach = 0.05f + 0.15f * Hash2(NailIndex, 0, 333);
+		const float Bleed = Bleeds * (1.f - FMath::SmoothStep(0.15f, 0.7f, FMath::Abs(Across))) * FMath::SmoothStep(0.06f, 0.08f, V) * (1.f - FMath::SmoothStep(0.06f + Reach * 0.4f, 0.06f + Reach, V));
+		const float Edge = FMath::SmoothStep(0.94f, 1.f, V) * (0.15f + 0.3f * StreakNoise(U, V, 32, 4, 334));
+		const float Patch = FMath::SmoothStep(0.72f, 0.77f, TileFbm(U, V, 3, 4, 335));
+		// Patches only faintly: every sheet of a row has them at the same height, so strong ones would line up.
+		const float Rust = FMath::Clamp(FMath::Max3(Bleed * 0.4f, Edge, Patch * 0.14f), 0.f, 1.f);
+		const float Paint = Chalk * (0.9f + 0.12f * Dirt);
+		const FLinearColor Bare = Mix(Mix(FLinearColor(0.2f, 0.08f, 0.03f), FLinearColor(0.36f, 0.16f, 0.06f), Dirt), FLinearColor(0.42f, 0.42f, 0.42f), Head);
+		const float BareShare = FMath::Max(Rust, Head * 0.6f);
+		// The material gives RGB * Lerp(1, Tint, A), so a part-rusted texel stores the sum of its tinted paint and its
+		// bare rust with the paint's share of the brightness as alpha: then it tints only the paint, never the rust, and
+		// a faint stain darkens toward rust instead of fading to untinted grey.
+		const float PaintPart = (1.f - BareShare) * Paint;
+		const float BarePart = BareShare * Bare.GetLuminance();
+		FLinearColor Out = FLinearColor(PaintPart, PaintPart, PaintPart) + Bare * BareShare;
+		Out.A = PaintPart / FMath::Max(PaintPart + BarePart, 1e-4f);
+		return Out;
+	}
+
 	/** 2 m: lime plaster, near white (the material tints it), mottled and streaked with damp. */
 	FLinearColor PlasterPixel(float U, float V)
 	{
@@ -272,11 +413,14 @@ namespace
 		return FLinearColor(Shade, Shade, Shade * 0.98f);
 	}
 
-	/** 1 m: corrugated sheet (13 waves) with rust stains; tinted per roof. */
+	/**
+	 * 1 m: corrugated sheet (13 waves), tinted per wall, with faint rust run down a few of its troughs: runs, not spots,
+	 * as a tile that repeats every metre would set spots out in a grid.
+	 */
 	FLinearColor TinPixel(float U, float V)
 	{
 		const float Wave = 0.5f + 0.5f * FMath::Cos(U * 13.f * 2.f * PI);
-		const float Stain = FMath::SmoothStep(0.55f, 0.85f, TileFbm(U * 0.5f, V, 3, 4, 91));
+		const float Stain = FMath::SmoothStep(0.62f, 0.95f, StreakNoise(U, V, 26, 2, 91)) * 0.35f;
 		const float Shade = 0.62f + 0.38f * Wave;
 		const FLinearColor Paint(Shade, Shade, Shade);
 		return Mix(Paint, FLinearColor(0.32f, 0.16f, 0.07f) * Shade, Stain);
@@ -483,6 +627,40 @@ namespace
 		const FPin Tinted = Graph.Mul(Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), Shading);
 		Graph.Output(Graph.Mul(Tinted, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
 		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), MP_Roughness);
+		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * M_BD_Roof: a roof's courses and ridge tiles (IronveilMapProps), drawn along the mesh rather than projected. U runs
+	 * along the mesh's X at its true length in the world (the instance's stretch taken out, TileSize to a repeat), so a
+	 * tile keeps its width on a course of any length and lines up with a roof standing at any angle; V comes from the
+	 * mesh (down one course, or round a ridge tile). Each course starts at its own place in the pattern, as tiles are
+	 * laid breaking joint. Worked out per vertex (customized UVs), where the instance's transform is at hand. Times Tint,
+	 * the vertex colours and the macro variation.
+	 */
+	UMaterial* MakeRoofMaterial(UTexture2D* DefaultPattern, UTexture2D* Macro)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_Roof"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		UseOnInstances(Material);
+		Material->NumCustomizedUVs = 1;
+		FGraph Graph(*Material);
+		const FPin MeshUV = Graph.TexCoord(0);
+		const FPin AlongX = Graph.LocalToWorldVector(Graph.Color(FLinearColor(1.f, 0.f, 0.f)));
+		const FPin Stretch = Graph.Power(Graph.Dot(AlongX, AlongX), 0.5f);
+		const FPin Length = Graph.Mul(Graph.Mul(Graph.Mask(MeshUV, true, false), Stretch), Graph.Scalar(100.f));
+		const FPin Along = Graph.Add(Graph.Div(Length, Graph.ScalarParameter(TEXT("TileSize"), 200.f)), Graph.Mul(Graph.PerInstanceRandom(), Graph.Scalar(7.37f)));
+		Graph.Output(Graph.Append(Along, Graph.Mask(MeshUV, false, true)), MP_CustomizedUVs0);
+		// The tint paints where the pattern's alpha says (a tin sheet's paint, not its rust); every piece a shade apart.
+		const FPin Pattern = Graph.TextureParameter(TEXT("Pattern"), DefaultPattern, Graph.TexCoord(0));
+		const FPin Painted = Graph.Lerp(Pattern, Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), FPin{ Pattern.Expression, 4 });
+		const FPin Shading = Graph.Mul(Graph.Mask(Graph.VertexColor(), true, true, true), Graph.Lerp(Graph.Scalar(0.94f), Graph.Scalar(1.06f), Graph.PerInstanceRandom()));
+		Graph.Output(Graph.Mul(Graph.Mul(Painted, Shading), Graph.MacroVariation(Macro, 0.1f)), MP_BaseColor);
+		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.8f), MP_Roughness);
 		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
 	}
@@ -1634,13 +1812,18 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* RoofTileTurned = SaveTexture(TEXT("T_BD_RoofTileTurned"), Size, Draw(Size, [](float U, float V) { return RoofTilePixel(U, V, true); }), true, false, true);
 	UTexture2D* Slate = SaveTexture(TEXT("T_BD_Slate"), Size, Draw(Size, [](float U, float V) { return SlatePixel(U, V, false); }), true, false, true);
 	UTexture2D* SlateTurned = SaveTexture(TEXT("T_BD_SlateTurned"), Size, Draw(Size, [](float U, float V) { return SlatePixel(U, V, true); }), true, false, true);
+	UTexture2D* TileCourse = SaveTexture(TEXT("T_BD_TileCourse"), Size, Draw(Size, TileCoursePixel), true, false, true);
+	UTexture2D* SlateCourse = SaveTexture(TEXT("T_BD_SlateCourse"), Size, Draw(Size, SlateCoursePixel), true, false, true);
+	UTexture2D* ClayRidge = SaveTexture(TEXT("T_BD_RidgeClay"), Size, Draw(Size, [](float U, float V) { return RidgePixel(U, V, false); }), true, false, true);
+	UTexture2D* SlateRidge = SaveTexture(TEXT("T_BD_RidgeSlate"), Size, Draw(Size, [](float U, float V) { return RidgePixel(U, V, true); }), true, false, true);
+	UTexture2D* TinSheet = SaveTexture(TEXT("T_BD_TinSheet"), Size, Draw(Size, TinSheetPixel), true, false, true);
 	UTexture2D* Macro = SaveTexture(TEXT("T_BD_Macro"), 256, Draw(256, MacroPixel), false, false, true);
 	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
 	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Veneer && Asphalt && Container && Macro && WaterNormals
-		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw;
+		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw && TileCourse && SlateCourse && ClayRidge && SlateRidge && TinSheet;
 	if (!bTextures || !WaterMask)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("Bengal Delta art: a texture could not be made."));
@@ -1756,6 +1939,34 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 			return false;
 		}
 		Out.Surfaces[static_cast<int32>(Look.Look)] = Instance;
+	}
+	// The roofs' modelled courses and ridges: patterns drawn in their own colours, so the tint stays white.
+	UMaterial* Roof = MakeRoofMaterial(TileCourse, Macro);
+	if (!Roof)
+	{
+		return false;
+	}
+	Out.TileCourses = MakeSurfaceInstance(Roof, { EMapSurface::RoofTile, TEXT("TileCourses"), TileCourse, FLinearColor::White, 200.f, 0.8f, 0.f });
+	Out.SlateCourses = MakeSurfaceInstance(Roof, { EMapSurface::RoofSlate, TEXT("SlateCourses"), SlateCourse, FLinearColor::White, 200.f, 0.68f, 0.f });
+	Out.ClayRidge = MakeSurfaceInstance(Roof, { EMapSurface::RoofTile, TEXT("ClayRidge"), ClayRidge, FLinearColor::White, 160.f, 0.8f, 0.f });
+	Out.SlateRidge = MakeSurfaceInstance(Roof, { EMapSurface::RoofSlate, TEXT("SlateRidge"), SlateRidge, FLinearColor::White, 160.f, 0.7f, 0.f });
+	if (!Out.TileCourses || !Out.SlateCourses || !Out.ClayRidge || !Out.SlateRidge)
+	{
+		return false;
+	}
+	// A tin roof's sheets in each tin look's paint (the pattern repeating once a sheet).
+	for (const FSurfaceLook& Look : Looks)
+	{
+		if (Look.Pattern == Tin)
+		{
+			const FString Name = FString::Printf(TEXT("TinSheet%s"), Look.Name + 3);
+			UMaterialInterface* Sheet = MakeSurfaceInstance(Roof, { Look.Look, *Name, TinSheet, Look.Tint, IronveilMapProps::TinSheetWidth, Look.Roughness, Look.Metallic });
+			if (!Sheet)
+			{
+				return false;
+			}
+			Out.TinSheets.Add(Look.Look, Sheet);
+		}
 	}
 
 	// Building parts: a unit cube and an upright cylinder, centred, placed scaled as instances.

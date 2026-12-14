@@ -1261,6 +1261,312 @@ namespace IronveilMapPropsDetail
 		Out.Meshes[static_cast<int32>(EMapMesh::HandPump)] = Mesh;
 		return Mesh != nullptr;
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// The roofs' and walls' parts (2026-12-14: roofs were flat boxes with tiles painted on, trims plain boxes).
+
+	/** A point of a cross-section (Y across, Z up): V is the texture's V there; a smooth point rounds the surface through it. */
+	struct FProfilePoint
+	{
+		FVector2f At;
+		float V = 0.5f;
+		bool bSmooth = false;
+	};
+
+	/**
+	 * A cross-section run straight along X from -50 to 50 (stretched along X to fit a run where it is placed): Profile
+	 * goes counter-clockwise round it (Y to the right, Z up), closed back to its first point. Its faces carry U = X / 100
+	 * and the points' V, for M_BD_Roof; normals turn smoothly through the smooth points and break at the others.
+	 */
+	void AddExtrusion(FIronveilMeshBuilder& Mesh, int32 Section, TConstArrayView<FProfilePoint> Profile, FShade Shade)
+	{
+		const int32 Count = Profile.Num();
+		TArray<FVector2f> Normals;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FVector2f Along = Profile[(Index + 1) % Count].At - Profile[Index].At;
+			// Going counter-clockwise, the outside is on the right.
+			Normals.Add(FVector2f(Along.Y, -Along.X).GetSafeNormal());
+		}
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const int32 Next = (Index + 1) % Count;
+			const FVector2f Own = Normals[Index];
+			const FVector2f AtStart = Profile[Index].bSmooth ? (Normals[(Index + Count - 1) % Count] + Own).GetSafeNormal() : Own;
+			const FVector2f AtEnd = Profile[Next].bSmooth ? (Own + Normals[Next]).GetSafeNormal() : Own;
+			int32 Corners[4];
+			for (int32 Corner = 0; Corner < 4; ++Corner)
+			{
+				const bool bEnd = Corner == 1 || Corner == 2;
+				const float X = Corner < 2 ? -50.f : 50.f;
+				const FProfilePoint& Point = Profile[bEnd ? Next : Index];
+				const FVector2f N = bEnd ? AtEnd : AtStart;
+				const FVector3f Position(X, Point.At.X, Point.At.Y);
+				const FVector3f Normal(0.f, N.X, N.Y);
+				Corners[Corner] = Mesh.AddVertex(Position, Normal, Shade(Position, Normal), FVector2f(X / 100.f, Point.V));
+			}
+			Mesh.AddQuad(Section, Corners[0], Corners[1], Corners[2], Corners[3], FVector3f(0.f, Own.X, Own.Y));
+		}
+	}
+
+	/** The ends of an extrusion at X = -50 and 50: Outline filled as a fan from Center, which must see all of it. */
+	void AddExtrusionEnds(FIronveilMeshBuilder& Mesh, int32 Section, TConstArrayView<FVector2f> Outline, const FVector2f& Center, float V, FShade Shade)
+	{
+		for (const float Sign : { -1.f, 1.f })
+		{
+			const FVector3f Normal(Sign, 0.f, 0.f);
+			auto Vertex = [&](const FVector2f& At)
+			{
+				const FVector3f Position(Sign * 50.f, At.X, At.Y);
+				return Mesh.AddVertex(Position, Normal, Shade(Position, Normal), FVector2f(Sign * 0.5f, V));
+			};
+			const int32 Middle = Vertex(Center);
+			for (int32 Index = 0; Index < Outline.Num(); ++Index)
+			{
+				Mesh.AddTriangle(Section, Middle, Vertex(Outline[Index]), Vertex(Outline[(Index + 1) % Outline.Num()]), Normal);
+			}
+		}
+	}
+
+	TArray<FVector2f> OutlineOf(TConstArrayView<FProfilePoint> Profile)
+	{
+		TArray<FVector2f> Out;
+		for (const FProfilePoint& Point : Profile)
+		{
+			Out.Add(Point.At);
+		}
+		return Out;
+	}
+
+	/**
+	 * One course of a tiled roof (EMapMesh::RoofCourseTile and RoofCourseSlate): from its upper edge on the origin down
+	 * to +Y for Gauge, its top rising from just over the deck to Lip over it at the lower edge, which is rounded over
+	 * (near) or chamfered (far) and stands square to the deck. Darker up under the course above and on the lip's face.
+	 */
+	void BuildRoofCourse(FIronveilMeshBuilder& Mesh, float Gauge, float Lip, bool bNear)
+	{
+		const float G = Gauge;
+		const float L = Lip;
+		TArray<FProfilePoint> Profile = { { { 0.f, 0.f }, 0.f }, { { G, 0.f }, 1.f }, { { G, 0.55f * L }, 0.995f, bNear } };
+		if (bNear)
+		{
+			Profile.Append({ { { G - 0.1f * L, 0.86f * L }, 0.985f, true }, { { G - 0.32f * L, L }, 0.97f, true } });
+		}
+		Profile.Append({ { { G - 0.7f * L, 0.98f * L }, 0.955f, bNear }, { { 0.f, 0.12f * L }, 0.f } });
+		const auto Shade = [G, L](const FVector3f& Position, const FVector3f& Normal)
+		{
+			if (Normal.Z < -0.5f)
+			{
+				return AsSeen(Grey(0.45f));
+			}
+			const float Under = FMath::Lerp(0.66f, 1.f, FMath::SmoothStep(0.f, 0.4f * G, Position.Y));
+			const float Face = Normal.Y > 0.7f ? 0.8f : 1.f;
+			return AsSeen(Grey(Under * Face));
+		};
+		AddExtrusion(Mesh, 0, Profile, Shade);
+		AddExtrusionEnds(Mesh, 0, OutlineOf(Profile), FVector2f(0.5f * G, 0.4f * L), 0.5f, Shade);
+	}
+
+	/**
+	 * Half-round ridge tiles (EMapMesh::RidgeTile and RidgeSlate), Radius round the ridge line on the origin, their lower
+	 * edges on the origin's height and bedded in mortar that runs on down into both pitches (the placing sinks it until
+	 * the tiles' edges rest on the courses).
+	 */
+	void BuildRidge(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float Radius = 12.5f;
+		constexpr float Bed = 1.5f;
+		const int32 Steps = bNear ? 10 : 5;
+		TArray<FProfilePoint> Profile = { { { Radius + Bed, -18.f }, 0.f }, { { Radius + Bed, -1.2f }, 0.05f }, { { Radius, 0.f }, 0.1f } };
+		for (int32 Step = 1; Step < Steps; ++Step)
+		{
+			const float Angle = PI * Step / Steps;
+			Profile.Add({ { Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle) }, 0.1f + 0.8f * Step / Steps, true });
+		}
+		Profile.Append({ { { -Radius, 0.f }, 0.9f }, { { -Radius - Bed, -1.2f }, 0.95f }, { { -Radius - Bed, -18.f }, 1.f } });
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal)
+		{
+			return AsSeen(Grey(Position.Z < 0.f ? 0.85f : FMath::Lerp(0.8f, 1.f, FMath::Max(Normal.Z, 0.f))));
+		};
+		AddExtrusion(Mesh, 0, Profile, Shade);
+		AddExtrusionEnds(Mesh, 0, OutlineOf(Profile), FVector2f(0.f, -6.f), 0.5f, Shade);
+	}
+
+	/**
+	 * One corrugated tin sheet (EMapMesh::TinSheet): TinSheetWidth across X, 1 m down +Y from its upper end on the origin,
+	 * twelve corrugations 1.8 cm deep (troughs at its edges, so sheets side by side run on unbroken), its lower end
+	 * lifted TinSheetLift to ride over the top of the sheet below, and that end's wavy edge closed down to the deck.
+	 * Darker down in the troughs, and toward its upper end under the sheet above.
+	 */
+	void BuildTinSheet(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		using IronveilMapProps::TinSheetLift;
+		constexpr float Half = IronveilMapProps::TinSheetWidth * 0.5f;
+		constexpr int32 Corrugations = 12;
+		constexpr float Depth = 1.8f;
+		const float Pitch = 2.f * Half / Corrugations;
+		// Far off, four points a wave: two (crest and trough) would leave every normal pointing straight up and the
+		// sheet shading flat, a step in brightness where the near and far meshes meet on a long roof.
+		const int32 Segments = Corrugations * (bNear ? 6 : 4);
+		TArray<int32> Upper;
+		TArray<int32> Lower;
+		TArray<int32> EdgeTop;
+		TArray<int32> EdgeFoot;
+		for (int32 Step = 0; Step <= Segments; ++Step)
+		{
+			const float X = -Half + 2.f * Half * Step / Segments;
+			const float Phase = 2.f * PI * X / Pitch;
+			const float Z = 0.5f * Depth * (1.f - FMath::Cos(Phase));
+			const float Rise = 0.5f * Depth * 2.f * PI / Pitch * FMath::Sin(Phase);
+			const FVector3f Normal = FVector3f(-Rise, -TinSheetLift / 100.f, 1.f).GetSafeNormal();
+			const float Trough = FMath::Lerp(0.8f, 1.f, Z / Depth);
+			const FVector2f U(X / 100.f, 0.f);
+			Upper.Add(Mesh.AddVertex(FVector3f(X, 0.f, Z), Normal, AsSeen(Grey(Trough * 0.85f)), U));
+			Lower.Add(Mesh.AddVertex(FVector3f(X, 100.f, Z + TinSheetLift), Normal, AsSeen(Grey(Trough)), U + FVector2f(0.f, 1.f)));
+			if (bNear)
+			{
+				EdgeTop.Add(Mesh.AddVertex(FVector3f(X, 100.f, Z + TinSheetLift), FVector3f(0.f, 1.f, 0.f), AsSeen(Grey(0.75f)), U + FVector2f(0.f, 1.f)));
+				EdgeFoot.Add(Mesh.AddVertex(FVector3f(X, 100.f, 0.f), FVector3f(0.f, 1.f, 0.f), AsSeen(Grey(0.3f)), U + FVector2f(0.f, 1.f)));
+			}
+		}
+		for (int32 Step = 0; Step < Segments; ++Step)
+		{
+			Mesh.AddQuad(0, Upper[Step], Upper[Step + 1], Lower[Step + 1], Lower[Step], FVector3f::UpVector);
+			// The lifted end's thin face only shows close up.
+			if (bNear)
+			{
+				Mesh.AddQuad(0, EdgeFoot[Step], EdgeFoot[Step + 1], EdgeTop[Step + 1], EdgeTop[Step], FVector3f(0.f, 1.f, 0.f));
+			}
+		}
+	}
+
+	/** The bent tin flashing over a ridge (EMapMesh::TinRidge): its rounded crest on the origin, a flap falling 20 degrees to either side. */
+	void BuildTinRidge(FIronveilMeshBuilder& Mesh, bool)
+	{
+		const TArray<FProfilePoint> Profile = { { { -16.5f, -6.5f }, 0.f }, { { -3.f, -1.6f }, 0.4f, true }, { { 0.f, -0.5f }, 0.5f, true }, { { 3.f, -1.6f }, 0.6f, true },
+			{ { 16.5f, -6.5f }, 1.f }, { { 16.5f, -6.f }, 1.f }, { { 3.f, -1.1f }, 0.6f, true }, { { 0.f, 0.f }, 0.5f, true }, { { -3.f, -1.1f }, 0.4f, true }, { { -16.5f, -6.f }, 0.f } };
+		const auto Shade = [](const FVector3f&, const FVector3f& Normal) { return AsSeen(Grey(Normal.Z < 0.f ? 0.5f : 1.f)); };
+		AddExtrusion(Mesh, 0, Profile, Shade);
+		AddExtrusionEnds(Mesh, 0, OutlineOf(Profile), FVector2f(0.f, -0.25f), 0.5f, Shade);
+	}
+
+	/**
+	 * A half-round gutter (EMapMesh::Gutter), its rim's top on the origin's height and its back touching Y = -Outer: the
+	 * outside, a rolled bead along the front rim, the inside (darker), and a stop end closing each end.
+	 */
+	void BuildGutter(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float Outer = 6.5f;
+		constexpr float Inner = 5.9f;
+		const int32 Steps = bNear ? 10 : 5;
+		TArray<FProfilePoint> Profile;
+		for (int32 Step = 0; Step <= Steps; ++Step)
+		{
+			const float Angle = PI + PI * Step / Steps;
+			Profile.Add({ { Outer * FMath::Cos(Angle), Outer * FMath::Sin(Angle) }, 0.5f, Step > 0 && Step < Steps });
+		}
+		Profile.Append({ { { Outer + 0.9f, 0.4f }, 0.5f, true }, { { Outer + 0.3f, 1.2f }, 0.5f, true }, { { Inner, 0.3f }, 0.5f } });
+		for (int32 Step = Steps; Step >= 0; --Step)
+		{
+			const float Angle = PI + PI * Step / Steps;
+			Profile.Add({ { Inner * FMath::Cos(Angle), Inner * FMath::Sin(Angle) }, 0.5f, Step > 0 && Step < Steps });
+		}
+		const auto Shade = [](const FVector3f& Position, const FVector3f& Normal)
+		{
+			const float Radius = FVector2f(Position.Y, Position.Z).Size();
+			return AsSeen(Grey(Radius < 6.2f && Normal.Z > -0.2f ? 0.5f : FMath::Lerp(0.78f, 1.f, FMath::Max(Normal.Z + 0.6f, 0.f))));
+		};
+		AddExtrusion(Mesh, 0, Profile, Shade);
+		TArray<FVector2f> End;
+		for (int32 Step = 0; Step <= Steps; ++Step)
+		{
+			const float Angle = PI + PI * Step / Steps;
+			End.Add(FVector2f(Outer * FMath::Cos(Angle), Outer * FMath::Sin(Angle)));
+		}
+		AddExtrusionEnds(Mesh, 0, End, FVector2f(0.f, -1.5f), 0.5f, Shade);
+	}
+
+	/**
+	 * A parapet's coping (EMapMesh::Coping): 30 cm across over a 20 cm wall, so it overhangs 5 cm each side, 4.5 cm deep
+	 * at its edges and rising to 7 cm along its middle so the rain runs off; its underside where it overhangs in shadow.
+	 */
+	void BuildCoping(FIronveilMeshBuilder& Mesh)
+	{
+		const TArray<FProfilePoint> Profile = { { { -15.f, 0.f } }, { { 15.f, 0.f } }, { { 15.f, 4.5f } }, { { 14.2f, 5.3f } }, { { 0.f, 7.f } }, { { -14.2f, 5.3f } },
+			{ { -15.f, 4.5f } } };
+		const auto Shade = [](const FVector3f&, const FVector3f& Normal) { return AsSeen(Grey(Normal.Z < -0.5f ? 0.55f : (Normal.Z > 0.5f ? 1.f : 0.9f))); };
+		AddExtrusion(Mesh, 0, Profile, Shade);
+		AddExtrusionEnds(Mesh, 0, OutlineOf(Profile), FVector2f(0.f, 3.f), 0.5f, Shade);
+	}
+
+	/**
+	 * A moulded band along a wall (EMapMesh::Cornice), 18 cm tall and standing 7 cm out from the wall's face at Y = 0
+	 * toward -Y: a sloped top, a square face, and a quarter-round under it back to the wall, in shadow.
+	 */
+	void BuildCornice(FIronveilMeshBuilder& Mesh)
+	{
+		const TArray<FProfilePoint> Profile = { { { 0.f, -9.f } }, { { 0.f, 9.f } }, { { -6.f, 7.6f } }, { { -7.f, 6.6f } }, { { -7.f, -2.f } }, { { -6.3f, -4.6f }, 0.5f, true },
+			{ { -4.7f, -6.8f }, 0.5f, true }, { { -2.5f, -8.4f }, 0.5f, true } };
+		const auto Shade = [](const FVector3f&, const FVector3f& Normal) { return AsSeen(Grey(Normal.Z < -0.3f ? FMath::Lerp(0.72f, 0.55f, -Normal.Z) : (Normal.Z > 0.5f ? 1.f : 0.92f))); };
+		AddExtrusion(Mesh, 0, Profile, Shade);
+		AddExtrusionEnds(Mesh, 0, OutlineOf(Profile), FVector2f(-3.f, 0.f), 0.5f, Shade);
+	}
+
+	/**
+	 * The top of a brick chimney 70 cm square (EMapMesh::ChimneyTop), on the stack's top at the origin: a corbelled
+	 * course standing out round it below the top, a concrete cap overhanging it, mortar flaunched up round two clay pots
+	 * with open, sooty mouths. Section 0 is the brick, 1 the concrete, 2 the clay.
+	 */
+	void BuildChimneyTop(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const auto Plain = [](const FVector3f&, const FVector3f& Normal) { return AsSeen(Grey(Normal.Z < -0.5f ? 0.6f : (Normal.Z > 0.5f ? 1.f : 0.9f))); };
+		const int32 Steps = bNear ? 2 : 1;
+		AddSoftBox(Mesh, 0, FVector3f(0.f, 0.f, -12.5f), FVector3f(40.f, 40.f, 4.5f), 1.f, FQuat4f::Identity, Plain, 0.f, Steps);
+		AddSoftBox(Mesh, 1, FVector3f(0.f, 0.f, 3.f), FVector3f(44.f, 44.f, 3.f), 1.5f, FQuat4f::Identity, Plain, 0.f, Steps);
+		AddSoftBox(Mesh, 1, FVector3f(0.f, 0.f, 6.5f), FVector3f(34.f, 24.f, 2.5f), 2.4f, FQuat4f::Identity, Plain, 0.f, Steps);
+		const FVector2f Pot[] = { { 10.f, 0.f }, { 10.f, 3.f }, { 8.5f, 6.f }, { 7.2f, 26.f }, { 8.4f, 28.f }, { 8.4f, 32.f }, { 6.6f, 32.f }, { 6.2f, 27.f }, { 0.f, 27.f } };
+		const auto Clay = [](const FVector3f& Position, const FVector3f&)
+		{
+			const float FromAxis = FVector2f(FMath::Abs(Position.X) - 18.f, Position.Y).Size();
+			const bool bMouth = FromAxis < 6.7f && Position.Z > 33.f;
+			return AsSeen(Grey(bMouth ? 0.15f : FMath::Lerp(0.78f, 1.f, FMath::SmoothStep(7.f, 30.f, Position.Z))));
+		};
+		const auto Round = [](const FVector3f&, float, float Radius) { return Radius; };
+		for (const float X : { -18.f, 18.f })
+		{
+			AddLathe(Mesh, 2, FVector3f(X, 0.f, 7.f), Pot, bNear ? 14 : 8, Clay, Round);
+		}
+	}
+
+	/** The roofs' and walls' parts, each near and far (the far one plainer), none of them colliding: the deck or wall under each does. */
+	bool BuildRoofParts(IronveilMapArt::FLibrary& Out)
+	{
+		using namespace IronveilMapProps;
+		bool bOk = true;
+		auto Save = [&](EMapMesh Kind, const TCHAR* Name, TFunctionRef<void(FIronveilMeshBuilder&, bool)> Build, const TArray<UMaterialInterface*>& Materials, float FarFrom)
+		{
+			FIronveilMeshBuilder Near(Materials.Num());
+			Build(Near, true);
+			FIronveilMeshBuilder Far(Materials.Num());
+			Build(Far, false);
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(Name), { &Near, &Far }, { 1.f, FarFrom }, Materials, EIronveilMeshCollision::None);
+			Out.Meshes[static_cast<int32>(Kind)] = Mesh;
+			bOk &= Mesh != nullptr;
+		};
+		Save(EMapMesh::RoofCourseTile, TEXT("SM_BD_RoofCourseTile"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildRoofCourse(Mesh, TileGauge, TileLip, bNear); }, { Out.TileCourses }, 0.25f);
+		Save(EMapMesh::RoofCourseSlate, TEXT("SM_BD_RoofCourseSlate"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildRoofCourse(Mesh, SlateGauge, SlateLip, bNear); }, { Out.SlateCourses },
+			0.25f);
+		Save(EMapMesh::RidgeTile, TEXT("SM_BD_RidgeTile"), BuildRidge, { Out.ClayRidge }, 0.2f);
+		Save(EMapMesh::RidgeSlate, TEXT("SM_BD_RidgeSlate"), BuildRidge, { Out.SlateRidge }, 0.2f);
+		Save(EMapMesh::Gutter, TEXT("SM_BD_Gutter"), BuildGutter, { Out.Surface(EMapSurface::PaintWhite) }, 0.2f);
+		Save(EMapMesh::TinSheet, TEXT("SM_BD_TinSheet"), BuildTinSheet, { Out.TinSheets.FindRef(EMapSurface::TinGrey) }, 0.3f);
+		Save(EMapMesh::TinRidge, TEXT("SM_BD_TinRidge"), BuildTinRidge, { Out.TinSheets.FindRef(EMapSurface::TinGrey) }, 0.2f);
+		Save(EMapMesh::Coping, TEXT("SM_BD_Coping"), [](FIronveilMeshBuilder& Mesh, bool) { BuildCoping(Mesh); }, { Out.Surface(EMapSurface::Trim) }, 0.1f);
+		Save(EMapMesh::Cornice, TEXT("SM_BD_Cornice"), [](FIronveilMeshBuilder& Mesh, bool) { BuildCornice(Mesh); }, { Out.Surface(EMapSurface::Trim) }, 0.1f);
+		Save(EMapMesh::ChimneyTop, TEXT("SM_BD_ChimneyTop"), BuildChimneyTop,
+			{ Out.Surface(EMapSurface::BrickRed), Out.Surface(EMapSurface::Concrete), Out.Surface(EMapSurface::PlasterTerracotta) }, 0.15f);
+		return bOk;
+	}
 }
 
 bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
@@ -1273,5 +1579,6 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bOk &= BuildFurniture(Out);
 	bOk &= BuildSandbags(Out);
 	bOk &= BuildHandPumpMesh(Out);
+	bOk &= BuildRoofParts(Out);
 	return bOk;
 }
