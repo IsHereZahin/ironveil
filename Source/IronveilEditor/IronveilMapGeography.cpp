@@ -1863,10 +1863,12 @@ void FIronveilMapGeography::BuildHeights()
 			double RoadEdge = 0.0;
 			if (const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(P, RoadEdge, T))
 			{
-				// Paved roads have a worn verge; an earth track fades out into the grass over a metre or two, with no hard
-				// edge.
+				// A paved road's grass verge runs up to its shoulder, as on the user's reference road (2026-12-14), only
+				// faintly dusty along the edge, fading out over more than a cell of the terrain's grid so its line never
+				// shows the grid's teeth (the 3.5 m band of bare earth looked laid on); an earth track fades out into the
+				// grass over a metre or two, with no hard edge.
 				const bool bTrack = !Roads[Road->Owner].bPaved;
-				Dirt = FMath::Max(Dirt, bTrack ? (1.0 - SmoothStep(-0.6, 1.8, RoadEdge)) * 0.55 : 1.0 - SmoothStep(0.5, 3.5, RoadEdge));
+				Dirt = FMath::Max(Dirt, bTrack ? (1.0 - SmoothStep(-0.6, 1.8, RoadEdge)) * 0.55 : (1.0 - SmoothStep(0.0, 4.0, RoadEdge)) * 0.3);
 			}
 			WeightGrid[IY * GridPoints + IX] = FLinearColor(static_cast<float>(Dirt), static_cast<float>(Sand), static_cast<float>(Mud), static_cast<float>(Field));
 		}

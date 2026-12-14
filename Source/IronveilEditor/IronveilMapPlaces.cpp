@@ -2525,76 +2525,170 @@ namespace
 	}
 
 	/**
-	 * Trees along the roads, as the delta plants them: upright, spreading and slim trees at intervals on both verges of
-	 * the paved roads, palms nearer the sea, a palm, a bamboo clump or a mast tree now and then along the tracks; on the
-	 * west island its pines, cherries and maples. Not in the built-up places, on the bridges, in the water or on the
-	 * fields, and never crowding a tree already there.
+	 * Which tree a grove by a road grows where it stands: the west island's pines and garden trees, the tracks' palms,
+	 * bamboo and slim trees, palms near the sea, and the delta's broad, spreading and slim trees inland.
 	 */
-	int32 BuildRoadsideTrees(FIronveilMapKit& Kit, FRandomStream& Random)
+	EMapMesh RoadGroveKind(const FGeo::FRoad& Road, const FVector2D& P, double Sea, float Roll)
 	{
+		if (IsOnIsland(P))
+		{
+			return Roll < 0.45f ? EMapMesh::Pine : (Roll < 0.75f ? EMapMesh::Cherry : EMapMesh::Maple);
+		}
+		if (!Road.bPaved)
+		{
+			return Roll < 0.35f ? EMapMesh::Palm : (Roll < 0.65f ? EMapMesh::Bamboo : EMapMesh::TreeBroad3);
+		}
+		if (Sea > -200.0)
+		{
+			return Roll < 0.7f ? EMapMesh::Palm : EMapMesh::TreeBroad;
+		}
+		return Roll < 0.35f ? EMapMesh::TreeBroad : (Roll < 0.65f ? EMapMesh::TreeRain : (Roll < 0.88f ? EMapMesh::TreeBroad3 : EMapMesh::Palm));
+	}
+
+	/**
+	 * One grove beside a road, on the side Sign gives (+1 its right, -1 its left): up to Count trees whose crowns meet,
+	 * mostly of one kind, the first 9 to 14 m off the tarmac's edge and the rest round it, none nearer the tarmac than
+	 * 6 m so no crown hangs over it. Returns how many it planted.
+	 */
+	int32 PlantRoadGrove(FIronveilMapKit& Kit, FRandomStream& Random, const FGeo::FRoad& Road, const FVector2D& Point, const FVector2D& Along, double Sign, int32 Count)
+	{
+		const FGeo& Geo = Kit.Geography;
+		const FVector2D Side(Along.Y, -Along.X);
+		const FVector2D Center = Point + Side * Sign * (Road.Width * 0.5 + Random.FRandRange(9.0, 14.0)) + Along * Random.FRandRange(-4.0, 4.0);
+		const float DominantRoll = Random.FRand();
+		TArray<FVector2D, TInlineAllocator<4>> Trunks;
+		for (int32 Member = 0; Member < Count; ++Member)
+		{
+			for (int32 Attempt = 0; Attempt < 6; ++Attempt)
+			{
+				FVector2D P = Center;
+				if (!Trunks.IsEmpty())
+				{
+					const double Angle = Random.FRandRange(0.0, 2.0 * UE_DOUBLE_PI);
+					P = Trunks[Random.RandRange(0, Trunks.Num() - 1)] + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Random.FRandRange(7.8, 9.6);
+				}
+				else if (Attempt > 0)
+				{
+					P += FVector2D(Random.FRandRange(-3.0, 3.0), Random.FRandRange(-3.0, 3.0));
+				}
+				const double Sea = Geo.SeaDistance(P);
+				const EMapMesh Kind = RoadGroveKind(Road, P, Sea, Random.FRand() < 0.7f ? DominantRoll : Random.FRand());
+				const EMapMesh Variant = PlantVariant(FIronveilMapKit::ApprovedPlant(Kind), P);
+				const float Scale = Random.FRandRange(0.88f, 1.12f);
+				const double Crown = IronveilMapFoliage::CrownRadius(Variant) * Scale;
+				if (IsInBuiltUpArea(P) || FGeo::IsPaddy(P) || Geo.IsWater(P, 40.f) || Geo.RiverDistance(P) < 6.0 || Geo.RoadDistance(P) < 6.0 || !Kit.IsFree(P, 2.0)
+					|| Geo.SlopeAt(P) > 0.35f || !Kit.ClearOfStructures(P, Crown * 0.8) || !Kit.HasRoomForTree(P, Crown))
+				{
+					continue;
+				}
+				const float Tilt = Kind == EMapMesh::Palm ? Random.FRandRange(-5.f, 5.f) : 0.f;
+				Kit.Mesh(Variant, FTransform(FRotator(Tilt, Random.FRandRange(0.f, 360.f), 0.f), Geo.GroundAt(P, -15.f), FVector(Scale)), EMapCollision::Block, EMapCull::Tree,
+					nullptr, true);
+				Kit.Marks.AddDot(P, static_cast<float>(Crown * 0.8), TreeMark);
+				Kit.Reserve(P, FVector2D(1.0), 0.f, 1.0);
+				Trunks.Add(P);
+				break;
+			}
+		}
+		return Trunks.Num();
+	}
+
+	/**
+	 * Trees by the roads, laid out for play rather than lining them (the user, 2026-12-14: no trees along the whole road;
+	 * placed naturally and with purpose): groves of two to four trees whose crowns meet, set back off the verge so the
+	 * tarmac stays open to the sky, where a player on the move wants cover. On the inside of a bend, as if the road had
+	 * curved round old trees, so the corner is blind; a little short of a junction and of a bridge, cover before the
+	 * crossing; and along an open straight one every 60 to 100 m, first one side then the other, so the next is never
+	 * more than a short sprint away. An earth track has fewer and smaller ones. None in the built-up places (each plants
+	 * its own), on the paddies, in the water or on a steep bank, and none crowding a tree already there.
+	 */
+	int32 BuildRoadGroves(FIronveilMapKit& Kit)
+	{
+		// Groves draw from their own sequence, so laying them out again leaves the land's scatter where it is.
+		FRandomStream Random(2207);
+		// A bend counts when the road turns this much over 15 m either side (radians: about 20 degrees).
+		constexpr double BendTurn = 0.35;
+		constexpr int32 BendReach = 3;
 		int32 Planted = 0;
+		int32 Groves = 0;
 		for (const FGeo::FRoad& Road : Kit.Geography.GetRoads())
 		{
-			const double Spacing = Road.bPaved ? 38.0 : 54.0;
-			const float Chance = Road.bPaved ? 0.6f : 0.35f;
-			double Carried = Random.FRandRange(0.0, Spacing);
-			for (int32 Index = 0; Index + 1 < Road.Points.Num(); ++Index)
+			const TArray<FVector2D>& Points = Road.Points;
+			if (Points.Num() < 2 * BendReach + 2)
 			{
-				const FVector2D A = Road.Points[Index];
-				const FVector2D B = Road.Points[Index + 1];
-				const double Length = FVector2D::Distance(A, B);
-				const FVector2D Along = (B - A) / FMath::Max(Length, 0.01);
-				const FVector2D Side(Along.Y, -Along.X);
-				for (double At = Carried; At < Length; At += Spacing)
+				continue;
+			}
+			const bool bTrack = !Road.bPaved;
+			auto GroveSize = [&]()
+			{
+				const float Roll = Random.FRand();
+				return bTrack ? (Roll < 0.5f ? 1 : 2) : (Roll < 0.35f ? 2 : (Roll < 0.8f ? 3 : 4));
+			};
+			auto NextGap = [&]() { return bTrack ? Random.FRandRange(90.0, 140.0) : Random.FRandRange(60.0, 100.0); };
+			TArray<double> Along;
+			Along.Add(0.0);
+			for (int32 Index = 1; Index < Points.Num(); ++Index)
+			{
+				Along.Add(Along.Last() + FVector2D::Distance(Points[Index - 1], Points[Index]));
+			}
+			const double Length = Along.Last();
+			// A grove a little way in from a junction or a bridge at either end; the first one along an open stretch
+			// otherwise comes a full gap in.
+			const bool bCoverStart = Road.Start.Kind == FGeo::FRoad::EEnd::Join || Road.Start.Kind == FGeo::FRoad::EEnd::Bridge;
+			const bool bCoverEnd = Road.End.Kind == FGeo::FRoad::EEnd::Join || Road.End.Kind == FGeo::FRoad::EEnd::Bridge;
+			double Gap = NextGap();
+			double LastGrove = bCoverStart ? 25.0 - Gap : 0.0;
+			double LastSign = Random.FRand() < 0.5f ? -1.0 : 1.0;
+			bool bEndCovered = !bCoverEnd;
+			auto TurnAt = [&](int32 Index)
+			{
+				if (Index < BendReach || Index + BendReach >= Points.Num())
 				{
-					for (const double Sign : { -1.0, 1.0 })
-					{
-						const FVector2D P = A + Along * At + Side * Sign * (Road.Width * 0.5 + Random.FRandRange(4.0, 6.5));
-						if (Random.FRand() > Chance || IsInBuiltUpArea(P) || FGeo::IsPaddy(P) || Kit.Geography.IsWater(P, 40.f) || Kit.Geography.RiverDistance(P) < 6.0
-							|| Kit.Geography.RoadDistance(P) < 3.0 || !Kit.IsFree(P, 2.0) || Kit.Geography.SlopeAt(P) > 0.35f)
-						{
-							continue;
-						}
-						const double Sea = Kit.Geography.SeaDistance(P);
-						const float Roll = Random.FRand();
-						EMapMesh Kind;
-						if (IsOnIsland(P))
-						{
-							Kind = Roll < 0.45f ? EMapMesh::Pine : (Roll < 0.75f ? EMapMesh::Cherry : EMapMesh::Maple);
-						}
-						else if (!Road.bPaved)
-						{
-							Kind = Roll < 0.35f ? EMapMesh::Palm : (Roll < 0.65f ? EMapMesh::Bamboo : EMapMesh::TreeBroad3);
-						}
-						else if (Sea > -200.0)
-						{
-							Kind = Roll < 0.7f ? EMapMesh::Palm : EMapMesh::TreeBroad;
-						}
-						else
-						{
-							Kind = Roll < 0.35f ? EMapMesh::TreeBroad : (Roll < 0.65f ? EMapMesh::TreeRain : (Roll < 0.88f ? EMapMesh::TreeBroad3 : EMapMesh::Palm));
-						}
-						const bool bTree = true;
-						const EMapMesh Variant = PlantVariant(FIronveilMapKit::ApprovedPlant(Kind), P);
-						const float Scale = Random.FRandRange(0.92f, 1.12f);
-						if (!Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8) || !Kit.HasRoomForTree(P, IronveilMapFoliage::CrownRadius(Variant) * Scale))
-						{
-							continue;
-						}
-						Kit.Mesh(Variant, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Kit.Geography.GroundAt(P, -15.f), FVector(Scale)),
-							bTree ? EMapCollision::Block : EMapCollision::None, bTree ? EMapCull::Tree : EMapCull::Small, nullptr, bTree);
-						Kit.Marks.AddDot(P, static_cast<float>(IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8), TreeMark);
-						Kit.Reserve(P, FVector2D(1.0), 0.f, 1.0);
-						++Planted;
-					}
+					return 0.0;
 				}
-				Carried = FMath::Fmod(Carried - Length, Spacing);
-				if (Carried < 0.0)
+				const FVector2D In = (Points[Index] - Points[Index - BendReach]).GetSafeNormal();
+				const FVector2D Out = (Points[Index + BendReach] - Points[Index]).GetSafeNormal();
+				return FMath::Atan2(In.X * Out.Y - In.Y * Out.X, FVector2D::DotProduct(In, Out));
+			};
+			for (int32 Index = BendReach; Index + BendReach < Points.Num(); ++Index)
+			{
+				const double S = Along[Index];
+				const double Turn = TurnAt(Index);
+				const bool bBendPeak = FMath::Abs(Turn) > BendTurn && FMath::Abs(Turn) >= FMath::Abs(TurnAt(Index - 1)) && FMath::Abs(Turn) >= FMath::Abs(TurnAt(Index + 1));
+				double Sign = 0.0;
+				if (!bEndCovered && S >= Length - 28.0)
 				{
-					Carried += Spacing;
+					// Short of the far junction or bridge, unless a grove already stands near it.
+					bEndCovered = S - LastGrove < 30.0;
+					Sign = bEndCovered ? 0.0 : -LastSign;
+				}
+				else if (bBendPeak && S - LastGrove >= 40.0 && S < Length - 15.0)
+				{
+					// The inside of the bend: a left turn has it on the left.
+					Sign = Turn > 0.0 ? -1.0 : 1.0;
+				}
+				else if (S - LastGrove >= Gap && S < Length - 30.0)
+				{
+					Sign = Random.FRand() < 0.8f ? -LastSign : LastSign;
+				}
+				const FVector2D Direction = (Points[Index + BendReach] - Points[Index - BendReach]).GetSafeNormal();
+				if (Sign == 0.0 || Direction.IsNearlyZero())
+				{
+					continue;
+				}
+				const int32 Count = PlantRoadGrove(Kit, Random, Road, Points[Index], Direction, Sign, GroveSize());
+				if (Count > 0)
+				{
+					Planted += Count;
+					++Groves;
+					LastGrove = S;
+					LastSign = Sign;
+					Gap = NextGap();
+					bEndCovered = bEndCovered || S >= Length - 28.0;
 				}
 			}
 		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Road groves: %d trees in %d groves, at bends, junctions, bridge approaches and along the open straights."), Planted, Groves);
 		return Planted;
 	}
 
@@ -2691,14 +2785,15 @@ namespace
 	 * Trees, palms, bamboo, mangroves, bushes and rocks over the open land, by region. Woods are laid out for play, not as
 	 * a carpet: copses of three to six trees whose crowns meet (a noise at about 32 m, a quarter of a wood's ground), open
 	 * ground between them with a lone tree or a bush, so there is cover to fight from, sight lines and ground to cross
-	 * under fire. Every tree keeps at least FIronveilMapKit::MinTreeGap from the next (more between big crowns). Fewer
-	 * overlapping leaf cards also keeps phones fast.
+	 * under fire; open country has small groves with open fields between them. The groves by the roads come first.
+	 * Every tree keeps at least FIronveilMapKit::MinTreeGap from the next (more between big crowns). Fewer overlapping
+	 * leaf cards also keeps phones fast.
 	 */
 	void BuildFoliage(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(2201);
 		const int32 TreesBefore = Kit.TreeCount();
-		const int32 Roadside = BuildRoadsideTrees(Kit, Random);
+		const int32 Roadside = BuildRoadGroves(Kit);
 		int32 Placed = 0;
 		int32 Crowded = 0;
 		const FGeo& Geo = Kit.Geography;
@@ -2731,6 +2826,9 @@ namespace
 				// The copses in every wood, and the open ground between them.
 				const float Copse = FMath::PerlinNoise2D(FVector2D(P.X / 32.0 + 31.7, P.Y / 32.0 - 12.9));
 				const bool bClearing = Copse < 0.15f;
+				// The groves and copses of the lowland woods, the hills and the open country: twice the copse noise's size,
+				// so each peak holds a group of three to six trees whose crowns meet, not one tree on its own.
+				const float Grove = FMath::PerlinNoise2D(FVector2D(P.X / 64.0 - 7.3, P.Y / 64.0 + 21.1));
 				// The high ground (the eastern ridge and the north-east summit, above 32 m): its woods thin toward the tops,
 				// outcrops on the slopes.
 				const bool bMountain = Height > 3200.f;
@@ -2769,9 +2867,10 @@ namespace
 				}
 				else if (bMountain)
 				{
-					// Pines and spreading trees in copses up the hills, a lone tree in the clearings.
-					Kind = bClearing ? (Roll < 0.03 ? EMapMesh::TreeBroad3 : (Roll < 0.05 ? EMapMesh::TreeRain : EMapMesh::Count))
-						: (Roll < 0.22 ? EMapMesh::TreeBroad3 : (Roll < 0.36 ? EMapMesh::TreeBroad : (Roll < 0.46 ? EMapMesh::TreeRain : EMapMesh::Count)));
+					// Slim, upright and spreading trees in close copses up the hills, a lone tree now and then on the open
+					// slopes between them (2026-12-14: an even sprinkle of trees read as dots, not copses).
+					Kind = Grove > 0.3f ? (Roll < 0.36 ? EMapMesh::TreeBroad3 : (Roll < 0.6 ? EMapMesh::TreeBroad : (Roll < 0.8 ? EMapMesh::TreeRain : EMapMesh::Count)))
+						: (Roll < 0.012 ? EMapMesh::TreeBroad3 : (Roll < 0.02 ? EMapMesh::TreeRain : EMapMesh::Count));
 				}
 				else if (bVillage)
 				{
@@ -2790,14 +2889,17 @@ namespace
 				}
 				else if (Patch > 0.15f)
 				{
-					Kind = bClearing ? (Roll < 0.015 ? EMapMesh::TreeRain : (Roll < 0.09 ? EMapMesh::Bush : EMapMesh::Count))
-						: (Roll < 0.2 ? EMapMesh::TreeBroad : (Roll < 0.32 ? EMapMesh::TreeRain : (Roll < 0.42 ? EMapMesh::TreeBroad3 : (Roll < 0.5 ? EMapMesh::Bush : EMapMesh::Count))));
+					// The lowland woods: close copses where the copse noise peaks, their crowns meeting, and a lone tree now
+					// and then on the open ground between (2026-12-14: an even sprinkle of trees read as dots, not woods).
+					Kind = Grove > 0.3f ? (Roll < 0.35 ? EMapMesh::TreeBroad : (Roll < 0.6 ? EMapMesh::TreeRain : (Roll < 0.8 ? EMapMesh::TreeBroad3 : EMapMesh::Count)))
+						: (Roll < 0.012 ? EMapMesh::TreeRain : EMapMesh::Count);
 				}
 				else
 				{
-					// Open country: a lone tree or a bush here and there; the trees stand along the roads and round the
-					// homesteads, the fields stay open.
-					Kind = Roll < 0.015 ? EMapMesh::TreeRain : (Roll < 0.028 ? EMapMesh::TreeBroad : (Roll < 0.036 ? EMapMesh::TreeBroad3 : (Roll < 0.066 ? EMapMesh::Bush : EMapMesh::Count)));
+					// Open country: a small grove where the copse noise peaks, now and then a lone spreading tree, the fields
+					// between them left open (the user, 2026-12-14: trees placed naturally, not dotted evenly over the land).
+					Kind = Grove > 0.41f ? (Roll < 0.3 ? EMapMesh::TreeBroad : (Roll < 0.55 ? EMapMesh::TreeRain : (Roll < 0.7 ? EMapMesh::TreeBroad3 : EMapMesh::Count)))
+						: (Roll < 0.005 ? EMapMesh::TreeRain : EMapMesh::Count);
 				}
 				// The map's few bushes stand in its places. The wild land grows the approved trees, two in three of what it
 				// would, so the woods are copses with open ground between them (2026-11-13: a little more than half, so open

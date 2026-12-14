@@ -270,14 +270,21 @@ namespace
 		return Base * (0.8f + 0.35f * Grain);
 	}
 
-	/** 4 m: worn asphalt, speckled, with a few cracks. */
+	/**
+	 * 4 m: even mid-grey asphalt, as on the user's reference road (2026-12-14): fine aggregate in a weathered binder,
+	 * pale chips and dark pits among it, soft paler and darker patches, and only faint hairline cracks. Slightly warm,
+	 * so the blue sky light leaves it neutral grey rather than blue-black.
+	 */
 	FLinearColor AsphaltPixel(float U, float V)
 	{
-		const float Speck = TileNoise(U * 400.f, V * 400.f, 400, 121);
-		const float Wear = TileFbm(U, V, 4, 4, 122);
-		const float Crack = 1.f - FMath::SmoothStep(0.0f, 0.012f, FMath::Abs(TileFbm(U, V, 3, 4, 123) - 0.5f));
-		const float Shade = (0.05f + 0.035f * Wear + 0.03f * Speck) * (1.f - 0.5f * Crack);
-		return FLinearColor(Shade, Shade, Shade * 1.05f);
+		const float Grain = TileNoise(U * 400.f, V * 400.f, 400, 121);
+		const float Stone = TileNoise(U * 170.f, V * 170.f, 170, 124);
+		const float Patch = TileFbm(U, V, 4, 4, 122);
+		const float Crack = 1.f - FMath::SmoothStep(0.0f, 0.005f, FMath::Abs(TileFbm(U, V, 3, 4, 123) - 0.5f));
+		float Shade = 0.12f + 0.04f * (Patch - 0.5f) + 0.04f * (Grain - 0.5f);
+		Shade += Stone > 0.84f ? 0.045f : (Stone < 0.12f ? -0.02f : 0.f);
+		Shade *= 1.f - 0.22f * Crack;
+		return FLinearColor(Shade * 1.03f, Shade, Shade * 0.95f);
 	}
 
 	/** 2 m: a container's ribbed side (ribs 28 cm apart) with grime; tinted per container. */
@@ -298,28 +305,30 @@ namespace
 	}
 
 	/**
-	 * A paved road's markings across its width (U, edge to edge) and 9 m along it (V): R white paint (edge lines and a
-	 * 3 m centre dash every 9 m, flaking), G the darker worn wheel tracks, B the crumbled edges.
+	 * A paved road's markings across its width (U, edge to edge: 7.5 m on the main road) and 9 m along it (V), as on
+	 * the user's reference road (2026-12-14): R white paint (an edge line about 15 cm wide set in about 35 cm from each
+	 * edge, and a 3 m centre dash about 12 cm wide every 9 m, the paint only lightly worn), G the faintly polished wheel
+	 * tracks, B the tarmac's outer edge (a narrow worn band, the shoulder beyond it).
 	 */
 	FLinearColor RoadLinesPixel(float U, float V)
 	{
-		const bool bEdgeLine = (U > 0.035f && U < 0.065f) || (U > 0.935f && U < 0.965f);
-		const bool bCentreDash = FMath::Abs(U - 0.5f) < 0.013f && V < 0.34f;
+		const bool bEdgeLine = (U > 0.046f && U < 0.066f) || (U > 0.934f && U < 0.954f);
+		const bool bCentreDash = FMath::Abs(U - 0.5f) < 0.008f && V < 0.34f;
 		const float Flake = TileNoise(U * 64.f, V * 64.f, 64, 161);
-		const float Paint = (bEdgeLine || bCentreDash) ? (Flake > 0.2f ? 1.f : 0.35f) : 0.f;
-		const float Wear = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.27f) / 0.09f, 1.f - FMath::Abs(U - 0.73f) / 0.09f), 0.f, 1.f);
-		const float Edge = FMath::Clamp(FMath::Max(1.f - U / 0.04f, (U - 0.96f) / 0.04f), 0.f, 1.f) * (0.55f + 0.45f * TileNoise(U * 32.f, V * 32.f, 32, 162));
+		const float Paint = (bEdgeLine || bCentreDash) ? (Flake > 0.12f ? 1.f : 0.6f) : 0.f;
+		const float Wear = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.27f) / 0.09f, 1.f - FMath::Abs(U - 0.73f) / 0.09f), 0.f, 1.f) * 0.5f;
+		const float Edge = FMath::Clamp(FMath::Max(1.f - U / 0.018f, (U - 0.982f) / 0.018f), 0.f, 1.f) * (0.7f + 0.3f * TileNoise(U * 32.f, V * 32.f, 32, 162));
 		return FLinearColor(Paint, Wear, Edge);
 	}
 
 	/**
 	 * A local road or town street across its width (U) and 9 m along it (V), in the same channels as RoadLinesPixel: no
-	 * paint, the wheel tracks worn darker, the edges crumbling further in and raggedly.
+	 * paint, the wheel tracks worn darker, the edges worn a little further in and raggedly.
 	 */
 	FLinearColor LocalRoadPixel(float U, float V)
 	{
-		const float Wear = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.3f) / 0.1f, 1.f - FMath::Abs(U - 0.7f) / 0.1f), 0.f, 1.f) * 0.85f;
-		const float Reach = 0.05f + 0.06f * TileNoise(U * 8.f, V * 16.f, 16, 163);
+		const float Wear = FMath::Clamp(FMath::Max(1.f - FMath::Abs(U - 0.3f) / 0.1f, 1.f - FMath::Abs(U - 0.7f) / 0.1f), 0.f, 1.f) * 0.6f;
+		const float Reach = 0.025f + 0.025f * TileNoise(U * 8.f, V * 16.f, 16, 163);
 		const float Edge = FMath::Clamp(FMath::Max(1.f - U / Reach, (U - (1.f - Reach)) / Reach), 0.f, 1.f) * (0.6f + 0.4f * TileNoise(U * 32.f, V * 32.f, 32, 164));
 		return FLinearColor(0.f, Wear, Edge);
 	}
@@ -513,9 +522,10 @@ namespace
 
 	/**
 	 * M_BD_RoadPaved (the highway) and M_BD_RoadLocal: asphalt by world position, tinted (the local roads' older and
-	 * greyer); the markings, worn wheel tracks and crumbled edges by the road's UVs.
+	 * greyer); the markings, worn wheel tracks and edges by the road's UVs. The edge and the shoulder beyond it are pale
+	 * dusty grey, as on the user's reference road (2026-12-14), not orange earth: the grass verge starts right after.
 	 */
-	UMaterial* MakePavedRoadMaterial(const TCHAR* Name, UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Dirt, UTexture2D* Macro, const FLinearColor& Tint)
+	UMaterial* MakePavedRoadMaterial(const TCHAR* Name, UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Macro, const FLinearColor& Tint)
 	{
 		UMaterial* Material = NewMaterial(Name);
 		if (!Material)
@@ -529,9 +539,10 @@ namespace
 		const FPin Paint = { Marks.Expression, 1 };
 		const FPin Wear = { Marks.Expression, 2 };
 		const FPin Edge = { Marks.Expression, 3 };
-		FPin Color = Graph.Mul(Graph.Mul(Graph.Texture(Asphalt, UV), Graph.Color(Tint)), Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Wear, Graph.Scalar(0.3f))));
-		Color = Graph.Lerp(Color, Graph.Mul(Graph.Texture(Dirt, UV), Graph.Color(TerrainDirtTint)), Edge);
-		Color = Graph.Lerp(Color, Graph.Color(FLinearColor(0.72f, 0.72f, 0.68f)), Paint);
+		const FPin Tarmac = Graph.Texture(Asphalt, UV);
+		FPin Color = Graph.Mul(Graph.Mul(Tarmac, Graph.Color(Tint)), Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Wear, Graph.Scalar(0.3f))));
+		Color = Graph.Lerp(Color, Graph.Mul(Tarmac, Graph.Color(FLinearColor(1.75f, 1.68f, 1.5f))), Edge);
+		Color = Graph.Lerp(Color, Graph.Color(FLinearColor(0.78f, 0.78f, 0.74f)), Paint);
 		Graph.Output(Graph.Mul(Color, Graph.MacroVariation(Macro, 0.1f)), MP_BaseColor);
 		Graph.Output(Graph.Lerp(Graph.Lerp(Graph.Scalar(0.9f), Graph.Scalar(0.72f), Wear), Graph.Scalar(0.55f), Paint), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.4f), MP_Specular);
@@ -1581,8 +1592,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	Out.Terrain = MakeTerrainMaterial(Ground);
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
-	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, RoadLines, Ground.Dirt, Macro, FLinearColor::White);
-	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, LocalLines, Ground.Dirt, Macro, FLinearColor(1.12f, 1.1f, 1.06f));
+	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, RoadLines, Macro, FLinearColor::White);
+	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, LocalLines, Macro, FLinearColor(1.12f, 1.1f, 1.06f));
 	Out.DirtRoad = MakeTrackMaterial(Ground.Dirt, Ground.Grass, TrackMask, Macro);
 	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad)
 	{
