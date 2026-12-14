@@ -591,19 +591,11 @@ namespace
 		{
 			return false;
 		}
-		const FMapFrame Frame(Kit.Geography.GroundAt(P, -15.f), Yaw);
-		const float Length = Random.FRandRange(900.f, 1300.f);
-		const float Girth = Random.FRandRange(70.f, 95.f);
-		const FQuat Lying(FVector::RightVector, UE_HALF_PI);
-		Kit.Cylinder(EMapSurface::WoodDark, Frame.World(FVector(Length * 0.5f, 0.f, Girth * 0.45f)), Girth, Length, Frame.Rotation(Lying), EMapCollision::Block, EMapCull::Prop);
-		Kit.Cylinder(EMapSurface::Earth, Frame.World(FVector(-20.f, 0.f, 120.f)), 300.f, 70.f, Frame.Rotation(Lying), EMapCollision::Block, EMapCull::Prop);
-		for (int32 Branch = 0; Branch < 4; ++Branch)
-		{
-			const float At = Length * Random.FRandRange(0.5f, 0.95f);
-			const float Side = Branch % 2 ? 1.f : -1.f;
-			Kit.Box(Frame, EMapSurface::WoodDark, FVector(At, Side * 160.f, 70.f), FVector(24.f, 340.f, 24.f), FQuat(FRotator(0.f, Side * Random.FRandRange(20.f, 50.f), Random.FRandRange(-20.f, 20.f))),
-				EMapCollision::None, EMapCull::Small);
-		}
+		// Set a little into the ground, so the trunk lies in the grass on any slope.
+		const FMapFrame Frame(Kit.Geography.GroundAt(P, -12.f), Yaw);
+		const float Scale = Random.FRandRange(0.95f, 1.12f);
+		const float Length = 800.f * Scale;
+		Kit.Mesh(EMapMesh::FallenTree, FTransform(Frame.Rotation(), Frame.World(FVector::ZeroVector), FVector(Scale)), EMapCollision::Block, EMapCull::Prop);
 		Kit.Reserve(P + AlongYaw(Yaw) * Length / 200.0, FVector2D(Length / 200.0 + 1.0, 2.0), Yaw, 0.5);
 		Kit.Marks.AddRect(P + AlongYaw(Yaw) * Length / 200.0, FVector2D(Length / 200.0, 0.5), 90.f - Yaw, FLinearColor(0.32f, 0.26f, 0.2f));
 		return true;

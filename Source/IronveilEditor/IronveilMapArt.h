@@ -247,6 +247,18 @@ enum class EMapMesh : uint8
 	 * height, with a sloped top shedding the rain and a throated drip under it.
 	 */
 	Cornice,
+	/** A sawn pine log 4.2 m long, 38 cm thick at its butt, along X and centred on the origin (end grain on its ends). */
+	Log,
+	/** A longer, thicker, more bowed pine log (4.6 m, 44 cm), for a pile's variety. */
+	Log2,
+	/** A felled pine's stump, its saw cut 48 cm up, its root buttresses running into the ground. */
+	Stump,
+	/** The tree the storm brought down: its root plate on end at the origin, the trunk lying 8 m along X. */
+	FallenTree,
+	/** A trimmed pine pole, 5 m along X and 10 cm in radius, centred on the origin: a shelter's plates and tie beams. */
+	Pole,
+	/** A sawn round of pine, 46 cm along X and 21 cm in radius, centred on the origin, straight: a chopping block. */
+	LogRound,
 	Count
 };
 

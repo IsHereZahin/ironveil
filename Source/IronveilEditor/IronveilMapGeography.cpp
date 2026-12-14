@@ -1163,6 +1163,9 @@ void FIronveilMapGeography::BuildRoads()
 		// The hilltops (IronveilMapHilltops): the relay station's yard on Signal Hill, the gun post on Lookout Hill.
 		{ IronveilMapLayout::SignalHillCenter, { 23.0, 18.0 }, NaturalLevel, 12.0, 0.25f },
 		{ IronveilMapLayout::LookoutHillCenter, { 13.0, 11.0 }, NaturalLevel, 10.0, 0.3f },
+		// The timber camp's yard, trodden bare round its log piles, and the level pad its shelter stands on.
+		{ IronveilMapLayout::TimberCampCenter, { 12.0, 9.0 }, NaturalLevel, 10.0, 0.6f },
+		{ IronveilMapLayout::TimberCampShelter, { 4.0, 3.5 }, NaturalLevel, 6.0, 0.3f },
 		{ { 924.0, 969.0 }, { 22.0, 18.0 }, NaturalLevel, 14.0 },
 		{ { 1140.0, 750.0 }, { 18.0, 15.0 }, NaturalLevel, 12.0 },
 		{ { 388.0, 759.0 }, { 14.0, 12.0 }, NaturalLevel, 12.0, 0.4f },

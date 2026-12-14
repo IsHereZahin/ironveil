@@ -283,6 +283,182 @@ namespace IronveilMapHilltopsDetail
 		Kit.Marks.AddDot(FGeo::FromWorld2D(FVector2D(Pit.World(FVector::ZeroVector))), PitRadius / 100.f, ConcreteMark);
 		Kit.Reserve(Center, FVector2D(12.0, 11.0), 0.f, 0.5);
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// The timber camp on the north-east summit.
+
+	/** A sawn log's radius and length (EMapMesh::Log, Log2, Pole, LogRound). */
+	float LogRadius(EMapMesh Kind)
+	{
+		return Kind == EMapMesh::Log2 ? 22.f : (Kind == EMapMesh::Pole ? 10.f : (Kind == EMapMesh::LogRound ? 21.f : 19.f));
+	}
+	float LogLength(EMapMesh Kind)
+	{
+		return Kind == EMapMesh::Log2 ? 460.f : (Kind == EMapMesh::Pole ? 500.f : (Kind == EMapMesh::LogRound ? 46.f : 420.f));
+	}
+
+	/** A log of Kind at Local of Frame, its length along Direction (local), turned its own way about it, Scale long. */
+	void PlaceLog(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapMesh Kind, const FVector& Local, const FVector& Direction, float Thick, float Long, FRandomStream& Random)
+	{
+		const FQuat Along = FQuat::FindBetweenNormals(FVector::ForwardVector, Direction.GetSafeNormal());
+		const FQuat Roll(FVector::ForwardVector, Random.FRandRange(0.f, 2.f * PI));
+		Kit.Mesh(Kind, FTransform(Frame.Rotation(Along * Roll), Frame.World(Local), FVector(Long, Thick, Thick)), EMapCollision::Block, EMapCull::Prop);
+	}
+
+	/**
+	 * A pile of sawn logs of Kind along local X of Frame, on two thin logs laid across as bearers: Rows rows, Bottom
+	 * logs in the lowest and one fewer in each row above, each row in the hollows of the one below; every log a little
+	 * off its neighbours' line and turned its own way about its length, so no two cut ends read alike.
+	 */
+	void LogPile(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapMesh Kind, int32 Bottom, int32 Rows, FRandomStream& Random)
+	{
+		const float Radius = LogRadius(Kind);
+		const float Length = LogLength(Kind);
+		constexpr float BearerThick = 0.5f;
+		const float BearerRadius = LogRadius(EMapMesh::Log) * BearerThick;
+		const float Width = Bottom * Radius * 2.f;
+		for (const float X : { -0.3f, 0.3f })
+		{
+			const FVector Across(Random.FRandRange(-0.06f, 0.06f), 1.f, 0.f);
+			PlaceLog(Kit, Frame, EMapMesh::Log, FVector(X * Length, 0.f, BearerRadius * 0.7f), Across, BearerThick, (Width + 50.f) / LogLength(EMapMesh::Log), Random);
+		}
+		const float Base = BearerRadius * 1.7f + Radius;
+		for (int32 Row = 0; Row < Rows; ++Row)
+		{
+			const int32 Count = Bottom - Row;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const FVector Local(Random.FRandRange(-22.f, 22.f), (Index - (Count - 1) * 0.5f) * Radius * 2.02f, Base + Row * Radius * 1.75f);
+				// Butts and tops laid either way, as logs come off the trailer.
+				PlaceLog(Kit, Frame, Kind, Local, FVector(Random.FRand() < 0.5f ? 1.f : -1.f, Random.FRandRange(-0.03f, 0.03f), 0.f), 1.f, Random.FRandRange(0.96f, 1.04f), Random);
+			}
+		}
+		Kit.Marks.AddRect(FGeo::FromWorld2D(FVector2D(Frame.World(FVector::ZeroVector))), FVector2D(Length / 200.f, Width / 200.f), 90.f - static_cast<float>(Frame.Rotation().Rotator().Yaw),
+			FLinearColor(0.55f, 0.42f, 0.28f));
+	}
+
+	/**
+	 * The camp's shelter in Frame (local X along it, its open sides facing ±Y): four pine posts stood on end, log plates
+	 * along the tops of its long sides and tie beams across its ends, a rusted tin roof, and a plank table between two
+	 * log benches on short stumps.
+	 */
+	void CampShelter(FIronveilMapKit& Kit, const FMapFrame& Frame, FRandomStream& Random)
+	{
+		constexpr float Length = 520.f;
+		constexpr float Span = 360.f;
+		constexpr float Top = 255.f;
+		const float PostRadius = LogRadius(EMapMesh::Log) * 0.6f;
+		for (const float X : { -1.f, 1.f })
+		{
+			for (const float Y : { -1.f, 1.f })
+			{
+				// From 15 cm in the ground to the plates.
+				const float Tall = Top + 15.f;
+				PlaceLog(Kit, Frame, EMapMesh::Log, FVector(X * (Length * 0.5f - 15.f), Y * (Span * 0.5f - 15.f), Top - Tall * 0.5f), FVector::UpVector, 0.6f,
+					Tall / LogLength(EMapMesh::Log), Random);
+			}
+		}
+		// Poles for the plates and tie beams, near their own length, so their bark is not stretched.
+		const float BeamRadius = LogRadius(EMapMesh::Pole);
+		for (const float Y : { -1.f, 1.f })
+		{
+			PlaceLog(Kit, Frame, EMapMesh::Pole, FVector(0.f, Y * (Span * 0.5f - 15.f), Top - BeamRadius), FVector::ForwardVector, 1.f, (Length + 30.f) / LogLength(EMapMesh::Pole), Random);
+		}
+		for (const float X : { -1.f, 1.f })
+		{
+			PlaceLog(Kit, Frame, EMapMesh::Pole, FVector(X * (Length * 0.5f - 15.f), 0.f, Top - BeamRadius * 1.6f), FVector::RightVector, 1.f, (Span + 30.f) / LogLength(EMapMesh::Pole),
+				Random);
+		}
+		PitchedRoof(Kit, Frame, Length, Span, Top, 24.f, EMapSurface::TinRust, EMapSurface::WoodDark, 12.f, false, false, false, false, EMapSurface::WoodDark, false);
+		// The table, and a log bench either side on two short stumps.
+		FurnitureTable(Kit, Frame.Child(FVector::ZeroVector, 0.f), 180.f, 80.f);
+		constexpr float SeatStump = 0.6f;
+		const float BenchRadius = LogRadius(EMapMesh::Log2) * 0.5f;
+		for (const float Y : { -1.f, 1.f })
+		{
+			for (const float X : { -60.f, 60.f })
+			{
+				Kit.Mesh(EMapMesh::Stump, FTransform(Frame.Rotation(FQuat(FVector::UpVector, Random.FRandRange(0.f, 2.f * PI))), Frame.World(FVector(X, Y * 80.f, -4.f)),
+					FVector(SeatStump, SeatStump, SeatStump)), EMapCollision::Block, EMapCull::Prop);
+			}
+			PlaceLog(Kit, Frame, EMapMesh::Log2, FVector(0.f, Y * 80.f, 48.f * SeatStump - 4.f + BenchRadius * 0.8f), FVector::ForwardVector, 0.5f, 170.f / LogLength(EMapMesh::Log2),
+				Random);
+		}
+	}
+
+	/**
+	 * The timber camp on the north-east summit round Center (map metres), after the user's reference: a trodden yard on
+	 * the summit's west shoulder with two piles of sawn pine logs on bearers, loose logs and a stack of crates; the
+	 * stumps of the pines felled for them up the grassy slope behind; and on the summit's knoll, at Shelter, the timber
+	 * shelter under a line of standing pines along the crest.
+	 */
+	void TimberCamp(FIronveilMapKit& Kit, const FVector2D& Center, const FVector2D& Shelter)
+	{
+		FRandomStream Random(16100);
+		const FMapFrame Yard = GroundFrame(Kit, Center);
+		// Local X north, Y east (cm from the yard's middle), each piece on the ground under it.
+		auto At = [&](float X, float Y, float Yaw)
+		{
+			const FVector World = Yard.World(FVector(X, Y, 0.f));
+			return FMapFrame(FVector(World.X, World.Y, GroundUnderLocal(Kit, Yard, X, Y)), Yaw);
+		};
+		auto Ground = [&](float X, float Y) { return At(X, Y, 0.f).World(FVector::ZeroVector); };
+		// The piles: the big one along the yard's west side, the smaller one across its north-east corner.
+		const FMapFrame BigPile = At(-150.f, -550.f, 6.f);
+		LogPile(Kit, BigPile, EMapMesh::Log, 6, 4, Random);
+		const FMapFrame SmallPile = At(300.f, 400.f, 78.f);
+		LogPile(Kit, SmallPile, EMapMesh::Log2, 5, 3, Random);
+		// Loose logs dragged down from the slope, not yet stacked.
+		for (const FVector& Loose : { FVector(-480.f, 280.f, 25.f), FVector(450.f, -520.f, -30.f), FVector(620.f, 1050.f, 50.f) })
+		{
+			const FMapFrame Here = At(Loose.X, Loose.Y, Loose.Z);
+			const EMapMesh Kind = Loose.Z > 0.f ? EMapMesh::Log2 : EMapMesh::Log;
+			PlaceLog(Kit, Here, Kind, FVector(0.f, 0.f, LogRadius(Kind) - 4.f), FVector::ForwardVector, 1.f, 1.f, Random);
+		}
+		FurnitureCrates(Kit, At(-720.f, 60.f, 14.f));
+		// Sawn rounds: a chopping block with two more stood by it, and one left lying.
+		for (const FVector& Round : { FVector(820.f, 520.f, 0.f), FVector(880.f, 600.f, 0.f), FVector(760.f, 610.f, 0.f) })
+		{
+			PlaceLog(Kit, At(Round.X, Round.Y, 0.f), EMapMesh::LogRound, FVector(0.f, 0.f, 23.f), FVector::UpVector, 1.f, 1.f, Random);
+		}
+		PlaceLog(Kit, At(700.f, 480.f, 30.f), EMapMesh::LogRound, FVector(0.f, 0.f, LogRadius(EMapMesh::LogRound) - 3.f), FVector::ForwardVector, 1.f, 1.f, Random);
+		// The stumps of the felled pines up the slope between the yard and the knoll, each its own size and turn.
+		const FVector2D Stumps[] = { { 450.f, 950.f }, { 900.f, 260.f }, { 1150.f, 900.f }, { 650.f, 1450.f }, { 1250.f, 300.f }, { 1700.f, 900.f }, { 150.f, 1350.f },
+			{ 1900.f, 1500.f }, { 1100.f, 2050.f }, { -250.f, 950.f }, { 1500.f, 2300.f } };
+		for (const FVector2D& Stump : Stumps)
+		{
+			const float Size = Random.FRandRange(0.85f, 1.3f);
+			Kit.Mesh(EMapMesh::Stump, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Ground(Stump.X, Stump.Y) - FVector(0.f, 0.f, 4.f), FVector(Size)), EMapCollision::Block,
+				EMapCull::Prop);
+		}
+		// The shelter on the knoll, its open side toward the yard.
+		const FVector2D ShelterLocal = FVector2D(Shelter.Y - Center.Y, Shelter.X - Center.X) * 100.0;
+		const float ToYard = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(-ShelterLocal.Y, -ShelterLocal.X)));
+		const float HutYaw = ToYard + 90.f;
+		const FMapFrame Hut = At(static_cast<float>(ShelterLocal.X), static_cast<float>(ShelterLocal.Y), HutYaw);
+		CampShelter(Kit, Hut, Random);
+		Kit.Footprint(Shelter, FVector2D(3.0, 2.3), HutYaw, FLinearColor(0.55f, 0.36f, 0.24f));
+		// The pines left standing along the crest behind it.
+		const FVector2D Pines[] = { { 2250.f, 2150.f }, { 2750.f, 1700.f }, { 3150.f, 1150.f }, { 1700.f, 2650.f }, { 2550.f, 2700.f }, { 300.f, 2550.f } };
+		for (const FVector2D& Pine : Pines)
+		{
+			const FVector Foot = Ground(Pine.X, Pine.Y) - FVector(0.f, 0.f, 15.f);
+			Kit.Mesh(EMapMesh::Pine, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Foot, FVector(Random.FRandRange(0.95f, 1.12f))), EMapCollision::Block, EMapCull::Tree);
+			Kit.Marks.AddDot(FGeo::FromWorld2D(FVector2D(Foot)), 4.f, FLinearColor(0.36f, 0.5f, 0.32f));
+		}
+		// Loot by the piles, the crates and in the shelter.
+		Kit.Loot(BigPile.World(FVector(0.f, 260.f, 0.f)), ELootTier::Medium, Random);
+		Kit.Loot(SmallPile.World(FVector(0.f, -230.f, 0.f)), ELootTier::Basic, Random);
+		Kit.Loot(Ground(-560.f, 40.f), ELootTier::Basic, Random);
+		Kit.Loot(Hut.World(FVector(-180.f, 0.f, 0.f)), ELootTier::Medium, Random);
+		// The walks: from the yard up the slope into the shelter, and along the yard between the piles.
+		Kit.Route(TEXT("Timber Camp: from the yard up the slope into the shelter"), { Ground(0.f, 0.f), Ground(-60.f, 720.f), Ground(800.f, 900.f), Hut.World(FVector(0.f, -330.f, 0.f)),
+			Hut.World(FVector(-180.f, 0.f, 0.f)) });
+		Kit.Route(TEXT("Timber Camp: along the yard between the log piles"), { Ground(-450.f, -120.f), Ground(-100.f, -150.f), Ground(150.f, -20.f), Ground(650.f, -20.f) });
+		// The yard and the slope stay clear of the woods and the open ground's cover; the crest's pines are the camp's own.
+		Kit.Reserve(Center + FVector2D(10.0, 12.0), FVector2D(19.0, 20.0), 0.f, 0.5);
+	}
+
 }
 
 void IronveilMapHilltops::Build(FIronveilMapKit& Kit)
@@ -290,16 +466,19 @@ void IronveilMapHilltops::Build(FIronveilMapKit& Kit)
 	using namespace IronveilMapHilltopsDetail;
 	RelayStation(Kit, IronveilMapLayout::SignalHillCenter);
 	GunPost(Kit, IronveilMapLayout::LookoutHillCenter);
-	UE_LOG(LogIronveilContent, Display, TEXT("Hilltops: the relay station on Signal Hill (%.1f m up), the gun post on Lookout Hill (%.1f m up)."),
-		Kit.Geography.HeightAt(IronveilMapLayout::SignalHillCenter) / 100.f, Kit.Geography.HeightAt(IronveilMapLayout::LookoutHillCenter) / 100.f);
+	TimberCamp(Kit, IronveilMapLayout::TimberCampCenter, IronveilMapLayout::TimberCampShelter);
+	UE_LOG(LogIronveilContent, Display, TEXT("Hilltops: the relay station on Signal Hill (%.1f m up), the gun post on Lookout Hill (%.1f m up), the timber camp's yard and shelter (%.1f m, %.1f m up)."),
+		Kit.Geography.HeightAt(IronveilMapLayout::SignalHillCenter) / 100.f, Kit.Geography.HeightAt(IronveilMapLayout::LookoutHillCenter) / 100.f,
+		Kit.Geography.HeightAt(IronveilMapLayout::TimberCampCenter) / 100.f, Kit.Geography.HeightAt(IronveilMapLayout::TimberCampShelter) / 100.f);
 }
 
 void IronveilMapHilltops::AddPlaces(TArray<FIronveilMapPlace>& Places)
 {
-	struct FEntry { const TCHAR* Name; FVector2D Center; double Radius; };
+	struct FEntry { const TCHAR* Name; FVector2D Center; double Radius; bool bMajor; };
 	const FEntry Entries[] = {
-		{ TEXT("Signal Hill"), IronveilMapLayout::SignalHillCenter, 60.0 },
-		{ TEXT("Lookout Hill"), IronveilMapLayout::LookoutHillCenter, 50.0 },
+		{ TEXT("Signal Hill"), IronveilMapLayout::SignalHillCenter, 60.0, true },
+		{ TEXT("Lookout Hill"), IronveilMapLayout::LookoutHillCenter, 50.0, true },
+		{ TEXT("Timber Camp"), IronveilMapLayout::TimberCampCenter + FVector2D(10.0, 12.0), 28.0, false },
 	};
 	for (const FEntry& Entry : Entries)
 	{
@@ -307,7 +486,7 @@ void IronveilMapHilltops::AddPlaces(TArray<FIronveilMapPlace>& Places)
 		Place.Name = FText::FromString(Entry.Name);
 		Place.Location = FIronveilMapGeography::MapToWorld2D(Entry.Center);
 		Place.Radius = static_cast<float>(Entry.Radius * 100.0);
-		Place.bMajor = true;
+		Place.bMajor = Entry.bMajor;
 	}
 }
 
@@ -316,6 +495,21 @@ void IronveilMapHilltops::AddShowcaseItems(FIronveilShowcaseList& Out)
 	using namespace IronveilMapHilltopsDetail;
 	Out.Add({ TEXT("Landmarks"), TEXT("Relay station (Signal Hill)"), FVector2D(48.0, 38.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { RelayStation(Kit, Center); } });
 	Out.Add({ TEXT("Landmarks"), TEXT("Gun post (Lookout Hill)"), FVector2D(26.0, 24.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { GunPost(Kit, Center); } });
+	Out.Add({ TEXT("Landmarks"), TEXT("Timber camp (north-east summit)"), FVector2D(40.0, 42.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		// The camp reaches from its yard up to the pines on the crest: its middle 10 m east and 12 m north of the yard's.
+		const FVector2D Yard = Center - FVector2D(10.0, 12.0);
+		TimberCamp(Kit, Yard, Yard + (IronveilMapLayout::TimberCampShelter - IronveilMapLayout::TimberCampCenter));
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Log pile"), FVector2D(6.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		FRandomStream Random(16200);
+		LogPile(Kit, GroundFrame(Kit, Center), EMapMesh::Log, 6, 4, Random);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Tree stump"), FVector2D(2.0, 2.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		Kit.Mesh(EMapMesh::Stump, FTransform(Kit.Geography.GroundAt(Center, -4.f)), EMapCollision::Block, EMapCull::Prop);
+	} });
 	Out.Add({ TEXT("Props"), TEXT("Satellite dish"), FVector2D(7.0, 7.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Dish(Kit, GroundFrame(Kit, Center)); } });
 	Out.Add({ TEXT("Props"), TEXT("Cable drum"), FVector2D(3.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { CableDrum(Kit, GroundFrame(Kit, Center)); } });
 	Out.Add({ TEXT("Props"), TEXT("Fuel tank on saddles"), FVector2D(5.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { FuelTank(Kit, GroundFrame(Kit, Center)); } });

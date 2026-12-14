@@ -32,6 +32,11 @@ namespace IronveilMapPlantTextures
 		Bamboo,
 		/** A banana's pseudostem: overlapping sheaths, blotched. */
 		Banana,
+		/**
+		 * Not a bark: the sawn face of a log or a stump, its disc filling the tile (rings round the middle, a rim of bark
+		 * at the tile's inscribed circle), laid on a cut end's own planar UVs.
+		 */
+		CutWood,
 		Count
 	};
 

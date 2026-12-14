@@ -14,7 +14,10 @@ struct FIronveilShowcaseItem;
  *   its generator shed, a big dish on its plinth, a cable drum and a fuel tank, inside a low concrete wall broken open
  *   on every side;
  * - Lookout Hill's gun post: a six-sided pillbox with its door on one side and a firing slit in each of the other five,
- *   an old coastal gun in its round pit, and a walled trench between the two, entered past the pillbox's corner.
+ *   an old coastal gun in its round pit, and a walled trench between the two, entered past the pillbox's corner;
+ * - the north-east summit's timber camp (2026-12-14, after the user's reference picture): a trodden yard with piles of
+ *   sawn pine logs, stumps up the slope behind, and a log-post shelter under a rusted tin roof on the knoll, pines
+ *   along the crest.
  */
 namespace IronveilMapHilltops
 {

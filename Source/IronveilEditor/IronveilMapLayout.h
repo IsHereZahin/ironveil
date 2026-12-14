@@ -41,6 +41,9 @@ namespace IronveilMapLayout
 	inline const FVector2D SignalHillCenter(560.0, 700.0);
 	/** Lookout Hill south of the palace, the old gun post on its top. */
 	inline const FVector2D LookoutHillCenter(850.0, 525.0);
+	/** The timber camp on the north-east summit: its yard on the summit's west shoulder, its shelter on the knoll above. */
+	inline const FVector2D TimberCampCenter(1236.0, 1040.0);
+	inline const FVector2D TimberCampShelter(1251.0, 1054.0);
 
 	/** The square the map's picture and its minimap show (map metres): the island with a little sea round it. */
 	inline const FVector2D ViewMin(100.0, 100.0);

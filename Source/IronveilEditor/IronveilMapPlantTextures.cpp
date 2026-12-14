@@ -405,6 +405,59 @@ namespace IronveilMapPlantTexturesDetail
 		return Out;
 	}
 
+	/**
+	 * The sawn face of a log or a stump, its disc filling the tile: a dark pith; the growth rings, a thin dark band of
+	 * late wood each year, wandering a little round the heart; warm heartwood paling to cream sapwood; a thin rim of bark;
+	 * drying checks split in from the rim toward the heart; the saw's faint curved scores; all a little greyed by weather.
+	 */
+	FBarkSample CutWood(float U, float V)
+	{
+		const float DX = U - 0.5f;
+		const float DY = V - 0.5f;
+		// Round the disc 0..1, and out from its middle 0 to 1 at the bark's outside.
+		const float Around = FMath::Atan2(DY, DX) / (2.f * PI) + 0.5f;
+		const float R = FMath::Sqrt(DX * DX + DY * DY) * 2.f;
+		const float Wander = (TileNoise(Around, FMath::Min(R, 1.f) * 0.999f, 11, 3, 701) - 0.5f) * 0.06f + (TileNoise(Around, 0.f, 3, 1, 702) - 0.5f) * 0.07f;
+		const float Out = R * (1.f + Wander);
+		const float Rings = Out * 24.f;
+		const float Year = Rings - FMath::FloorToFloat(Rings);
+		const float Late = FMath::SmoothStep(0.6f, 0.78f, Year) * (1.f - FMath::SmoothStep(0.86f, 0.97f, Year));
+		const float Heart = 1.f - FMath::SmoothStep(0.52f, 0.66f, Out);
+		const float Pith = 1.f - FMath::SmoothStep(0.012f, 0.03f, R);
+		const float BarkRim = FMath::SmoothStep(0.9f, 0.935f, Out);
+		// Drying checks: a few cracks from the rim in toward the heart, each its own length, widening outward.
+		float Check = 0.f;
+		for (int32 Index = 0; Index < 7; ++Index)
+		{
+			if (Hash01(Index, 2, 705) < 0.25f)
+			{
+				continue;
+			}
+			const float Reach = 0.25f + 0.45f * Hash01(Index, 1, 704);
+			const float At = (Index + 0.2f + 0.6f * Hash01(Index, 0, 703)) / 7.f + (TileNoise(Around, R, 1, 6, 706 + Index) - 0.5f) * 0.012f;
+			float Off = FMath::Abs(Around - At);
+			Off = FMath::Min(Off, 1.f - Off);
+			const float Distance = Off * 2.f * PI * R;
+			const float Width = 0.003f + 0.016f * FMath::SmoothStep(1.f - Reach, 1.f, R);
+			Check = FMath::Max(Check, (1.f - FMath::SmoothStep(Width * 0.4f, Width, Distance)) * FMath::SmoothStep(1.f - Reach, 1.f - Reach + 0.1f, R));
+		}
+		const float Saw = 0.5f + 0.5f * FMath::Sin(2.f * PI * 64.f * (U + 0.35f * FMath::Square(V - 0.5f)));
+		const float Grain = TileFbm(U, V, 48, 48, 3, 707);
+		const float Weather = TileFbm(U, V, 4, 4, 3, 708);
+		FBarkSample Sample;
+		FLinearColor Color = FMath::Lerp(FLinearColor(0.6f, 0.48f, 0.32f), FLinearColor(0.47f, 0.29f, 0.16f), Heart);
+		Color = Scaled(Color, 1.f - 0.24f * Late);
+		Color = Scaled(Color, 0.92f + 0.14f * Grain - 0.04f * Saw);
+		Color = FMath::Lerp(Color, FLinearColor(0.42f, 0.4f, 0.37f), 0.16f + 0.2f * Weather);
+		Color = FMath::Lerp(Color, FLinearColor(0.16f, 0.1f, 0.06f), Pith);
+		Color = FMath::Lerp(Color, FLinearColor(0.05f, 0.035f, 0.025f), Check);
+		Color = FMath::Lerp(Color, FLinearColor(0.13f, 0.095f, 0.07f), BarkRim);
+		Sample.Color = Color;
+		Sample.Height = 0.6f + 0.05f * Late + 0.03f * Saw + 0.1f * BarkRim - 0.45f * Check - 0.15f * Pith;
+		Sample.Roughness = FMath::Lerp(0.84f, 0.95f, FMath::Max(Check, BarkRim));
+		return Sample;
+	}
+
 	FBarkSample SmoothBark(float U, float V)
 	{
 		// Shrubs and small trees: smooth grey bark, faintly striped up the stem, small raised lenticels across it, a few
@@ -1569,6 +1622,7 @@ const TCHAR* IronveilMapPlantTextures::BarkName(EBark Bark)
 	case EBark::Palm: return TEXT("Palm");
 	case EBark::Bamboo: return TEXT("Bamboo");
 	case EBark::Banana: return TEXT("Banana");
+	case EBark::CutWood: return TEXT("CutWood");
 	default: return TEXT("Unknown");
 	}
 }
@@ -1608,7 +1662,8 @@ bool IronveilMapPlantTextures::BuildBarks(FBark (&Out)[static_cast<int32>(EBark:
 		{ EBark::Smooth, 512, 5.f, &SmoothBark, 70.f },
 		{ EBark::Palm, 1024, 8.f, &PalmBark, 108.f },
 		{ EBark::Bamboo, 512, 6.f, &BambooCulm, 30.f },
-		{ EBark::Banana, 512, 5.f, &BananaStem, 70.f } };
+		{ EBark::Banana, 512, 5.f, &BananaStem, 70.f },
+		{ EBark::CutWood, 512, 6.f, &CutWood, 50.f } };
 	static_assert(UE_ARRAY_COUNT(Designs) == static_cast<int32>(EBark::Count), "One design per bark.");
 	bool bOk = true;
 	for (const FDesign& Design : Designs)

@@ -392,8 +392,9 @@ namespace IronveilMapTreesDetail
 	 * A stem's bark: Rings + 1 rings of Sides + 1 vertices (the seam doubled for its UVs), the trunk's rings closer
 	 * near the ground where its flare is. UVs go a whole number of times round and keep the texture square along the
 	 * stem; tangents run with U, for the normal map. Normals come from the surface itself, so flares and bumps light.
+	 * Section is the bark's unless the stem is drawn in another material (a fallen tree's soil-caked roots).
 	 */
-	void AddStemMesh(FIronveilMeshBuilder& Mesh, const FStem& Stem, int32 Sides, int32 Rings, const FLinearColor& Tint, float BarkTile, bool bMoss)
+	void AddStemMesh(FIronveilMeshBuilder& Mesh, const FStem& Stem, int32 Sides, int32 Rings, const FLinearColor& Tint, float BarkTile, bool bMoss, int32 Section = BarkSection)
 	{
 		const float Length = Stem.Length();
 		if (Length < 1.f || Sides < 3 || Rings < 1)
@@ -491,7 +492,7 @@ namespace IronveilMapTreesDetail
 			for (int32 Column = 0; Column < Sides; ++Column)
 			{
 				const FVector3f Facing = (Radials[Ring * Columns + Column] + Radials[Ring * Columns + Column + 1]).GetSafeNormal();
-				Mesh.AddQuad(BarkSection, Vertices[Ring * Columns + Column], Vertices[Ring * Columns + Column + 1], Vertices[(Ring + 1) * Columns + Column + 1],
+				Mesh.AddQuad(Section, Vertices[Ring * Columns + Column], Vertices[Ring * Columns + Column + 1], Vertices[(Ring + 1) * Columns + Column + 1],
 					Vertices[(Ring + 1) * Columns + Column], Facing);
 			}
 		}
@@ -503,7 +504,7 @@ namespace IronveilMapTreesDetail
 			const int32 Tip = Mesh.AddVertex(TipPoint, Direction, WithWind(Scaled(Tint, Stem.CrownShadeAt(TipPoint.Z)), Stem.WindEnd), FVector2f(0.5f * Wraps, (Length + Stem.RadiusAt(1.f)) / TileLength));
 			for (int32 Column = 0; Column < Sides; ++Column)
 			{
-				Mesh.AddTriangle(BarkSection, Vertices[Rings * Columns + Column], Vertices[Rings * Columns + Column + 1], Tip, Direction);
+				Mesh.AddTriangle(Section, Vertices[Rings * Columns + Column], Vertices[Rings * Columns + Column + 1], Tip, Direction);
 			}
 		}
 	}
@@ -2137,6 +2138,860 @@ namespace IronveilMapTreesDetail
 	}
 
 	// -------------------------------------------------------------------------------------------------------------------
+	// Cut and fallen wood: the timber camp's logs and stumps, and the tree the storm brought down. Bark as on the trees
+	// (section 0), sawn or broken ends in end grain (section 1, EBark::CutWood), a fallen tree's root plate in earth
+	// (section 2). No wind: wood on the ground never sways.
+
+	constexpr int32 CutSection = 1;
+	constexpr int32 EarthSection = 2;
+
+	/** A smooth, wrapping wobble round a section (Around 0..1): a log or a stump is never a perfect circle. */
+	float Wobble(float Around, float Along, float Bumpy, float Phase)
+	{
+		const float Theta = 2.f * PI * Around;
+		return 1.f + Bumpy * (0.6f * FMath::Sin(2.f * Theta + Phase + Along * 0.011f) + 0.4f * FMath::Sin(3.f * Theta + Phase * 1.3f - Along * 0.017f));
+	}
+
+	/**
+	 * A length of trunk as a grid of rings: Centers along it, each ring's points at RadiusAt(ring, angle) round it in the
+	 * plane across Axis; bark UVs wrapping a whole number of tiles round, shaded darker underneath (ShadeAt), its rings'
+	 * points returned for the caps. Normals come from the grid, so bumps and flares light right.
+	 */
+	TArray<int32> AddBarkGrid(FIronveilMeshBuilder& Mesh, const TArray<FVector3f>& Centers, const FVector3f& Axis, int32 Sides, TFunctionRef<float(int32, float)> RadiusAt,
+		TFunctionRef<float(int32, const FVector3f&)> OffsetAlong, TFunctionRef<float(int32, const FVector3f&)> ShadeAt, const FLinearColor& Tint, float BarkTile,
+		TArray<FVector3f>& OutPositions)
+	{
+		const int32 Rings = Centers.Num() - 1;
+		const int32 Columns = Sides + 1;
+		FVector3f SideA;
+		FVector3f SideB;
+		Perpendiculars(Axis, SideA, SideB);
+		float MeanRadius = 0.f;
+		for (int32 Ring = 0; Ring <= Rings; ++Ring)
+		{
+			MeanRadius += RadiusAt(Ring, 0.f) / (Rings + 1);
+		}
+		const float Round = 2.f * PI * FMath::Max(MeanRadius, 1.f);
+		const int32 Wraps = FMath::Max(1, FMath::RoundToInt(Round / BarkTile));
+		const float TileLength = Round / Wraps;
+		OutPositions.SetNumUninitialized((Rings + 1) * Columns);
+		TArray<FVector3f> Radials;
+		Radials.SetNumUninitialized((Rings + 1) * Columns);
+		TArray<float> Along;
+		Along.SetNumZeroed(Rings + 1);
+		for (int32 Ring = 0; Ring <= Rings; ++Ring)
+		{
+			if (Ring > 0)
+			{
+				Along[Ring] = Along[Ring - 1] + FVector3f::Distance(Centers[Ring], Centers[Ring - 1]);
+			}
+			for (int32 Column = 0; Column < Columns; ++Column)
+			{
+				const float Around = static_cast<float>(Column % Sides) / Sides;
+				const FVector3f Radial = SideA * FMath::Cos(2.f * PI * Around) + SideB * FMath::Sin(2.f * PI * Around);
+				const FVector3f Point = Centers[Ring] + Radial * RadiusAt(Ring, Around);
+				OutPositions[Ring * Columns + Column] = Point + Axis * OffsetAlong(Ring, Radial);
+				Radials[Ring * Columns + Column] = Radial;
+			}
+		}
+		TArray<int32> Vertices;
+		Vertices.SetNumUninitialized((Rings + 1) * Columns);
+		for (int32 Ring = 0; Ring <= Rings; ++Ring)
+		{
+			for (int32 Column = 0; Column < Columns; ++Column)
+			{
+				const int32 Previous = Column == 0 ? Sides - 1 : Column - 1;
+				const int32 Next = Column == Sides ? 1 : Column + 1;
+				const FVector3f Around = OutPositions[Ring * Columns + Next] - OutPositions[Ring * Columns + Previous];
+				const FVector3f Up = OutPositions[FMath::Min(Ring + 1, Rings) * Columns + Column] - OutPositions[FMath::Max(Ring - 1, 0) * Columns + Column];
+				const FVector3f& Radial = Radials[Ring * Columns + Column];
+				FVector3f Normal = FVector3f::CrossProduct(Up, Around).GetSafeNormal(UE_SMALL_NUMBER, Radial);
+				if (FVector3f::DotProduct(Normal, Radial) < 0.f)
+				{
+					Normal = -Normal;
+				}
+				const FVector2f UV(static_cast<float>(Column) / Sides * Wraps, Along[Ring] / TileLength);
+				const int32 Vertex = Mesh.AddVertex(OutPositions[Ring * Columns + Column], Normal, WithWind(Scaled(Tint, ShadeAt(Ring, Normal)), 0.f), UV);
+				Mesh.SetTangent(Vertex, Around.GetSafeNormal(UE_SMALL_NUMBER, Axis));
+				Vertices[Ring * Columns + Column] = Vertex;
+			}
+		}
+		for (int32 Ring = 0; Ring < Rings; ++Ring)
+		{
+			for (int32 Column = 0; Column < Sides; ++Column)
+			{
+				const FVector3f Facing = (Radials[Ring * Columns + Column] + Radials[Ring * Columns + Column + 1]).GetSafeNormal();
+				Mesh.AddQuad(BarkSection, Vertices[Ring * Columns + Column], Vertices[Ring * Columns + Column + 1], Vertices[(Ring + 1) * Columns + Column + 1],
+					Vertices[(Ring + 1) * Columns + Column], Facing);
+			}
+		}
+		return Vertices;
+	}
+
+	/**
+	 * A cut end: the ring's points (Sides of them, from Positions' row Row) fanned to Middle in end grain, facing Out, its
+	 * UVs planar across the disc (turned by Spin) so the rings centre on the heart and the texture's bark rim meets the
+	 * bark. Splinter pushes the middle out along Out (a broken end's torn fibres; 0 for a saw cut). RingScale and
+	 * PithShift give each end its own rings: wider or tighter, the heart a little off the middle as it grew. A torn end
+	 * (bTorn) shows no rings or saw marks: its UVs take a small patch of the sapwood, so the rings there run across it as
+	 * the fibres' streaks.
+	 */
+	void AddCutEnd(FIronveilMeshBuilder& Mesh, const TArray<FVector3f>& Positions, int32 Row, int32 Sides, const FVector3f& Middle, const FVector3f& Out, float Spin,
+		const FLinearColor& Shade, float Splinter = 0.f, float RingScale = 1.f, const FVector2f& PithShift = FVector2f::ZeroVector, bool bTorn = false)
+	{
+		const int32 Columns = Sides + 1;
+		FVector3f SideA;
+		FVector3f SideB;
+		Perpendiculars(Out, SideA, SideB);
+		float Reach = 1.f;
+		for (int32 Column = 0; Column < Sides; ++Column)
+		{
+			Reach = FMath::Max(Reach, FVector3f::Distance(Positions[Row * Columns + Column], Middle));
+		}
+		const float Cos = FMath::Cos(Spin);
+		const float Sin = FMath::Sin(Spin);
+		auto UVOf = [&](const FVector3f& Point)
+		{
+			const FVector3f Offset = Point - Middle;
+			const float A = FVector3f::DotProduct(Offset, SideA);
+			const float B = FVector3f::DotProduct(Offset, SideB);
+			if (bTorn)
+			{
+				const float Patch = 0.12f / Reach;
+				return FVector2f(0.8f + (A * Cos - B * Sin) * Patch, 0.5f + (A * Sin + B * Cos) * Patch * 0.4f);
+			}
+			// The texture's bark rim (0.9 of its disc) just inside the outline.
+			const float Scale = RingScale * 0.5f / (Reach * 1.04f);
+			return FVector2f(0.5f + (A * Cos - B * Sin) * Scale, 0.5f + (A * Sin + B * Cos) * Scale) + PithShift;
+		};
+		const FLinearColor Color = WithWind(Shade, 0.f);
+		const FVector3f Tip = Middle + Out * Splinter;
+		const int32 Center = Mesh.AddVertex(Tip, Out, Color, UVOf(Middle));
+		TArray<int32> Rim;
+		for (int32 Column = 0; Column < Sides; ++Column)
+		{
+			const FVector3f& Point = Positions[Row * Columns + Column];
+			Rim.Add(Mesh.AddVertex(Point, Out, Color, UVOf(Point)));
+		}
+		for (int32 Column = 0; Column < Sides; ++Column)
+		{
+			Mesh.AddTriangle(CutSection, Rim[Column], Rim[(Column + 1) % Sides], Center, Out);
+		}
+	}
+
+	/**
+	 * A sawn log (EMapMesh::Log, Log2) along X, centred on the origin: Length long, Radius at its butt tapering by Taper,
+	 * an uneven section, a bow, two or three knots where branches were trimmed, each end cut a few degrees off square.
+	 */
+	void BuildLog(FIronveilMeshBuilder& Mesh, float Length, float Radius, float Taper, float Bow, int32 Seed, float Tile, const FLinearColor& Tint, int32 LOD)
+	{
+		FRandomStream Random(Seed);
+		constexpr int32 SidesAt[] = { 14, 9, 6 };
+		const int32 Detail = FMath::Clamp(LOD, 0, 2);
+		const int32 Sides = SidesAt[Detail];
+		const int32 Rings = Detail == 0 ? FMath::Clamp(FMath::RoundToInt(Length / 50.f), 2, 8) : (Detail == 1 && Length > 100.f ? 4 : 1);
+		const float Phase = Random.FRandRange(0.f, 2.f * PI);
+		const float BowAngle = Random.FRandRange(0.f, 2.f * PI);
+		struct FKnot { float X; float Around; float Size; };
+		TArray<FKnot> Knots;
+		// A thin pole's knots are smaller, so they never swell it by a third.
+		const float KnotScale = FMath::Min(1.f, Radius / 19.f);
+		for (int32 Knot = 0; Knot < 3; ++Knot)
+		{
+			Knots.Add({ static_cast<float>(Random.FRandRange(-0.38f, 0.42f)) * Length, static_cast<float>(Random.FRand()), static_cast<float>(Random.FRandRange(4.f, 7.f)) * KnotScale });
+		}
+		const float SlantStart = Random.FRandRange(-0.07f, 0.07f);
+		const float SlantEnd = Random.FRandRange(-0.09f, 0.09f);
+		TArray<FVector3f> Centers;
+		TArray<float> Xs;
+		for (int32 Ring = 0; Ring <= Rings; ++Ring)
+		{
+			const float T = static_cast<float>(Ring) / Rings;
+			const float X = (T - 0.5f) * Length;
+			const float Bend = Bow * FMath::Sin(PI * T);
+			Centers.Add(FVector3f(X, Bend * FMath::Cos(BowAngle), Bend * FMath::Sin(BowAngle)));
+			Xs.Add(X);
+		}
+		auto RadiusAt = [&](int32 Ring, float Around)
+		{
+			const float T = static_cast<float>(Ring) / Rings;
+			float R = Radius * FMath::Lerp(1.f, Taper, T) * Wobble(Around, Xs[Ring], Detail == 2 ? 0.f : 0.05f, Phase);
+			for (const FKnot& Knot : Knots)
+			{
+				float Off = FMath::Abs(Around - Knot.Around);
+				Off = FMath::Min(Off, 1.f - Off) * 2.f * PI * Radius;
+				R += Knot.Size * 0.45f * FMath::Exp(-(FMath::Square((Xs[Ring] - Knot.X) / 9.f) + FMath::Square(Off / 7.f)));
+			}
+			return R;
+		};
+		// The cut ends a few degrees off square.
+		auto OffsetAlong = [&](int32 Ring, const FVector3f& Radial)
+		{
+			return Ring == 0 ? Radial.Y * Radius * FMath::Tan(SlantStart) : (Ring == Rings ? Radial.Y * Radius * FMath::Tan(SlantEnd) : 0.f);
+		};
+		auto ShadeAt = [&](int32, const FVector3f& Normal) { return FMath::Lerp(0.72f, 1.f, 0.5f + 0.5f * Normal.Z); };
+		TArray<FVector3f> Positions;
+		AddBarkGrid(Mesh, Centers, FVector3f::ForwardVector, Sides, RadiusAt, OffsetAlong, ShadeAt, Tint, Tile, Positions);
+		// Each end its own rings, its heart off the middle and its own shade (drawn in the same order at every detail level).
+		const float SpinStart = Random.FRandRange(0.f, 2.f * PI);
+		const float SpinEnd = Random.FRandRange(0.f, 2.f * PI);
+		auto EndLook = [&Random](float& RingScale, FVector2f& PithShift, FLinearColor& Shade)
+		{
+			RingScale = Random.FRandRange(0.8f, 0.92f);
+			PithShift = FVector2f(Random.FRandRange(-0.03f, 0.03f), Random.FRandRange(-0.03f, 0.03f));
+			const float Tone = Random.FRandRange(0.84f, 1.f);
+			Shade = FLinearColor(Tone, Tone, Tone);
+		};
+		float ScaleStart, ScaleEnd;
+		FVector2f PithStart, PithEnd;
+		FLinearColor ShadeStart, ShadeEnd;
+		EndLook(ScaleStart, PithStart, ShadeStart);
+		EndLook(ScaleEnd, PithEnd, ShadeEnd);
+		AddCutEnd(Mesh, Positions, 0, Sides, Centers[0], FVector3f(-1.f, FMath::Tan(SlantStart), 0.f).GetSafeNormal(), SpinStart, ShadeStart, 0.f, ScaleStart, PithStart);
+		AddCutEnd(Mesh, Positions, Rings, Sides, Centers[Rings], FVector3f(1.f, -FMath::Tan(SlantEnd), 0.f).GetSafeNormal(), SpinEnd, ShadeEnd, 0.f, ScaleEnd, PithEnd);
+	}
+
+	/**
+	 * A felled tree's stump (EMapMesh::Stump): its top a saw cut a few degrees off level at Height, its foot flaring into
+	 * five root buttresses that run on under the ground, darker low down where the soil splashes it.
+	 */
+	void BuildStump(FIronveilMeshBuilder& Mesh, float Tile, const FLinearColor& Tint, int32 LOD)
+	{
+		FRandomStream Random(811);
+		constexpr float Height = 48.f;
+		constexpr float Radius = 21.f;
+		constexpr int32 SidesAt[] = { 16, 10, 7 };
+		const int32 Detail = FMath::Clamp(LOD, 0, 2);
+		const int32 Sides = SidesAt[Detail];
+		const TArray<float> Zs = Detail == 0 ? TArray<float>{ -22.f, -9.f, 0.f, 6.f, 13.f, 21.f, 30.f, 39.f, Height } : (Detail == 1 ? TArray<float>{ -22.f, 0.f, 14.f, 30.f, Height } : TArray<float>{ -22.f, 8.f, Height });
+		const float Phase = Random.FRandRange(0.f, 2.f * PI);
+		const float Slant = 0.09f;
+		TArray<FVector3f> Centers;
+		for (const float Z : Zs)
+		{
+			Centers.Add(FVector3f(0.f, 0.f, Z));
+		}
+		auto RadiusAt = [&](int32 Ring, float Around)
+		{
+			const float Z = Zs[Ring];
+			const float Lobe = FMath::Pow(0.5f + 0.5f * FMath::Cos(5.f * 2.f * PI * Around + Phase), 3.f);
+			const float Flare = 0.75f * FMath::Square(1.f - FMath::SmoothStep(-6.f, 34.f, Z));
+			return Radius * Wobble(Around, Z, 0.06f, Phase) * (1.f + Flare * (0.3f + 0.7f * Lobe));
+		};
+		auto OffsetAlong = [&](int32 Ring, const FVector3f& Radial) { return Ring == Zs.Num() - 1 ? Radial.X * Radius * FMath::Tan(Slant) : 0.f; };
+		auto ShadeAt = [&](int32 Ring, const FVector3f&) { return FMath::Lerp(0.68f, 1.f, FMath::SmoothStep(-10.f, 30.f, Zs[Ring])); };
+		TArray<FVector3f> Positions;
+		AddBarkGrid(Mesh, Centers, FVector3f::UpVector, Sides, RadiusAt, OffsetAlong, ShadeAt, Tint, Tile, Positions);
+		AddCutEnd(Mesh, Positions, Zs.Num() - 1, Sides, Centers.Last(), FVector3f(-FMath::Tan(Slant), 0.f, 1.f).GetSafeNormal(), Random.FRandRange(0.f, 2.f * PI),
+			FLinearColor(0.88f, 0.88f, 0.88f));
+	}
+
+	/** A windthrown tree's root plate: a ragged disc of earth stood on end across X, round Center (see AddRootPlate). */
+	struct FRootPlate
+	{
+		FVector3f Center = FVector3f::ZeroVector;
+		/** Half its width (along Y) and half its height. */
+		float Wide = 0.f;
+		float High = 0.f;
+		/** Half the thickness of the torn soil round its rim. */
+		float Rim = 0.f;
+		/** How far its torn face bulges out toward -X at the middle, and its turf face toward +X. */
+		float Bulge = 0.f;
+		float BackBulge = 0.f;
+		/** The outline's reach all round, one per sector (1: on the ellipse). */
+		TArray<float> Ragged;
+
+		float RaggedAt(float Angle) const
+		{
+			const float Sector = FMath::Fmod(Angle / (2.f * PI) + 1.f, 1.f) * Ragged.Num();
+			const int32 A = FMath::FloorToInt(Sector) % Ragged.Num();
+			return FMath::Lerp(Ragged[A], Ragged[(A + 1) % Ragged.Num()], Sector - FMath::FloorToFloat(Sector));
+		}
+
+		/** A point on the torn face (bBack: the turf face) Fraction of the way out from its middle to its rim. */
+		FVector3f At(float Fraction, float Angle, bool bBack) const
+		{
+			const float Out = Fraction * RaggedAt(Angle);
+			const float Dome = FMath::Sqrt(FMath::Max(1.f - Fraction * Fraction, 0.f));
+			const float X = bBack ? Rim + BackBulge * Dome : -Rim - Bulge * Dome;
+			return Center + FVector3f(X, FMath::Cos(Angle) * Wide * Out, FMath::Sin(Angle) * High * Out);
+		}
+	};
+
+	/** Smooth noise about -1..1 through the soil, lumps Scale cm across, the same at every detail level. */
+	float SoilNoise(const FVector3f& Point, float Scale, float Seed)
+	{
+		return FMath::PerlinNoise3D(FVector(Point.X / Scale + Seed, Point.Y / Scale + Seed * 1.7f, Point.Z / Scale + Seed * 0.6f));
+	}
+
+	/**
+	 * A root plate in earth (section 2): its torn face a dome of clods, the turf face it carried lumpy and patched green,
+	 * straw and bare soil, and a band of broken soil round its rim, pushed out in lumps. Every jostle and shade comes from
+	 * where the point is (SoilNoise), so each detail level shows the same plate. M_BD_Surface reads its vertex colour as
+	 * stored, so each shade is written raised to 2.2 to come out as meant.
+	 */
+	void AddRootPlate(FIronveilMeshBuilder& Mesh, const FRootPlate& Plate, int32 Sectors, int32 Rings)
+	{
+		auto Stored = [](const FLinearColor& Seen) { return FLinearColor(FMath::Pow(Seen.R, 2.2f), FMath::Pow(Seen.G, 2.2f), FMath::Pow(Seen.B, 2.2f), 1.f); };
+		// Darker toward the ground, where it is damp and shaded.
+		auto Low = [&](const FVector3f& Point) { return FMath::Lerp(0.66f, 1.f, FMath::SmoothStep(Plate.Center.Z - Plate.High, Plate.Center.Z + Plate.High * 0.6f, Point.Z)); };
+		// Rows of Sectors points each (round and closed), the first row a single middle point when bMiddle; normals
+		// averaged from its own triangles and turned to face along Facing.
+		auto AddPatch = [&](const TArray<FVector3f>& Points, int32 Rows, bool bMiddle, TFunctionRef<FVector3f(const FVector3f&)> Facing,
+			TFunctionRef<FLinearColor(int32, const FVector3f&)> ColorAt)
+		{
+			auto Index = [&](int32 Row, int32 Sector)
+			{
+				return bMiddle ? (Row == 0 ? 0 : 1 + (Row - 1) * Sectors + Sector % Sectors) : Row * Sectors + Sector % Sectors;
+			};
+			TArray<FIntVector> Triangles;
+			for (int32 Row = 0; Row + 1 < Rows; ++Row)
+			{
+				for (int32 Sector = 0; Sector < Sectors; ++Sector)
+				{
+					if (bMiddle && Row == 0)
+					{
+						Triangles.Add(FIntVector(0, Index(1, Sector), Index(1, Sector + 1)));
+						continue;
+					}
+					Triangles.Add(FIntVector(Index(Row, Sector), Index(Row + 1, Sector), Index(Row + 1, Sector + 1)));
+					Triangles.Add(FIntVector(Index(Row, Sector), Index(Row + 1, Sector + 1), Index(Row, Sector + 1)));
+				}
+			}
+			TArray<FVector3f> Normals;
+			Normals.Init(FVector3f::ZeroVector, Points.Num());
+			for (const FIntVector& Triangle : Triangles)
+			{
+				FVector3f Normal = FVector3f::CrossProduct(Points[Triangle.Y] - Points[Triangle.X], Points[Triangle.Z] - Points[Triangle.X]);
+				if (FVector3f::DotProduct(Normal, Facing(Points[Triangle.X])) < 0.f)
+				{
+					Normal = -Normal;
+				}
+				Normals[Triangle.X] += Normal;
+				Normals[Triangle.Y] += Normal;
+				Normals[Triangle.Z] += Normal;
+			}
+			TArray<int32> Vertices;
+			for (int32 Point = 0; Point < Points.Num(); ++Point)
+			{
+				const int32 Row = bMiddle ? (Point == 0 ? 0 : 1 + (Point - 1) / Sectors) : Point / Sectors;
+				Vertices.Add(Mesh.AddVertex(Points[Point], Normals[Point].GetSafeNormal(UE_SMALL_NUMBER, Facing(Points[Point])), ColorAt(Row, Points[Point])));
+			}
+			for (const FIntVector& Triangle : Triangles)
+			{
+				Mesh.AddTriangle(EarthSection, Vertices[Triangle.X], Vertices[Triangle.Y], Vertices[Triangle.Z], Facing(Points[Triangle.X]));
+			}
+		};
+		auto AngleOf = [&](int32 Sector) { return 2.f * PI * Sector / Sectors; };
+		auto Outward = [&](const FVector3f& Point)
+		{
+			const FVector3f Off = Point - Plate.Center;
+			return FVector3f(0.f, Off.Y / FMath::Square(Plate.Wide), Off.Z / FMath::Square(Plate.High)).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
+		};
+
+		// The torn face: soil in clods, each a different brown, paler clay showing here and there.
+		TArray<FVector3f> Torn;
+		Torn.Add(Plate.At(0.f, 0.f, false));
+		for (int32 Ring = 1; Ring <= Rings; ++Ring)
+		{
+			const float Fraction = static_cast<float>(Ring) / Rings;
+			for (int32 Sector = 0; Sector < Sectors; ++Sector)
+			{
+				FVector3f Point = Plate.At(Fraction, AngleOf(Sector) + (Ring % 2) * PI / Sectors, false);
+				if (Ring < Rings)
+				{
+					Point += FVector3f(-FMath::Lerp(-0.4f, 1.f, 0.5f + 0.5f * SoilNoise(Point, 22.f, 1.f)) * 12.f, SoilNoise(Point, 22.f, 2.f) * 7.f,
+						SoilNoise(Point, 22.f, 3.f) * 7.f);
+				}
+				Torn.Add(Point);
+			}
+		}
+		AddPatch(Torn, Rings + 1, true, [](const FVector3f&) { return FVector3f(-1.f, 0.f, 0.f); }, [&](int32 Row, const FVector3f& Point)
+		{
+			const float Clod = SoilNoise(Point, 9.f, 4.f);
+			FLinearColor Seen = FMath::Lerp(FLinearColor(0.56f, 0.47f, 0.4f), FLinearColor(0.95f, 0.86f, 0.75f), FMath::Clamp(0.5f + Clod * 1.6f, 0.f, 1.f));
+			if (Clod > 0.25f)
+			{
+				Seen = FLinearColor(1.f, 0.93f, 0.8f);
+			}
+			return Stored(Scaled(Seen, Low(Point) * FMath::Lerp(0.85f, 1.f, static_cast<float>(Row) / Rings)));
+		});
+
+		// The turf face, toward the trunk: the meadow it was, lumpy, in patches of green, dry straw and bare soil.
+		TArray<FVector3f> Turf;
+		Turf.Add(Plate.At(0.f, 0.f, true));
+		for (int32 Ring = 1; Ring <= Rings; ++Ring)
+		{
+			const float Fraction = static_cast<float>(Ring) / Rings;
+			for (int32 Sector = 0; Sector < Sectors; ++Sector)
+			{
+				const FVector3f Point = Plate.At(Fraction, AngleOf(Sector) + (Ring % 2) * PI / Sectors, true);
+				Turf.Add(Point + FVector3f(Ring < Rings ? SoilNoise(Point, 26.f, 5.f) * 10.f : 0.f, 0.f, 0.f));
+			}
+		}
+		AddPatch(Turf, Rings + 1, true, [](const FVector3f&) { return FVector3f(1.f, 0.f, 0.f); }, [&](int32, const FVector3f& Point)
+		{
+			const float Patch = SoilNoise(Point, 12.f, 6.f);
+			const FLinearColor Grass = FMath::Lerp(FLinearColor(0.38f, 0.52f, 0.27f), FLinearColor(0.72f, 0.64f, 0.45f), FMath::Clamp(0.5f + SoilNoise(Point, 20.f, 7.f) * 1.8f, 0.f, 1.f));
+			const FLinearColor Seen = Patch < -0.12f ? FLinearColor(0.6f, 0.5f, 0.38f) : Grass;
+			return Stored(Scaled(Seen, Low(Point)));
+		});
+
+		// The rim: the torn face's edge, a ring of broken soil pushed out in lumps, and the turf face's edge.
+		const bool bOddRim = Rings % 2 == 1;
+		TArray<FVector3f> Band;
+		for (int32 Sector = 0; Sector < Sectors; ++Sector)
+		{
+			Band.Add(Torn[1 + (Rings - 1) * Sectors + Sector]);
+		}
+		for (int32 Sector = 0; Sector < Sectors; ++Sector)
+		{
+			const float Angle = AngleOf(Sector) + (bOddRim ? PI / Sectors : 0.f);
+			const FVector3f Edge = Plate.At(1.f, Angle, false) + FVector3f(Plate.Rim, 0.f, 0.f);
+			Band.Add(Edge + Outward(Edge) * (8.5f + 4.5f * SoilNoise(Edge, 18.f, 8.f) * 2.f) + FVector3f(SoilNoise(Edge, 18.f, 9.f) * 5.f, 0.f, 0.f));
+		}
+		for (int32 Sector = 0; Sector < Sectors; ++Sector)
+		{
+			Band.Add(Turf[1 + (Rings - 1) * Sectors + Sector]);
+		}
+		AddPatch(Band, 3, false, Outward, [&](int32 Row, const FVector3f& Point)
+		{
+			return Stored(Scaled(Row == 2 ? FLinearColor(0.62f, 0.64f, 0.42f) : FLinearColor(0.84f, 0.75f, 0.64f), Low(Point)));
+		});
+	}
+
+	/**
+	 * A limb snapped off a fallen trunk: bark along Stem (its rings across its overall direction), ending in a break
+	 * slanted across it, torn fibres standing a little out of it.
+	 */
+	void AddSnappedLimb(FIronveilMeshBuilder& Mesh, const FStem& Stem, int32 Sides, float Tile, const FLinearColor& Tint, float Spin)
+	{
+		const int32 Last = Stem.Points.Num() - 1;
+		const FVector3f Axis = (Stem.Points.Last() - Stem.Points[0]).GetSafeNormal();
+		FVector3f Side;
+		FVector3f Other;
+		Perpendiculars(Axis, Side, Other);
+		Side = Side * FMath::Cos(Spin) + Other * FMath::Sin(Spin);
+		constexpr float Slant = 0.9f;
+		auto RadiusAt = [&](int32 Ring, float Around) { return Stem.Radii[Ring] * Wobble(Around, Stem.Lengths[Ring], 0.06f, Spin); };
+		auto OffsetAlong = [&](int32 Ring, const FVector3f& Radial) { return Ring == Last ? FVector3f::DotProduct(Radial, Side) * Stem.Radii[Last] * Slant : 0.f; };
+		auto ShadeAt = [](int32, const FVector3f& Normal) { return FMath::Lerp(0.7f, 1.f, 0.5f + 0.5f * Normal.Z); };
+		TArray<FVector3f> Positions;
+		AddBarkGrid(Mesh, Stem.Points, Axis, Sides, RadiusAt, OffsetAlong, ShadeAt, Tint, Tile, Positions);
+		AddCutEnd(Mesh, Positions, Last, Sides, Stem.Points[Last], (Axis - Side * Slant).GetSafeNormal(), Spin, FLinearColor(0.62f, 0.6f, 0.56f), Stem.Radii[Last] * 0.25f, 1.f,
+			FVector2f::ZeroVector, true);
+	}
+
+	/** The fallen tree's trunk and root plate (see BuildFallenTree), shared with its collision. */
+	namespace Windthrow
+	{
+		constexpr float Length = 800.f;
+		constexpr float Radius = 32.f;
+		constexpr float TipShare = 0.42f;
+		constexpr float Raised = 76.f;
+
+		/** Where the trunk's middle lies X along it: raised on the plate, settling to the ground, the far fork bent aside. */
+		FVector3f CenterAt(float X)
+		{
+			const float Settled = Radius * FMath::Lerp(1.f, TipShare, FMath::Clamp(X / Length, 0.f, 1.f)) * 0.85f;
+			const float Z = FMath::Lerp(Raised, Settled, FMath::SmoothStep(0.f, 420.f, X));
+			return FVector3f(X, 14.f * FMath::Sin(X / Length * PI * 0.9f) + 45.f * FMath::SmoothStep(280.f, 800.f, X), Z);
+		}
+
+		/** The trunk's radius X along it, before its flare and its uneven section. */
+		float RadiusAt(float X)
+		{
+			return Radius * FMath::Lerp(1.f, TipShare, FMath::Clamp(X / Length, 0.f, 1.f));
+		}
+
+		/** How much wider the trunk flares where it leaves the root plate (at most, on a buttress). */
+		float FlareAt(float X)
+		{
+			return FMath::Square(1.f - FMath::SmoothStep(-20.f, 170.f, X));
+		}
+
+		/**
+		 * The root plate: a little wider than it is high, its foot in the ground, its outline torn (from its own stream,
+		 * 30 samples, so every detail level has the same edge), bitten in at two places where soil fell away.
+		 */
+		FRootPlate Plate()
+		{
+			FRootPlate Made;
+			Made.Center = FVector3f(-28.f, 0.f, Raised + 4.f);
+			Made.Wide = 104.f;
+			Made.High = 90.f;
+			Made.Rim = 12.f;
+			Made.Bulge = 30.f;
+			Made.BackBulge = 14.f;
+			FRandomStream Random(931);
+			constexpr int32 Samples = 30;
+			for (int32 Sample = 0; Sample < Samples; ++Sample)
+			{
+				const float Angle = 2.f * PI * Sample / Samples;
+				float Reach = 1.f + 0.12f * FMath::Sin(3.f * Angle + 0.8f) + 0.08f * FMath::Sin(7.f * Angle + 2.1f) + Random.FRandRange(-0.18f, 0.18f);
+				// Its foot stays in the ground.
+				if (FMath::Sin(Angle) < -0.55f)
+				{
+					Reach = FMath::Max(Reach, 1.02f);
+				}
+				Made.Ragged.Add(FMath::Clamp(Reach, 0.68f, 1.28f));
+			}
+			for (const int32 Bite : { 5, 17 })
+			{
+				Made.Ragged[Bite] = 0.72f;
+				Made.Ragged[Bite - 1] = FMath::Lerp(Made.Ragged[Bite - 1], 0.72f, 0.5f);
+				Made.Ragged[Bite + 1] = FMath::Lerp(Made.Ragged[Bite + 1], 0.72f, 0.5f);
+			}
+			return Made;
+		}
+
+		/** A limb snapped in the fall: At along the trunk, turned Yaw (degrees) off it, rising Rise, Reach long, Thick at its base. */
+		struct FLimb { float At; float Yaw; float Rise; float Reach; float Thick; };
+
+		/** The fork torn off short, standing up out of the trunk; two reaching down to prop it on the ground; three stubs. */
+		constexpr FLimb Limbs[] = { { 290.f, 35.f, 0.7f, 120.f, 21.f }, { 400.f, -72.f, -0.3f, 250.f, 12.f }, { 590.f, 58.f, -0.25f, 205.f, 10.f },
+			{ 470.f, 55.f, 0.85f, 95.f, 9.f }, { 220.f, 82.f, 0.2f, 70.f, 10.f }, { 690.f, -40.f, 0.6f, 55.f, 7.f } };
+
+		/** A limb's swell where it leaves the trunk: its radius is this much thicker there. */
+		constexpr float LimbSwell = 0.4f;
+
+		/** Where a limb ends, resting on the ground rather than going into it. */
+		FVector3f LimbEnd(const FLimb& Limb)
+		{
+			const float Yaw = FMath::DegreesToRadians(Limb.Yaw);
+			const FVector3f Direction = FVector3f(FMath::Cos(Yaw) * 0.6f, FMath::Sin(Yaw), Limb.Rise).GetSafeNormal();
+			FVector3f End = CenterAt(Limb.At) + Direction * Limb.Reach;
+			End.Z = FMath::Max(End.Z, Limb.Thick * 0.55f);
+			return End;
+		}
+	}
+
+	/**
+	 * The tree the storm brought down (EMapMesh::FallenTree), along X: its root plate torn up on end at the origin (the
+	 * soil's torn face away from the trunk with the roots snapped off in it, the turf it carried toward the trunk with
+	 * the surface roots running out over it from the trunk's flare), the trunk resting on the plate and settling to lie
+	 * on the ground. At about 3 m it forked: one fork torn off short, standing up out of it, the other lying on along the
+	 * ground, bent aside, its end snapped off at about 8 m where the crown broke away. Its limbs are snapped short, two
+	 * of them propping it on the ground. Each part draws from its own random stream and lower detail levels leave parts
+	 * out rather than drawing others, so nothing jumps between them.
+	 */
+	void BuildFallenTree(FIronveilMeshBuilder& Mesh, float Tile, const FLinearColor& Tint, int32 LOD)
+	{
+		using namespace Windthrow;
+		const int32 Detail = FMath::Clamp(LOD, 0, 2);
+		constexpr int32 SidesAt[] = { 14, 9, 6 };
+		const int32 Sides = SidesAt[Detail];
+		const int32 Rings = Detail == 0 ? 22 : (Detail == 1 ? 9 : 4);
+		constexpr float Phase = 2.1f;
+		// The trunk: from inside the root plate out to the break.
+		TArray<FVector3f> Centers;
+		TArray<float> Xs;
+		for (int32 Ring = 0; Ring <= Rings; ++Ring)
+		{
+			const float X = FMath::Lerp(-20.f, Length, FMath::Pow(static_cast<float>(Ring) / Rings, 1.15f));
+			Centers.Add(CenterAt(X));
+			Xs.Add(X);
+		}
+		// The break slants 35 degrees across the trunk, its long side up and to the side, where the fibres held longest.
+		const FVector3f Onward = (Centers.Last() - Centers[Rings - 1]).GetSafeNormal();
+		const FVector3f Across = FVector3f::CrossProduct(Onward, FVector3f::UpVector).GetSafeNormal();
+		FVector3f LongSide = FVector3f::UpVector * 0.7f + Across * 0.7f;
+		LongSide = (LongSide - Onward * FVector3f::DotProduct(LongSide, Onward)).GetSafeNormal();
+		const float BreakSlant = FMath::Tan(FMath::DegreesToRadians(35.f));
+		const float BreakRadius = RadiusAt(Length);
+		auto TrunkRadius = [&](int32 Ring, float Around)
+		{
+			const float X = Xs[Ring];
+			const float Lobe = FMath::Pow(0.5f + 0.5f * FMath::Cos(6.f * 2.f * PI * Around + Phase), 3.f);
+			return RadiusAt(X) * Wobble(Around, X, Detail == 2 ? 0.f : 0.06f, Phase) * (1.f + FlareAt(X) * (0.3f + 0.7f * Lobe));
+		};
+		auto OffsetAlong = [&](int32 Ring, const FVector3f& Radial) { return Ring == Rings ? FVector3f::DotProduct(Radial, LongSide) * BreakRadius * BreakSlant : 0.f; };
+		auto ShadeAt = [&](int32, const FVector3f& Normal) { return FMath::Lerp(0.66f, 1.f, 0.5f + 0.5f * Normal.Z); };
+		TArray<FVector3f> Positions;
+		AddBarkGrid(Mesh, Centers, (Centers.Last() - Centers[0]).GetSafeNormal(), Sides, TrunkRadius, OffsetAlong, ShadeAt, Tint, Tile, Positions);
+		const FLinearColor Weathered(0.6f, 0.58f, 0.55f);
+		AddCutEnd(Mesh, Positions, Rings, Sides, Centers.Last(), (Onward - LongSide * BreakSlant).GetSafeNormal(), 0.7f, Weathered, 4.f, 1.f, FVector2f::ZeroVector, true);
+		// Splinters torn out of the break's long side: slabs of the trunk's outer wood side by side along one jagged edge,
+		// bark still on their outsides, pale wood inside, splaying a little; the middle one longest. Placed by angle round
+		// the long side, so every detail level puts them in the same place (far off only the middle one).
+		{
+			FRandomStream Random(951);
+			float Reaches[3];
+			for (float& Reach : Reaches)
+			{
+				Reach = Random.FRandRange(14.f, 38.f);
+			}
+			Reaches[1] *= 1.5f;
+			const FVector3f Tip = Centers.Last();
+			const FVector3f Ortho = FVector3f::CrossProduct(Onward, LongSide);
+			const int32 Row = Rings * (Sides + 1);
+			// The break's edge at an angle from the long side's middle (radians), between the ring's points.
+			auto EdgeAt = [&](float Angle)
+			{
+				FVector3f Point = Positions[Row];
+				for (int32 Column = 0; Column < Sides; ++Column)
+				{
+					const FVector3f From = Positions[Row + Column] - Tip;
+					const FVector3f To = Positions[Row + (Column + 1) % Sides] - Tip;
+					const float A0 = FMath::Atan2(FVector3f::DotProduct(From, Ortho), FVector3f::DotProduct(From, LongSide));
+					float A1 = FMath::Atan2(FVector3f::DotProduct(To, Ortho), FVector3f::DotProduct(To, LongSide));
+					if (A1 < A0 - PI)
+					{
+						A1 += 2.f * PI;
+					}
+					if (A1 > A0 + PI)
+					{
+						A1 -= 2.f * PI;
+					}
+					const float Low = FMath::Min(A0, A1);
+					const float High = FMath::Max(A0, A1);
+					if (Angle >= Low && Angle <= High && High - Low > UE_SMALL_NUMBER)
+					{
+						const float Blend = (Angle - A0) / (A1 - A0);
+						Point = FMath::Lerp(Positions[Row + Column], Positions[Row + (Column + 1) % Sides], Blend);
+						break;
+					}
+				}
+				return Point;
+			};
+			const float Width = FMath::DegreesToRadians(50.f);
+			const FLinearColor Wood = WithWind(Scaled(Weathered, 0.8f), 0.f);
+			const FLinearColor Bark = WithWind(Scaled(Tint, 0.85f), 0.f);
+			for (int32 Index = 0; Index < 3; ++Index)
+			{
+				if (Detail == 2 || (Detail == 1 && Index != 1))
+				{
+					continue;
+				}
+				const float Middle = (Index - 1) * Width;
+				const FVector3f A = EdgeAt(Middle - Width * 0.5f);
+				const FVector3f B = EdgeAt(Middle + Width * 0.5f);
+				const FVector3f Base = (A + B) * 0.5f;
+				const FVector3f Outward = (Base - Tip - Onward * FVector3f::DotProduct(Base - Tip, Onward)).GetSafeNormal();
+				const float Reach = Reaches[Index];
+				const FVector3f Inner = FMath::Lerp(Base, Tip, 0.35f);
+				const FVector3f Apex = FMath::Lerp(Base, Tip, 0.2f) + Onward * Reach + Outward * Reach * 0.12f;
+				const FVector3f Facing = FVector3f::CrossProduct(Onward, Outward);
+				// Its outside: the trunk's bark, a narrow strip of it.
+				const int32 BA = Mesh.AddVertex(A, Outward, Bark, FVector2f(0.f, 0.f));
+				const int32 BB = Mesh.AddVertex(B, Outward, Bark, FVector2f(0.15f, 0.f));
+				const int32 BT = Mesh.AddVertex(Apex, Outward, Bark, FVector2f(0.07f, Reach / 115.f));
+				Mesh.AddTriangle(BarkSection, BA, BB, BT, Outward);
+				// Its torn insides.
+				const int32 VA = Mesh.AddVertex(A, -Facing, Wood, FVector2f(0.8f, 0.48f));
+				const int32 VB = Mesh.AddVertex(B, Facing, Wood, FVector2f(0.81f, 0.5f));
+				const int32 VI = Mesh.AddVertex(Inner, -Outward, Wood, FVector2f(0.79f, 0.5f));
+				const int32 VT = Mesh.AddVertex(Apex, Onward, Wood, FVector2f(0.8f, 0.53f));
+				Mesh.AddTriangle(CutSection, VB, VI, VT, Facing);
+				Mesh.AddTriangle(CutSection, VI, VA, VT, -Facing);
+			}
+		}
+
+		const FRootPlate Root = Plate();
+		AddRootPlate(Mesh, Root, Detail == 0 ? 30 : (Detail == 1 ? 16 : 10), Detail == 0 ? 7 : (Detail == 1 ? 4 : 2));
+		auto Soil = [](float R, float G, float B) { return FLinearColor(FMath::Pow(R, 2.2f), FMath::Pow(G, 2.2f), FMath::Pow(B, 2.2f), 1.f); };
+		// A root laid over a face of the plate, Samples long, from Out From to Out To (past 1: off the rim, drooping), its
+		// radius Thick tapering to EndShare of it, its start sunk in the soil and (bSink) its end sinking back in short of
+		// the rim. About BarkShare of it, from its start, is bare bark in the trunk's tint, where it leaves the trunk; the
+		// rest is caked in soil.
+		const int32 RootSamples = Detail == 0 ? 6 : 4;
+		auto LaidRoot = [&](float Angle, float Bend, float From, float To, float Thick, float EndShare, bool bBack, bool bSink, const FLinearColor& Color, int32 RootSides,
+			float BarkShare)
+		{
+			FStem Stem;
+			for (int32 Index = 0; Index <= RootSamples; ++Index)
+			{
+				const float T = static_cast<float>(Index) / RootSamples;
+				const float Out = FMath::Lerp(From, To, T);
+				const float Turned = Angle + Bend * T * T;
+				const float RootRadius = FMath::Lerp(Thick, Thick * EndShare, T);
+				const float Beyond = FMath::Max(Out - 1.f, 0.f);
+				const float Rise = FMath::Lerp(-0.8f, 0.35f, FMath::SmoothStep(0.f, 0.2f, T));
+				const float Proud = bSink ? FMath::Lerp(Rise, -0.9f, FMath::SmoothStep(0.6f, 1.f, T)) : Rise;
+				const FVector3f Radial(0.f, FMath::Cos(Turned), FMath::Sin(Turned));
+				const float Facing = bBack ? 1.f : -1.f;
+				FVector3f Point = Root.At(FMath::Min(Out, 1.f), Turned, bBack) + Radial * Beyond * Root.Wide
+					+ FVector3f(Facing * (RootRadius * Proud + Beyond * 40.f), 0.f, -Beyond * 70.f);
+				Point.Z = FMath::Max(Point.Z, RootRadius * 0.5f);
+				Stem.Lengths.Add(Index == 0 ? 0.f : Stem.Lengths.Last() + FVector3f::Distance(Point, Stem.Points.Last()));
+				Stem.Points.Add(Point);
+				Stem.Radii.Add(RootRadius);
+			}
+			const int32 Split = FMath::Clamp(FMath::RoundToInt(BarkShare * RootSamples), 0, RootSamples - 1);
+			if (Split == 0)
+			{
+				AddStemMesh(Mesh, Stem, RootSides, RootSamples, Color, Tile, false, EarthSection);
+				return;
+			}
+			// The soil starts a sample short of the bark's end, a little thicker, so it sleeves over the joint.
+			FStem Bare;
+			FStem Caked;
+			Bare.bBuried = true;
+			for (int32 Index = 0; Index <= RootSamples; ++Index)
+			{
+				if (Index <= Split)
+				{
+					Bare.Points.Add(Stem.Points[Index]);
+					Bare.Radii.Add(Stem.Radii[Index]);
+					Bare.Lengths.Add(Stem.Lengths[Index]);
+				}
+				if (Index >= Split - 1)
+				{
+					const float Sleeve = Index == Split - 1 ? 1.06f : (Index == Split ? 1.03f : 1.f);
+					Caked.Points.Add(Stem.Points[Index]);
+					Caked.Radii.Add(Stem.Radii[Index] * Sleeve);
+					Caked.Lengths.Add(Stem.Lengths[Index]);
+				}
+			}
+			AddStemMesh(Mesh, Bare, RootSides, Split, Scaled(Tint, 0.9f), Tile, false);
+			AddStemMesh(Mesh, Caked, RootSides, RootSamples - Split + 1, Color, Tile, false, EarthSection);
+		};
+		// The main roots across the torn face from its middle: some running off the rim, some sinking back short of it.
+		{
+			FRandomStream Random(941);
+			struct FMainRoot { float Angle; float Bend; float From; float Past; float Thick; };
+			TArray<FMainRoot> Roots;
+			for (int32 Index = 0; Index < 8; ++Index)
+			{
+				const float Angle = (Index + Random.FRandRange(-0.3f, 0.3f)) * 2.f * PI / 8.f;
+				const float Bend = Random.FRandRange(-0.45f, 0.45f);
+				const float From = Random.FRandRange(0.06f, 0.3f);
+				const float Past = Index % 3 == 2 ? Random.FRandRange(-0.35f, -0.15f) : Random.FRandRange(0.04f, 0.2f);
+				Roots.Add({ Angle, Bend, From, Past, static_cast<float>(Random.FRandRange(6.f, 13.f)) });
+			}
+			// Fewer far off, still spread all round.
+			constexpr int32 Order[] = { 0, 4, 2, 6, 1, 5, 3, 7 };
+			const int32 Drawn = Detail == 0 ? 8 : (Detail == 1 ? 5 : 4);
+			for (int32 Index = 0; Index < Drawn; ++Index)
+			{
+				const FMainRoot& Main = Roots[Order[Index]];
+				LaidRoot(Main.Angle, Main.Bend, Main.From, 1.f + Main.Past, Main.Thick, 0.35f, false, Main.Past < 0.f, Soil(0.66f, 0.52f, 0.42f), 5, 0.f);
+			}
+			// The taproot's stub, snapped where it went down, standing out of the middle of the face.
+			const FVector3f Start = Root.At(0.f, 0.f, false) + FVector3f(10.f, 6.f, -8.f);
+			FStem Tap = MakeStem(Start, FVector3f(-1.f, 0.15f, -0.25f).GetSafeNormal(), Start + FVector3f(-44.f, 10.f, -22.f), FVector3f(-1.f, 0.2f, -0.6f).GetSafeNormal(), 11.f, 6.f,
+				0.1f, Random, 4);
+			AddStemMesh(Mesh, Tap, Detail == 0 ? 8 : 5, Detail == 0 ? 3 : 1, Soil(0.62f, 0.5f, 0.4f), Tile, false, EarthSection);
+		}
+		// The surface roots on the turf face, running out from the trunk's flare to the rim.
+		{
+			FRandomStream Random(953);
+			struct FSurfaceRoot { float Angle; float Bend; float Thick; float To; };
+			TArray<FSurfaceRoot> Roots;
+			for (int32 Index = 0; Index < 5; ++Index)
+			{
+				const float Angle = 0.4f + Index * 2.f * PI / 5.f + Random.FRandRange(-0.3f, 0.3f);
+				const float Bend = Random.FRandRange(-0.3f, 0.3f);
+				const float Thick = Random.FRandRange(11.f, 16.f);
+				Roots.Add({ Angle, Bend, Thick, static_cast<float>(Random.FRandRange(0.94f, 1.02f)) });
+			}
+			constexpr int32 Order[] = { 0, 2, 4, 1, 3 };
+			const int32 Drawn = Detail == 2 ? 3 : 5;
+			for (int32 Index = 0; Index < Drawn; ++Index)
+			{
+				const FSurfaceRoot& Surface = Roots[Order[Index]];
+				LaidRoot(Surface.Angle, Surface.Bend, 0.42f, Surface.To, Surface.Thick, 4.f / Surface.Thick, true, false, Soil(0.6f, 0.5f, 0.4f), Detail == 0 ? 6 : 5, 0.75f);
+			}
+		}
+		// The fine roots hanging off the torn face in a few clumps.
+		{
+			FRandomStream Random(947);
+			const float Clumps[] = { Random.FRandRange(0.35f, 0.65f) * PI, Random.FRandRange(1.05f, 1.3f) * PI, Random.FRandRange(-0.25f, 0.15f) * PI };
+			TArray<FStem> Fine;
+			for (int32 Index = 0; Index < 8; ++Index)
+			{
+				const float Angle = Clumps[Index % 3] + Random.FRandRange(-0.35f, 0.35f);
+				const float Out = Random.FRandRange(0.55f, 0.97f);
+				const FVector3f Start = Root.At(Out, Angle, false) + FVector3f(2.f, 0.f, 0.f);
+				const FVector3f Radial(0.f, FMath::Cos(Angle), FMath::Sin(Angle));
+				const FVector3f Leave = (FVector3f(-0.6f, 0.f, 0.f) + Radial * 0.5f).GetSafeNormal();
+				const FVector3f Arrive = (Leave * 0.3f + FVector3f(0.f, 0.f, -1.f)).GetSafeNormal();
+				const float Thick = Random.FRandRange(1.2f, 2.5f);
+				FVector3f End = Start + (Leave * 0.4f + Arrive * 0.6f).GetSafeNormal() * Random.FRandRange(25.f, 50.f);
+				End.Z = FMath::Max(End.Z, Thick);
+				Fine.Add(MakeStem(Start, Leave, End, Arrive, Thick, Thick * 0.4f, 0.25f, Random, 4));
+			}
+			const int32 Drawn = Detail == 0 ? 8 : (Detail == 1 ? 4 : 0);
+			for (int32 Index = 0; Index < Drawn; ++Index)
+			{
+				AddStemMesh(Mesh, Fine[Index], 4, Detail == 0 ? 3 : 2, Soil(0.74f, 0.62f, 0.5f), Tile, false, EarthSection);
+			}
+		}
+		// The limbs, all snapped in the fall (see Limbs), each swelling where it leaves the trunk.
+		{
+			FRandomStream Random(961);
+			const int32 Drawn = Detail == 2 ? 3 : 6;
+			for (int32 Index = 0; Index < static_cast<int32>(UE_ARRAY_COUNT(Limbs)); ++Index)
+			{
+				const FLimb& Limb = Limbs[Index];
+				const FVector3f Base = CenterAt(Limb.At);
+				const FVector3f End = LimbEnd(Limb);
+				const FVector3f Along = (End - Base).GetSafeNormal();
+				FStem Stem = MakeStem(Base, Along, End, Along, Limb.Thick, Limb.Thick * 0.55f, 0.06f, Random, Detail == 0 ? 5 : 2);
+				const float Spin = Random.FRandRange(0.f, 2.f * PI);
+				for (int32 Point = 0; Point < Stem.Radii.Num(); ++Point)
+				{
+					Stem.Radii[Point] *= 1.f + LimbSwell * (1.f - FMath::SmoothStep(0.f, 0.3f, Stem.Lengths[Point] / FMath::Max(Stem.Lengths.Last(), 1.f)));
+				}
+				if (Index < Drawn)
+				{
+					AddSnappedLimb(Mesh, Stem, Detail == 0 ? (Index == 0 ? 10 : 8) : 5, Tile, Tint, Spin);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Collision for a fallen tree, worked out from the same trunk and plate: a box round the root plate, and boxes along
+	 * the trunk short enough near the plate (where it slopes and flares) to hug it, so its top is where the bark is.
+	 */
+	FIronveilMeshCollisionShapes FallenTreeShape()
+	{
+		using namespace Windthrow;
+		FIronveilMeshCollisionShapes Shapes;
+		const FRootPlate Root = Plate();
+		float Side = 0.f;
+		float Top = 0.f;
+		for (int32 Sample = 0; Sample < Root.Ragged.Num(); ++Sample)
+		{
+			const float Angle = 2.f * PI * Sample / Root.Ragged.Num();
+			Side = FMath::Max(Side, FMath::Abs(FMath::Cos(Angle)) * Root.Wide * Root.Ragged[Sample]);
+			Top = FMath::Max(Top, FMath::Sin(Angle) * Root.High * Root.Ragged[Sample]);
+		}
+		// Out past the ragged outline by the turf's lumps and the clods on the torn face.
+		Shapes.Boxes.Add(FBox3f(FVector3f(Root.Center.X - Root.Rim - Root.Bulge - 12.f, -Side - 18.f, -20.f),
+			FVector3f(Root.Center.X + Root.Rim + Root.BackBulge * 0.5f, Side + 18.f, Root.Center.Z + Top + 18.f)));
+		const float Edges[] = { Root.Center.X + Root.Rim + Root.BackBulge * 0.5f, 40.f, 80.f, 120.f, 170.f, 230.f, 300.f, 380.f, 470.f, 600.f, Length };
+		for (int32 Segment = 0; Segment + 1 < static_cast<int32>(UE_ARRAY_COUNT(Edges)); ++Segment)
+		{
+			FBox3f Box(ForceInit);
+			for (int32 Step = 0; Step <= 8; ++Step)
+			{
+				const float X = FMath::Lerp(Edges[Segment], Edges[Segment + 1], Step / 8.f);
+				const FVector3f Center = CenterAt(X);
+				const float Reach = RadiusAt(X) * (1.f + FlareAt(X)) * 1.06f;
+				Box += FVector3f(X, Center.Y - Reach, FMath::Max(Center.Z - Reach, 0.f));
+				Box += FVector3f(X, Center.Y + Reach, Center.Z + Reach);
+			}
+			Shapes.Boxes.Add(Box);
+		}
+		// The fork standing up out of the trunk, in two boxes along it so they hug its slant; the other limbs are thin
+		// enough to step through. Its swollen base is inside the trunk's own boxes, so the first starts a quarter of the
+		// way up, clear of the trunk's far side, where a player peeks over it.
+		const FLimb& Fork = Limbs[0];
+		const FVector3f ForkBase = CenterAt(Fork.At);
+		const FVector3f ForkEnd = LimbEnd(Fork);
+		const FVector3f ForkLow = FMath::Lerp(ForkBase, ForkEnd, 0.25f);
+		const FVector3f ForkMiddle = FMath::Lerp(ForkBase, ForkEnd, 0.5f);
+		const float LowRadius = Fork.Thick;
+		const float MiddleRadius = FMath::Lerp(Fork.Thick, Fork.Thick * 0.55f, 0.5f);
+		const float EndRadius = Fork.Thick * 0.55f;
+		Shapes.Boxes.Add(FBox3f((ForkLow - LowRadius).ComponentMin(ForkMiddle - MiddleRadius), (ForkLow + LowRadius).ComponentMax(ForkMiddle + MiddleRadius)));
+		Shapes.Boxes.Add(FBox3f((ForkMiddle - MiddleRadius).ComponentMin(ForkEnd - EndRadius), (ForkMiddle + MiddleRadius).ComponentMax(ForkEnd + EndRadius)));
+		return Shapes;
+	}
+
+	// -------------------------------------------------------------------------------------------------------------------
 	// The trees, each a design of its own: its trunk, the way it branches, its crown's shape and its leaves.
 
 	/**
@@ -2522,14 +3377,15 @@ namespace IronveilMapTreesDetail
 
 		// bLeaves false: bark alone (a mangrove's roots), one section.
 		auto Save = [&](EMapMesh Kind, const TCHAR* Name, EBark Bark, ESheet Sheet, TFunctionRef<void(FIronveilMeshBuilder&, int32)> BuildIt, const FIronveilMeshCollisionShapes& Shapes,
-			const TArray<float>& ScreenSizes, bool bLeaves = true)
+			const TArray<float>& ScreenSizes, bool bLeaves = true, const TArray<UMaterialInterface*>& Extra = {})
 		{
+			const int32 Sections = (bLeaves ? 2 : 1) + Extra.Num();
 			TArray<FIronveilMeshBuilder> LODs;
 			TArray<const FIronveilMeshBuilder*> Pointers;
 			LODs.Reserve(ScreenSizes.Num());
 			for (int32 LOD = 0; LOD < ScreenSizes.Num(); ++LOD)
 			{
-				BuildIt(LODs.Emplace_GetRef(bLeaves ? 2 : 1), LOD);
+				BuildIt(LODs.Emplace_GetRef(Sections), LOD);
 			}
 			for (const FIronveilMeshBuilder& LOD : LODs)
 			{
@@ -2540,6 +3396,7 @@ namespace IronveilMapTreesDetail
 			{
 				Materials.Add(LeafMaterials[static_cast<int32>(Sheet)]);
 			}
+			Materials.Append(Extra);
 			const EIronveilMeshCollision Collision = (Shapes.Boxes.Num() + Shapes.Capsules.Num()) > 0 ? EIronveilMeshCollision::Simple : EIronveilMeshCollision::None;
 			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / Name, Pointers, ScreenSizes, Materials, Collision, Shapes);
 			Out.Meshes[static_cast<int32>(Kind)] = Mesh;
@@ -2620,6 +3477,50 @@ namespace IronveilMapTreesDetail
 		const float BananaTile = Barks[static_cast<int32>(EBark::Banana)].TileCm;
 		Save(EMapMesh::Banana, TEXT("SM_BD_Banana"), EBark::Banana, ESheet::Banana, [&](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildBanana(Mesh, BananaSheet, BananaTile, LOD); },
 			TrunkShape(14.f, 250.f), TreeLODs);
+
+		// Cut and fallen wood: the timber camp's pine logs (two cuts) and stumps, and the storm's fallen spreading tree, in
+		// their trees' barks with end grain on their cut and broken ends and earth on the fallen tree's root plate.
+		{
+			UMaterialInterface* Cut = BarkMaterials[static_cast<int32>(EBark::CutWood)];
+			UMaterialInterface* Earth = Out.Surface(EMapSurface::Earth);
+			const float PineTile = Barks[static_cast<int32>(EBark::Pine)].TileCm;
+			// Felled logs weather paler than a living tree's bark.
+			const FLinearColor PineTint = Scaled(Pine().BarkTint, 1.25f);
+			const float FurrowedTile = Barks[static_cast<int32>(EBark::Furrowed)].TileCm;
+			const FLinearColor CanopyTint = Canopy(0.5f, 2).BarkTint;
+			// A box round the log, reaching out on the side its bow bends to (BuildLog's bow, from the same seed).
+			auto LogShape = [](float Length, float Radius, float Bow, int32 Seed)
+			{
+				FRandomStream Random(Seed);
+				Random.FRandRange(0.f, 2.f * PI);
+				const float BowAngle = Random.FRandRange(0.f, 2.f * PI);
+				const FVector2f Bend(Bow * FMath::Cos(BowAngle), Bow * FMath::Sin(BowAngle));
+				FIronveilMeshCollisionShapes Shapes;
+				Shapes.Boxes.Add(FBox3f(FVector3f(-Length * 0.5f, -Radius + FMath::Min(Bend.X, 0.f), -Radius + FMath::Min(Bend.Y, 0.f)),
+					FVector3f(Length * 0.5f, Radius + FMath::Max(Bend.X, 0.f), Radius + FMath::Max(Bend.Y, 0.f))));
+				return Shapes;
+			};
+			const TArray<float> WoodLODs = { 1.f, 0.25f, 0.08f };
+			Save(EMapMesh::Log, TEXT("SM_BD_Log"), EBark::Pine, ESheet::Pine,
+				[PineTile, PineTint](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildLog(Mesh, 420.f, 19.f, 0.86f, 4.f, 821, PineTile, PineTint, LOD); }, LogShape(420.f, 19.f, 4.f, 821), WoodLODs,
+				false, { Cut });
+			Save(EMapMesh::Log2, TEXT("SM_BD_Log2"), EBark::Pine, ESheet::Pine,
+				[PineTile, PineTint](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildLog(Mesh, 460.f, 22.f, 0.8f, 9.f, 833, PineTile, PineTint, LOD); }, LogShape(460.f, 22.f, 9.f, 833), WoodLODs,
+				false, { Cut });
+			Save(EMapMesh::Pole, TEXT("SM_BD_Pole"), EBark::Pine, ESheet::Pine,
+				[PineTile, PineTint](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildLog(Mesh, 500.f, 10.f, 0.85f, 3.f, 861, PineTile, PineTint, LOD); }, LogShape(500.f, 10.f, 3.f, 861), WoodLODs,
+				false, { Cut });
+			Save(EMapMesh::LogRound, TEXT("SM_BD_LogRound"), EBark::Pine, ESheet::Pine,
+				[PineTile, PineTint](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildLog(Mesh, 46.f, 21.f, 0.98f, 0.f, 851, PineTile, PineTint, LOD); }, LogShape(46.f, 21.f, 0.f, 851),
+				{ 1.f, 0.15f, 0.05f }, false, { Cut });
+			FIronveilMeshCollisionShapes StumpShape;
+			StumpShape.Boxes.Add(FBox3f(FVector3f(-26.f, -26.f, 0.f), FVector3f(26.f, 26.f, 48.f)));
+			Save(EMapMesh::Stump, TEXT("SM_BD_Stump"), EBark::Pine, ESheet::Pine, [PineTile, PineTint](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildStump(Mesh, PineTile, PineTint, LOD); },
+				StumpShape, { 1.f, 0.2f, 0.06f }, false, { Cut });
+			Save(EMapMesh::FallenTree, TEXT("SM_BD_FallenTree"), EBark::Furrowed, ESheet::Canopy,
+				[FurrowedTile, CanopyTint](FIronveilMeshBuilder& Mesh, int32 LOD) { BuildFallenTree(Mesh, FurrowedTile, CanopyTint, LOD); }, FallenTreeShape(), { 1.f, 0.3f, 0.1f }, false,
+				{ Cut, Earth });
+		}
 
 		// The kinds the map does not plant share designed meshes (FIronveilMapKit::ApprovedPlant), so nothing that
 		// still names one draws nothing.
