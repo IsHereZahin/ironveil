@@ -2881,6 +2881,7 @@ namespace
 			{ QuarryCenter, { 45.0, 40.0 } },
 			{ SignalHillCenter, { 24.0, 19.0 } },
 			{ LookoutHillCenter, { 14.0, 12.0 } },
+			{ DryHillsideCenter, DryHillsideHalf * 0.85 },
 		};
 		for (const FArea& Area : Areas)
 		{

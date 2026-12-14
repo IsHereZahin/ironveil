@@ -6,6 +6,7 @@
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouseParts.h"
+#include "IronveilMapLayout.h"
 #include "IronveilMapMaterialGraph.h"
 #include "IronveilMapPhotos.h"
 #include "IronveilMapProps.h"
@@ -893,6 +894,9 @@ namespace
 	const FLinearColor TerrainGrassTint(0.44f, 0.57f, 0.29f);
 	const FLinearColor TerrainDirtTint(0.74f, 0.57f, 0.41f);
 	const FLinearColor TerrainRockTint(0.5f, 0.46f, 0.4f);
+	/** On the dry hillside: the grass's green burnt toward straw, the earth and the rock bleached paler (multipliers). */
+	const FLinearColor TerrainDryGrass(1.45f, 1.02f, 0.6f);
+	const FLinearColor TerrainDryEarth(1.25f, 1.42f, 1.7f);
 	/** The ripe grain's gold as a mass seen from afar (linear: the ears' and stalks' vertex colours, shaded). */
 	const FLinearColor TerrainCropTint(0.2f, 0.14f, 0.037f);
 
@@ -917,16 +921,24 @@ namespace
 		// One macro sample gives both the moss patches and the slow light and dark variation.
 		const FPin Patches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(6400.f))).Expression, 1 };
 		const FPin Variation = Graph.Add(Graph.Scalar(0.84f), Graph.Mul(Patches, Graph.Scalar(0.32f)));
+		// The dry hillside (the user's reference photo_3): its grass burnt toward straw, greener in the hollows the macro
+		// patches mark; its earth and rock bleached, and rock showing from a gentler slope.
+		const FPin Dry = IronveilMapArt::DryHillsideWeight(Graph, Patches);
 
 		FPin Grass = Graph.Texture(Layers.Grass, UV);
-		const FPin MossPatch = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Patches, Graph.Scalar(0.4f)), Graph.Scalar(3.f))), Graph.Scalar(0.8f));
+		// No moss on the dry hillside's sun-baked slope.
+		const FPin MossPatch = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Patches, Graph.Scalar(0.4f)), Graph.Scalar(3.f))), Graph.Scalar(0.8f)),
+			Graph.OneMinus(Graph.Mul(Dry, Graph.Scalar(0.85f))));
 		Grass = Graph.Mul(Graph.Lerp(Grass, Graph.Texture(Layers.Moss, Graph.Div(XY, Graph.Scalar(330.f))), MossPatch), Graph.Color(TerrainGrassTint));
+		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Graph.Mul(Dry, Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Patches, Graph.Scalar(0.25f)))));
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
 		// than one sheet of stone.
 		const FPin RockPatches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(1100.f))).Expression, 1 };
 		const FPin RockShare = Graph.Add(Graph.Scalar(0.25f), Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(RockPatches, Graph.Scalar(0.32f)), Graph.Scalar(3.f))), Graph.Scalar(0.75f)));
-		const FPin Steep = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Scalar(0.88f), Graph.Mask(Graph.VertexNormal(), false, false, true)), Graph.Scalar(8.f))), RockShare);
+		const FPin RockFrom = Graph.Add(Graph.Scalar(0.88f), Graph.Mul(Dry, Graph.Scalar(0.08f)));
+		const FPin Steep = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(RockFrom, Graph.Mask(Graph.VertexNormal(), false, false, true)), Graph.Scalar(8.f))), RockShare);
+		const FPin Bleach = Graph.Lerp(Graph.Color(FLinearColor::White), Graph.Color(TerrainDryEarth), Dry);
 
 		// The fields: their stubble near by; past about 33 m, where the grain on them starts shrinking away (gone at 55 m),
 		// the ground turns the crop's gold, so from a rise or the air the standing crop still shows. The harvested plot keeps
@@ -952,7 +964,7 @@ namespace
 		}
 		FPin Ground = Grass;
 		Ground = Graph.Lerp(Ground, Field, { Weights.Expression, 4 });
-		Ground = Graph.Lerp(Ground, Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), DirtWeight);
+		Ground = Graph.Lerp(Ground, Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach), DirtWeight);
 		{
 			// Rock faces are seen from the side, so the rock is laid on them from the side: along world X on faces
 			// turned toward X, along Y on the others, blended where they meet.
@@ -962,7 +974,7 @@ namespace
 				Graph.Scalar(0.5f)));
 			const FPin AlongX = Graph.Texture(Layers.Rock, Graph.Div(Graph.Mask(World, false, true, true), Graph.Scalar(300.f)));
 			const FPin AlongY = Graph.Texture(Layers.Rock, Graph.Div(Graph.Mask(World, true, false, true), Graph.Scalar(300.f)));
-			const FPin Rock = Graph.Mul(Graph.Lerp(AlongY, AlongX, FacesX), Graph.Color(TerrainRockTint));
+			const FPin Rock = Graph.Mul(Graph.Mul(Graph.Lerp(AlongY, AlongX, FacesX), Graph.Color(TerrainRockTint)), Bleach);
 			Ground = Graph.Lerp(Ground, Rock, Steep);
 		}
 		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Mud, UV), { Weights.Expression, 3 });
@@ -1982,6 +1994,18 @@ UTexture2D* IronveilMapArt::SaveTexture(const FString& Name, int32 Size, const T
 	Texture->AddressY = bWrap ? TA_Wrap : TA_Clamp;
 	Texture->PostEditChange();
 	return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
+}
+
+FIronveilMaterialPin IronveilMapArt::DryHillsideWeight(FIronveilMaterialGraph& Graph, const FIronveilMaterialPin& Noise)
+{
+	using FPin = FIronveilMaterialPin;
+	// World X runs north (the map's Y), world Y east (its X).
+	const FVector2D Center = FIronveilMapGeography::MapToWorld2D(IronveilMapLayout::DryHillsideCenter);
+	const FVector2D Half = FVector2D(IronveilMapLayout::DryHillsideHalf.Y, IronveilMapLayout::DryHillsideHalf.X) * 100.0;
+	auto Pair = [&Graph](double A, double B) { return Graph.Append(Graph.Scalar(static_cast<float>(A)), Graph.Scalar(static_cast<float>(B))); };
+	const FPin Offset = Graph.Div(Graph.Sub(Graph.Mask(Graph.WorldPosition(), true, true), Pair(Center.X, Center.Y)), Pair(Half.X, Half.Y));
+	const FPin Reach = Graph.Dot(Offset, Offset);
+	return Graph.Saturate(Graph.Add(Graph.Mul(Graph.OneMinus(Reach), Graph.Scalar(2.f)), Graph.Mul(Graph.Sub(Noise, Graph.Scalar(0.5f)), Graph.Scalar(0.8f))));
 }
 
 UMaterialInterface* IronveilMapArt::MakeTerrainInstance(UMaterialInterface* Terrain, const FString& Name, float WaterLevel)

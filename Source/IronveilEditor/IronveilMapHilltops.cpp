@@ -2,6 +2,7 @@
 #include "IronveilMapShowcase.h"
 
 #include "IronveilEditorAssets.h"
+#include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
@@ -508,6 +509,119 @@ namespace IronveilMapHilltopsDetail
 		Kit.Reserve(Center + FVector2D(10.0, 12.0), FVector2D(19.0, 20.0), 0.f, 0.5);
 	}
 
+	/**
+	 * The dry hillside (the user's reference photo_3): the Lookout spur's sun-facing south flank, from above the ring
+	 * road's arc up to the crest east of the gun post (IronveilMapLayout::DryHillsideCenter). Its straw-burnt grass and
+	 * its pale worn earth come from the terrain and grass materials and the ground's weights; here, the bedrock showing
+	 * through the turf in low pale slabs, boulders lodged down the slope in ones and twos with a big one on the brow, and
+	 * groups of broad trees along the crest with open gaps between: the skyline anyone on the road below sees, and cover
+	 * over it. The map's scattered trees keep off the slope (IronveilMapPlaces). Loot by the brow's boulder and under the
+	 * crest's trees; a walk up from the road to the crest.
+	 */
+	void DryHillside(FIronveilMapKit& Kit)
+	{
+		FRandomStream Random(16300);
+		const FIronveilMapGeography& Geo = Kit.Geography;
+		const FLinearColor StoneMark(0.62f, 0.6f, 0.55f);
+		// The turn that stands a thing's up square to the ground at P (world X runs north, world Y east).
+		auto Tilt = [&Geo](const FVector2D& P)
+		{
+			const double North = (Geo.HeightAt(P + FVector2D(0.0, 1.0)) - Geo.HeightAt(P - FVector2D(0.0, 1.0))) / 200.0;
+			const double East = (Geo.HeightAt(P + FVector2D(1.0, 0.0)) - Geo.HeightAt(P - FVector2D(1.0, 0.0))) / 200.0;
+			return FQuat::FindBetweenNormals(FVector::UpVector, FVector(-North, -East, 1.0).GetSafeNormal());
+		};
+		auto Open = [&](const FVector2D& P, double Room) { return Kit.IsFree(P, Room) && Geo.RoadDistance(P) > 8.0; };
+		// Bedrock breaking through the turf: two or three low slabs together, lying with the slope and a hand's height
+		// proud of it, their bedded edges showing.
+		const FVector2D Outcrops[] = { { 884.0, 497.0 }, { 902.0, 481.0 }, { 916.0, 506.0 }, { 931.0, 490.0 }, { 948.0, 501.0 }, { 959.0, 483.0 }, { 973.0, 508.0 },
+			{ 925.0, 466.0 }, { 941.0, 519.0 }, { 896.0, 520.0 } };
+		for (const FVector2D& Outcrop : Outcrops)
+		{
+			const FVector2D Middle = Outcrop + FVector2D(Random.FRandRange(-2.0, 2.0), Random.FRandRange(-2.0, 2.0));
+			if (!Open(Middle, 2.5))
+			{
+				continue;
+			}
+			const float Grain = Random.FRandRange(0.f, 360.f);
+			const int32 Count = Random.RandRange(2, 3);
+			for (int32 Slab = 0; Slab < Count; ++Slab)
+			{
+				// Split along the bedrock's grain: one way, a metre or so apart.
+				const double Along = (Slab - (Count - 1) * 0.5) * Random.FRandRange(1.1, 1.6);
+				const FVector2D P = Middle + FVector2D(FMath::Sin(FMath::DegreesToRadians(Grain)), FMath::Cos(FMath::DegreesToRadians(Grain))) * Along
+					+ FVector2D(Random.FRandRange(-0.4, 0.4), Random.FRandRange(-0.4, 0.4));
+				const FQuat Turn = Tilt(P) * FQuat(FVector::UpVector, FMath::DegreesToRadians(Grain + Random.FRandRange(-20.f, 20.f)));
+				const FVector Scale(Random.FRandRange(0.9f, 1.4f), Random.FRandRange(0.75f, 1.1f), Random.FRandRange(0.38f, 0.5f));
+				Kit.Mesh(EMapMesh::RockSlab, FTransform(Turn, Geo.GroundAt(P, -14.f), Scale), EMapCollision::Block, EMapCull::Prop);
+			}
+			Kit.Marks.AddDot(Middle, 1.8f, StoneMark);
+			Kit.Reserve(Middle, FVector2D(2.5), 0.f, 0.3);
+		}
+		// Boulders lodged down the slope, sunk deep into it, a smaller one beside some.
+		const FVector2D Boulders[] = { { 892.0, 509.0 }, { 938.0, 477.0 }, { 963.0, 521.0 }, { 909.0, 462.0 }, { 981.0, 492.0 }, { 921.0, 528.0 } };
+		const EMapMesh Shapes[] = { EMapMesh::Rock, EMapMesh::RockTall, EMapMesh::Rock };
+		for (const FVector2D& Boulder : Boulders)
+		{
+			if (!Open(Boulder, 3.0))
+			{
+				continue;
+			}
+			const int32 Stones = Random.FRand() < 0.5f ? 2 : 1;
+			for (int32 Stone = 0; Stone < Stones; ++Stone)
+			{
+				const double Angle = Random.FRandRange(0.0, 2.0 * UE_DOUBLE_PI);
+				const FVector2D Spot = Boulder + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (Stone == 0 ? 0.0 : Random.FRandRange(2.4, 3.2));
+				const float Scale = Stone == 0 ? Random.FRandRange(1.1f, 1.6f) : Random.FRandRange(0.5f, 0.75f);
+				Kit.Mesh(Shapes[Random.RandRange(0, 2)], FTransform(FRotator(Random.FRandRange(-12.f, 12.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-10.f, 10.f)),
+					Geo.GroundAt(Spot, -35.f * Scale), FVector(Scale, Scale * Random.FRandRange(0.8f, 1.1f), Scale * Random.FRandRange(0.75f, 1.f))), EMapCollision::Block,
+					Scale >= 1.f ? EMapCull::Building : EMapCull::Prop);
+				Kit.Marks.AddDot(Spot, 1.1f * Scale, StoneMark);
+			}
+			Kit.Reserve(Boulder, FVector2D(3.0), 0.f, 0.5);
+		}
+		// The big boulder on the brow, tipped toward the slope.
+		const FVector2D Brow(946.0, 536.0);
+		Kit.Mesh(EMapMesh::RockTall, FTransform(FRotator(-8.f, 205.f, 4.f), Geo.GroundAt(Brow, -40.f), FVector(1.7f, 1.5f, 1.45f)), EMapCollision::Block, EMapCull::Building);
+		Kit.Marks.AddDot(Brow, 2.2f, StoneMark);
+		Kit.Reserve(Brow, FVector2D(3.0), 0.f, 0.5);
+		// The crest's trees, in three or four groups along the brow with open gaps between: one to three trees in each a
+		// few metres apart, a crown or two bigger than the rest, their trunks on the brow or just behind it, so from the
+		// road they stand on the skyline. Most of their cover stays behind the brow.
+		const EMapMesh Kinds[] = { EMapMesh::TreeBroad, EMapMesh::TreeRain2, EMapMesh::TreeBroad2, EMapMesh::TreeRain };
+		TArray<FVector2D> Crest;
+		for (double GroupX = 878.0 + Random.FRandRange(0.0, 6.0); GroupX < 978.0;)
+		{
+			const int32 Members = Random.RandRange(1, 3);
+			double X = GroupX;
+			for (int32 Member = 0; Member < Members && X < 984.0; ++Member, X += Random.FRandRange(7.6, 10.0))
+			{
+				// The brow climbs a little toward the east.
+				const FVector2D P(X, 533.0 + (X - 874.0) * 0.07 + Random.FRandRange(-4.0, 4.0));
+				const EMapMesh Kind = Kinds[Random.RandRange(0, 3)];
+				const float Scale = Random.FRandRange(0.8f, 1.25f);
+				const double Crown = IronveilMapFoliage::CrownRadius(Kind) * Scale;
+				if (!Open(P, 1.5) || !Kit.ClearOfStructures(P, Crown * 0.8) || !Kit.HasRoomForTree(P, Crown))
+				{
+					continue;
+				}
+				Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Geo.GroundAt(P, -15.f), FVector(Scale)), EMapCollision::Block, EMapCull::Tree, nullptr,
+					true);
+				Kit.Marks.AddDot(P, static_cast<float>(Crown * 0.8), FLinearColor(0.36f, 0.5f, 0.32f));
+				Kit.Reserve(P, FVector2D(1.0), 0.f, 1.0);
+				Crest.Add(P);
+			}
+			GroupX = X + Random.FRandRange(20.0, 30.0);
+		}
+		// Loot by the brow's boulder and under two of the crest's trees.
+		Kit.Loot(Geo.GroundAt(Brow + FVector2D(-1.2, -2.6)), ELootTier::Medium, Random);
+		for (int32 Index = 1; Index < Crest.Num(); Index += FMath::Max(1, Crest.Num() / 2))
+		{
+			Kit.Loot(Geo.GroundAt(Crest[Index] + FVector2D(1.4, -1.6)), ELootTier::Basic, Random);
+		}
+		// The walk: off the ring road, up the slope between the slabs and boulders to the brow.
+		Kit.Route(TEXT("Lookout Hill: up the dry south slope from the ring road to the crest"), { Geo.GroundAt(FVector2D(912.0, 393.0)), Geo.GroundAt(FVector2D(915.0, 440.0)),
+			Geo.GroundAt(FVector2D(919.0, 480.0)), Geo.GroundAt(FVector2D(927.0, 512.0)), Geo.GroundAt(Brow + FVector2D(-4.0, -3.0)) });
+	}
 }
 
 void IronveilMapHilltops::Build(FIronveilMapKit& Kit)
@@ -516,6 +630,7 @@ void IronveilMapHilltops::Build(FIronveilMapKit& Kit)
 	RelayStation(Kit, IronveilMapLayout::SignalHillCenter);
 	GunPost(Kit, IronveilMapLayout::LookoutHillCenter);
 	TimberCamp(Kit, IronveilMapLayout::TimberCampCenter, IronveilMapLayout::TimberCampShelter);
+	DryHillside(Kit);
 	UE_LOG(LogIronveilContent, Display, TEXT("Hilltops: the relay station on Signal Hill (%.1f m up), the gun post on Lookout Hill (%.1f m up), the timber camp's yard and shelter (%.1f m, %.1f m up)."),
 		Kit.Geography.HeightAt(IronveilMapLayout::SignalHillCenter) / 100.f, Kit.Geography.HeightAt(IronveilMapLayout::LookoutHillCenter) / 100.f,
 		Kit.Geography.HeightAt(IronveilMapLayout::TimberCampCenter) / 100.f, Kit.Geography.HeightAt(IronveilMapLayout::TimberCampShelter) / 100.f);

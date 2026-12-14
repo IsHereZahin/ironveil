@@ -51,6 +51,14 @@ namespace IronveilMapLayout
 	 */
 	inline const FVector2D TownGardenCenter(1225.0, 1234.5);
 	inline const FVector2D TownGardenHalf(18.4, 24.0);
+	/**
+	 * The dry hillside (map metres): the Lookout spur's sun-facing south flank, from above the ring road's arc up to the
+	 * crest east of the gun post. Its grass is burnt toward straw and its ground broken by pale earth (the terrain and
+	 * grass materials, the ground's weights: FIronveilMapGeography::DryHillsideWeight), with bedrock, boulders and groups
+	 * of trees along the crest (IronveilMapHilltops).
+	 */
+	inline const FVector2D DryHillsideCenter(920.0, 493.0);
+	inline const FVector2D DryHillsideHalf(72.0, 58.0);
 
 	/** The square the map's picture and its minimap show (map metres): the island with a little sea round it. */
 	inline const FVector2D ViewMin(100.0, 100.0);

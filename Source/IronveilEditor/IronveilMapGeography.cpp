@@ -901,6 +901,12 @@ double FIronveilMapGeography::SwampWeight(const FVector2D& Map, double Feather)
 	return 1.0 - SmoothStep(1.0, 1.0 + Feather / 90.0, Reach);
 }
 
+double FIronveilMapGeography::DryHillsideWeight(const FVector2D& Map)
+{
+	const FVector2D Offset = (Map - IronveilMapLayout::DryHillsideCenter) / IronveilMapLayout::DryHillsideHalf;
+	return FMath::Clamp((1.0 - Offset.SizeSquared()) * 2.0, 0.0, 1.0);
+}
+
 bool FIronveilMapGeography::IsMangroveCoast(const FVector2D& Map)
 {
 	return MangroveCoastWeight(Map) > 0.5;
@@ -1848,6 +1854,14 @@ void FIronveilMapGeography::BuildHeights()
 			// all lawn (the terrain material lays rock on the steepest).
 			double Dirt = FMath::Max(SmoothStep(0.16, 0.36, Slope), SmoothStep(0.05, 0.13, Slope) * SmoothStep(0.5, 0.66, Fbm(P.X / 24.0, P.Y / 24.0, 2, 61)) * 0.6);
 			Dirt = FMath::Max(Dirt, SmoothStep(3400.0, 5000.0, static_cast<double>(Height)) * SmoothStep(0.55, 0.7, Fbm(P.X / 18.0, P.Y / 18.0, 2, 67)) * 0.45);
+			// The dry hillside's turf worn through to pale stony earth in patches (the material pales its earth), more of
+			// them where the slope steepens; each patch fades out over a few metres, wider than a cell of the grid, so its
+			// edge never shows the grid's steps.
+			if (const double Dry = DryHillsideWeight(P); Dry > 0.0)
+			{
+				const double Worn = SmoothStep(0.6, 0.8, Fbm(P.X / 16.0, P.Y / 16.0, 2, 71) + 2.0 * Slope);
+				Dirt = FMath::Max(Dirt, Dry * Worn * 0.75);
+			}
 			double Sand = 0.0;
 			double Mud = 0.0;
 			double Field = 0.0;

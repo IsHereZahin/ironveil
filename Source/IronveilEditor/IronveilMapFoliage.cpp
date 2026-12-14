@@ -46,7 +46,10 @@ namespace
 		const FPlantPin Up = { Vertex.Expression, 4 };
 		const FPlantPin World = Graph.WorldPosition();
 		const FPlantPin DryValue = { Graph.Texture(Macro, Graph.Div(Graph.Mask(World, true, true), Graph.Scalar(5200.f))).Expression, 1 };
-		const FPlantPin Dry = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(DryValue, Graph.Scalar(0.5f)), Graph.Scalar(3.5f))), Graph.Scalar(0.75f));
+		// Patches dried toward straw across the map; all of it on the dry hillside, a little greener in its hollows.
+		const FPlantPin DryPatches = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(DryValue, Graph.Scalar(0.5f)), Graph.Scalar(3.5f))), Graph.Scalar(0.75f));
+		const FPlantPin Hillside = Graph.Mul(IronveilMapArt::DryHillsideWeight(Graph, DryValue), Graph.Add(Graph.Scalar(0.75f), Graph.Mul(DryValue, Graph.Scalar(0.3f))));
+		const FPlantPin Dry = Graph.Max(DryPatches, Graph.Saturate(Hillside));
 		const FPlantPin Straw = Graph.Lerp(Graph.Color(FLinearColor::White), Graph.Color(FLinearColor(1.5f, 1.22f, 0.55f)), Dry);
 		const FPlantPin Color = Graph.Mul(Graph.Mul(Graph.Power({ Vertex.Expression, 0 }, 2.2f), Straw), Graph.MacroVariation(Macro, 0.1f));
 		Graph.Output(Color, MP_BaseColor);

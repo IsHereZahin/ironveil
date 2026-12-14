@@ -2,9 +2,11 @@
 
 #include "CoreMinimal.h"
 
+class FIronveilMaterialGraph;
 class UMaterialInterface;
 class UStaticMesh;
 class UTexture2D;
+struct FIronveilMaterialPin;
 
 /** The looks of the Bengal Delta's built surfaces: world-projected patterns tinted per look (IronveilMapArt). */
 enum class EMapSurface : uint8
@@ -463,6 +465,13 @@ namespace IronveilMapArt
 
 	/** M_BD_Terrain's scalar parameter: the world height (cm) of the water its ground meets, where it lays its wet band. */
 	inline constexpr const TCHAR* TerrainWaterLevel = TEXT("WaterLevel");
+
+	/**
+	 * How far into the dry hillside a pixel lies, from its world position: 1 over the slope, 0 outside, the same oval
+	 * edge as FIronveilMapGeography::DryHillsideWeight, broken by Noise (a 0..1 macro sample the material already takes,
+	 * so no texture is added). The terrain and the grass both read it, so the ground and the grass on it dry together.
+	 */
+	FIronveilMaterialPin DryHillsideWeight(FIronveilMaterialGraph& Graph, const FIronveilMaterialPin& Noise);
 
 	/** An instance of M_BD_Terrain saved under ArtRoot, for ground that meets water at another height than the map's. */
 	UMaterialInterface* MakeTerrainInstance(UMaterialInterface* Terrain, const FString& Name, float WaterLevel);
