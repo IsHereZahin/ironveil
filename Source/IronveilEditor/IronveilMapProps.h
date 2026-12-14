@@ -8,10 +8,10 @@ namespace IronveilMapArt
 }
 
 /**
- * The map's modelled props (EMapMesh::StrawStack and the kinds after it): each shaped as the real thing is, with its
- * swellings, rounded edges, seams and fittings, rather than put together from boxes and tubes, and shaded in its vertex
- * colours (darker in its hollows, under its overhangs and where it meets the ground), which M_BD_Surface multiplies into
- * its look. Each has a lighter stand-in for far off.
+ * The map's modelled props and rocks (EMapMesh::StrawStack and the kinds after it, and the three rock shapes): each
+ * shaped as the real thing is, with its swellings, rounded edges, breaks, seams and fittings, rather than put together
+ * from boxes, tubes and blobs, and shaded in its vertex colours (darker in its hollows, under its overhangs and where it
+ * meets the ground), which M_BD_Surface multiplies into its look. Each has a lighter stand-in for far off.
  */
 namespace IronveilMapProps
 {

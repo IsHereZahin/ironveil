@@ -2794,6 +2794,32 @@ namespace
 	}
 
 	/**
+	 * One or two smaller stones broken off beside a hillside rock (Scale its size) and half sunk into the slope, where the
+	 * ground is free: an outcrop reads as a group, not one stone set down (2026-12-14). Drawn from where it stands, so the
+	 * scatter's own draws, and every tree after it, stay where they were.
+	 */
+	void RockSatellites(FIronveilMapKit& Kit, const FVector2D& P, float Scale)
+	{
+		FRandomStream Stones(FMath::FloorToInt32(P.X * 73.0) * 7919 + FMath::FloorToInt32(P.Y * 31.0));
+		const int32 Count = Stones.RandRange(1, 2);
+		const float Turn = Stones.FRandRange(0.f, 360.f);
+		for (int32 Stone = 0; Stone < Count; ++Stone)
+		{
+			const double Angle = FMath::DegreesToRadians(Turn + Stone * 130.0 + Stones.FRandRange(-25.0, 25.0));
+			const FVector2D Spot = P + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (Stones.FRandRange(1.6, 2.4) * Scale);
+			const EMapMesh Kind = Stones.FRand() < 0.6f ? EMapMesh::RockSlab : EMapMesh::Rock;
+			const float Size = Scale * Stones.FRandRange(0.3f, 0.5f);
+			const FRotator Turned(Stones.FRandRange(-12.f, 12.f), Stones.FRandRange(0.f, 360.f), Stones.FRandRange(-10.f, 10.f));
+			const float Squash = Stones.FRandRange(0.75f, 1.f);
+			if (Kit.Geography.RoadDistance(Spot) < 3.0 || Kit.Geography.IsWater(Spot, 20.f) || !Kit.IsFree(Spot, 0.8))
+			{
+				continue;
+			}
+			Kit.Mesh(Kind, FTransform(Turned, Kit.Geography.GroundAt(Spot, -20.f * Size), FVector(Size, Size, Size * Squash)), EMapCollision::Block, EMapCull::Small);
+		}
+	}
+
+	/**
 	 * Trees, palms, bamboo, mangroves, bushes and rocks over the open land, by region. Woods are laid out for play, not as
 	 * a carpet: copses of three to six trees whose crowns meet (a noise at about 32 m, a quarter of a wood's ground), open
 	 * ground between them with a lone tree or a bush, so there is cover to fight from, sight lines and ground to cross
@@ -2951,6 +2977,10 @@ namespace
 				{
 					Kit.Mesh(EMapMesh::MangroveRoots, FTransform(FRotator(0.f, PlantYaw, 0.f), FVector(FGeo::ToWorld2D(P), Height), FVector(Scale)), EMapCollision::None, EMapCull::Small,
 						nullptr, false);
+				}
+				if (Kind == EMapMesh::Rock)
+				{
+					RockSatellites(Kit, P, Scale);
 				}
 				const float Crown = bTree ? static_cast<float>(IronveilMapFoliage::CrownRadius(Variant) * 0.8) : (Kind == EMapMesh::Rock ? 1.5f : 1.2f);
 				Kit.Marks.AddDot(P, Crown * Scale, Kind == EMapMesh::Rock ? FLinearColor(0.5f, 0.5f, 0.48f) : TreeMark);

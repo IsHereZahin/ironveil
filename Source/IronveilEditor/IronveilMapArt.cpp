@@ -93,10 +93,6 @@ namespace
 		return FMath::Lerp(A, B, FMath::Clamp(Alpha, 0.f, 1.f));
 	}
 
-	/** The rocks' vertex shading (a multiplier on their texture): under a rock, and over its whole far LOD. */
-	const FLinearColor RockUnderside(0.55f, 0.54f, 0.52f);
-	const FLinearColor RockAverage(0.82f, 0.81f, 0.8f);
-
 	// ---------------------------------------------------------------------------------------------------------------
 	// The tiling textures. Each covers the tile size its material uses (noted per texture), so features are true to size.
 
@@ -1715,7 +1711,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.86f, 0.86f, 0.84f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
-		{ EMapSurface::Rock, TEXT("Rock"), Ground.Rock, FLinearColor(0.5f, 0.48f, 0.44f), 180.f, 0.85f, 0.f },
+		{ EMapSurface::Rock, TEXT("Rock"), Ground.Rock, FLinearColor(0.68f, 0.66f, 0.62f), 180.f, 0.85f, 0.f },
 		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
@@ -1806,37 +1802,6 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Out.Mesh(EMapMesh::RailPanel);
 	bOk &= IronveilMapFoliage::BuildPlants(Macro, Out);
 	bOk &= IronveilMapFoliage::BuildGroundCover(Macro, Out.GroundCover);
-	{
-		FIronveilMeshBuilder Rock;
-		// The vertex colours shade the rock texture (M_BD_Surface multiplies them in): darker underneath, full on top.
-		Rock.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 2, 0.3f, 77, [](const FVector3f& Direction)
-		{
-			return Mix(RockUnderside, FLinearColor::White, Direction.Z * 0.5f + 0.5f);
-		});
-		FIronveilMeshBuilder Low;
-		Low.AddBlob(0, FVector3f(0.f, 0.f, 40.f), FVector3f(120.f, 90.f, 80.f), 1, 0.3f, 77, [](const FVector3f&) { return RockAverage; });
-		Out.Meshes[static_cast<int32>(EMapMesh::Rock)] = SaveMesh(TEXT("SM_BD_Rock"), Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
-		bOk &= Out.Mesh(EMapMesh::Rock) != nullptr;
-	}
-	// Two more shapes for outcrops and boulder fields: a broad slab lying low, its top weathered flat, and a tall
-	// boulder a player can stand behind. Darker underneath, as the first.
-	{
-		struct FRockShape { EMapMesh Kind; const TCHAR* Name; FVector3f Center; FVector3f Radii; float Roughness; int32 Seed; };
-		const FRockShape Shapes[] = {
-			{ EMapMesh::RockSlab, TEXT("SM_BD_RockSlab"), FVector3f(0.f, 0.f, 15.f), FVector3f(140.f, 110.f, 75.f), 0.24f, 131 },
-			{ EMapMesh::RockTall, TEXT("SM_BD_RockTall"), FVector3f(0.f, 0.f, 80.f), FVector3f(95.f, 85.f, 115.f), 0.34f, 173 },
-		};
-		for (const FRockShape& Shape : Shapes)
-		{
-			auto Shade = [](const FVector3f& Direction) { return Mix(RockUnderside, FLinearColor::White, Direction.Z * 0.5f + 0.5f); };
-			FIronveilMeshBuilder Rock;
-			Rock.AddBlob(0, Shape.Center, Shape.Radii, 2, Shape.Roughness, Shape.Seed, Shade);
-			FIronveilMeshBuilder Low;
-			Low.AddBlob(0, Shape.Center, Shape.Radii, 1, Shape.Roughness, Shape.Seed, [](const FVector3f&) { return RockAverage; });
-			Out.Meshes[static_cast<int32>(Shape.Kind)] = SaveMesh(Shape.Name, Rock, &Low, Out.Surface(EMapSurface::Rock), EIronveilMeshCollision::Exact, {}, 0.05f);
-			bOk &= Out.Mesh(Shape.Kind) != nullptr;
-		}
-	}
 	{
 		// The gable prism: two sloping faces from a 100 cm base up to a ridge 100 cm high, closed at both ends.
 		FIronveilMeshBuilder Prism;

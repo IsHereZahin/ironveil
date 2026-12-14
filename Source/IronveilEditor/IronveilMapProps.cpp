@@ -292,6 +292,327 @@ namespace IronveilMapPropsDetail
 		Out.Meshes[static_cast<int32>(EMapMesh::FieldBund)] = Mesh;
 		return Mesh != nullptr;
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// The rocks.
+
+	/**
+	 * The directions of a sphere's points, evenly spread: an octahedron's corners, each triangle split in four Detail
+	 * times (8 * 4^Detail triangles), and the triangles between them.
+	 */
+	void SphereGrid(int32 Detail, TArray<FVector3f>& Directions, TArray<FIntVector>& Faces)
+	{
+		Directions = { FVector3f(1, 0, 0), FVector3f(-1, 0, 0), FVector3f(0, 1, 0), FVector3f(0, -1, 0), FVector3f(0, 0, 1), FVector3f(0, 0, -1) };
+		Faces = { FIntVector(4, 0, 2), FIntVector(4, 2, 1), FIntVector(4, 1, 3), FIntVector(4, 3, 0), FIntVector(5, 2, 0), FIntVector(5, 1, 2), FIntVector(5, 3, 1),
+			FIntVector(5, 0, 3) };
+		for (int32 Level = 0; Level < Detail; ++Level)
+		{
+			TMap<uint64, int32> Midpoints;
+			auto Midpoint = [&](int32 A, int32 B)
+			{
+				const uint64 Key = (static_cast<uint64>(FMath::Min(A, B)) << 32) | static_cast<uint64>(FMath::Max(A, B));
+				if (const int32* Found = Midpoints.Find(Key))
+				{
+					return *Found;
+				}
+				const int32 Index = Directions.Add(((Directions[A] + Directions[B]) * 0.5f).GetSafeNormal());
+				Midpoints.Add(Key, Index);
+				return Index;
+			};
+			TArray<FIntVector> Split;
+			Split.Reserve(Faces.Num() * 4);
+			for (const FIntVector& Face : Faces)
+			{
+				const int32 AB = Midpoint(Face.X, Face.Y);
+				const int32 BC = Midpoint(Face.Y, Face.Z);
+				const int32 CA = Midpoint(Face.Z, Face.X);
+				Split.Add(FIntVector(Face.X, AB, CA));
+				Split.Add(FIntVector(AB, Face.Y, BC));
+				Split.Add(FIntVector(CA, BC, Face.Z));
+				Split.Add(FIntVector(AB, BC, CA));
+			}
+			Faces = MoveTemp(Split);
+		}
+	}
+
+	/** The smaller of A and B, rounded over K where they come close: a worn edge where two faces meet. */
+	float SmoothMin(float A, float B, float K)
+	{
+		const float Overlap = FMath::Max(K - FMath::Abs(A - B), 0.f) / K;
+		return FMath::Min(A, B) - Overlap * Overlap * K * 0.25f;
+	}
+
+	/**
+	 * A vertex colour as the material sees it. The mesh stores its vertex colours in 8 bits, sRGB-encoded, and the
+	 * material reads the stored value as it is, so a shade written as 0.5 would darken only to about 0.73; this undoes
+	 * that, so the shades below mean what they say.
+	 */
+	FLinearColor AsSeen(const FLinearColor& Shade)
+	{
+		return FLinearColor(FMath::Pow(Shade.R, 2.2f), FMath::Pow(Shade.G, 2.2f), FMath::Pow(Shade.B, 2.2f));
+	}
+
+	/** One of the map's rock shapes (see BuildRock). */
+	struct FRockDesign
+	{
+		EMapMesh Kind;
+		const TCHAR* Name;
+		/** The ellipsoid it is broken from (cm): its middle and radii; below the middle it runs Deep times as far down. */
+		FVector3f Center;
+		FVector3f Radii;
+		float Deep;
+		/** The large lumps and hollows of its weathered skin, as a share of its radius. */
+		float Swell;
+		/** Its fracture faces: how many, how far their faces turn up (the Z of their normals) and how deep they cut (a share of the way in to the middle). */
+		int32 Cuts;
+		float CutUpMin;
+		float CutUpMax;
+		float CutDepthMin;
+		float CutDepthMax;
+		/** Small breaks off its corners and edges, at any angle. */
+		int32 Chips;
+		/** A flat top worn level, cut at this share of its height above the middle (0 for none), leaning by TopLean (the run of its normal across the rise). */
+		float Top;
+		float TopLean;
+		/** Its bedding: the layers' normal, their thickness, the groove between two of them and how far a layer may stand in or out of the next (cm). */
+		FVector3f Bedding;
+		float LayerHeight;
+		float GrooveDepth;
+		float LayerStep;
+		/** The fine pitting of its surface, high to low (cm). */
+		float Pits;
+		int32 Seed;
+	};
+
+	struct FRockCut
+	{
+		FVector3f Normal;
+		float Distance;
+		/** A fresh fracture rather than a top worn level, which weathers and grows moss as the rest of the skin does. */
+		bool bFresh = true;
+	};
+
+	/** A point of a rock's surface and what it lies in, for its shade: on a fresh fracture face (0..1), in a bedding groove (0..1), and its pitting (0..1). */
+	struct FRockPoint
+	{
+		FVector3f Position;
+		float Fresh = 0.f;
+		float Groove = 0.f;
+		float Pit = 0.5f;
+	};
+
+	/** The rock's fracture faces: spread round it so each side is broken, and a worn flat top if it has one. */
+	TArray<FRockCut> RockCuts(const FRockDesign& Design)
+	{
+		FRandomStream Random(Design.Seed);
+		TArray<FRockCut> Cuts;
+		for (int32 Cut = 0; Cut < Design.Cuts; ++Cut)
+		{
+			const float Up = Random.FRandRange(Design.CutUpMin, Design.CutUpMax);
+			const float Angle = 2.f * PI * (Cut + Random.FRandRange(-0.45f, 0.45f)) / Design.Cuts;
+			const float Flat = FMath::Sqrt(1.f - Up * Up);
+			const FVector3f Normal(FMath::Cos(Angle) * Flat, FMath::Sin(Angle) * Flat, Up);
+			// How far the ellipsoid reaches along the normal: the cut goes a share of the way in from there.
+			const float Reach = FMath::Sqrt(FMath::Square(Design.Radii.X * Normal.X) + FMath::Square(Design.Radii.Y * Normal.Y)
+				+ FMath::Square(Design.Radii.Z * (Up < 0.f ? Design.Deep : 1.f) * Normal.Z));
+			Cuts.Add({ Normal, Reach * static_cast<float>(Random.FRandRange(Design.CutDepthMin, Design.CutDepthMax)) });
+		}
+		for (int32 Chip = 0; Chip < Design.Chips; ++Chip)
+		{
+			const float Up = Random.FRandRange(0.05f, 0.9f);
+			const float Angle = Random.FRandRange(0.f, 2.f * PI);
+			const float Flat = FMath::Sqrt(1.f - Up * Up);
+			const FVector3f Normal(FMath::Cos(Angle) * Flat, FMath::Sin(Angle) * Flat, Up);
+			const float Reach = FMath::Sqrt(FMath::Square(Design.Radii.X * Normal.X) + FMath::Square(Design.Radii.Y * Normal.Y) + FMath::Square(Design.Radii.Z * Normal.Z));
+			Cuts.Add({ Normal, Reach * static_cast<float>(Random.FRandRange(Design.CutDepthMax - 0.02f, Design.CutDepthMax + 0.1f)) });
+		}
+		if (Design.Top > 0.f)
+		{
+			const float Lean = Random.FRandRange(0.f, 2.f * PI);
+			Cuts.Add({ FVector3f(Design.TopLean * FMath::Cos(Lean), Design.TopLean * FMath::Sin(Lean), 1.f).GetSafeNormal(), Design.Radii.Z * Design.Top, false });
+		}
+		return Cuts;
+	}
+
+	/**
+	 * The rock's surface along Direction from its middle: an ellipsoid with lumps over it, stepped and grooved where its
+	 * bedding layers meet on its sides, broken off flat by its fracture faces (their edges worn round over Bevel), and
+	 * pitted all over, less on the fresh faces.
+	 */
+	FRockPoint RockSurface(const FRockDesign& Design, TConstArrayView<FRockCut> Cuts, const FVector3f& Direction, float Bevel)
+	{
+		const float RadiusZ = Design.Radii.Z * (Direction.Z < 0.f ? Design.Deep : 1.f);
+		float Distance = 1.f / FMath::Sqrt(FMath::Square(Direction.X / Design.Radii.X) + FMath::Square(Direction.Y / Design.Radii.Y) + FMath::Square(Direction.Z / RadiusZ));
+		Distance *= 1.f + Design.Swell * 2.f * (Fbm3(Direction * 1.7f + FVector3f(Design.Seed * 0.37f), 3, Design.Seed) - 0.5f);
+
+		FRockPoint Point;
+		const FVector3f Rough = Direction * Distance;
+		// The layers show on the rock's sides; across its top and underside they lie flat in the stone.
+		const float Side = 1.f - FMath::Square(FVector3f::DotProduct(Direction, Design.Bedding));
+		const float Layer = FVector3f::DotProduct(Rough, Design.Bedding) / Design.LayerHeight + 0.6f * (Noise3(Rough / 70.f, Design.Seed + 3) - 0.5f);
+		const float Edge = FMath::Min(FMath::Frac(Layer), 1.f - FMath::Frac(Layer));
+		Point.Groove = (1.f - FMath::SmoothStep(0.f, 0.22f, Edge)) * Side;
+		const float Step = Hash3(FMath::FloorToInt(Layer), 0, 0, Design.Seed) - 0.5f;
+		Distance -= Design.GrooveDepth * Point.Groove + Design.LayerStep * Step * Side;
+
+		for (const FRockCut& Cut : Cuts)
+		{
+			const float Facing = FVector3f::DotProduct(Direction, Cut.Normal);
+			if (Facing > 0.02f)
+			{
+				const float ToCut = Cut.Distance / Facing;
+				if (Cut.bFresh)
+				{
+					Point.Fresh = FMath::Max(Point.Fresh, 1.f - FMath::SmoothStep(-Bevel, Bevel, ToCut - Distance));
+				}
+				Distance = SmoothMin(Distance, ToCut, Bevel);
+			}
+		}
+
+		Point.Pit = Fbm3(Direction * Distance / 22.f, 3, Design.Seed + 7);
+		Distance += Design.Pits * (Point.Pit - 0.5f) * (1.f - 0.6f * Point.Fresh);
+		Point.Position = Design.Center + Direction * Distance;
+		return Point;
+	}
+
+	/**
+	 * A rock's colour, as a multiplier on its stone: its weathered skin a little darker than its fresh fracture faces,
+	 * its worn edges lightest and its hollows dark (Curvature, out from the points round it as a share of the mesh's edge
+	 * length: above 0 on an edge, below in a groove), darker underneath and down toward the ground it is sunk in, darkest
+	 * in its bedding grooves and pits; warmer and cooler stone in broad patches, pale lichen in spots with a few
+	 * rust-orange ones, and moss over the ledges that face the sky, where water stands. None on the fresh faces, which
+	 * have not had the time.
+	 */
+	FLinearColor RockShade(const FRockDesign& Design, const FRockPoint& Point, const FVector3f& Normal, float Curvature)
+	{
+		const FVector3f& P = Point.Position;
+		const float Under = FMath::Lerp(0.62f, 1.f, FMath::SmoothStep(-0.55f, 0.35f, Normal.Z));
+		const float Low = FMath::Lerp(0.72f, 1.f, FMath::SmoothStep(Design.Center.Z - 0.5f * Design.Radii.Z, Design.Center.Z + 0.1f * Design.Radii.Z, P.Z));
+		const float Groove = FMath::Lerp(1.f, 0.6f, Point.Groove * (1.f - 0.5f * Point.Fresh));
+		const float Pit = FMath::Lerp(0.84f, 1.f, FMath::SmoothStep(0.32f, 0.62f, Point.Pit));
+		const float Hollow = FMath::Lerp(0.6f, 1.f, FMath::SmoothStep(-0.3f, 0.02f, Curvature));
+		const float Worn = FMath::Lerp(0.82f, 1.f, FMath::SmoothStep(0.03f, 0.22f, Curvature));
+		const float Skin = FMath::Lerp(0.92f, 1.f, Point.Fresh);
+		const float Value = Under * Low * Groove * Pit * Hollow * Worn * Skin;
+
+		const float Tone = Noise3(P / 120.f, Design.Seed + 11);
+		FLinearColor Color = FMath::Lerp(FLinearColor(0.92f, 0.95f, 1.f), FLinearColor(1.f, 0.96f, 0.9f), Tone) * Value;
+
+		const float Weathered = 1.f - 0.8f * Point.Fresh;
+		const float Open = FMath::SmoothStep(-0.25f, 0.2f, Normal.Z) * Weathered;
+		const float Lichen = FMath::SmoothStep(0.64f, 0.7f, Noise3(P / 11.f, Design.Seed + 13)) * Open;
+		Color = FMath::Lerp(Color, FLinearColor(0.98f, 1.f, 0.93f), 0.8f * Lichen);
+		const float Rust = FMath::SmoothStep(0.74f, 0.79f, Noise3(P / 7.f, Design.Seed + 17)) * Open;
+		Color = FMath::Lerp(Color, FLinearColor(1.f, 0.66f, 0.34f) * FMath::Max(Value, 0.8f), 0.7f * Rust);
+		const float Moss = FMath::SmoothStep(0.45f, 0.8f, Normal.Z) * FMath::SmoothStep(0.48f, 0.62f, Fbm3(P / 45.f, 2, Design.Seed + 19)) * Weathered;
+		Color = FMath::Lerp(Color, FLinearColor(0.6f, 0.74f, 0.38f) * FMath::Max(Value, 0.75f), 0.85f * Moss);
+		return AsSeen(Color);
+	}
+
+	/**
+	 * A rock at Detail (see SphereGrid), its normals from its own faces so every break and groove catches the light, and
+	 * its shade from how it curves there: lighter on its edges, dark in its hollows.
+	 */
+	void BuildRock(FIronveilMeshBuilder& Mesh, const FRockDesign& Design, int32 Detail, float Bevel)
+	{
+		TArray<FVector3f> Directions;
+		TArray<FIntVector> Faces;
+		SphereGrid(Detail, Directions, Faces);
+		const TArray<FRockCut> Cuts = RockCuts(Design);
+		TArray<FRockPoint> Points;
+		Points.Reserve(Directions.Num());
+		for (const FVector3f& Direction : Directions)
+		{
+			Points.Add(RockSurface(Design, Cuts, Direction, Bevel));
+		}
+		// Each face's normal, weighted by its area, summed at its corners; and the points round each corner.
+		const int32 Count = Points.Num();
+		TArray<FVector3f> Normals;
+		Normals.Init(FVector3f::ZeroVector, Count);
+		TArray<FVector3f> Around;
+		Around.Init(FVector3f::ZeroVector, Count);
+		TArray<int32> Links;
+		Links.Init(0, Count);
+		TArray<FVector3f> Facing;
+		Facing.Reserve(Faces.Num());
+		double EdgeLength = 0.0;
+		for (const FIntVector& Face : Faces)
+		{
+			const int32 Corners[] = { Face.X, Face.Y, Face.Z };
+			const FVector3f& A = Points[Face.X].Position;
+			const FVector3f& B = Points[Face.Y].Position;
+			const FVector3f& C = Points[Face.Z].Position;
+			FVector3f Normal = FVector3f::CrossProduct(B - A, C - A);
+			if (FVector3f::DotProduct(Normal, Directions[Face.X] + Directions[Face.Y] + Directions[Face.Z]) < 0.f)
+			{
+				Normal = -Normal;
+			}
+			Facing.Add(Normal);
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				const int32 Here = Corners[Corner];
+				Normals[Here] += Normal;
+				Around[Here] += Points[Corners[(Corner + 1) % 3]].Position + Points[Corners[(Corner + 2) % 3]].Position;
+				Links[Here] += 2;
+			}
+			EdgeLength += FVector3f::Dist(A, B) + FVector3f::Dist(B, C) + FVector3f::Dist(C, A);
+		}
+		const float MeanEdge = static_cast<float>(EdgeLength / (3.0 * Faces.Num()));
+		TArray<int32> Indices;
+		Indices.SetNumUninitialized(Count);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FVector3f Normal = Normals[Index].GetSafeNormal(UE_SMALL_NUMBER, Directions[Index]);
+			const FVector3f& Position = Points[Index].Position;
+			const float Curvature = FVector3f::DotProduct(Position - Around[Index] / static_cast<float>(Links[Index]), Normal) / MeanEdge;
+			Indices[Index] = Mesh.AddVertex(Position, Normal, RockShade(Design, Points[Index], Normal, Curvature));
+		}
+		for (int32 Face = 0; Face < Faces.Num(); ++Face)
+		{
+			Mesh.AddTriangle(0, Indices[Faces[Face].X], Indices[Faces[Face].Y], Indices[Faces[Face].Z], Facing[Face]);
+		}
+	}
+
+	/**
+	 * The map's three rock shapes (2026-12-14: the user found every object a plain generic shape), each broken from an
+	 * ellipsoid as real stone is: flat fracture faces with worn edges, bedding layers stepped and grooved along their
+	 * sides, lumps and pits over the weathered skin, moss and lichen on it. Their middles are those of the blobs they
+	 * replace and the breaks take them back to about the blobs' size, so every place that sets one down still fits it;
+	 * under the middle each runs deeper, so its sides go down into the ground rather than tucking in under it. Exact
+	 * collision, so a player stands on the ledges.
+	 */
+	bool BuildRocks(IronveilMapArt::FLibrary& Out)
+	{
+		const FRockDesign Designs[] = {
+			// A broken boulder, rounded where it weathered and broken off flat on every side.
+			{ EMapMesh::Rock, TEXT("SM_BD_Rock"), FVector3f(0.f, 0.f, 40.f), FVector3f(138.f, 104.f, 90.f), 1.4f, 0.14f, 10, -0.05f, 0.8f, 0.56f, 0.76f, 6, 0.f, 0.f,
+				FVector3f(0.12f, 0.05f, 1.f).GetSafeNormal(), 42.f, 5.f, 4.f, 3.f, 77 },
+			// A slab of bedded stone lying low, its top worn flat, its sides stepped in thin layers.
+			{ EMapMesh::RockSlab, TEXT("SM_BD_RockSlab"), FVector3f(0.f, 0.f, 15.f), FVector3f(155.f, 122.f, 80.f), 1.3f, 0.06f, 8, -0.05f, 0.5f, 0.62f, 0.8f, 5, 0.86f, 0.06f,
+				FVector3f(0.1f, -0.06f, 1.f).GetSafeNormal(), 20.f, 6.f, 8.f, 2.5f, 131 },
+			// A tall block split along steep joints, its top broken off aslant, its layers tipped where it was heaved up.
+			{ EMapMesh::RockTall, TEXT("SM_BD_RockTall"), FVector3f(0.f, 0.f, 80.f), FVector3f(112.f, 102.f, 126.f), 1.4f, 0.08f, 8, -0.05f, 0.45f, 0.58f, 0.74f, 6, 0.86f, 0.3f,
+				FVector3f(0.4f, 0.15f, 1.f).GetSafeNormal(), 32.f, 5.f, 6.f, 3.f, 173 },
+		};
+		bool bOk = true;
+		for (const FRockDesign& Design : Designs)
+		{
+			// 8192 triangles within a few metres, where the breaks' edges and the layers' grooves are seen; 128 far off.
+			FIronveilMeshBuilder Near;
+			BuildRock(Near, Design, 5, 3.f);
+			FIronveilMeshBuilder Middle;
+			BuildRock(Middle, Design, 4, 5.f);
+			FIronveilMeshBuilder Far;
+			BuildRock(Far, Design, 3, 8.f);
+			FIronveilMeshBuilder Distant;
+			BuildRock(Distant, Design, 2, 12.f);
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(Design.Name), { &Near, &Middle, &Far, &Distant }, { 1.f, 0.3f, 0.1f, 0.04f },
+				{ Out.Surface(EMapSurface::Rock) }, EIronveilMeshCollision::Exact);
+			Out.Meshes[static_cast<int32>(Design.Kind)] = Mesh;
+			bOk &= Mesh != nullptr;
+		}
+		return bOk;
+	}
 }
 
 bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
@@ -300,5 +621,6 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bool bOk = true;
 	bOk &= BuildStrawStacks(Out);
 	bOk &= BuildFieldBunds(Out);
+	bOk &= BuildRocks(Out);
 	return bOk;
 }
