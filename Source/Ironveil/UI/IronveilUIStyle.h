@@ -111,4 +111,9 @@ namespace IronveilUIStyle
 
 	/** A full-screen canvas inside a safe zone, so phone notches and rounded corners never cover what it holds. */
 	UCanvasPanel* AddSafeCanvas(UWidgetTree* Tree, UCanvasPanel* Root);
+
+	/** The smallest a thumb can hit reliably on a phone: every tappable widget is at least this in both axes. */
+	inline constexpr float MinTouchTarget = 66.f;
+	/** Buttons stand a little taller than the touch floor, so their labels never crowd the edge. */
+	inline constexpr float ButtonMinHeight = 72.f;
 }

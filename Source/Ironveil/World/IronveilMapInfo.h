@@ -26,6 +26,13 @@ struct FIronveilMapPlace
 	/** A major place's name is shown larger. */
 	UPROPERTY(EditAnywhere, Category = "Map")
 	bool bMajor = true;
+
+	/**
+	 * The ground the place's buildings cover (world cm), so the full map can set its label beside them rather than on
+	 * top. A zero box means unknown; the full map then assumes a box of 0.3 x Radius around the middle.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Map")
+	FBox2D Footprint = FBox2D(ForceInit);
 };
 
 /**

@@ -198,4 +198,6 @@ namespace IronveilIcons
 	inline constexpr TCHAR Add = 0xE145;         // add
 	inline constexpr TCHAR Close = 0xE5CD;       // close
 	inline constexpr TCHAR Check = 0xE5CA;       // check
+	inline constexpr TCHAR Leave = 0xE879;       // exit_to_app
+	inline constexpr TCHAR Distance = 0xE41C;    // straighten (a ruler)
 }
