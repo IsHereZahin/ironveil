@@ -15,6 +15,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "GameFramework/GameState.h"
 #include "Player/IronveilPlayerController.h"
 #include "UI/GearWidgets.h"
 #include "UI/IronveilHUDWidget.h"
@@ -22,6 +23,16 @@
 #include "UI/IronveilUIStyle.h"
 #include "UI/MapWidgets.h"
 #include "Widgets/Input/SVirtualJoystick.h"
+
+#if !UE_BUILD_SHIPPING
+#include "Core/IronveilLog.h"
+#include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
+#include "HAL/IConsoleManager.h"
+#include "InputCoreTypes.h"
+#include "Misc/CoreDelegates.h"
+#include "UObject/UObjectIterator.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "IronveilTouchHUD"
 
@@ -57,10 +68,13 @@ namespace
 	const FVector2D TouchMenuBesideMap(0.835f, 0.21f);
 	const FVector2D TouchStickAnchor(0.14f, 0.73f);
 	constexpr float TouchStickBaseDiameter = 290.f;
+	/** Leave Match, in the bottom-left corner the stick and the bag leave free once the player is out. */
+	constexpr float TouchLeaveButtonWidth = 240.f;
+	const FVector2D TouchLeaveButtonInset(40.f, -40.f);
 
 	// The weapon bar at the bottom centre: two weapon cards and the grenade slot in a row, the health strip under them.
 	const FVector2D TouchWeaponBarAnchor(0.5f, 0.855f);
-	const FVector2D TouchCardSize(300.f, 96.f);
+	const FVector2D TouchCardSize(330.f, 96.f);
 	const FVector2D TouchGrenadeSlotSize(104.f, 96.f);
 	constexpr float TouchWeaponBarGap = 10.f;
 	const FVector2D TouchVitalsAnchor(0.5f, 0.935f);
@@ -81,8 +95,6 @@ namespace
 	constexpr float TouchPressSpeed = 30.f;
 	/** A finger landing just outside the drawn disc still counts. */
 	constexpr float TouchHitSlop = 1.12f;
-	/** Small stick offsets are ignored, so a resting thumb does not creep. */
-	constexpr float TouchStickDeadZone = 0.12f;
 	/** How far above the base (in base radii) the finger must go to arm the sprint lock. */
 	constexpr float TouchLockArmDistance = 0.45f;
 	/** The lock marker appears once the stick is pushed this far forward. */
@@ -437,53 +449,41 @@ FVector2D UTouchStickWidget::GetBaseCentreAlignment() const
 	return Size.X > 0.f ? GetBaseCentre() / Size : FVector2D(0.5f);
 }
 
-FVector2D UTouchStickWidget::GetMoveInput() const
+FIronveilStickSample UTouchStickWidget::GetSample() const
 {
-	if (IsHeld())
+	FIronveilStickSample Sample;
+	Sample.bHeld = IsHeld();
+	if (Sample.bHeld && Radius > 0.f)
 	{
-		const FVector2D Deflection = ThumbOffset / Radius;
 		// Screen Y grows downward, and up the screen is forward.
-		return Deflection.Size() < TouchStickDeadZone ? FVector2D::ZeroVector : FVector2D(Deflection.X, -Deflection.Y);
+		Sample.Deflection = FVector2D(ThumbOffset.X, -ThumbOffset.Y) / Radius;
+		Sample.bLockArmed = bLockArmed;
 	}
-	return bSprintLocked ? FVector2D(0.f, 1.f) : FVector2D::ZeroVector;
+	return Sample;
 }
 
-void UTouchStickWidget::CancelSprintLock()
+void UTouchStickWidget::SetSprintLocked(bool bLocked)
 {
-	if (bSprintLocked)
+	if (bLocked != bShownLocked)
 	{
-		bSprintLocked = false;
-		ThumbOffset = FVector2D::ZeroVector;
+		bShownLocked = bLocked;
 		ApplyLook();
 	}
 }
 
-void UTouchStickWidget::ToggleSprintLock()
+FVector2D UTouchStickWidget::GetAbsolutePointAt(const FVector2D& Deflection) const
 {
-	if (bSprintLocked)
-	{
-		CancelSprintLock();
-		return;
-	}
-	if (IsHeld())
-	{
-		// The thumb is on the stick: it steers, and lifting it ends the run as usual.
-		return;
-	}
-	bSprintLocked = true;
-	ThumbOffset = FVector2D(0.f, -Radius);
-	ApplyLook();
+	return GetCachedGeometry().LocalToAbsolute(GetBaseCentre() + FVector2D(Deflection.X, -Deflection.Y) * Radius);
 }
 
 bool UTouchStickWidget::AcceptsTouchAt(const FVector2D& LocalPosition, const FVector2D& LocalSize) const
 {
 	// Anywhere near the base; and while running locked, anywhere on the stick, to take back control.
-	return bSprintLocked || FVector2D::Distance(LocalPosition, GetBaseCentre()) <= Radius * 1.4f;
+	return bShownLocked || FVector2D::Distance(LocalPosition, GetBaseCentre()) <= Radius * 1.4f;
 }
 
 void UTouchStickWidget::OnFingerDown(const FVector2D& LocalPosition, const FVector2D& LocalSize)
 {
-	bSprintLocked = false;
 	TrackFinger(LocalPosition);
 }
 
@@ -494,10 +494,11 @@ void UTouchStickWidget::OnFingerMove(const FVector2D& LocalPosition, const FVect
 
 void UTouchStickWidget::OnFingerUp()
 {
-	bSprintLocked = bLockArmed;
+	// The finger is already gone (IsHeld is false); the processor reads the arming from the last held sample.
 	bLockArmed = false;
-	ThumbOffset = bSprintLocked ? FVector2D(0.f, -Radius) : FVector2D::ZeroVector;
+	ThumbOffset = FVector2D::ZeroVector;
 	ApplyLook();
+	NotifyInputChanged();
 }
 
 void UTouchStickWidget::TrackFinger(const FVector2D& LocalPosition)
@@ -506,6 +507,15 @@ void UTouchStickWidget::TrackFinger(const FVector2D& LocalPosition)
 	bLockArmed = Offset.Y < -Radius * (1.f + TouchLockArmDistance) && FMath::Abs(Offset.X) < Radius;
 	ThumbOffset = Offset.GetClampedToMaxSize(Radius);
 	ApplyLook();
+	NotifyInputChanged();
+}
+
+void UTouchStickWidget::NotifyInputChanged() const
+{
+	if (OnInputChanged)
+	{
+		OnInputChanged(GetSample());
+	}
 }
 
 void UTouchStickWidget::ApplyLook()
@@ -514,9 +524,11 @@ void UTouchStickWidget::ApplyLook()
 
 	if (Thumb)
 	{
-		Thumb->SetRenderTranslation(ThumbOffset);
+		// A locked run parks the thumb at the top, where the finger let go.
+		const FVector2D Resting = bShownLocked ? FVector2D(0.f, -Radius) : FVector2D::ZeroVector;
+		Thumb->SetRenderTranslation(IsHeld() ? ThumbOffset : Resting);
 	}
-	const bool bLit = bLockArmed || bSprintLocked;
+	const bool bLit = bLockArmed || bShownLocked;
 	SetWidgetShown(LockMarker, bLit || (IsHeld() && ThumbOffset.Y < -Radius * TouchLockHintFraction));
 	if (LockDisc)
 	{
@@ -571,27 +583,18 @@ void UTouchThrowSlotWidget::Setup(const FVector2D& SlotSize)
 {
 	using namespace IronveilUIStyle;
 
-	// The card with the throwable chosen (its pictogram, its name over it, the count at the corner), and the chevron above
-	// it: T, or the bag, chooses another.
+	// The card with the throwable chosen (its pictogram, the count at the corner), and the chevron above it: T, or the
+	// bag, chooses another. The pictogram alone names it; a word under 13 pt would not read on a phone.
 	UOverlay* Stack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	Card->SetPadding(FMargin(7.f, 4.f, 7.f, 5.f));
 	UOverlay* CardContent = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	Card->SetContent(CardContent);
-	IconText = MakeIcon(WidgetTree, IronveilIcons::Grenade, 48.f, TextColor);
+	IconText = MakeIcon(WidgetTree, IronveilIcons::Grenade, 54.f, TextColor);
 	IconText->SetShadowOffset(FVector2D(0.f, 2.f));
 	IconText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.5f));
-	UOverlaySlot* IconSlot = AddCentredToOverlay(CardContent, IconText);
-	IconSlot->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
-	NameText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-	FSlateFontInfo NameFont = GetFont(ETextStyle::Caption);
-	NameFont.Size = 10.f;
-	NameText->SetFont(NameFont);
-	NameText->SetClipping(EWidgetClipping::ClipToBounds);
-	UOverlaySlot* NameSlot = CardContent->AddChildToOverlay(NameText);
-	NameSlot->SetHorizontalAlignment(HAlign_Left);
-	NameSlot->SetVerticalAlignment(VAlign_Top);
-	CountText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
+	AddCentredToOverlay(CardContent, IconText);
+	CountText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, TextColor);
 	UOverlaySlot* CountSlot = CardContent->AddChildToOverlay(CountText);
 	CountSlot->SetHorizontalAlignment(HAlign_Right);
 	CountSlot->SetVerticalAlignment(VAlign_Bottom);
@@ -609,16 +612,12 @@ void UTouchThrowSlotWidget::Setup(const FVector2D& SlotSize)
 	ApplyLook();
 }
 
-void UTouchThrowSlotWidget::SetThrowable(TCHAR Glyph, const FText& Name)
+void UTouchThrowSlotWidget::SetThrowable(TCHAR Glyph)
 {
 	if (Glyph && Glyph != ShownGlyph)
 	{
 		ShownGlyph = Glyph;
 		IconText->SetText(UIronveilUIResources::GetIconText(Glyph));
-	}
-	if (!NameText->GetText().EqualTo(Name))
-	{
-		NameText->SetText(Name);
 	}
 }
 
@@ -736,12 +735,7 @@ void UTouchHUDWidget::BindAction(UTouchButtonWidget* Button, EIronveilTouchActio
 {
 	Button->OnPressChanged = [this, Action](bool bPressed)
 	{
-		// Firing, scoping, crouching and lying down end a locked run, as they do in the big mobile shooters.
-		if (bPressed && Stick && (Action == EIronveilTouchAction::Fire || Action == EIronveilTouchAction::Scope
-			|| Action == EIronveilTouchAction::Crouch || Action == EIronveilTouchAction::Prone))
-		{
-			Stick->CancelSprintLock();
-		}
+		// The controller ends the stick's sprint for the actions that lower the run (HandleTouchAction).
 		if (AIronveilPlayerController* Controller = GetIronveilController())
 		{
 			Controller->HandleTouchAction(Action, bPressed);
@@ -773,6 +767,16 @@ void UTouchHUDWidget::BuildLayout()
 	Stick->Setup(TouchStickBaseDiameter);
 	AddToCanvas(Canvas, Stick, FAnchors(TouchStickAnchor.X, TouchStickAnchor.Y), Stick->GetBaseCentreAlignment(), FVector2D::ZeroVector);
 	AllControls.Add(Stick);
+	// Every touch event goes straight to the controller, which moves the character by it before this frame's movement
+	// (the HUD's own tick comes after movement, a frame too late).
+	Stick->OnInputChanged = [this](const FIronveilStickSample& Sample)
+	{
+		if (AIronveilPlayerController* Controller = GetIronveilController())
+		{
+			Controller->SetTouchStick(Sample);
+			ShowTouchSprint(*Controller);
+		}
+	};
 
 	FireButton = AddButton(Canvas, IronveilIcons::Fire, TouchFireSpot.Anchor, TouchFireSpot.Diameter);
 	BindAction(FireButton, EIronveilTouchAction::Fire, /*bAimsWhileHeld*/ true);
@@ -786,9 +790,11 @@ void UTouchHUDWidget::BuildLayout()
 	SprintButton = AddButton(Canvas, IronveilIcons::Sprint, TouchSprintSpot.Anchor, TouchSprintSpot.Diameter);
 	SprintButton->OnPressChanged = [this](bool bPressed)
 	{
-		if (bPressed && Stick)
+		AIronveilPlayerController* Controller = GetIronveilController();
+		if (bPressed && Controller)
 		{
-			Stick->ToggleSprintLock();
+			Controller->ToggleTouchSprint();
+			ShowTouchSprint(*Controller);
 		}
 	};
 	ZoomButton = AddButton(Canvas, 0, TouchZoomSpot.Anchor, TouchZoomSpot.Diameter);
@@ -846,7 +852,22 @@ void UTouchHUDWidget::BuildLayout()
 	IronveilUIStyle::AddToCanvas(Canvas, MapTapBox, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-UMapHUDWidget::MinimapOffset.X, UMapHUDWidget::MinimapOffset.Y));
 	MapTapBox->SetVisibility(ESlateVisibility::Collapsed);
 
+	LeaveButton = MakeButton(WidgetTree, LOCTEXT("LeaveMatch", "Leave Match"), EButtonStyle::Secondary, IronveilIcons::Leave, TouchLeaveButtonWidth);
+	// A tap, not a press: a thumb sliding across the corner must not take the player out of the match.
+	LeaveButton->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	LeaveButton->OnClicked.AddDynamic(this, &ThisClass::HandleLeaveClicked);
+	AddToCanvas(Canvas, LeaveButton, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), TouchLeaveButtonInset);
+	LeaveButton->SetVisibility(ESlateVisibility::Collapsed);
+
 	BuildWeaponBar(Canvas);
+}
+
+void UTouchHUDWidget::HandleLeaveClicked()
+{
+	if (OnLeaveRequested)
+	{
+		OnLeaveRequested();
+	}
 }
 
 void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
@@ -877,10 +898,6 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 	GrenadeSlot->Setup(TouchGrenadeSlotSize);
 	GrenadeSlot->OnPressChanged = [this](bool bPressed)
 	{
-		if (bPressed && Stick)
-		{
-			Stick->CancelSprintLock();
-		}
 		if (AIronveilPlayerController* Controller = GetIronveilController())
 		{
 			Controller->HandleTouchAction(EIronveilTouchAction::Throw, bPressed);
@@ -974,9 +991,14 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	if (!bAlive && Stick)
 	{
 		Stick->Release();
-		Stick->CancelSprintLock();
+		if (Controller)
+		{
+			Controller->ResetTouchStick();
+		}
 	}
 	SetWidgetShown(Stick, bAlive, ESlateVisibility::Visible);
+	SetWidgetShown(LeaveButton, IsOutOfRunningMatch(Data), ESlateVisibility::Visible);
+	IronveilUIStyle::UpdatePressFeedback(LeaveButton, GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
 
 	// Dead, the arrows beside the spectator panel pick who to watch: a fire button on a death screen reads as a bug.
 	FireButton->SetShown(bAlive);
@@ -993,7 +1015,6 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	}
 
 	SprintButton->SetShown(bFullSet);
-	SprintButton->SetToggled(Stick && Stick->IsSprintLocked());
 	JumpButton->SetShown(bFullSet && !Data.bCanVault);
 	InspectPreviousButton->SetShown(Data.bSpectating && Data.SpectateCount > 1);
 	InspectNextButton->SetShown(Data.bSpectating && Data.SpectateCount > 1);
@@ -1050,12 +1071,34 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 		GrenadeSlot->Release();
 	}
 	GrenadeSlot->SetCount(Data.Throwables);
-	GrenadeSlot->SetThrowable(Data.ThrowGlyph, Data.ThrowName);
+	GrenadeSlot->SetThrowable(Data.ThrowGlyph);
 	UpdateVitals(Data);
 
 	if (Controller && Stick)
 	{
-		Controller->SetTouchMovement(Stick->GetMoveInput(), Stick->IsSprintLocked());
+		// The touch events already sent the finger; once a frame again, so a lost event can never leave the stick stuck.
+		Controller->SetTouchStick(Stick->GetSample());
+		ShowTouchSprint(*Controller);
+	}
+}
+
+bool UTouchHUDWidget::IsOutOfRunningMatch(const FIronveilHUDViewData& Data) const
+{
+	const UWorld* World = GetWorld();
+	const AGameState* GameState = World ? World->GetGameState<AGameState>() : nullptr;
+	return !Data.bAlive && GameState && GameState->IsMatchInProgress();
+}
+
+void UTouchHUDWidget::ShowTouchSprint(const AIronveilPlayerController& Controller)
+{
+	const FIronveilStickProcessor& StickState = Controller.GetTouchStick();
+	if (Stick)
+	{
+		Stick->SetSprintLocked(StickState.IsLocked());
+	}
+	if (SprintButton)
+	{
+		SprintButton->SetToggled(StickState.IsSprintRequested());
 	}
 }
 
@@ -1087,14 +1130,207 @@ void UTouchHUDWidget::ReleaseAll()
 			Control->Release();
 		}
 	}
-	if (Stick)
-	{
-		Stick->CancelSprintLock();
-	}
 	if (AIronveilPlayerController* Controller = GetIronveilController())
 	{
-		Controller->SetTouchMovement(FVector2D::ZeroVector, false);
+		Controller->ResetTouchStick();
+		ShowTouchSprint(*Controller);
 	}
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Scripted touches (development builds): unattended PC runs press the stick and the buttons with ironveil.Touch.
+
+#if !UE_BUILD_SHIPPING
+void UTouchHUDWidget::LogLayout() const
+{
+	// One layout unit (of the 1080-tall layout) in absolute pixels: the layer fills the viewport at the layout's scale.
+	const FGeometry& Layer = GetCachedGeometry();
+	const float Unit = FMath::Max(Layer.Scale, UE_KINDA_SMALL_NUMBER);
+	const FVector2D Origin = Layer.GetAbsolutePosition();
+	const FVector2D LayerSize = FVector2D(Layer.GetAbsoluteSize()) / Unit;
+	UE_LOG(LogIronveil, Log, TEXT("TouchLayout|screen|0|0|%.0f|%.0f"), LayerSize.X, LayerSize.Y);
+	auto LogControl = [&](const TCHAR* Name, const UWidget* Widget)
+	{
+		if (!Widget || !Widget->IsVisible())
+		{
+			UE_LOG(LogIronveil, Log, TEXT("TouchLayout|%s|hidden"), Name);
+			return;
+		}
+		const FGeometry& Geometry = Widget->GetCachedGeometry();
+		const FVector2D TopLeft = (FVector2D(Geometry.GetAbsolutePosition()) - Origin) / Unit;
+		const FVector2D ControlSize = FVector2D(Geometry.GetAbsoluteSize()) / Unit;
+		UE_LOG(LogIronveil, Log, TEXT("TouchLayout|%s|%.0f|%.0f|%.0f|%.0f"), Name, TopLeft.X, TopLeft.Y, ControlSize.X, ControlSize.Y);
+	};
+	LogControl(TEXT("stick"), Stick);
+	LogControl(TEXT("backpack"), BackpackButton);
+	LogControl(TEXT("reload"), ReloadButton);
+	LogControl(TEXT("bar"), WeaponCards.IsEmpty() ? nullptr : WeaponCards[0]->GetParent());
+	LogControl(TEXT("vitals"), VitalsStrip);
+	LogControl(TEXT("leave"), LeaveButton);
+	LogControl(TEXT("previous"), InspectPreviousButton);
+	LogControl(TEXT("next"), InspectNextButton);
+}
+
+namespace
+{
+	/** The last touch index Slate takes (the faked mouse uses CursorPointerIndex, the next): clear of real fingers. */
+	constexpr int32 ScriptedFinger = ETouchIndex::Touch10;
+
+	TArray<TFunction<void()>> PendingScriptedTouches;
+	FDelegateHandle ScriptedTouchHandle;
+
+	/**
+	 * Delivers a scripted touch when the next frame samples input, just before Slate polls the devices and the world
+	 * ticks: where a phone's touches arrive. A PC mouse reaches Slate only after the world tick, so this is how a PC run
+	 * measures the phone's frame order. Bound once and never removed, so it never unbinds while it broadcasts.
+	 */
+	void QueueScriptedTouch(TFunction<void()> Touch)
+	{
+		if (!ScriptedTouchHandle.IsValid())
+		{
+			ScriptedTouchHandle = FCoreDelegates::OnSamplingInput.AddLambda([]()
+			{
+				TArray<TFunction<void()>> Due = MoveTemp(PendingScriptedTouches);
+				PendingScriptedTouches.Reset();
+				for (const TFunction<void()>& DueTouch : Due)
+				{
+					DueTouch();
+				}
+			});
+		}
+		PendingScriptedTouches.Add(MoveTemp(Touch));
+	}
+
+	UTouchStickWidget* FindShownStick(const UWorld* World)
+	{
+		for (TObjectIterator<UTouchStickWidget> It; It; ++It)
+		{
+			if (It->GetWorld() == World && It->IsVisible() && It->GetCachedWidget().IsValid())
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	/** Puts down, moves or lifts the scripted finger on the stick, through Slate as the phone's input layer does. */
+	void SendStickTouch(UTouchStickWidget* Stick, const FString& Phase, const FVector2D& Deflection)
+	{
+		if (!Stick || !FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+		FSlateApplication& Slate = FSlateApplication::Get();
+		const FPlatformUserId User = FSlateApplicationBase::SlateAppPrimaryPlatformUser;
+		// The platform's default input device (internal id 0 on the platforms the runs use), named here rather than asked of
+		// the device mapper, which would link this module to ApplicationCore for a test tool.
+		const FInputDeviceId Device = FInputDeviceId::CreateFromInternalId(0);
+		const FVector2D Point = Stick->GetAbsolutePointAt(Deflection);
+		if (Phase == TEXT("down"))
+		{
+			Slate.OnTouchStarted(nullptr, Point, 1.f, ScriptedFinger, User, Device);
+		}
+		else if (Phase == TEXT("move"))
+		{
+			Slate.OnTouchMoved(Point, 1.f, ScriptedFinger, User, Device);
+		}
+		else
+		{
+			Slate.OnTouchEnded(Point, ScriptedFinger, User, Device);
+		}
+	}
+
+	/** The buttons a script can press: what each one's OnPressChanged sends. */
+	bool FindScriptedAction(const FString& Control, EIronveilTouchAction& OutAction)
+	{
+		static const TPair<const TCHAR*, EIronveilTouchAction> Actions[] = {
+			{ TEXT("fire"), EIronveilTouchAction::Fire }, { TEXT("scope"), EIronveilTouchAction::Scope },
+			{ TEXT("crouch"), EIronveilTouchAction::Crouch }, { TEXT("prone"), EIronveilTouchAction::Prone },
+			{ TEXT("throw"), EIronveilTouchAction::Throw }, { TEXT("heal"), EIronveilTouchAction::Heal },
+		};
+		for (const TPair<const TCHAR*, EIronveilTouchAction>& Entry : Actions)
+		{
+			if (Control == Entry.Key)
+			{
+				OutAction = Entry.Value;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void RunTouchCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		const FString Control = Args.IsValidIndex(0) ? Args[0].ToLower() : FString();
+		const FString Phase = Args.IsValidIndex(1) ? Args[1].ToLower() : FString();
+		if (Control == TEXT("layout"))
+		{
+			for (TObjectIterator<UTouchHUDWidget> It; It; ++It)
+			{
+				if (It->GetWorld() == World && It->GetCachedWidget().IsValid())
+				{
+					It->LogLayout();
+				}
+			}
+			return;
+		}
+		AIronveilPlayerController* Controller = World ? Cast<AIronveilPlayerController>(World->GetFirstPlayerController()) : nullptr;
+		UTouchStickWidget* Stick = FindShownStick(World);
+		if (!Controller || !Stick)
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.Touch: no local player or no touch controls (a PC run needs -faketouches)."));
+			return;
+		}
+		if (Control == TEXT("stick") && Phase == TEXT("where"))
+		{
+			const FVector2D Centre = Stick->GetAbsolutePointAt(FVector2D::ZeroVector);
+			const FVector2D Top = Stick->GetAbsolutePointAt(FVector2D(0.f, 1.f));
+			UE_LOG(LogIronveil, Log, TEXT("TouchTest|where|%.0f|%.0f|%.0f"), Centre.X, Centre.Y, Centre.Y - Top.Y);
+			return;
+		}
+		const bool bStick = Control == TEXT("stick");
+		const bool bSprint = Control == TEXT("sprint");
+		EIronveilTouchAction Action = EIronveilTouchAction::Fire;
+		const bool bKnownControl = bStick || bSprint || FindScriptedAction(Control, Action);
+		if (!bKnownControl || (Phase != TEXT("down") && Phase != TEXT("move") && Phase != TEXT("up")))
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.Touch: 'stick down|move X Y', 'stick up', 'stick where', or '<sprint|fire|scope|crouch|prone|throw|heal> down|up'."));
+			return;
+		}
+		const FVector2D Deflection(Args.IsValidIndex(2) ? FCString::Atof(*Args[2]) : 0.f, Args.IsValidIndex(3) ? FCString::Atof(*Args[3]) : 0.f);
+		QueueScriptedTouch([WeakController = TWeakObjectPtr<AIronveilPlayerController>(Controller),
+			WeakStick = TWeakObjectPtr<UTouchStickWidget>(Stick), Control, Phase, Deflection, bStick, bSprint, Action]()
+		{
+			// Logged on delivery, to pair with the frame the body answers in.
+			UE_LOG(LogIronveil, Verbose, TEXT("TouchTest|%s|%s|%llu"), *Control, *Phase, static_cast<uint64>(GFrameCounter));
+			AIronveilPlayerController* Target = WeakController.Get();
+			if (bStick)
+			{
+				SendStickTouch(WeakStick.Get(), Phase, Deflection);
+			}
+			else if (Target && bSprint)
+			{
+				if (Phase == TEXT("down"))
+				{
+					Target->ToggleTouchSprint();
+				}
+			}
+			else if (Target)
+			{
+				Target->HandleTouchAction(Action, Phase == TEXT("down"));
+			}
+		});
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTouch(
+		TEXT("ironveil.Touch"),
+		TEXT("Development builds, touch controls on (-faketouches on PC). 'stick down|move X Y' puts or moves a scripted finger on ")
+		TEXT("the move stick at that deflection in base radii (X right, Y forward; touch down within 1.4, past 1.45 forward arms ")
+		TEXT("the lock); 'stick up' lifts it; 'stick where' logs the base centre and radius in screen pixels; ")
+		TEXT("'sprint|fire|scope|crouch|prone|throw|heal down|up' presses a button as its touch does. Delivered when the next ")
+		TEXT("frame samples input, where a phone's touches arrive. 'layout' logs where the main controls sit, in layout units."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunTouchCommand));
+}
+#endif
 
 #undef LOCTEXT_NAMESPACE

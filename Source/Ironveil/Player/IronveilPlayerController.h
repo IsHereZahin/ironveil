@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Combat/CombatFeedback.h"
 #include "GameFramework/PlayerController.h"
+#include "Input/IronveilStickProcessor.h"
 #include "Player/IronveilUserSettings.h"
 #include "IronveilPlayerController.generated.h"
 
@@ -125,8 +126,17 @@ public:
 
 	// The touch layer's way in. It calls the same handlers as keys and buttons, so the rules (menus open, spectating
 	// while dead) apply to touch exactly as to everything else.
-	/** The move stick this frame: X right, Y forward, each -1..1. Sprint is the stick's sprint lock. */
-	void SetTouchMovement(const FVector2D& Input, bool bWantsSprint);
+	/**
+	 * The move stick's finger (UTouchStickWidget). The touch HUD sends it on every touch event, which on a phone arrive
+	 * before the world ticks, and once a frame as a fallback; PlayerTick turns it into movement before the body moves.
+	 */
+	void SetTouchStick(const FIronveilStickSample& Sample);
+	/** The touch sprint button (FIronveilStickProcessor::ToggleSprint). */
+	void ToggleTouchSprint();
+	/** Death, or a menu taking the screen: lets go of the stick and ends its sprint. */
+	void ResetTouchStick();
+	/** The stick's state, for the lock marker and the sprint button. */
+	const FIronveilStickProcessor& GetTouchStick() const { return TouchStick; }
 	/** A finger dragged this many screen pixels on a control that also aims (the fire buttons). */
 	void AddTouchLook(const FVector2D& DeltaPixels);
 	void HandleTouchAction(EIronveilTouchAction Action, bool bPressed);
@@ -200,6 +210,9 @@ private:
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
 	/** Turns the view for a drag of DeltaPixels on screen (drag-to-look and drag-to-aim). */
 	void ApplyTouchLookDelta(const FVector2D& DeltaPixels);
+	/** Moves the character by the touch stick for this frame (PlayerTick, before the pawn's movement ticks). */
+	void ApplyTouchStick();
+	FIronveilStickContext MakeTouchStickContext(const AIronveilCharacter* IronveilCharacter) const;
 
 	/** Without a living character, Fire watches the next living player and Aim the previous one. */
 	void RequestSpectateCycle(int32 Direction);
@@ -246,9 +259,12 @@ private:
 	TOptional<FTouchId> LookTouch;
 	FVector2D LastLookTouchLocation = FVector2D::ZeroVector;
 
-	FVector2D TouchMoveInput = FVector2D::ZeroVector;
-	bool bTouchSprintRequested = false;
+	/** The touch move stick's rules and state: the touch HUD feeds it, ApplyTouchStick runs it. */
+	FIronveilStickProcessor TouchStick;
+	/** The stick's sprint as last applied to the character, so sprint starts and stops once each. */
 	bool bTouchSprintApplied = false;
+	/** Fire is held, from any input (touch, mouse, pad): a sprint that starts by itself would stop it. */
+	bool bFireHeld = false;
 
 	/** Loaded from UIronveilUserSettings the first time anything needs it. */
 	mutable TOptional<FIronveilControlSettings> ControlSettings;

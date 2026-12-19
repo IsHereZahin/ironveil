@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Input/IronveilStickProcessor.h"
 #include "TouchHUDWidget.generated.h"
 
 class AIronveilPlayerController;
@@ -122,8 +123,10 @@ private:
 };
 
 /**
- * The move stick, fixed at the bottom left; the thumb follows the finger. Pushing past the top lights the sprint lock,
- * and letting go there keeps running until the stick is touched again.
+ * The move stick, fixed at the bottom left; the thumb follows the finger. It only reports the finger (OnInputChanged):
+ * the controller's FIronveilStickProcessor turns it into walking, running and sprinting, and SetSprintLocked shows a
+ * locked run. Pushing past the top lights the sprint lock, and letting go there keeps running until the stick is
+ * touched again.
  */
 UCLASS()
 class IRONVEIL_API UTouchStickWidget : public UTouchControlWidget
@@ -132,14 +135,16 @@ class IRONVEIL_API UTouchStickWidget : public UTouchControlWidget
 
 public:
 	void Setup(float BaseDiameter);
-	/** X right, Y forward, each -1..1. */
-	FVector2D GetMoveInput() const;
-	bool IsSprintLocked() const { return bSprintLocked; }
-	void CancelSprintLock();
-	/** The sprint button: runs forward hands-off, or stops a run already locked. */
-	void ToggleSprintLock();
+	/** The finger now, in the stick's own terms (FIronveilStickSample). */
+	FIronveilStickSample GetSample() const;
+	/** Sent on finger down, every move, the lift and a release, so movement uses it in the same frame. */
+	TFunction<void(const FIronveilStickSample& /*Sample*/)> OnInputChanged;
+	/** A locked run: the thumb parks at the top and the lock lights; a touch anywhere on the stick takes it back. */
+	void SetSprintLocked(bool bLocked);
 	/** Where the base's centre sits in the widget, as a fraction of its size (for anchoring it on the screen). */
 	FVector2D GetBaseCentreAlignment() const;
+	/** Where a thumb at Deflection (base radii, X right, Y forward) would be, in Slate's absolute screen space. */
+	FVector2D GetAbsolutePointAt(const FVector2D& Deflection) const;
 
 protected:
 	virtual bool AcceptsTouchAt(const FVector2D& LocalPosition, const FVector2D& LocalSize) const override;
@@ -149,6 +154,7 @@ protected:
 
 private:
 	void TrackFinger(const FVector2D& LocalPosition);
+	void NotifyInputChanged() const;
 	FVector2D GetBaseCentre() const;
 	void ApplyLook();
 
@@ -170,7 +176,8 @@ private:
 	/** The finger's offset from the base's centre, clamped to the base. */
 	FVector2D ThumbOffset = FVector2D::ZeroVector;
 	bool bLockArmed = false;
-	bool bSprintLocked = false;
+	/** The processor's locked run, as last shown. */
+	bool bShownLocked = false;
 };
 
 /**
@@ -200,7 +207,7 @@ private:
 
 /**
  * The grenade slot after the weapon cards: hold it to aim a grenade (dragging turns the view, as the fire buttons do),
- * let go to throw. Shows how many are carried; greyed out and deaf to touches with none.
+ * let go to throw. Shows the throwable's pictogram and how many are carried; greyed out and deaf to touches with none.
  */
 UCLASS()
 class IRONVEIL_API UTouchThrowSlotWidget : public UTouchControlWidget
@@ -210,8 +217,8 @@ class IRONVEIL_API UTouchThrowSlotWidget : public UTouchControlWidget
 public:
 	void Setup(const FVector2D& SlotSize);
 	void SetCount(int32 Count);
-	/** The throwable the next throw uses: its pictogram and short name. */
-	void SetThrowable(TCHAR Glyph, const FText& Name);
+	/** The pictogram of the throwable the next throw uses. */
+	void SetThrowable(TCHAR Glyph);
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
 	TFunction<void(const FVector2D& /*ScreenDelta*/)> OnDragged;
@@ -233,9 +240,6 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> IconText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> NameText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Content;
@@ -264,9 +268,15 @@ public:
 	void SetMinimapShown(bool bShown);
 	/** Lets go of every control (a menu is opening). */
 	void ReleaseAll();
+#if !UE_BUILD_SHIPPING
+	/** Development builds: logs where the main controls sit, in layout units (ironveil.Touch layout). */
+	void LogLayout() const;
+#endif
 
 	/** The gear button; AIronveilHUD opens the settings. */
 	TFunction<void()> OnSettingsRequested;
+	/** Leave Match, shown while the player is out of a match still running; AIronveilHUD decides what leaving shows. */
+	TFunction<void()> OnLeaveRequested;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -279,6 +289,10 @@ private:
 	/** A button that sends one touch action; the fire buttons also aim while held. */
 	void BindAction(UTouchButtonWidget* Button, EIronveilTouchAction Action, bool bAimsWhileHeld = false);
 	AIronveilPlayerController* GetIronveilController() const;
+	/** The processor's sprint on the stick (a locked run) and on the sprint button (any sprint). */
+	void ShowTouchSprint(const AIronveilPlayerController& Controller);
+	/** Out of the match (eliminated, spectating) while it still runs. */
+	bool IsOutOfRunningMatch(const FIronveilHUDViewData& Data) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchStickWidget> Stick;
@@ -295,7 +309,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> ZoomButton;
 
-	/** Locks or unlocks the stick's run (UTouchStickWidget::ToggleSprintLock). */
+	/** Sprints while steering, locks a hands-free run with the stick free, or ends any sprint (FIronveilStickProcessor::ToggleSprint). */
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> SprintButton;
 
@@ -346,6 +360,13 @@ private:
 
 	UFUNCTION()
 	void HandleMapTapped();
+
+	/** Bottom left while eliminated: leaves the match being watched (OnLeaveRequested). */
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> LeaveButton;
+
+	UFUNCTION()
+	void HandleLeaveClicked();
 
 	/** Primary, then sidearm. */
 	UPROPERTY(Transient)

@@ -301,10 +301,19 @@ void AIronveilPlayerController::SaveControlSettings() const
 	UIronveilUserSettings::Save(GetControlSettings());
 }
 
-void AIronveilPlayerController::SetTouchMovement(const FVector2D& Input, bool bWantsSprint)
+void AIronveilPlayerController::SetTouchStick(const FIronveilStickSample& Sample)
 {
-	TouchMoveInput = Input;
-	bTouchSprintRequested = bWantsSprint;
+	TouchStick.SetSample(Sample);
+}
+
+void AIronveilPlayerController::ToggleTouchSprint()
+{
+	TouchStick.ToggleSprint();
+}
+
+void AIronveilPlayerController::ResetTouchStick()
+{
+	TouchStick.Reset();
 }
 
 void AIronveilPlayerController::AddTouchLook(const FVector2D& DeltaPixels)
@@ -317,6 +326,16 @@ void AIronveilPlayerController::AddTouchLook(const FVector2D& DeltaPixels)
 
 void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, bool bPressed)
 {
+	// Firing, scoping, crouching, lying down and a grenade end the stick's sprint, as in the big mobile shooters; so does
+	// a heal, which the server would otherwise stop at once for the sprint (AIronveilCharacter::Tick).
+	const bool bEndsSprint = Action == EIronveilTouchAction::Fire || Action == EIronveilTouchAction::Scope
+		|| Action == EIronveilTouchAction::Crouch || Action == EIronveilTouchAction::Prone
+		|| Action == EIronveilTouchAction::Throw || Action == EIronveilTouchAction::Heal;
+	if (bPressed && bEndsSprint)
+	{
+		TouchStick.CancelSprint();
+	}
+
 	switch (Action)
 	{
 	case EIronveilTouchAction::Fire:
@@ -361,14 +380,30 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 void AIronveilPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
+	ApplyTouchStick();
+}
 
-	// The stick's value is applied every frame, like a held key; the sprint lock starts and stops sprint once each.
+void AIronveilPlayerController::ApplyTouchStick()
+{
+	// The engine ticks a controller before its pawn's movement (AController::AddPawnTickDependency), and a phone's
+	// touches reach the stick before the world ticks, so what the thumb did this frame moves the body this frame.
 	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
-	if (IronveilCharacter && !TouchMoveInput.IsNearlyZero())
+	const UIronveilCharacterMovementComponent* Movement = IronveilCharacter ? IronveilCharacter->GetIronveilMovement() : nullptr;
+	// Something else ended the run (a shot, the scope, a crouch, a key): the stick lets it go rather than show a sprint the
+	// body is not doing, or restart it under the player. Not while the body cannot act: a knocked-down crawl keeps a lock.
+	if (bTouchSprintApplied && Movement && IronveilCharacter->CanAct() && !Movement->WantsToSprint())
 	{
-		IronveilCharacter->MoveInput(TouchMoveInput);
+		TouchStick.CancelSprint();
+		bTouchSprintApplied = false;
 	}
-	const bool bSprint = bTouchSprintRequested && IronveilCharacter;
+
+	const FIronveilStickOutput Stick = TouchStick.Update(MakeTouchStickContext(IronveilCharacter));
+	if (IronveilCharacter && !Stick.Move.IsNearlyZero())
+	{
+		IronveilCharacter->MoveInput(Stick.Move);
+	}
+	// Started and stopped once each, like a held key.
+	const bool bSprint = Stick.bSprint && IronveilCharacter;
 	if (bSprint != bTouchSprintApplied)
 	{
 		bTouchSprintApplied = bSprint;
@@ -381,6 +416,23 @@ void AIronveilPlayerController::PlayerTick(float DeltaTime)
 			Owned->StopSprint();
 		}
 	}
+}
+
+FIronveilStickContext AIronveilPlayerController::MakeTouchStickContext(const AIronveilCharacter* IronveilCharacter) const
+{
+	FIronveilStickContext Context;
+	Context.Now = GetWorld()->GetTimeSeconds();
+	const UIronveilCharacterMovementComponent* Movement = IronveilCharacter ? IronveilCharacter->GetIronveilMovement() : nullptr;
+	if (!Movement)
+	{
+		return Context;
+	}
+	const UThrowComponent* Throw = IronveilCharacter->GetThrow();
+	Context.bInCombat = bFireHeld || IronveilCharacter->IsAiming() || (Throw && Throw->IsAiming());
+	// StartSprint stands the body up and stops a heal, so a sprint that starts by itself leaves those alone. Crouching
+	// covers prone, which keeps the crouched capsule.
+	Context.bCanAutoSprint = IronveilCharacter->CanAct() && !IronveilCharacter->IsHealing() && !Movement->IsCrouching();
+	return Context;
 }
 
 void AIronveilPlayerController::HandleJumpStarted()
@@ -444,12 +496,19 @@ void AIronveilPlayerController::HandleFireStarted()
 	}
 	else if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
+		bFireHeld = true;
 		IronveilCharacter->StartFire();
 	}
 }
 
 void AIronveilPlayerController::HandleFireCompleted()
 {
+	if (bFireHeld)
+	{
+		// From the release: a tap too short for any frame to see still holds auto-sprint off.
+		TouchStick.NoteCombat(GetWorld()->GetTimeSeconds());
+		bFireHeld = false;
+	}
 	if (AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>())
 	{
 		IronveilCharacter->StopFire();
@@ -803,8 +862,9 @@ void AIronveilPlayerController::ApplyTouchLookDelta(const FVector2D& DeltaPixels
 
 void AIronveilPlayerController::ReleaseCharacterInputs()
 {
-	TouchMoveInput = FVector2D::ZeroVector;
-	bTouchSprintRequested = false;
+	TouchStick.Reset();
+	bTouchSprintApplied = false;
+	bFireHeld = false;
 	if (AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>())
 	{
 		IronveilCharacter->StopFire();
