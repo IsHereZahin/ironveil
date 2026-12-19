@@ -77,6 +77,30 @@ public:
 		int32 Rank = 0;
 	};
 
+	/**
+	 * A footpath (2026-12-18): a narrow way of trodden earth, 1.8 to 3 m wide, where people really walk (to a landing, a
+	 * ghat, a forecourt, between a village's paras), never one to each house. Kept apart from the roads, so nothing that
+	 * ranks, lines, walks or keeps clear of a road sees a path (RoadDistance, the groves, the poles, the road walks) and
+	 * laying one moves nothing placed by the roads. It has its own lookup (PathDistance) and its own ribbon, laid on the
+	 * ground it levels (IronveilMapTerrain::BuildPathMeshes).
+	 */
+	struct FPath
+	{
+		/** Its middle line, a point every 2.5 m (MakePath). */
+		TArray<FVector2D> Points;
+		double Width = 2.0;
+		/** Height of the trodden ground along Points (cm), smoothed from the land and met to the roads beside it. */
+		TArray<float> Heights;
+		/** Cap (petering out in the grass), Join (on a road: under its verge, at its ground) or Pad (a place's yard). */
+		FRoad::FEnd Start;
+		FRoad::FEnd End;
+
+		/** Half its trodden width Along metres from its start (Length its whole length): a trace where it peters out. */
+		double HalfWidthAt(double Along, double Length) const;
+	};
+	/** A path through Corners (map metres), its bends rounded and a point every 2.5 m. */
+	static FPath MakePath(const TArray<FVector2D>& Corners, double Width);
+
 	/** A rectangle levelled for building, in map metres. */
 	struct FLevelledArea
 	{
@@ -127,13 +151,14 @@ public:
 	FIronveilMapGeography();
 
 	/**
-	 * Flat ground at Height (cm) everywhere, with no sea, river or ponds, carrying only the given roads, laid flat on it:
-	 * the asset showcase's ground, where every builder stands as it does on the map.
+	 * Flat ground at Height (cm) everywhere, with no sea, river or ponds, carrying only the given roads and paths, laid
+	 * flat on it: the asset showcase's ground, where every builder stands as it does on the map.
 	 */
 	struct FFlatGround
 	{
 		float Height = 0.f;
 		TArray<FRoad> Roads;
+		TArray<FPath> Paths;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -197,6 +222,8 @@ public:
 	 * it) and the height of its surface there (cm, the mesh's lift included), for paving that meets it flush.
 	 */
 	bool RoadSurfaceAt(const FVector2D& Metres, double& OutEdge, float& OutSurface) const;
+	/** Distance to the nearest path's edge in metres (negative on it). A path is not a road: RoadDistance leaves it out. */
+	double PathDistance(const FVector2D& Metres) const;
 	/**
 	 * How far a road's surface sits over the land levelled under it (cm). Where two meet, the one with the right of
 	 * way lies a little higher, so the one giving way runs under its edge rather than fighting it for the same depth.
@@ -208,6 +235,7 @@ public:
 	FLinearColor GroundWeights(const FVector2D& Metres) const;
 
 	const TArray<FRoad>& GetRoads() const { return Roads; }
+	const TArray<FPath>& GetPaths() const { return Paths; }
 	/** The bridges between the west island and the mainland: the Arch Bridge, then the Old Timber Bridge. */
 	const TArray<FBridge>& GetBridges() const { return Bridges; }
 	/** The coast all round the island, closed, sampled about every 10 m, for the offshore barrier. */
@@ -246,6 +274,13 @@ private:
 	/** The roads' surface heights, their junctions met flush, and the index of their segments. */
 	void BuildRoadProfiles();
 	/**
+	 * Decides how each path end finishes (on a road, moved to just inside its tarmac; at a pad; or petering out) and logs
+	 * the "Paths:" line.
+	 */
+	void FinishPaths();
+	/** The paths' heights (a 5 m bell, pinned beside roads and at pads, at most 35%), their ends logged, and their index. */
+	void BuildPathProfiles();
+	/**
 	 * Fairs every road's height profile in right-of-way order: pinned where it lies on or within a shared shoulder of a
 	 * road with right of way over it (that road's height) and at an end on a pad or a bridge's ramp (the land's), the
 	 * difference at each pin spread evenly to the next, kinks relaxed out and the grade held to 15% (tracks 20%)
@@ -276,6 +311,7 @@ private:
 	TArray<FVector2D> WaterwayBeds;
 	TArray<FVector3d> Ponds;
 	TArray<FRoad> Roads;
+	TArray<FPath> Paths;
 	/** Flat ground (FFlatGround): every height is FlatHeight. */
 	bool bFlat = false;
 	float FlatHeight = 0.f;
@@ -298,6 +334,10 @@ namespace IronveilMapTerrain
 
 	/** The playable square in 100 m tiles (four LODs, exact collision) and the surroundings in 500 m tiles (no collision). */
 	bool BuildTiles(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutTiles);
+
+	/** Each path's trodden earth as a ribbon laid on the ground (no collision), saved as PackagePrefix and its number. */
+	bool BuildPathMeshes(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutMeshes,
+		const FString& PackagePrefix = TEXT("/Game/Maps/BengalDelta/Roads/SM_BD_Path_"));
 
 	/** 1 where the water is sea, 0 for rivers, over the playable square (north up), for the water material. */
 	class UTexture2D* BuildWaterMask(const FIronveilMapGeography& Geography);

@@ -172,6 +172,25 @@ namespace IronveilMapCommandletDetail
 		return Actor;
 	}
 
+	/** How far out a path's ribbon is drawn (cm): beyond it the terrain's own worn earth shows the path faintly. */
+	constexpr float PathDrawDistance = 25000.f;
+
+	/**
+	 * The paths' ribbons: no collision (the terrain under them is what is walked), no shadow (they lie on the ground), and
+	 * drawn only out to PathDrawDistance, so a phone pays for the few near the player and the coarser terrain far off
+	 * never flickers through them.
+	 */
+	void PlacePaths(UWorld& World, const TArray<IronveilMapTerrain::FTile>& Paths, const TCHAR* Label, const TCHAR* Folder)
+	{
+		for (int32 Index = 0; Index < Paths.Num(); ++Index)
+		{
+			UStaticMeshComponent* Component = PlaceMesh(World, Paths[Index].Mesh, Paths[Index].Location, FString::Printf(TEXT("%s_%02d"), Label, Index), Folder, false)
+				->GetStaticMeshComponent();
+			Component->SetCastShadow(false);
+			Component->LDMaxDrawDistance = PathDrawDistance;
+		}
+	}
+
 	/** One water surface over the whole map and out to the horizon, at the water level. */
 	UStaticMesh* BuildWaterPlane(UMaterialInterface* Material)
 	{
@@ -492,6 +511,8 @@ namespace IronveilMapCommandletDetail
 		IronveilMapShowcase::Build(Kit, Plan, Items);
 		TArray<IronveilMapTerrain::FTile> Roads;
 		bool bOk = IronveilMapPlaces::BuildRoadMeshes(Ground, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads, TEXT("/Game/Maps/Dev/Showcase/SM_SC_Road_"));
+		TArray<IronveilMapTerrain::FTile> Paths;
+		bOk &= IronveilMapTerrain::BuildPathMeshes(Ground, Art.Path, Paths, TEXT("/Game/Maps/Dev/Showcase/SM_SC_Path_"));
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		UWorld* Showcase = CopyTemplateWorld(ShowcasePackage);
 		if (!Showcase || !bOk)
@@ -513,6 +534,7 @@ namespace IronveilMapCommandletDetail
 		{
 			PlaceMesh(World, Roads[Index].Mesh, Roads[Index].Location, FString::Printf(TEXT("SC_Road_%02d"), Index), TEXT("Showcase/Roads"), true);
 		}
+		PlacePaths(World, Paths, TEXT("SC_Path"), TEXT("Showcase/Paths"));
 		Kit.Place(World);
 		for (int32 Cover = 0; Cover < Plan.CoverPatches.Num() && Cover < Art.GroundCover.Num(); ++Cover)
 		{
@@ -608,9 +630,12 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 	bool bOk = IronveilMapTerrain::BuildTiles(Geography, Art.Terrain, Tiles);
 	TArray<IronveilMapTerrain::FTile> Roads;
 	bOk &= IronveilMapPlaces::BuildRoadMeshes(Geography, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads);
+	TArray<IronveilMapTerrain::FTile> Paths;
+	bOk &= IronveilMapTerrain::BuildPathMeshes(Geography, Art.Path, Paths);
 	UStaticMesh* Water = BuildWaterPlane(Art.Water);
 	bOk &= Water != nullptr;
-	UE_LOG(LogIronveilContent, Display, TEXT("Bengal Delta: art, %d terrain tiles and %d roads ready (%.1f s)."), Tiles.Num(), Roads.Num(), FPlatformTime::Seconds() - Start);
+	UE_LOG(LogIronveilContent, Display, TEXT("Bengal Delta: art, %d terrain tiles, %d roads and %d paths ready (%.1f s)."), Tiles.Num(), Roads.Num(), Paths.Num(),
+		FPlatformTime::Seconds() - Start);
 
 	FIronveilMapMarks Marks;
 	FIronveilMapKit Kit(Geography, Art, Marks);
@@ -679,6 +704,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 			// Walked on: feet stand on the asphalt, not on the levelled ground a few centimetres under it.
 			PlaceMesh(World, Roads[Index].Mesh, Roads[Index].Location, FString::Printf(TEXT("BD_Road_%02d"), Index), TEXT("BengalDelta/Roads"), true);
 		}
+		PlacePaths(World, Paths, TEXT("BD_Path"), TEXT("BengalDelta/Paths"));
 		AStaticMeshActor* WaterActor = PlaceMesh(World, Water, FVector(0.f, 0.f, FIronveilMapGeography::WaterLevel), TEXT("BD_Water"), TEXT("BengalDelta"), false);
 		WaterActor->GetStaticMeshComponent()->SetCastShadow(false);
 		Kit.Place(World);

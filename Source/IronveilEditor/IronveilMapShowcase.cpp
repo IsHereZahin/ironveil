@@ -239,6 +239,16 @@ namespace IronveilMapShowcaseDetail
 		Roads.Add(RunOn);
 		return Roads;
 	}
+
+	/**
+	 * The road section's footpath (map metres): leaving the local road's east side between the highway's junction and
+	 * the local road's bend, across the open ground to where it peters out in the grass, as the map's landing paths and
+	 * village lanes do (FinishPaths moves its start to the road's edge).
+	 */
+	TArray<FIronveilMapGeography::FPath> ShowcasePaths(const FVector2D& At)
+	{
+		return { FIronveilMapGeography::MakePath({ At + FVector2D(60.0, -14.0), At + FVector2D(73.0, -16.0), At + FVector2D(86.0, -21.0), At + FVector2D(98.0, -28.0) }, 2.0) };
+	}
 }
 
 using namespace IronveilMapShowcaseDetail;
@@ -368,6 +378,7 @@ IronveilMapShowcase::FPlan IronveilMapShowcase::Lay(const FIronveilShowcaseList&
 	const FVector2D RoadsAt(Origin.X + 20.0, Top - RoadsDepth * 0.5);
 	Plan.Ground.Height = GroundHeight;
 	Plan.Ground.Roads = ShowcaseRoads(RoadsAt);
+	Plan.Ground.Paths = ShowcasePaths(RoadsAt);
 	Plan.Bounds += FBox2D(FVector2D(Origin.X, Top - RoadsDepth), FVector2D(Origin.X + 360.0, Top));
 	for (int32 Cover = 0; Cover < 4; ++Cover)
 	{
@@ -438,5 +449,6 @@ void IronveilMapShowcase::Build(FIronveilMapKit& Kit, const FPlan& Plan, const F
 			}
 		}
 	}
-	UE_LOG(LogIronveilContent, Display, TEXT("Showcase: %d objects in rows, %d roads, %d instances."), Plan.Placed.Num(), Plan.Ground.Roads.Num(), Kit.NumInstances());
+	UE_LOG(LogIronveilContent, Display, TEXT("Showcase: %d objects in rows, %d roads and %d paths, %d instances."), Plan.Placed.Num(), Plan.Ground.Roads.Num(),
+		Plan.Ground.Paths.Num(), Kit.NumInstances());
 }

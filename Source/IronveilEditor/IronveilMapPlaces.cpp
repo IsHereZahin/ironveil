@@ -2862,9 +2862,21 @@ namespace
 		}
 	}
 
-	/** Keeps trees and buildings off the roads and their verges (the markings are in the road material). */
+	/** Keeps trees and buildings off the roads and their verges (the markings are in the road material), and off the paths. */
 	void ReserveRoads(FIronveilMapKit& Kit)
 	{
+		// A path only its tread and a hand's breadth beyond (0.4 m): trees, props and grass keep off it, the land either
+		// side stays open to them.
+		for (const FGeo::FPath& Path : Kit.Geography.GetPaths())
+		{
+			for (int32 Index = 0; Index + 1 < Path.Points.Num(); ++Index)
+			{
+				const FVector2D A = Path.Points[Index];
+				const FVector2D B = Path.Points[Index + 1];
+				const FVector2D Along = (B - A).GetSafeNormal();
+				Kit.Reserve((A + B) * 0.5, FVector2D(FVector2D::Distance(A, B) * 0.5, Path.Width * 0.5), FMath::RadiansToDegrees(FMath::Atan2(Along.X, Along.Y)), 0.4);
+			}
+		}
 		for (const FGeo::FRoad& Road : Kit.Geography.GetRoads())
 		{
 			if (!Road.bPaved)
@@ -3197,6 +3209,66 @@ namespace
 		}
 		UE_LOG(LogIronveilContent, Display, TEXT("Road walks: %d stretches over %.0f of %.0f m of road; it stands on the road at %d places: %s."), Stretches, Walked, Total, Blocked.Num(),
 			*FString::Join(Blocked, TEXT(", ")));
+	}
+
+	/**
+	 * Every path end to end as a walk route (a point every 7.5 m on the ground: a path's ribbon has no collision, so the
+	 * terrain it lies on is what is walked), and every metre of it checked against the structures' footprints so nothing
+	 * built across a path goes unnoticed; a yard's own buildings are left out over the last 3 m at a pad.
+	 */
+	void BuildPathRoutes(FIronveilMapKit& Kit)
+	{
+		const TArray<FGeo::FPath>& Paths = Kit.Geography.GetPaths();
+		double Total = 0.0;
+		int32 BlockedPaths = 0;
+		for (int32 Index = 0; Index < Paths.Num(); ++Index)
+		{
+			const FGeo::FPath& Path = Paths[Index];
+			if (Path.Points.Num() < 2)
+			{
+				continue;
+			}
+			double Length = 0.0;
+			for (int32 Point = 1; Point < Path.Points.Num(); ++Point)
+			{
+				Length += FVector2D::Distance(Path.Points[Point - 1], Path.Points[Point]);
+			}
+			const double CheckFrom = Path.Start.Kind == FGeo::FRoad::EEnd::Pad ? 3.0 : 0.0;
+			const double CheckTo = Length - (Path.End.Kind == FGeo::FRoad::EEnd::Pad ? 3.0 : 0.0);
+			TArray<FVector> Points;
+			int32 Hits = 0;
+			FVector2D FirstHit = FVector2D::ZeroVector;
+			double S = 0.0;
+			for (int32 Point = 0; Point + 1 < Path.Points.Num(); ++Point)
+			{
+				const FVector2D A = Path.Points[Point];
+				const FVector2D B = Path.Points[Point + 1];
+				const double Stretch = FVector2D::Distance(A, B);
+				for (double Into = 0.0; Into < Stretch; Into += 1.0)
+				{
+					const FVector2D P = FMath::Lerp(A, B, Into / FMath::Max(Stretch, 0.01));
+					if (S + Into >= CheckFrom && S + Into <= CheckTo && !Kit.ClearOfStructures(P, 0.4) && Hits++ == 0)
+					{
+						FirstHit = P;
+					}
+				}
+				if (Point % 3 == 0)
+				{
+					Points.Add(Kit.Geography.GroundAt(A));
+				}
+				S += Stretch;
+			}
+			Points.Add(Kit.Geography.GroundAt(Path.Points.Last()));
+			if (Hits > 0)
+			{
+				++BlockedPaths;
+				UE_LOG(LogIronveilContent, Warning, TEXT("Path blocked: path %d has something built across it at %d places, the first at (%.1f, %.1f)."), Index, Hits, FirstHit.X,
+					FirstHit.Y);
+			}
+			Total += Length;
+			Kit.Route(FString::Printf(TEXT("Path %d (%.1f m wide)"), Index, Path.Width), MoveTemp(Points));
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Path walks: %d paths over %.0f m, %d blocked."), Paths.Num(), Total, BlockedPaths);
 	}
 
 	/**
@@ -3535,6 +3607,7 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	BuildBarrier(Kit);
 	BuildWaterRoutes(Kit);
 	BuildRoadRoutes(Kit);
+	BuildPathRoutes(Kit);
 	UE_LOG(LogIronveilContent, Display, TEXT("%d routes for the walk check."), Kit.GetRoutes().Num());
 	Kit.AuditKeepClear();
 	AuditTerrain(Kit);

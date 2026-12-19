@@ -338,7 +338,8 @@ enum class EMapMesh : uint8
  *   size show bricks at their real size; tinted per look by instances), M_BD_Terrain (photo grass and moss, gravel,
  *   sand, mud, paddy and rock on steep ground, blended by the terrain's vertex colours and slope, with normal maps),
  *   M_BD_Water (translucent, river-brown to sea-green by a mask), M_BD_Foliage (vertex colours, two-sided),
- *   M_BD_RoadPaved (asphalt with painted edge and centre lines) and M_BD_RoadTrack (packed earth, ruts, grass between);
+ *   M_BD_RoadPaved (asphalt with painted edge and centre lines), M_BD_RoadTrack (packed earth, ruts, grass between) and
+ *   M_BD_Path (a footpath's one trodden band, its edges ragged with grass);
  * - meshes: a unit cube and cylinder for instanced building parts, a brick-kiln chimney, rocks, ship hulls (one cut
  *   open to fight inside), three small boats, a beach umbrella and a concrete railing's panel, post and rail; the plants
  *   and ground cover come from IronveilMapFoliage, the modelled props from IronveilMapProps.
@@ -356,6 +357,8 @@ namespace IronveilMapArt
 		/** The local roads and town streets: older asphalt, unmarked, worn and crumbling at the edges. */
 		UMaterialInterface* LocalRoad = nullptr;
 		UMaterialInterface* DirtRoad = nullptr;
+		/** The footpaths: one trodden band of earth, its edges ragged with grass. */
+		UMaterialInterface* Path = nullptr;
 		UMaterialInterface* Foliage = nullptr;
 		/** The ground cover clumps, one per IronveilMapFoliage::ECover. */
 		TArray<UStaticMesh*> GroundCover;

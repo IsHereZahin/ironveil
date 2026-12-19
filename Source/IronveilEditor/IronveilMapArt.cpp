@@ -754,6 +754,23 @@ namespace
 		return FLinearColor(Rut, Grass, Puddle);
 	}
 
+	/**
+	 * A footpath across its width (U) and 6 m along it (V): R its tread worn a little darker down the middle, G grass
+	 * fraying in over its ragged edges and in a few tufts on it, B nothing (no ruts, so no puddles). Past the tread (U under
+	 * 0.2 or over 0.8, the ribbon's fringe) the grass shows a little earth, as the terrain's worn band does there.
+	 */
+	FLinearColor PathPixel(float U, float V)
+	{
+		// The tread wanders a little along the path and frays at two scales, so its edge never reads as a laid strip.
+		const float Wander = (TileNoise(V * 6.f, 0.5f, 6, 181) - 0.5f) * 0.08f;
+		const float Fray = (TileNoise(U * 12.f, V * 12.f, 12, 182) - 0.5f) * 0.12f + (TileNoise(U * 40.f, V * 40.f, 40, 183) - 0.5f) * 0.05f;
+		const float Across = FMath::Abs(U - 0.5f - Wander);
+		const float Verge = FMath::SmoothStep(0.25f, 0.33f, Across + Fray);
+		const float Tufts = FMath::SmoothStep(0.76f, 0.86f, TileNoise(U * 16.f, V * 16.f, 16, 184)) * 0.5f;
+		const float Tread = (1.f - FMath::SmoothStep(0.f, 0.16f, Across)) * 0.35f;
+		return FLinearColor(Tread, FMath::Max(Verge * 0.7f, Tufts * (1.f - Verge)), 0.f);
+	}
+
 	/** 8 m: small waves, as a tangent-space normal map. */
 	TArray<FLinearColor> DrawWaterNormals(int32 Size)
 	{
@@ -1030,10 +1047,13 @@ namespace
 		return FinishMaterial(Material, Graph);
 	}
 
-	/** M_BD_RoadTrack: packed earth with darker ruts, grass down the middle and along the verges, puddles in the ruts. */
-	UMaterial* MakeTrackMaterial(UTexture2D* Dirt, UTexture2D* Grass, UTexture2D* Track, UTexture2D* Macro)
+	/**
+	 * An earth way, by its mask Track: packed earth, darker in R (M_BD_RoadTrack's ruts, M_BD_Path's trodden line), grass
+	 * in G (down a track's middle and along the verges, a path's ragged edges), puddles in B (a track's ruts).
+	 */
+	UMaterial* MakeTrackMaterial(const TCHAR* Name, UTexture2D* Dirt, UTexture2D* Grass, UTexture2D* Track, UTexture2D* Macro)
 	{
-		UMaterial* Material = NewMaterial(TEXT("M_BD_RoadTrack"));
+		UMaterial* Material = NewMaterial(Name);
 		if (!Material)
 		{
 			return nullptr;
@@ -2061,8 +2081,9 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
+	UTexture2D* PathMask = SaveTexture(TEXT("T_BD_PathMask"), 256, Draw(256, PathPixel), false, false, true);
 	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Veneer && Asphalt && Container && Macro && WaterNormals
-		&& RoadLines && LocalLines && TrackMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw && TileCourse && SlateCourse && ClayRidge && SlateRidge && TinSheet
+		&& RoadLines && LocalLines && TrackMask && PathMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw && TileCourse && SlateCourse && ClayRidge && SlateRidge && TinSheet
 		&& Boards && Quarry && TerrazzoChips && Batten && Weave && MudPlaster;
 	if (!bTextures || !WaterMask)
 	{
@@ -2102,8 +2123,9 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
 	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, RoadLines, Macro, FLinearColor::White);
 	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, LocalLines, Macro, FLinearColor(1.12f, 1.1f, 1.06f));
-	Out.DirtRoad = MakeTrackMaterial(Ground.Dirt, Ground.Grass, TrackMask, Macro);
-	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad)
+	Out.DirtRoad = MakeTrackMaterial(TEXT("M_BD_RoadTrack"), Ground.Dirt, Ground.Grass, TrackMask, Macro);
+	Out.Path = MakeTrackMaterial(TEXT("M_BD_Path"), Ground.Dirt, Ground.Grass, PathMask, Macro);
+	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad || !Out.Path)
 	{
 		return false;
 	}
