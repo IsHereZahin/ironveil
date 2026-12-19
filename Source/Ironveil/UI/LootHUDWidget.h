@@ -69,6 +69,9 @@ public:
 
 	void ShowToast(const FLootToast& Toast);
 
+	/** The absolute X of the phone list's left edge while it shows (as last drawn), so the HUD can keep clear of it. */
+	TOptional<float> GetTouchListLeftEdge() const;
+
 	FNearbyTakeEvent OnTake;
 
 	static constexpr int32 MaxRows = 5;

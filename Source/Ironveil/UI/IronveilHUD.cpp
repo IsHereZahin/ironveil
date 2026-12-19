@@ -514,6 +514,11 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	{
 		LootLayer->Refresh(GatherLootView(), DeltaSeconds);
 		UpdatePickupToasts();
+		if (HUDWidget)
+		{
+			// On a phone the list stands beside the kill callout, which is when it fills with the victim's loot.
+			HUDWidget->KeepCalloutLeftOf(LootLayer->GetTouchListLeftEdge());
+		}
 	}
 
 	if (IsBagOpen())

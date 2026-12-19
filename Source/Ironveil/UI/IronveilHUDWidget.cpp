@@ -45,6 +45,9 @@ namespace
 	constexpr float CallOutSweepTime = 0.4f;
 	constexpr float CallOutBadgeSize = 72.f;
 	constexpr float CallOutDiamondSize = 50.f;
+	/** Room between the callout and the phone's Nearby list, and how quickly it slides when the list comes or goes. */
+	constexpr float CallOutListGap = 24.f;
+	constexpr float CallOutShiftSpeed = 12.f;
 	constexpr float CrosshairBaseGap = 7.f;
 	constexpr float CrosshairPixelsPerDegree = 8.f;
 	constexpr float CrosshairBarLength = 11.f;
@@ -1201,6 +1204,36 @@ void UIronveilHUDWidget::ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, con
 		CenterStripe->SetBrushColor(Color);
 	}
 	CenterMessageTimeLeft = CenterMessageDuration;
+	if (CenterBanner)
+	{
+		// Measured with the new name now, so a callout that lands beside the Nearby list starts clear of it.
+		CenterBanner->ForceLayoutPrepass();
+		CalloutShift = GetCalloutTargetShift();
+	}
+}
+
+void UIronveilHUDWidget::KeepCalloutLeftOf(TOptional<float> AbsoluteX)
+{
+	CalloutRightLimit = AbsoluteX;
+}
+
+float UIronveilHUDWidget::GetCalloutTargetShift() const
+{
+	const UCanvasPanelSlot* BannerSlot = CenterBanner ? Cast<UCanvasPanelSlot>(CenterBanner->Slot) : nullptr;
+	const UPanelWidget* Frame = CenterBanner ? CenterBanner->GetParent() : nullptr;
+	if (!CalloutRightLimit.IsSet() || !BannerSlot || !Frame)
+	{
+		return 0.f;
+	}
+	// The callout's unshifted place comes from its slot and its wanted size, not from where it was last drawn: hidden
+	// between messages, it is not drawn, and that place would still hold the previous name's width.
+	const FGeometry& FrameGeometry = Frame->GetCachedGeometry();
+	const float Width = CenterBanner->GetDesiredSize().X;
+	const float Left = BannerSlot->GetAnchors().Minimum.X * FrameGeometry.GetLocalSize().X + BannerSlot->GetPosition().X
+		- BannerSlot->GetAlignment().X * Width;
+	const float Limit = FrameGeometry.AbsoluteToLocal(FVector2D(CalloutRightLimit.GetValue(), 0.f)).X - CallOutListGap;
+	// It slides no further than the screen margin; a name too long for that keeps whatever overlap is left.
+	return -FMath::Clamp(Left + Width - Limit, 0.f, FMath::Max(Left - ScreenMargin, 0.f));
 }
 
 void UIronveilHUDWidget::AddFeedEntry(const FIronveilFeedEntry& Entry)
@@ -1327,6 +1360,9 @@ void UIronveilHUDWidget::UpdateTransientEffects(const FIronveilHUDViewData& Data
 		CenterBanner->SetRenderOpacity(FadeIn * FadeOut);
 		CenterBanner->SetVisibility(CenterMessageTimeLeft > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 		CenterBanner->SetRenderScale(FVector2D(FMath::Lerp(CallOutPunchScale, 1.f, IronveilUIMotion::EaseOutCubic(Elapsed / CallOutPunchTime))));
+		// Slides, rather than jumps, when the Nearby list comes or goes under a callout.
+		CalloutShift = FMath::FInterpTo(CalloutShift, GetCalloutTargetShift(), DeltaSeconds, CallOutShiftSpeed);
+		CenterBanner->SetRenderTranslation(FVector2D(CalloutShift, 0.f));
 		if (CenterBadgeBox)
 		{
 			const float BadgeAlpha = IronveilUIMotion::EaseOutBack((Elapsed - CallOutBadgeDelay) / CallOutBadgePopTime);

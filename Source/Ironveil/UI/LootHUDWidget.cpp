@@ -40,6 +40,7 @@ namespace IronveilLootHUDDetail
 	// button, its five rows ending above the pick-up button. There the list's right edge stands a gap left of the touch
 	// HUD's settings, scoreboard and menu column beside the minimap (centred at 0.835 of the width, 76 across), so on a
 	// 16:9 screen the list moves left rather than over the menu button; on 20:9 it starts at about 0.62 of the width.
+	// Both layers anchor in the safe area, so a screen notch moves the list and the column together.
 	const FAnchors TouchListAnchor(0.835f, 0.15f);
 	const FVector2D TouchListAlignment(1.f, 0.f);
 	const FVector2D TouchListOffset(-(76.f * 0.5f + 18.f), 0.f);
@@ -82,6 +83,7 @@ void ULootHUDWidget::BuildLayout()
 	WidgetTree->RootWidget = Root;
 	// Only the list's rows take touches; drags anywhere else still turn the view.
 	Root->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	UCanvasPanel* Safe = AddSafeCanvas(WidgetTree, Root);
 
 	// What is within reach, to take by hand.
 	RowBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -165,14 +167,14 @@ void ULootHUDWidget::BuildLayout()
 	}
 	RowPickups.SetNum(MaxRows);
 	RowBox->SetVisibility(ESlateVisibility::Collapsed);
-	RowBoxSlot = Root->AddChildToCanvas(RowBox);
+	RowBoxSlot = Safe->AddChildToCanvas(RowBox);
 	RowBoxSlot->SetAutoSize(true);
 	RowBoxSlot->SetAnchors(DesktopListAnchor);
 	RowBoxSlot->SetAlignment(FVector2D(0.f, 0.f));
 
 	ToastBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	ToastBox->SetVisibility(ESlateVisibility::HitTestInvisible);
-	ToastSlot = Root->AddChildToCanvas(ToastBox);
+	ToastSlot = Safe->AddChildToCanvas(ToastBox);
 	ToastSlot->SetAutoSize(true);
 	ToastSlot->SetAnchors(DesktopToastAnchor);
 	ToastSlot->SetAlignment(FVector2D(0.f, 0.f));
@@ -192,6 +194,17 @@ void ULootHUDWidget::Refresh(const FLootHUDView& View, float DeltaSeconds)
 	}
 	UpdateRows(View);
 	UpdateToasts(DeltaSeconds);
+}
+
+TOptional<float> ULootHUDWidget::GetTouchListLeftEdge() const
+{
+	if (!bTouchLayout || !RowBox || !RowBox->IsVisible())
+	{
+		return {};
+	}
+	// The layout rect leaves out render transforms; an empty one means the list has not been drawn yet.
+	const FSlateRect Rect = RowBox->GetCachedGeometry().GetLayoutBoundingRect();
+	return Rect.GetSize().X > 0.f ? TOptional<float>(Rect.Left) : TOptional<float>();
 }
 
 void ULootHUDWidget::UpdateRows(const FLootHUDView& View)

@@ -182,6 +182,8 @@ UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EBut
 
 	if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(Button->AddChild(Size)))
 	{
+		// The slot's default (4,2) would add to the style's padding and make every button 4 units taller than the floor.
+		ContentSlot->SetPadding(FMargin(0.f));
 		ContentSlot->SetHorizontalAlignment(HAlign_Fill);
 		ContentSlot->SetVerticalAlignment(VAlign_Center);
 	}

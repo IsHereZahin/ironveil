@@ -187,6 +187,11 @@ public:
 	void AddFeedEntry(const FIronveilFeedEntry& Entry);
 	/** The big centre callout for the player's own kills, knock-downs and death: an icon badge, an eyebrow and a headline. */
 	void ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, const FText& Headline, const FLinearColor& Color);
+	/**
+	 * Keeps the centre callout's right edge left of this absolute X (the phone's Nearby list), or centred when unset,
+	 * so a kill's name and the loot it dropped both stay readable.
+	 */
+	void KeepCalloutLeftOf(TOptional<float> AbsoluteX);
 
 	/** The in-match scoreboard, over the middle of the screen. */
 	void SetScoreboardVisible(bool bVisible);
@@ -227,6 +232,8 @@ private:
 	void UpdateScope(const FIronveilHUDViewData& Data);
 	void UpdateTransientEffects(const FIronveilHUDViewData& Data, float DeltaSeconds);
 	void UpdateFeed(float DeltaSeconds);
+	/** How far left the centre callout must slide to end clear of CalloutRightLimit (0 or negative, layout units). */
+	float GetCalloutTargetShift() const;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> HealthBar;
@@ -457,6 +464,9 @@ private:
 	float DamageFlashTimeLeft = 0.f;
 	float DamageIndicatorTimeLeft = 0.f;
 	float CenterMessageTimeLeft = 0.f;
+	/** The absolute X the centre callout must end left of, while the phone's Nearby list shows. */
+	TOptional<float> CalloutRightLimit;
+	float CalloutShift = 0.f;
 	float AppliedScopeLensSize = 0.f;
 	float DisplayedScopeZoom = 0.f;
 	double PulseClock = 0.0;
