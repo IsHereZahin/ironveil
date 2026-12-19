@@ -17,6 +17,9 @@ class AIronveilMapInfo;
  * character rises beside it, tucks into the crouched capsule, passes over the top and drops on the far side (a custom
  * movement mode). Both the owner and the server find the same obstacle from the same move, so it needs no message of
  * its own; the saved moves carry its progress for replays.
+ *
+ * Speeds, acceleration, friction and the jump come from UIronveilMovementTuning (DefaultGame.ini). Development builds
+ * log the local player's every move with ironveil.MoveLog 1, to measure the feel (see OnMovementUpdated).
  */
 UCLASS()
 class IRONVEIL_API UIronveilCharacterMovementComponent : public UCharacterMovementComponent
@@ -27,6 +30,10 @@ public:
 	UIronveilCharacterMovementComponent();
 
 	virtual float GetMaxSpeed() const override;
+	/** Full acceleration up to run speed; the sprint above it builds more gently, and so does lying down. */
+	virtual float GetMaxAcceleration() const override;
+	/** Stronger on the way down (FallGravityScale). A pure function of the move's own state, so replays match. */
+	virtual float GetGravityZ() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 
 	void SetWantsToSprint(bool bNewWantsToSprint) { bWantsToSprint = bNewWantsToSprint; }
@@ -68,15 +75,39 @@ public:
 	const FVaultState& GetVaultState() const { return Vault; }
 	void SetVaultState(const FVaultState& State) { Vault = State; }
 
+	/** How hard a landing was, from the height the character fell (see GetLandingTier). */
+	enum class ELandingTier : uint8
+	{
+		Soft,
+		Medium,
+		Hard,
+	};
+	static ELandingTier GetLandingTier(float FallHeight);
+
+	/** Development builds: ironveil.MoveLog is on, so movement and the body's pose log what they do. */
+	static bool IsMoveLogOn();
+
+	// The constructor fills these from UIronveilMovementTuning, with the engine's own speeds, accelerations and jump.
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float SprintSpeed = 850.f;
+	float SprintSpeed;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float AimWalkSpeed = 300.f;
+	float AimWalkSpeed;
 
 	/** Crawling, whether aiming or not. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float ProneSpeed = 100.f;
+	float ProneSpeed;
+
+	/** From run speed up to sprint speed. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "1.0", Units = "cm/s^2"))
+	float SprintRampAcceleration;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "1.0", Units = "cm/s^2"))
+	float ProneAcceleration;
+
+	/** Gravity is scaled by this while falling downward. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "1.0", ClampMax = "3.0"))
+	float FallGravityScale;
 
 	/** Knocked down: a slow crawl on the elbows. */
 	UPROPERTY(EditDefaultsOnly, Category = "Character Movement: Knockdown", meta = (ClampMin = "0", Units = "cm/s"))
@@ -130,6 +161,8 @@ protected:
 	virtual void PhysCustom(float DeltaTime, int32 Iterations) override;
 	virtual bool CanCrouchInCurrentState() const override;
 	virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
+	virtual void ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations) override;
+	virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
 
 private:
 	/** Starts a vault if there is something to vault right in front; false leaves the jump a plain jump. */
@@ -146,6 +179,13 @@ private:
 
 	/** The speed for the stance (sprint, prone, aim, crouch or walk), before water slows it. */
 	float GetStanceSpeed() const;
+
+#if !UE_BUILD_SHIPPING
+	/** The local player's own moves, not a replay after a correction and not a bot's: what ironveil.MoveLog records. */
+	bool ShouldLogMove() const;
+	/** One line per move (see the cpp for its fields). */
+	void LogMove() const;
+#endif
 
 	bool bWantsToSprint = false;
 	bool bIsAiming = false;

@@ -2,7 +2,8 @@
 
 #include "Animation/AnimMontage.h"
 #include "Characters/IronveilCharacter.h"
-#include "GameFramework/CharacterMovementComponent.h"
+#include "Characters/IronveilCharacterMovementComponent.h"
+#include "Core/IronveilLog.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/ThrowComponent.h"
 #include "Weapons/IronveilWeapon.h"
@@ -11,9 +12,20 @@
 
 namespace
 {
-	/** Faster than any walk, run or aim speed, slower than a sprint; the speed is what every machine knows for sure. */
-	constexpr float SprintSpeedThreshold = 650.f;
 	constexpr float MovingSpeedThreshold = 5.f;
+
+	/**
+	 * The sprint pose comes on halfway from run to sprint speed and goes off only a quarter of the way, so a speed
+	 * hovering near one line never flickers it. The speed is what every machine knows for sure.
+	 */
+	constexpr float SprintPoseOnShare = 0.5f;
+	constexpr float SprintPoseOffShare = 0.25f;
+
+	float GetSprintPoseSpeed(const UIronveilCharacterMovementComponent& Movement, bool bInSprintPose)
+	{
+		const float Run = Movement.MaxWalkSpeed;
+		return Run + (Movement.SprintSpeed - Run) * (bInSprintPose ? SprintPoseOffShare : SprintPoseOnShare);
+	}
 }
 
 const FName UIronveilAnimInstance::UnarmedHoldStyle = TEXT("Unarmed");
@@ -49,11 +61,18 @@ void UIronveilAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	MovePlayRate = FMath::Clamp(Speed / NaturalJogSpeed, 1.f, MaxMovePlayRate);
 
-	const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	const UIronveilCharacterMovementComponent* Movement = Character->GetIronveilMovement();
 	bIsInAir = Movement && Movement->IsFalling();
 	bIsCrouched = Character->bIsCrouched;
 	bIsProne = Character->IsProne();
-	bIsSprinting = !bIsInAir && !bIsCrouched && Speed > SprintSpeedThreshold;
+	const bool bWasSprinting = bIsSprinting;
+	bIsSprinting = Movement && !bIsInAir && !bIsCrouched && Speed > GetSprintPoseSpeed(*Movement, bWasSprinting);
+#if !UE_BUILD_SHIPPING
+	if (bIsSprinting != bWasSprinting && Character->IsLocallyControlled() && Character->IsPlayerControlled() && UIronveilCharacterMovementComponent::IsMoveLogOn())
+	{
+		UE_LOG(LogIronveil, Log, TEXT("MoveLog|pose|%llu|sprint|%d"), static_cast<uint64>(GFrameCounter), bIsSprinting ? 1 : 0);
+	}
+#endif
 	UpperBodyWeight = FMath::FInterpTo(UpperBodyWeight, bIsProne ? 0.f : 1.f, DeltaSeconds, ProneBlendSpeed);
 	AimPitchNormalized = FMath::Clamp(FRotator::NormalizeAxis(Character->GetBaseAimRotation().Pitch) / 90.f, -1.f, 1.f);
 

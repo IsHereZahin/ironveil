@@ -1,12 +1,28 @@
 #include "Characters/IronveilCharacterMovementComponent.h"
 
+#include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacter.h"
+#include "Characters/IronveilMovementTuning.h"
 #include "Components/CapsuleComponent.h"
 #include "Core/IronveilLog.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "World/IronveilMapInfo.h"
 
 namespace
 {
+#if !UE_BUILD_SHIPPING
+	TAutoConsoleVariable<int32> CVarMoveLog(
+		TEXT("ironveil.MoveLog"),
+		0,
+		TEXT("Development builds only. 1: log the local player's every move (MoveLog|...) and landing (MoveLog|land|...), to measure the movement's feel."),
+		ECVF_Cheat);
+#endif
+
+	/** A fall from this high (cm) or more lands medium, and from HardLandingHeight hard. */
+	constexpr float MediumLandingHeight = 120.f;
+	constexpr float HardLandingHeight = 300.f;
+
 	constexpr uint8 FlagWantsToSprint = FSavedMove_Character::FLAG_Custom_0;
 	constexpr uint8 FlagAiming = FSavedMove_Character::FLAG_Custom_1;
 	constexpr uint8 FlagWantsToProne = FSavedMove_Character::FLAG_Custom_2;
@@ -112,18 +128,66 @@ namespace
 
 UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 {
-	MaxWalkSpeed = 500.f;
-	JumpZVelocity = 520.f;
-	AirControl = 0.3f;
-	BrakingDecelerationWalking = 2000.f;
-	GroundFriction = 8.f;
+	const UIronveilMovementTuning* Tuning = GetDefault<UIronveilMovementTuning>();
+	MaxWalkSpeed = Tuning->RunSpeed;
+	SprintSpeed = Tuning->SprintSpeed;
+	AimWalkSpeed = Tuning->AimWalkSpeed;
+	MaxWalkSpeedCrouched = Tuning->CrouchSpeed;
+	ProneSpeed = Tuning->ProneSpeed;
+	MaxAcceleration = Tuning->RunAcceleration;
+	SprintRampAcceleration = Tuning->SprintRampAcceleration;
+	ProneAcceleration = Tuning->ProneAcceleration;
+	GroundFriction = Tuning->GroundFriction;
+	BrakingDecelerationWalking = Tuning->BrakingDecelerationWalking;
+	JumpZVelocity = Tuning->JumpZVelocity;
+	FallGravityScale = Tuning->FallGravityScale;
+	AirControl = Tuning->AirControl;
 	bOrientRotationToMovement = false;
 
 	// Crouch is the engine's own: predicted on the owner and carried to the server in every saved move.
 	GetNavAgentPropertiesRef().bCanCrouch = true;
 	SetCrouchedHalfHeight(60.f);
-	MaxWalkSpeedCrouched = 250.f;
 	bCanWalkOffLedgesWhenCrouching = true;
+}
+
+float UIronveilCharacterMovementComponent::GetMaxAcceleration() const
+{
+	if (IsProne())
+	{
+		return ProneAcceleration;
+	}
+	// Full acceleration up to run speed, then the sprint's own build-up. Just under run speed counts as at it, so the
+	// frame that reaches it never hands the sprint a full-acceleration jump.
+	if (IsSprinting() && Velocity.SizeSquared2D() >= FMath::Square(MaxWalkSpeed - 1.f))
+	{
+		return SprintRampAcceleration;
+	}
+	return Super::GetMaxAcceleration();
+}
+
+float UIronveilCharacterMovementComponent::GetGravityZ() const
+{
+	// A quicker way down than up: a short, snappy jump that still rises to the same height.
+	const float Gravity = Super::GetGravityZ();
+	return IsFalling() && Velocity.Z < 0.f ? Gravity * FallGravityScale : Gravity;
+}
+
+UIronveilCharacterMovementComponent::ELandingTier UIronveilCharacterMovementComponent::GetLandingTier(float FallHeight)
+{
+	if (FallHeight < MediumLandingHeight)
+	{
+		return ELandingTier::Soft;
+	}
+	return FallHeight < HardLandingHeight ? ELandingTier::Medium : ELandingTier::Hard;
+}
+
+bool UIronveilCharacterMovementComponent::IsMoveLogOn()
+{
+#if UE_BUILD_SHIPPING
+	return false;
+#else
+	return CVarMoveLog.GetValueOnAnyThread() != 0;
+#endif
 }
 
 bool UIronveilCharacterMovementComponent::IsSprinting() const
@@ -396,6 +460,85 @@ void UIronveilCharacterMovementComponent::OnMovementModeChanged(EMovementMode Pr
 		Vault.bTuck = false;
 	}
 }
+
+void UIronveilCharacterMovementComponent::ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations)
+{
+#if !UE_BUILD_SHIPPING
+	// MoveLog|land|impactSpeed|fallHeight|tier. The speed it hits the ground at gives the height it fell, under the
+	// gravity it fell with; Super clears that speed.
+	if (ShouldLogMove())
+	{
+		const float ImpactSpeed = FMath::Max(-Velocity.Z, 0.f);
+		const float FallHeight = FMath::Square(ImpactSpeed) / (2.f * FMath::Max(-GetGravityZ(), 1.f));
+		const ELandingTier Tier = GetLandingTier(FallHeight);
+		UE_LOG(LogIronveil, Log, TEXT("MoveLog|land|%.1f|%.1f|%s"), ImpactSpeed, FallHeight,
+			Tier == ELandingTier::Soft ? TEXT("soft") : (Tier == ELandingTier::Medium ? TEXT("medium") : TEXT("hard")));
+	}
+#endif
+	Super::ProcessLanded(Hit, RemainingTime, Iterations);
+}
+
+void UIronveilCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
+{
+	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+#if !UE_BUILD_SHIPPING
+	if (ShouldLogMove())
+	{
+		LogMove();
+	}
+#endif
+}
+
+#if !UE_BUILD_SHIPPING
+bool UIronveilCharacterMovementComponent::ShouldLogMove() const
+{
+	// Bots count as locally controlled on the server, and a correction replays old moves: neither is the player's feel.
+	return IsMoveLogOn() && CharacterOwner && CharacterOwner->IsLocallyControlled() && CharacterOwner->IsPlayerControlled() && !CharacterOwner->bClientUpdating;
+}
+
+void UIronveilCharacterMovementComponent::LogMove() const
+{
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	const FVector Feet = UpdatedComponent->GetComponentLocation() - FVector(0.f, 0.f, Capsule->GetScaledCapsuleHalfHeight());
+	// The floor under the capsule while standing on one; in the air the feet are the only height there is.
+	const float FloorZ = IsMovingOnGround() && CurrentFloor.IsWalkableFloor() ? Feet.Z - CurrentFloor.GetDistanceToFloor() : Feet.Z;
+
+	// What the player sees from: the scope's eye camera while scoped, else the shoulder camera at the boom's end. The
+	// arm is how far the boom's end (where the shoulder camera sits) is from its pivot, shorter while it collides.
+	const AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner);
+	const UCameraComponent* Camera = Owner ? Owner->GetActiveCamera() : nullptr;
+	const float CameraZ = Camera ? Camera->GetComponentLocation().Z : 0.f;
+	const USpringArmComponent* Boom = Owner ? Owner->GetCameraBoom() : nullptr;
+	const float ArmLength = Boom ? FVector::Dist(Boom->GetComponentLocation(), Boom->GetSocketLocation(USpringArmComponent::SocketName)) : 0.f;
+
+	const TCHAR* Mode = TEXT("none");
+	if (IsVaulting())
+	{
+		Mode = TEXT("vault");
+	}
+	else if (IsMovingOnGround())
+	{
+		Mode = IsWading() ? TEXT("wade") : TEXT("walk");
+	}
+	else if (IsFalling())
+	{
+		Mode = TEXT("fall");
+	}
+	else if (IsSwimming())
+	{
+		Mode = TEXT("swim");
+	}
+	const TCHAR* Stance = IsProne() ? TEXT("prone") : (IsCrouching() ? TEXT("crouch") : TEXT("stand"));
+	const FVector Input = CharacterOwner->GetLastMovementInputVector();
+
+	// MoveLog|frame|time|speed2D|velZ|mode|stance|wantsSprint|isSprinting|inputSize|actorYaw|controlYaw|floorZ|cameraZ|
+	// armLength|feetX|feetY|feetZ|velocityYaw|inputYaw (cm, cm/s, s, degrees).
+	UE_LOG(LogIronveil, Log, TEXT("MoveLog|%llu|%.4f|%.1f|%.1f|%s|%s|%d|%d|%.2f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f"),
+		static_cast<uint64>(GFrameCounter), GetWorld()->GetTimeSeconds(), Velocity.Size2D(), Velocity.Z, Mode, Stance, bWantsToSprint ? 1 : 0, IsSprinting() ? 1 : 0,
+		Input.Size2D(), UpdatedComponent->GetComponentRotation().Yaw, CharacterOwner->GetControlRotation().Yaw, FloorZ, CameraZ, ArmLength,
+		Feet.X, Feet.Y, Feet.Z, FMath::RadiansToDegrees(FMath::Atan2(Velocity.Y, Velocity.X)), FMath::RadiansToDegrees(FMath::Atan2(Input.Y, Input.X)));
+}
+#endif
 
 float UIronveilCharacterMovementComponent::GetMaxSpeed() const
 {

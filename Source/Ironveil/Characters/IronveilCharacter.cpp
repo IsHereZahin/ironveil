@@ -405,6 +405,16 @@ float AIronveilCharacter::GetScopeZoom() const
 	return FMath::Max((*Levels)[ScopeZoomIndex % Levels->Num()], 1.f);
 }
 
+const UCameraComponent* AIronveilCharacter::GetActiveCamera() const
+{
+	return FirstPersonCamera->IsActive() ? FirstPersonCamera : ThirdPersonCamera;
+}
+
+const USpringArmComponent* AIronveilCharacter::GetCameraBoom() const
+{
+	return CameraBoom;
+}
+
 void AIronveilCharacter::CycleScopeZoom()
 {
 	const AIronveilWeapon* Weapon = IsViewedInFirstPerson() ? Equipment->GetActiveWeapon() : nullptr;

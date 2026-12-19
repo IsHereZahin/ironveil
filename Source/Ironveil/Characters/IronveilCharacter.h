@@ -167,6 +167,10 @@ public:
 	 */
 	bool IsViewedInFirstPerson() const { return bIsAiming && IsLocallyControlled() && IsPlayerControlled(); }
 
+	/** The camera the local player sees from now (the scope's eye camera while scoped), and the shoulder camera's boom. */
+	const UCameraComponent* GetActiveCamera() const;
+	const USpringArmComponent* GetCameraBoom() const;
+
 	/** A weapon becomes the one in hand (its draw may still be under way). */
 	void HandleWeaponEquipped(const AIronveilWeapon& Weapon);
 
