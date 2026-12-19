@@ -104,6 +104,12 @@ namespace
 	/** Moving backwards faster than this when killed plays the backward fall. */
 	constexpr float BackwardDeathSpeed = 50.f;
 
+	/**
+	 * How long a heal asked for on this machine counts as starting: a poor phone connection's round trip plus the
+	 * replication after it. A heal the server refuses only holds things back this long.
+	 */
+	constexpr double HealStartWindow = 1.5;
+
 #if !UE_BUILD_SHIPPING
 	TAutoConsoleVariable<int32> CVarDrawHitboxes(
 		TEXT("ironveil.DrawHitboxes"),
@@ -744,7 +750,13 @@ void AIronveilCharacter::StartHealing(TSubclassOf<UHealingDefinition> Preferred)
 	// Using a medkit lowers the weapon.
 	StopSprint();
 	Equipment->StopFire();
+	LocalHealRequestTime = GetWorld()->GetTimeSeconds();
 	ServerStartHealing(Preferred);
+}
+
+bool AIronveilCharacter::IsHealingOrStarting() const
+{
+	return IsHealing() || GetWorld()->GetTimeSeconds() - LocalHealRequestTime < HealStartWindow;
 }
 
 void AIronveilCharacter::ServerStartHealing_Implementation(TSubclassOf<UHealingDefinition> Preferred)

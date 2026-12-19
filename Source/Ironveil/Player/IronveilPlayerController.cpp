@@ -429,9 +429,10 @@ FIronveilStickContext AIronveilPlayerController::MakeTouchStickContext(const AIr
 	}
 	const UThrowComponent* Throw = IronveilCharacter->GetThrow();
 	Context.bInCombat = bFireHeld || IronveilCharacter->IsAiming() || (Throw && Throw->IsAiming());
-	// StartSprint stands the body up and stops a heal, so a sprint that starts by itself leaves those alone. Crouching
-	// covers prone, which keeps the crouched capsule.
-	Context.bCanAutoSprint = IronveilCharacter->CanAct() && !IronveilCharacter->IsHealing() && !Movement->IsCrouching();
+	// StartSprint stands the body up and stops a heal, so a sprint that starts by itself leaves those alone. A heal counts
+	// from the request: on a slow link a client learns of it only after the rest at the rim, and the server would stop it
+	// for the sprint. Crouching covers prone, which keeps the crouched capsule.
+	Context.bCanAutoSprint = IronveilCharacter->CanAct() && !IronveilCharacter->IsHealingOrStarting() && !Movement->IsCrouching();
 	return Context;
 }
 

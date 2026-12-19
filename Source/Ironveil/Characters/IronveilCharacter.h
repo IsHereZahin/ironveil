@@ -93,6 +93,11 @@ public:
 	/** Firing, sprinting, reloading, switching and death interrupt healing. Decided on the server; predicted on the owner. */
 	void InterruptHealing();
 	bool IsHealing() const { return HealEndTime > 0.0; }
+	/**
+	 * Healing, or asked to on this machine so lately that the server's start may still be on its way: an owning client
+	 * only learns of its heal through HealEndTime, a round trip and a replication later.
+	 */
+	bool IsHealingOrStarting() const;
 	/** 0 to 1 through the current use. */
 	float GetHealingProgress() const;
 	float GetInteractRange() const { return InteractRange; }
@@ -405,6 +410,8 @@ private:
 
 	/** Server: the item asked for by the use being started (null to choose). */
 	TSubclassOf<UHealingDefinition> PreferredHealingItem;
+	/** This machine's last StartHealing, in world seconds (IsHealingOrStarting). */
+	double LocalHealRequestTime = -100.0;
 
 	float HealOverTimeLeft = 0.f;
 	float HealOverTimeRate = 0.f;
