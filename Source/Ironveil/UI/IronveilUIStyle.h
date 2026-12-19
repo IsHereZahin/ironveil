@@ -43,6 +43,12 @@ namespace IronveilUIStyle
 	inline constexpr float CornerRadius = 3.f;
 	inline constexpr float SmallCornerRadius = 2.f;
 
+	/**
+	 * The smallest text on any screen, in points at the 1080-tall layout: Caption's size. Caption is the floor, so a
+	 * line sized for its box (a weapon card's tag) is never set below it, and ironveil.UIAudit reports any that is.
+	 */
+	inline constexpr float MinTextSize = 13.f;
+
 	/** The type ramp. Display styles render in capitals; the source text stays in its normal case. */
 	enum class ETextStyle : uint8
 	{
@@ -55,7 +61,7 @@ namespace IronveilUIStyle
 		Button,
 		Body,
 		Label,
-		Caption      // small capitals over values
+		Caption      // small capitals over values; the smallest style there is (MinTextSize)
 	};
 
 	enum class EButtonStyle : uint8
@@ -90,7 +96,7 @@ namespace IronveilUIStyle
 	/** A plain rectangle with no rounding, for bars, lines and full-screen tints. */
 	UBorder* MakeFill(UWidgetTree* Tree, const FLinearColor& Color);
 
-	/** Label plus an optional leading icon (0 for none). Buttons are at least MinWidth wide. */
+	/** Label plus an optional leading icon (0 for none). Buttons are at least MinWidth wide and ButtonMinHeight tall. */
 	UButton* MakeButton(UWidgetTree* Tree, const FText& Label, EButtonStyle Style = EButtonStyle::Secondary, TCHAR Icon = 0, float MinWidth = 300.f);
 	/** Changes the leading icon of a button MakeButton made with one; a button made without an icon is left as it is. */
 	void SetButtonIcon(UButton* Button, TCHAR Icon);

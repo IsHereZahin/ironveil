@@ -22,21 +22,27 @@
 
 namespace
 {
-	constexpr float SettingsLabelWidth = 300.f;
-	constexpr float SettingsControlWidth = 340.f;
+	constexpr float SettingsLabelWidth = 276.f;
+	// Wide enough for two thumb-sized switches and a label between them on the loot lines.
+	constexpr float SettingsControlWidth = 364.f;
 	constexpr float SettingsValueWidth = 90.f;
 	constexpr float SettingsSliderStep = 0.05f;
+	/** Every row is a button's height, so a slider or a switch is as easy to hit as a button. */
+	constexpr float SettingsRowHeight = IronveilUIStyle::ButtonMinHeight;
 	/** Fingers need a big thumb; this is its diameter in layout units. */
-	constexpr float SettingsThumbSize = 40.f;
-	/** On/off switches: a track the knob slides along, big enough for a thumb. */
+	constexpr float SettingsThumbSize = 56.f;
+	/** On/off switches: a track the knob slides along. */
 	constexpr float SwitchWidth = 96.f;
 	constexpr float SwitchHeight = 44.f;
 	constexpr float SwitchKnobSize = 34.f;
 	constexpr float SwitchInset = 5.f;
 	constexpr float SwitchTravel = SwitchWidth - SwitchKnobSize - SwitchInset * 2.f;
 	constexpr float SwitchSlideSpeed = 18.f;
-	// Between the left switch of a loot line and the next label.
-	constexpr float LootLineGap = 24.f;
+	/** What a finger can hit round the drawn switch: wider and taller than the track, centred on it. */
+	constexpr float SwitchHitWidth = 120.f;
+	constexpr float SwitchHitHeight = SettingsRowHeight;
+	// Between the left switch's hit area and the next label; the hit area's own margin adds to it on screen.
+	constexpr float LootLineGap = 12.f;
 
 	FText FormatMultiplier(float Value)
 	{
@@ -121,6 +127,7 @@ UButton* USettingsPanelWidget::MakeSwitch(int32& OutIndex)
 	Button->SetStyle(Bare);
 	Button->SetRenderTransformPivot(FVector2D(0.5f));
 
+	// The switch is drawn at its own size in the middle of the larger hit area.
 	UOverlay* Body = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	UBorder* Track = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	Track->SetPadding(FMargin(0.f));
@@ -135,11 +142,11 @@ UButton* USettingsPanelWidget::MakeSwitch(int32& OutIndex)
 	KnobSlot->SetHorizontalAlignment(HAlign_Left);
 	KnobSlot->SetVerticalAlignment(VAlign_Center);
 	KnobSlot->SetPadding(FMargin(SwitchInset, 0.f, 0.f, 0.f));
-	if (UButtonSlot* BodySlot = Cast<UButtonSlot>(Button->AddChild(Body)))
+	if (UButtonSlot* BodySlot = Cast<UButtonSlot>(Button->AddChild(MakeSettingsSized(WidgetTree, Body, SwitchWidth, SwitchHeight))))
 	{
 		BodySlot->SetPadding(FMargin(0.f));
-		BodySlot->SetHorizontalAlignment(HAlign_Fill);
-		BodySlot->SetVerticalAlignment(VAlign_Fill);
+		BodySlot->SetHorizontalAlignment(HAlign_Center);
+		BodySlot->SetVerticalAlignment(VAlign_Center);
 	}
 
 	OutIndex = SwitchTracks.Add(Track);
@@ -186,7 +193,7 @@ UWidget* USettingsPanelWidget::BuildRow(const FText& Label, UWidget* Control, UT
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Row->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, MakeText(WidgetTree, Label, ETextStyle::Label, TextColor), SettingsLabelWidth))
 		->SetVerticalAlignment(VAlign_Center);
-	Row->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Control, SettingsControlWidth, 56.f))->SetVerticalAlignment(VAlign_Center);
+	Row->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Control, SettingsControlWidth, SettingsRowHeight))->SetVerticalAlignment(VAlign_Center);
 	OutValue = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, AccentColor);
 	OutValue->SetJustification(ETextJustify::Right);
 	Row->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, OutValue, SettingsValueWidth))->SetVerticalAlignment(VAlign_Center);
@@ -212,7 +219,7 @@ void USettingsPanelWidget::BuildLayout()
 	Titles->AddChildToVerticalBox(NoteText)->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 	UHorizontalBoxSlot* TitlesSlot = Header->AddChildToHorizontalBox(Titles);
 	TitlesSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	CloseButton = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close, 52.f, 28.f);
+	CloseButton = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close);
 	Header->AddChildToHorizontalBox(CloseButton)->SetVerticalAlignment(VAlign_Top);
 	Column->AddChildToVerticalBox(Header)->SetPadding(FMargin(0.f, 0.f, 0.f, 22.f));
 
@@ -223,12 +230,12 @@ void USettingsPanelWidget::BuildLayout()
 
 	ScopeSlider = MakeSensitivitySlider();
 	UTextBlock* ScopeValue = nullptr;
-	Column->AddChildToVerticalBox(BuildRow(LOCTEXT("ScopeSensitivity", "Scope sensitivity"), ScopeSlider, ScopeValue))->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
+	Column->AddChildToVerticalBox(BuildRow(LOCTEXT("ScopeSensitivity", "Scope sensitivity"), ScopeSlider, ScopeValue))->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 	ScopeValueText = ScopeValue;
 
 	LeftFireButton = MakeSwitch(LeftFireSwitch);
 	UTextBlock* UnusedValue = nullptr;
-	USizeBox* LeftFireSwitchBox = MakeSettingsSized(WidgetTree, LeftFireButton, SwitchWidth, SwitchHeight);
+	USizeBox* LeftFireSwitchBox = MakeSettingsSized(WidgetTree, LeftFireButton, SwitchHitWidth, SwitchHitHeight);
 	UWidget* Row = BuildRow(LOCTEXT("LeftFire", "Left fire button"), LeftFireSwitchBox, UnusedValue);
 	// The control column is wider than a switch: keep it its own size, at the column's start.
 	if (USizeBoxSlot* SwitchSlot = Cast<USizeBoxSlot>(LeftFireSwitchBox->Slot))
@@ -236,12 +243,12 @@ void USettingsPanelWidget::BuildLayout()
 		SwitchSlot->SetHorizontalAlignment(HAlign_Left);
 		SwitchSlot->SetVerticalAlignment(VAlign_Center);
 	}
-	Column->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
+	Column->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 	LeftFireRow = Row;
 
 	// Loot: what walking over items takes by itself, two toggles to a line.
 	UTextBlock* LootHeading = MakeText(WidgetTree, LOCTEXT("LootHeading", "Loot"), ETextStyle::Caption, MutedTextColor);
-	Column->AddChildToVerticalBox(LootHeading)->SetPadding(FMargin(0.f, 22.f, 0.f, 6.f));
+	Column->AddChildToVerticalBox(LootHeading)->SetPadding(FMargin(0.f, 18.f, 0.f, 0.f));
 	const FText LootLabels[LootToggleCount] = {
 		LOCTEXT("AutoPickup", "Pick up by walking over"), LOCTEXT("OnlyUsableAmmo", "Matching ammo only"),
 		LOCTEXT("AutoAttachments", "Attachments that fit"), LOCTEXT("AutoHealing", "Healing items"), LOCTEXT("AutoThrowables", "Grenades"),
@@ -252,17 +259,17 @@ void USettingsPanelWidget::BuildLayout()
 		if (Index % 2 == 0)
 		{
 			Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-			Column->AddChildToVerticalBox(Line)->SetPadding(FMargin(0.f, Index == 0 ? 0.f : 8.f, 0.f, 0.f));
+			Column->AddChildToVerticalBox(Line);
 		}
 		int32 SwitchIndex = INDEX_NONE;
 		UButton* Toggle = MakeSwitch(SwitchIndex);
 		FirstLootSwitch = Index == 0 ? SwitchIndex : FirstLootSwitch;
 		// The left switch of a line under the left-fire switch; the right one closes the line at the panel's edge.
 		const bool bLeftOfLine = Index % 2 == 0;
-		const float LabelWidth = bLeftOfLine ? SettingsLabelWidth : SettingsControlWidth + SettingsValueWidth - SwitchWidth * 2.f - LootLineGap;
+		const float LabelWidth = bLeftOfLine ? SettingsLabelWidth : SettingsControlWidth + SettingsValueWidth - SwitchHitWidth * 2.f - LootLineGap;
 		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, MakeText(WidgetTree, LootLabels[Index], ETextStyle::Label, TextColor), LabelWidth))
 			->SetVerticalAlignment(VAlign_Center);
-		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Toggle, SwitchWidth, SwitchHeight))->SetPadding(FMargin(0.f, 0.f, bLeftOfLine ? LootLineGap : 0.f, 0.f));
+		Line->AddChildToHorizontalBox(MakeSettingsSized(WidgetTree, Toggle, SwitchHitWidth, SwitchHitHeight))->SetPadding(FMargin(0.f, 0.f, bLeftOfLine ? LootLineGap : 0.f, 0.f));
 		LootButtons.Add(Toggle);
 	}
 

@@ -29,8 +29,8 @@ namespace IronveilLobbyStyle
 	/** A button showing Content, flat Fill with a hairline edge (none when EdgeLightness is 0), brighter when hovered. */
 	UButton* MakeFlatButton(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Fill, float EdgeLightness = 0.14f, const FMargin& Padding = FMargin(0.f));
 
-	/** A square glass button with one icon. */
-	UButton* MakeIconButton(UWidgetTree* Tree, TCHAR Icon, float Size = 56.f, float IconSize = 28.f);
+	/** A square glass button with one icon, a button's height (IronveilUIStyle::ButtonMinHeight) on each side. */
+	UButton* MakeIconButton(UWidgetTree* Tree, TCHAR Icon, float Size = 72.f, float IconSize = 30.f);
 
 	/** A rectangle of Size, for rules, bars and ticks. */
 	UBorder* MakeRule(UWidgetTree* Tree, const FVector2D& Size, const FLinearColor& Color);

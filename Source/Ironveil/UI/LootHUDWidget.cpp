@@ -3,6 +3,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/ButtonSlot.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
@@ -20,18 +21,28 @@
 // A named namespace: the module builds in unity mode, where other files keep helpers of the same names.
 namespace IronveilLootHUDDetail
 {
-	// Wide enough for an item's second line ("Carries 2x · yours is as good") without cutting it off.
-	constexpr float NearbyRowWidth = 430.f;
-	constexpr float NearbyRowHeight = 50.f;
-	constexpr float NearbyTileSize = 40.f;
+	// Wide enough for an item's second line ("Carries 2x · yours is as good") without cutting it off, and tall enough
+	// for a thumb (IronveilUIStyle::MinTouchTarget) with room to spare.
+	constexpr float NearbyRowWidth = 470.f;
+	constexpr float NearbyRowHeight = 72.f;
+	constexpr float NearbyRowGap = 6.f;
+	constexpr float NearbyTileSize = 54.f;
+	constexpr float NearbyGlyphSize = 34.f;
+	/** Chips ("Better", "Equipped"): Caption text with a little room round it. */
+	const FMargin ChipPadding(8.f, 2.f);
 	constexpr float ToastSeconds = 2.8f;
 	constexpr float ToastFadeSeconds = 0.5f;
 	constexpr int32 MaxToasts = 4;
 	const FLinearColor GlassColor(0.02f, 0.025f, 0.025f, 0.8f);
 	const FLinearColor TileColor(0.f, 0.f, 0.f, 0.45f);
 	const FLinearColor UpgradeColor = FLinearColor::FromSRGBColor(FColor(112, 214, 122));
-	// Where the list and the notices sit: on a phone clear of the fire buttons and the left fire button, on PC by the crosshair.
-	const FAnchors TouchListAnchor(0.6f, 0.2f);
+	// Where the list and the notices sit: on PC by the crosshair; on a phone clear of the fire buttons and the left fire
+	// button, its five rows ending above the pick-up button. There the list's right edge stands a gap left of the touch
+	// HUD's settings, scoreboard and menu column beside the minimap (centred at 0.835 of the width, 76 across), so on a
+	// 16:9 screen the list moves left rather than over the menu button; on 20:9 it starts at about 0.62 of the width.
+	const FAnchors TouchListAnchor(0.835f, 0.15f);
+	const FVector2D TouchListAlignment(1.f, 0.f);
+	const FVector2D TouchListOffset(-(76.f * 0.5f + 18.f), 0.f);
 	const FAnchors DesktopListAnchor(0.64f, 0.42f);
 	const FAnchors TouchToastAnchor(0.17f, 0.27f);
 	const FAnchors DesktopToastAnchor(0.03f, 0.36f);
@@ -49,13 +60,6 @@ namespace IronveilLootHUDDetail
 		}
 		Box->SetContent(Child);
 		return Box;
-	}
-
-	FSlateFontInfo FontAt(IronveilUIStyle::ETextStyle Style, float Size)
-	{
-		FSlateFontInfo Font = IronveilUIStyle::GetFont(Style);
-		Font.Size = Size;
-		return Font;
 	}
 
 	FText CountText(int32 Count)
@@ -102,7 +106,7 @@ void ULootHUDWidget::BuildLayout()
 		Tile->SetBrush(MakeRoundedBrush(TileColor, SmallCornerRadius));
 		Tile->SetHorizontalAlignment(HAlign_Center);
 		Tile->SetVerticalAlignment(VAlign_Center);
-		UTextBlock* Glyph = MakeIcon(WidgetTree, IronveilIcons::PickUp, 28.f, TextColor);
+		UTextBlock* Glyph = MakeIcon(WidgetTree, IronveilIcons::PickUp, NearbyGlyphSize, TextColor);
 		Tile->SetContent(Glyph);
 		UHorizontalBoxSlot* TileSlot = Line->AddChildToHorizontalBox(Sized(WidgetTree, Tile, NearbyTileSize, NearbyTileSize));
 		TileSlot->SetVerticalAlignment(VAlign_Center);
@@ -117,7 +121,6 @@ void ULootHUDWidget::BuildLayout()
 		CountSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
 		Texts->AddChildToVerticalBox(NameLine);
 		UTextBlock* Detail = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-		Detail->SetFont(FontAt(ETextStyle::Caption, 11.f));
 		Texts->AddChildToVerticalBox(Detail)->SetPadding(FMargin(0.f, 1.f, 0.f, 0.f));
 		// Long names and details stop short of the chips, never under them.
 		Texts->SetClipping(EWidgetClipping::ClipToBounds);
@@ -126,18 +129,20 @@ void ULootHUDWidget::BuildLayout()
 		TextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		UBorder* UpgradeChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 		UpgradeChip->SetBrush(MakeRoundedBrush(UpgradeColor.CopyWithNewOpacity(0.16f), SmallCornerRadius, UpgradeColor.CopyWithNewOpacity(0.7f), 1.f));
-		UpgradeChip->SetPadding(FMargin(6.f, 1.f, 6.f, 1.f));
-		UTextBlock* UpgradeText = MakeText(WidgetTree, LOCTEXT("Better", "Better"), ETextStyle::Caption, UpgradeColor);
-		UpgradeText->SetFont(FontAt(ETextStyle::Caption, 10.f));
-		UpgradeChip->SetContent(UpgradeText);
+		UpgradeChip->SetPadding(ChipPadding);
+		UpgradeChip->SetContent(MakeText(WidgetTree, LOCTEXT("Better", "Better"), ETextStyle::Caption, UpgradeColor));
 		UHorizontalBoxSlot* UpgradeSlot = Line->AddChildToHorizontalBox(UpgradeChip);
 		UpgradeSlot->SetVerticalAlignment(VAlign_Center);
 		UpgradeSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
-		UTextBlock* Action = MakeText(WidgetTree, LOCTEXT("Take", "Take"), ETextStyle::Caption, AccentColor);
+		UTextBlock* Action = MakeText(WidgetTree, LOCTEXT("Take", "Take"), ETextStyle::Label, AccentColor);
 		UHorizontalBoxSlot* ActionSlot = Line->AddChildToHorizontalBox(Action);
 		ActionSlot->SetVerticalAlignment(VAlign_Center);
 		ActionSlot->SetPadding(FMargin(10.f, 0.f, 12.f, 0.f));
-		Button->SetContent(Sized(WidgetTree, Line, NearbyRowWidth, NearbyRowHeight));
+		// No slot padding: the row is exactly its size, so five of them end above the pick-up button.
+		if (UButtonSlot* RowSlot = Cast<UButtonSlot>(Button->AddChild(Sized(WidgetTree, Line, NearbyRowWidth, NearbyRowHeight))))
+		{
+			RowSlot->SetPadding(FMargin(0.f));
+		}
 		switch (Index)
 		{
 		case 0: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow0); break;
@@ -147,7 +152,7 @@ void ULootHUDWidget::BuildLayout()
 		default: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow4); break;
 		}
 		Button->SetVisibility(ESlateVisibility::Collapsed);
-		RowBox->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+		RowBox->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, NearbyRowGap));
 		Row.Button = Button;
 		Row.Bar = Bar;
 		Row.Tile = Tile;
@@ -181,6 +186,8 @@ void ULootHUDWidget::Refresh(const FLootHUDView& View, float DeltaSeconds)
 		bLayoutChosen = true;
 		bTouchLayout = View.bTouch;
 		RowBoxSlot->SetAnchors(bTouchLayout ? TouchListAnchor : DesktopListAnchor);
+		RowBoxSlot->SetAlignment(bTouchLayout ? TouchListAlignment : FVector2D::ZeroVector);
+		RowBoxSlot->SetPosition(bTouchLayout ? TouchListOffset : FVector2D::ZeroVector);
 		ToastSlot->SetAnchors(bTouchLayout ? TouchToastAnchor : DesktopToastAnchor);
 	}
 	UpdateRows(View);
@@ -264,10 +271,8 @@ void ULootHUDWidget::ShowToast(const FLootToast& Toast)
 	{
 		UBorder* Chip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 		Chip->SetBrush(MakeRoundedBrush(Toast.Tier.CopyWithNewOpacity(0.16f), SmallCornerRadius, Toast.Tier.CopyWithNewOpacity(0.6f), 1.f));
-		Chip->SetPadding(FMargin(6.f, 1.f, 6.f, 1.f));
-		UTextBlock* Tag = MakeText(WidgetTree, Toast.Tag, ETextStyle::Caption, Toast.Tier);
-		Tag->SetFont(FontAt(ETextStyle::Caption, 10.f));
-		Chip->SetContent(Tag);
+		Chip->SetPadding(ChipPadding);
+		Chip->SetContent(MakeText(WidgetTree, Toast.Tag, ETextStyle::Caption, Toast.Tier));
 		UHorizontalBoxSlot* ChipSlot = Line->AddChildToHorizontalBox(Chip);
 		ChipSlot->SetVerticalAlignment(VAlign_Center);
 		ChipSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));

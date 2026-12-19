@@ -90,7 +90,7 @@ void UWeaponCardWidget::Setup(const FVector2D& CardSize)
 
 	UHorizontalBox* Counts = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	MagazineText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number, TextColor);
-	MagazineText->SetFont(SizedFont(ETextStyle::Number, CardSize.Y * 0.37f));
+	MagazineText->SetFont(SizedFont(ETextStyle::Number, CardSize.Y * 0.34f));
 	Counts->AddChildToHorizontalBox(MagazineText)->SetVerticalAlignment(VAlign_Bottom);
 	ReserveText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, MutedTextColor);
 	ReserveText->SetFont(SizedFont(ETextStyle::NumberSmall, CardSize.Y * 0.19f));
@@ -100,7 +100,11 @@ void UWeaponCardWidget::Setup(const FVector2D& CardSize)
 	Column->AddChildToVerticalBox(Counts);
 
 	TagText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-	TagText->SetFont(SizedFont(ETextStyle::Caption, FMath::Max(CardSize.Y * 0.115f, 10.f)));
+	// Sized with the card but never under the smallest text; its capitals sit a little closer than a Caption's, so
+	// "5.56 MM · AUTO" still clears the silhouette at that size.
+	FSlateFontInfo TagFont = SizedFont(ETextStyle::Caption, FMath::Max(CardSize.Y * 0.14f, MinTextSize));
+	TagFont.LetterSpacing = 100;
+	TagText->SetFont(TagFont);
 	Column->AddChildToVerticalBox(TagText)->SetPadding(FMargin(1.f, 0.f, 0.f, 0.f));
 
 	UVerticalBoxSlot* FillerSlot = Column->AddChildToVerticalBox(WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass()));

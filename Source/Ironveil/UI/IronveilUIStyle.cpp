@@ -51,11 +51,14 @@ namespace
 		case ETextStyle::NumberSmall: return { EIronveilFont::DisplaySemiBold, 24.f, 0, false };
 		case ETextStyle::Button: return { EIronveilFont::DisplayBold, 22.f, 100, true };
 		case ETextStyle::Label: return { EIronveilFont::BodyMedium, 16.f, 0, false };
-		case ETextStyle::Caption: return { EIronveilFont::BodySemiBold, 13.f, 140, true };
+		case ETextStyle::Caption: return { EIronveilFont::BodySemiBold, IronveilUIStyle::MinTextSize, 140, true };
 		case ETextStyle::Body:
 		default: return { EIronveilFont::Body, 18.f, 0, false };
 		}
 	}
+
+	/** Room between a button's face and its label; MakeButton subtracts the vertical part to reach ButtonMinHeight. */
+	const FMargin ButtonPadding(30.f, 14.f);
 
 	FButtonStyle MakeButtonStyle(IronveilUIStyle::EButtonStyle Style)
 	{
@@ -70,8 +73,9 @@ namespace
 		ButtonStyle.SetHovered(Face);
 		ButtonStyle.SetPressed(MakeGlassBrush(bPrimary ? EIronveilUITexture::ButtonPrimaryPressed : EIronveilUITexture::ButtonSecondaryPressed));
 		ButtonStyle.SetDisabled(MakeRoundedBrush(PanelColor, SmallCornerRadius, Lighten(PanelColor, 0.1f), 1.f));
-		ButtonStyle.SetNormalPadding(FMargin(30.f, 14.f));
-		ButtonStyle.SetPressedPadding(FMargin(30.f, 15.f, 30.f, 13.f));
+		ButtonStyle.SetNormalPadding(ButtonPadding);
+		// Pressed, the label drops by one unit; the total padding stays the same, so the button keeps its size.
+		ButtonStyle.SetPressedPadding(FMargin(ButtonPadding.Left, ButtonPadding.Top + 1.f, ButtonPadding.Right, ButtonPadding.Bottom - 1.f));
 		return ButtonStyle;
 	}
 }
@@ -156,6 +160,8 @@ UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EBut
 
 	USizeBox* Size = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	Size->SetMinDesiredWidth(MinWidth);
+	// The floor is for the whole face a thumb hits, padding included.
+	Size->SetMinDesiredHeight(ButtonMinHeight - ButtonPadding.GetTotalSpaceAlong<Orient_Vertical>());
 	UHorizontalBox* Row = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Size->AddChild(Row);
 

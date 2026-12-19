@@ -40,6 +40,7 @@ namespace
 	constexpr float LobbyStartHeight = 118.f;
 	constexpr float LobbyMapStripHeight = 164.f;
 	constexpr float LobbyEventHeight = 196.f;
+	constexpr float LobbySquadSlotSize = 72.f;
 
 	// Motion.
 	constexpr float LobbyIntroSeconds = 0.55f;
@@ -441,13 +442,17 @@ UWidget* UMainMenuWidget::BuildSections()
 		// The open section is underlined; the rest keep the space, so nothing shifts.
 		UVerticalBoxSlot* LineSlot = LobbyAddColumn(Tab, IronveilLobbyStyle::MakeRule(WidgetTree, FVector2D(0.f, 3.f), bActive ? AccentColor : FLinearColor::Transparent), FMargin(0.f, 7.f, 0.f, 0.f));
 		LineSlot->SetHorizontalAlignment(HAlign_Fill);
-		UButton* Button = IronveilLobbyStyle::MakeFlatButton(WidgetTree, Tab, FLinearColor::Transparent, 0.f, FMargin(16.f, 10.f, 16.f, 4.f));
+		// The tab's words stay where they were; the hit area reaches below them to a thumb's height. Tabs sit edge to
+		// edge, so the row stays clear of the wallet on a 16:9 screen.
+		const FMargin TabPadding(12.f, 10.f, 12.f, 4.f);
+		UWidget* TabArea = LobbyAtLeast(WidgetTree, Tab, 0.f, MinTouchTarget - TabPadding.GetTotalSpaceAlong<Orient_Vertical>());
+		UButton* Button = IronveilLobbyStyle::MakeFlatButton(WidgetTree, TabArea, FLinearColor::Transparent, 0.f, TabPadding);
 		if (Section.Feature.IsSet())
 		{
 			const ELobbyFeature Feature = Section.Feature.GetValue();
 			OnClick(Button, [this, Feature] { ShowComingSoon(Feature); });
 		}
-		LobbyAddRow(Row, Button, FMargin(2.f, 0.f));
+		LobbyAddRow(Row, Button);
 	}
 	return Row;
 }
@@ -468,16 +473,16 @@ UWidget* UMainMenuWidget::BuildWallet()
 		PlusSlot->SetHorizontalAlignment(HAlign_Center);
 		PlusSlot->SetVerticalAlignment(VAlign_Center);
 		LobbyAddRow(Pill, Plus);
-		UButton* Button = IronveilLobbyStyle::MakeFlatButton(WidgetTree, IronveilLobbyStyle::Sized(WidgetTree, Pill, FVector2D(0.f, 50.f)), PanelColor, 0.14f, FMargin(14.f, 0.f, 10.f, 0.f));
+		UButton* Button = IronveilLobbyStyle::MakeFlatButton(WidgetTree, IronveilLobbyStyle::Sized(WidgetTree, Pill, FVector2D(0.f, MinTouchTarget)), PanelColor, 0.14f, FMargin(14.f, 0.f, 10.f, 0.f));
 		OnClick(Button, [this] { ShowComingSoon(ELobbyFeature::Currency); });
-		LobbyAddRow(Row, Button, FMargin(0.f, 0.f, 10.f, 0.f));
+		LobbyAddRow(Row, Button, FMargin(0.f, 0.f, 8.f, 0.f));
 	};
 	AddCurrency(IronveilIcons::Iron, TextColor, LobbyIron);
 	AddCurrency(IronveilIcons::Veil, InfoColor, LobbyVeil);
 
 	auto AddButton = [this, Row](TCHAR Icon, TFunction<void()> Action, float LeftGap)
 	{
-		UButton* Button = IronveilLobbyStyle::MakeIconButton(WidgetTree, Icon, 50.f, 26.f);
+		UButton* Button = IronveilLobbyStyle::MakeIconButton(WidgetTree, Icon);
 		OnClick(Button, MoveTemp(Action));
 		LobbyAddRow(Row, Button, FMargin(LeftGap, 0.f, 0.f, 0.f));
 	};
@@ -643,7 +648,7 @@ UWidget* UMainMenuWidget::BuildSquad()
 	UHorizontalBox* Slots = LobbyLayout<UHorizontalBox>(WidgetTree);
 	// You, marked; then the open places, each an invitation.
 	UOverlay* You = LobbyPassive(WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass()));
-	You->AddChildToOverlay(IronveilLobbyStyle::Sized(WidgetTree, IronveilLobbyStyle::MakePanel(WidgetTree, PanelRaisedColor, 0.18f), FVector2D(64.f)));
+	You->AddChildToOverlay(IronveilLobbyStyle::Sized(WidgetTree, IronveilLobbyStyle::MakePanel(WidgetTree, PanelRaisedColor, 0.18f), FVector2D(LobbySquadSlotSize)));
 	UOverlaySlot* YouIcon = You->AddChildToOverlay(MakeIcon(WidgetTree, IronveilIcons::Operator, 38.f, TextColor));
 	YouIcon->SetHorizontalAlignment(HAlign_Center);
 	YouIcon->SetVerticalAlignment(VAlign_Center);
@@ -657,7 +662,7 @@ UWidget* UMainMenuWidget::BuildSquad()
 		UOverlaySlot* InviteSlot = Open->AddChildToOverlay(MakeIcon(WidgetTree, IronveilIcons::Invite, 28.f, MutedTextColor));
 		InviteSlot->SetHorizontalAlignment(HAlign_Center);
 		InviteSlot->SetVerticalAlignment(VAlign_Center);
-		UButton* Invite = IronveilLobbyStyle::MakeFlatButton(WidgetTree, IronveilLobbyStyle::Sized(WidgetTree, Open, FVector2D(64.f)), PanelColor.CopyWithNewOpacity(PanelColor.A * 0.7f), 0.16f);
+		UButton* Invite = IronveilLobbyStyle::MakeFlatButton(WidgetTree, IronveilLobbyStyle::Sized(WidgetTree, Open, FVector2D(LobbySquadSlotSize)), PanelColor.CopyWithNewOpacity(PanelColor.A * 0.7f), 0.16f);
 		OnClick(Invite, [this] { ShowComingSoon(ELobbyFeature::Squad); });
 		LobbyAddRow(Slots, Invite, FMargin(8.f, 0.f, 0.f, 0.f));
 	}
@@ -677,10 +682,13 @@ UWidget* UMainMenuWidget::BuildMatchCard()
 	UHorizontalBox* Change = LobbyPassive(WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass()));
 	LobbyAddRow(Change, MakeText(WidgetTree, LOCTEXT("ChangeMode", "Change"), ETextStyle::Caption, TextColor));
 	LobbyAddRow(Change, MakeIcon(WidgetTree, IronveilIcons::Next, 20.f, TextColor), FMargin(2.f, 0.f, 0.f, 0.f));
-	UButton* ChangeButton = IronveilLobbyStyle::MakeFlatButton(WidgetTree, Change, FLinearColor::Transparent, 0.f, FMargin(10.f, 6.f, 4.f, 6.f));
+	// A small word, but a thumb-sized hit area round it; the header is that tall, so the words sit as before.
+	const FMargin ChangePadding(10.f, 6.f, 4.f, 6.f);
+	UWidget* ChangeArea = LobbyAtLeast(WidgetTree, Change, 0.f, MinTouchTarget - ChangePadding.GetTotalSpaceAlong<Orient_Vertical>());
+	UButton* ChangeButton = IronveilLobbyStyle::MakeFlatButton(WidgetTree, ChangeArea, FLinearColor::Transparent, 0.f, ChangePadding);
 	OnClick(ChangeButton, [this] { OpenModeSelect(); });
 	LobbyAddRow(Header, ChangeButton);
-	LobbyAddColumn(Column, Header, FMargin(18.f, 10.f, 10.f, 8.f));
+	LobbyAddColumn(Column, Header, FMargin(18.f, 0.f, 10.f, 0.f));
 
 	// The map: its picture with the name over it; tapping it opens the mode list too.
 	UOverlay* Strip = LobbyPassive(WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass()));
@@ -723,7 +731,7 @@ UWidget* UMainMenuWidget::BuildMatchCard()
 		MarkSlot->SetHorizontalAlignment(HAlign_Fill);
 		MarkSlot->SetVerticalAlignment(VAlign_Bottom);
 		MarkSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		UButton* Chip = IronveilLobbyStyle::MakeFlatButton(WidgetTree, IronveilLobbyStyle::Sized(WidgetTree, Face, FVector2D(0.f, 58.f)), FLinearColor::Transparent, 0.f);
+		UButton* Chip = IronveilLobbyStyle::MakeFlatButton(WidgetTree, IronveilLobbyStyle::Sized(WidgetTree, Face, FVector2D(0.f, MinTouchTarget)), FLinearColor::Transparent, 0.f);
 		OnClick(Chip, [this, Mode] { SelectMode(Mode); });
 		ModeChips.Add(Chip);
 		ModeChipLabels.Add(Label);
@@ -881,7 +889,7 @@ UWidget* UMainMenuWidget::BuildModeSelect()
 	LobbyAddColumn(Titles, MakeText(WidgetTree, LOCTEXT("MatchSetup", "Match setup"), ETextStyle::Caption, AccentColor));
 	LobbyAddColumn(Titles, MakeText(WidgetTree, LOCTEXT("SelectMode", "Select Mode"), ETextStyle::Title));
 	LobbyAddRow(Header, Titles, FMargin(0.f), true);
-	UButton* Close = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close, 52.f, 28.f);
+	UButton* Close = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close);
 	OnClick(Close, [this] { HidePanels(); });
 	LobbyAddRow(Header, Close);
 	LobbyAddColumn(Column, Header);
@@ -1015,7 +1023,7 @@ UWidget* UMainMenuWidget::BuildManual()
 	LobbyAddColumn(Titles, MakeText(WidgetTree, LOCTEXT("ManualEyebrow", "Briefing"), ETextStyle::Caption, AccentColor));
 	LobbyAddColumn(Titles, MakeText(WidgetTree, LOCTEXT("ManualTitle", "Field Manual"), ETextStyle::Title));
 	LobbyAddRow(Header, Titles, FMargin(0.f), true);
-	UButton* Close = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close, 52.f, 28.f);
+	UButton* Close = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close);
 	OnClick(Close, [this] { HidePanels(); });
 	LobbyAddRow(Header, Close);
 	LobbyAddColumn(Column, Header);

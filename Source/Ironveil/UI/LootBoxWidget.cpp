@@ -32,8 +32,10 @@
 namespace IronveilLootBoxDetail
 {
 	constexpr float PanelWidth = 600.f;
-	constexpr float RowHeight = 64.f;
-	constexpr float TileSize = 48.f;
+	// A Take button's height (IronveilUIStyle::ButtonMinHeight) with a little room above and below, so the button is
+	// never squeezed under a thumb's size.
+	constexpr float RowHeight = 80.f;
+	constexpr float TileSize = 54.f;
 	/** The list scrolls beyond this, so a full box never runs off the screen. */
 	constexpr float MaxListHeight = 560.f;
 	const FLinearColor TileColor(0.f, 0.f, 0.f, 0.45f);
@@ -186,7 +188,7 @@ UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UI
 	Tile->SetBrush(MakeRoundedBrush(TileColor, SmallCornerRadius, Tier.CopyWithNewOpacity(0.5f), 1.f));
 	Tile->SetHorizontalAlignment(HAlign_Center);
 	Tile->SetVerticalAlignment(VAlign_Center);
-	Tile->SetContent(MakeIcon(WidgetTree, IronveilItemPresentation::GetGlyph(Item), 32.f, Tier));
+	Tile->SetContent(MakeIcon(WidgetTree, IronveilItemPresentation::GetGlyph(Item), 34.f, Tier));
 	UHorizontalBoxSlot* TileSlot = Row->AddChildToHorizontalBox(Sized(WidgetTree, Tile, TileSize, TileSize));
 	TileSlot->SetVerticalAlignment(VAlign_Center);
 	TileSlot->SetPadding(FMargin(8.f, 0.f, 12.f, 0.f));
@@ -219,7 +221,7 @@ UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UI
 	{
 		UBorder* UpgradeChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 		UpgradeChip->SetBrush(MakeRoundedBrush(UpgradeColor.CopyWithNewOpacity(0.16f), SmallCornerRadius, UpgradeColor.CopyWithNewOpacity(0.7f), 1.f));
-		UpgradeChip->SetPadding(FMargin(7.f, 2.f));
+		UpgradeChip->SetPadding(FMargin(8.f, 2.f));
 		UpgradeChip->SetContent(MakeText(WidgetTree, LOCTEXT("Better", "Better"), ETextStyle::Caption, UpgradeColor));
 		UHorizontalBoxSlot* UpgradeSlot = Row->AddChildToHorizontalBox(UpgradeChip);
 		UpgradeSlot->SetVerticalAlignment(VAlign_Center);
