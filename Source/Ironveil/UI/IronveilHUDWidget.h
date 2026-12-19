@@ -8,6 +8,7 @@
 class UBorder;
 class UCanvasPanel;
 class UCanvasPanelSlot;
+class UDeathCardWidget;
 class UImage;
 class UProgressBar;
 class UScoreboardWidget;
@@ -15,6 +16,7 @@ class USizeBox;
 class UTextBlock;
 class UVerticalBox;
 class UWidget;
+struct FIronveilDeathCardView;
 struct FScoreboardView;
 
 /** One carried weapon, for the touch layout's weapon cards. */
@@ -112,6 +114,11 @@ struct FIronveilHUDViewData
 	int32 AliveParticipants = 0;
 	/** The local player's eliminations this match. */
 	int32 Kills = 0;
+	/** Once the local player is out: their placement (0 until known: teams are placed when the match ends) and of how many. */
+	int32 OwnPlacement = 0;
+	int32 PlacementOf = 0;
+	/** Once the local player is out: "Killed by <name> · <weapon> · N m", the spectate panel's first line. */
+	FText KilledByLine;
 
 	/** The throwable the next throw uses: how many of it are carried, its glyph and its name; and whether one is being aimed (the arc is drawn on the HUD canvas). */
 	int32 Throwables = 0;
@@ -164,6 +171,8 @@ struct FIronveilFeedEntry
 	bool bHeadshot = false;
 	/** The local player is involved: drawn in the accent colour. */
 	bool bHighlight = false;
+	/** The weapon's or throwable's silhouette between the names, or the cause's pictogram (a fall, fire); 0 draws the skull. */
+	TCHAR CauseGlyph = 0;
 };
 
 /**
@@ -187,6 +196,8 @@ public:
 	void AddFeedEntry(const FIronveilFeedEntry& Entry);
 	/** The big centre callout for the player's own kills, knock-downs and death: an icon badge, an eyebrow and a headline. */
 	void ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, const FText& Headline, const FLinearColor& Color);
+	/** The death summary under the compass; it takes the place of the centre callout for the player's own death. */
+	void ShowDeathCard(const FIronveilDeathCardView& View);
 	/**
 	 * Keeps the centre callout's right edge left of this absolute X (the phone's Nearby list), or centred when unset,
 	 * so a kill's name and the loot it dropped both stay readable.
@@ -405,6 +416,19 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> CenterBadgeBox;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDeathCardWidget> DeathCard;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanelSlot> DeathCardSlot;
+
+	/** The spectate panel's first line, how the player was eliminated; collapsed until they have been. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> InspectKilledByRow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectKilledByText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HealthIcon;

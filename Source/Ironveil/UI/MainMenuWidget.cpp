@@ -19,6 +19,8 @@
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
+#include "Player/IronveilProfile.h"
+#include "Player/IronveilRewards.h"
 #include "Player/IronveilUserSettings.h"
 #include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
@@ -49,18 +51,9 @@ namespace
 	/** Degrees the hero turns per unit of horizontal drag: a drag across half a phone screen is half a turn. */
 	constexpr float LobbyDegreesPerUnit = 0.32f;
 
-	/**
-	 * The player's numbers until accounts exist: a new recruit's. Shown as they would be, so the screen reads as the
-	 * finished game; replace with the account's values when there is a backend.
-	 */
-	constexpr int32 LobbyLevel = 1;
-	constexpr int32 LobbyExperience = 0;
-	constexpr int32 LobbyExperienceToNext = 1000;
-	constexpr int32 LobbyIron = 1000;
-	constexpr int32 LobbyVeil = 0;
-	constexpr int32 LobbyPassTier = 1;
-	constexpr int32 LobbyPassTiers = 50;
 	constexpr int32 LobbySquadSize = 4;
+	/** The pass strip shows the tier within its block of ten. */
+	constexpr int32 LobbyPassTicks = 10;
 
 	/** The event carousel's slides. */
 	enum class ELobbyEventClock : uint8 { Week, OutNow, Season };
@@ -79,21 +72,14 @@ namespace
 	{
 		static const TArray<FLobbyEventSlide> Slides = {
 			{ LOCTEXT("EventVeilbreakTag", "Limited event"), LOCTEXT("EventVeilbreakTitle", "Operation Veilbreak"),
-				LOCTEXT("EventVeilbreakLine", "Double experience in every match, all week."), FBox2f(FVector2f(0.f, 0.08f), FVector2f(1.f, 0.55f)), 0, ELobbyEventClock::Week },
+				LOCTEXT("EventVeilbreakLine", "Finish the daily operations for extra experience."), FBox2f(FVector2f(0.f, 0.08f), FVector2f(1.f, 0.55f)), 0, ELobbyEventClock::Week },
 			{ LOCTEXT("EventMapTag", "New map"), LOCTEXT("EventMapTitle", "Bengal Delta"),
 				LOCTEXT("EventMapLine", "Rivers, old town alleys, a busy port and a mangrove forest."), FBox2f(FVector2f(0.f, 0.46f), FVector2f(1.f, 0.93f)), 0, ELobbyEventClock::OutNow },
 			{ LOCTEXT("EventSeasonTag", "Season 01"), LOCTEXT("EventSeasonTitle", "First Deployment"),
-				LOCTEXT("EventSeasonLine", "Finish your first match to earn the Recruit crate."), TOptional<FBox2f>(), IronveilIcons::Rank, ELobbyEventClock::Season },
+				LOCTEXT("EventSeasonLine", "Every match earns experience and Iron toward your next level."), TOptional<FBox2f>(), IronveilIcons::Rank, ELobbyEventClock::Season },
 		};
 		return Slides;
 	}
-
-	struct FLobbyMission
-	{
-		FText Title;
-		int32 Goal;
-		int32 Reward;
-	};
 
 	FText LobbyModeName(EIronveilTeamMode Mode)
 	{
@@ -230,7 +216,7 @@ namespace
 		case ELobbyFeature::Currency: return { LOCTEXT("SoonCurrency", "Iron and Veil"), LOCTEXT("SoonCurrencyLine", "Topping up your Iron and Veil will be available soon.") };
 		case ELobbyFeature::VeilPass: return { LOCTEXT("SoonPass", "Veil Pass"), LOCTEXT("SoonPassLine", "Season rewards and the premium track will be available soon.") };
 		case ELobbyFeature::Events: return { LOCTEXT("SoonEvents", "Events"), LOCTEXT("SoonEventsLine", "Event challenges and rewards will be available soon.") };
-		case ELobbyFeature::Missions: return { LOCTEXT("SoonMissions", "Daily Operations"), LOCTEXT("SoonMissionsLine", "Mission tracking and rewards will be available soon.") };
+		case ELobbyFeature::Missions: return { LOCTEXT("SoonMissions", "Daily Operations"), LOCTEXT("SoonMissionsLine", "Progress counts across today's matches and pays out at the end of each.") };
 		case ELobbyFeature::Inbox: return { LOCTEXT("SoonInbox", "Inbox"), LOCTEXT("SoonInboxLine", "Messages and gifts will be available soon.") };
 		case ELobbyFeature::Friends: return { LOCTEXT("SoonFriends", "Friends and Clans"), LOCTEXT("SoonFriendsLine", "Friends, clans and invites will be available soon.") };
 		case ELobbyFeature::Squad: return { LOCTEXT("SoonSquad", "Squad Invites"), LOCTEXT("SoonSquadLine", "Dropping in with a squad of friends will be available soon.") };
@@ -254,6 +240,7 @@ void UMainMenuWidget::NativeOnInitialized()
 	SetIsFocusable(true);
 	const UIronveilSettings* Settings = GetDefault<UIronveilSettings>();
 	SelectedMap = Settings->PlayableMaps.Num() > 0 ? 0 : INDEX_NONE;
+	Profile = UIronveilProfile::Load();
 
 	if (!WidgetTree->RootWidget)
 	{
@@ -390,7 +377,8 @@ UWidget* UMainMenuWidget::BuildIdentity()
 	EmblemSlot->SetVerticalAlignment(VAlign_Center);
 	UBorder* LevelBadge = IronveilLobbyStyle::MakePanel(WidgetTree, AccentColor, 0.f);
 	LevelBadge->SetPadding(FMargin(7.f, 1.f, 7.f, 0.f));
-	LevelBadge->SetContent(LobbyText(WidgetTree, FText::AsNumber(LobbyLevel), ETextStyle::NumberSmall, 17.f, OnAccentColor));
+	const FIronveilLevel Level = IronveilRewards::GetLevel(Profile->TotalXP);
+	LevelBadge->SetContent(LobbyText(WidgetTree, FText::AsNumber(Level.Level), ETextStyle::NumberSmall, 17.f, OnAccentColor));
 	UOverlaySlot* BadgeSlot = Avatar->AddChildToOverlay(LevelBadge);
 	BadgeSlot->SetHorizontalAlignment(HAlign_Right);
 	BadgeSlot->SetVerticalAlignment(VAlign_Bottom);
@@ -402,11 +390,11 @@ UWidget* UMainMenuWidget::BuildIdentity()
 	LobbyAddColumn(Words, PlayerNameText);
 	UHorizontalBox* RankRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	LobbyAddRow(RankRow, MakeIcon(WidgetTree, IronveilIcons::Rank, 16.f, AccentColor));
-	LobbyAddRow(RankRow, MakeText(WidgetTree, FText::Format(LOCTEXT("RankLine", "Recruit  ·  Level {0}"), LobbyLevel), ETextStyle::Caption, MutedTextColor), FMargin(8.f, 0.f, 0.f, 0.f));
+	LobbyAddRow(RankRow, MakeText(WidgetTree, FText::Format(LOCTEXT("RankLine", "Recruit  ·  Level {0}"), Level.Level), ETextStyle::Caption, MutedTextColor), FMargin(8.f, 0.f, 0.f, 0.f));
 	LobbyAddColumn(Words, RankRow, FMargin(0.f, 2.f, 0.f, 0.f));
 	UHorizontalBox* ExperienceRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	LobbyAddRow(ExperienceRow, LobbyBar(WidgetTree, 190.f, 4.f, static_cast<float>(LobbyExperience) / LobbyExperienceToNext, AccentColor));
-	LobbyAddRow(ExperienceRow, MakeText(WidgetTree, FText::Format(LOCTEXT("Experience", "{0} / {1} XP"), FText::AsNumber(LobbyExperience), FText::AsNumber(LobbyExperienceToNext)),
+	LobbyAddRow(ExperienceRow, LobbyBar(WidgetTree, 190.f, 4.f, static_cast<float>(Level.XPInto) / Level.XPToNext, AccentColor));
+	LobbyAddRow(ExperienceRow, MakeText(WidgetTree, FText::Format(LOCTEXT("Experience", "{0} / {1} XP"), FText::AsNumber(Level.XPInto), FText::AsNumber(Level.XPToNext)),
 		ETextStyle::Caption, MutedTextColor), FMargin(10.f, 0.f, 0.f, 0.f));
 	LobbyAddColumn(Words, ExperienceRow, FMargin(0.f, 8.f, 0.f, 0.f));
 	LobbyAddRow(Row, Words, FMargin(16.f, 0.f, 0.f, 0.f));
@@ -477,8 +465,8 @@ UWidget* UMainMenuWidget::BuildWallet()
 		OnClick(Button, [this] { ShowComingSoon(ELobbyFeature::Currency); });
 		LobbyAddRow(Row, Button, FMargin(0.f, 0.f, 8.f, 0.f));
 	};
-	AddCurrency(IronveilIcons::Iron, TextColor, LobbyIron);
-	AddCurrency(IronveilIcons::Veil, InfoColor, LobbyVeil);
+	AddCurrency(IronveilIcons::Iron, TextColor, Profile->Iron);
+	AddCurrency(IronveilIcons::Veil, InfoColor, Profile->Veil);
 
 	auto AddButton = [this, Row](TCHAR Icon, TFunction<void()> Action, float LeftGap)
 	{
@@ -566,23 +554,40 @@ UWidget* UMainMenuWidget::BuildDailyOperations()
 	LobbyAddColumn(Column, Header);
 	LobbyAddColumn(Column, IronveilLobbyStyle::MakeRule(WidgetTree, FVector2D(0.f, 1.f), FLinearColor(1.f, 1.f, 1.f, 0.1f)), FMargin(0.f, 12.f, 0.f, 4.f));
 
-	const FLobbyMission Missions[] = {
-		{ LOCTEXT("MissionPlay", "Play a match on Bengal Delta"), 1, 150 },
-		{ LOCTEXT("MissionEliminate", "Eliminate 5 enemies"), 5, 200 },
-		{ LOCTEXT("MissionSurvive", "Survive for 10 minutes"), 10, 250 },
-	};
-	for (const FLobbyMission& Mission : Missions)
+	// The same operations, counts and rewards the results pay out (IronveilRewards), from the saved profile.
+	const TConstArrayView<FIronveilDailyOperation> Operations = IronveilRewards::GetDailyOperations();
+	for (int32 Index = 0; Index < Operations.Num(); ++Index)
 	{
+		const FIronveilDailyOperation& Operation = Operations[Index];
+		const int32 Count = FMath::Min(IronveilRewards::GetDailyCount(Profile->Daily, Operation.Metric), Operation.Goal);
+		const bool bDone = (Profile->Daily.Completed & (1 << Index)) != 0;
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		LobbyAddRow(Row, IronveilLobbyStyle::Sized(WidgetTree, IronveilLobbyStyle::MakePanel(WidgetTree, PanelRaisedColor, 0.3f), FVector2D(18.f)));
+		// The box is ticked once the operation has paid out; held to its 18 units, so the tick cannot widen the row.
+		UOverlay* Box = LobbyPassive(WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass()));
+		UOverlaySlot* FaceSlot = Box->AddChildToOverlay(IronveilLobbyStyle::MakePanel(WidgetTree, bDone ? AccentColor : PanelRaisedColor, 0.3f));
+		FaceSlot->SetHorizontalAlignment(HAlign_Fill);
+		FaceSlot->SetVerticalAlignment(VAlign_Fill);
+		if (bDone)
+		{
+			UTextBlock* Check = MakeIcon(WidgetTree, IronveilIcons::Check, 16.f, OnAccentColor);
+			Check->SetShadowColorAndOpacity(FLinearColor::Transparent);
+			UOverlaySlot* CheckSlot = Box->AddChildToOverlay(Check);
+			CheckSlot->SetHorizontalAlignment(HAlign_Center);
+			CheckSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		LobbyAddRow(Row, IronveilLobbyStyle::Sized(WidgetTree, Box, FVector2D(18.f)));
 		UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		LobbyAddColumn(Words, LobbyText(WidgetTree, Mission.Title, ETextStyle::Label, 15.f, TextColor));
+		LobbyAddColumn(Words, LobbyText(WidgetTree, Operation.Title, ETextStyle::Label, 15.f, TextColor));
 		UHorizontalBox* Progress = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		LobbyAddRow(Progress, LobbyBar(WidgetTree, 170.f, 3.f, 0.f, AccentColor));
-		LobbyAddRow(Progress, MakeText(WidgetTree, FText::Format(LOCTEXT("MissionProgress", "0 / {0}"), Mission.Goal), ETextStyle::Caption, MutedTextColor), FMargin(10.f, 0.f, 0.f, 0.f));
+		LobbyAddRow(Progress, LobbyBar(WidgetTree, 170.f, 3.f, static_cast<float>(Count) / Operation.Goal, AccentColor));
+		const FText ProgressText = Operation.Metric == EIronveilDailyMetric::SurvivedMinutes
+			? FText::Format(LOCTEXT("MissionProgressMinutes", "{0} / {1} min"), Count, Operation.Goal)
+			: FText::Format(LOCTEXT("MissionProgress", "{0} / {1}"), Count, Operation.Goal);
+		LobbyAddRow(Progress, MakeText(WidgetTree, ProgressText, ETextStyle::Caption, MutedTextColor), FMargin(10.f, 0.f, 0.f, 0.f));
 		LobbyAddColumn(Words, Progress, FMargin(0.f, 6.f, 0.f, 0.f));
 		LobbyAddRow(Row, Words, FMargin(12.f, 0.f, 0.f, 0.f), true);
-		LobbyAddRow(Row, MakeText(WidgetTree, FText::Format(LOCTEXT("MissionReward", "+{0} XP"), Mission.Reward), ETextStyle::Caption, AccentColor));
+		LobbyAddRow(Row, MakeText(WidgetTree, bDone ? LOCTEXT("MissionDone", "Done") : FText::Format(LOCTEXT("MissionReward", "+{0} XP"), Operation.XP),
+			ETextStyle::Caption, bDone ? MutedTextColor : AccentColor));
 		LobbyAddColumn(Column, Row, FMargin(0.f, 10.f, 0.f, 0.f));
 	}
 
@@ -599,11 +604,13 @@ UWidget* UMainMenuWidget::BuildSeasonPass()
 	LobbyAddRow(Row, MakeIcon(WidgetTree, IronveilIcons::VeilPass, 38.f, AccentColor));
 	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	LobbyAddColumn(Words, LobbyText(WidgetTree, LOCTEXT("PassTitle", "Veil Pass"), ETextStyle::Heading, 22.f, TextColor));
-	LobbyAddColumn(Words, MakeText(WidgetTree, FText::Format(LOCTEXT("PassTier", "Tier {0} / {1}"), LobbyPassTier, LobbyPassTiers), ETextStyle::Caption, MutedTextColor));
+	const int32 Tier = IronveilRewards::GetPassTier(Profile->TotalXP);
+	LobbyAddColumn(Words, MakeText(WidgetTree, FText::Format(LOCTEXT("PassTier", "Tier {0} / {1}"), Tier, IronveilRewards::PassTiers), ETextStyle::Caption, MutedTextColor));
 	UHorizontalBox* Ticks = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	for (int32 Tick = 0; Tick < 10; ++Tick)
+	const int32 LitTicks = (Tier - 1) % LobbyPassTicks + 1;
+	for (int32 Tick = 0; Tick < LobbyPassTicks; ++Tick)
 	{
-		LobbyAddRow(Ticks, IronveilLobbyStyle::MakeRule(WidgetTree, FVector2D(16.f, 4.f), Tick < LobbyPassTier ? AccentColor : FLinearColor(1.f, 1.f, 1.f, 0.14f)), FMargin(0.f, 0.f, 4.f, 0.f));
+		LobbyAddRow(Ticks, IronveilLobbyStyle::MakeRule(WidgetTree, FVector2D(16.f, 4.f), Tick < LitTicks ? AccentColor : FLinearColor(1.f, 1.f, 1.f, 0.14f)), FMargin(0.f, 0.f, 4.f, 0.f));
 	}
 	LobbyAddColumn(Words, Ticks, FMargin(0.f, 8.f, 0.f, 0.f));
 	LobbyAddRow(Row, Words, FMargin(14.f, 0.f, 0.f, 0.f), true);

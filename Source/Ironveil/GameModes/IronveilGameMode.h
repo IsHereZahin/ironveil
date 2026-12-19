@@ -7,6 +7,7 @@
 #include "IronveilGameMode.generated.h"
 
 class AIronveilBotController;
+class UHealthComponent;
 struct FDamageResult;
 struct FDamageSpec;
 
@@ -92,6 +93,8 @@ private:
 	void RegisterParticipant(AController* Participant, int32 TeamId);
 
 	void HandleParticipantDeath(const FDamageResult& KillingBlow, TWeakObjectPtr<AController> Victim);
+	/** A revive ends a knock-down: the participant's next death is a fresh fight and names whoever lands it. */
+	void HandleKnockedDownChanged(UHealthComponent* Health, bool bKnockedDown, TWeakObjectPtr<AIronveilPlayerState> Participant);
 
 	/** Every second: each human gets their teammates' supplies (and nobody else's) for the inspection screen. */
 	void SendTeamStatus();
@@ -214,6 +217,14 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AActor>> UsedSpawnPoints;
+
+	/**
+	 * Each knocked-down participant's knock, so a bleed-out (or the team falling) names the knocker with the weapon and
+	 * distance of the blow that put them down, even after the knocker has moved, dropped that weapon or left. Dropped
+	 * on a revive, used up on death.
+	 */
+	UPROPERTY(Transient)
+	TMap<TObjectPtr<AIronveilPlayerState>, FEliminationReport> KnockReports;
 
 	TArray<TWeakObjectPtr<AController>> Participants;
 	FTimerHandle PreMatchTimer;

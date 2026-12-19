@@ -118,6 +118,9 @@ namespace IronveilUIStyle
 	/** A full-screen canvas inside a safe zone, so phone notches and rounded corners never cover what it holds. */
 	UCanvasPanel* AddSafeCanvas(UWidgetTree* Tree, UCanvasPanel* Root);
 
+	/** "4:12": whole minutes and seconds, as the death card and the results show the time survived. */
+	FText FormatClock(int32 Seconds);
+
 	/** The smallest a thumb can hit reliably on a phone: every tappable widget is at least this in both axes. */
 	inline constexpr float MinTouchTarget = 66.f;
 	/** Buttons stand a little taller than the touch floor, so their labels never crowd the edge. */

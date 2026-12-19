@@ -14,6 +14,7 @@ class UBorder;
 class UButton;
 class UCanvasPanel;
 class UImage;
+class UIronveilProfile;
 class ULobbyEmoteWheel;
 class ULobbyStageInput;
 class USettingsPanelWidget;
@@ -180,6 +181,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<ULobbyEmoteWheel> EmoteWheel;
+
+	/** The player's progress on this device (level, Iron, the day's operations), read once when the lobby is built. */
+	UPROPERTY(Transient)
+	TObjectPtr<UIronveilProfile> Profile;
 
 	// The player's card.
 	UPROPERTY(Transient)

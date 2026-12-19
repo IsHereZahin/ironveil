@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "UI/DeathCardWidget.h"
 #include "UI/IronveilHUDWidget.h"
 #include "UI/MatchOverlayWidget.h"
 #include "IronveilHUD.generated.h"
@@ -98,6 +99,8 @@ private:
 	void UpdateScoreboard(float DeltaSeconds);
 	void UpdateOverlay();
 	void ShowResults();
+	/** Adds this match to the saved profile, once a match, when the results know enough to price it. */
+	void GrantMatchRewards(const FMatchResultsView& Results);
 	void ApplyInputMode(bool bInteractive);
 	FBagView GatherBagView() const;
 	void CloseBag();
@@ -185,6 +188,13 @@ private:
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;
 	FString ShownResultsSignature;
+	/** The local player's own elimination this match: the death card, the spectate line and the results' time survived. */
+	TOptional<FIronveilDeathCardView> OwnDeath;
+	FText OwnDeathLine;
+	/** This match's rewards, added to the saved profile once (one HUD a match: a restart travels to a new one). */
+	TOptional<FMatchRewardsView> GrantedRewards;
+	/** When the results opened (real seconds), so the grant waits a moment, never long, for a late placement. */
+	double ResultsOpenedAt = 0.0;
 	/** For the damage-direction arc. */
 	FVector LastDamageSource = FVector::ZeroVector;
 	bool bHasLastDamageSource = false;

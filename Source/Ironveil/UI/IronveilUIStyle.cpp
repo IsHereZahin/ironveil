@@ -269,3 +269,9 @@ UCanvasPanel* IronveilUIStyle::AddSafeCanvas(UWidgetTree* Tree, UCanvasPanel* Ro
 	SafeZone->AddChild(Content);
 	return Content;
 }
+
+FText IronveilUIStyle::FormatClock(int32 Seconds)
+{
+	const int32 Clamped = FMath::Max(Seconds, 0);
+	return FText::FromString(FString::Printf(TEXT("%d:%02d"), Clamped / 60, Clamped % 60));
+}

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "UI/IronveilUIMotion.h"
+#include "UI/MatchRewardsWidget.h"
 #include "UI/ScoreboardWidget.h"
 #include "UI/SettingsPanelWidget.h"
 #include "MatchOverlayWidget.generated.h"
@@ -41,6 +42,12 @@ struct FMatchResultsView
 	int32 Placement = 0;
 	int32 ParticipantCount = 0;
 	int32 Eliminations = 0;
+	/** From the match's start to the player's elimination, or to the end for someone still standing. */
+	int32 SurvivedSeconds = 0;
+	/** The match pays XP and Iron (a participant's, off the free-roam maps): the Experience panel keeps its place. */
+	bool bEarnsRewards = false;
+	/** Unset until the profile has been given this match; the Experience panel shows once it is set. */
+	TOptional<FMatchRewardsView> Rewards;
 };
 
 /** What the lobby shows while a dedicated server gathers players. */
@@ -111,6 +118,10 @@ private:
 	/** Shrinks the sheet, never enlarges it, so a column taller than the screen (16 results rows) still fits whole. */
 	void FitSheetToScreen();
 	UWidget* BuildStatCard(TCHAR Icon, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutDetail);
+	/** Placement, eliminations and time survived in a column of cards, beside the Experience panel. */
+	UWidget* BuildResultsSummary();
+	/** The results' actions in one row, the main one last (nearest the right thumb). */
+	UWidget* BuildResultsButtons();
 	void SetTitle(const FText& Title, const FLinearColor& Color, bool bLarge);
 	/** Shows the parts each screen uses and plays the entrance when the screen changes. */
 	void ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMode);
@@ -173,6 +184,13 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> PlayAgainButton;
 
+	/** The results' own Main menu and Quit, in their row of buttons; the menu keeps MainMenuButton and QuitButton. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> ResultsMainMenuButton;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> ResultsQuitButton;
+
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> MainMenuButton;
 
@@ -210,8 +228,19 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> Spinner;
 
+	/** The results' summary: the stat cards beside the Experience panel. */
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> StatsRow;
+	TObjectPtr<UWidget> SummaryBody;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMatchRewardsWidget> RewardsPanel;
+
+	/** The results' actions, in one row under the summary. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> ResultsButtons;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> SurvivedValue;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> PlacementValue;

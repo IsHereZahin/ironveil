@@ -29,6 +29,9 @@ public:
 	/** Server: arms the fuse and sets it flying. */
 	void Launch(TSubclassOf<UThrowableDefinition> InDefinition, AController* InThrower, const FVector& Velocity);
 
+	/** Server: the throwable it was thrown as, for the elimination report. */
+	TSubclassOf<UThrowableDefinition> GetDefinitionClass() const { return Definition; }
+
 	/**
 	 * Where a grenade thrown from Start at Velocity goes, by the same rules as its own movement: gravity, a sphere of
 	 * its size meeting the world, each bounce losing speed as its movement component does, until it comes to rest or

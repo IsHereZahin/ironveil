@@ -16,6 +16,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "UI/DeathCardWidget.h"
 #include "UI/GearWidgets.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/ScoreboardWidget.h"
@@ -61,6 +62,11 @@ namespace
 	constexpr float ScreenMargin = 40.f;
 	/** The match timer turns to the danger colour for the last stretch. */
 	constexpr int32 TimerWarningSeconds = 30;
+	/** Just under the compass (UMapHUDWidget: at 74 on PC and 10 on touch, about 80 tall). */
+	constexpr float DeathCardTop = 170.f;
+	constexpr float DeathCardTopTouch = 104.f;
+	/** Weapon silhouettes are wide and short in their square, so they need more size than a pictogram to read. */
+	constexpr float FeedCauseGlyphSize = 30.f;
 
 	// Damage numbers: a burst's damage adds up where it hit, then rises and fades once the burst ends.
 	constexpr int32 DamageNumberPoolSize = 12;
@@ -220,6 +226,10 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	Banner->SetRenderTransformPivot(FVector2D(0.5f));
 	Banner->SetRenderOpacity(0.f);
 
+	DeathCard = WidgetTree->ConstructWidget<UDeathCardWidget>(UDeathCardWidget::StaticClass());
+	DeathCard->Setup();
+	DeathCardSlot = AddToCanvas(Content, DeathCard, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DeathCardTop));
+
 	// Alive count, top centre.
 	UBorder* AlivePill = MakePanel(WidgetTree, EPanelStyle::Pill);
 	AlivePill->SetPadding(FMargin(18.f, 4.f, 22.f, 4.f));
@@ -307,12 +317,23 @@ UWidget* UIronveilHUDWidget::BuildSpectatePanel()
 	ColumnSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	InspectBody = Column;
 
-	// Header: "INSPECTING", the relation tag (teammate or enemy) and the place in the list.
+	// First, how the player was eliminated (AIronveilHUD keeps the line from the death report).
+	UHorizontalBox* KilledByRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBoxSlot* KilledIconSlot = KilledByRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Kill, 16.f, DangerColor));
+	KilledIconSlot->SetVerticalAlignment(VAlign_Center);
+	KilledIconSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+	InspectKilledByText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
+	KilledByRow->AddChildToHorizontalBox(InspectKilledByText)->SetVerticalAlignment(VAlign_Center);
+	Column->AddChildToVerticalBox(KilledByRow)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+	KilledByRow->SetVisibility(ESlateVisibility::Collapsed);
+	InspectKilledByRow = KilledByRow;
+
+	// Header: "SPECTATING", the relation tag (teammate or enemy) and the place in the list.
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	UHorizontalBoxSlot* EyeSlot = Header->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Spectate, 16.f, MutedTextColor));
 	EyeSlot->SetVerticalAlignment(VAlign_Center);
 	EyeSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
-	Header->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Inspecting", "Inspecting"), ETextStyle::Caption, MutedTextColor))->SetVerticalAlignment(VAlign_Center);
+	Header->AddChildToHorizontalBox(MakeText(WidgetTree, LOCTEXT("Spectating", "Spectating"), ETextStyle::Caption, MutedTextColor))->SetVerticalAlignment(VAlign_Center);
 	InspectTagBack = MakeFill(WidgetTree, AccentColor);
 	InspectTagBack->SetPadding(FMargin(8.f, 1.f, 8.f, 1.f));
 	InspectTag = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, OnAccentColor);
@@ -647,6 +668,7 @@ void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 		Place(AmmoSlot, FVector2D(1.f, 1.f), FVector2D(-ScreenMargin, -ScreenMargin));
 		Place(FeedSlot, FVector2D(1.f, 0.f), FVector2D(-32.f, bMinimapShown ? 330.f : 24.f));
 	}
+	Place(DeathCardSlot, FVector2D(0.5f, 0.f), FVector2D(0.f, bTouch ? DeathCardTopTouch : DeathCardTop));
 	if (KillsPill)
 	{
 		KillsPill->SetVisibility(bTouch ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -681,6 +703,10 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 	UpdateTransientEffects(Data, DeltaSeconds);
 	UpdateDamageNumbers(DeltaSeconds);
 	UpdateFeed(DeltaSeconds);
+	if (DeathCard)
+	{
+		DeathCard->Advance(DeltaSeconds, Data.OwnPlacement, Data.PlacementOf);
+	}
 	if (FlashOverlay)
 	{
 		FlashOverlay->SetVisibility(Data.FlashAmount > 0.01f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -837,6 +863,11 @@ void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 	if (InspectHints)
 	{
 		InspectHints->SetVisibility(bTouchLayout ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (InspectKilledByRow && InspectKilledByText)
+	{
+		InspectKilledByText->SetText(Data.KilledByLine);
+		InspectKilledByRow->SetVisibility(Data.KilledByLine.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 	if (InspectTag && InspectTagBack)
 	{
@@ -1212,6 +1243,16 @@ void UIronveilHUDWidget::ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, con
 	}
 }
 
+void UIronveilHUDWidget::ShowDeathCard(const FIronveilDeathCardView& View)
+{
+	// A "You're down" callout still on screen gives way: the card sits just under where the callout would be.
+	CenterMessageTimeLeft = 0.f;
+	if (DeathCard)
+	{
+		DeathCard->Show(View);
+	}
+}
+
 void UIronveilHUDWidget::KeepCalloutLeftOf(TOptional<float> AbsoluteX)
 {
 	CalloutRightLimit = AbsoluteX;
@@ -1271,16 +1312,21 @@ void UIronveilHUDWidget::AddFeedEntry(const FIronveilFeedEntry& Entry)
 		ChildSlot->SetPadding(ChildPadding);
 	};
 
+	// What did it, between the names: the weapon's silhouette, then a target for a headshot.
+	const TCHAR CauseGlyph = Entry.CauseGlyph ? Entry.CauseGlyph : IronveilIcons::Kill;
 	if (!Entry.Eliminator.IsEmpty())
 	{
 		AddToRow(MakeText(WidgetTree, Entry.Eliminator, ETextStyle::Label, NameColor), FMargin(0.f));
-		AddToRow(MakeIcon(WidgetTree, Entry.bHeadshot ? IronveilIcons::Headshot : IronveilIcons::Kill, 18.f,
-			Entry.bHeadshot ? AccentColor : MutedTextColor), FMargin(10.f, 0.f));
+		AddToRow(MakeIcon(WidgetTree, CauseGlyph, FeedCauseGlyphSize, TextColor), FMargin(10.f, 0.f, Entry.bHeadshot ? 4.f : 10.f, 0.f));
+		if (Entry.bHeadshot)
+		{
+			AddToRow(MakeIcon(WidgetTree, IronveilIcons::Headshot, 18.f, AccentColor), FMargin(0.f, 0.f, 10.f, 0.f));
+		}
 		AddToRow(MakeText(WidgetTree, Entry.Victim, ETextStyle::Label, NameColor), FMargin(0.f));
 	}
 	else
 	{
-		AddToRow(MakeIcon(WidgetTree, IronveilIcons::Kill, 18.f, MutedTextColor), FMargin(0.f, 0.f, 10.f, 0.f));
+		AddToRow(MakeIcon(WidgetTree, CauseGlyph, FeedCauseGlyphSize, MutedTextColor), FMargin(0.f, 0.f, 10.f, 0.f));
 		AddToRow(MakeText(WidgetTree, FText::Format(LOCTEXT("FeedNoEliminator", "{0} was eliminated"), Entry.Victim), ETextStyle::Label, NameColor), FMargin(0.f));
 	}
 

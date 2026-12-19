@@ -2,9 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameState.h"
+#include "GameplayTagContainer.h"
 #include "IronveilGameState.generated.h"
 
 class AIronveilPlayerState;
+class UItemDefinition;
 
 /** How participants are split into sides. Chosen with the server URL option ?Mode=Coop|Teams|FFA. */
 UENUM()
@@ -43,6 +45,18 @@ struct IRONVEIL_API FEliminationReport
 	/** Knocked down, not eliminated: the victim can still be revived. */
 	UPROPERTY()
 	bool bKnockdown = false;
+
+	/** The weapon or throwable that dealt the blow; null for falls, fire left burning and blows with no source. */
+	UPROPERTY()
+	TSubclassOf<UItemDefinition> Weapon;
+
+	/** The blow's kind (IronveilTags::Damage_Type_*), so a death with no weapon still says what it was: a fall, fire. */
+	UPROPERTY()
+	FGameplayTag DamageType;
+
+	/** Whole metres from whoever dealt the blow to the victim; -1 when there was nobody to measure from. */
+	UPROPERTY()
+	int16 DistanceMetres = -1;
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FMatchStateChangedEvent, FName /*NewMatchState*/);

@@ -25,6 +25,13 @@ namespace
 	constexpr float SheetPadding = 44.f;
 	constexpr float SheetHairline = 2.f;
 
+	// The results' grid: three stat cards stacked beside the Experience panel, the actions in a row under them.
+	const FVector2D ResultsCardSize(300.f, 104.f);
+	constexpr float ResultsGap = 16.f;
+	constexpr float ResultsPanelWidth = 916.f;
+	constexpr float ResultsButtonWidth = 250.f;
+	constexpr float ResultsPrimaryButtonWidth = 300.f;
+
 	/** A strip that is solid in the middle and fades out towards both ends. */
 	UHorizontalBox* MakeFadedStrip(UWidgetTree* Tree, const FLinearColor& Color)
 	{
@@ -86,6 +93,14 @@ void UMatchOverlayWidget::NativeOnInitialized()
 	if (PlayAgainButton)
 	{
 		PlayAgainButton->OnClicked.AddDynamic(this, &ThisClass::HandleRestartClicked);
+	}
+	if (ResultsMainMenuButton)
+	{
+		ResultsMainMenuButton->OnClicked.AddDynamic(this, &ThisClass::HandleMainMenuClicked);
+	}
+	if (ResultsQuitButton)
+	{
+		ResultsQuitButton->OnClicked.AddDynamic(this, &ThisClass::HandleQuitClicked);
 	}
 	if (MainMenuButton)
 	{
@@ -196,22 +211,8 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	DetailText->SetJustification(ETextJustify::Center);
 	AddCentered(DetailText, 8.f);
 
-	// Results: placement and eliminations side by side.
-	UHorizontalBox* Stats = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UTextBlock* PlacementValueText = nullptr;
-	UTextBlock* PlacementDetailText = nullptr;
-	Stats->AddChildToHorizontalBox(BuildStatCard(IronveilIcons::Trophy, LOCTEXT("Placement", "Placement"), PlacementValueText, PlacementDetailText))
-		->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
-	UTextBlock* EliminationsValueText = nullptr;
-	UTextBlock* EliminationsDetailText = nullptr;
-	Stats->AddChildToHorizontalBox(BuildStatCard(IronveilIcons::Medal, LOCTEXT("Eliminations", "Eliminations"), EliminationsValueText, EliminationsDetailText))
-		->SetPadding(FMargin(10.f, 0.f, 0.f, 0.f));
-	PlacementValue = PlacementValueText;
-	PlacementDetail = PlacementDetailText;
-	EliminationsValue = EliminationsValueText;
-	EliminationsDetail = EliminationsDetailText;
-	StatsRow = Stats;
-	AddCentered(Stats, 28.f);
+	SummaryBody = BuildResultsSummary();
+	AddCentered(SummaryBody, 28.f);
 
 	// The lobby roster, and the results table behind the Scoreboard button.
 	Roster = WidgetTree->ConstructWidget<UScoreboardWidget>(UScoreboardWidget::StaticClass(), TEXT("Roster"));
@@ -221,6 +222,9 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	StatusText->SetJustification(ETextJustify::Center);
 	AddCentered(StatusText, 22.f);
 
+	ResultsButtons = BuildResultsButtons();
+	AddCentered(ResultsButtons, 32.f);
+
 	SettingsPanel = WidgetTree->ConstructWidget<USettingsPanelWidget>(USettingsPanelWidget::StaticClass(), TEXT("SettingsPanel"));
 	AddCentered(SettingsPanel, 24.f);
 
@@ -229,18 +233,72 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	AddCentered(ResumeButton, 32.f);
 	SettingsButton = MakeButton(WidgetTree, LOCTEXT("SettingsButton", "Settings"), EButtonStyle::Secondary, IronveilIcons::Settings, ButtonWidth);
 	AddCentered(SettingsButton, 12.f);
-	PlayAgainButton = MakeButton(WidgetTree, LOCTEXT("PlayAgain", "Play again"), EButtonStyle::Primary, IronveilIcons::Replay, ButtonWidth);
-	AddCentered(PlayAgainButton, 32.f);
-	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, IronveilIcons::Leaderboard, ButtonWidth);
-	AddCentered(ScoreboardButton, 12.f);
-	SummaryButton = MakeButton(WidgetTree, LOCTEXT("SummaryButton", "Summary"), EButtonStyle::Secondary, IronveilIcons::Trophy, ButtonWidth);
-	AddCentered(SummaryButton, 12.f);
 	RestartButton = MakeButton(WidgetTree, LOCTEXT("Restart", "Restart match"), EButtonStyle::Secondary, IronveilIcons::Replay, ButtonWidth);
 	AddCentered(RestartButton, 12.f);
 	MainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home, ButtonWidth);
 	AddCentered(MainMenuButton, 12.f);
 	QuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, IronveilIcons::Power, ButtonWidth);
 	AddCentered(QuitButton, 12.f);
+}
+
+UWidget* UMatchOverlayWidget::BuildResultsSummary()
+{
+	// What the player did, in a column of cards, beside what it earned (the Experience panel): one block the eye
+	// reads left to right. The scoreboard takes its place when asked for.
+	UHorizontalBox* Body = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UVerticalBox* Cards = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	auto AddCard = [this, Cards](TCHAR Icon, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutDetail)
+	{
+		const float TopGap = Cards->GetChildrenCount() > 0 ? ResultsGap : 0.f;
+		USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Box->SetWidthOverride(ResultsCardSize.X);
+		Box->SetHeightOverride(ResultsCardSize.Y);
+		Box->SetContent(BuildStatCard(Icon, Caption, OutValue, OutDetail));
+		Cards->AddChildToVerticalBox(Box)->SetPadding(FMargin(0.f, TopGap, 0.f, 0.f));
+	};
+	UTextBlock* PlacementValueText = nullptr;
+	UTextBlock* PlacementDetailText = nullptr;
+	UTextBlock* EliminationsValueText = nullptr;
+	UTextBlock* EliminationsDetailText = nullptr;
+	UTextBlock* SurvivedValueText = nullptr;
+	UTextBlock* SurvivedDetailText = nullptr;
+	AddCard(IronveilIcons::Trophy, LOCTEXT("Placement", "Placement"), PlacementValueText, PlacementDetailText);
+	AddCard(IronveilIcons::Medal, LOCTEXT("Eliminations", "Eliminations"), EliminationsValueText, EliminationsDetailText);
+	AddCard(IronveilIcons::Timer, LOCTEXT("Survived", "Survived"), SurvivedValueText, SurvivedDetailText);
+	PlacementValue = PlacementValueText;
+	PlacementDetail = PlacementDetailText;
+	EliminationsValue = EliminationsValueText;
+	EliminationsDetail = EliminationsDetailText;
+	SurvivedValue = SurvivedValueText;
+	Body->AddChildToHorizontalBox(Cards)->SetVerticalAlignment(VAlign_Top);
+
+	RewardsPanel = WidgetTree->ConstructWidget<UMatchRewardsWidget>(UMatchRewardsWidget::StaticClass());
+	RewardsPanel->Setup(FVector2D(ResultsPanelWidth, ResultsCardSize.Y * 3.f + ResultsGap * 2.f));
+	UHorizontalBoxSlot* PanelSlot = Body->AddChildToHorizontalBox(RewardsPanel);
+	PanelSlot->SetPadding(FMargin(ResultsGap, 0.f, 0.f, 0.f));
+	PanelSlot->SetVerticalAlignment(VAlign_Top);
+	return Body;
+}
+
+UWidget* UMatchOverlayWidget::BuildResultsButtons()
+{
+	using namespace IronveilUIStyle;
+
+	// Equal padding on both sides keeps the row centred when a button is hidden (Quit on phones, Play again for a
+	// client of a server).
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	ResultsQuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, IronveilIcons::Power, ResultsButtonWidth);
+	ResultsMainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home, ResultsButtonWidth);
+	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, IronveilIcons::Leaderboard, ResultsButtonWidth);
+	SummaryButton = MakeButton(WidgetTree, LOCTEXT("SummaryButton", "Summary"), EButtonStyle::Secondary, IronveilIcons::Trophy, ResultsButtonWidth);
+	PlayAgainButton = MakeButton(WidgetTree, LOCTEXT("PlayAgain", "Play again"), EButtonStyle::Primary, IronveilIcons::Replay, ResultsPrimaryButtonWidth);
+	for (UButton* Button : { ResultsQuitButton.Get(), ResultsMainMenuButton.Get(), ScoreboardButton.Get(), SummaryButton.Get(), PlayAgainButton.Get() })
+	{
+		UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button);
+		ButtonSlot->SetVerticalAlignment(VAlign_Center);
+		ButtonSlot->SetPadding(FMargin(ResultsGap * 0.5f, 0.f));
+	}
+	return Row;
 }
 
 UWidget* UMatchOverlayWidget::BuildStatCard(TCHAR Icon, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutDetail)
@@ -431,6 +489,16 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 			? FText::Format(LOCTEXT("PlacementOf", "of {0}"), Results.ParticipantCount)
 			: FText::GetEmpty());
 	}
+	if (RewardsPanel)
+	{
+		// The panel keeps its place from the start, so the results do not shift when the grant lands a moment later.
+		RewardsPanel->SetVisibility(!Results.bEarnsRewards ? ESlateVisibility::Collapsed
+			: (Results.Rewards.IsSet() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden));
+		if (Results.Rewards.IsSet())
+		{
+			RewardsPanel->SetView(Results.Rewards.GetValue());
+		}
+	}
 
 	// Entering the results starts on the summary; a rebuild for late-arriving data keeps whichever view is open.
 	if (Screen != EScreen::Results)
@@ -505,7 +573,8 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 	// The results table is tall, so it replaces the sentence and the summary cards rather than adding to them.
 	SetShown(TitleText, Screen != EScreen::Settings);
 	SetShown(DetailText, Screen != EScreen::Settings && !(bResults && bResultsShowScoreboard));
-	SetShown(StatsRow, bResults && !bResultsShowScoreboard);
+	SetShown(SummaryBody, bResults && !bResultsShowScoreboard);
+	SetShown(ResultsButtons, bResults);
 	SetShown(Roster, Screen == EScreen::Lobby || (bResults && bResultsShowScoreboard));
 	SetShown(StatusText, bResults && StatusText && !StatusText->GetText().IsEmpty());
 	SetShown(TitleGlow, bResults);
@@ -517,10 +586,13 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 	SetButtonShown(PlayAgainButton, bResults && ShownResults.bCanRestart);
 	SetButtonShown(ScoreboardButton, bResults && !bResultsShowScoreboard);
 	SetButtonShown(SummaryButton, bResults && bResultsShowScoreboard);
-	// The settings screen has its own Done button and nothing else.
-	SetButtonShown(MainMenuButton, IsInteractive() && Screen != EScreen::Settings);
-	// Phones have no desktop to quit to; the system's own home and back gestures leave the app.
-	SetButtonShown(QuitButton, IsInteractive() && Screen != EScreen::Settings && !PLATFORM_ANDROID && !PLATFORM_IOS);
+	// The menu's pair and the results' pair; the settings screen has its own Done button and nothing else. Phones have
+	// no desktop to quit to: the system's own home and back gestures leave the app.
+	constexpr bool bCanQuit = !PLATFORM_ANDROID && !PLATFORM_IOS;
+	SetButtonShown(MainMenuButton, Screen == EScreen::Menu);
+	SetButtonShown(QuitButton, Screen == EScreen::Menu && bCanQuit);
+	SetButtonShown(ResultsMainMenuButton, bResults);
+	SetButtonShown(ResultsQuitButton, bResults && bCanQuit);
 
 	if (bChanged)
 	{
@@ -540,6 +612,10 @@ void UMatchOverlayWidget::UpdateResultsCountUp()
 	if (EliminationsValue)
 	{
 		EliminationsValue->SetText(FText::AsNumber(FMath::RoundToInt(ShownResults.Eliminations * Alpha)));
+	}
+	if (SurvivedValue)
+	{
+		SurvivedValue->SetText(IronveilUIStyle::FormatClock(FMath::RoundToInt(ShownResults.SurvivedSeconds * Alpha)));
 	}
 }
 
@@ -610,12 +686,18 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		CountUpTween.Advance(InDeltaTime);
 		UpdateResultsCountUp();
 	}
+	if (Screen == EScreen::Results && RewardsPanel)
+	{
+		RewardsPanel->Advance(InDeltaTime);
+	}
 
 	IronveilUIStyle::UpdatePressFeedback(ResumeButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(RestartButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(PlayAgainButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(MainMenuButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(QuitButton, InDeltaTime);
+	IronveilUIStyle::UpdatePressFeedback(ResultsMainMenuButton, InDeltaTime);
+	IronveilUIStyle::UpdatePressFeedback(ResultsQuitButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(ScoreboardButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(SummaryButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(SettingsButton, InDeltaTime);

@@ -8,6 +8,8 @@
 #include "CanvasItem.h"
 #include "Components/CapsuleComponent.h"
 #include "Core/IronveilCollision.h"
+#include "Core/IronveilGameplayTags.h"
+#include "Core/IronveilLog.h"
 #include "Core/IronveilSettings.h"
 #include "Core/IronveilTestCommands.h"
 #include "Engine/Canvas.h"
@@ -26,6 +28,8 @@
 #include "Items/LootBox.h"
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
+#include "Player/IronveilProfile.h"
+#include "Player/IronveilRewards.h"
 #include "UI/BagScreenWidget.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/ItemPresentation.h"
@@ -74,27 +78,110 @@ namespace
 		}
 	}
 
+	/** The lobby's entry for the map being played; null for a map the lobby does not offer. */
+	const FIronveilPlayableMap* FindPlayableMap(const UWorld* World)
+	{
+		if (!World)
+		{
+			return nullptr;
+		}
+		const FString PackageName = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+		return GetDefault<UIronveilSettings>()->PlayableMaps.FindByPredicate([&PackageName](const FIronveilPlayableMap& Playable)
+		{
+			return Playable.Map.GetLongPackageName() == PackageName;
+		});
+	}
+
 	FText GetMapDisplayName(const UWorld* World)
 	{
 		if (!World)
 		{
 			return FText::GetEmpty();
 		}
-		const UIronveilSettings* Settings = GetDefault<UIronveilSettings>();
-		if (Settings->IsBlockoutMap(World))
+		if (GetDefault<UIronveilSettings>()->IsBlockoutMap(World))
 		{
 			return LOCTEXT("TestRangeMap", "Test Range");
 		}
 		// The lobby's name for the map ("Bengal Delta"), never the asset's file name ("L_BengalDelta").
-		const FString PackageName = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
-		for (const FIronveilPlayableMap& Playable : Settings->PlayableMaps)
+		const FIronveilPlayableMap* Playable = FindPlayableMap(World);
+		if (Playable && !Playable->Name.IsEmpty())
 		{
-			if (Playable.Map.GetLongPackageName() == PackageName && !Playable.Name.IsEmpty())
-			{
-				return FText::FromString(Playable.Name);
-			}
+			return FText::FromString(Playable->Name);
 		}
 		return FText::FromString(UWorld::RemovePIEPrefix(World->GetMapName()));
+	}
+
+	/** The results wait this long at most for a placement that replicates after the match state, before the grant. */
+	constexpr double RewardSettleSeconds = 1.0;
+
+	bool IsFallReport(const FEliminationReport& Report)
+	{
+		return !Report.Weapon && Report.DamageType.MatchesTag(IronveilTags::Damage_Type_World);
+	}
+
+	/** What did it, as a pictogram: the weapon's or throwable's own, else fire, an explosion, the ground for a fall, or the skull. */
+	TCHAR GetKillCauseGlyph(const FEliminationReport& Report)
+	{
+		if (Report.Weapon)
+		{
+			return IronveilItemPresentation::GetGlyph(*GetDefault<UItemDefinition>(Report.Weapon));
+		}
+		if (Report.DamageType.MatchesTag(IronveilTags::Damage_Type_Fire))
+		{
+			return IronveilIcons::Incendiary;
+		}
+		if (Report.DamageType.MatchesTag(IronveilTags::Damage_Type_Explosive))
+		{
+			return IronveilIcons::Grenade;
+		}
+		return IsFallReport(Report) ? IronveilIcons::World : IronveilIcons::Kill;
+	}
+
+	FText GetKillCauseName(const FEliminationReport& Report)
+	{
+		if (Report.Weapon)
+		{
+			return GetDefault<UItemDefinition>(Report.Weapon)->DisplayName;
+		}
+		if (Report.DamageType.MatchesTag(IronveilTags::Damage_Type_Fire))
+		{
+			return LOCTEXT("CauseFire", "Fire");
+		}
+		if (Report.DamageType.MatchesTag(IronveilTags::Damage_Type_Explosive))
+		{
+			return LOCTEXT("CauseExplosion", "Explosion");
+		}
+		// Falls, and falling out of the world: World damage with no causer.
+		return IsFallReport(Report) ? LOCTEXT("CauseFall", "Fall") : LOCTEXT("CauseUnknown", "Unknown");
+	}
+
+	FIronveilDeathCardView MakeDeathCard(const FEliminationReport& Report, int32 SurvivedSeconds)
+	{
+		FIronveilDeathCardView Card;
+		Card.bHasEliminator = Report.Eliminator != nullptr;
+		Card.Headline = Card.bHasEliminator ? FText::FromString(Report.Eliminator->GetPlayerName())
+			: (IsFallReport(Report) ? LOCTEXT("FallDamage", "Fall Damage") : LOCTEXT("YouAreOut", "You're Out"));
+		Card.bHeadshot = Report.bHeadshot;
+		Card.bWeapon = Report.Weapon != nullptr;
+		Card.CauseGlyph = GetKillCauseGlyph(Report);
+		Card.CauseName = GetKillCauseName(Report);
+		Card.DistanceMetres = Card.bHasEliminator ? Report.DistanceMetres : -1;
+		Card.SurvivedSeconds = SurvivedSeconds;
+		return Card;
+	}
+
+	/** The spectate panel's first line: "Killed by Kestrel09  ·  Assault Rifle  ·  42 m", or "Eliminated  ·  Fall". */
+	FText MakeKilledByLine(const FIronveilDeathCardView& Card)
+	{
+		if (!Card.bHasEliminator)
+		{
+			return FText::Format(LOCTEXT("KilledByCause", "Eliminated  ·  {0}"), Card.CauseName);
+		}
+		if (Card.DistanceMetres < 0)
+		{
+			return FText::Format(LOCTEXT("KilledByNear", "Killed by {0}  ·  {1}"), Card.Headline, Card.CauseName);
+		}
+		return FText::Format(LOCTEXT("KilledBy", "Killed by {0}  ·  {1}  ·  {2} m"), Card.Headline, Card.CauseName, FText::AsNumber(Card.DistanceMetres));
 	}
 
 	FText MakeModeAndMap(EIronveilTeamMode Mode, const UWorld* World)
@@ -1237,6 +1324,16 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 	if (const AIronveilPlayerState* Participant = PlayerController ? PlayerController->GetPlayerState<AIronveilPlayerState>() : nullptr)
 	{
 		Data.Kills = Participant->GetKills();
+		// Only once the player is out: the death card's placement and the spectate line.
+		if (OwnDeath.IsSet())
+		{
+			const AIronveilGameState* OwnGameState = BoundGameState.Get();
+			const bool bTeams = OwnGameState && OwnGameState->GetTeamMode() == EIronveilTeamMode::Teams;
+			Data.OwnPlacement = Participant->GetPlacement();
+			// Teams are placed as a whole, so the count is of teams (as on the results).
+			Data.PlacementOf = bTeams ? 2 : (OwnGameState ? OwnGameState->CountParticipants() : 0);
+			Data.KilledByLine = OwnDeathLine;
+		}
 	}
 	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
 	if (Character)
@@ -1564,12 +1661,23 @@ void AIronveilHUD::ShowResults()
 	Results.ParticipantCount = bTeams ? 2 : (GameState ? GameState->CountParticipants() : 0);
 	Results.Eliminations = Participant ? Participant->GetKills() : 0;
 	Results.bEliminated = Participant && Participant->GetStatus() == EParticipantStatus::Eliminated;
+	Results.SurvivedSeconds = OwnDeath.IsSet() ? OwnDeath->SurvivedSeconds : (GameState ? GameState->ElapsedTime : 0);
+	// A free-roam walk (the asset showcase) is not a match.
+	const FIronveilPlayableMap* Playable = FindPlayableMap(GetWorld());
+	Results.bEarnsRewards = Results.bParticipant && !(Playable && Playable->bFreeRoam);
+	if (OverlayWidget->GetMode() != EMatchOverlayMode::Results)
+	{
+		ResultsOpenedAt = GetWorld()->GetRealTimeSeconds();
+	}
+	GrantMatchRewards(Results);
+	Results.Rewards = GrantedRewards;
 
 	// The winner (GameState) and placement and kills (PlayerState) can replicate after the match state, so this runs
 	// every tick of the results phase and rebuilds the screen only when something it shows has changed.
-	const FString Signature = FString::Printf(TEXT("%d%d%d%d%d%d%d|%d|%d|%d"), Results.bParticipant ? 1 : 0, Results.bVictory ? 1 : 0,
+	const FString Signature = FString::Printf(TEXT("%d%d%d%d%d%d%d%d%d|%d|%d|%d|%d"), Results.bParticipant ? 1 : 0, Results.bVictory ? 1 : 0,
 		Results.bDraw ? 1 : 0, Results.bFreeForAll ? 1 : 0, Results.bCanRestart ? 1 : 0, Results.bWaitingForHost ? 1 : 0,
-		Results.bEliminated ? 1 : 0, Results.Placement, Results.ParticipantCount, Results.Eliminations);
+		Results.bEliminated ? 1 : 0, Results.bEarnsRewards ? 1 : 0, Results.Rewards.IsSet() ? 1 : 0, Results.Placement, Results.ParticipantCount,
+		Results.Eliminations, Results.SurvivedSeconds);
 	if (OverlayWidget->GetMode() != EMatchOverlayMode::Results || Signature != ShownResultsSignature)
 	{
 		ShownResultsSignature = Signature;
@@ -1578,6 +1686,44 @@ void AIronveilHUD::ShowResults()
 
 	OverlayWidget->SetNextMatchCountdown(NextMatchSeconds >= 0.f ? FMath::CeilToInt(NextMatchSeconds) : -1);
 	OverlayWidget->SetResultsScoreboard(GatherScoreboard(/*bLobby*/ false));
+}
+
+void AIronveilHUD::GrantMatchRewards(const FMatchResultsView& Results)
+{
+	// Once a match: the results rebuild as late data arrives. The placement prices a line, so the grant waits for it,
+	// but never long: a draw, or a co-op survivor on no winning side, has none to wait for.
+	const bool bPlacementSettled = Results.Placement > 0 || Results.bDraw || GetWorld()->GetRealTimeSeconds() - ResultsOpenedAt >= RewardSettleSeconds;
+	if (GrantedRewards.IsSet() || !Results.bEarnsRewards || !bPlacementSettled)
+	{
+		return;
+	}
+	UIronveilProfile* Profile = UIronveilProfile::Load();
+	FIronveilMatchRecord Match;
+	Match.Placement = Results.Placement;
+	Match.Kills = Results.Eliminations;
+	Match.SurvivedSeconds = Results.SurvivedSeconds;
+	Match.bVictory = Results.bVictory;
+	const FIronveilRewards Rewards = IronveilRewards::Compute(Match, Profile->Daily);
+
+	FMatchRewardsView View;
+	View.Lines = Rewards.Lines;
+	View.TotalXP = Rewards.TotalXP;
+	View.Iron = Rewards.Iron;
+	View.XPBefore = Profile->TotalXP;
+	Profile->Record(Match, Rewards);
+	View.XPAfter = Profile->TotalXP;
+	View.IronBalance = Profile->Iron;
+	const bool bSaved = Profile->Save();
+
+	FString LineXP;
+	for (const FIronveilRewardLine& Line : Rewards.Lines)
+	{
+		LineXP += FString::Printf(TEXT("%s%s +%d"), LineXP.IsEmpty() ? TEXT("") : TEXT(", "), *Line.Label.ToString(), Line.XP);
+	}
+	UE_LOG(LogIronveil, Log, TEXT("Rewards: %s = %d XP, +%d Iron (placement %d, %d kills, %d s); the profile has %d XP, %d Iron and %d matches (%s)."),
+		*LineXP, Rewards.TotalXP, Rewards.Iron, Match.Placement, Match.Kills, Match.SurvivedSeconds, Profile->TotalXP, Profile->Iron, Profile->Matches,
+		bSaved ? TEXT("saved") : TEXT("NOT saved"));
+	GrantedRewards = MoveTemp(View);
 }
 
 void AIronveilHUD::ApplyInputMode(bool bInteractive)
@@ -1705,13 +1851,22 @@ void AIronveilHUD::HandleDamageTaken(const FCombatFeedback& Feedback)
 
 void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 {
+	const APlayerController* PlayerController = GetOwningPlayerController();
+	const APlayerState* OwnState = PlayerController ? PlayerController->PlayerState.Get() : nullptr;
+	const bool bOwnDeath = OwnState && Report.Victim == OwnState && !Report.bKnockdown;
+	// Kept before anything else, so the spectate line and the results have it even without a HUD widget.
+	if (bOwnDeath)
+	{
+		// AGameState::ElapsedTime counts the match's whole seconds on every machine (replicated once, then ticked locally).
+		const AIronveilGameState* GameState = BoundGameState.Get();
+		OwnDeath = MakeDeathCard(Report, GameState ? GameState->ElapsedTime : 0);
+		OwnDeathLine = MakeKilledByLine(OwnDeath.GetValue());
+	}
 	if (!HUDWidget)
 	{
 		return;
 	}
 
-	const APlayerController* PlayerController = GetOwningPlayerController();
-	const APlayerState* OwnState = PlayerController ? PlayerController->PlayerState.Get() : nullptr;
 	const FText VictimName = Report.Victim ? FText::FromString(Report.Victim->GetPlayerName()) : LOCTEXT("Unknown", "Someone");
 	const FText EliminatorName = Report.Eliminator ? FText::FromString(Report.Eliminator->GetPlayerName()) : FText::GetEmpty();
 	const bool bInvolvesOwner = OwnState && (Report.Victim == OwnState || Report.Eliminator == OwnState);
@@ -1721,6 +1876,7 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 	Entry.Victim = Report.bKnockdown ? FText::Format(LOCTEXT("KnockedFeed", "{0} (knocked down)"), VictimName) : VictimName;
 	Entry.bHeadshot = Report.bHeadshot;
 	Entry.bHighlight = bInvolvesOwner;
+	Entry.CauseGlyph = GetKillCauseGlyph(Report);
 	HUDWidget->AddFeedEntry(Entry);
 
 	if (Report.bKnockdown)
@@ -1737,17 +1893,9 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 		return;
 	}
 
-	if (OwnState && Report.Victim == OwnState)
+	if (bOwnDeath)
 	{
-		if (Report.Eliminator && Report.Eliminator != OwnState)
-		{
-			HUDWidget->ShowCenterMessage(IronveilIcons::Kill, LOCTEXT("EliminatedByEyebrow", "Eliminated by"), EliminatorName, IronveilUIStyle::DangerColor);
-		}
-		else
-		{
-			HUDWidget->ShowCenterMessage(IronveilIcons::Kill, LOCTEXT("EliminatedEyebrow", "Eliminated"),
-				LOCTEXT("EliminatedSelf", "You're out"), IronveilUIStyle::DangerColor);
-		}
+		HUDWidget->ShowDeathCard(OwnDeath.GetValue());
 	}
 	else if (OwnState && Report.Eliminator == OwnState)
 	{

@@ -17,6 +17,7 @@
 #include "Items/LootBox.h"
 #include "Items/ThrowableDefinition.h"
 #include "Weapons/EquipmentComponent.h"
+#include "Weapons/IronveilGrenade.h"
 #include "Weapons/IronveilWeapon.h"
 #include "Weapons/WeaponDefinition.h"
 #include "Kismet/GameplayStatics.h"
@@ -36,6 +37,42 @@ namespace
 
 	/** Lets a joining client finish loading before its view is moved onto someone else. */
 	constexpr float LateJoinSpectateDelay = 1.f;
+
+	/** Server: the weapon, the kind of damage and the distance behind a blow, while its causer and its dealer are still there. */
+	void FillEliminationDetail(FEliminationReport& Report, const FDamageResult& Blow)
+	{
+		Report.DamageType = Blow.Spec.DamageType;
+		const AActor* Causer = Blow.Spec.DamageCauser.Get();
+		if (const AIronveilWeapon* Gun = Cast<AIronveilWeapon>(Causer))
+		{
+			Report.Weapon = Gun->GetDefinitionClass();
+		}
+		else if (const AIronveilGrenade* Grenade = Cast<AIronveilGrenade>(Causer))
+		{
+			Report.Weapon = Grenade->GetDefinitionClass();
+		}
+
+		// From where the dealer stands, not where the blow landed: a grenade's thrower, not its blast.
+		const AController* Dealer = Blow.Spec.Instigator.Get();
+		const APawn* From = Dealer ? Dealer->GetPawn() : nullptr;
+		const AActor* VictimBody = Blow.Target.Get();
+		if (From && VictimBody && From != VictimBody)
+		{
+			const int32 Metres = FMath::RoundToInt(FVector::Dist(From->GetActorLocation(), VictimBody->GetActorLocation()) / 100.0);
+			Report.DistanceMetres = static_cast<int16>(FMath::Clamp(Metres, 0, static_cast<int32>(MAX_int16)));
+		}
+	}
+
+	/** "Kestrel09 by Operator with Assault Rifle at 86 m": the log lines the death card is checked against. */
+	FString DescribeEliminationForLog(const FEliminationReport& Report)
+	{
+		const UItemDefinition* Weapon = Report.Weapon ? Report.Weapon.GetDefaultObject() : nullptr;
+		return FString::Printf(TEXT("%s by %s with %s at %d m"),
+			Report.Victim ? *Report.Victim->GetPlayerName() : TEXT("?"),
+			Report.Eliminator ? *Report.Eliminator->GetPlayerName() : TEXT("nobody"),
+			Weapon ? *Weapon->DisplayName.ToString() : *Report.DamageType.ToString(),
+			Report.DistanceMetres);
+	}
 
 	/**
 	 * Bots' callsigns, dealt out in a random order each match: the kill feed and scoreboard read like a lobby of players
@@ -297,6 +334,7 @@ void AIronveilGameMode::HandlePreMatchFinished()
 void AIronveilGameMode::HandleMatchHasStarted()
 {
 	UsedSpawnPoints.Reset();
+	KnockReports.Reset();
 
 	// Super restarts every human player that PlayerCanRestart allows.
 	Super::HandleMatchHasStarted();
@@ -530,6 +568,7 @@ void AIronveilGameMode::RestartPlayer(AController* NewPlayer)
 
 	Participant->SetStatus(EParticipantStatus::Alive);
 	Character->GetHealth()->OnDeath.AddUObject(this, &ThisClass::HandleParticipantDeath, TWeakObjectPtr<AController>(NewPlayer));
+	Character->GetHealth()->OnKnockedDownChanged.AddUObject(this, &ThisClass::HandleKnockedDownChanged, TWeakObjectPtr<AIronveilPlayerState>(Participant));
 }
 
 void AIronveilGameMode::SpawnBots()
@@ -649,7 +688,20 @@ void AIronveilGameMode::HandleKnockdown(const FDamageResult& Result, const AActo
 		Report.Eliminator = KnockerState != VictimState ? KnockerState : nullptr;
 		Report.bHeadshot = Result.IsHeadshot();
 		Report.bKnockdown = true;
+		FillEliminationDetail(Report, Result);
+		KnockReports.Add(VictimState, Report);
+		UE_LOG(LogIronveil, Log, TEXT("Knockdown: %s."), *DescribeEliminationForLog(Report));
 		IronveilGameState->ReportElimination(Report);
+	}
+}
+
+void AIronveilGameMode::HandleKnockedDownChanged(UHealthComponent* Health, bool bKnockedDown, TWeakObjectPtr<AIronveilPlayerState> Participant)
+{
+	// Dying ends the knock-down too, but UHealthComponent::Kill marks the death first, and HandleParticipantDeath still
+	// needs the knock then: only a revive drops it here.
+	if (!bKnockedDown && Health && Health->IsAlive())
+	{
+		KnockReports.Remove(Participant.Get());
 	}
 }
 
@@ -796,21 +848,28 @@ void AIronveilGameMode::HandleParticipantDeath(const FDamageResult& KillingBlow,
 
 	const AController* EliminatorController = KillingBlow.Spec.Instigator.Get();
 	AIronveilPlayerState* EliminatorState = EliminatorController ? EliminatorController->GetPlayerState<AIronveilPlayerState>() : nullptr;
-	if (EliminatorState == VictimState)
-	{
-		EliminatorState = nullptr;
-	}
-	if (EliminatorState)
-	{
-		EliminatorState->AddKill();
-	}
 
+	FEliminationReport Report;
+	Report.Victim = VictimState;
+	Report.Eliminator = EliminatorState != VictimState ? EliminatorState : nullptr;
+	Report.bHeadshot = KillingBlow.IsHeadshot();
+	FillEliminationDetail(Report, KillingBlow);
+	// A bleed-out, the team falling, or the knocker finishing the job is the knock's elimination, with its weapon and
+	// distance. Anyone else's finishing blow takes the credit, as it always has.
+	FEliminationReport Knock;
+	if (KnockReports.RemoveAndCopyValue(VictimState, Knock) && (!Report.Eliminator || Report.Eliminator == Knock.Eliminator))
+	{
+		Knock.bKnockdown = false;
+		Report = Knock;
+	}
+	// The credit follows the name the feed shows.
+	if (Report.Eliminator)
+	{
+		Report.Eliminator->AddKill();
+	}
+	UE_LOG(LogIronveil, Log, TEXT("Elimination: %s."), *DescribeEliminationForLog(Report));
 	if (IronveilGameState)
 	{
-		FEliminationReport Report;
-		Report.Victim = VictimState;
-		Report.Eliminator = EliminatorState;
-		Report.bHeadshot = KillingBlow.IsHeadshot();
 		IronveilGameState->ReportElimination(Report);
 	}
 

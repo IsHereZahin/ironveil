@@ -200,4 +200,5 @@ namespace IronveilIcons
 	inline constexpr TCHAR Check = 0xE5CA;       // check
 	inline constexpr TCHAR Leave = 0xE879;       // exit_to_app
 	inline constexpr TCHAR Distance = 0xE41C;    // straighten (a ruler)
+	inline constexpr TCHAR World = 0xE564;       // terrain (a mountain): the world itself, for falls
 }
