@@ -432,8 +432,9 @@ namespace IronveilMapHilltopsDetail
 		LogPile(Kit, BigPile, EMapMesh::Log, 6, 4, Random);
 		const FMapFrame SmallPile = At(300.f, 400.f, 78.f);
 		LogPile(Kit, SmallPile, EMapMesh::Log2, 5, 3, Random);
-		// Loose logs dragged down from the slope, not yet stacked.
-		for (const FVector& Loose : { FVector(-480.f, 280.f, 25.f), FVector(450.f, -520.f, -30.f), FVector(620.f, 1050.f, 50.f) })
+		// Loose logs dragged down from the slope, not yet stacked, on the yard's level ground (the bank up to the shelter
+		// would leave a log's end in the air).
+		for (const FVector& Loose : { FVector(-480.f, 280.f, 25.f), FVector(450.f, -520.f, -30.f), FVector(-450.f, 700.f, 100.f) })
 		{
 			const FMapFrame Here = At(Loose.X, Loose.Y, Loose.Z);
 			const EMapMesh Kind = Loose.Z > 0.f ? EMapMesh::Log2 : EMapMesh::Log;
@@ -465,7 +466,7 @@ namespace IronveilMapHilltopsDetail
 			}
 			// The firewood split off the rounds, stacked by the chopping block.
 			Kit.Mesh(EMapMesh::WoodStack, At(1000.f, 400.f, 20.f).Transform, EMapCollision::Block, EMapCull::Prop);
-			for (const FVector2D& Stump : { FVector2D(300.f, -1800.f), FVector2D(-700.f, -2600.f) })
+			for (const FVector2D& Stump : { FVector2D(300.f, -1800.f), FVector2D(-800.f, -3800.f) })
 			{
 				const FVector Foot = Ground(Stump.X, Stump.Y) - FVector(0.f, 0.f, 4.f);
 				Kit.Mesh(EMapMesh::Stump, FTransform(FRotator(0.f, Trimmed.FRandRange(0.f, 360.f), 0.f), Foot, FVector(Trimmed.FRandRange(0.9f, 1.2f))), EMapCollision::Block,
@@ -499,11 +500,13 @@ namespace IronveilMapHilltopsDetail
 		Kit.Route(TEXT("Timber Camp: from the yard up the slope into the shelter"), { Ground(0.f, 0.f), Ground(-60.f, 720.f), Ground(800.f, 900.f), Hut.World(FVector(0.f, -330.f, 0.f)),
 			Hut.World(FVector(-180.f, 0.f, 0.f)) });
 		Kit.Route(TEXT("Timber Camp: along the yard between the log piles"), { Ground(-450.f, -120.f), Ground(-100.f, -150.f), Ground(150.f, -20.f), Ground(650.f, -20.f) });
-		// On the map, up its log track from the main road (the showcase has no track).
+		// On the map, up its log track from the main road, along both reaches across the slope, to where it ends in the
+		// yard by the big pile (the showcase has no track).
 		if (Center.Equals(IronveilMapLayout::TimberCampCenter))
 		{
-			Kit.Route(TEXT("Timber Camp: up the log track from the main road into the yard"), { Kit.Geography.GroundAt(FVector2D(1150.0, 1027.0)),
-				Kit.Geography.GroundAt(FVector2D(1184.0, 1031.5)), Kit.Geography.GroundAt(FVector2D(1204.0, 1036.0)), Ground(-100.f, -900.f) });
+			Kit.Route(TEXT("Timber Camp: up the log track from the main road into the yard"), { Kit.Geography.GroundAt(FVector2D(1150.5, 1028.2)),
+				Kit.Geography.GroundAt(FVector2D(1165.0, 1036.0)), Kit.Geography.GroundAt(FVector2D(1189.0, 1046.0)), Kit.Geography.GroundAt(FVector2D(1207.0, 1031.0)),
+				Ground(-100.f, -900.f) });
 		}
 		// The yard and the slope stay clear of the woods and the open ground's cover; the crest's pines are the camp's own.
 		Kit.Reserve(Center + FVector2D(10.0, 12.0), FVector2D(19.0, 20.0), 0.f, 0.5);

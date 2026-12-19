@@ -1731,17 +1731,53 @@ namespace
 	void BuildOldTown(FIronveilMapKit& Kit)
 	{
 		FRandomStream Random(1601);
-		// The covered bazaar first: a 60 x 40 m roof on columns over rows of stalls.
-		const FVector2D Bazaar(1255.0, 1315.0);
+		// The covered bazaar first: a 60 x 36 m roof on columns over rows of stalls, filling its block between the cross
+		// street to the south and the north street, clear of both.
+		const FVector2D Bazaar(1255.0, 1298.5);
 		{
 			const float W = 6000.f;
-			const float D = 4000.f;
-			float Lowest = 0.f;
-			const float Floor = GroundUnder(Kit, Bazaar, FaceSouth, W, D, Lowest) + 20.f;
+			const float D = 3600.f;
+			// Its floor laid on the slope from the ground at the cross street to the ground at the north street, so it
+			// stands a kerb's height over both instead of a step over the lower one. The town's ground rises north (1.1 cm
+			// a metre, as the square's cobbles do), and each street levels the ground beside it to its own surface, a
+			// little under that slope, so the slope between the two is measured rather than assumed. Local +Y is north.
 			const FVector2D World = FGeo::ToWorld2D(Bazaar);
-			const FMapFrame Frame(FVector(World.X, World.Y, Floor), FaceSouth);
+			const FMapFrame Flat(FVector(World, 0.f), FaceSouth);
+			auto GroundBelow = [&](const FVector& Local) { return Kit.Geography.HeightAt(FGeo::FromWorld2D(FVector2D(Flat.World(Local)))); };
+			const float StreetSide = D * 0.5f + 60.f;
+			const float Rise = (GroundBelow(FVector(0.f, StreetSide, 0.f)) - GroundBelow(FVector(0.f, -StreetSide, 0.f))) / (2.f * StreetSide);
+			// The highest and lowest ground under it, measured from that slope through its middle, about every 10 m. Its
+			// floor clears the highest by 10 cm: the ground between is the town's even slope, lower only by the streets.
+			float Floor = -1.0e9f;
+			float Lowest = 1.0e9f;
+			for (int32 Column = 0; Column <= 6; ++Column)
+			{
+				for (int32 Row = 0; Row <= 4; ++Row)
+				{
+					const FVector Local(W * (Column / 6.f - 0.5f), D * (Row / 4.f - 0.5f), 0.f);
+					const float AboveSlope = GroundBelow(Local) - Rise * Local.Y;
+					Floor = FMath::Max(Floor, AboveSlope);
+					Lowest = FMath::Min(Lowest, AboveSlope);
+				}
+			}
+			Floor += 10.f;
+			const FMapFrame Frame(FTransform(FQuat(FRotator(0.f, FaceSouth, 0.f)) * FQuat(FVector::ForwardVector, FMath::Atan(Rise)), FVector(World, Floor)));
 			Kit.Footprint(Bazaar, FVector2D(W, D) / 200.0, FaceSouth, FLinearColor(0.66f, 0.6f, 0.52f));
 			Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, -(Floor - Lowest + 50.f) * 0.5f), FVector(W + 20.f, D + 20.f, Floor - Lowest + 50.f));
+			// How high its floor stands over the street-side ground along its south and north edges, at its corners and middle.
+			float StepSouth = 0.f;
+			float StepNorth = 0.f;
+			for (const float Along : { -0.5f, 0.f, 0.5f })
+			{
+				for (const float Side : { -1.f, 1.f })
+				{
+					const FVector Edge(Along * W, Side * (D * 0.5f + 10.f), 0.f);
+					float& Step = Side < 0.f ? StepSouth : StepNorth;
+					Step = FMath::Max(Step, Frame.World(Edge).Z - GroundBelow(Edge + FVector(0.f, Side * 50.f, 0.f)));
+				}
+			}
+			UE_LOG(LogIronveilContent, Display, TEXT("Old Town's bazaar: its floor stands at most %.0f cm over the ground at the cross street, %.0f cm at the north street."),
+				StepSouth, StepNorth);
 			// Columns about 10 m apart: enough to carry the roof without a forest of them.
 			TArray<FBox2D> Taken;
 			for (int32 ColumnX = 0; ColumnX <= 6; ++ColumnX)
@@ -1757,7 +1793,7 @@ namespace
 			// A stair up to the roof between two rows of columns, railed both sides; the roof is open over its upper
 			// part (where a head would meet the slab), with a railing round the opening and the top left clear.
 			constexpr float Roof = 740.f;
-			constexpr float StairY = 1450.f;
+			const float StairY = D * 0.5f - 100.f - (D - 200.f) / 8.f;
 			constexpr float StairX = 1600.f;
 			constexpr float StairWide = 180.f;
 			const float Run = StairRun(Roof);
@@ -1778,6 +1814,9 @@ namespace
 			Kit.Box(Frame, EMapSurface::PlasterOchre, FVector(-W * 0.5f, 0.f, 770.f), FVector(30.f, D, 60.f));
 			Kit.Box(Frame, EMapSurface::PlasterOchre, FVector(W * 0.5f, 0.f, 770.f), FVector(30.f, D, 60.f));
 			const EMapSurface Canvas[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::CanvasYellow };
+			// A gangway from street to street down the bay east of the middle columns, where no stall stands.
+			const float GangwayX = -(W - 200.f) / 12.f;
+			constexpr float GangwayHalf = 100.f;
 			// Stalls left behind, some gone: each its own length, height and awning.
 			for (float Y = -D * 0.25f; Y < D * 0.3f; Y += D * 0.5f)
 			{
@@ -1790,6 +1829,10 @@ namespace
 					const float Length = Random.FRandRange(260.f, 460.f);
 					const float Height = Random.FRandRange(80.f, 110.f);
 					const float Shift = Random.FRandRange(-150.f, 150.f);
+					if (FMath::Abs(X + Shift - GangwayX) < Length * 0.5f + GangwayHalf)
+					{
+						continue;
+					}
 					Kit.Box(Frame, Random.FRand() < 0.5f ? EMapSurface::Wood : EMapSurface::WoodDark, FVector(X + Shift, Y, Height * 0.5f), FVector(Length, 140.f, Height), FQuat::Identity,
 						EMapCollision::Block, EMapCull::Prop);
 					Taken.Add(FBox2D(FVector2D(X + Shift - Length * 0.5f, Y - 70.f), FVector2D(X + Shift + Length * 0.5f, Y + 70.f)));
@@ -1814,6 +1857,11 @@ namespace
 					}
 				}
 			}
+			// The walk through it: off the cross street, up the gangway and out onto the north street.
+			const double GangwayDesignX = Bazaar.X - GangwayX / 100.0;
+			Kit.Route(TEXT("Bazaar: through the hall from the cross street to the north street"), { Kit.Geography.GroundAt(FVector2D(GangwayDesignX, Bazaar.Y - D / 200.0 - 3.5)),
+				Frame.World(FVector(GangwayX, -D * 0.5f + 150.f, 0.f)), Frame.World(FVector(GangwayX, D * 0.5f - 150.f, 0.f)),
+				Kit.Geography.GroundAt(FVector2D(GangwayDesignX, Bazaar.Y + D / 200.0 + 4.0)) });
 		}
 
 		// A compact old town on a grid of streets inside a ring street (paved roads, FIronveilMapGeography): the cobbled

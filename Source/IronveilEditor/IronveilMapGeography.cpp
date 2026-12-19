@@ -1135,10 +1135,11 @@ void FIronveilMapGeography::BuildRoads()
 	//   (It climbs along the foot of the tea gardens' slope, and comes in at the gate straight along the avenue.)
 	AddRoad({ { 955.0, 1045.0 }, { 958.0, 1100.0 }, { 960.0, 1160.0 }, { 961.0, 1188.0 }, { 957.0, 1203.0 }, { 946.0, 1205.0 }, { 880.0, 1205.0 }, { 791.0, 1205.0 } },
 		5.5, EKind::Local).End.Kind = EEnd::Pad;
-	//   The timber camp's log track: earth, off the main road where it turns south over the shoulder, up the slope to
-	//   the foot of the camp's yard, where the lorries load (IronveilMapHilltops). It stops short of the yard's levelled
-	//   ground, so its own grade does not pull the yard down.
-	AddRoad({ { 1143.5, 1024.5 }, { 1162.0, 1030.0 }, { 1184.0, 1031.5 }, { 1204.0, 1036.0 }, { 1213.0, 1037.5 } }, 3.5, EKind::Track);
+	//   The timber camp's log track: earth, off the main road where it turns south over the shoulder, up the slope in
+	//   two reaches across it, north-east and then back south-east (straight up, the slope is steeper than a track
+	//   climbs), and into the camp's yard by the big log pile, where the lorries load (IronveilMapHilltops). The yard is
+	//   a terrace cut into the shoulder (its levelled ground below), so the track ends on it level.
+	AddRoad({ { 1143.5, 1024.5 }, { 1165.0, 1036.0 }, { 1190.0, 1047.0 }, { 1207.0, 1030.0 }, { 1225.0, 1039.5 } }, 3.5, EKind::Track).End.Kind = EEnd::Pad;
 	//   Redbrick Lane's street: off the main road opposite Old Town (clear of its cross streets), up the ridge's flank
 	//   along the slope, past the hamlet's houses (IronveilMapCompounds), to the store's forecourt where it ends.
 	AddRoad({ { 1111.0, 694.0 }, { 1132.0, 696.0 }, { 1155.0, 703.0 }, { 1176.0, 716.0 }, { 1192.0, 731.0 }, { 1202.0, 746.0 }, { 1205.0, 758.0 } }, 4.5, EKind::Street,
@@ -1183,9 +1184,11 @@ void FIronveilMapGeography::BuildRoads()
 		// The hilltops (IronveilMapHilltops): the relay station's yard on Signal Hill, the gun post on Lookout Hill.
 		{ IronveilMapLayout::SignalHillCenter, { 23.0, 18.0 }, NaturalLevel, 12.0, 0.25f },
 		{ IronveilMapLayout::LookoutHillCenter, { 13.0, 11.0 }, NaturalLevel, 10.0, 0.3f },
-		// The timber camp's yard, trodden bare round its log piles, and the level pad its shelter stands on.
-		{ IronveilMapLayout::TimberCampCenter, { 12.0, 9.0 }, NaturalLevel, 10.0, 0.6f },
-		{ IronveilMapLayout::TimberCampShelter, { 4.0, 3.5 }, NaturalLevel, 6.0, 0.3f },
+		// The timber camp's yard, trodden bare round its log piles: a terrace cut into the shoulder a metre under the land
+		// on its west edge, where the log track comes in, so the track climbs to it within a track's grade; and the level
+		// pad its shelter stands on, nearly 4 m above the yard's corner beside it, its banks long enough to walk up.
+		{ IronveilMapLayout::TimberCampCenter, { 12.0, 9.0 }, NaturalLevel, 10.0, 0.6f, FVector2D::ZeroVector, FVector2D(-12.0, 0.0), 100.f },
+		{ IronveilMapLayout::TimberCampShelter, { 4.0, 3.5 }, NaturalLevel, 10.0, 0.3f },
 		{ { 924.0, 969.0 }, { 22.0, 18.0 }, NaturalLevel, 14.0 },
 		{ { 1140.0, 750.0 }, { 18.0, 15.0 }, NaturalLevel, 12.0 },
 		// Redbrick Lane's terraces cut into the ridge's flank (IronveilMapCompounds), their yards trodden: the brick
