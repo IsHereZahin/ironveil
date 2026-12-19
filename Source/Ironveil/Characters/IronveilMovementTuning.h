@@ -57,7 +57,10 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Jump", meta = (ClampMin = "1.0", ClampMax = "3.0"))
 	float FallGravityScale = 1.2f;
 
-	/** How much of the ground acceleration steers in the air. */
+	/**
+	 * How much of RunAcceleration steers in the air. 0.18 x 3400 is about 612 cm/s^2, the same air steering as before
+	 * the ground acceleration was raised (0.3 x 2048), so a jump still commits the player to its direction.
+	 */
 	UPROPERTY(config, EditAnywhere, Category = "Jump", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float AirControl = 0.3f;
+	float AirControl = 0.18f;
 };

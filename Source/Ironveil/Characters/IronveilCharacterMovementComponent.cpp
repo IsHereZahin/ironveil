@@ -152,17 +152,31 @@ UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 
 float UIronveilCharacterMovementComponent::GetMaxAcceleration() const
 {
-	if (IsProne())
+	// Never from the speed: the engine reads the stick's push as |Acceleration| / this, and combines a client's saved
+	// moves that differ only in |Acceleration|. A combined move replays from the first move's speed, so a speed-based
+	// value would turn a full push into a quarter push (and brake the body) as the sprint passes run speed.
+	return IsProne() ? ProneAcceleration : Super::GetMaxAcceleration();
+}
+
+void UIronveilCharacterMovementComponent::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
+{
+	const float OldSpeed2D = Velocity.Size2D();
+	Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
+
+	// The sprint builds up from run speed at SprintRampAcceleration: above run speed the speed grows by at most that
+	// much a second, whatever the frame rate, from the move's own state alone (so the server's replay matches).
+	if (!IsSprinting())
 	{
-		return ProneAcceleration;
+		return;
 	}
-	// Full acceleration up to run speed, then the sprint's own build-up. Just under run speed counts as at it, so the
-	// frame that reaches it never hands the sprint a full-acceleration jump.
-	if (IsSprinting() && Velocity.SizeSquared2D() >= FMath::Square(MaxWalkSpeed - 1.f))
+	const float Speed2D = Velocity.Size2D();
+	const float RampedSpeed2D = FMath::Max(OldSpeed2D, MaxWalkSpeed) + SprintRampAcceleration * DeltaTime;
+	if (Speed2D > RampedSpeed2D)
 	{
-		return SprintRampAcceleration;
+		const float Scale = RampedSpeed2D / Speed2D;
+		Velocity.X *= Scale;
+		Velocity.Y *= Scale;
 	}
-	return Super::GetMaxAcceleration();
 }
 
 float UIronveilCharacterMovementComponent::GetGravityZ() const
@@ -459,17 +473,25 @@ void UIronveilCharacterMovementComponent::OnMovementModeChanged(EMovementMode Pr
 	{
 		Vault.bTuck = false;
 	}
+	// Off the ground (a jump, a ledge, the end of a vault): the fall is measured from here, or from wherever the body
+	// rises to after it.
+	if (IsFalling() && PreviousMovementMode != MOVE_Falling && UpdatedComponent)
+	{
+		FallTopZ = UpdatedComponent->GetComponentLocation().Z;
+	}
 }
 
 void UIronveilCharacterMovementComponent::ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations)
 {
 #if !UE_BUILD_SHIPPING
-	// MoveLog|land|impactSpeed|fallHeight|tier. The speed it hits the ground at gives the height it fell, under the
-	// gravity it fell with; Super clears that speed.
+	// MoveLog|land|impactSpeed|fallHeight|tier. The height is how far the body came down from the top of its fall, so it
+	// is the same at any frame rate. The impact speed is the move's: it includes the gravity of the whole last substep,
+	// past the moment of touching down, so it reads up to 1.2 g x dt high (about 20 cm/s at 60 fps, 39 at 30). Super
+	// clears it.
 	if (ShouldLogMove())
 	{
 		const float ImpactSpeed = FMath::Max(-Velocity.Z, 0.f);
-		const float FallHeight = FMath::Square(ImpactSpeed) / (2.f * FMath::Max(-GetGravityZ(), 1.f));
+		const float FallHeight = FMath::Max(FallTopZ - UpdatedComponent->GetComponentLocation().Z, 0.f);
 		const ELandingTier Tier = GetLandingTier(FallHeight);
 		UE_LOG(LogIronveil, Log, TEXT("MoveLog|land|%.1f|%.1f|%s"), ImpactSpeed, FallHeight,
 			Tier == ELandingTier::Soft ? TEXT("soft") : (Tier == ELandingTier::Medium ? TEXT("medium") : TEXT("hard")));
@@ -481,6 +503,10 @@ void UIronveilCharacterMovementComponent::ProcessLanded(const FHitResult& Hit, f
 void UIronveilCharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+	if (IsFalling())
+	{
+		FallTopZ = FMath::Max(FallTopZ, UpdatedComponent->GetComponentLocation().Z);
+	}
 #if !UE_BUILD_SHIPPING
 	if (ShouldLogMove())
 	{

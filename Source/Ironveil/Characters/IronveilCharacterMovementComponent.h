@@ -30,8 +30,10 @@ public:
 	UIronveilCharacterMovementComponent();
 
 	virtual float GetMaxSpeed() const override;
-	/** Full acceleration up to run speed; the sprint above it builds more gently, and so does lying down. */
+	/** Full acceleration in every stance but prone, which builds more gently. Never depends on the speed (see the cpp). */
 	virtual float GetMaxAcceleration() const override;
+	/** The engine's, then the sprint's build-up above run speed (SprintRampAcceleration). */
+	virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
 	/** Stronger on the way down (FallGravityScale). A pure function of the move's own state, so replays match. */
 	virtual float GetGravityZ() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
@@ -98,7 +100,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float ProneSpeed;
 
-	/** From run speed up to sprint speed. */
+	/** From run speed up to sprint speed, at any frame rate (see CalcVelocity). */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "1.0", Units = "cm/s^2"))
 	float SprintRampAcceleration;
 
@@ -192,6 +194,12 @@ private:
 	bool bWantsToProne = false;
 
 	FVaultState Vault;
+
+	/**
+	 * The highest the body (the capsule's centre) has been since it left the ground: a fall's height is measured from
+	 * here to where it lands, so it does not depend on the frame rate, and a mid-air crouch does not move it.
+	 */
+	float FallTopZ = 0.f;
 
 	/** The map's info, looked up once (its water level). */
 	mutable TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
