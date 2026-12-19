@@ -111,8 +111,11 @@ namespace
 		return FText::FromString(UWorld::RemovePIEPrefix(World->GetMapName()));
 	}
 
-	/** The results wait this long at most for a placement that replicates after the match state, before the grant. */
-	constexpr double RewardSettleSeconds = 1.0;
+	/**
+	 * The results wait this long at most for a placement that replicates after the match state, before the grant. The
+	 * engine sends a PlayerState once a second, so this leaves a second more for a slow or lossy link.
+	 */
+	constexpr double RewardSettleSeconds = 2.0;
 
 	bool IsFallReport(const FEliminationReport& Report)
 	{
@@ -1662,9 +1665,11 @@ void AIronveilHUD::ShowResults()
 	Results.Eliminations = Participant ? Participant->GetKills() : 0;
 	Results.bEliminated = Participant && Participant->GetStatus() == EParticipantStatus::Eliminated;
 	Results.SurvivedSeconds = OwnDeath.IsSet() ? OwnDeath->SurvivedSeconds : (GameState ? GameState->ElapsedTime : 0);
-	// A free-roam walk (the asset showcase) is not a match.
+	// A free-roam walk (the asset showcase) is not a match. Only a finished match pays: this screen also shows while a
+	// restart travels (LeavingMap) or a match aborts, before anyone has won. Rewards already paid stay through the travel.
 	const FIronveilPlayableMap* Playable = FindPlayableMap(GetWorld());
-	Results.bEarnsRewards = Results.bParticipant && !(Playable && Playable->bFreeRoam);
+	const bool bMatchFinished = GameState && GameState->GetMatchState() == MatchState::WaitingPostMatch;
+	Results.bEarnsRewards = Results.bParticipant && !(Playable && Playable->bFreeRoam) && (bMatchFinished || GrantedRewards.IsSet());
 	if (OverlayWidget->GetMode() != EMatchOverlayMode::Results)
 	{
 		ResultsOpenedAt = GetWorld()->GetRealTimeSeconds();
@@ -1691,8 +1696,11 @@ void AIronveilHUD::ShowResults()
 void AIronveilHUD::GrantMatchRewards(const FMatchResultsView& Results)
 {
 	// Once a match: the results rebuild as late data arrives. The placement prices a line, so the grant waits for it,
-	// but never long: a draw, or a co-op survivor on no winning side, has none to wait for.
-	const bool bPlacementSettled = Results.Placement > 0 || Results.bDraw || GetWorld()->GetRealTimeSeconds() - ResultsOpenedAt >= RewardSettleSeconds;
+	// but never long. Only a teams draw places nobody; elsewhere the fallen are placed when they fall and the survivors
+	// when the match ends (a free-for-all draw ranks them too), which a client can learn a second after the result.
+	const AIronveilGameState* GameState = BoundGameState.Get();
+	const bool bTeamsDraw = Results.bDraw && GameState && GameState->GetTeamMode() == EIronveilTeamMode::Teams;
+	const bool bPlacementSettled = Results.Placement > 0 || bTeamsDraw || GetWorld()->GetRealTimeSeconds() - ResultsOpenedAt >= RewardSettleSeconds;
 	if (GrantedRewards.IsSet() || !Results.bEarnsRewards || !bPlacementSettled)
 	{
 		return;
