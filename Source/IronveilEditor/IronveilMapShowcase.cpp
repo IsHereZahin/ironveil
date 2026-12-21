@@ -2,6 +2,7 @@
 
 #include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
+#include "IronveilMapBarriers.h"
 #include "IronveilMapCompounds.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapHilltops.h"
@@ -301,6 +302,7 @@ FIronveilShowcaseList IronveilMapShowcase::Items()
 	IronveilMapQuarry::AddShowcaseItems(Out);
 	IronveilMapRiver::AddShowcaseItems(Out);
 	IronveilMapHilltops::AddShowcaseItems(Out);
+	IronveilMapBarriers::AddShowcaseItems(Out);
 	AddPlants(Out);
 	AddLoot(Out);
 	return Out;

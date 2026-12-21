@@ -2,6 +2,7 @@
 #include "IronveilMapShowcase.h"
 
 #include "IronveilEditorAssets.h"
+#include "IronveilMapBarriers.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouses.h"
@@ -103,45 +104,49 @@ namespace IronveilMapCompoundsDetail
 	}
 
 	/**
-	 * A low yard wall round a compound (local half sizes in metres), waist high so it can be vaulted and shot over:
-	 * the way in on the front (local -Y), a gap in one side and one at the back where the farm folk cut through, and a
-	 * few stretches fallen, so it can be walked into from more than one side.
+	 * A farmstead's yard fence of grey boards (local half sizes in metres), chest high so it can be vaulted and shot
+	 * over: the way in on the front (local -Y), a gap in one side and one at the back where the farm folk cut through,
+	 * and the odd stretch fallen, so it can be walked into from more than one side.
 	 */
-	void YardWall(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, double HalfX, double HalfY, EMapSurface Look, FRandomStream& Random, double BackGapX = 0.0)
+	void FencedYard(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, double HalfX, double HalfY, FRandomStream& Random, double BackGapX = 0.0)
 	{
-		constexpr double Piece = 3.0;
-		auto Run = [&](const FVector2D& From, const FVector2D& To, double GapAt, double GapWidth)
-		{
-			const double Length = FVector2D::Distance(From, To);
-			const FVector2D Along = (To - From) / Length;
-			const float RunYaw = FMath::RadiansToDegrees(FMath::Atan2(Along.X, Along.Y));
-			for (double S = 0.0; S + 0.1 < Length; S += Piece)
-			{
-				const double Mid = S + Piece * 0.5;
-				if ((GapWidth > 0.0 && FMath::Abs(Mid - Length * GapAt) < GapWidth * 0.5) || Random.FRand() < 0.12f)
-				{
-					continue;
-				}
-				const FVector2D P = From + Along * Mid;
-				if (Kit.Geography.RoadDistance(P) < 1.0)
-				{
-					continue;
-				}
-				const float Height = Random.FRandRange(85.f, 115.f);
-				const FMapFrame Frame(Kit.Geography.GroundAt(P, -10.f), RunYaw);
-				Kit.Box(Frame, Look, FVector(0.f, 0.f, Height * 0.5f), FVector(Piece * 100.f + 2.f, 24.f, Height + 10.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			}
-		};
+		using IronveilMapBarriers::ERun;
 		const FVector2D A = LocalPoint(Center, Yaw, -HalfX, -HalfY);
 		const FVector2D B = LocalPoint(Center, Yaw, HalfX, -HalfY);
 		const FVector2D C = LocalPoint(Center, Yaw, HalfX, HalfY);
 		const FVector2D D = LocalPoint(Center, Yaw, -HalfX, HalfY);
-		Run(A, B, 0.5, 6.0);
-		Run(B, C, Random.FRandRange(0.35f, 0.65f), 4.0);
+		const int32 Seed = Random.RandHelper(1 << 20);
+		constexpr float Fallen = 0.05f;
+		IronveilMapBarriers::Run(Kit, ERun::BoardFence, A, B, { { HalfX, 6.0 } }, Seed, false, Fallen);
+		IronveilMapBarriers::Run(Kit, ERun::BoardFence, B, C, { { 2.0 * HalfY * Random.FRandRange(0.35f, 0.65f), 4.0 } }, Seed + 1, false, Fallen);
 		// Behind the house (BackGapX metres along local X), wide enough for its back door wherever along the back it is,
-		// so the door never opens on to the wall (12 m between the pieces' middles, 9 m clear at the least).
-		Run(C, D, (HalfX - BackGapX) / (2.0 * HalfX), 12.0);
-		Run(D, A, 0.5, 0.0);
+		// so the door never opens on to the fence (12 m clear).
+		IronveilMapBarriers::Run(Kit, ERun::BoardFence, C, D, { { HalfX - BackGapX, 12.0 } }, Seed + 2, false, Fallen);
+		IronveilMapBarriers::Run(Kit, ERun::BoardFence, D, A, {}, Seed + 3, false, Fallen);
+	}
+
+	/** Whether a greenhouse tunnel fits at Center turned by Yaw: free of everything built, off the roads, dry and near level. */
+	bool GreenhouseFits(const FIronveilMapKit& Kit, const FVector2D& Center, float Yaw)
+	{
+		const double HalfX = IronveilMapBarriers::GreenhouseLength / 200.0 + 1.5;
+		const double HalfY = IronveilMapBarriers::GreenhouseRadius / 100.0 + 1.5;
+		float Lowest = TNumericLimits<float>::Max();
+		float Highest = TNumericLimits<float>::Lowest();
+		for (const double X : { -HalfX, 0.0, HalfX })
+		{
+			for (const double Y : { -HalfY, 0.0, HalfY })
+			{
+				const FVector2D P = LocalPoint(Center, Yaw, X, Y);
+				if (!Kit.IsFree(P, 1.0) || Kit.Geography.RoadDistance(P) < 3.0 || Kit.Geography.IsWater(P, 40.f))
+				{
+					return false;
+				}
+				const float Height = Kit.Geography.HeightAt(P);
+				Lowest = FMath::Min(Lowest, Height);
+				Highest = FMath::Max(Highest, Height);
+			}
+		}
+		return Highest - Lowest < 120.f;
 	}
 
 	/**
@@ -245,30 +250,15 @@ namespace IronveilMapCompoundsDetail
 	 * A farmstead: the house at the back of its yard, a cattle shed or a barn to one side, haystacks, a tube well, a
 	 * waist-high yard wall with its gap toward the track, and a grove round it all. Its front (local -Y) faces Yaw.
 	 */
-	void Farmstead(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, EHouseDesign Design, bool bBarn, EMapSurface WallLook, int32 Seed)
+	void Farmstead(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, EHouseDesign Design, bool bBarn, int32 Seed)
 	{
 		FRandomStream Random(Seed);
 		const FVector2D Half = IronveilMapHouses::HalfSize(Design);
 		IronveilMapHouses::Build(Kit, Design, LocalPoint(Center, Yaw, -15.0 + Half.X * 0.5, 16.0 - Half.Y), Yaw, ELootTier::Basic, Seed, /*bGarden*/ false);
 		if (bBarn)
 		{
-			FBuildingSpec Barn;
-			Barn.Center = LocalPoint(Center, Yaw, 13.0, 9.0);
-			Barn.Yaw = Yaw + 90.f;
-			Barn.Width = 1100.f;
-			Barn.Depth = 800.f;
-			Barn.FloorHeight = 460.f;
-			Barn.Wall = Random.FRand() < 0.5f ? EMapSurface::WoodDark : EMapSurface::TinRust;
-			Barn.Trim = EMapSurface::Wood;
-			Barn.Roof = EMapSurface::TinGrey;
-			Barn.RoofKind = FBuildingSpec::ERoof::Gable;
-			Barn.Loot = ELootTier::Basic;
-			Barn.LootTheme = ELootTheme::Residential;
-			Barn.Seed = Seed + 1;
-			Barn.MapColor = FLinearColor(0.6f, 0.45f, 0.32f);
-			Barn.Plan = FBuildingSpec::EPlan::Open;
-			Barn.Use = FBuildingSpec::EUse::Store;
-			Building(Kit, Barn);
+			// The farm's store: an arched corrugated hut, a door to the yard and one to the field behind.
+			IronveilMapBarriers::ArchHut(Kit, LocalPoint(Center, Yaw, 13.0, 9.0), Yaw + 90.f, Seed + 1);
 		}
 		else
 		{
@@ -277,7 +267,18 @@ namespace IronveilMapCompoundsDetail
 		}
 		Haystacks(Kit, LocalPoint(Center, Yaw, 6.0, -12.0), Random);
 		TubeWell(Kit, Kit.Geography.GroundAt(LocalPoint(Center, Yaw, -2.0, -6.0)));
-		YardWall(Kit, Center, Yaw, 22.0, 18.0, WallLook, Random, -15.0 + Half.X * 0.5);
+		FencedYard(Kit, Center, Yaw, 22.0, 18.0, Random, -15.0 + Half.X * 0.5);
+		// A greenhouse tunnel outside the fence where the ground is free: behind the farm, or else in front of it to one
+		// side, clear of the way in at the front's middle.
+		for (const FVector2D Local : { FVector2D(-4.0, 27.0), FVector2D(-13.0, -27.0), FVector2D(13.0, -27.0) })
+		{
+			const FVector2D Spot = LocalPoint(Center, Yaw, Local.X, Local.Y);
+			if (GreenhouseFits(Kit, Spot, Yaw))
+			{
+				IronveilMapBarriers::Greenhouse(Kit, Spot, Yaw, Seed + 5);
+				break;
+			}
+		}
 		Grove(Kit, Center, 27.0, 4, Random);
 	}
 
@@ -769,8 +770,8 @@ void IronveilMapCompounds::Build(FIronveilMapKit& Kit)
 		BridgeMarket(Kit);
 	}
 	// Two farmsteads, each its own house design and wall, the yard's way in facing the track to it.
-	Farmstead(Kit, FVector2D(630.0, 1295.0), ToSouth, EHouseDesign::Farmhouse, false, EMapSurface::BrickOld, 8701);
-	Farmstead(Kit, FVector2D(1100.0, 1010.0), ToWest, EHouseDesign::BarnHouse, true, EMapSurface::PlasterWhite, 8704);
+	Farmstead(Kit, FVector2D(630.0, 1295.0), ToSouth, EHouseDesign::Farmhouse, false, 8701);
+	Farmstead(Kit, FVector2D(1100.0, 1010.0), ToWest, EHouseDesign::BarnHouse, true, 8704);
 	{
 		// On the west island's bank, its ghat down into the river.
 		const FShift Shift(FVector2D(-306.5, 131.0));
@@ -809,10 +810,10 @@ void IronveilMapCompounds::AddShowcaseItems(FIronveilShowcaseList& Out)
 {
 	using namespace IronveilMapCompoundsDetail;
 	using IronveilMapShowcase::FaceWalk;
-	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Farm yard wall"), FVector2D(24.0, 18.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	Out.Add({ TEXT("Stairs, railings, walls and fences"), TEXT("Farm yard board fence"), FVector2D(24.0, 18.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		FRandomStream Random(6302);
-		YardWall(Kit, Center, FaceWalk, 11.0, 8.0, EMapSurface::BrickOld, Random);
+		FencedYard(Kit, Center, FaceWalk, 11.0, 8.0, Random);
 	} });
 	Out.Add({ TEXT("Sheds and huts"), TEXT("Fuel station canopy and pumps"), FVector2D(16.0, 11.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{

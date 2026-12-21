@@ -106,6 +106,16 @@ enum class EMapSurface : uint8
 	MudPlaster,
 	/** Red clay pavers in herringbone, sand in the joints: a town garden's paths and terrace. */
 	Pavers,
+	/**
+	 * The temperate countryside's (2026-12-21): weathered grey boards for fences, galvanised steel for posts and arched
+	 * huts, a greenhouse's white film, a roller door's horizontal slats, and pale cast concrete for precast walls and
+	 * barriers (smooth, where Concrete's weathered photograph reads as rock).
+	 */
+	BoardGrey,
+	Galvanised,
+	Film,
+	Shutter,
+	Precast,
 	Count
 };
 
@@ -333,6 +343,18 @@ enum class EMapMesh : uint8
 	Fir,
 	TallPine,
 	Snag,
+	/**
+	 * The temperate countryside's walls, fences and huts (IronveilMapBarriers): a board fence section (2 m), a precast
+	 * concrete wall section (3 m) and the razor wire along its top, a chain-link section (3 m), a jersey barrier (3 m),
+	 * the arched corrugated hut (12 x 7.6 m) and the greenhouse tunnel (15 x 6 m).
+	 */
+	FenceBoard,
+	PrecastWall,
+	RazorWire,
+	ChainLink,
+	JerseyBarrier,
+	ArchHut,
+	Greenhouse,
 	Count
 };
 
@@ -379,6 +401,8 @@ namespace IronveilMapArt
 		TMap<EMapSurface, UMaterialInterface*> TinSheets;
 		/** The sky's cloud dome (SM_BD_CloudDome): drawn cumulus over the whole map and out toward the horizon. */
 		UStaticMesh* CloudDome = nullptr;
+		/** M_BD_ChainLink: galvanised wire in a diamond mesh, masked and two-sided, along a mesh's UVs. */
+		UMaterialInterface* ChainLink = nullptr;
 
 		UMaterialInterface* Surface(EMapSurface Look) const { return Surfaces[static_cast<int32>(Look)]; }
 		UStaticMesh* Mesh(EMapMesh Kind) const { return Meshes[static_cast<int32>(Kind)]; }

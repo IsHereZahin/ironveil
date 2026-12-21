@@ -5,6 +5,7 @@
 #include "IronveilEditorAssets.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
+#include "IronveilMapBarriers.h"
 #include "IronveilMapHouseParts.h"
 #include "IronveilMapLayout.h"
 #include "IronveilMapMaterialGraph.h"
@@ -635,6 +636,44 @@ namespace
 		return Mix(Paint, FLinearColor(0.32f, 0.16f, 0.07f) * Shade, Stain);
 	}
 
+	/** 1 m: a roller door's slats, the tin's waves turned to run across it, so on a wall they lie level. */
+	FLinearColor ShutterPixel(float U, float V)
+	{
+		return TinPixel(V, U);
+	}
+
+	/** 1.2 m: pine boards weathered silver-grey, the grain in fine streaks up them, a little brown left in places. */
+	FLinearColor WeatheredWoodPixel(float U, float V)
+	{
+		const float Grain = StreakNoise(U, V, 48, 3, 821);
+		const float Fine = StreakNoise(U, V, 160, 5, 822);
+		const float Warm = TileFbm(U, V, 3, 3, 823);
+		const float Shade = 0.74f + 0.18f * Grain + 0.1f * Fine;
+		return Mix(FLinearColor(0.6f, 0.59f, 0.56f), FLinearColor(0.58f, 0.5f, 0.4f), FMath::SmoothStep(0.55f, 0.8f, Warm) * 0.5f) * Shade;
+	}
+
+	/**
+	 * 40 cm: galvanised chain-link, six diamonds across, the wire in its alpha (the mask) and a little brighter where it
+	 * catches the light at the crossings.
+	 */
+	FLinearColor ChainLinkPixel(float U, float V)
+	{
+		constexpr float Diamonds = 6.f;
+		constexpr float Wire = 0.055f;
+		float Mask = 0.f;
+		float Light = 0.f;
+		for (const float Turn : { 1.f, -1.f })
+		{
+			const float Along = (U + Turn * V) * Diamonds;
+			const float Off = FMath::Abs(Along - FMath::RoundToFloat(Along));
+			const float Strand = 1.f - FMath::SmoothStep(Wire * 0.55f, Wire, Off);
+			Mask = FMath::Max(Mask, Strand);
+			Light += Strand * 0.5f;
+		}
+		const float Shade = 0.72f + 0.2f * FMath::Min(Light, 1.f) + 0.08f * TileNoise(U * 24.f, V * 24.f, 24, 811);
+		return FLinearColor(Shade, Shade, Shade * 1.02f, Mask);
+	}
+
 	/** 4 m: a ship's steel, its dark paint mostly rusted through, streaked downward. */
 	FLinearColor RustPixel(float U, float V)
 	{
@@ -1072,6 +1111,32 @@ namespace
 		Graph.Output(Graph.Mul(Graph.Mul({ Near.Expression, 4 }, Spread), { Graph.VertexColor().Expression, 4 }), MP_Opacity);
 		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * M_BD_ChainLink: the wire pattern along the mesh's UVs, masked and two-sided, galvanised (a dull metal), so a run
+	 * of chain-link stops players but not eyes or shots.
+	 */
+	UMaterial* MakeChainLinkMaterial(UTexture2D* Pattern)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_ChainLink"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		UseOnInstances(Material);
+		Material->BlendMode = BLEND_Masked;
+		Material->TwoSided = true;
+		Material->OpacityMaskClipValue = 0.4f;
+		FGraph Graph(*Material);
+		const FPin Wire = Graph.Texture(Pattern, Graph.TexCoord(0));
+		Graph.Output(Graph.Mul(Wire, Graph.Color(FLinearColor(0.62f, 0.64f, 0.66f))), MP_BaseColor);
+		// Boosted, so the wire still shows where the mips have blurred it to a pixel; far off, where it averages out to a
+		// fifth, it drops away and the fence leaves the view clear.
+		Graph.Output(Graph.Saturate(Graph.Mul({ Wire.Expression, 4 }, Graph.Scalar(1.6f))), MP_OpacityMask);
+		Graph.Output(Graph.Scalar(0.55f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.6f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
 	}
 
@@ -2231,6 +2296,19 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	{
 		return false;
 	}
+	UTexture2D* ChainLinkWire = SaveTexture(TEXT("T_BD_ChainLink"), 256, Draw(256, ChainLinkPixel), true, false, true);
+	UMaterial* ChainLink = ChainLinkWire ? MakeChainLinkMaterial(ChainLinkWire) : nullptr;
+	Out.ChainLink = ChainLink;
+	if (!Out.ChainLink)
+	{
+		return false;
+	}
+	UTexture2D* Shutter = SaveTexture(TEXT("T_BD_Shutter"), Size, Draw(Size, ShutterPixel), true, false, true);
+	UTexture2D* WeatheredWood = SaveTexture(TEXT("T_BD_WeatheredWood"), Size, Draw(Size, WeatheredWoodPixel), true, false, true);
+	if (!Shutter || !WeatheredWood)
+	{
+		return false;
+	}
 
 	const FSurfaceLook Looks[] = {
 		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.3f, 1.0f, 0.88f), 80.f, 0.88f, 0.f },
@@ -2308,6 +2386,13 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::MudPlaster, TEXT("MudPlaster"), MudPlaster, FLinearColor::White, 200.f, 0.95f, 0.f },
 		// The town garden's herringbone pavers, drawn in their own reds.
 		{ EMapSurface::Pavers, TEXT("Pavers"), Pavers, FLinearColor::White, 160.f, 0.85f, 0.f },
+		// The temperate countryside's (2026-12-21): pine boards weathered silver-grey, galvanised steel (lighter and duller
+		// than Metal, its zinc gone matt), a greenhouse's milky film (short of full white, as the plasters are) and a roller door's slats.
+		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.95f, 0.95f, 0.95f), 120.f, 0.9f, 0.f },
+		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.7f, 0.72f, 0.74f), 300.f, 0.5f, 0.25f },
+		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.78f, 0.79f, 0.77f), 300.f, 0.45f, 0.f },
+		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.68f, 0.7f, 0.72f), 100.f, 0.5f, 0.45f },
+		{ EMapSurface::Precast, TEXT("Precast"), PhotoConcrete, FLinearColor(0.9f, 0.9f, 0.87f), 250.f, 0.85f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)
@@ -2574,5 +2659,6 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	}
 	bOk &= IronveilMapProps::Build(Out);
 	bOk &= IronveilMapHouseParts::Build(Out);
+	bOk &= IronveilMapBarriers::Build(Out);
 	return bOk;
 }

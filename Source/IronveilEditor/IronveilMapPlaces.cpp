@@ -3,6 +3,7 @@
 
 #include "Engine/StaticMesh.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilMapBarriers.h"
 #include "IronveilMapCompounds.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
@@ -117,6 +118,20 @@ namespace
 		const TArray<FMapOpening> High = { { W * 0.25f, 300.f, H - 300.f, H - 120.f, false }, { W * 0.75f, 300.f, H - 300.f, H - 120.f, false } };
 		TArray<FMapOpening> Front = { { W * 0.5f, DoorWidth, 0.f, DoorHeight, false } };
 		Wall(Kit, Frame, Walls, Walls, -W * 0.5f, W, -D * 0.5f + T * 0.5f, 0.f, H, Front, -1.f, T);
+		// The big door's roller shutter, run two-fifths of the way down inside the opening (head room left under it): its
+		// slats and bottom bar, a guide either side and the drum's box over it.
+		{
+			const float Y = -D * 0.5f + T + 6.f;
+			const float Bottom = DoorHeight * 0.58f;
+			Kit.Box(Frame, EMapSurface::Shutter, FVector(0.f, Y, (Bottom + DoorHeight + 20.f) * 0.5f), FVector(DoorWidth + 10.f, 4.f, DoorHeight + 20.f - Bottom));
+			Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, Y, Bottom + 4.f), FVector(DoorWidth + 6.f, 8.f, 8.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			for (const float Side : { -1.f, 1.f })
+			{
+				Kit.Box(Frame, EMapSurface::Metal, FVector(Side * (DoorWidth * 0.5f + 6.f), Y, DoorHeight * 0.5f), FVector(10.f, 12.f, DoorHeight), FQuat::Identity, EMapCollision::Block,
+					EMapCull::Prop);
+			}
+			Kit.Box(Frame, EMapSurface::TinGrey, FVector(0.f, Y + 26.f, DoorHeight + 34.f), FVector(DoorWidth + 50.f, 60.f, 62.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
 		TArray<FMapOpening> Back = High;
 		Back.Add({ W * 0.2f, 140.f, 0.f, 240.f, false });
 		Wall(Kit, Frame, Walls, Walls, -W * 0.5f, W, D * 0.5f - T * 0.5f, 0.f, H, Back, 1.f, T);
@@ -283,11 +298,6 @@ namespace
 		Kit.Marks.AddRect(P, FVector2D(2.0, 0.85), 90.f - Yaw, FLinearColor(0.5f, 0.5f, 0.52f));
 	}
 
-	/**
-	 * A fence from A to B in 4 m panels, with a gate GateWidth metres wide GateAt metres from A (none if GateWidth is 0).
-	 * bWall: a waist-high wall with posts and two rails over it (a base's perimeter); otherwise a kerb with posts and
-	 * wire rails close enough that nobody gets through but bullets and eyes do (a yard's), a panel or two sagged flat.
-	 */
 	/** Openings in a fence or wall: where along it (metres from its start) and how wide. */
 	struct FFenceGap
 	{
@@ -295,42 +305,19 @@ namespace
 		double Width;
 	};
 
+	/**
+	 * A fence from A to B with its gates (FFenceGap). bWall: a base's perimeter, precast concrete with razor wire along
+	 * its top; otherwise a yard's chain-link, which stops players but not eyes or shots, a panel or two gone (Sagging).
+	 */
 	void FenceLine(FIronveilMapKit& Kit, const FVector2D& A, const FVector2D& B, const TArray<FFenceGap>& Gaps, bool bWall, FRandomStream* Sagging = nullptr)
 	{
-		const double Length = FVector2D::Distance(A, B);
-		const FVector2D Along = (B - A) / Length;
-		const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Along.X, Along.Y));
-		for (double S = 0.0; S + 0.1 < Length; S += 4.0)
+		TArray<IronveilMapBarriers::FGap> Openings;
+		for (const FFenceGap& Gap : Gaps)
 		{
-			const double Piece = FMath::Min(4.0, Length - S);
-			const double Mid = S + Piece * 0.5;
-			if (Gaps.ContainsByPredicate([Mid](const FFenceGap& Gap) { return Gap.Width > 0.0 && FMath::Abs(Mid - Gap.At) < Gap.Width * 0.5; }))
-			{
-				continue;
-			}
-			const FVector2D P = A + Along * Mid;
-			const FMapFrame Frame(Kit.Geography.GroundAt(P), Yaw);
-			const float Span = static_cast<float>(Piece * 100.0);
-			Kit.Box(Frame, EMapSurface::Metal, FVector(-Span * 0.5f, 0.f, 130.f), FVector(10.f, 10.f, 260.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			if (bWall)
-			{
-				Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, 50.f), FVector(Span, 25.f, 120.f));
-				Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, 0.f, 190.f), FVector(Span, 5.f, 5.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-				Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, 0.f, 260.f), FVector(Span, 5.f, 5.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-				continue;
-			}
-			Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, 8.f), FVector(Span, 20.f, 26.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			if (Sagging && Sagging->FRand() < 0.06f)
-			{
-				continue;
-			}
-			for (const float Z : { 45.f, 95.f, 145.f, 195.f, 245.f })
-			{
-				Kit.Box(Frame, EMapSurface::Metal, FVector(0.f, 0.f, Z), FVector(Span, 3.f, 3.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
-			}
+			Openings.Add({ Gap.At, Gap.Width });
 		}
-		Kit.Marks.AddRect((A + B) * 0.5, FVector2D(Length * 0.5, 0.4), 90.f - Yaw, FLinearColor(0.45f, 0.45f, 0.43f));
-		Kit.Reserve((A + B) * 0.5, FVector2D(Length * 0.5, 0.3), Yaw, 1.5);
+		const int32 Seed = Sagging ? Sagging->RandHelper(1 << 20) : FMath::RoundToInt(A.X * 31.0 + A.Y * 17.0 + B.X * 7.0 + B.Y * 3.0);
+		IronveilMapBarriers::Run(Kit, bWall ? IronveilMapBarriers::ERun::PrecastWall : IronveilMapBarriers::ERun::ChainLink, A, B, Openings, Seed, bWall, Sagging ? 0.06f : 0.f);
 	}
 
 	/** A fence or wall with one gate (none if GateWidth is 0). */
@@ -926,6 +913,9 @@ namespace
 		// The main gate: a striped boom across the avenue, a sentry box outside (the map's one of each).
 		GateBoom(Kit, FVector2D(NE.X + 2.5, Center.Y), FaceWest, 640.f);
 		SentryBox(Kit, FVector2D(NE.X + 5.0, Center.Y - 8.0), FaceEast);
+		// Jersey barriers lining the approach to the main gate either side of the road: cover for whoever holds it.
+		IronveilMapBarriers::Run(Kit, IronveilMapBarriers::ERun::JerseyBarriers, FVector2D(NE.X + 1.5, Center.Y + 8.0), FVector2D(NE.X + 10.5, Center.Y + 8.0), {}, 1203);
+		IronveilMapBarriers::Run(Kit, IronveilMapBarriers::ERun::JerseyBarriers, FVector2D(NE.X + 1.5, Center.Y - 11.5), FVector2D(NE.X + 10.5, Center.Y - 11.5), {}, 1204);
 
 		// The parade ground at the avenue's end, the saluting dais and the flag on its far side.
 		const FVector2D Parade(380.0, 1373.0);

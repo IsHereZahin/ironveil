@@ -1,0 +1,80 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+namespace IronveilMapArt
+{
+	struct FLibrary;
+}
+
+class FIronveilMapKit;
+struct FIronveilShowcaseItem;
+
+/**
+ * The walls, fences and huts of the temperate countryside (2026-12-21, the owner's gameplay reference): a weathered
+ * board fence, a precast concrete wall with razor wire along its top, chain-link, concrete jersey barriers, an arched
+ * corrugated hut and a greenhouse tunnel. Each is a modelled mesh at its true size (EMapMesh::FenceBoard and the kinds
+ * after it), shaded in its vertex colours over the surface it is drawn in, with a plainer stand-in for far off; the runs
+ * and huts below set them out on the ground.
+ */
+namespace IronveilMapBarriers
+{
+	/** One section of each run, along X from its middle, standing on Z = 0. */
+	inline constexpr float BoardFenceLength = 200.f;
+	/** Just under the height a player vaults (UIronveilCharacterMovementComponent::VaultMaxHeight, 140 cm). */
+	inline constexpr float BoardFenceHeight = 136.f;
+	inline constexpr float PrecastWallLength = 300.f;
+	/** The top of the precast wall's coping, where its razor wire sits. */
+	inline constexpr float PrecastWallHeight = 246.f;
+	inline constexpr float ChainLinkLength = 300.f;
+	inline constexpr float ChainLinkHeight = 210.f;
+	inline constexpr float JerseyBarrierLength = 300.f;
+	/** The arched hut: 12 m long, a half circle 7.6 m across. */
+	inline constexpr float ArchHutLength = 1200.f;
+	inline constexpr float ArchHutRadius = 380.f;
+	/** The greenhouse tunnel: 15 m long, a half circle 6 m across. */
+	inline constexpr float GreenhouseLength = 1500.f;
+	inline constexpr float GreenhouseRadius = 300.f;
+
+	/** Builds the meshes and the chain-link's material into Out. False if any could not be saved. */
+	bool Build(IronveilMapArt::FLibrary& Out);
+
+	enum class ERun : uint8
+	{
+		/** Grey weathered boards on two rails, chest high: cover that hides and can be vaulted. */
+		BoardFence,
+		/** Precast concrete panels between posts, 2.5 m: a compound's wall, not to be climbed (razor wire on top). */
+		PrecastWall,
+		/** Galvanised posts and chain-link: stops players, not eyes or bullets. */
+		ChainLink,
+		/** Concrete barriers end to end: waist-high cover. */
+		JerseyBarriers,
+	};
+
+	/** An opening in a run: where along it (metres from its start) and how wide. */
+	struct FGap
+	{
+		double At;
+		double Width;
+	};
+
+	/**
+	 * A run from A to B (map metres) in sections stretched a little to fit it, each on the ground under it, a post closing
+	 * it wherever it stops; no section in a gap or across a road. bRazorWire tops a precast wall with coiled razor wire.
+	 * MissingChance leaves the odd section out (fallen or taken away), a way through.
+	 */
+	void Run(FIronveilMapKit& Kit, ERun Kind, const FVector2D& A, const FVector2D& B, const TArray<FGap>& Gaps, int32 Seed, bool bRazorWire = false,
+		float MissingChance = 0.f);
+
+	/**
+	 * The arched hut with its middle at Center (map metres), its length along the frame's X turned by Yaw: on a concrete
+	 * floor, a door at each end with steps down to the ground, shelving, crates and a bench inside, and loot.
+	 */
+	void ArchHut(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed);
+
+	/** The greenhouse tunnel, laid out as the arched hut is: a doorway at each end, two soil beds either side of its path. */
+	void Greenhouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed);
+
+	/** Each of them, for the asset showcase (IronveilMapShowcase). */
+	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
+}
