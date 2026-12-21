@@ -3794,6 +3794,281 @@ namespace
 			AddSpawns(Kit, Places[Index], 60.0, 1, BotTag, 5300 + Index);
 		}
 	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Cover clutter (2026-12-21 reference review 1, gap 8): the odds and ends of a worked countryside, where they would
+	// be and where a fight needs them.
+
+	/** Map metres along a yaw (a part's local X), as the kit lays footprints. */
+	FVector2D ClutterAxis(float Yaw)
+	{
+		const double Radians = FMath::DegreesToRadians(Yaw);
+		return FVector2D(FMath::Sin(Radians), FMath::Cos(Radians));
+	}
+
+	/** The yaw that turns a part's local X to run along Direction (map metres). */
+	float ClutterYaw(const FVector2D& Direction)
+	{
+		return static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Direction.X, Direction.Y)));
+	}
+
+	/** Where a part's local +Y points on the map at Yaw (the map's axes are the world's swapped, so not ClutterAxis turned left). */
+	FVector2D ClutterSide(float Yaw)
+	{
+		const FVector2D Axis = ClutterAxis(Yaw);
+		return FVector2D(Axis.Y, -Axis.X);
+	}
+
+	/** Whether a walk route passes within Reach metres of P (map metres): clutter must never stand in a player's way in. */
+	bool NearWalkRoute(const FIronveilMapKit& Kit, const FVector2D& P, double Reach)
+	{
+		const FVector2D World = FIronveilMapGeography::MapToWorld2D(P);
+		const double ReachCm = Reach * 100.0;
+		for (const FIronveilWalkRoute& Route : Kit.GetRoutes())
+		{
+			for (int32 Index = 0; Index + 1 < Route.Points.Num(); ++Index)
+			{
+				const FVector2D A(Route.Points[Index]);
+				const FVector2D B(Route.Points[Index + 1]);
+				const FVector2D AB = B - A;
+				const double T = AB.SizeSquared() > 1.0 ? FMath::Clamp(FVector2D::DotProduct(World - A, AB) / AB.SizeSquared(), 0.0, 1.0) : 0.0;
+				if (FVector2D::DistSquared(World, A + AB * T) < ReachCm * ReachCm)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a piece of clutter Half metres in size at P (map metres), turned Yaw, has its ground to itself: nothing
+	 * reserved under it or within Clearance (the roads' verges, buildings and their margins, fences, poles, other
+	 * clutter), no door's or window's clear space near, no walk route through it, and the ground dry and near level.
+	 */
+	bool ClutterFits(const FIronveilMapKit& Kit, const FVector2D& P, float Yaw, const FVector2D& Half, double Clearance, float MaxSlope)
+	{
+		const FGeo& Geo = Kit.Geography;
+		const FVector2D AxisX = ClutterAxis(Yaw) * Half.X;
+		const FVector2D AxisY = ClutterSide(Yaw) * Half.Y;
+		for (const double U : { -1.0, 0.0, 1.0 })
+		{
+			for (const double V : { -1.0, 0.0, 1.0 })
+			{
+				const FVector2D Q = P + AxisX * U + AxisY * V;
+				if (!Kit.IsFree(Q, Clearance) || Geo.IsWater(Q, 40.f) || Geo.SlopeAt(Q) > MaxSlope)
+				{
+					return false;
+				}
+			}
+		}
+		return !Kit.NearKeepClear(P, Half.GetMax() + 1.5) && !NearWalkRoute(Kit, P, Half.GetMax() + 1.0);
+	}
+
+	/**
+	 * A burnt-out car at P (map metres), its front turned Yaw, settled on the ground under it (pitched and rolled as the
+	 * verge lies) and sunk a little, as a wreck left for years sinks into the grass. Finish is its rust.
+	 */
+	void PlaceCarWreck(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, UMaterialInterface* Finish)
+	{
+		const FGeo& Geo = Kit.Geography;
+		const FVector2D Front = ClutterAxis(Yaw);
+		const FVector2D Side = ClutterSide(Yaw);
+		const FVector Ahead = Geo.GroundAt(P + Front * 1.8);
+		const FVector Behind = Geo.GroundAt(P - Front * 1.8);
+		const FVector Left = Geo.GroundAt(P - Side * 0.75);
+		const FVector Right = Geo.GroundAt(P + Side * 0.75);
+		const FQuat Settled = FRotationMatrix::MakeFromXY(Ahead - Behind, Right - Left).ToQuat();
+		const FVector Base = (Ahead + Behind + Left + Right) * 0.25 - FVector(0.0, 0.0, 4.0);
+		// Big, solid cover: drawn as far as the trees, so a player crouched behind one never seems to hide behind nothing.
+		Kit.Mesh(EMapMesh::CarWreck, FTransform(Settled, Base), EMapCollision::Block, EMapCull::Tree, Finish);
+		Kit.Reserve(P, FVector2D(2.2, 0.9), Yaw, 0.6);
+		Kit.Marks.AddRect(P, FVector2D(2.1, 0.85), 90.f - Yaw, FLinearColor(0.36f, 0.27f, 0.2f));
+	}
+
+	/**
+	 * Round bales at P (map metres), the row turned Yaw: three in a row, their sides touching, and when Stacked two more
+	 * in the grooves on top (a 2.8 m stack to hide behind).
+	 */
+	void PlaceBaleStack(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, bool bStacked)
+	{
+		const FMapFrame Frame(Kit.Geography.GroundAt(P, -6.f), Yaw);
+		// Each bale lies with its axis across the row (the mesh's Y), 1.5 m across; 1.52 m apart along the row.
+		for (const float X : { -152.f, 0.f, 152.f })
+		{
+			Kit.Mesh(EMapMesh::RoundBale, FTransform(Frame.Rotation(), Frame.World(FVector(X, 0.f, 0.f))), EMapCollision::Block, EMapCull::Tree);
+		}
+		if (bStacked)
+		{
+			// Resting in the grooves: 1.5 m from each bale under it, so 1.29 m up.
+			for (const float X : { -76.f, 76.f })
+			{
+				Kit.Mesh(EMapMesh::RoundBale, FTransform(Frame.Rotation(), Frame.World(FVector(X, 0.f, 129.f))), EMapCollision::Block, EMapCull::Tree);
+			}
+		}
+		Kit.Reserve(P, FVector2D(2.3, 0.65), Yaw, 0.8);
+		Kit.Marks.AddRect(P, FVector2D(2.3, 0.6), 90.f - Yaw, FLinearColor(0.72f, 0.62f, 0.36f));
+	}
+
+	/** The yard clutter's half size (metres): with the skip, and without. */
+	const FVector2D YardHalf(2.2, 0.85);
+	const FVector2D YardHalfWithSkip(3.3, 0.85);
+
+	/**
+	 * A yard's odds and ends centred at P (map metres), turned Yaw, its -Y side toward the wall it stands off: a stack
+	 * of six pallets, two loose ones, drums standing and one tipped over, and with a skip its back to the wall.
+	 */
+	void PlaceYardClutter(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, bool bSkip, FRandomStream& Random)
+	{
+		const FMapFrame Frame(Kit.Geography.GroundAt(P, -2.f), Yaw);
+		UMaterialInterface* const Drums[] = { Kit.Art.Surface(EMapSurface::PaintBlue), Kit.Art.Surface(EMapSurface::PaintRed), Kit.Art.Surface(EMapSurface::Rust) };
+		auto Place = [&](EMapMesh Kind, const FVector& Local, const FQuat& Turn, UMaterialInterface* Material = nullptr)
+		{
+			Kit.Mesh(Kind, FTransform(Frame.Rotation(Turn), Frame.World(Local)), EMapCollision::Block, EMapCull::Prop, Material);
+		};
+		auto Yawed = [](float Degrees) { return FQuat(FVector::UpVector, FMath::DegreesToRadians(Degrees)); };
+		// With a skip the rest moves along to make room for it.
+		const float Shift = bSkip ? -110.f : 0.f;
+		Place(EMapMesh::PalletStack, FVector(Shift - 150.f, -20.f, 0.f), Yawed(Random.FRandRange(-6.f, 6.f)));
+		Place(EMapMesh::Pallet, FVector(Shift - 10.f, 12.f, 0.f), Yawed(Random.FRandRange(8.f, 20.f)));
+		Place(EMapMesh::Pallet, FVector(Shift - 4.f, 16.f, 16.2f), Yawed(Random.FRandRange(-16.f, -4.f)));
+		UMaterialInterface* Paint = Drums[Random.RandRange(0, 2)];
+		Place(EMapMesh::WaterDrum, FVector(Shift + 92.f, -38.f, 0.f), FQuat::Identity, Paint);
+		Place(EMapMesh::WaterDrum, FVector(Shift + 152.f, -30.f, 0.f), FQuat::Identity, Paint);
+		// One tipped on its side and rolled out a little: lying along its turned X, its axis 29 cm up.
+		const FQuat Tipped = Yawed(Random.FRandRange(-30.f, 5.f)) * FQuat(FVector::RightVector, FMath::DegreesToRadians(90.f));
+		Place(EMapMesh::WaterDrum, FVector(Shift + 70.f, 40.f, 29.f), Tipped, Drums[2]);
+		if (bSkip)
+		{
+			Place(EMapMesh::Dumpster, FVector(220.f, -6.f, 0.f), Yawed(180.f + Random.FRandRange(-4.f, 4.f)),
+				Kit.Art.Surface(Random.FRand() < 0.5f ? EMapSurface::PaintGreen : EMapSurface::ContainerGrey));
+		}
+		Kit.Reserve(P, bSkip ? YardHalfWithSkip : YardHalf, Yaw, 0.3);
+	}
+
+	/**
+	 * Cover clutter (2026-12-21 reference review 1, gap 8): cars burnt out and left on the paved roads' verges, round
+	 * bales stacked at the fields' corners, and pallets, drums and skips in the big sheds' and warehouses' yards. Each
+	 * kind is kept to a few, each one varied, so none reads as copied about the map.
+	 */
+	void BuildCoverClutter(FIronveilMapKit& Kit)
+	{
+		const FGeo& Geo = Kit.Geography;
+		FRandomStream Random(4471);
+		// Wrecks: along the roads between places, one every 260 to 420 m, on each side in turn, a little skewed, as left.
+		// Rust, a white car's paint gone chalky under the soot, and darker rust: no two wrecks the same in a row.
+		UMaterialInterface* const Finishes[] = { Kit.Art.Surface(EMapSurface::Rust), Kit.Art.Surface(EMapSurface::PaintWhite), Kit.Art.Surface(EMapSurface::RustDark) };
+		constexpr int32 MaxWrecks = 8;
+		int32 Wrecks = 0;
+		int32 Tried = 0;
+		for (const FGeo::FRoad& Road : Geo.GetRoads())
+		{
+			if (!Road.bPaved || Road.Kind == FGeo::FRoad::EKind::Street || Road.Points.Num() < 2)
+			{
+				continue;
+			}
+			// Off the tarmac, past the verge kept clear along it (ReserveRoads), with room for the car's half width.
+			const double Offset = Road.Width * 0.5 + (Road.Kind == FGeo::FRoad::EKind::Highway ? 3.0 : 2.0) + 1.6;
+			double Next = Random.FRandRange(80.0, 200.0);
+			double Walked = 0.0;
+			double Side = Random.FRand() < 0.5f ? -1.0 : 1.0;
+			for (int32 Index = 0; Index + 1 < Road.Points.Num(); ++Index)
+			{
+				const FVector2D& From = Road.Points[Index];
+				const FVector2D& To = Road.Points[Index + 1];
+				const double Length = FVector2D::Distance(From, To);
+				while (Wrecks < MaxWrecks && Length > UE_KINDA_SMALL_NUMBER && Walked + Length >= Next)
+				{
+					const FVector2D Along = (To - From) / Length;
+					const FVector2D At = From + Along * (Next - Walked);
+					const FVector2D P = At + FVector2D(-Along.Y, Along.X) * Side * Offset;
+					const float Yaw = ClutterYaw(Along) + Random.FRandRange(-15.f, 15.f) + (Random.FRand() < 0.5f ? 180.f : 0.f);
+					++Tried;
+					// A wreck that does not fit is tried again 20 m on, so the roads keep their spacing.
+					if (IsInBuiltUpArea(P) || Geo.RoadDistance(P) < 2.5 || !ClutterFits(Kit, P, Yaw, FVector2D(2.2, 0.9), 0.5, 0.12f))
+					{
+						Next += 20.0;
+						continue;
+					}
+					Kit.Allow(TEXT("Car wreck"), MaxWrecks);
+					PlaceCarWreck(Kit, P, Yaw, Finishes[Wrecks % UE_ARRAY_COUNT(Finishes)]);
+					UE_LOG(LogIronveilContent, Display, TEXT("Cover clutter|wreck|%.1f|%.1f|%.0f"), P.X, P.Y, Yaw);
+					++Wrecks;
+					Next += Random.FRandRange(260.0, 420.0);
+					Side = -Side;
+				}
+				Walked += Length;
+			}
+		}
+		// Bales: at one corner of each field, just outside it, the row along the field's longer side.
+		int32 Bales = 0;
+		for (const FBox2D& Field : FGeo::GetPaddyFields())
+		{
+			const FVector2D Corners[] = { Field.Min, FVector2D(Field.Max.X, Field.Min.Y), Field.Max, FVector2D(Field.Min.X, Field.Max.Y) };
+			const bool bAlongX = Field.GetExtent().X > Field.GetExtent().Y;
+			const int32 First = Random.RandRange(0, 3);
+			for (int32 Try = 0; Try < 4; ++Try)
+			{
+				const FVector2D Corner = Corners[(First + Try) % 4];
+				const FVector2D Outward = Corner - Field.GetCenter();
+				// Beside the field, 5 m off its edge, set in 6 m from the corner along the longer side.
+				const FVector2D P = bAlongX ? Corner + FVector2D(-FMath::Sign(Outward.X) * 6.0, FMath::Sign(Outward.Y) * 5.0)
+											: Corner + FVector2D(FMath::Sign(Outward.X) * 5.0, -FMath::Sign(Outward.Y) * 6.0);
+				const float Yaw = ClutterYaw(bAlongX ? FVector2D(1.0, 0.0) : FVector2D(0.0, 1.0)) + Random.FRandRange(-8.f, 8.f);
+				if (FGeo::IsPaddy(P) || Geo.RoadDistance(P) < 4.0 || !ClutterFits(Kit, P, Yaw, FVector2D(2.3, 0.75), 0.8, 0.15f))
+				{
+					continue;
+				}
+				PlaceBaleStack(Kit, P, Yaw, Random.FRand() < 0.6f);
+				UE_LOG(LogIronveilContent, Display, TEXT("Cover clutter|bales|%.1f|%.1f|%.0f"), P.X, P.Y, Yaw);
+				++Bales;
+				break;
+			}
+		}
+		// Yards: beside the big sheds and warehouses (250 to 2000 m^2), 2 m off a long wall, clear of its doors.
+		constexpr int32 MaxYards = 10;
+		int32 Yards = 0;
+		for (const FIronveilMapKit::FStructureFootprint& Shed : Kit.GetStructureFootprints())
+		{
+			if (Yards >= MaxYards)
+			{
+				break;
+			}
+			const double Area = Shed.HalfSize.X * Shed.HalfSize.Y * 4.0;
+			if (Area < 250.0 || Area > 2000.0 || IsOnIsland(Shed.Center))
+			{
+				continue;
+			}
+			const FVector2D AxisY(-Shed.AxisX.Y, Shed.AxisX.X);
+			const bool bLongX = Shed.HalfSize.X >= Shed.HalfSize.Y;
+			const FVector2D Along = bLongX ? Shed.AxisX : AxisY;
+			const FVector2D Across = bLongX ? AxisY : Shed.AxisX;
+			const double Reach = bLongX ? Shed.HalfSize.Y : Shed.HalfSize.X;
+			const double Length = bLongX ? Shed.HalfSize.X : Shed.HalfSize.Y;
+			const bool bSkip = Length > 12.0;
+			const FVector2D Half = bSkip ? YardHalfWithSkip : YardHalf;
+			const double First = Random.FRand() < 0.5f ? 1.0 : -1.0;
+			for (const double Sign : { First, -First })
+			{
+				const FVector2D Out = Across * Sign;
+				// Its -Y side to the wall: the part's +Y is Out.
+				const float Yaw = ClutterYaw(FVector2D(-Out.Y, Out.X));
+				// Past the 2 m the building keeps clear round it (Footprint), and the clutter's own depth.
+				const FVector2D P = Shed.Center + Out * (Reach + 2.0 + Half.Y + 0.35) + Along * (Random.FRandRange(-0.35, 0.35) * FMath::Max(Length - Half.X, 0.0));
+				if (Geo.RoadDistance(P) < 2.0 || !ClutterFits(Kit, P, Yaw, Half, 0.3, 0.15f))
+				{
+					continue;
+				}
+				Kit.Allow(TEXT("Yard clutter"), MaxYards);
+				PlaceYardClutter(Kit, P, Yaw, bSkip, Random);
+				UE_LOG(LogIronveilContent, Display, TEXT("Cover clutter|yard|%.1f|%.1f|%.0f"), P.X, P.Y, Yaw);
+				++Yards;
+				break;
+			}
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Cover clutter: %d wrecks on the verges (%d spots tried), %d bale stacks at the fields, %d yards of pallets and drums."), Wrecks,
+			Tried, Bales, Yards);
+	}
 }
 
 void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
@@ -3853,6 +4128,8 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	BuildCrosswalks(Kit);
 	// Power lines once everything is built, so their poles and wires keep clear of it; before the trees, which keep clear of them.
 	IronveilMapBarriers::PowerLines(Kit);
+	// The cover clutter round the poles and everything built, before the spawns and trees, which keep clear of it.
+	BuildCoverClutter(Kit);
 	BuildSpawns(Kit);
 	BuildFoliage(Kit);
 	BuildBarrier(Kit);
@@ -4650,6 +4927,17 @@ void IronveilMapPlaces::AddShowcaseItems(FIronveilShowcaseList& Out)
 	Out.Add({ TEXT("Props"), TEXT("Feeder pillar and cable"), FVector2D(6.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
 		FeederPillar(Kit, Kit.Geography.GroundAt(Center - FVector2D(2.5, 0.0)), 90.f, Center + FVector2D(2.5, 0.0), 0.f);
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Burnt-out car"), FVector2D(6.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		PlaceCarWreck(Kit, Center, FaceWalk, Kit.Art.Surface(EMapSurface::Rust));
+	} });
+	Out.Add({ TEXT("Props"), TEXT("Round bales, stacked"), FVector2D(6.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { PlaceBaleStack(Kit, Center, FaceWalk, true); } });
+	Out.Add({ TEXT("Props"), TEXT("Pallets, drums and a skip"), FVector2D(8.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		// Its open side to the walk: the side a wall would be at turned away.
+		FRandomStream Random(6240);
+		PlaceYardClutter(Kit, Center, FaceWalk + 180.f, true, Random);
 	} });
 	Out.Add({ TEXT("Furniture"), TEXT("Plastic table and chairs"), FVector2D(3.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{

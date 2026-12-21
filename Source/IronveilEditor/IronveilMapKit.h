@@ -159,6 +159,15 @@ public:
 	 * structures whose footprint holds that point are left out: the podium or the landing a building stands on.
 	 */
 	bool ClearOfStructures(const FVector2D& Metres, double Clearance, const FVector2D* StandingOn = nullptr) const;
+	/** A structure's footprint as Footprint keeps it (map metres): its centre, its half size and the direction of its local X. */
+	struct FStructureFootprint
+	{
+		FVector2D Center;
+		FVector2D HalfSize;
+		FVector2D AxisX;
+	};
+	/** Every structure's footprint so far, in the order they were built. */
+	TArray<FStructureFootprint> GetStructureFootprints() const;
 	/**
 	 * Whether a tree whose crown reaches Crown metres can stand at Metres (design metres) and keep its distance from
 	 * every tree already planted (every Mesh with EMapCull::Tree): at least MinTreeGap trunk to trunk, more for big

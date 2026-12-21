@@ -366,6 +366,15 @@ enum class EMapMesh : uint8
 	PowerPole,
 	PowerPoleTransformer,
 	PowerWire,
+	/**
+	 * Cover clutter (IronveilMapProps): a round straw bale lying on its side, a pallet and a stack of six, a steel skip on
+	 * castors and a burnt-out car on its rims.
+	 */
+	RoundBale,
+	Pallet,
+	PalletStack,
+	Dumpster,
+	CarWreck,
 	Count
 };
 

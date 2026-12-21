@@ -1,6 +1,7 @@
 #include "IronveilMapProps.h"
 
 #include "Engine/StaticMesh.h"
+#include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
 #include "IronveilMeshBuilder.h"
 
@@ -1924,6 +1925,333 @@ namespace IronveilMapPropsDetail
 		return Mesh != nullptr;
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------
+	// Cover clutter (2026-12-21 reference review 1, gap 8): round bales, pallets, a skip and a burnt-out car, the solid
+	// cover a player crouches behind in the yards, at the fields' corners and on the verges.
+
+	/** A plain box with flat faces, Half its half size, turned by Rotation about Center, each face shaded by OutdoorShade at its middle. */
+	void AddFacedBox(FIronveilMeshBuilder& Mesh, int32 Section, const FVector3f& Center, const FVector3f& Half, const FQuat4f& Rotation, float Tone)
+	{
+		static const float Us[4] = { -1.f, 1.f, 1.f, -1.f };
+		static const float Vs[4] = { -1.f, -1.f, 1.f, 1.f };
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const int32 U = (Axis + 1) % 3;
+			const int32 V = (Axis + 2) % 3;
+			for (const float Sign : { -1.f, 1.f })
+			{
+				FVector3f Middle = FVector3f::ZeroVector;
+				Middle[Axis] = Sign * Half[Axis];
+				FVector3f Normal = FVector3f::ZeroVector;
+				Normal[Axis] = Sign;
+				const FVector3f Facing = Rotation.RotateVector(Normal);
+				const FLinearColor Color = OutdoorShade(Center + Rotation.RotateVector(Middle), Facing, Tone);
+				int32 Corners[4];
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					FVector3f Point = Middle;
+					Point[U] = Us[Corner] * Half[U];
+					Point[V] = Vs[Corner] * Half[V];
+					Corners[Corner] = Mesh.AddVertex(Center + Rotation.RotateVector(Point), Facing, Color);
+				}
+				Mesh.AddQuad(Section, Corners[0], Corners[1], Corners[2], Corners[3], Facing);
+			}
+		}
+	}
+
+	/** A bar from From to To, HalfY by HalfZ thick (its local Y and Z as the turn from X to its direction leaves them). */
+	void AddBar(FIronveilMeshBuilder& Mesh, int32 Section, const FVector3f& From, const FVector3f& To, float HalfY, float HalfZ, float Tone)
+	{
+		const FVector3f Axis = (To - From).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::ForwardVector);
+		AddFacedBox(Mesh, Section, (From + To) * 0.5f, FVector3f(FVector3f::Distance(From, To) * 0.5f, HalfY, HalfZ), FQuat4f::FindBetweenNormals(FVector3f::ForwardVector, Axis), Tone);
+	}
+
+	/**
+	 * A round bale of straw lying on its side (EMapMesh::RoundBale), 1.5 m across and 1.2 m wide along Y, resting on the
+	 * origin: its curve net-wrapped, a little fuller round the middle and roughened by the straw; its rolled faces domed a
+	 * little and wound in rings to the core; darker underneath, where it has sat in the damp.
+	 */
+	void BuildRoundBale(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float Radius = 75.f;
+		constexpr float HalfWidth = 60.f;
+		// Built standing, its axis up Z and its faces at -HalfWidth and +HalfWidth, then laid on its side.
+		TArray<FVector2f> Profile = { { 0.f, -HalfWidth - 2.5f } };
+		if (bNear)
+		{
+			Profile.Append({ { 22.f, -HalfWidth - 2.f }, { 44.f, -HalfWidth - 1.f } });
+		}
+		Profile.Append({ { 64.f, -HalfWidth }, { 72.f, -HalfWidth + 2.5f }, { Radius, -HalfWidth + 9.f } });
+		if (bNear)
+		{
+			Profile.Append({ { Radius + 1.f, -22.f }, { Radius + 1.6f, 0.f }, { Radius + 1.f, 22.f } });
+		}
+		Profile.Append({ { Radius, HalfWidth - 9.f }, { 72.f, HalfWidth - 2.5f }, { 64.f, HalfWidth } });
+		if (bNear)
+		{
+			Profile.Append({ { 44.f, HalfWidth + 1.f }, { 22.f, HalfWidth + 2.f } });
+		}
+		Profile.Add({ 0.f, HalfWidth + 2.5f });
+		// A quarter turn about X takes the standing bale's Z onto Y.
+		const FQuat4f OnItsSide(FVector3f::ForwardVector, -UE_HALF_PI);
+		const FVector3f Lift(0.f, 0.f, Radius);
+		FIronveilMeshBuilder Standing(1);
+		AddLathe(Standing, 0, FVector3f::ZeroVector, Profile, bNear ? 28 : 12,
+			[&](const FVector3f& Position, const FVector3f& Normal)
+			{
+				const FVector3f Placed = OnItsSide.RotateVector(Position) + Lift;
+				const FVector3f Facing = OnItsSide.RotateVector(Normal);
+				const bool bFace = FMath::Abs(Normal.Z) > 0.75f;
+				// The faces wound in rings to the core: a spiral of lighter and darker straw.
+				const float Across = FVector2f(Position.X, Position.Y).Size();
+				const float Turn = FMath::Atan2(Position.Y, Position.X) / (2.f * PI);
+				const float Wound = bFace ? 0.84f + 0.16f * FMath::Sin(2.f * PI * (Across / 7.f + Turn)) : 1.f;
+				const float Damp = FMath::Lerp(0.6f, 1.f, FMath::SmoothStep(0.f, 30.f, Placed.Z));
+				const float Under = FMath::Lerp(0.68f, 1.f, FMath::SmoothStep(-0.8f, 0.1f, Facing.Z));
+				return AsSeen(Grey((bFace ? 0.95f : 1.f) * Wound * Damp * Under));
+			},
+			[&](const FVector3f& Direction, float Height, float ProfileRadius)
+			{
+				// The straw's ends roughen the curve and fray the faces' rims.
+				const float Rough = Fbm3(Direction * 4.f + FVector3f(0.f, 0.f, Height / 18.f), 3, 611) - 0.5f;
+				return ProfileRadius + (ProfileRadius > 60.f ? Rough * (bNear ? 2.4f : 1.2f) : 0.f);
+			});
+		Mesh.Append(Standing, FTransform3f(OnItsSide, Lift));
+	}
+
+	/**
+	 * One pallet into Mesh with its foot at Base, turned Yaw degrees: three boards under, nine blocks, three stringer
+	 * boards across them and five boards on top, 1.2 m by 1 m and 16 cm high, each board weathered its own shade. Far
+	 * off it is one block.
+	 */
+	void AddPallet(FIronveilMeshBuilder& Mesh, const FVector3f& Base, float Yaw, int32 Seed, bool bNear)
+	{
+		const FQuat4f Turn(FVector3f::UpVector, FMath::DegreesToRadians(Yaw));
+		const float Weather = FMath::Lerp(0.74f, 0.98f, Hash3(Seed, 0, 0, 621));
+		int32 Board = 0;
+		auto Piece = [&](const FVector3f& Center, const FVector3f& Half, float Tone)
+		{
+			AddFacedBox(Mesh, 0, Base + Turn.RotateVector(Center), Half, Turn, Tone * Weather * FMath::Lerp(0.86f, 1.f, Hash3(Seed, ++Board, 0, 622)));
+		};
+		if (!bNear)
+		{
+			Piece(FVector3f(0.f, 0.f, 8.1f), FVector3f(60.f, 50.f, 8.1f), 0.85f);
+			return;
+		}
+		for (const float Y : { -42.5f, 0.f, 42.5f })
+		{
+			Piece(FVector3f(0.f, Y, 1.1f), FVector3f(60.f, 7.5f, 1.1f), 0.9f);
+		}
+		for (const float X : { -52.5f, 0.f, 52.5f })
+		{
+			for (const float Y : { -42.5f, 0.f, 42.5f })
+			{
+				Piece(FVector3f(X, Y, 7.f), FVector3f(7.f, 7.5f, 4.8f), 0.8f);
+			}
+			Piece(FVector3f(X, 0.f, 12.9f), FVector3f(7.5f, 50.f, 1.1f), 0.88f);
+		}
+		for (const float Y : { -42.5f, -21.f, 0.f, 21.f, 42.5f })
+		{
+			Piece(FVector3f(0.f, Y, 15.1f), FVector3f(60.f, 7.f, 1.1f), 1.f);
+		}
+	}
+
+	/** A pallet lying flat (EMapMesh::Pallet). */
+	void BuildPallet(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		AddPallet(Mesh, FVector3f::ZeroVector, 0.f, 7, bNear);
+	}
+
+	/** Six pallets stacked a little untidily (EMapMesh::PalletStack), 97 cm high: chest-high cover. */
+	void BuildPalletStack(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		for (int32 Layer = 0; Layer < 6; ++Layer)
+		{
+			const FVector3f Shift((Hash3(Layer, 1, 0, 631) - 0.5f) * 7.f, (Hash3(Layer, 2, 0, 631) - 0.5f) * 7.f, Layer * 16.2f);
+			AddPallet(Mesh, Shift, (Hash3(Layer, 3, 0, 631) - 0.5f) * 5.f, Layer + 11, bNear);
+		}
+	}
+
+	/**
+	 * A steel skip on castors (EMapMesh::Dumpster), 1.9 m long along X, its back to +Y and its front sloping out to the
+	 * top, 1.25 m tall to its lids: a rolled rim, ribs down the back, a lifting pocket and a rib across each end, two
+	 * plastic lids hinged at the back. Section 0 is its paint (the look it is placed with), 1 the lids and castors.
+	 */
+	void BuildDumpster(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float HalfX = 95.f;
+		constexpr float Top = 121.f;
+		const auto Paint = [](const FVector3f& Position, const FVector3f& Normal) { return OutdoorShade(Position, Normal, 0.9f); };
+		// Its section across (Y, Z), counter-clockwise from the front's foot: the back upright, the front leaning out.
+		const FProfilePoint Body[] = { { { -46.f, 14.f } }, { { 50.f, 14.f } }, { { 52.f, 16.f } }, { { 52.f, Top - 7.f } }, { { 56.f, Top - 5.f } }, { { 56.f, Top } },
+			{ { -62.f, Top } }, { { -62.f, Top - 5.f } }, { { -58.f, Top - 7.f } }, { { -48.f, 16.f } } };
+		FIronveilMeshBuilder Shell(2);
+		AddExtrusion(Shell, 0, Body, Paint);
+		AddExtrusionEnds(Shell, 0, OutlineOf(Body), FVector2f(-3.f, 68.f), 0.5f, Paint);
+		Mesh.Append(Shell, FTransform3f(FQuat4f::Identity, FVector3f::ZeroVector, FVector3f(HalfX / 50.f, 1.f, 1.f)));
+		// The lids: two, lying on the rim from the hinge at the back, a lip turned down at the front.
+		for (const float X : { -HalfX * 0.5f, HalfX * 0.5f })
+		{
+			AddFacedBox(Mesh, 1, FVector3f(X, -3.f, Top + 2.5f), FVector3f(HalfX * 0.5f - 1.5f, 60.f, 2.5f), FQuat4f(FVector3f::ForwardVector, FMath::DegreesToRadians(1.2f)), 0.8f);
+			if (bNear)
+			{
+				AddFacedBox(Mesh, 1, FVector3f(X, -63.5f, Top - 1.f), FVector3f(HalfX * 0.5f - 3.f, 1.5f, 4.f), FQuat4f::Identity, 0.75f);
+			}
+		}
+		if (!bNear)
+		{
+			return;
+		}
+		// Ribs down the back.
+		for (const float X : { -60.f, -20.f, 20.f, 60.f })
+		{
+			AddFacedBox(Mesh, 0, FVector3f(X, 54.f, (16.f + Top - 8.f) * 0.5f), FVector3f(3.f, 2.f, (Top - 24.f) * 0.5f), FQuat4f::Identity, 0.9f);
+		}
+		for (const float Sign : { -1.f, 1.f })
+		{
+			// The lifting pocket on each end, and a rib across it lower down.
+			AddFacedBox(Mesh, 0, FVector3f(Sign * (HalfX + 4.5f), -2.f, 69.f), FVector3f(4.5f, 30.f, 9.f), FQuat4f::Identity, 0.82f);
+			AddFacedBox(Mesh, 0, FVector3f(Sign * (HalfX + 2.f), -2.f, 41.f), FVector3f(2.f, 48.f, 3.f), FQuat4f::Identity, 0.86f);
+		}
+		// Castors: a swivel plate and fork, a dark wheel under it.
+		for (const float X : { -HalfX + 16.f, HalfX - 16.f })
+		{
+			for (const float Y : { -34.f, 38.f })
+			{
+				AddFacedBox(Mesh, 1, FVector3f(X, Y, 11.f), FVector3f(6.f, 6.f, 3.f), FQuat4f::Identity, 0.9f);
+				Mesh.AddTube(1, FVector3f(X, Y - 2.5f, 5.5f), FVector3f(0.f, 1.f, 0.f), 5.f, 5.5f, 5.5f, 8, AsSeen(Grey(0.6f)));
+			}
+		}
+	}
+
+	/**
+	 * A car burnt out and left to rust (EMapMesh::CarWreck), 4.3 m long with its front at +X and 1.68 m wide, its tyres
+	 * gone so it sits low on its rims: a saloon's body (bumpers, bonnet, the deck behind the cabin and the boot), the cabin
+	 * open with no glass (its pillars and roof only, so a player sees and shoots through it), the seats burnt to their
+	 * frames, the wheel wells, lamp holes and door seams dark. Section 0 is the rusted shell (rust streaked with soot),
+	 * 1 the burnt inside, wells and rims.
+	 */
+	constexpr float WreckHalfWidth = 84.f;
+	/** The underside of the wreck's roof (cm): its collision box starts just under it. */
+	constexpr float WreckRoofLow = 128.f;
+
+	void BuildCarWreck(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float HalfWidth = WreckHalfWidth;
+		constexpr float Belt = 91.f;
+		constexpr float RoofLow = WreckRoofLow;
+		constexpr float CabinFront = 68.f;
+		constexpr float CabinBack = -126.f;
+		// Rust, sooted in patches and worst over the engine where the fire started.
+		const auto Shell = [&](const FVector3f& Position, const FVector3f& Normal, float Length)
+		{
+			const float Soot = FMath::SmoothStep(0.45f, 0.7f, Fbm3(FVector3f(Length, Position.Z, Position.X) / 55.f, 3, 641));
+			const float Engine = FMath::SmoothStep(80.f, 190.f, Length) * 0.35f;
+			return OutdoorShade(FVector3f(0.f, 0.f, Position.Z), Normal, FMath::Lerp(0.95f, 0.45f, FMath::Clamp(Soot * 0.7f + Engine, 0.f, 1.f)));
+		};
+		// The body's side profile (along the car, up), counter-clockwise from the rear's foot, extruded across its width.
+		const FProfilePoint Body[] = { { { -206.f, 24.f } }, { { 204.f, 24.f } }, { { 213.f, 34.f }, 0.5f, true }, { { 214.f, 52.f }, 0.5f, true }, { { 208.f, 68.f }, 0.5f, true },
+			{ { 190.f, 77.f }, 0.5f, true }, { { 120.f, 86.f }, 0.5f, true }, { { CabinFront, Belt - 1.f } }, { { CabinBack, Belt } }, { { -150.f, Belt + 2.f }, 0.5f, true },
+			{ { -200.f, Belt }, 0.5f, true }, { { -214.f, 78.f }, 0.5f, true }, { { -216.f, 52.f }, 0.5f, true }, { { -212.f, 32.f }, 0.5f, true } };
+		FIronveilMeshBuilder Side(2);
+		const auto BodyShade = [&](const FVector3f& Position, const FVector3f& Normal)
+		{
+			// The deck inside the cabin, seen through the empty windows, is burnt black.
+			const bool bCabinFloor = Normal.Z > 0.9f && Position.Y < CabinFront - 2.f && Position.Y > CabinBack + 2.f;
+			return bCabinFloor ? AsSeen(Grey(0.12f)) : Shell(Position, FVector3f(Normal.Y, Normal.X, Normal.Z), Position.Y);
+		};
+		AddExtrusion(Side, 0, Body, BodyShade);
+		AddExtrusionEnds(Side, 0, OutlineOf(Body), FVector2f(0.f, 58.f), 0.5f, BodyShade);
+		// The profile runs along the extrusion's Y: turned so it runs along the car's X, the extrusion across its width.
+		Mesh.Append(Side, FTransform3f(FQuat4f(FVector3f::UpVector, -UE_HALF_PI), FVector3f::ZeroVector, FVector3f(HalfWidth / 50.f, 1.f, 1.f)));
+		// The roof, its edges rounded, and the pillars holding it.
+		const auto RoofShade = [&](const FVector3f& Position, const FVector3f& Normal) { return Shell(Position, Normal, Position.X); };
+		AddSoftBox(Mesh, 0, FVector3f(-25.f, 0.f, RoofLow + 2.5f), FVector3f(48.f, HalfWidth - 16.f, 2.5f), 2.4f, FQuat4f::Identity, RoofShade, 0.6f, bNear ? 2 : 1);
+		for (const float Sign : { -1.f, 1.f })
+		{
+			AddBar(Mesh, 0, FVector3f(CabinFront, Sign * (HalfWidth - 6.f), Belt - 2.f), FVector3f(22.f, Sign * (HalfWidth - 16.f), RoofLow + 2.f), 3.f, 3.5f, 0.72f);
+			AddBar(Mesh, 0, FVector3f(-22.f, Sign * (HalfWidth - 5.f), Belt), FVector3f(-24.f, Sign * (HalfWidth - 15.f), RoofLow + 2.f), 2.5f, 5.f, 0.72f);
+			AddBar(Mesh, 0, FVector3f(CabinBack + 10.f, Sign * (HalfWidth - 6.f), Belt), FVector3f(-66.f, Sign * (HalfWidth - 16.f), RoofLow + 2.f), 2.5f, 11.f, 0.74f);
+		}
+		// The windscreen's lower frame across the scuttle.
+		AddFacedBox(Mesh, 0, FVector3f(CabinFront - 2.f, 0.f, Belt + 1.f), FVector3f(3.f, HalfWidth - 8.f, 2.f), FQuat4f::Identity, 0.7f);
+		// The wells where the wheels were, dark, and the bare rims sitting on the ground in them, flush with the body's
+		// side so they show as rusted steel against the dark, a hub standing out of each.
+		const int32 Sides = bNear ? 14 : 8;
+		for (const float X : { -128.f, 132.f })
+		{
+			for (const float Sign : { -1.f, 1.f })
+			{
+				Mesh.AddTube(1, FVector3f(X, Sign * (HalfWidth - 1.f), 27.f), FVector3f(0.f, Sign, 0.f), 2.2f, 35.f, 35.f, Sides, AsSeen(Grey(0.1f)));
+				Mesh.AddTube(0, FVector3f(X, Sign * (HalfWidth - 14.f), 19.f), FVector3f(0.f, Sign, 0.f), 17.f, 19.f, 18.f, Sides, AsSeen(Grey(0.62f)));
+				if (bNear)
+				{
+					Mesh.AddTube(0, FVector3f(X, Sign * (HalfWidth + 2.f), 19.f), FVector3f(0.f, Sign, 0.f), 2.5f, 7.f, 6.f, 10, AsSeen(Grey(0.45f)));
+				}
+			}
+		}
+		if (!bNear)
+		{
+			return;
+		}
+		// The burnt inside: the seats' backs, the rear bench's back, the dashboard and the wheel.
+		const FQuat4f Reclined(FVector3f::RightVector, FMath::DegreesToRadians(-12.f));
+		for (const float Sign : { -1.f, 1.f })
+		{
+			AddFacedBox(Mesh, 1, FVector3f(-4.f, Sign * 38.f, Belt + 16.f), FVector3f(4.f, 20.f, 18.f), Reclined, 0.2f);
+		}
+		AddFacedBox(Mesh, 1, FVector3f(-100.f, 0.f, Belt + 12.f), FVector3f(4.f, HalfWidth - 18.f, 14.f), Reclined, 0.18f);
+		AddFacedBox(Mesh, 1, FVector3f(CabinFront - 14.f, 0.f, Belt + 6.f), FVector3f(10.f, HalfWidth - 12.f, 6.f), FQuat4f::Identity, 0.16f);
+		Mesh.AddTube(1, FVector3f(CabinFront - 26.f, 38.f, Belt + 10.f), FVector3f(-0.6f, 0.f, 0.8f).GetSafeNormal(), 2.5f, 17.f, 17.f, 12, AsSeen(Grey(0.14f)));
+		// The lamp holes, the grille, the door seams and handles.
+		for (const float Sign : { -1.f, 1.f })
+		{
+			AddFacedBox(Mesh, 1, FVector3f(212.f, Sign * 58.f, 60.f), FVector3f(3.f, 15.f, 7.f), FQuat4f::Identity, 0.1f);
+			AddFacedBox(Mesh, 1, FVector3f(-215.f, Sign * 60.f, 66.f), FVector3f(2.f, 14.f, 6.f), FQuat4f::Identity, 0.12f);
+			for (const float X : { CabinFront - 2.f, -22.f, CabinBack + 14.f })
+			{
+				AddFacedBox(Mesh, 1, FVector3f(X, Sign * (HalfWidth + 0.3f), 58.f), FVector3f(0.6f, 0.4f, 31.f), FQuat4f::Identity, 0.2f);
+			}
+			for (const float X : { CabinFront - 30.f, -60.f })
+			{
+				AddFacedBox(Mesh, 1, FVector3f(X, Sign * (HalfWidth + 0.8f), Belt - 12.f), FVector3f(8.f, 0.8f, 2.f), FQuat4f::Identity, 0.3f);
+			}
+		}
+		AddFacedBox(Mesh, 1, FVector3f(213.5f, 0.f, 58.f), FVector3f(2.f, 38.f, 8.f), FQuat4f::Identity, 0.12f);
+	}
+
+	/** The clutter's meshes, near and far, each with its own simple collision. */
+	bool BuildClutterMeshes(IronveilMapArt::FLibrary& Out)
+	{
+		bool bOk = true;
+		auto Save = [&](EMapMesh Kind, const TCHAR* Name, TFunctionRef<void(FIronveilMeshBuilder&, bool)> Build, const TArray<UMaterialInterface*>& Materials, float FarFrom,
+			TArray<FBox3f> Solid)
+		{
+			FIronveilMeshBuilder Near(Materials.Num());
+			Build(Near, true);
+			FIronveilMeshBuilder Far(Materials.Num());
+			Build(Far, false);
+			FIronveilMeshCollisionShapes Shapes;
+			Shapes.Boxes = MoveTemp(Solid);
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(Name), { &Near, &Far }, { 1.f, FarFrom }, Materials, EIronveilMeshCollision::Simple, Shapes);
+			UE_LOG(LogIronveilContent, Display, TEXT("Clutter|%s|%d|%d triangles"), Name, Near.NumTriangles(), Far.NumTriangles());
+			Out.Meshes[static_cast<int32>(Kind)] = Mesh;
+			bOk &= Mesh != nullptr;
+		};
+		Save(EMapMesh::RoundBale, TEXT("SM_BD_RoundBale"), BuildRoundBale, { Out.Surface(EMapSurface::Straw) }, 0.12f,
+			{ FBox3f(FVector3f(-74.f, -62.f, 0.f), FVector3f(74.f, 62.f, 150.f)) });
+		Save(EMapMesh::Pallet, TEXT("SM_BD_Pallet"), BuildPallet, { Out.Surface(EMapSurface::Wood) }, 0.1f, { FBox3f(FVector3f(-60.f, -50.f, 0.f), FVector3f(60.f, 50.f, 16.f)) });
+		Save(EMapMesh::PalletStack, TEXT("SM_BD_PalletStack"), BuildPalletStack, { Out.Surface(EMapSurface::Wood) }, 0.12f,
+			{ FBox3f(FVector3f(-62.f, -52.f, 0.f), FVector3f(62.f, 52.f, 97.f)) });
+		Save(EMapMesh::Dumpster, TEXT("SM_BD_Dumpster"), BuildDumpster, { Out.Surface(EMapSurface::PaintGreen), Out.Surface(EMapSurface::PaintBlack) }, 0.12f,
+			{ FBox3f(FVector3f(-97.f, -62.f, 0.f), FVector3f(97.f, 57.f, 124.f)) });
+		// The body and the roof only: between them the empty windows let shots and eyes through.
+		Save(EMapMesh::CarWreck, TEXT("SM_BD_CarWreck"), BuildCarWreck, { Out.Surface(EMapSurface::Rust), Out.Surface(EMapSurface::PaintBlack) }, 0.15f,
+			{ FBox3f(FVector3f(-216.f, -WreckHalfWidth - 1.f, 0.f), FVector3f(214.f, WreckHalfWidth + 1.f, 92.f)),
+			  FBox3f(FVector3f(-74.f, -70.f, WreckRoofLow - 1.f), FVector3f(24.f, 70.f, WreckRoofLow + 6.f)) });
+		return bOk;
+	}
+
 	/** The roofs' and walls' parts, each near and far (the far one plainer), none of them colliding: the deck or wall under each does. */
 	bool BuildRoofParts(IronveilMapArt::FLibrary& Out)
 	{
@@ -1972,5 +2300,6 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bOk &= BuildLitterBinMesh(Out);
 	bOk &= BuildPlasticChairMesh(Out);
 	bOk &= BuildPlasticTableMesh(Out);
+	bOk &= BuildClutterMeshes(Out);
 	return bOk;
 }
