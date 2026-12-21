@@ -931,7 +931,15 @@ void IronveilMapBarriers::Run(FIronveilMapKit& Kit, ERun Kind, const FVector2D& 
 	FRandomStream Random(Seed);
 	const FVector2D Along = (B - A) / Length;
 	const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Along.X, Along.Y));
-	const float Piece = Kind == ERun::BoardFence ? BoardFenceLength : (Kind == ERun::PrecastWall ? PrecastWallLength : (Kind == ERun::ChainLink ? ChainLinkLength : JerseyBarrierLength));
+	float Piece = JerseyBarrierLength;
+	switch (Kind)
+	{
+	case ERun::BoardFence: Piece = BoardFenceLength; break;
+	case ERun::PrecastWall: Piece = PrecastWallLength; break;
+	case ERun::ChainLink: Piece = ChainLinkLength; break;
+	case ERun::GardenWall: Piece = GardenWallLength; break;
+	case ERun::JerseyBarriers: break;
+	}
 	const int32 Count = FMath::Max(1, FMath::RoundToInt(Length * 100.0 / Piece));
 	const double Step = Length / Count;
 	const float Stretch = static_cast<float>(Step * 100.0) / Piece;
@@ -998,6 +1006,35 @@ void IronveilMapBarriers::Run(FIronveilMapKit& Kit, ERun Kind, const FVector2D& 
 			Kit.Mesh(EMapMesh::JerseyBarrier, FTransform(Set.Rotation(), Set.World(FVector::ZeroVector), FVector(Fit, 1.f, 1.f)), EMapCollision::Block, EMapCull::Prop);
 			break;
 		}
+		case ERun::GardenWall:
+		{
+			// Rendered blockwork on a darker plinth, under a concrete coping that overhangs both faces; a pier at the start
+			// of every panel and one closing the run, a little taller and wider than the wall, capped.
+			constexpr float Thick = 22.f;
+			constexpr float Plinth = 20.f;
+			constexpr float Coping = 6.f;
+			constexpr float Pier = 34.f;
+			const float WallTop = GardenWallHeight - Coping;
+			Kit.Box(Frame, EMapSurface::RenderGrey, FVector(0.f, 0.f, Plinth * 0.5f), FVector(HalfSpan * 2.f, Thick + 2.f, Plinth + 6.f), FQuat::Identity, EMapCollision::Block,
+				EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::PlasterCream, FVector(0.f, 0.f, (Plinth + WallTop) * 0.5f), FVector(HalfSpan * 2.f, Thick, WallTop - Plinth), FQuat::Identity,
+				EMapCollision::Block, EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::Concrete, FVector(0.f, 0.f, WallTop + Coping * 0.5f), FVector(HalfSpan * 2.f, Thick + 8.f, Coping), FQuat::Identity, EMapCollision::Block,
+				EMapCull::Prop);
+			for (const float Side : { -1.f, 1.f })
+			{
+				if (Side > 0.f && !bClose)
+				{
+					continue;
+				}
+				const float X = Side * (HalfSpan - Pier * 0.5f);
+				Kit.Box(Frame, EMapSurface::PlasterCream, FVector(X, 0.f, (GardenWallHeight + 10.f) * 0.5f - 3.f), FVector(Pier, Pier, GardenWallHeight + 10.f), FQuat::Identity,
+					EMapCollision::Block, EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::Concrete, FVector(X, 0.f, GardenWallHeight + 10.f), FVector(Pier + 8.f, Pier + 8.f, 7.f), FQuat::Identity, EMapCollision::Block,
+					EMapCull::Prop);
+			}
+			break;
+		}
 		}
 	}
 	const FLinearColor MapColor = Kind == ERun::BoardFence ? FLinearColor(0.5f, 0.47f, 0.42f) : FLinearColor(0.6f, 0.6f, 0.58f);
@@ -1055,6 +1092,111 @@ void IronveilMapBarriers::Greenhouse(FIronveilMapKit& Kit, const FVector2D& Cent
 	Kit.Mesh(EMapMesh::WaterDrum, FTransform(Frame.Rotation(), Frame.World(FVector(-Half + 100.f, R - 90.f, 0.f))), EMapCollision::Block, EMapCull::Small);
 	Kit.Loot(Frame.World(FVector(-200.f, 0.f, 0.f)), ELootTier::Basic, Random, ELootTheme::Residential);
 	Kit.Loot(Frame.World(FVector(300.f, 0.f, 0.f)), ELootTier::Basic, Random, ELootTheme::Residential);
+}
+
+void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed)
+{
+	using namespace IronveilMapBarriersDetail;
+	FRandomStream Random(Seed);
+	constexpr float BaseHalf = 250.f;
+	constexpr float TopHalf = 160.f;
+	constexpr float DeckZ = 1650.f;
+	constexpr float TankDiameter = 420.f;
+	constexpr float TankHeight = 360.f;
+	// On the lowest of its four feet, each footing standing proud of the ground where the land falls away.
+	float Ground = TNumericLimits<float>::Max();
+	const FVector2D WorldCenter = FGeo::ToWorld2D(Center);
+	const FMapFrame Probe(FVector(WorldCenter.X, WorldCenter.Y, 0.f), Yaw);
+	for (const FVector2D Foot : { FVector2D(-1.0, -1.0), FVector2D(1.0, -1.0), FVector2D(1.0, 1.0), FVector2D(-1.0, 1.0) })
+	{
+		const FVector World = Probe.World(FVector(Foot.X * BaseHalf, Foot.Y * BaseHalf, 0.f));
+		Ground = FMath::Min(Ground, Kit.Geography.HeightAt(FGeo::FromWorld2D(FVector2D(World))));
+	}
+	const FMapFrame Frame(FVector(WorldCenter.X, WorldCenter.Y, Ground), Yaw);
+	// A straight member between two points of the frame, its section Thick square.
+	auto Member = [&Kit, &Frame](EMapSurface Look, const FVector& From, const FVector& To, float Thick, EMapCollision Collision)
+	{
+		const FVector Along = To - From;
+		const FQuat Rotation = FRotationMatrix::MakeFromZ(Along.GetSafeNormal()).ToQuat();
+		Kit.Box(Frame, Look, (From + To) * 0.5f, FVector(Thick, Thick, Along.Size()), Rotation, Collision, EMapCull::Building);
+	};
+	auto HalfAt = [](float Z) { return BaseHalf + (TopHalf - BaseHalf) * Z / DeckZ; };
+	const FVector2D Corners[] = { { -1.0, -1.0 }, { 1.0, -1.0 }, { 1.0, 1.0 }, { -1.0, 1.0 } };
+	for (const FVector2D& Corner : Corners)
+	{
+		const FVector Foot(Corner.X * BaseHalf, Corner.Y * BaseHalf, 0.f);
+		Kit.Box(Frame, EMapSurface::Concrete, Foot + FVector(0.f, 0.f, 10.f), FVector(70.f, 70.f, 60.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
+		Member(EMapSurface::Galvanised, Foot + FVector(0.f, 0.f, 40.f), FVector(Corner.X * TopHalf, Corner.Y * TopHalf, DeckZ), 18.f, EMapCollision::Block);
+	}
+	// Girts round the legs every four metres, and on each face a cross of bracing between each pair of girts.
+	constexpr float Levels[] = { 40.f, 440.f, 840.f, 1240.f, DeckZ };
+	for (int32 Level = 0; Level < UE_ARRAY_COUNT(Levels); ++Level)
+	{
+		const float Z = Levels[Level];
+		const float Half = HalfAt(Z);
+		for (int32 Side = 0; Side < 4; ++Side)
+		{
+			const FVector2D A = Corners[Side];
+			const FVector2D B = Corners[(Side + 1) % 4];
+			if (Level > 0)
+			{
+				Member(EMapSurface::Galvanised, FVector(A.X * Half, A.Y * Half, Z), FVector(B.X * Half, B.Y * Half, Z), 10.f, EMapCollision::None);
+				const float Z0 = Levels[Level - 1];
+				const float Half0 = HalfAt(Z0);
+				Member(EMapSurface::Galvanised, FVector(A.X * Half0, A.Y * Half0, Z0), FVector(B.X * Half, B.Y * Half, Z), 6.f, EMapCollision::None);
+				Member(EMapSurface::Galvanised, FVector(B.X * Half0, B.Y * Half0, Z0), FVector(A.X * Half, A.Y * Half, Z), 6.f, EMapCollision::None);
+			}
+		}
+	}
+	// The deck round the tank: steel grating on two beams each way, a rail at 1 m on posts.
+	constexpr float DeckHalf = 270.f;
+	Kit.Box(Frame, EMapSurface::Galvanised, FVector(0.f, 0.f, DeckZ + 6.f), FVector(DeckHalf * 2.f, DeckHalf * 2.f, 6.f), FQuat::Identity, EMapCollision::Block,
+		EMapCull::Building);
+	for (const float Y : { -TopHalf, TopHalf })
+	{
+		Kit.Box(Frame, EMapSurface::Galvanised, FVector(0.f, Y, DeckZ - 10.f), FVector(DeckHalf * 2.f, 14.f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
+		Kit.Box(Frame, EMapSurface::Galvanised, FVector(Y, 0.f, DeckZ - 10.f), FVector(14.f, DeckHalf * 2.f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
+	}
+	for (int32 Side = 0; Side < 4; ++Side)
+	{
+		const FVector2D A = Corners[Side] * DeckHalf;
+		const FVector2D B = Corners[(Side + 1) % 4] * DeckHalf;
+		for (const float Z : { 55.f, 105.f })
+		{
+			Member(EMapSurface::Galvanised, FVector(A.X, A.Y, DeckZ + Z), FVector(B.X, B.Y, DeckZ + Z), 5.f, EMapCollision::None);
+		}
+		for (int32 Post = 0; Post < 4; ++Post)
+		{
+			const FVector2D At = FMath::Lerp(A, B, Post / 4.0);
+			Kit.Box(Frame, EMapSurface::Galvanised, FVector(At.X, At.Y, DeckZ + 56.f), FVector(5.f, 5.f, 104.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
+		}
+	}
+	// The tank: painted steel weathered by the rain, a band at each seam, a low roof with its rim and a vent.
+	const float TankZ = DeckZ + 12.f;
+	const EMapSurface TankLook = Random.FRand() < 0.5f ? EMapSurface::PaintGreen : EMapSurface::Galvanised;
+	Kit.Cylinder(TankLook, Frame.World(FVector(0.f, 0.f, TankZ + TankHeight * 0.5f)), TankDiameter, TankHeight, Frame.Rotation(), EMapCollision::Block, EMapCull::Building);
+	for (const float Z : { 8.f, TankHeight * 0.5f, TankHeight - 8.f })
+	{
+		Kit.Cylinder(EMapSurface::RustDark, Frame.World(FVector(0.f, 0.f, TankZ + Z)), TankDiameter + 6.f, 8.f, Frame.Rotation(), EMapCollision::None, EMapCull::Building);
+	}
+	Kit.Cylinder(TankLook, Frame.World(FVector(0.f, 0.f, TankZ + TankHeight + 8.f)), TankDiameter + 24.f, 16.f, Frame.Rotation(), EMapCollision::Block, EMapCull::Building);
+	Kit.Cylinder(TankLook, Frame.World(FVector(0.f, 0.f, TankZ + TankHeight + 30.f)), TankDiameter * 0.62f, 30.f, Frame.Rotation(), EMapCollision::None, EMapCull::Building);
+	Kit.Cylinder(EMapSurface::RustDark, Frame.World(FVector(60.f, 0.f, TankZ + TankHeight + 70.f)), 30.f, 60.f, Frame.Rotation(), EMapCollision::None, EMapCull::Building);
+	// The ladder up the south face from the first girt to the deck, its rungs every 35 cm.
+	for (const float X : { -22.f, 22.f })
+	{
+		Member(EMapSurface::Galvanised, FVector(X, -BaseHalf - 20.f, 240.f), FVector(X, -TopHalf - 25.f, DeckZ + 100.f), 5.f, EMapCollision::None);
+	}
+	for (float Z = 260.f; Z < DeckZ; Z += 35.f)
+	{
+		const float Y = FMath::Lerp(-BaseHalf - 20.f, -TopHalf - 25.f, (Z - 240.f) / (DeckZ + 100.f - 240.f));
+		Kit.Box(Frame, EMapSurface::Galvanised, FVector(0.f, Y, Z), FVector(44.f, 3.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+	}
+	// A downpipe from the tank's foot to a valve at the ground.
+	Member(EMapSurface::RustDark, FVector(40.f, 40.f, TankZ), FVector(40.f, 40.f, 60.f), 14.f, EMapCollision::None);
+	Kit.Box(Frame, EMapSurface::RustDark, FVector(40.f, 40.f, 50.f), FVector(30.f, 30.f, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+	Kit.Footprint(Center, FVector2D(BaseHalf + 40.f) / 100.0, Yaw, FLinearColor(0.55f, 0.58f, 0.6f));
+	Kit.Reserve(Center, FVector2D(BaseHalf + 40.f) / 100.0, Yaw, 1.0);
 }
 
 void IronveilMapBarriers::PowerLines(FIronveilMapKit& Kit)

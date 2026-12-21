@@ -13,7 +13,6 @@
 
 namespace
 {
-	const FString TerrainRoot = TEXT("/Game/Maps/BengalDelta/Terrain");
 	/** The map picture's contour interval (cm). */
 	constexpr float MapContourStep = 500.f;
 
@@ -795,6 +794,17 @@ FIronveilMapGeography::FIronveilMapGeography(const FFlatGround& Flat) : bFlat(tr
 	Paths = Flat.Paths;
 	FinishRoads();
 	FinishPaths();
+	if (Flat.Relief)
+	{
+		// A small map's own landform: the island's heightfield, roads and pads, shaped by the relief (BuildHeights runs the
+		// roads' and paths' profiles itself).
+		FlatRelief = Flat.Relief;
+		FlatWeights = Flat.Weights;
+		FlatCrop = Flat.Crop;
+		Levelled = Flat.Levelled;
+		BuildHeights();
+		return;
+	}
 	BuildRoadProfiles();
 	BuildPathProfiles();
 }
@@ -1534,6 +1544,36 @@ void FIronveilMapGeography::FinishRoads()
 		Ends[static_cast<int32>(EEnd::Cap)]);
 }
 
+FIronveilMapGeography::FRoad FIronveilMapGeography::MakeRoad(FRoad::EKind Kind, double Width, const TArray<FVector2D>& Corners, double Bend)
+{
+	FRoad Road;
+	Road.Kind = Kind;
+	Road.Width = Width;
+	Road.bPaved = Kind != FRoad::EKind::Track;
+	TArray<FVector2D> Line = { Corners[0] };
+	for (int32 Index = 1; Index + 1 < Corners.Num(); ++Index)
+	{
+		const FVector2D A = Corners[Index] - (Corners[Index] - Corners[Index - 1]).GetSafeNormal() * Bend;
+		const FVector2D B = Corners[Index] + (Corners[Index + 1] - Corners[Index]).GetSafeNormal() * Bend;
+		for (int32 Step = 0; Step <= 8; ++Step)
+		{
+			const double T = Step / 8.0;
+			Line.Add(A * (1.0 - T) * (1.0 - T) + Corners[Index] * (2.0 * (1.0 - T) * T) + B * (T * T));
+		}
+	}
+	Line.Add(Corners.Last());
+	for (int32 Index = 0; Index + 1 < Line.Num(); ++Index)
+	{
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector2D::Distance(Line[Index], Line[Index + 1]) / 3.0));
+		for (int32 Step = 0; Step < Steps; ++Step)
+		{
+			Road.Points.Add(FMath::Lerp(Line[Index], Line[Index + 1], static_cast<double>(Step) / Steps));
+		}
+	}
+	Road.Points.Add(Line.Last());
+	return Road;
+}
+
 FIronveilMapGeography::FPath FIronveilMapGeography::MakePath(const TArray<FVector2D>& Corners, double Width)
 {
 	FPath Path;
@@ -1825,6 +1865,10 @@ double FIronveilMapGeography::ReliefWeight(const FVector2D& P, double PlaceReach
 
 float FIronveilMapGeography::RawHeight(const FVector2D& P) const
 {
+	if (bFlat)
+	{
+		return FlatRelief ? static_cast<float>(FlatRelief(P)) : FlatHeight;
+	}
 	const double X = P.X;
 	const double Y = P.Y;
 	// The landform (MacroHeight): the low west and shores, the mid ground over the middle, the high east.
@@ -2142,10 +2186,10 @@ void FIronveilMapGeography::BuildHeights()
 			// at the quay deep at once, the ship-breaking beach a long tidal flat, the mangroves low mud, under the
 			// upland rock falling into the sea.
 			const double Sea = SeaDistance(P);
-			const bool bQuay = IsQuay(P);
-			const double Flat = TidalFlatWeight(P);
-			const double Mangrove = MangroveCoastWeight(P);
-			const double Rock = RockCoastWeight(P);
+			const bool bQuay = !bFlat && IsQuay(P);
+			const double Flat = bFlat ? 0.0 : TidalFlatWeight(P);
+			const double Mangrove = bFlat ? 0.0 : MangroveCoastWeight(P);
+			const double Rock = bFlat ? 0.0 : RockCoastWeight(P);
 			const double ShoreHeight = FMath::Lerp(FMath::Lerp(35.0, 20.0, Mangrove), 10.0, Flat);
 			// The ground crosses the waterline on one even slope, the same just out to sea as just up the shore, so the
 			// water's edge is the coastline itself: a step there left the terrain's grid drawing it as a staircase.
@@ -2211,7 +2255,7 @@ void FIronveilMapGeography::BuildHeights()
 			// The dry hillside's turf worn through to pale stony earth in patches (the material pales its earth), more of
 			// them where the slope steepens; each patch fades out over a few metres, wider than a cell of the grid, so its
 			// edge never shows the grid's steps.
-			if (const double Dry = DryHillsideWeight(P); Dry > 0.0)
+			if (const double Dry = bFlat ? 0.0 : DryHillsideWeight(P); Dry > 0.0)
 			{
 				const double Worn = SmoothStep(0.6, 0.8, Fbm(P.X / 16.0, P.Y / 16.0, 2, 71) + 2.0 * Slope);
 				Dirt = FMath::Max(Dirt, Dry * Worn * 0.75);
@@ -2221,6 +2265,8 @@ void FIronveilMapGeography::BuildHeights()
 			double Field = 0.0;
 
 			const double Sea = SeaDistance(P);
+			// The island's coast, swamp, paddies and brick fields: none on a small map's own ground (FlatRelief).
+			if (!bFlat)
 			{
 				const double Mangrove = MangroveCoastWeight(P);
 				const double Flat = TidalFlatWeight(P);
@@ -2263,16 +2309,22 @@ void FIronveilMapGeography::BuildHeights()
 			{
 				Mud = 1.0;
 			}
-			Mud = FMath::Max(Mud, SwampWeight(P, 30.0) * 0.75);
+			if (!bFlat)
+			{
+				Mud = FMath::Max(Mud, SwampWeight(P, 30.0) * 0.75);
+			}
 
-			if (IsPaddy(P))
+			if (!bFlat && IsPaddy(P))
 			{
 				Field = 1.0 - SmoothStep(4.0, 9.0, -RiverEdge);
 			}
 
 			// Worn ground where people work and walk: the brick fields' working yard and the compounds' yards.
 			using namespace IronveilMapLayout;
-			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(BrickFields, { 495.0, 885.0 }), FVector2D(52.0, 30.0), 12.0) * 0.75);
+			if (!bFlat)
+			{
+				Dirt = FMath::Max(Dirt, RectangleWeight(P, On(BrickFields, { 495.0, 885.0 }), FVector2D(52.0, 30.0), 12.0) * 0.75);
+			}
 			double RoadEdge = 0.0;
 			const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(P, RoadEdge, T);
 			for (const FLevelledArea& Area : Levelled)
@@ -2305,6 +2357,14 @@ void FIronveilMapGeography::BuildHeights()
 			{
 				Dirt = FMath::Max(Dirt, (1.0 - SmoothStep(-0.3, 1.2, PathEdge)) * 0.45);
 			}
+			if (FlatWeights)
+			{
+				const FLinearColor Own = FlatWeights(P);
+				Dirt = FMath::Max(Dirt, static_cast<double>(Own.R));
+				Sand = FMath::Max(Sand, static_cast<double>(Own.G));
+				Mud = FMath::Max(Mud, static_cast<double>(Own.B));
+				Field = FMath::Max(Field, static_cast<double>(Own.A));
+			}
 			WeightGrid[IY * GridPoints + IX] = FLinearColor(static_cast<float>(Dirt), static_cast<float>(Sand), static_cast<float>(Mud), static_cast<float>(Field));
 		}
 	});
@@ -2324,7 +2384,7 @@ float FIronveilMapGeography::HeightAt(const FVector2D& Design) const
 
 float FIronveilMapGeography::MapHeightAt(const FVector2D& Metres) const
 {
-	if (bFlat)
+	if (bFlat && Heights.Num() == 0)
 	{
 		return FlatHeight;
 	}
@@ -2413,7 +2473,7 @@ float FIronveilMapGeography::RoadLift(const FRoad& Road, int32 RoadCount)
 
 FLinearColor FIronveilMapGeography::GroundWeights(const FVector2D& Design) const
 {
-	if (bFlat)
+	if (bFlat && WeightGrid.Num() == 0)
 	{
 		return FLinearColor::Transparent;
 	}
@@ -2525,7 +2585,8 @@ namespace
 	}
 }
 
-bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMaterialInterface* Material, TArray<FTile>& OutTiles)
+bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMaterialInterface* Material, TArray<FTile>& OutTiles, const FString& Root,
+	const FBox2D* Playable)
 {
 	constexpr double TileMetres = 100.0;
 	constexpr int32 TileQuads = 32;
@@ -2538,6 +2599,18 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 		for (int32 TX = 0; TX < TilesPerSide; ++TX)
 		{
 			const FVector2D Center((TX + 0.5) * TileMetres, (TY + 0.5) * TileMetres);
+			if (Playable && !Playable->IsInside(Center))
+			{
+				// Scenery round a small map: 12.5 m detail, nothing to stand on.
+				FIronveilMeshBuilder Mesh(2);
+				BuildTileMesh(Geography, MarginPoints + TX * TileQuads, MarginPoints + TY * TileQuads, TileQuads / 4, 4, Center, true, Mesh);
+				UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Root / FString::Printf(TEXT("SM_Terrain_%02d_%02d"), TX, TY), { &Mesh }, { 1.f },
+					{ Material, Material }, EIronveilMeshCollision::None);
+				bOk &= Saved != nullptr;
+				const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
+				OutTiles.Add({ Saved, FVector(World.X, World.Y, 0.0), false });
+				continue;
+			}
 			TArray<FIronveilMeshBuilder> LODs;
 			for (const int32 Stride : { 1, 2, 4, 8 })
 			{
@@ -2557,7 +2630,7 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 			WatersideTiles += bWaterside ? 1 : 0;
 			const TArray<float> ScreenSizes = bWaterside ? TArray<float>{ 1.f, 0.2f, 0.1f, 0.05f } : TArray<float>{ 1.f, 0.5f, 0.25f, 0.12f };
 			const FString Name = FString::Printf(TEXT("SM_BD_Terrain_%02d_%02d"), TX, TY);
-			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(TerrainRoot / Name, { &LODs[0], &LODs[1], &LODs[2], &LODs[3] }, ScreenSizes,
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(Root / Name, { &LODs[0], &LODs[1], &LODs[2], &LODs[3] }, ScreenSizes,
 				{ Material, Material }, EIronveilMeshCollision::Exact, FIronveilMeshCollisionShapes(), /*CollisionSections*/ 1);
 			bOk &= Mesh != nullptr;
 			const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
@@ -2587,7 +2660,7 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 			const int32 GridY = FMath::RoundToInt((Min.Y + FIronveilMapGeography::Margin) / FIronveilMapGeography::GridSpacing);
 			BuildTileMesh(Geography, GridX, GridY, OuterQuads, OuterStride, Center, true, Mesh);
 			const FString Name = FString::Printf(TEXT("SM_BD_TerrainOuter_%d_%d"), CX, CY);
-			UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(TerrainRoot / Name, { &Mesh }, { 1.f }, { Material, Material }, EIronveilMeshCollision::None);
+			UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Root / Name, { &Mesh }, { 1.f }, { Material, Material }, EIronveilMeshCollision::None);
 			bOk &= Saved != nullptr;
 			const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
 			OutTiles.Add({ Saved, FVector(World.X, World.Y, 0.0), false });
@@ -2711,10 +2784,10 @@ bool IronveilMapTerrain::BuildPathMeshes(const FIronveilMapGeography& Geography,
 // -------------------------------------------------------------------------------------------------------------------
 // The map picture.
 
-UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size)
+UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size, const FBox2D* View, const FString& PackageName)
 {
-	const FVector2D ViewMin = IronveilMapLayout::ViewMin;
-	const double ViewSize = IronveilMapLayout::ViewSize;
+	const FVector2D ViewMin = View ? View->Min : IronveilMapLayout::ViewMin;
+	const double ViewSize = View ? View->GetSize().GetMax() : IronveilMapLayout::ViewSize;
 	const double MetresPerPixel = ViewSize / Size;
 	auto PixelToMetres = [&](double PX, double PY) { return FVector2D(ViewMin.X + PX * MetresPerPixel, ViewMin.Y + ViewSize - PY * MetresPerPixel); };
 	auto PixelX = [&](double MetresX) { return (MetresX - ViewMin.X) / MetresPerPixel; };
@@ -2894,7 +2967,7 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 		}
 	}
 
-	UPackage* Package = IronveilEditorAssets::MakeFreshPackage(TEXT("/Game/Maps/BengalDelta/T_BengalDelta_Map"), FPackageName::GetAssetPackageExtension());
+	UPackage* Package = IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension());
 	if (!Package)
 	{
 		return nullptr;
@@ -2906,8 +2979,9 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 		Bytes[Index] = Pixels[Index].ToFColor(true);
 	}
 	// A PNG copy under Saved (not in source control) for looking at the picture outside the editor.
-	FImageUtils::SaveImageByExtension(*(FPaths::ProjectSavedDir() / TEXT("BengalDelta_Map.png")), FImageView(Bytes.GetData(), Size, Size));
-	UTexture2D* Texture = NewObject<UTexture2D>(Package, TEXT("T_BengalDelta_Map"), RF_Public | RF_Standalone);
+	const FString AssetName = FPackageName::GetShortName(PackageName);
+	FImageUtils::SaveImageByExtension(*(FPaths::ProjectSavedDir() / (AssetName.RightChop(2) + TEXT(".png"))), FImageView(Bytes.GetData(), Size, Size));
+	UTexture2D* Texture = NewObject<UTexture2D>(Package, *AssetName, RF_Public | RF_Standalone);
 	Texture->PreEditChange(nullptr);
 	Texture->Source.Init(Size, Size, 1, 1, TSF_BGRA8, reinterpret_cast<const uint8*>(Bytes.GetData()));
 	Texture->SRGB = true;

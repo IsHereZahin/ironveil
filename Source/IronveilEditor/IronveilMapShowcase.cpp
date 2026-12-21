@@ -180,34 +180,7 @@ namespace IronveilMapShowcaseDetail
 		using FRoad = FIronveilMapGeography::FRoad;
 		auto Make = [](FRoad::EKind Kind, double Width, std::initializer_list<FVector2D> Corners, double Bend = 0.0)
 		{
-			FRoad Road;
-			Road.Kind = Kind;
-			Road.Width = Width;
-			Road.bPaved = Kind != FRoad::EKind::Track;
-			// Each inner corner rounded over Bend metres either side of it, then a point every 3 m along the way.
-			const TArray<FVector2D> Line(Corners);
-			TArray<FVector2D> Path = { Line[0] };
-			for (int32 Index = 1; Index + 1 < Line.Num(); ++Index)
-			{
-				const FVector2D A = Line[Index] - (Line[Index] - Line[Index - 1]).GetSafeNormal() * Bend;
-				const FVector2D B = Line[Index] + (Line[Index + 1] - Line[Index]).GetSafeNormal() * Bend;
-				for (int32 Step = 0; Step <= 8; ++Step)
-				{
-					const double T = Step / 8.0;
-					Path.Add(A * (1.0 - T) * (1.0 - T) + Line[Index] * (2.0 * (1.0 - T) * T) + B * (T * T));
-				}
-			}
-			Path.Add(Line.Last());
-			for (int32 Index = 0; Index + 1 < Path.Num(); ++Index)
-			{
-				const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector2D::Distance(Path[Index], Path[Index + 1]) / 3.0));
-				for (int32 Step = 0; Step < Steps; ++Step)
-				{
-					Road.Points.Add(FMath::Lerp(Path[Index], Path[Index + 1], static_cast<double>(Step) / Steps));
-				}
-			}
-			Road.Points.Add(Path.Last());
-			return Road;
+			return FIronveilMapGeography::MakeRoad(Kind, Width, TArray<FVector2D>(Corners), Bend);
 		};
 		using EKind = FRoad::EKind;
 		TArray<FRoad> Roads;

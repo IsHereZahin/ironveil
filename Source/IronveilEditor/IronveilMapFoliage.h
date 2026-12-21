@@ -51,6 +51,11 @@ namespace IronveilMapFoliage
 	/** The ground cover clumps, one per ECover, with their own material instances. */
 	bool BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*>& OutMeshes);
 
-	/** Fills the cover actor's grids (height and cover over the playable square) and its kinds. */
-	void BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover);
+	/**
+	 * Fills the cover actor's grids (height and cover over the playable square) and its kinds. MeadowShare is the share
+	 * of the open land grass grows on (about a third on the island, more on a small map's farmland); TallShare the share
+	 * of it grown long at the meadows' hearts.
+	 */
+	void BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover, double MeadowShare = 0.35,
+		double TallShare = 0.13);
 }

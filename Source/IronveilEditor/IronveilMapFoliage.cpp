@@ -377,6 +377,11 @@ namespace
 			}
 			Out.Add({ Area.Center, Area.HalfSize, Ground });
 		}
+		// A small map's own ground (the slice) has only its levelled pads, none of the island's places.
+		if (Geography.IsFlat())
+		{
+			return Out;
+		}
 		// Ground no levelled area marks: the palace's old gardens round its compound wall and the tea estate's slopes,
 		// gone wild; the crash site's scrub; the relief camp's and the island ghat's trodden ground.
 		Out.Add({ PalaceCenter, { 93.0, 86.0 }, EPlaceGround::Wild });
@@ -455,20 +460,21 @@ namespace
 		// Old Town, the port, the palace and the quarry are paved or bare, but for the town garden's lawn.
 		const double Garden = FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::OldTown, IronveilMapLayout::TownGardenCenter),
 			IronveilMapLayout::TownGardenHalf, 1.0);
-		const double Paved = (1.0 - Garden) * FMath::Max3(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::OldTown, { 1201.0, 1240.0 }), FVector2D(116.0, 108.0), 1.0),
+		const double Paved = Geography.IsFlat() ? 0.0 : (1.0 - Garden) * FMath::Max3(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::OldTown, { 1201.0, 1240.0 }), FVector2D(116.0, 108.0), 1.0),
 			FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::On(IronveilMapLayout::Port, { 1487.0, 296.0 }), FVector2D(80.0, 58.0), 1.0),
 			FMath::Max(FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::PalaceCenter, FVector2D(56.0, 49.0), 1.0),
 				FIronveilMapGeography::RectangleWeight(P, IronveilMapLayout::QuarryCenter, FVector2D(41.0, 36.0), 1.0)));
 		Terms.bBare = !Kit.IsFree(P, 0.4) || Terms.Road < 0.7 || Paved > 0.5;
-		Terms.Grain = GrainAt(Geography, P, Terms.Road);
+		// A small map's crop stands where its own ground says, clear of the roads and tracks through it.
+		Terms.Grain = Geography.IsFlat() ? Geography.FlatCropAt(P) * FMath::SmoothStep(1.0, 2.0, Terms.Road) : GrainAt(Geography, P, Terms.Road);
 
 		const FLinearColor Ground = Geography.GroundWeights(P);
 		Terms.Slope = Geography.SlopeAt(P);
 		// The terrain material lays rock from about 28 degrees (a slope of 0.12 and up).
 		const double Rock = FMath::Clamp((Terms.Slope - 0.12) * 8.0, 0.0, 1.0);
-		const double Swamp = FIronveilMapGeography::SwampWeight(P, 30.0);
+		const double Swamp = Geography.IsFlat() ? 0.0 : FIronveilMapGeography::SwampWeight(P, 30.0);
 		Terms.Turf = (1.0 - Ground.R) * (1.0 - Ground.G) * (1.0 - Ground.B) * (1.0 - Ground.A) * (1.0 - Rock) * (1.0 - Swamp);
-		Terms.MainEdge = P.Y > 400.0 && P.Y < 1120.0 ? FMath::Abs(P.X - FIronveilMapGeography::RiverCenter(P.Y)) - FIronveilMapGeography::RiverHalf(P.Y) : 1.0e6;
+		Terms.MainEdge = !Geography.IsFlat() && P.Y > 400.0 && P.Y < 1120.0 ? FMath::Abs(P.X - FIronveilMapGeography::RiverCenter(P.Y)) - FIronveilMapGeography::RiverHalf(P.Y) : 1.0e6;
 		// The river's sand and the bare earth of its banks, and all mud, stay bare to their last trace (the user,
 		// 2026-12-14: no grass at all on the white and grey ground along the river, as in their reference): the grass
 		// starts where they have faded out.
@@ -514,14 +520,16 @@ namespace
 		// A lawn or wild ground is not cleared by the worked ground round or under it (the fort's yard, the palace's).
 		Terms.PlaceClear = 1.0 - Hard * (1.0 - FMath::Max(Terms.Lawn, Terms.Wild));
 
-		Terms.Hill = FMath::SmoothStep(2400.0, 3600.0, static_cast<double>(Height));
+		// The island's hills (its high east) grow more meadow; a small map's own ground has no such hills, and its
+		// ring of far hills must not draw the meadows away from the playable middle.
+		Terms.Hill = Geography.IsFlat() ? 0.0 : FMath::SmoothStep(2400.0, 3600.0, static_cast<double>(Height));
 
 		// The meadows: a warped (so it has no grid of its own), three-octave noise field, cut later at a share of the
 		// open land. More on the hills, the slopes, by the river and in wild places; fewer round settlements, along the
 		// roads and in the village.
 		const FVector2D Warped = P + FVector2D(Perlin(P, 70.0, { 41.3, 7.9 }), Perlin(P, 70.0, { -13.1, 29.4 })) * 18.0;
 		Terms.Meadow = 0.6 * Perlin(Warped, 120.0, { 3.7, 11.2 }) + 0.3 * Perlin(Warped, 55.0, { -8.4, 5.3 }) + 0.1 * Perlin(Warped, 23.0, { 17.6, -2.9 })
-			+ 0.06 * (1.0 - FMath::SmoothStep(30.0, 90.0, Terms.MainEdge)) + 0.08 * Terms.Hill + 0.06 * FMath::SmoothStep(0.02, 0.08, Terms.Slope)
+			+ 0.06 * (1.0 - FMath::SmoothStep(30.0, 90.0, Terms.MainEdge)) + 0.08 * Terms.Hill + (Geography.IsFlat() ? 0.0 : 0.06 * FMath::SmoothStep(0.02, 0.08, Terms.Slope))
 			+ 0.12 * Terms.Wild - 0.12 * Terms.Village - 0.15 * (1.0 - FMath::SmoothStep(20.0, 60.0, Terms.WorkedGap)) - 0.06 * (1.0 - FMath::SmoothStep(8.0, 25.0, Terms.Road));
 		Terms.Drift = Perlin(P, 35.0, { 9.1, -31.7 }) + 0.5 * Perlin(P, 15.0, { -3.3, 12.9 });
 		Terms.bEligible = !Terms.bBare && Height >= 12.f && Terms.Turf > 0.5 && Terms.PlaceClear > 0.5 && Terms.Road > 7.0;
@@ -539,8 +547,6 @@ namespace
 		double DriftHigh = 0.0;
 	};
 
-	/** The share of the open land under meadow (about a third), and how much of it is long grass at the heart. */
-	constexpr double MeadowShare = 0.35;
 
 	FColor GroundCoverAt(const FIronveilMapKit& Kit, const FCoverTerms& Terms, const FCoverThresholds& Cut, const FVector2D& P, float Height)
 	{
@@ -636,7 +642,7 @@ bool IronveilMapFoliage::BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*
 	return bOk;
 }
 
-void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover)
+void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover, double MeadowShare, double TallShare)
 {
 	const FIronveilMapGeography& Geography = Kit.Geography;
 	const double Spacing = FIronveilMapGeography::GridSpacing;
@@ -683,8 +689,8 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 	FCoverThresholds Cut;
 	Cut.MeadowLow = Quantile(Meadows, 1.0 - MeadowShare - 0.08);
 	Cut.MeadowHigh = Quantile(Meadows, 1.0 - MeadowShare + 0.08);
-	Cut.CoreLow = Quantile(Meadows, 0.84);
-	Cut.CoreHigh = Quantile(Meadows, 0.9);
+	Cut.CoreLow = Quantile(Meadows, 1.0 - TallShare - 0.03);
+	Cut.CoreHigh = Quantile(Meadows, 1.0 - TallShare + 0.03);
 	Cut.DriftLow = Quantile(Drifts, 0.8);
 	Cut.DriftHigh = Quantile(Drifts, 0.88);
 	ParallelFor(Points, [&](int32 I)

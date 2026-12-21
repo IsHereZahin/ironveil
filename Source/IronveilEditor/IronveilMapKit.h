@@ -539,6 +539,8 @@ struct FBuildingSpec
 	bool bRoofAccess = false;
 	/** Ground floor opened to the street with a shutter (Old Town shops). */
 	bool bShopFront = false;
+	/** The shop front's sign board over the shutter box (Count: one of a few at random). */
+	EMapSurface SignLook = EMapSurface::Count;
 	/** One of the map's two tall landmarks (the palace, the manor): the only buildings allowed a third floor. */
 	bool bLandmark = false;
 	/** Its upper floor reached by a stair outside, built by its design (a small village house): no stair core inside. */

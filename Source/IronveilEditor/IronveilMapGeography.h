@@ -100,6 +100,11 @@ public:
 	};
 	/** A path through Corners (map metres), its bends rounded and a point every 2.5 m. */
 	static FPath MakePath(const TArray<FVector2D>& Corners, double Width);
+	/**
+	 * A road of Kind through Corners (map metres), as a small map or the showcase lays one: each inner corner rounded over
+	 * Bend metres either side of it, then a point every 3 m along the way; tarred unless it is a track.
+	 */
+	static FRoad MakeRoad(FRoad::EKind Kind, double Width, const TArray<FVector2D>& Corners, double Bend = 0.0);
 
 	/** A rectangle levelled for building, in map metres. */
 	struct FLevelledArea
@@ -153,12 +158,24 @@ public:
 	/**
 	 * Flat ground at Height (cm) everywhere, with no sea, river or ponds, carrying only the given roads and paths, laid
 	 * flat on it: the asset showcase's ground, where every builder stands as it does on the map.
+	 *
+	 * With a Relief it is instead a small map's own landform (the Brackenford slice, IronveilMapSlice): a heightfield on
+	 * the island's grid shaped by Relief, the roads and paths levelled into it and the Levelled pads cut into it as on the
+	 * island, its ground worn by slope, roads and yards; still no sea, river or ponds.
 	 */
 	struct FFlatGround
 	{
 		float Height = 0.f;
 		TArray<FRoad> Roads;
 		TArray<FPath> Paths;
+		/** The land's height (cm) at a point (map metres); none for dead-level ground. */
+		TFunction<double(const FVector2D&)> Relief;
+		/** Building pads levelled into the Relief, each at the height its Height gives. */
+		TArray<FLevelledArea> Levelled;
+		/** The small map's own ground (R dirt, G sand, B mud, A field, 0 to 1) at a point, over the roads' and pads' wear. */
+		TFunction<FLinearColor(const FVector2D&)> Weights;
+		/** How much standing crop (the ground cover's grain, 0 to 1) grows at a point of the small map's own ground. */
+		TFunction<double(const FVector2D&)> Crop;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -233,6 +250,8 @@ public:
 
 	/** The terrain's blend weights there: R dirt, G sand, B mud, A paddy (grass under them all). */
 	FLinearColor GroundWeights(const FVector2D& Metres) const;
+	/** A small map's standing crop at a point (FFlatGround::Crop), 0 where it has none and on the island. */
+	double FlatCropAt(const FVector2D& Metres) const { return FlatCrop ? FlatCrop(Metres) : 0.0; }
 
 	const TArray<FRoad>& GetRoads() const { return Roads; }
 	const TArray<FPath>& GetPaths() const { return Paths; }
@@ -312,9 +331,12 @@ private:
 	TArray<FVector3d> Ponds;
 	TArray<FRoad> Roads;
 	TArray<FPath> Paths;
-	/** Flat ground (FFlatGround): every height is FlatHeight. */
+	/** Flat ground (FFlatGround): every height is FlatHeight, unless FlatRelief shapes it into a heightfield. */
 	bool bFlat = false;
 	float FlatHeight = 0.f;
+	TFunction<double(const FVector2D&)> FlatRelief;
+	TFunction<FLinearColor(const FVector2D&)> FlatWeights;
+	TFunction<double(const FVector2D&)> FlatCrop;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 
@@ -332,8 +354,13 @@ namespace IronveilMapTerrain
 		bool bPlayable = true;
 	};
 
-	/** The playable square in 100 m tiles (four LODs, exact collision) and the surroundings in 500 m tiles (no collision). */
-	bool BuildTiles(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutTiles);
+	/**
+	 * The playable square in 100 m tiles (four LODs, exact collision) and the surroundings in 500 m tiles (no collision),
+	 * saved under Root. With Playable (map metres), only the tiles whose middles lie in it are played on; the rest of the
+	 * square is scenery like the surroundings (a small map's backdrop).
+	 */
+	bool BuildTiles(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutTiles,
+		const FString& Root = TEXT("/Game/Maps/BengalDelta/Terrain"), const FBox2D* Playable = nullptr);
 
 	/** Each path's trodden earth as a ribbon laid on the ground (no collision), saved as PackagePrefix and its number. */
 	bool BuildPathMeshes(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutMeshes,
@@ -369,6 +396,10 @@ struct FIronveilMapMarks
 
 namespace IronveilMapPicture
 {
-	/** The top-down map: shaded relief, water, roads, then the marks; Size pixels square over the playable area. */
-	class UTexture2D* Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size);
+	/**
+	 * The top-down map: shaded relief, water, roads, then the marks; Size pixels square over the island's view, or over
+	 * View (map metres, its larger side) for a small map. Saved as the texture Package, with a PNG copy under Saved.
+	 */
+	class UTexture2D* Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size, const FBox2D* View = nullptr,
+		const FString& Package = TEXT("/Game/Maps/BengalDelta/T_BengalDelta_Map"));
 }

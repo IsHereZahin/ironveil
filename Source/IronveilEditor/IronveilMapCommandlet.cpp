@@ -32,6 +32,7 @@
 #include "IronveilMapPhotos.h"
 #include "IronveilMapPlaces.h"
 #include "IronveilMapShowcase.h"
+#include "IronveilMapSlice.h"
 #include "IronveilMeshBuilder.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -52,6 +53,8 @@ namespace IronveilMapCommandletDetail
 	const FString HouseCatalogPackage = TEXT("/Game/Maps/Dev/L_HouseCatalog");
 	/** Every reusable object of the map in rows on flat ground, to review and approve them (IronveilMapShowcase). */
 	const FString ShowcasePackage = TEXT("/Game/Maps/Dev/L_AssetShowcase");
+	/** Brackenford, the one-place vertical slice brought to shipped quality first (IronveilMapSlice). */
+	const FString SlicePackage = TEXT("/Game/Maps/L_Brackenford");
 	const TCHAR* TemplateMapPath = TEXT("/Engine/Maps/Templates/Template_Default.Template_Default");
 
 	UWorld* CopyTemplateWorld(const FString& PackageName)
@@ -91,6 +94,10 @@ namespace IronveilMapCommandletDetail
 	 * shore's hills 5 to 9 km off (SM_BD_FarHills) stay in sight through the haze instead of vanishing into it.
 	 */
 	constexpr float FogThinning = 0.45f;
+	/** Brackenford's haze over the template's (from 60 m out) and its grade's contrast (IronveilMapSlice). */
+	constexpr float SliceFogScale = 1.3f;
+	constexpr float SliceFogStart = 6000.f;
+	constexpr float SliceContrast = 1.1f;
 
 	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun turns to SunRotation. */
 	void PrepareTemplate(UWorld& World, const FRotator& SunRotation)
@@ -136,10 +143,11 @@ namespace IronveilMapCommandletDetail
 				Sky->bRealTimeCapture = true;
 				// Indoors the sky is all the light there is (no global illumination on phones): faces turned down
 				// (ceilings, eaves, the undersides of balconies) take the warm grey a floor and walls would bounce rather
-				// than the sea's blue, and the sky's blue is warmed a little, so a room shows its own colours.
+				// than the sea's blue. The sky itself fills the shade a little cool (2026-12-22 slice review: shade in the
+				// reference is blue-grey against the warm sun), never darker.
 				Sky->bLowerHemisphereIsBlack = true;
 				Sky->LowerHemisphereColor = FLinearColor(0.2f, 0.18f, 0.15f);
-				Sky->SetLightColor(FLinearColor(1.f, 0.93f, 0.85f));
+				Sky->SetLightColor(FLinearColor(0.95f, 0.98f, 1.04f));
 				// A player in a tree's or a wall's shade, or indoors, must stay plain to see from out in the sun: the sky
 				// fills every shadow strongly, so shade is a soft step down in light and never a dark hiding place.
 				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|sky intensity %.2f"), Sky->Intensity);
@@ -156,7 +164,7 @@ namespace IronveilMapCommandletDetail
 	 * A gentle grade over the whole map: a touch more contrast, a slightly warm sun and a soft vignette, so the
 	 * photographed ground and the generated plants sit together like one scene.
 	 */
-	void PlacePostProcess(UWorld& World)
+	void PlacePostProcess(UWorld& World, float Contrast = 1.06f)
 	{
 		FActorSpawnParameters Parameters;
 		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -164,7 +172,7 @@ namespace IronveilMapCommandletDetail
 		Volume->bUnbound = true;
 		FPostProcessSettings& Settings = Volume->Settings;
 		Settings.bOverride_ColorContrast = true;
-		Settings.ColorContrast = FVector4(1.06, 1.06, 1.06, 1.0);
+		Settings.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.0);
 		Settings.bOverride_ColorSaturation = true;
 		Settings.ColorSaturation = FVector4(0.96, 0.96, 0.96, 1.0);
 		Settings.bOverride_WhiteTemp = true;
@@ -191,7 +199,7 @@ namespace IronveilMapCommandletDetail
 	 * round; the atmosphere's haze is thickened, so those hills fade toward a pale horizon, and the sky is drawn a little
 	 * brighter, a clear daytime blue rather than a deep one.
 	 */
-	void PlaceSky(UWorld& World, const IronveilMapArt::FLibrary& Art)
+	void PlaceSky(UWorld& World, const IronveilMapArt::FLibrary& Art, float FogScale = FogThinning, float FogStart = -1.f)
 	{
 		TArray<AActor*> Doomed;
 		for (TActorIterator<AActor> It(&World); It; ++It)
@@ -212,7 +220,11 @@ namespace IronveilMapCommandletDetail
 				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|fog density %.4f|falloff %.3f|start %.0f|inscattering %s"), Fog->FogDensity, Fog->FogHeightFalloff,
 					Fog->StartDistance, *Fog->FogInscatteringLuminance.ToString());
 				Fog->SetFogInscatteringColor(HazeLight);
-				Fog->SetFogDensity(Fog->FogDensity * FogThinning);
+				Fog->SetFogDensity(Fog->FogDensity * FogScale);
+				if (FogStart >= 0.f)
+				{
+					Fog->SetStartDistance(FogStart);
+				}
 			}
 		}
 		for (AActor* Actor : Doomed)
@@ -677,6 +689,107 @@ namespace IronveilMapCommandletDetail
 		return IronveilEditorAssets::SaveAsset(&World);
 	}
 
+	/**
+	 * L_Brackenford: the vertical slice (IronveilMapSlice), a small map of its own on the same builders as the island:
+	 * its relief and roads as the geography, 3 by 3 terrain tiles played on in the middle of a backdrop of hills, the
+	 * buildings, fences, trees and ground cover, the walk routes and the navigation.
+	 */
+	bool BuildSlice(const IronveilMapArt::FLibrary& Art, bool bNavigation)
+	{
+		const double Start = FPlatformTime::Seconds();
+		const FIronveilMapGeography Ground(IronveilMapSlice::Ground());
+		const FBox2D Playable = IronveilMapSlice::PlayableArea();
+		TArray<IronveilMapTerrain::FTile> Tiles;
+		bool bOk = IronveilMapTerrain::BuildTiles(Ground, Art.Terrain, Tiles, TEXT("/Game/Maps/Slice/Terrain"), &Playable);
+		TArray<IronveilMapTerrain::FTile> Roads;
+		bOk &= IronveilMapPlaces::BuildRoadMeshes(Ground, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads, TEXT("/Game/Maps/Slice/Roads/SM_SL_Road_"));
+		TArray<IronveilMapTerrain::FTile> Paths;
+		bOk &= IronveilMapTerrain::BuildPathMeshes(Ground, Art.Path, Paths, TEXT("/Game/Maps/Slice/Roads/SM_SL_Path_"));
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Ground, Art, Marks);
+		IronveilMapSlice::Build(Kit);
+		UTexture2D* Picture = IronveilMapPicture::Build(Ground, Marks, 1024, &Playable, TEXT("/Game/Maps/Slice/T_Brackenford_Map"));
+		bOk &= Picture != nullptr;
+		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d terrain tiles, %d roads, %d paths, %d instances, %d pickups (%.1f s)."), Tiles.Num(), Roads.Num(), Paths.Num(),
+			Kit.NumInstances(), Kit.NumPickups(), FPlatformTime::Seconds() - Start);
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		UWorld* Slice = bOk ? CopyTemplateWorld(SlicePackage) : nullptr;
+		if (!Slice)
+		{
+			return false;
+		}
+		UWorld::InitializationValues WorldValues;
+		WorldValues.RequiresHitProxies(false);
+		WorldValues.ShouldSimulatePhysics(false);
+		WorldValues.EnableTraceCollision(false);
+		WorldValues.CreateNavigation(bNavigation);
+		WorldValues.CreateAISystem(false);
+		WorldValues.AllowAudioPlayback(false);
+		WorldValues.CreatePhysicsScene(true);
+		FScopedEditorWorld EditorWorld(Slice, WorldValues);
+		UWorld& World = *EditorWorld.GetWorld();
+		PrepareTemplate(World, MapSunRotation);
+		for (int32 Index = 0; Index < Tiles.Num(); ++Index)
+		{
+			const IronveilMapTerrain::FTile& Tile = Tiles[Index];
+			PlaceMesh(World, Tile.Mesh, Tile.Location, FString::Printf(TEXT("SL_Terrain_%03d"), Index), TEXT("Brackenford/Terrain"), Tile.bPlayable);
+		}
+		for (int32 Index = 0; Index < Roads.Num(); ++Index)
+		{
+			PlaceMesh(World, Roads[Index].Mesh, Roads[Index].Location, FString::Printf(TEXT("SL_Road_%02d"), Index), TEXT("Brackenford/Roads"), true);
+		}
+		PlacePaths(World, Paths, TEXT("SL_Path"), TEXT("Brackenford/Paths"));
+		Kit.Place(World);
+
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		World.SpawnActor<APlayerStart>(APlayerStart::StaticClass(), FTransform(FRotator(0.f, IronveilMapSlice::StartYaw(), 0.f), Ground.GroundAt(IronveilMapSlice::StartSpot(), 120.f)),
+			Parameters);
+		AIronveilMapInfo* Info = World.SpawnActor<AIronveilMapInfo>(AIronveilMapInfo::StaticClass(), FTransform::Identity, Parameters);
+		Info->MapName = FText::FromString(TEXT("Brackenford"));
+		Info->MapTexture = Picture;
+		Info->WorldMin = FIronveilMapGeography::ToWorld2D(Playable.Min);
+		Info->WorldSize = static_cast<float>(Playable.GetSize().GetMax() * 100.0);
+		FIronveilMapPlace& Place = Info->Places.AddDefaulted_GetRef();
+		Place.Name = FText::FromString(TEXT("Brackenford"));
+		Place.Location = FIronveilMapGeography::ToWorld2D(IronveilMapSlice::Center);
+		Place.Radius = 6000.f;
+		Info->WalkRoutes = Kit.GetRoutes();
+		Info->SetActorLabel(TEXT("SL_MapInfo"));
+
+		AIronveilGroundCover* GroundCover = World.SpawnActor<AIronveilGroundCover>(AIronveilGroundCover::StaticClass(), FTransform::Identity, Parameters);
+		IronveilMapFoliage::BakeGroundCover(Kit, Art.GroundCover, *GroundCover, IronveilMapSlice::MeadowShare, IronveilMapSlice::TallShare);
+		GroundCover->SetActorLabel(TEXT("SL_GroundCover"));
+		GroundCover->SetFolderPath(TEXT("Brackenford"));
+		// The slice's look under trial (review 2026-12-22): more haze from 60 m out, so the woods 300 m off fade into a
+		// pale distance, and a firmer grade. It reaches the island once the slice is approved.
+		PlacePostProcess(World, SliceContrast);
+		PlaceSky(World, Art, SliceFogScale, SliceFogStart);
+		if (bNavigation)
+		{
+			// Over the playable square, from under its lowest ground to over the water tower.
+			const FVector2D Middle = FIronveilMapGeography::ToWorld2D(Playable.GetCenter());
+			ANavMeshBoundsVolume* Bounds = World.SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), FTransform(FVector(Middle, 2500.f)), Parameters);
+			UCubeBuilder* Builder = NewObject<UCubeBuilder>();
+			Builder->X = static_cast<float>(Playable.GetSize().X * 100.0);
+			Builder->Y = static_cast<float>(Playable.GetSize().Y * 100.0);
+			Builder->Z = 6000.f;
+			UActorFactory::CreateBrushForVolumeActor(Bounds, Builder);
+			Bounds->SetActorLabel(TEXT("SL_NavBounds"));
+			BuildMapNavigation(World);
+			// From the start along the country road to the field by the water tower, and into the farmhouse's yard.
+			for (const FVector2D& To : { FVector2D(808.0, 770.0), FVector2D(733.0, 747.0) })
+			{
+				const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(&World, Ground.GroundAt(IronveilMapSlice::StartSpot(), 50.f), Ground.GroundAt(To, 50.f));
+				const bool bFound = Path && Path->IsValid() && !Path->IsPartial();
+				UE_LOG(LogIronveilContent, Display, TEXT("Navigation Brackenford to (%.0f, %.0f): %s (%.0f m)."), To.X, To.Y, bFound ? TEXT("ok") : TEXT("NO PATH"),
+					Path ? Path->GetPathLength() / 100.f : 0.f);
+				bOk &= bFound;
+			}
+		}
+		return bOk && IronveilEditorAssets::SaveAsset(&World);
+	}
+
 	bool CheckNavigation(UWorld& World, const FIronveilMapGeography& Geography)
 	{
 		struct FRoute { const TCHAR* Name; FVector2D From; FVector2D To; };
@@ -743,6 +856,13 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		const bool bCatalog = BuildHouseCatalog(Art, Geography);
 		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap catalog %s in %.0f s."), bCatalog ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
 		return bCatalog ? 0 : 1;
+	}
+	// -SliceOnly builds just Brackenford, the vertical slice.
+	if (Params.Contains(TEXT("-SliceOnly")))
+	{
+		const bool bSlice = BuildSlice(Art, bNavigation);
+		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap slice %s in %.0f s."), bSlice ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
+		return bSlice ? 0 : 1;
 	}
 	TArray<IronveilMapTerrain::FTile> Tiles;
 	bool bOk = IronveilMapTerrain::BuildTiles(Geography, Art.Terrain, Tiles);
@@ -869,6 +989,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 	}
 	bOk &= BuildLobby(Art, Geography, Water);
 	bOk &= BuildShowcase(Art);
+	bOk &= BuildSlice(Art, bNavigation);
 	UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap %s in %.0f s."), bOk ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
 	return bOk ? 0 : 1;
 }

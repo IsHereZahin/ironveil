@@ -1381,11 +1381,12 @@ namespace
 		const FPin Tilt = Graph.Add(Graph.Mul(AlongU, Graph.Mul(Graph.Mask(Bumps, true, false), Bump)), Graph.Mul(AlongV, Graph.Mul(Graph.Mask(Bumps, false, true), Bump)));
 		Graph.Output(Graph.Normalize(Graph.Add(VertexNormal, Tilt)), MP_Normal);
 
-		// Weather (the same audit): soft streaks run down the walls, about 40 cm wide and a few metres long, from the macro
-		// texture stretched tall, darker and duller where they run. Walls only; Grime sets how much per look.
+		// Weather (the same audit): soft streaks run down the walls, about 40 cm wide and under a metre or two long, from the
+		// macro texture stretched tall, darker and duller where they run; sparse, so no wall is smeared from eave to foot
+		// (2026-12-22 slice review). Walls only; Grime sets how much per look.
 		const FPin Across = Graph.Lerp(Graph.Mask(World, true, false), Graph.Mask(World, false, true), OnX);
-		const FPin StreakUV = Graph.Append(Graph.Div(Across, Graph.Scalar(160.f)), Graph.Div(Graph.Mask(World, false, false, true), Graph.Scalar(1400.f)));
-		const FPin Streaks = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Texture(Macro, StreakUV), Graph.Scalar(0.52f)), Graph.Scalar(5.f)));
+		const FPin StreakUV = Graph.Append(Graph.Div(Across, Graph.Scalar(160.f)), Graph.Div(Graph.Mask(World, false, false, true), Graph.Scalar(450.f)));
+		const FPin Streaks = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Texture(Macro, StreakUV), Graph.Scalar(0.58f)), Graph.Scalar(4.f)));
 		const FPin Grime = Graph.Mul(Graph.Mul(Graph.Mask(Streaks, true, false), Graph.OneMinus(OnFloor)), Graph.ScalarParameter(TEXT("Grime"), 0.f));
 
 		const FPin Shading = Graph.Mask(Graph.VertexColor(), true, true, true);
@@ -1479,7 +1480,7 @@ namespace
 	 * The photographed grass and earth, tinted to late-season country (2026-12-21, the owner's gameplay reference): a
 	 * yellow-olive grass going dry (no lawn green), and a warm brown earth like leaf litter.
 	 */
-	const FLinearColor TerrainGrassTint(0.58f, 0.55f, 0.24f);
+	const FLinearColor TerrainGrassTint(0.62f, 0.57f, 0.3f);
 	const FLinearColor TerrainDirtTint(0.78f, 0.55f, 0.37f);
 	const FLinearColor TerrainRockTint(0.5f, 0.46f, 0.4f);
 	/** On the dry hillside: the grass's green burnt toward straw, the earth and the rock bleached paler (multipliers). */
@@ -1515,7 +1516,7 @@ namespace
 
 		FPin Grass = Graph.Texture(Layers.Grass, UV);
 		// No moss on the dry hillside's sun-baked slope.
-		const FPin MossPatch = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Patches, Graph.Scalar(0.4f)), Graph.Scalar(3.f))), Graph.Scalar(0.8f)),
+		const FPin MossPatch = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Patches, Graph.Scalar(0.4f)), Graph.Scalar(2.f))), Graph.Scalar(0.5f)),
 			Graph.OneMinus(Graph.Mul(Dry, Graph.Scalar(0.85f))));
 		Grass = Graph.Mul(Graph.Lerp(Grass, Graph.Texture(Layers.Moss, Graph.Div(XY, Graph.Scalar(330.f))), MossPatch), Graph.Color(TerrainGrassTint));
 		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Graph.Mul(Dry, Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Patches, Graph.Scalar(0.25f)))));
@@ -1525,7 +1526,8 @@ namespace
 		const FPin StrawA = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(2300.f))).Expression, 1 };
 		const FPin StrawB = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(5900.f)), Graph.Scalar(0.37f))).Expression, 1 };
 		const FPin StrawPatches = Graph.Mul(Graph.Add(StrawA, StrawB), Graph.Scalar(0.5f));
-		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.42f)), Graph.Scalar(3.2f))), Graph.Scalar(0.8f));
+		// Soft-edged and only partly gold (review 2026-12-22: the sharper patches read as camouflage from the air).
+		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.42f)), Graph.Scalar(1.6f))), Graph.Scalar(0.65f));
 		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Straw);
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
@@ -3227,8 +3229,9 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// Whites stay well short of full white: in the low afternoon sun, full on a wall, a brighter one glares.
 		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.66f, 0.64f, 0.59f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Plaster, FLinearColor(0.8f, 0.58f, 0.4f), 200.f, 0.9f, 0.f },
-		// Concrete: the weathered photograph for the walls and the paving, darker than raw so sunlit squares do not glare.
-		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.75f, 0.75f, 0.73f), 400.f, 0.9f, 0.f },
+		// Concrete: the weathered photograph for the walls and the paving, darker than raw so sunlit squares do not glare
+		// (2026-12-22 slice review: nothing in the sun brighter than about sRGB 235).
+		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.62f, 0.62f, 0.6f), 400.f, 0.9f, 0.f },
 		{ EMapSurface::ConcreteDark, TEXT("ConcreteDark"), PhotoConcrete, FLinearColor(0.42f, 0.42f, 0.41f), 400.f, 0.9f, 0.f },
 		{ EMapSurface::TinBlue, TEXT("TinBlue"), Tin, FLinearColor(0.15f, 0.28f, 0.44f), 100.f, 0.55f, 0.f },
 		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.44f, 0.12f, 0.09f), 100.f, 0.55f, 0.f },
@@ -3267,7 +3270,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PaintBlue, TEXT("PaintBlue"), PhotoWood, FLinearColor(0.16f, 0.24f, 0.36f), 150.f, 0.6f, 0.f },
 		// Painted timber at a fine scale, so a narrow frame or sill shows grain instead of a smear of one colour.
 		{ EMapSurface::Trim, TEXT("Trim"), PhotoWood, FLinearColor(0.82f, 0.8f, 0.74f), 45.f, 0.55f, 0.f },
-		{ EMapSurface::Paving, TEXT("Paving"), PhotoConcrete, FLinearColor(0.86f, 0.86f, 0.84f), 500.f, 0.85f, 0.f },
+		{ EMapSurface::Paving, TEXT("Paving"), PhotoConcrete, FLinearColor(0.6f, 0.6f, 0.58f), 500.f, 0.85f, 0.f },
 		// Emulsion over cast concrete: matt, the concrete's pores and pitting showing through the paint, as on the railings
 		// of the coast's jetties (a brighter tint than raw, since the photograph is darker than the drawn plaster).
 		{ EMapSurface::PaintAzure, TEXT("PaintAzure"), PhotoConcrete, FLinearColor(0.25f, 0.4f, 0.55f), 160.f, 0.86f, 0.f },
@@ -3295,7 +3298,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// The temperate countryside's (2026-12-21): pine boards weathered silver-grey, galvanised steel (lighter and duller
 		// than Metal, its zinc gone matt), a greenhouse's milky film (short of full white, as the plasters are) and a roller door's slats.
 		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.8f, 0.78f, 0.74f), 120.f, 0.9f, 0.f },
-		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.7f, 0.72f, 0.74f), 300.f, 0.5f, 0.25f },
+		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.5f, 0.52f, 0.54f), 300.f, 0.5f, 0.25f },
 		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.8f, 0.81f, 0.79f), 300.f, 0.75f, 0.f },
 		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.62f, 0.64f, 0.66f), 100.f, 0.5f, 0.2f },
 		{ EMapSurface::Precast, TEXT("Precast"), PhotoConcrete, FLinearColor(0.9f, 0.9f, 0.87f), 250.f, 0.85f, 0.f },

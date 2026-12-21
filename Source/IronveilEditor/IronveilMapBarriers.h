@@ -29,6 +29,9 @@ namespace IronveilMapBarriers
 	inline constexpr float ChainLinkLength = 300.f;
 	inline constexpr float ChainLinkHeight = 210.f;
 	inline constexpr float JerseyBarrierLength = 300.f;
+	/** The rendered garden wall: 2.5 m panels between piers, waist high to the top of its coping. */
+	inline constexpr float GardenWallLength = 500.f;
+	inline constexpr float GardenWallHeight = 110.f;
 	/** The arched hut: 12 m long, a half circle 7.6 m across. */
 	inline constexpr float ArchHutLength = 1200.f;
 	inline constexpr float ArchHutRadius = 380.f;
@@ -52,6 +55,8 @@ namespace IronveilMapBarriers
 		ChainLink,
 		/** Concrete barriers end to end: waist-high cover. */
 		JerseyBarriers,
+		/** A rendered block wall with a concrete coping and piers, waist high: a house's garden wall on the road side. */
+		GardenWall,
 	};
 
 	/** An opening in a run: where along it (metres from its start) and how wide. */
@@ -77,6 +82,13 @@ namespace IronveilMapBarriers
 
 	/** The greenhouse tunnel, laid out as the arched hut is: a doorway at each end, two soil beds either side of its path. */
 	void Greenhouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed);
+
+	/**
+	 * A farm's water tower with its middle at Center (map metres): a tank about 20 m up on four splayed lattice legs, braced
+	 * in X between girts, with a ladder up one face, a railed deck round the tank and a vent on its roof. A landmark that
+	 * breaks the skyline from every side; its legs stop players, the bracing does not.
+	 */
+	void WaterTower(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed);
 
 	/**
 	 * Power lines along the paved roads between places: concrete poles 40 m apart beyond one verge (every seventh with a

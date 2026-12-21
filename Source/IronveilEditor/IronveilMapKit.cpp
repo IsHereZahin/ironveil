@@ -3635,7 +3635,8 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			// of a player walking in), and a sign board above the shop, standing out past the box.
 			Kit.Box(Frame, EMapSurface::TinGrey, FVector(0.f, -D * 0.5f - 7.f, 282.f), FVector(W - 150.f, 14.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 			const EMapSurface Signs[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::CanvasYellow, EMapSurface::PaintWhite };
-			Kit.Box(Frame, Signs[Random.RandRange(0, 3)], FVector(0.f, -D * 0.5f - 20.f, 300.f), FVector(W - 120.f, 10.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			const EMapSurface Sign = Spec.SignLook != EMapSurface::Count ? Spec.SignLook : Signs[Random.RandRange(0, 3)];
+			Kit.Box(Frame, Sign, FVector(0.f, -D * 0.5f - 20.f, 300.f), FVector(W - 120.f, 10.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		}
 		if (Plans.IsValidIndex(Floor))
 		{
