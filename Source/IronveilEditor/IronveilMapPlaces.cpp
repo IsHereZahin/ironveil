@@ -2910,7 +2910,7 @@ namespace
 		case EMapMesh::TreeBroad: return Roll < 0.55 ? EMapMesh::TreeBroad : EMapMesh::TreeBroad2;
 		case EMapMesh::TreeRain: return Roll < 0.55 ? EMapMesh::TreeRain : EMapMesh::TreeRain2;
 		case EMapMesh::TreeBroad3: return Roll < 0.5 ? EMapMesh::TreeBroad3 : EMapMesh::TreeColumn2;
-		case EMapMesh::Palm: return Roll < 0.55 ? EMapMesh::Palm : EMapMesh::Palm2;
+		case EMapMesh::TallPine: return Roll < 0.5 ? EMapMesh::TallPine : EMapMesh::Fir;
 		case EMapMesh::Bush: return Roll < 0.5 ? EMapMesh::Bush : EMapMesh::Bush2;
 		case EMapMesh::Mangrove: return Roll < 0.5 ? EMapMesh::Mangrove : EMapMesh::Mangrove2;
 		default: return Kind;
@@ -2955,8 +2955,9 @@ namespace
 	}
 
 	/**
-	 * Which tree a grove by a road grows where it stands: the west island's pines and garden trees, the tracks' palms,
-	 * bamboo and slim trees, palms near the sea, and the delta's broad, spreading and slim trees inland.
+	 * Which tree a grove by a road grows where it stands (2026-12-21, temperate autumn country): the west island's pines
+	 * and garden trees, the tracks' firs, golden slim trees and orange upright trees, tall pines near the sea, and inland
+	 * the conifers mixed with the orange, red and green broadleaves.
 	 */
 	EMapMesh RoadGroveKind(const FGeo::FRoad& Road, const FVector2D& P, double Sea, float Roll)
 	{
@@ -2966,13 +2967,13 @@ namespace
 		}
 		if (!Road.bPaved)
 		{
-			return Roll < 0.35f ? EMapMesh::Palm : (Roll < 0.65f ? EMapMesh::Bamboo : EMapMesh::TreeBroad3);
+			return Roll < 0.4f ? EMapMesh::Fir : (Roll < 0.7f ? EMapMesh::TreeBroad3 : EMapMesh::TreeBroad);
 		}
 		if (Sea > -200.0)
 		{
-			return Roll < 0.7f ? EMapMesh::Palm : EMapMesh::TreeBroad;
+			return Roll < 0.6f ? EMapMesh::TallPine : EMapMesh::TreeBroad;
 		}
-		return Roll < 0.35f ? EMapMesh::TreeBroad : (Roll < 0.65f ? EMapMesh::TreeRain : (Roll < 0.88f ? EMapMesh::TreeBroad3 : EMapMesh::Palm));
+		return Roll < 0.3f ? EMapMesh::Fir : (Roll < 0.45f ? EMapMesh::TallPine : (Roll < 0.65f ? EMapMesh::TreeBroad : (Roll < 0.82f ? EMapMesh::TreeRain : EMapMesh::TreeBroad3)));
 	}
 
 	/**
@@ -3011,8 +3012,7 @@ namespace
 				{
 					continue;
 				}
-				const float Tilt = Kind == EMapMesh::Palm ? Random.FRandRange(-5.f, 5.f) : 0.f;
-				Kit.Mesh(Variant, FTransform(FRotator(Tilt, Random.FRandRange(0.f, 360.f), 0.f), Geo.GroundAt(P, -15.f), FVector(Scale)), EMapCollision::Block, EMapCull::Tree,
+				Kit.Mesh(Variant, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), Geo.GroundAt(P, -15.f), FVector(Scale)), EMapCollision::Block, EMapCull::Tree,
 					nullptr, true);
 				Kit.Marks.AddDot(P, static_cast<float>(Crown * 0.8), TreeMark);
 				Kit.Reserve(P, FVector2D(1.0), 0.f, 1.0);
@@ -3385,39 +3385,42 @@ namespace
 				}
 				else if (bMountain)
 				{
-					// Slim, upright and spreading trees in close copses up the hills, a lone tree now and then on the open
-					// slopes between them (2026-12-14: an even sprinkle of trees read as dots, not copses).
-					Kind = Grove > 0.3f ? (Roll < 0.36 ? EMapMesh::TreeBroad3 : (Roll < 0.6 ? EMapMesh::TreeBroad : (Roll < 0.8 ? EMapMesh::TreeRain : EMapMesh::Count)))
-						: (Roll < 0.012 ? EMapMesh::TreeBroad3 : (Roll < 0.02 ? EMapMesh::TreeRain : EMapMesh::Count));
+					// Conifer woods up the hills, firs and tall pines with a golden slim tree or an orange upright one among
+					// them, in close copses, a lone pine or a dead snag now and then on the open slopes between (2026-12-14: an
+					// even sprinkle of trees read as dots, not copses; 2026-12-21: the reference's dark hillside conifers).
+					Kind = Grove > 0.3f ? (Roll < 0.34 ? EMapMesh::Fir : (Roll < 0.56 ? EMapMesh::TallPine : (Roll < 0.68 ? EMapMesh::TreeBroad3 : (Roll < 0.8 ? EMapMesh::TreeBroad : EMapMesh::Count))))
+						: (Roll < 0.01 ? EMapMesh::TallPine : (Roll < 0.016 ? EMapMesh::Snag : EMapMesh::Count));
 				}
 				else if (bVillage)
 				{
-					// Round the homesteads: bamboo, slim trees, palms, upright trees and bananas.
-					Kind = Roll < 0.05 ? EMapMesh::Bamboo
-						: (Roll < 0.09 ? EMapMesh::TreeBroad3 : (Roll < 0.14 ? EMapMesh::Palm : (Roll < 0.18 ? EMapMesh::TreeBroad : (Roll < 0.21 ? EMapMesh::Banana : EMapMesh::Count))));
+					// Round the homesteads: a fir, golden slim trees, tall pines and orange upright trees, now and then an old
+					// dead snag.
+					Kind = Roll < 0.05 ? EMapMesh::Fir
+						: (Roll < 0.09 ? EMapMesh::TreeBroad3 : (Roll < 0.14 ? EMapMesh::TallPine : (Roll < 0.19 ? EMapMesh::TreeBroad : (Roll < 0.205 ? EMapMesh::Snag : EMapMesh::Count))));
 				}
 				else if (Sea > -120.0)
 				{
-					// Palms along the beaches; none on the Sundarbans' shore, bare mud between its forest and the sea.
-					Kind = FGeo::IsMangroveCoast(P) ? EMapMesh::Count : (Roll < 0.1 ? EMapMesh::Palm : (Roll < 0.15 ? EMapMesh::Bush : EMapMesh::Count));
+					// Tall pines along the beaches; none on the Sundarbans' shore, bare mud between its forest and the sea.
+					Kind = FGeo::IsMangroveCoast(P) ? EMapMesh::Count : (Roll < 0.1 ? EMapMesh::TallPine : (Roll < 0.15 ? EMapMesh::Bush : EMapMesh::Count));
 				}
 				else if (River < 30.0)
 				{
-					Kind = Roll < 0.06 ? EMapMesh::Bamboo : (Roll < 0.11 ? EMapMesh::TreeBroad : (Roll < 0.15 ? EMapMesh::TreeBroad3 : (Roll < 0.21 ? EMapMesh::Bush : EMapMesh::Count)));
+					Kind = Roll < 0.05 ? EMapMesh::Fir : (Roll < 0.11 ? EMapMesh::TreeBroad3 : (Roll < 0.15 ? EMapMesh::TreeBroad : (Roll < 0.21 ? EMapMesh::Bush : EMapMesh::Count)));
 				}
 				else if (Patch > 0.15f)
 				{
 					// The lowland woods: close copses where the copse noise peaks, their crowns meeting, and a lone tree now
 					// and then on the open ground between (2026-12-14: an even sprinkle of trees read as dots, not woods).
-					Kind = Grove > 0.3f ? (Roll < 0.35 ? EMapMesh::TreeBroad : (Roll < 0.6 ? EMapMesh::TreeRain : (Roll < 0.8 ? EMapMesh::TreeBroad3 : EMapMesh::Count)))
-						: (Roll < 0.012 ? EMapMesh::TreeRain : EMapMesh::Count);
+					// 2026-12-21: mixed woods, the dark conifers among the autumn broadleaves.
+					Kind = Grove > 0.3f ? (Roll < 0.24 ? EMapMesh::Fir : (Roll < 0.38 ? EMapMesh::TallPine : (Roll < 0.54 ? EMapMesh::TreeBroad : (Roll < 0.68 ? EMapMesh::TreeRain : (Roll < 0.8 ? EMapMesh::TreeBroad3 : EMapMesh::Count)))))
+						: (Roll < 0.008 ? EMapMesh::TreeRain : (Roll < 0.012 ? EMapMesh::Snag : EMapMesh::Count));
 				}
 				else
 				{
 					// Open country: a small grove where the copse noise peaks, now and then a lone spreading tree, the fields
 					// between them left open (the user, 2026-12-14: trees placed naturally, not dotted evenly over the land).
-					Kind = Grove > 0.41f ? (Roll < 0.3 ? EMapMesh::TreeBroad : (Roll < 0.55 ? EMapMesh::TreeRain : (Roll < 0.7 ? EMapMesh::TreeBroad3 : EMapMesh::Count)))
-						: (Roll < 0.005 ? EMapMesh::TreeRain : EMapMesh::Count);
+					Kind = Grove > 0.41f ? (Roll < 0.18 ? EMapMesh::Fir : (Roll < 0.36 ? EMapMesh::TreeBroad : (Roll < 0.54 ? EMapMesh::TreeRain : (Roll < 0.7 ? EMapMesh::TreeBroad3 : EMapMesh::Count))))
+						: (Roll < 0.004 ? EMapMesh::TreeRain : (Roll < 0.007 ? EMapMesh::Snag : EMapMesh::Count));
 				}
 				// The map's few bushes stand in its places. The wild land grows the approved trees, two in three of what it
 				// would, so the woods are copses with open ground between them (2026-11-13: a little more than half, so open
@@ -3429,7 +3432,6 @@ namespace
 				}
 				const bool bTree = Kind != EMapMesh::Rock;
 				const bool bSolid = bTree || Kind == EMapMesh::Rock;
-				const float Tilt = Kind == EMapMesh::Palm ? Random.FRandRange(-6.f, 6.f) : 0.f;
 				const EMapMesh Variant = PlantVariant(FIronveilMapKit::ApprovedPlant(Kind), P);
 				if (bTree && !Kit.ClearOfStructures(P, IronveilMapFoliage::CrownRadius(Variant) * Scale * 0.8))
 				{
@@ -3448,7 +3450,7 @@ namespace
 				const bool bMangroveTree = Kind == EMapMesh::Mangrove;
 				const float LeanPitch = static_cast<float>(FMath::Frac(FMath::Sin(P.X * 39.346 + P.Y * 11.135) * 24634.6345) * 8.0 - 4.0);
 				const float LeanRoll = static_cast<float>(FMath::Frac(FMath::Sin(P.X * 73.156 + P.Y * 52.235) * 13758.5453) * 8.0 - 4.0);
-				const FRotator Turn = bMangroveTree ? FRotator(LeanPitch, PlantYaw, LeanRoll) : FRotator(Tilt, PlantYaw, 0.f);
+				const FRotator Turn = bMangroveTree ? FRotator(LeanPitch, PlantYaw, LeanRoll) : FRotator(0.f, PlantYaw, 0.f);
 				Kit.Mesh(Variant, FTransform(Turn, Base, FVector(Scale)), bSolid ? EMapCollision::Block : EMapCollision::None, bTree ? EMapCull::Tree : EMapCull::Small, nullptr,
 					bTree);
 				if (bMangroveTree)

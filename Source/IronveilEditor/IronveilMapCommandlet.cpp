@@ -5,9 +5,12 @@
 #include "AssetCompilingManager.h"
 #include "Builders/CubeBuilder.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/LightComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "EditorWorldUtils.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/PostProcessVolume.h"
@@ -71,6 +74,8 @@ namespace IronveilMapCommandletDetail
 	/** How strongly the sky lights what the sun does not reach, and how much of the sun a shadow takes away. */
 	constexpr float SkyFillIntensity = 2.2f;
 	constexpr float SunShadowAmount = 0.85f;
+	/** The atmosphere's haze (Mie scattering) over the template's: distant land paler, the horizon softer. */
+	constexpr float SkyHazeScale = 1.5f;
 
 	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun turns to SunRotation. */
 	void PrepareTemplate(UWorld& World, const FRotator& SunRotation)
@@ -156,6 +161,49 @@ namespace IronveilMapCommandletDetail
 		Settings.MotionBlurAmount = 0.f;
 		Volume->SetActorLabel(TEXT("BD_PostProcess"));
 		Volume->SetFolderPath(TEXT("BengalDelta"));
+	}
+
+	AStaticMeshActor* PlaceMesh(UWorld& World, UStaticMesh* Mesh, const FVector& Location, const FString& Label, const FString& Folder, bool bCollide);
+
+	/**
+	 * The reference's daytime sky (2026-12-21): the template's volumetric clouds go (phones never draw them) for the drawn
+	 * cloud dome, so PC and phones show the same clouds; the atmosphere's haze is thickened a little, so distant hills
+	 * fade toward a pale horizon under a deep blue sky.
+	 */
+	void PlaceSky(UWorld& World, const IronveilMapArt::FLibrary& Art)
+	{
+		TArray<AActor*> Doomed;
+		for (TActorIterator<AActor> It(&World); It; ++It)
+		{
+			if (It->FindComponentByClass<UVolumetricCloudComponent>())
+			{
+				Doomed.Add(*It);
+			}
+			if (USkyAtmosphereComponent* Atmosphere = It->FindComponentByClass<USkyAtmosphereComponent>())
+			{
+				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|atmosphere mie %.3f|rayleigh %.3f|sky luminance %s"), Atmosphere->MieScatteringScale, Atmosphere->RayleighScatteringScale,
+					*Atmosphere->SkyLuminanceFactor.ToString());
+				Atmosphere->SetMieScatteringScale(Atmosphere->MieScatteringScale * SkyHazeScale);
+			}
+			if (UExponentialHeightFogComponent* Fog = It->FindComponentByClass<UExponentialHeightFogComponent>())
+			{
+				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|fog density %.4f|falloff %.3f|start %.0f|inscattering %s"), Fog->FogDensity, Fog->FogHeightFalloff,
+					Fog->StartDistance, *Fog->FogInscatteringLuminance.ToString());
+			}
+		}
+		for (AActor* Actor : Doomed)
+		{
+			UE_LOG(LogIronveilContent, Display, TEXT("Lighting|volumetric clouds %s removed for the cloud dome"), *Actor->GetName());
+			World.DestroyActor(Actor);
+		}
+		if (Art.CloudDome)
+		{
+			UStaticMeshComponent* Component = PlaceMesh(World, Art.CloudDome, FVector::ZeroVector, TEXT("BD_CloudDome"), TEXT("BengalDelta"), false)->GetStaticMeshComponent();
+			Component->SetCastShadow(false);
+			Component->bNeverDistanceCull = true;
+			// Drawn before every other see-through surface (the water), which lies in front of it wherever they meet.
+			Component->TranslucencySortPriority = -100;
+		}
 	}
 
 	AStaticMeshActor* PlaceMesh(UWorld& World, UStaticMesh* Mesh, const FVector& Location, const FString& Label, const FString& Folder, bool bCollide)
@@ -300,12 +348,13 @@ namespace IronveilMapCommandletDetail
 					FQuat(FVector::UpVector, Angle + PI * 0.5f), EMapCollision::None, EMapCull::Never);
 			}
 		}
-		// Palms framing the stage, more along the beach, umbrellas and loungers, a boat pulled up, rocks at the water.
+		// Tall pines framing the stage (standing straight: the palms they replaced leaned), more along the beach, umbrellas
+		// and loungers, a boat pulled up, rocks at the water.
 		const FVector Palms[] = { { -500.f, 820.f, 0.f }, { -800.f, -900.f, 0.f }, { 250.f, 1250.f, 0.f }, { 150.f, -1300.f, 0.f }, { -1400.f, 400.f, 0.f },
 			{ -1250.f, -1700.f, 0.f }, { -900.f, 2100.f, 0.f }, { 600.f, -2400.f, 0.f }, { 800.f, 2600.f, 0.f }, { -1700.f, -500.f, 0.f } };
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Palms); ++Index)
 		{
-			Kit.Mesh(EMapMesh::Palm, FTransform(FRotator(Index % 2 ? 5.f : -6.f, Index * 47.f, 0.f), Palms[Index], FVector(0.95f + 0.05f * (Index % 4))), EMapCollision::None, EMapCull::Never);
+			Kit.Mesh(EMapMesh::Palm, FTransform(FRotator(0.f, Index * 47.f, 0.f), Palms[Index], FVector(0.95f + 0.05f * (Index % 4))), EMapCollision::None, EMapCull::Never);
 		}
 		for (const FVector& Spot : { FVector(-900.f, -250.f, 0.f), FVector(-1100.f, 1100.f, 0.f), FVector(-700.f, -1500.f, 0.f) })
 		{
@@ -397,7 +446,7 @@ namespace IronveilMapCommandletDetail
 	constexpr double PlantRowY = -52.0;
 
 	/**
-	 * Every tree, palm, bamboo, banana, mangrove and shrub in one row south of the houses, each clear of the next, on the
+	 * Every tree, mangrove and shrub in one row south of the houses, each clear of the next, on the
 	 * catalog's own ground (each mangrove over its roots): for pictures from near, middle and gameplay distances. Logs
 	 * where each stands.
 	 */
@@ -408,8 +457,8 @@ namespace IronveilMapCommandletDetail
 			{ EMapMesh::TreeRain, TEXT("great spreading tree") }, { EMapMesh::TreeRain2, TEXT("spreading tree") }, { EMapMesh::Banyan, TEXT("giant spreading tree") },
 			{ EMapMesh::TreeBroad, TEXT("upright tree") }, { EMapMesh::TreeBroad2, TEXT("young upright tree") }, { EMapMesh::Pine, TEXT("pine") },
 			{ EMapMesh::TreeBroad3, TEXT("slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("small bushy tree") }, { EMapMesh::Mangrove, TEXT("mangrove") },
-			{ EMapMesh::Mangrove2, TEXT("two-stemmed mangrove") }, { EMapMesh::Palm, TEXT("coconut palm") }, { EMapMesh::Palm2, TEXT("tall coconut palm") },
-			{ EMapMesh::Bamboo, TEXT("bamboo") }, { EMapMesh::Banana, TEXT("banana") }, { EMapMesh::Bush, TEXT("low shrub") }, { EMapMesh::Bush2, TEXT("tall shrub") } };
+			{ EMapMesh::Mangrove2, TEXT("two-stemmed mangrove") }, { EMapMesh::Fir, TEXT("fir") }, { EMapMesh::TallPine, TEXT("tall pine") },
+			{ EMapMesh::Snag, TEXT("dead snag") }, { EMapMesh::Bush, TEXT("low shrub") }, { EMapMesh::Bush2, TEXT("tall shrub") } };
 		constexpr double Gap = 3.0;
 		double Total = 0.0;
 		for (const FPlant& Plant : Plants)
@@ -556,6 +605,7 @@ namespace IronveilMapCommandletDetail
 		// Every object's ways in and up, for the walk check (ironveil.WalkRoutes) on this level.
 		Info->WalkRoutes = Kit.GetRoutes();
 		PlacePostProcess(World);
+		PlaceSky(World, Art);
 		return IronveilEditorAssets::SaveAsset(&World);
 	}
 
@@ -728,6 +778,7 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		GroundCover->SetActorLabel(TEXT("BD_GroundCover"));
 		GroundCover->SetFolderPath(TEXT("BengalDelta"));
 		PlacePostProcess(World);
+		PlaceSky(World, Art);
 
 		if (bNavigation)
 		{

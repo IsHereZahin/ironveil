@@ -480,6 +480,26 @@ namespace IronveilMapPlantTexturesDetail
 		return Out;
 	}
 
+	FBarkSample DeadWood(float U, float V)
+	{
+		// A long-dead tree's wood, the bark fallen away years ago: weathered silver-grey, fine grain running up the stem
+		// (U is round it, V up it), darker where rain runs down, and a few long, deep drying checks. No lenticels: those
+		// belong to living bark.
+		const float Grain = TileFbm(U, V, 64, 2, 3, 721);
+		const float Fine = TileFbm(U, V, 160, 4, 2, 722);
+		const float Stain = TileFbm(U, V, 6, 2, 3, 723);
+		const FPlates Splits = TilePlates(U + (TileFbm(U, V, 3, 2, 2, 724) - 0.5f) * 0.03f, V, 7, 1, 725);
+		const float Check = (1.f - FMath::SmoothStep(0.f, 0.004f, Splits.Edge)) * (1.f - Splits.Across) * FMath::SmoothStep(0.45f, 0.6f, TileFbm(U, V, 3, 2, 2, 726));
+		FBarkSample Out;
+		Out.Height = 0.55f + 0.25f * (Grain - 0.5f) + 0.08f * Fine - 0.5f * Check;
+		FLinearColor Color = FMath::Lerp(FLinearColor(0.27f, 0.255f, 0.23f), FLinearColor(0.44f, 0.425f, 0.39f), FMath::Clamp(0.6f * Grain + 0.4f * Fine, 0.f, 1.f));
+		Color = FMath::Lerp(Color, FLinearColor(0.17f, 0.15f, 0.125f), FMath::SmoothStep(0.55f, 0.75f, Stain) * 0.5f);
+		Color = FMath::Lerp(Color, FLinearColor(0.06f, 0.05f, 0.04f), Check * 0.85f);
+		Out.Color = Color;
+		Out.Roughness = 0.82f + 0.12f * Check;
+		return Out;
+	}
+
 	FBarkSample PalmBark(float U, float V)
 	{
 		// A coconut palm: grey, weathered, ringed by the scars of fallen fronds every few centimetres; each ring a narrow
@@ -1623,6 +1643,7 @@ const TCHAR* IronveilMapPlantTextures::BarkName(EBark Bark)
 	case EBark::Bamboo: return TEXT("Bamboo");
 	case EBark::Banana: return TEXT("Banana");
 	case EBark::CutWood: return TEXT("CutWood");
+	case EBark::DeadWood: return TEXT("DeadWood");
 	default: return TEXT("Unknown");
 	}
 }
@@ -1639,6 +1660,7 @@ const TCHAR* IronveilMapPlantTextures::SheetName(ESheet Sheet)
 	case ESheet::Shrub: return TEXT("Shrub");
 	case ESheet::Banana: return TEXT("Banana");
 	case ESheet::Palm: return TEXT("Palm");
+	case ESheet::Autumn: return TEXT("Autumn");
 	default: return TEXT("Unknown");
 	}
 }
@@ -1663,7 +1685,8 @@ bool IronveilMapPlantTextures::BuildBarks(FBark (&Out)[static_cast<int32>(EBark:
 		{ EBark::Palm, 1024, 8.f, &PalmBark, 108.f },
 		{ EBark::Bamboo, 512, 6.f, &BambooCulm, 30.f },
 		{ EBark::Banana, 512, 5.f, &BananaStem, 70.f },
-		{ EBark::CutWood, 512, 6.f, &CutWood, 50.f } };
+		{ EBark::CutWood, 512, 6.f, &CutWood, 50.f },
+		{ EBark::DeadWood, 512, 6.f, &DeadWood, 60.f } };
 	static_assert(UE_ARRAY_COUNT(Designs) == static_cast<int32>(EBark::Count), "One design per bark.");
 	bool bOk = true;
 	for (const FDesign& Design : Designs)
@@ -1729,26 +1752,29 @@ bool IronveilMapPlantTextures::BuildSheets(FSheet (&Out)[static_cast<int32>(EShe
 	Glossy.Rib = 0.3f;
 	Glossy.Gloss = 0.5f;
 
-	// The great spreading tree: broad wavy-edged leaves, a full mid green.
+	// The great spreading tree: broad wavy-edged leaves, a deep late-summer green going olive in the light, the one
+	// broadleaf still green in the autumn woods (2026-12-21, the owner's gameplay reference): its turning shows only as
+	// warmer and cooler limbs (the species' leaf jitter). Single gold leaves dotted through every cluster read as fruit.
 	FClusterStyle Canopy;
-	Canopy.Palette = { { 0.014f, 0.04f, 0.01f }, { 0.025f, 0.07f, 0.014f }, { 0.045f, 0.115f, 0.02f }, { 0.075f, 0.17f, 0.028f }, { 0.12f, 0.24f, 0.04f } };
+	Canopy.Palette = { { 0.016f, 0.036f, 0.01f }, { 0.03f, 0.06f, 0.016f }, { 0.052f, 0.088f, 0.022f }, { 0.085f, 0.12f, 0.03f }, { 0.13f, 0.16f, 0.042f } };
 	Canopy.Leaf = Ovate;
 	Canopy.LeafLength = FVector2f(0.075f, 0.095f);
 	Canopy.LeafWidth = 0.55f;
-	// The upright tree: pointed, toothed leaves, lighter and a little yellower, a few already turning.
+	// The upright tree: pointed, toothed leaves in full autumn orange, deep rust inside the cluster to bright amber in the
+	// light, a few still yellow-green.
 	FClusterStyle Shade;
-	Shade.Palette = { { 0.02f, 0.05f, 0.008f }, { 0.04f, 0.09f, 0.012f }, { 0.07f, 0.15f, 0.02f }, { 0.11f, 0.22f, 0.03f }, { 0.17f, 0.3f, 0.045f } };
-	Shade.Accent = { { 0.14f, 0.2f, 0.02f }, { 0.22f, 0.3f, 0.035f }, { 0.3f, 0.36f, 0.05f } };
-	Shade.AccentShare = 0.05f;
+	Shade.Palette = { { 0.07f, 0.02f, 0.005f }, { 0.15f, 0.04f, 0.008f }, { 0.28f, 0.085f, 0.012f }, { 0.46f, 0.16f, 0.02f }, { 0.66f, 0.28f, 0.04f } };
+	Shade.Accent = { { 0.2f, 0.16f, 0.02f }, { 0.34f, 0.28f, 0.035f }, { 0.48f, 0.4f, 0.06f } };
+	Shade.AccentShare = 0.1f;
 	Shade.Leaf = Pointed;
 	Shade.LeafLength = FVector2f(0.08f, 0.1f);
 	Shade.LeafWidth = 0.6f;
 	Shade.Leaves = 300;
-	// The slim pale tree: small leaves hanging on fine twigs, light and airy.
+	// The slim pale tree: small leaves hanging on fine twigs, light and airy, turned autumn gold with a few still green.
 	FClusterStyle Birch;
-	Birch.Palette = { { 0.03f, 0.065f, 0.01f }, { 0.055f, 0.11f, 0.016f }, { 0.09f, 0.17f, 0.025f }, { 0.14f, 0.25f, 0.035f }, { 0.2f, 0.33f, 0.05f } };
-	Birch.Accent = { { 0.2f, 0.24f, 0.03f }, { 0.3f, 0.34f, 0.045f }, { 0.4f, 0.42f, 0.06f } };
-	Birch.AccentShare = 0.06f;
+	Birch.Palette = { { 0.08f, 0.05f, 0.006f }, { 0.17f, 0.105f, 0.01f }, { 0.31f, 0.2f, 0.016f }, { 0.5f, 0.34f, 0.03f }, { 0.7f, 0.52f, 0.07f } };
+	Birch.Accent = { { 0.06f, 0.1f, 0.016f }, { 0.12f, 0.18f, 0.025f }, { 0.2f, 0.27f, 0.04f } };
+	Birch.AccentShare = 0.08f;
 	Birch.Leaf = Small;
 	Birch.LeafLength = FVector2f(0.052f, 0.068f);
 	Birch.LeafWidth = 0.7f;
@@ -1767,7 +1793,13 @@ bool IronveilMapPlantTextures::BuildSheets(FSheet (&Out)[static_cast<int32>(EShe
 	Shrub.LeafWidth = 0.5f;
 	Shrub.Leaves = 400;
 	Shrub.Tufts = 13;
-	const TPair<ESheet, FClusterStyle*> Clusters[] = { { ESheet::Canopy, &Canopy }, { ESheet::Shade, &Shade }, { ESheet::Birch, &Birch }, { ESheet::Shrub, &Shrub } };
+	// The young upright tree: the same pointed leaves in autumn red, deep crimson to scarlet, a few gone orange.
+	FClusterStyle Autumn = Shade;
+	Autumn.Palette = { { 0.06f, 0.008f, 0.006f }, { 0.13f, 0.016f, 0.01f }, { 0.25f, 0.032f, 0.016f }, { 0.42f, 0.06f, 0.024f }, { 0.6f, 0.1f, 0.035f } };
+	Autumn.Accent = { { 0.3f, 0.09f, 0.012f }, { 0.48f, 0.17f, 0.02f }, { 0.62f, 0.27f, 0.035f } };
+	Autumn.AccentShare = 0.14f;
+	const TPair<ESheet, FClusterStyle*> Clusters[] = { { ESheet::Canopy, &Canopy }, { ESheet::Shade, &Shade }, { ESheet::Birch, &Birch }, { ESheet::Shrub, &Shrub },
+		{ ESheet::Autumn, &Autumn } };
 	for (const TPair<ESheet, FClusterStyle*>& Each : Clusters)
 	{
 		const ESheet Sheet = Each.Key;

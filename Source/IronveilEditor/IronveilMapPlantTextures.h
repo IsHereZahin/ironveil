@@ -37,6 +37,8 @@ namespace IronveilMapPlantTextures
 		 * at the tile's inscribed circle), laid on a cut end's own planar UVs.
 		 */
 		CutWood,
+		/** A long-dead tree's bare wood, its bark gone: silver-grey, grained, split by drying checks (the snag). */
+		DeadWood,
 		Count
 	};
 
@@ -53,11 +55,11 @@ namespace IronveilMapPlantTextures
 
 	enum class ESheet : uint8
 	{
-		/** Broad wavy-edged leaves, a full mid green: the great spreading trees. */
+		/** Broad wavy-edged leaves, a deep late-summer green with a few turning: the great spreading trees. */
 		Canopy,
-		/** Pointed toothed leaves, lighter: the upright trees. */
+		/** Pointed toothed leaves in autumn orange: the upright trees. */
 		Shade,
-		/** Small leaves hanging on fine twigs: the slim pale tree. */
+		/** Small leaves hanging on fine twigs, autumn gold: the slim pale tree. */
 		Birch,
 		/** Boughs of needles. */
 		Pine,
@@ -68,6 +70,8 @@ namespace IronveilMapPlantTextures
 		Banana,
 		/** One strip: the coconut frond. */
 		Palm,
+		/** The upright tree's pointed leaves in autumn red: the young upright trees. */
+		Autumn,
 		Count
 	};
 

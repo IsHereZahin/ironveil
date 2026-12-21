@@ -153,13 +153,22 @@ bool FIronveilMapKit::Allow(const FString& Kind, int32 Limit)
 
 EMapMesh FIronveilMapKit::ApprovedPlant(EMapMesh Kind)
 {
-	// The garden trees have no design of their own: the spreading tree and the upright tree stand in for them.
+	// The garden trees have no design of their own: the spreading tree and the upright tree stand in for them. Since
+	// 2026-12-21 the map is temperate autumn country (the owner's gameplay reference), so the tropical plants are no longer
+	// grown: the coconut palms stand as tall pines and firs, the bamboo clumps as firs and the bananas as dead snags.
 	switch (Kind)
 	{
 	case EMapMesh::Cherry:
 		return EMapMesh::TreeRain;
 	case EMapMesh::Maple:
 		return EMapMesh::TreeBroad;
+	case EMapMesh::Palm:
+		return EMapMesh::TallPine;
+	case EMapMesh::Palm2:
+	case EMapMesh::Bamboo:
+		return EMapMesh::Fir;
+	case EMapMesh::Banana:
+		return EMapMesh::Snag;
 	default:
 		return Kind;
 	}

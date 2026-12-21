@@ -802,6 +802,22 @@ namespace
 		return Pixels;
 	}
 
+	/**
+	 * 6 km of sky seen from below, tiling: a few big heaps of fair-weather cumulus, most of a kilometre across, with wide
+	 * blue gaps between them (A the cover, about a third of the sky), soft at their edges, white where thin and a light
+	 * blue-grey only under their thickest middles.
+	 */
+	FLinearColor CloudPixel(float U, float V)
+	{
+		const float Heaps = TileFbm(U, V, 3, 3, 9101);
+		const float Billows = TileFbm(U, V, 12, 4, 9133);
+		const float Shape = Heaps * 0.82f + Billows * 0.26f;
+		const float Thick = FMath::SmoothStep(0.62f, 0.82f, Shape);
+		FLinearColor Color = Mix(FLinearColor(0.98f, 0.98f, 0.99f), FLinearColor(0.74f, 0.77f, 0.84f), Thick * (0.8f + 0.2f * Billows));
+		Color.A = FMath::SmoothStep(0.52f, 0.66f, Shape);
+		return Color;
+	}
+
 	// ---------------------------------------------------------------------------------------------------------------
 	// Materials, built with FIronveilMaterialGraph.
 
@@ -907,9 +923,12 @@ namespace
 		UTexture2D* Macro = nullptr;
 	};
 
-	/** The photographed grass and earth, warmed and greened toward the delta's colours. */
-	const FLinearColor TerrainGrassTint(0.44f, 0.57f, 0.29f);
-	const FLinearColor TerrainDirtTint(0.74f, 0.57f, 0.41f);
+	/**
+	 * The photographed grass and earth, tinted to late-season country (2026-12-21, the owner's gameplay reference): a
+	 * yellow-olive grass going dry (no lawn green), and a warm brown earth like leaf litter.
+	 */
+	const FLinearColor TerrainGrassTint(0.58f, 0.55f, 0.24f);
+	const FLinearColor TerrainDirtTint(0.78f, 0.55f, 0.37f);
 	const FLinearColor TerrainRockTint(0.5f, 0.46f, 0.4f);
 	/** On the dry hillside: the grass's green burnt toward straw, the earth and the rock bleached paler (multipliers). */
 	const FLinearColor TerrainDryGrass(1.45f, 1.02f, 0.6f);
@@ -948,6 +967,16 @@ namespace
 			Graph.OneMinus(Graph.Mul(Dry, Graph.Scalar(0.85f))));
 		Grass = Graph.Mul(Graph.Lerp(Grass, Graph.Texture(Layers.Moss, Graph.Div(XY, Graph.Scalar(330.f))), MossPatch), Graph.Color(TerrainGrassTint));
 		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Graph.Mul(Dry, Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Patches, Graph.Scalar(0.25f)))));
+		// Late-season straw patches all over the open grass, tens of metres across (the macro read at another size), so
+		// the green breaks into green and gold as in the reference rather than one even lawn.
+		const FPin StrawPatches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(2300.f))).Expression, 1 };
+		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.4f)), Graph.Scalar(2.5f))), Graph.Scalar(0.8f));
+		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Straw);
+		// Bare earth showing through the dry grass in worn patches a few metres across, as over the reference's open
+		// country; none in the moss-green hollows, which also breaks the patches' 17 m repeat over the tens of metres.
+		const FPin BarePatches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(1700.f))).Expression, 1 };
+		const FPin Bare = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(BarePatches, Graph.Scalar(0.56f)), Graph.Scalar(6.f))), Graph.Scalar(0.8f)),
+			Graph.OneMinus(MossPatch));
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
 		// than one sheet of stone.
@@ -979,9 +1008,10 @@ namespace
 			const FPin Crop = Graph.Mul(Graph.Mul(Far, Graph.OneMinus(InCut)), Graph.Scalar(0.85f));
 			Field = Graph.Lerp(Field, Graph.Color(TerrainCropTint), Crop);
 		}
-		FPin Ground = Grass;
+		const FPin Earth = Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach);
+		FPin Ground = Graph.Lerp(Grass, Earth, Bare);
 		Ground = Graph.Lerp(Ground, Field, { Weights.Expression, 4 });
-		Ground = Graph.Lerp(Ground, Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach), DirtWeight);
+		Ground = Graph.Lerp(Ground, Earth, DirtWeight);
 		{
 			// Rock faces are seen from the side, so the rock is laid on them from the side: along world X on faces
 			// turned toward X, along Y on the others, blended where they meet.
@@ -1008,7 +1038,7 @@ namespace
 		if (Layers.GrassNormal && Layers.DirtNormal && Layers.RockNormal)
 		{
 			FPin Normal = Graph.Texture(Layers.GrassNormal, UV, true);
-			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.DirtNormal, UV, true), DirtWeight);
+			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.DirtNormal, UV, true), Graph.Saturate(Graph.Add(DirtWeight, Bare)));
 			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.RockNormal, Graph.Div(XY, Graph.Scalar(300.f)), true), Steep);
 			// Softened: the shapes come from the land itself, the maps only add grain.
 			Graph.Output(Graph.Lerp(Normal, Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Scalar(0.35f)), MP_Normal);
@@ -1016,6 +1046,69 @@ namespace
 		Graph.Output(Graph.Lerp(Graph.Lerp(Graph.Scalar(0.94f), Graph.Scalar(0.55f), { Weights.Expression, 3 }), Graph.Scalar(0.45f), Wet), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.3f), MP_Specular);
 		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * M_BD_CloudDome: the drawn clouds on the dome, lit by the sun and the sky like any surface (so they follow the scene's
+	 * exposure on PC and phones alike), drifting slowly with the wind; a second, much larger read of the same texture
+	 * thins and thickens them over kilometres, so the tile never shows repeating; faded out toward the horizon by the
+	 * dome's vertex alpha.
+	 */
+	UMaterial* MakeCloudMaterial(UTexture2D* Clouds)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_CloudDome"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		Material->BlendMode = BLEND_Translucent;
+		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
+		FGraph Graph(*Material);
+		const FPin XY = Graph.Mask(Graph.WorldPosition(), true, true);
+		const FPin Near = Graph.Texture(Clouds, Graph.Panner(Graph.Div(XY, Graph.Scalar(600000.f)), 0.0004f, 0.00013f));
+		const FPin Far = Graph.Texture(Clouds, Graph.Panner(Graph.Div(XY, Graph.Scalar(1700000.f)), 0.00016f, -0.00006f));
+		const FPin Spread = Graph.Saturate(Graph.Add(Graph.Mul({ Far.Expression, 4 }, Graph.Scalar(1.6f)), Graph.Scalar(0.25f)));
+		Graph.Output(Near, MP_BaseColor);
+		Graph.Output(Graph.Mul(Graph.Mul({ Near.Expression, 4 }, Spread), { Graph.VertexColor().Expression, 4 }), MP_Opacity);
+		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * SM_BD_CloudDome: a shallow dome 60 km across, 2.6 km over the map's middle and down to the sea's height at its rim,
+	 * seen from below (its faces turned down, its normals up toward the sun, so the sun lights the clouds), its vertex alpha
+	 * fading them out from about a third of the way out, so low in the sky (where they would crowd into a fine pattern)
+	 * they sink into the haze toward the horizon instead of ending at an edge.
+	 */
+	UStaticMesh* BuildCloudDome(UMaterialInterface* Material)
+	{
+		constexpr float Radius = 3000000.f;
+		constexpr float Height = 260000.f;
+		constexpr int32 Rings = 24;
+		constexpr int32 Sides = 48;
+		FIronveilMeshBuilder Mesh;
+		TArray<int32> Grid;
+		for (int32 Ring = 0; Ring <= Rings; ++Ring)
+		{
+			const float Share = static_cast<float>(Ring) / Rings;
+			const float Z = Height * (1.f - Share * Share);
+			const float Alpha = 1.f - FMath::SmoothStep(0.3f, 0.85f, Share);
+			for (int32 Side = 0; Side < Sides; ++Side)
+			{
+				const float Angle = 2.f * PI * Side / Sides;
+				Grid.Add(Mesh.AddVertex(FVector3f(Radius * Share * FMath::Cos(Angle), Radius * Share * FMath::Sin(Angle), Z), FVector3f::UpVector, FLinearColor(1.f, 1.f, 1.f, Alpha)));
+			}
+		}
+		for (int32 Ring = 0; Ring < Rings; ++Ring)
+		{
+			for (int32 Side = 0; Side < Sides; ++Side)
+			{
+				const int32 Next = (Side + 1) % Sides;
+				Mesh.AddQuad(0, Grid[Ring * Sides + Side], Grid[Ring * Sides + Next], Grid[(Ring + 1) * Sides + Next], Grid[(Ring + 1) * Sides + Side], -FVector3f::UpVector);
+			}
+		}
+		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_CloudDome"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 	}
 
 	/**
@@ -2126,6 +2219,15 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	Out.DirtRoad = MakeTrackMaterial(TEXT("M_BD_RoadTrack"), Ground.Dirt, Ground.Grass, TrackMask, Macro);
 	Out.Path = MakeTrackMaterial(TEXT("M_BD_Path"), Ground.Dirt, Ground.Grass, PathMask, Macro);
 	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad || !Out.Path)
+	{
+		return false;
+	}
+	// The sky's big white clouds (2026-12-21, the owner's gameplay reference), drawn on a dome so phones, which draw no
+	// volumetric clouds, show the same sky as PC.
+	UTexture2D* Clouds = SaveTexture(TEXT("T_BD_Clouds"), 1024, Draw(1024, CloudPixel), true, false, true);
+	UMaterial* CloudMaterial = Clouds ? MakeCloudMaterial(Clouds) : nullptr;
+	Out.CloudDome = CloudMaterial ? BuildCloudDome(CloudMaterial) : nullptr;
+	if (!Out.CloudDome)
 	{
 		return false;
 	}

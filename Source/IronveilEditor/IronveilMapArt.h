@@ -325,6 +325,14 @@ enum class EMapMesh : uint8
 	PlasticChair,
 	/** A round white plastic garden table. */
 	PlasticTable,
+	/**
+	 * The temperate woods' conifers and their dead trees (IronveilMapTrees.cpp): the fir, a dense dark cone about 15 m
+	 * high with boughs from 2.5 m; the tall pine, a bare trunk to about 7.5 m under flat needle clumps on stout limbs, about
+	 * 15 m; the snag, a dead tree about 9 m high, bare broken limbs on weathered grey wood.
+	 */
+	Fir,
+	TallPine,
+	Snag,
 	Count
 };
 
@@ -369,6 +377,8 @@ namespace IronveilMapArt
 		UMaterialInterface* SlateRidge = nullptr;
 		/** M_BD_Roof's instances painting the tin sheets, by tin look (EMapSurface::TinBlue and the others). */
 		TMap<EMapSurface, UMaterialInterface*> TinSheets;
+		/** The sky's cloud dome (SM_BD_CloudDome): drawn cumulus over the whole map and out toward the horizon. */
+		UStaticMesh* CloudDome = nullptr;
 
 		UMaterialInterface* Surface(EMapSurface Look) const { return Surfaces[static_cast<int32>(Look)]; }
 		UStaticMesh* Mesh(EMapMesh Kind) const { return Meshes[static_cast<int32>(Kind)]; }
