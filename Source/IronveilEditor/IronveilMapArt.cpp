@@ -1967,6 +1967,10 @@ namespace
 		case EMapSurface::CraneYellow:
 		case EMapSurface::Galvanised:
 			return 0.4f;
+		case EMapSurface::CarRed:
+		case EMapSurface::CarBlue:
+		case EMapSurface::CarSilver:
+			return 0.15f;
 		case EMapSurface::Sandbag:
 		case EMapSurface::CanvasRed:
 		case EMapSurface::CanvasBlue:
@@ -3168,7 +3172,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.72f, 0.72f, 0.7f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
-		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.76f, 0.75f, 0.72f), 200.f, 0.85f, 0.f },
+		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.52f, 0.51f, 0.49f), 200.f, 0.85f, 0.f },
 		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
@@ -3214,6 +3218,10 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CladTeal, TEXT("CladTeal"), Cladding, FLinearColor(0.085f, 0.18f, 0.16f), 100.f, 0.6f, 0.f },
 		{ EMapSurface::CladBlue, TEXT("CladBlue"), Cladding, FLinearColor(0.1f, 0.145f, 0.23f), 100.f, 0.6f, 0.f },
 		{ EMapSurface::CladOlive, TEXT("CladOlive"), Cladding, FLinearColor(0.15f, 0.18f, 0.115f), 100.f, 0.65f, 0.f },
+		// Cars' paint: the drawn concrete's faint mottle as the only grain, glossier than the house paints.
+		{ EMapSurface::CarRed, TEXT("CarRed"), Concrete, FLinearColor(0.4f, 0.045f, 0.035f), 200.f, 0.35f, 0.f },
+		{ EMapSurface::CarBlue, TEXT("CarBlue"), Concrete, FLinearColor(0.06f, 0.13f, 0.3f), 200.f, 0.35f, 0.f },
+		{ EMapSurface::CarSilver, TEXT("CarSilver"), Concrete, FLinearColor(0.5f, 0.51f, 0.53f), 200.f, 0.3f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	UMaterial* Glass = MakeGlassMaterial();

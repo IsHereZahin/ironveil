@@ -120,6 +120,10 @@ enum class EMapSurface : uint8
 	CladTeal,
 	CladBlue,
 	CladOlive,
+	/** Cars' gloss paint (2026-12-21 look-and-feel audit 1), plain: no grain, ribs or render under it. */
+	CarRed,
+	CarBlue,
+	CarSilver,
 	Count
 };
 
@@ -375,6 +379,13 @@ enum class EMapMesh : uint8
 	PalletStack,
 	Dumpster,
 	CarWreck,
+	/**
+	 * Vehicles (IronveilMapProps, 2026-12-21 look-and-feel audit 1): a hatchback, the palace's saloon with its door open
+	 * and a broken-down bus, each painted by the material it is placed with.
+	 */
+	Hatchback,
+	Saloon,
+	Bus,
 	Count
 };
 

@@ -384,21 +384,14 @@ namespace
 	constexpr double TownBlockD = 42.0;
 	constexpr int32 TownBlocks = 4;
 
-	/** A small hatchback parked at the kerb, in one of a few everyday paints. */
+	/** A small hatchback (EMapMesh::Hatchback) parked at the kerb, in one of a few everyday paints. */
 	void ParkedCar(FIronveilMapKit& Kit, const FVector2D& P, float Yaw, FRandomStream& Random)
 	{
-		const EMapSurface Paints[] = { EMapSurface::PaintWhite, EMapSurface::PaintBlack, EMapSurface::CanvasRed, EMapSurface::PaintBlue, EMapSurface::ContainerGrey };
+		const EMapSurface Paints[] = { EMapSurface::PaintWhite, EMapSurface::PaintBlack, EMapSurface::CarRed, EMapSurface::CarBlue, EMapSurface::CarSilver };
 		const EMapSurface Paint = Paints[Random.RandRange(0, 4)];
-		const FMapFrame Frame(Kit.Geography.GroundAt(P), Yaw);
 		// Parked at the kerb, part of the street: the road walks go round it.
 		Kit.AddRoadObstacle(P, FVector2D(2.3, 1.0), Yaw);
-		Kit.Box(Frame, Paint, FVector(0.f, 0.f, 62.f), FVector(410.f, 175.f, 70.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Frame, Paint, FVector(-20.f, 0.f, 120.f), FVector(230.f, 160.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::Window, FVector(-20.f, 0.f, 122.f), FVector(236.f, 150.f, 36.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		for (const FVector2D& Wheel : { FVector2D(-130, -82), FVector2D(130, -82), FVector2D(-130, 82), FVector2D(130, 82) })
-		{
-			Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(Wheel.X, Wheel.Y, 31.f)), 62.f, 22.f, Frame.Rotation(FQuat(FVector::ForwardVector, UE_HALF_PI)), EMapCollision::None, EMapCull::Small);
-		}
+		Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, Yaw, 0.f), Kit.Geography.GroundAt(P)), EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(Paint));
 		Kit.Reserve(P, FVector2D(2.2, 1.0), Yaw, 0.5);
 		Kit.Marks.AddRect(P, FVector2D(2.0, 0.85), 90.f - Yaw, FLinearColor(0.5f, 0.5f, 0.52f));
 	}

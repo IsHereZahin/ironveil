@@ -37,22 +37,10 @@ namespace IronveilMapPalaceDetail
 		return FMapFrame(Kit.Geography.GroundAt(P, 5.f), Yaw);
 	}
 
-	/** One of the palace's own cars: a long saloon, left where it stood, a door open. */
+	/** One of the palace's own cars: the long saloon (EMapMesh::Saloon), left where it stood, its driver's door open. */
 	void PalaceCar(FIronveilMapKit& Kit, const FVector& Location, float Yaw, EMapSurface Paint)
 	{
-		const FMapFrame Frame(Location, Yaw);
-		Kit.Box(Frame, Paint, FVector(0.f, 0.f, 62.f), FVector(520.f, 190.f, 68.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Frame, Paint, FVector(-30.f, 0.f, 122.f), FVector(270.f, 172.f, 52.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::Window, FVector(-30.f, 0.f, 124.f), FVector(276.f, 162.f, 38.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(Frame, EMapSurface::Metal, FVector(262.f, 0.f, 50.f), FVector(8.f, 180.f, 26.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-		Kit.Box(Frame, EMapSurface::Metal, FVector(-262.f, 0.f, 50.f), FVector(8.f, 180.f, 26.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-		// The driver's door swung open.
-		Kit.Box(Frame, Paint, FVector(40.f, 140.f, 90.f), FVector(110.f, 5.f, 80.f), FQuat(FVector::UpVector, 0.7f), EMapCollision::Block, EMapCull::Small);
-		for (const FVector2D& Wheel : { FVector2D(-170, -90), FVector2D(170, -90), FVector2D(-170, 90), FVector2D(170, 90) })
-		{
-			Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(Wheel.X, Wheel.Y, 34.f)), 68.f, 24.f, Frame.Rotation(FQuat(FVector::ForwardVector, UE_HALF_PI)), EMapCollision::None,
-				EMapCull::Small);
-		}
+		Kit.Mesh(EMapMesh::Saloon, FTransform(FRotator(0.f, Yaw, 0.f), Location), EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(Paint));
 		Kit.Marks.AddRect(FGeo::FromWorld2D(FVector2D(Location)), FVector2D(2.6, 0.95), 90.f - Yaw, FLinearColor(0.35f, 0.32f, 0.3f));
 	}
 

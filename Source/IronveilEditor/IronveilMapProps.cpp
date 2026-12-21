@@ -2252,6 +2252,297 @@ namespace IronveilMapPropsDetail
 		return bOk;
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------
+	// Vehicles (2026-12-21 look-and-feel audit 1, P0-7): a hatchback, the palace's saloon and a bus, modelled where they
+	// had been boxes. Section 0 is the paint (each placement gives its own, through EMapMesh's material override), 1 the
+	// dark trim, tyres and wheel arches, 2 the glass, 3 bright metal (rims, lamps, plates, a trim line), 4 the tail lamps.
+
+	/** A car's shape: everything that sets one apart from another. Along the car is X, its front at +X. */
+	struct FCarShape
+	{
+		/** The body's side profile below the windows (along, up), counter-clockwise from the rear's foot. */
+		TArray<FProfilePoint> Body;
+		/** A point the whole body profile can be seen from, to fill its flat sides from. */
+		FVector2f BodyMiddle = FVector2f(0.f, 55.f);
+		/**
+		 * The glasshouse's side outline (along, up), counter-clockwise: the foot of the rear glass, the foot of the
+		 * windscreen, the windscreen's top, the rear glass's top. Convex.
+		 */
+		TArray<FVector2f> Glass;
+		float HalfWidth = 85.f;
+		/** How far the glass stands in from the body's sides. */
+		float GlassInset = 8.f;
+		/** The roof panel over the glass, from Back to Front along the car, its underside at Low. */
+		float RoofBack = 0.f;
+		float RoofFront = 0.f;
+		float RoofLow = 140.f;
+		/** The upright pillars between the side windows, and the door seams, along the car. */
+		TArray<float> Pillars;
+		TArray<float> Seams;
+		TArray<float> Axles;
+		float WheelRadius = 30.f;
+		float WheelWidth = 19.f;
+		/** The front and back faces at the lamps' height (along the car), and that height. */
+		float Nose = 200.f;
+		float Tail = -197.f;
+		float LampZ = 62.f;
+		/** The front and back faces at the bumpers' height (36 cm). */
+		float BumperNose = 200.f;
+		float BumperTail = -197.f;
+	};
+
+	/** The paint's shade: darker low down and under the sills, as OutdoorShade gives. */
+	FLinearColor CarPaintShade(const FVector3f& Position, const FVector3f& Normal)
+	{
+		return OutdoorShade(FVector3f(0.f, 0.f, Position.Z), Normal, 0.96f);
+	}
+
+	FLinearColor ClearShade(const FVector3f& /*Position*/, const FVector3f& /*Normal*/)
+	{
+		return FLinearColor::White;
+	}
+
+	/** A wheel at X on the side Sign: the arch's dark well round it, the tyre standing just proud, its rim and hub. */
+	void AddCarWheel(FIronveilMeshBuilder& Mesh, bool bNear, float X, float Sign, float HalfWidth, float Radius, float Width)
+	{
+		const int32 Sides = bNear ? 18 : 10;
+		const FVector3f Out(0.f, Sign, 0.f);
+		Mesh.AddTube(1, FVector3f(X, Sign * (HalfWidth - 0.2f), Radius), Out, 0.8f, Radius + 5.f, Radius + 5.f, Sides, AsSeen(Grey(0.12f)));
+		Mesh.AddTube(1, FVector3f(X, Sign * (HalfWidth + 2.f - Width), Radius), Out, Width, Radius, Radius, Sides, AsSeen(Grey(0.22f)));
+		Mesh.AddTube(3, FVector3f(X, Sign * (HalfWidth + 2.f), Radius), Out, 0.8f, Radius * 0.6f, Radius * 0.56f, Sides, AsSeen(Grey(0.8f)));
+		if (bNear)
+		{
+			Mesh.AddTube(1, FVector3f(X, Sign * (HalfWidth + 2.6f), Radius), Out, 1.2f, Radius * 0.18f, Radius * 0.14f, 10, AsSeen(Grey(0.35f)));
+		}
+	}
+
+	/**
+	 * A car from its shape: the body extruded across its width, the glasshouse a little narrower on it, the roof panel
+	 * and pillars over the glass, the wheels, lamps, grille, bumpers and plates; near, the mirrors, door seams and handles.
+	 */
+	void AddCar(FIronveilMeshBuilder& Mesh, bool bNear, const FCarShape& Car)
+	{
+		// The profiles run along the extrusion's Y: turned so they run along the car's X, the extrusion across its width.
+		const FQuat4f Along(FVector3f::UpVector, -UE_HALF_PI);
+		FIronveilMeshBuilder Body(5);
+		AddExtrusion(Body, 0, Car.Body, CarPaintShade);
+		AddExtrusionEnds(Body, 0, OutlineOf(Car.Body), Car.BodyMiddle, 0.5f, CarPaintShade);
+		Mesh.Append(Body, FTransform3f(Along, FVector3f::ZeroVector, FVector3f(Car.HalfWidth / 50.f, 1.f, 1.f)));
+
+		TArray<FProfilePoint> GlassProfile;
+		FVector2f GlassMiddle = FVector2f::ZeroVector;
+		for (const FVector2f& Point : Car.Glass)
+		{
+			GlassProfile.Add({ Point });
+			GlassMiddle += Point / static_cast<float>(Car.Glass.Num());
+		}
+		const float GlassHalf = Car.HalfWidth - Car.GlassInset;
+		FIronveilMeshBuilder Glass(5);
+		AddExtrusion(Glass, 2, GlassProfile, ClearShade);
+		AddExtrusionEnds(Glass, 2, Car.Glass, GlassMiddle, 0.5f, ClearShade);
+		Mesh.Append(Glass, FTransform3f(Along, FVector3f::ZeroVector, FVector3f(GlassHalf / 50.f, 1.f, 1.f)));
+
+		AddSoftBox(Mesh, 0, FVector3f((Car.RoofBack + Car.RoofFront) * 0.5f, 0.f, Car.RoofLow + 3.f), FVector3f((Car.RoofFront - Car.RoofBack) * 0.5f + 2.f, GlassHalf + 1.f, 3.f),
+			2.5f, FQuat4f::Identity, CarPaintShade, 0.6f, bNear ? 2 : 1);
+		const float PillarY = GlassHalf + 1.5f;
+		const FVector2f& RearFoot = Car.Glass[0];
+		const FVector2f& FrontFoot = Car.Glass[1];
+		for (const float Sign : { -1.f, 1.f })
+		{
+			// The windscreen's edge and the rear glass's (the outline's two sloping sides) in the paint, the pillars between
+			// the side windows black.
+			AddBar(Mesh, 0, FVector3f(FrontFoot.X, Sign * PillarY, FrontFoot.Y), FVector3f(Car.Glass[2].X, Sign * PillarY, Car.Glass[2].Y), 2.f, 4.5f, 0.9f);
+			AddBar(Mesh, 0, FVector3f(Car.Glass[3].X, Sign * PillarY, Car.Glass[3].Y), FVector3f(RearFoot.X, Sign * PillarY, RearFoot.Y), 2.f, 9.f, 0.9f);
+			for (const float X : Car.Pillars)
+			{
+				const float Foot = FMath::Lerp(RearFoot.Y, FrontFoot.Y, (X - RearFoot.X) / (FrontFoot.X - RearFoot.X));
+				AddFacedBox(Mesh, 1, FVector3f(X, Sign * PillarY, (Foot + Car.RoofLow) * 0.5f), FVector3f(4.5f, 2.f, (Car.RoofLow - Foot) * 0.5f), FQuat4f::Identity, 0.3f);
+			}
+			for (const float X : Car.Axles)
+			{
+				AddCarWheel(Mesh, bNear, X, Sign, Car.HalfWidth, Car.WheelRadius, Car.WheelWidth);
+			}
+			AddFacedBox(Mesh, 3, FVector3f(Car.Nose, Sign * (Car.HalfWidth - 24.f), Car.LampZ), FVector3f(2.5f, 15.f, 6.f), FQuat4f::Identity, 0.95f);
+			AddFacedBox(Mesh, 4, FVector3f(Car.Tail, Sign * (Car.HalfWidth - 18.f), Car.LampZ + 6.f), FVector3f(2.5f, 13.f, 7.f), FQuat4f::Identity, 0.9f);
+			if (!bNear)
+			{
+				continue;
+			}
+			// A mirror at the windscreen's foot, a black seal along the windows' sill, the door seams and handles.
+			AddFacedBox(Mesh, 0, FVector3f(FrontFoot.X - 8.f, Sign * (Car.HalfWidth + 5.f), FrontFoot.Y + 9.f), FVector3f(5.f, 7.f, 5.f), FQuat4f::Identity, 0.9f);
+			AddBar(Mesh, 1, FVector3f(RearFoot.X, Sign * (GlassHalf + 0.6f), RearFoot.Y + 1.f), FVector3f(FrontFoot.X, Sign * (GlassHalf + 0.6f), FrontFoot.Y + 1.f), 1.f, 1.5f, 0.25f);
+			for (const float X : Car.Seams)
+			{
+				AddFacedBox(Mesh, 1, FVector3f(X, Sign * (Car.HalfWidth + 0.3f), (FrontFoot.Y + 30.f) * 0.5f), FVector3f(0.6f, 0.4f, (FrontFoot.Y - 30.f) * 0.5f), FQuat4f::Identity, 0.2f);
+			}
+			for (int32 Index = 0; Index + 1 < Car.Seams.Num(); ++Index)
+			{
+				AddFacedBox(Mesh, 3, FVector3f(Car.Seams[Index] - 18.f, Sign * (Car.HalfWidth + 0.8f), FrontFoot.Y - 12.f), FVector3f(7.f, 0.8f, 1.8f), FQuat4f::Identity, 0.7f);
+			}
+		}
+		// The grille; front and back, a dark rubbing strip along the bumper and a plate over it.
+		AddFacedBox(Mesh, 1, FVector3f(Car.Nose, 0.f, Car.LampZ - 2.f), FVector3f(2.5f, Car.HalfWidth - 46.f, 6.f), FQuat4f::Identity, 0.25f);
+		for (const float End : { Car.BumperNose, Car.BumperTail })
+		{
+			AddFacedBox(Mesh, 1, FVector3f(End, 0.f, 36.f), FVector3f(3.f, Car.HalfWidth - 8.f, 5.f), FQuat4f::Identity, 0.3f);
+			AddFacedBox(Mesh, 3, FVector3f(End + FMath::Sign(End) * 1.f, 0.f, 49.f), FVector3f(2.5f, 25.f, 6.f), FQuat4f::Identity, 0.9f);
+		}
+	}
+
+	/** The hatchback's shape: 4 m long, 1.7 m wide and 1.46 m high, a steep tailgate, five doors. */
+	FCarShape HatchbackShape()
+	{
+		FCarShape Car;
+		Car.Body = { { { -192.f, 22.f } }, { { 192.f, 22.f } }, { { 199.f, 30.f }, 0.5f, true }, { { 202.f, 48.f }, 0.5f, true }, { { 198.f, 64.f }, 0.5f, true },
+			{ { 184.f, 74.f }, 0.5f, true }, { { 130.f, 82.f }, 0.5f, true }, { { 66.f, 88.f } }, { { -182.f, 92.f } }, { { -194.f, 82.f }, 0.5f, true },
+			{ { -198.f, 58.f }, 0.5f, true }, { { -197.f, 34.f }, 0.5f, true } };
+		Car.Glass = { FVector2f(-182.f, 92.f), FVector2f(66.f, 88.f), FVector2f(6.f, 138.f), FVector2f(-150.f, 140.f) };
+		Car.HalfWidth = 85.f;
+		Car.RoofBack = -152.f;
+		Car.RoofFront = 8.f;
+		Car.RoofLow = 140.f;
+		Car.Pillars = { -44.f };
+		Car.Seams = { 62.f, -44.f, -138.f };
+		Car.Axles = { 126.f, -128.f };
+		Car.WheelRadius = 30.f;
+		Car.WheelWidth = 19.f;
+		Car.Nose = 199.f;
+		Car.Tail = -196.f;
+		Car.LampZ = 64.f;
+		Car.BumperNose = 200.f;
+		Car.BumperTail = -197.f;
+		return Car;
+	}
+
+	/** The palace's long saloon: 5.2 m long, a boot behind the cabin, the driver's door left swung open. */
+	FCarShape SaloonShape()
+	{
+		FCarShape Car;
+		Car.Body = { { { -252.f, 24.f } }, { { 252.f, 24.f } }, { { 259.f, 34.f }, 0.5f, true }, { { 262.f, 52.f }, 0.5f, true }, { { 257.f, 68.f }, 0.5f, true },
+			{ { 240.f, 77.f }, 0.5f, true }, { { 170.f, 84.f }, 0.5f, true }, { { 92.f, 90.f } }, { { -128.f, 92.f } }, { { -170.f, 94.f }, 0.5f, true },
+			{ { -236.f, 92.f }, 0.5f, true }, { { -256.f, 82.f }, 0.5f, true }, { { -260.f, 56.f }, 0.5f, true }, { { -257.f, 36.f }, 0.5f, true } };
+		Car.Glass = { FVector2f(-128.f, 92.f), FVector2f(92.f, 90.f), FVector2f(28.f, 140.f), FVector2f(-84.f, 141.f) };
+		Car.HalfWidth = 93.f;
+		Car.RoofBack = -86.f;
+		Car.RoofFront = 30.f;
+		Car.RoofLow = 141.f;
+		Car.Pillars = { -28.f };
+		Car.Seams = { 90.f, -28.f, -126.f };
+		Car.Axles = { 168.f, -165.f };
+		Car.WheelRadius = 33.f;
+		Car.WheelWidth = 22.f;
+		Car.Nose = 257.f;
+		Car.Tail = -257.f;
+		Car.LampZ = 66.f;
+		Car.BumperNose = 260.f;
+		Car.BumperTail = -257.f;
+		return Car;
+	}
+
+	void BuildHatchback(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		AddCar(Mesh, bNear, HatchbackShape());
+	}
+
+	/** The saloon, its driver's door (on +Y, hinged at the front) swung 40 degrees open over a dark doorway. */
+	void BuildSaloon(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const FCarShape Car = SaloonShape();
+		AddCar(Mesh, bNear, Car);
+		const FVector3f Hinge(88.f, Car.HalfWidth, 0.f);
+		const float Swing = FMath::DegreesToRadians(40.f);
+		const FVector3f Back(-FMath::Cos(Swing), FMath::Sin(Swing), 0.f);
+		const FQuat4f Turn(FVector3f::UpVector, UE_PI - Swing);
+		AddFacedBox(Mesh, 1, FVector3f(30.f, Car.HalfWidth + 0.5f, 58.f), FVector3f(57.f, 0.5f, 30.f), FQuat4f::Identity, 0.15f);
+		AddFacedBox(Mesh, 0, Hinge + Back * 58.f + FVector3f(0.f, 0.f, 58.f), FVector3f(57.f, 2.5f, 33.f), Turn, 0.92f);
+		AddFacedBox(Mesh, 2, Hinge + Back * 52.f + FVector3f(0.f, 0.f, 112.f), FVector3f(48.f, 1.2f, 20.f), Turn, 1.f);
+		AddFacedBox(Mesh, 0, Hinge + Back * 54.f + FVector3f(0.f, 0.f, 133.f), FVector3f(52.f, 2.f, 2.f), Turn, 0.9f);
+	}
+
+	/** The bus's half width and length (cm): 2.5 by 11.2 m, 3 m to the roof. */
+	constexpr float BusHalfWidth = 125.f;
+	constexpr float BusHalfLength = 557.f;
+
+	/**
+	 * A town bus left where it broke down (EMapMesh::Bus): a slab-sided body with rounded corners, a band of side windows
+	 * (two of them gone, dark), the door at the front on -Y, a raked windscreen under a destination board, a rear
+	 * window, dual rear wheels, bumpers, lamps, a bright trim line along each side and a pod on the roof.
+	 */
+	void BuildBus(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float HalfWidth = BusHalfWidth;
+		const FProfilePoint Body[] = { { { -548.f, 30.f } }, { { 548.f, 30.f } }, { { 554.f, 40.f }, 0.5f, true }, { { 557.f, 60.f } }, { { 557.f, 250.f } },
+			{ { 553.f, 280.f }, 0.5f, true }, { { 540.f, 296.f }, 0.5f, true }, { { 520.f, 300.f } }, { { -520.f, 300.f } }, { { -542.f, 296.f }, 0.5f, true },
+			{ { -554.f, 280.f }, 0.5f, true }, { { -557.f, 250.f } }, { { -557.f, 60.f } }, { { -554.f, 40.f }, 0.5f, true } };
+		FIronveilMeshBuilder Side(5);
+		AddExtrusion(Side, 0, Body, CarPaintShade);
+		AddExtrusionEnds(Side, 0, OutlineOf(Body), FVector2f(0.f, 160.f), 0.5f, CarPaintShade);
+		Mesh.Append(Side, FTransform3f(FQuat4f(FVector3f::UpVector, -UE_HALF_PI), FVector3f::ZeroVector, FVector3f(HalfWidth / 50.f, 1.f, 1.f)));
+
+		for (const float Sign : { -1.f, 1.f })
+		{
+			// Nine panes a side, 94 cm wide, two of them broken out.
+			for (int32 Pane = 0; Pane < 9; ++Pane)
+			{
+				const bool bGone = (Pane == 3 && Sign > 0.f) || (Pane == 6 && Sign < 0.f);
+				AddFacedBox(Mesh, bGone ? 1 : 2, FVector3f(-470.f + Pane * 106.f, Sign * (HalfWidth + 0.6f), 217.f), FVector3f(47.f, 0.8f, 45.f), FQuat4f::Identity, bGone ? 0.08f : 1.f);
+			}
+			AddFacedBox(Mesh, 3, FVector3f(-46.f, Sign * (HalfWidth + 0.4f), 160.f), FVector3f(502.f, 0.5f, 3.f), FQuat4f::Identity, 0.9f);
+			AddFacedBox(Mesh, 1, FVector3f(0.f, Sign * (HalfWidth + 0.4f), 40.f), FVector3f(548.f, 0.6f, 9.f), FQuat4f::Identity, 0.25f);
+			AddCarWheel(Mesh, bNear, 380.f, Sign, HalfWidth, 50.f, 28.f);
+			AddCarWheel(Mesh, bNear, -250.f, Sign, HalfWidth, 50.f, 28.f);
+			// The rear axle's inner wheels, just inside the outer ones.
+			Mesh.AddTube(1, FVector3f(-250.f, Sign * (HalfWidth - 56.f), 50.f), FVector3f(0.f, Sign, 0.f), 26.f, 49.f, 49.f, bNear ? 18 : 10, AsSeen(Grey(0.2f)));
+			AddFacedBox(Mesh, 3, FVector3f(BusHalfLength + 1.f, Sign * 92.f, 82.f), FVector3f(1.5f, 18.f, 10.f), FQuat4f::Identity, 0.95f);
+			AddFacedBox(Mesh, 4, FVector3f(-BusHalfLength - 1.f, Sign * 106.f, 100.f), FVector3f(1.5f, 9.f, 22.f), FQuat4f::Identity, 0.9f);
+		}
+		// The door: a dark leaf with its glass above, at the front of the -Y side.
+		AddFacedBox(Mesh, 1, FVector3f(505.f, -(HalfWidth + 0.7f), 150.f), FVector3f(36.f, 0.7f, 114.f), FQuat4f::Identity, 0.2f);
+		AddFacedBox(Mesh, 2, FVector3f(505.f, -(HalfWidth + 1.2f), 198.f), FVector3f(28.f, 0.6f, 56.f), FQuat4f::Identity, 1.f);
+		// The windscreen and the destination board over it, the rear window, the bumpers.
+		AddFacedBox(Mesh, 2, FVector3f(BusHalfLength + 0.6f, 0.f, 200.f), FVector3f(0.8f, 112.f, 56.f), FQuat4f::Identity, 1.f);
+		AddFacedBox(Mesh, 1, FVector3f(BusHalfLength - 1.5f, 0.f, 272.f), FVector3f(2.5f, 85.f, 11.f), FQuat4f::Identity, 0.12f);
+		AddFacedBox(Mesh, 2, FVector3f(-BusHalfLength - 0.6f, 0.f, 228.f), FVector3f(0.8f, 100.f, 34.f), FQuat4f::Identity, 1.f);
+		for (const float End : { BusHalfLength + 2.f, -BusHalfLength - 2.f })
+		{
+			AddFacedBox(Mesh, 1, FVector3f(End, 0.f, 48.f), FVector3f(5.f, HalfWidth - 2.f, 14.f), FQuat4f::Identity, 0.25f);
+		}
+		AddFacedBox(Mesh, 0, FVector3f(-60.f, 0.f, 310.f), FVector3f(130.f, 82.f, 10.f), FQuat4f::Identity, 0.9f);
+	}
+
+	/** The vehicles' meshes, near and far, each with its own simple collision. */
+	bool BuildVehicleMeshes(IronveilMapArt::FLibrary& Out)
+	{
+		bool bOk = true;
+		const TArray<UMaterialInterface*> Materials = { Out.Surface(EMapSurface::CarRed), Out.Surface(EMapSurface::PaintBlack), Out.Surface(EMapSurface::Window),
+			Out.Surface(EMapSurface::Metal), Out.Surface(EMapSurface::CanvasRed) };
+		auto Save = [&](EMapMesh Kind, const TCHAR* Name, TFunctionRef<void(FIronveilMeshBuilder&, bool)> Build, float FarFrom, TArray<FBox3f> Solid)
+		{
+			FIronveilMeshBuilder Near(Materials.Num());
+			Build(Near, true);
+			FIronveilMeshBuilder Far(Materials.Num());
+			Build(Far, false);
+			FIronveilMeshCollisionShapes Shapes;
+			Shapes.Boxes = MoveTemp(Solid);
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(Name), { &Near, &Far }, { 1.f, FarFrom }, Materials, EIronveilMeshCollision::Simple, Shapes);
+			UE_LOG(LogIronveilContent, Display, TEXT("Vehicle|%s|%d|%d triangles"), Name, Near.NumTriangles(), Far.NumTriangles());
+			Out.Meshes[static_cast<int32>(Kind)] = Mesh;
+			bOk &= Mesh != nullptr;
+		};
+		// The body to the windows' sill, and the glasshouse over it: solid cover, as glass in this game stops shots.
+		const FCarShape Hatch = HatchbackShape();
+		Save(EMapMesh::Hatchback, TEXT("SM_BD_Hatchback"), BuildHatchback, 0.15f,
+			{ FBox3f(FVector3f(-198.f, -Hatch.HalfWidth - 2.f, 0.f), FVector3f(202.f, Hatch.HalfWidth + 2.f, 90.f)),
+			  FBox3f(FVector3f(-180.f, -Hatch.HalfWidth + 8.f, 88.f), FVector3f(60.f, Hatch.HalfWidth - 8.f, 145.f)) });
+		const FCarShape Saloon = SaloonShape();
+		Save(EMapMesh::Saloon, TEXT("SM_BD_Saloon"), BuildSaloon, 0.15f,
+			{ FBox3f(FVector3f(-260.f, -Saloon.HalfWidth - 2.f, 0.f), FVector3f(262.f, Saloon.HalfWidth + 2.f, 92.f)),
+			  FBox3f(FVector3f(-126.f, -Saloon.HalfWidth + 8.f, 90.f), FVector3f(86.f, Saloon.HalfWidth - 8.f, 146.f)) });
+		Save(EMapMesh::Bus, TEXT("SM_BD_Bus"), BuildBus, 0.12f,
+			{ FBox3f(FVector3f(-BusHalfLength - 7.f, -BusHalfWidth - 3.f, 0.f), FVector3f(BusHalfLength + 7.f, BusHalfWidth + 3.f, 320.f)) });
+		return bOk;
+	}
+
 	/** The roofs' and walls' parts, each near and far (the far one plainer), none of them colliding: the deck or wall under each does. */
 	bool BuildRoofParts(IronveilMapArt::FLibrary& Out)
 	{
@@ -2301,5 +2592,6 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bOk &= BuildPlasticChairMesh(Out);
 	bOk &= BuildPlasticTableMesh(Out);
 	bOk &= BuildClutterMeshes(Out);
+	bOk &= BuildVehicleMeshes(Out);
 	return bOk;
 }

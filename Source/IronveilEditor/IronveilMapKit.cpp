@@ -372,7 +372,8 @@ int32 FIronveilMapKit::AuditKeepClear() const
 		Art.Mesh(EMapMesh::GardenBench), Art.Mesh(EMapMesh::WoodStack), Art.Mesh(EMapMesh::Generator), Art.Mesh(EMapMesh::Bollard), Art.Mesh(EMapMesh::LitterBin),
 		Art.Mesh(EMapMesh::PlasticChair), Art.Mesh(EMapMesh::PlasticTable), Art.Mesh(EMapMesh::FenceBoard), Art.Mesh(EMapMesh::PrecastWall), Art.Mesh(EMapMesh::RazorWire),
 		Art.Mesh(EMapMesh::JerseyBarrier), Art.Mesh(EMapMesh::ArchHut), Art.Mesh(EMapMesh::Greenhouse), Art.Mesh(EMapMesh::RoundBale), Art.Mesh(EMapMesh::Pallet),
-		Art.Mesh(EMapMesh::PalletStack), Art.Mesh(EMapMesh::Dumpster), Art.Mesh(EMapMesh::CarWreck) };
+		Art.Mesh(EMapMesh::PalletStack), Art.Mesh(EMapMesh::Dumpster), Art.Mesh(EMapMesh::CarWreck), Art.Mesh(EMapMesh::Hatchback), Art.Mesh(EMapMesh::Saloon),
+		Art.Mesh(EMapMesh::Bus) };
 	int32 Found = 0;
 	TSet<int32> Reported;
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)
@@ -4861,21 +4862,11 @@ bool IronveilMapBuild::Bus(FIronveilMapKit& Kit, const FVector& Location, float 
 		return false;
 	}
 	FRandomStream Random(Seed);
-	const FMapFrame Frame(Location, Yaw);
 	// Where it stands on a road, the road walks go round it.
 	Kit.AddRoadObstacle(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(6.0, 1.6), Yaw);
-	const FQuat WheelTurn(FVector::ForwardVector, PI * 0.5f);
-	const EMapSurface Bodies[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::TinGreen, EMapSurface::PlasterCream };
-	Kit.Box(Frame, Bodies[Random.RandRange(0, 3)], FVector(0.f, 0.f, 175.f), FVector(1100.f, 250.f, 250.f));
-	Kit.Box(Frame, EMapSurface::Window, FVector(0.f, 0.f, 215.f), FVector(1060.f, 254.f, 80.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-	Kit.Box(Frame, EMapSurface::Window, FVector(552.f, 0.f, 210.f), FVector(6.f, 220.f, 110.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-	for (const float X : { -380.f, 380.f })
-	{
-		for (const float Y : { -110.f, 110.f })
-		{
-			Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(X, Y, 50.f)), 100.f, 30.f, Frame.Rotation(WheelTurn), EMapCollision::Block, EMapCull::Prop);
-		}
-	}
+	// The modelled bus (EMapMesh::Bus) in one of a town fleet's liveries; big cover, so drawn as far as the trees.
+	const EMapSurface Liveries[] = { EMapSurface::CarRed, EMapSurface::CarBlue, EMapSurface::PlasterCream, EMapSurface::PaintWhite };
+	Kit.Mesh(EMapMesh::Bus, FTransform(FRotator(0.f, Yaw, 0.f), Location), EMapCollision::Block, EMapCull::Tree, Kit.Art.Surface(Liveries[Random.RandRange(0, 3)]));
 	Kit.Marks.AddRect(FIronveilMapGeography::FromWorld2D(FVector2D(Location)), FVector2D(5.5, 1.25), 90.f - Yaw, FLinearColor(0.75f, 0.35f, 0.25f));
 	return true;
 }
