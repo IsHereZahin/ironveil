@@ -96,6 +96,44 @@ namespace
 		return FMath::Lerp(A, B, FMath::Clamp(Alpha, 0.f, 1.f));
 	}
 
+	/**
+	 * A tiling normal map from a drawn texture, its brightness read as height (2026-12-21 look-and-feel audit 1: every
+	 * surface was flat colour, so a wall's bricks, a sheet's ribs and a board's joints vanished in the sun). The painters
+	 * draw joints, grooves, troughs and pits dark, so dark reads as low. The shade is spread to 0..1 first, then DepthCm
+	 * is the relief from the darkest texel to the lightest and TileCm the width the texture covers, so slopes are true to
+	 * size. Slopes from a Sobel filter (smoother than one texel's step). Stored the engine's way round: X along U, Y along
+	 * V (down the texture), each pointing toward lower ground.
+	 */
+	TArray<FLinearColor> NormalsFromShade(const TArray<FLinearColor>& Pixels, int32 Size, float TileCm, float DepthCm)
+	{
+		TArray<float> Height;
+		Height.SetNumUninitialized(Pixels.Num());
+		float Low = TNumericLimits<float>::Max();
+		float High = TNumericLimits<float>::Lowest();
+		for (int32 Index = 0; Index < Pixels.Num(); ++Index)
+		{
+			Height[Index] = Pixels[Index].GetLuminance();
+			Low = FMath::Min(Low, Height[Index]);
+			High = FMath::Max(High, Height[Index]);
+		}
+		const float Scale = DepthCm / FMath::Max(High - Low, 1e-4f);
+		const float Texel = TileCm / Size;
+		auto At = [&](int32 X, int32 Y) { return Height[((Y + Size) % Size) * Size + (X + Size) % Size] * Scale; };
+		TArray<FLinearColor> Normals;
+		Normals.SetNumUninitialized(Pixels.Num());
+		for (int32 Y = 0; Y < Size; ++Y)
+		{
+			for (int32 X = 0; X < Size; ++X)
+			{
+				const float AlongU = (At(X + 1, Y - 1) + 2.f * At(X + 1, Y) + At(X + 1, Y + 1)) - (At(X - 1, Y - 1) + 2.f * At(X - 1, Y) + At(X - 1, Y + 1));
+				const float AlongV = (At(X - 1, Y + 1) + 2.f * At(X, Y + 1) + At(X + 1, Y + 1)) - (At(X - 1, Y - 1) + 2.f * At(X, Y - 1) + At(X + 1, Y - 1));
+				const FVector3f Normal = FVector3f(-AlongU / (8.f * Texel), -AlongV / (8.f * Texel), 1.f).GetSafeNormal();
+				Normals[Y * Size + X] = FLinearColor(0.5f + 0.5f * Normal.X, 0.5f + 0.5f * Normal.Y, 0.5f + 0.5f * Normal.Z, 1.f);
+			}
+		}
+		return Normals;
+	}
+
 	// ---------------------------------------------------------------------------------------------------------------
 	// The tiling textures. Each covers the tile size its material uses (noted per texture), so features are true to size.
 
@@ -624,6 +662,23 @@ namespace
 	}
 
 	/**
+	 * Pale weathered granite (2026-12-21 look-and-feel audit 1): the reference's boulders on the slopes and by the river
+	 * are light grey with a warm cast, not the dark slate the rocks wore. Broad mottling, flecks of dark mica and white
+	 * quartz, and patches of pale yellow-green lichen.
+	 */
+	FLinearColor GranitePixel(float U, float V)
+	{
+		const float Mottle = TileFbm(U, V, 4, 4, 611);
+		const float Grain = TileNoise(U * 200.f, V * 200.f, 200, 612);
+		const float Mica = FMath::SmoothStep(0.8f, 0.86f, Grain);
+		const float Quartz = 1.f - FMath::SmoothStep(0.12f, 0.18f, Grain);
+		const float Shade = 0.6f + 0.14f * Mottle - 0.3f * Mica + 0.12f * Quartz;
+		const FLinearColor Stone(Shade, Shade * 0.98f, Shade * 0.93f);
+		const float Lichen = FMath::SmoothStep(0.6f, 0.68f, TileFbm(U + 0.31f, V + 0.17f, 6, 4, 613)) * 0.65f;
+		return Mix(Stone, FLinearColor(0.64f, 0.63f, 0.45f) * (0.9f + 0.1f * Mottle), Lichen);
+	}
+
+	/**
 	 * 1 m: corrugated sheet (13 waves), tinted per wall, with faint rust run down a few of its troughs: runs, not spots,
 	 * as a tile that repeats every metre would set spots out in a grid.
 	 */
@@ -1029,12 +1084,13 @@ namespace
 			{
 				const float U = (X + 0.5f) / Size;
 				const float V = (Y + 0.5f) / Size;
-				Heights[Y * Size + X] = TileFbm(U, V, 6, 4, 151);
+				Heights[Y * Size + X] = TileFbm(U, V, 6, 5, 151);
 			}
 		}
 		TArray<FLinearColor> Pixels;
 		Pixels.SetNumUninitialized(Size * Size);
-		constexpr float Strength = 6.f;
+		// The slope a pixel apart, kept the same at any size.
+		const float Strength = 6.f * Size / 256.f;
 		for (int32 Y = 0; Y < Size; ++Y)
 		{
 			for (int32 X = 0; X < Size; ++X)
@@ -1210,7 +1266,7 @@ namespace
 	 * colours carry a modelled prop's shading (IronveilMapProps: darker in its hollows and where it meets the ground);
 	 * plain parts are white, so it changes nothing on them.
 	 */
-	UMaterial* MakeSurfaceMaterial(UTexture2D* DefaultPattern, UTexture2D* Macro)
+	UMaterial* MakeSurfaceMaterial(UTexture2D* DefaultPattern, UTexture2D* FlatBumps, UTexture2D* Macro)
 	{
 		UMaterial* Material = NewMaterial(TEXT("M_BD_Surface"));
 		if (!Material)
@@ -1218,22 +1274,75 @@ namespace
 			return nullptr;
 		}
 		UseOnInstances(Material);
+		// The relief is worked out in the world (below), as the pattern is projected rather than laid along the mesh.
+		Material->bTangentSpaceNormal = false;
 		FGraph Graph(*Material);
-		const FPin Position = Graph.Div(Graph.WorldPosition(), Graph.ScalarParameter(TEXT("TileSize"), 100.f));
-		const FPin Normal = Graph.Abs(Graph.VertexNormal());
+		const FPin World = Graph.WorldPosition();
+		const FPin Position = Graph.Div(World, Graph.ScalarParameter(TEXT("TileSize"), 100.f));
+		const FPin VertexNormal = Graph.VertexNormal();
+		const FPin Normal = Graph.Abs(VertexNormal);
 		const FPin NX = Graph.Mask(Normal, true, false);
 		const FPin NY = Graph.Mask(Normal, false, true);
 		const FPin NZ = Graph.Mask(Normal, false, false, true);
+		const FPin OnX = Graph.Step(NY, NX);
+		const FPin OnFloor = Graph.Step(Graph.Max(NX, NY), NZ);
 		const FPin Down = Graph.Mul(Graph.Mask(Position, false, false, true), Graph.Scalar(-1.f));
 		const FPin FacingX = Graph.Append(Graph.Mask(Position, false, true), Down);
 		const FPin FacingY = Graph.Append(Graph.Mask(Position, true, false), Down);
-		const FPin Wall = Graph.Lerp(FacingY, FacingX, Graph.Step(NY, NX));
-		const FPin UV = Graph.Lerp(Wall, Graph.Mask(Position, true, true), Graph.Step(Graph.Max(NX, NY), NZ));
+		const FPin Wall = Graph.Lerp(FacingY, FacingX, OnX);
+		const FPin UV = Graph.Lerp(Wall, Graph.Mask(Position, true, true), OnFloor);
 		const FPin Pattern = Graph.TextureParameter(TEXT("Pattern"), DefaultPattern, UV);
+
+		// Relief (2026-12-21 look-and-feel audit 1): the pattern's normal map turned into the world along the directions
+		// its U and V run in on this face (walls: along the wall and down it; floors: world X and Y), so bricks, ribs,
+		// boards and pits catch the low sun. Bump scales it per look.
+		const FPin AlongU = Graph.Lerp(Graph.Lerp(Graph.Color(FLinearColor(1.f, 0.f, 0.f)), Graph.Color(FLinearColor(0.f, 1.f, 0.f)), OnX), Graph.Color(FLinearColor(1.f, 0.f, 0.f)), OnFloor);
+		const FPin AlongV = Graph.Lerp(Graph.Color(FLinearColor(0.f, 0.f, -1.f)), Graph.Color(FLinearColor(0.f, 1.f, 0.f)), OnFloor);
+		const FPin Bumps = Graph.TextureParameter(TEXT("Bumps"), FlatBumps, UV, true);
+		const FPin Bump = Graph.ScalarParameter(TEXT("Bump"), 1.f);
+		const FPin Tilt = Graph.Add(Graph.Mul(AlongU, Graph.Mul(Graph.Mask(Bumps, true, false), Bump)), Graph.Mul(AlongV, Graph.Mul(Graph.Mask(Bumps, false, true), Bump)));
+		Graph.Output(Graph.Normalize(Graph.Add(VertexNormal, Tilt)), MP_Normal);
+
+		// Weather (the same audit): soft streaks run down the walls, about 40 cm wide and a few metres long, from the macro
+		// texture stretched tall, darker and duller where they run. Walls only; Grime sets how much per look.
+		const FPin Across = Graph.Lerp(Graph.Mask(World, true, false), Graph.Mask(World, false, true), OnX);
+		const FPin StreakUV = Graph.Append(Graph.Div(Across, Graph.Scalar(160.f)), Graph.Div(Graph.Mask(World, false, false, true), Graph.Scalar(1400.f)));
+		const FPin Streaks = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Texture(Macro, StreakUV), Graph.Scalar(0.52f)), Graph.Scalar(5.f)));
+		const FPin Grime = Graph.Mul(Graph.Mul(Graph.Mask(Streaks, true, false), Graph.OneMinus(OnFloor)), Graph.ScalarParameter(TEXT("Grime"), 0.f));
+
 		const FPin Shading = Graph.Mask(Graph.VertexColor(), true, true, true);
 		const FPin Tinted = Graph.Mul(Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), Shading);
-		Graph.Output(Graph.Mul(Tinted, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
-		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), MP_Roughness);
+		const FPin Weathered = Graph.Mul(Tinted, Graph.OneMinus(Graph.Mul(Grime, Graph.Scalar(0.28f))));
+		Graph.Output(Graph.Mul(Weathered, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
+		Graph.Output(Graph.Add(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), Graph.Mul(Grime, Graph.Scalar(0.08f))), MP_Roughness);
+		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * M_BD_Glass: window glass (2026-12-21 look-and-feel audit 1). Windows were near-black metal, so every one read as
+	 * a hole. The pane's own colour now carries what it would reflect: the pale sky above the horizon and the dark ground
+	 * below, from the view reflected off it, rising toward the sky at a glancing view. A phone, which draws no
+	 * reflections, still sees glass; on PC the low roughness lays the real reflection over it. No texture: cheap.
+	 */
+	UMaterial* MakeGlassMaterial()
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_Glass"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		UseOnInstances(Material);
+		FGraph Graph(*Material);
+		const FPin View = Graph.Normalize(Graph.Sub(Graph.WorldPosition(), Graph.CameraPosition()));
+		const FPin Normal = Graph.VertexNormal();
+		// The view reflected off the pane (V - 2 (N.V) N): only how far up it points matters.
+		const FPin Reflected = Graph.Sub(View, Graph.Mul(Normal, Graph.Mul(Graph.Dot(Normal, View), Graph.Scalar(2.f))));
+		const FPin Up = Graph.Saturate(Graph.Add(Graph.Mul(Graph.Mask(Reflected, false, false, true), Graph.Scalar(2.5f)), Graph.Scalar(0.35f)));
+		const FPin Seen = Graph.Lerp(Graph.Color(FLinearColor(0.035f, 0.035f, 0.03f)), Graph.Color(FLinearColor(0.2f, 0.27f, 0.36f)), Up);
+		const FPin Glancing = Graph.Lerp(Graph.Scalar(0.45f), Graph.Scalar(1.f), Graph.Fresnel(3.f));
+		Graph.Output(Graph.Mul(Graph.Mul(Seen, Glancing), Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), MP_BaseColor);
+		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.06f), MP_Roughness);
 		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
 	}
@@ -1676,14 +1785,16 @@ namespace
 	 * Mending: how much more (or, below 0, less) of the road's repairs show than its stretch of the world alone gives: a
 	 * local road is older and mended more than the main road.
 	 */
-	UMaterial* MakePavedRoadMaterial(const TCHAR* Name, UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Repairs, UTexture2D* Macro, const FLinearColor& Tint,
-		float Mending)
+	UMaterial* MakePavedRoadMaterial(const TCHAR* Name, UTexture2D* Asphalt, UTexture2D* AsphaltBumps, UTexture2D* Lines, UTexture2D* Repairs, UTexture2D* Macro,
+		const FLinearColor& Tint, float Mending)
 	{
 		UMaterial* Material = NewMaterial(Name);
 		if (!Material)
 		{
 			return nullptr;
 		}
+		// The aggregate's relief in the world (2026-12-21 look-and-feel audit 1): the asphalt lies by world X and Y.
+		Material->bTangentSpaceNormal = false;
 		FGraph Graph(*Material);
 		const FPin XY = Graph.Mask(Graph.WorldPosition(), true, true);
 		const FPin UV = Graph.Div(XY, Graph.Scalar(400.f));
@@ -1692,6 +1803,9 @@ namespace
 		const FPin Wear = { Marks.Expression, 2 };
 		const FPin Edge = { Marks.Expression, 3 };
 		const FPin Tarmac = Graph.Texture(Asphalt, UV);
+		const FPin Grit = Graph.Texture(AsphaltBumps, UV, true);
+		const FPin Tilt = Graph.Add(Graph.Mul(Graph.Color(FLinearColor(1.f, 0.f, 0.f)), Graph.Mask(Grit, true, false)), Graph.Mul(Graph.Color(FLinearColor(0.f, 1.f, 0.f)), Graph.Mask(Grit, false, true)));
+		Graph.Output(Graph.Normalize(Graph.Add(Graph.VertexNormal(), Tilt)), MP_Normal);
 		// The repairs' 36 m along the road; which show is gated by slow light and dark over the world, so a stretch of
 		// road may be smooth and the next mended all over, and their repeat never lines up.
 		const FPin Repaired = Graph.Texture(Repairs, Graph.Mul(Graph.TexCoord(0), Graph.Append(Graph.Scalar(1.f), Graph.Scalar(0.25f))));
@@ -1789,16 +1903,27 @@ namespace
 		FGraph Graph(*Material);
 		const FPin World = Graph.WorldPosition();
 		const FPin XY = Graph.Mask(World, true, true);
-		const FPin WaveA = Graph.Texture(Normals, Graph.Panner(Graph.Div(XY, Graph.Scalar(900.f)), 0.012f, 0.007f), true);
-		const FPin WaveB = Graph.Texture(Normals, Graph.Panner(Graph.Div(XY, Graph.Scalar(1500.f)), -0.008f, 0.011f), true);
-		// Gentle: the waves half flattened toward straight up, so the surface reads as calm water from any height.
-		Graph.Output(Graph.Lerp(Graph.Lerp(WaveA, WaveB, Graph.Scalar(0.5f)), Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Scalar(0.55f)), MP_Normal);
+		// 2026-12-21 look-and-feel audit 1: the water read as still and tiled. The two wave sets now run about three
+		// times as fast, a third, slow set 40 m across breaks the repeat toward the horizon, and the waves are flattened
+		// less (a third toward straight up instead of over half), so the surface moves and catches the sky.
+		const FPin WaveA = Graph.Texture(Normals, Graph.Panner(Graph.Div(XY, Graph.Scalar(900.f)), 0.036f, 0.021f), true);
+		const FPin WaveB = Graph.Texture(Normals, Graph.Panner(Graph.Div(XY, Graph.Scalar(1500.f)), -0.024f, 0.033f), true);
+		const FPin Swell = Graph.Texture(Normals, Graph.Panner(Graph.Div(XY, Graph.Scalar(4000.f)), 0.004f, -0.003f), true);
+		const FPin Waves = Graph.Lerp(Graph.Lerp(WaveA, WaveB, Graph.Scalar(0.5f)), Swell, Graph.Scalar(0.3f));
+		Graph.Output(Graph.Lerp(Waves, Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Scalar(0.35f)), MP_Normal);
 
 		// The mask is the map picture's layout: U east from the west edge, V south from the north edge.
 		const FPin MaskU = Graph.Div(Graph.Sub(Graph.Mask(World, false, true), Graph.Scalar(MapWorldMin.Y)), Graph.Scalar(MapWorldSize));
 		const FPin MaskV = Graph.Div(Graph.Sub(Graph.Scalar(MapWorldMin.X + MapWorldSize), Graph.Mask(World, true, false)), Graph.Scalar(MapWorldSize));
 		const FPin Sea = { Graph.Texture(WaterMask, Graph.Append(MaskU, MaskV)).Expression, 1 };
-		Graph.Output(Graph.Lerp(Graph.Color(FLinearColor(0.07f, 0.075f, 0.035f)), Graph.Color(FLinearColor(0.012f, 0.07f, 0.08f)), Sea), MP_BaseColor);
+		const FPin Water = Graph.Lerp(Graph.Color(FLinearColor(0.07f, 0.075f, 0.035f)), Graph.Color(FLinearColor(0.012f, 0.07f, 0.08f)), Sea);
+		// Lighter over the shallows, darker over the deep (the depth under the surface, faded over 3 m), and a thin,
+		// broken line of foam where the water meets the shore, its breaks from the waves.
+		const FPin Depth = Graph.DepthFade(Graph.Scalar(1.f), 300.f);
+		const FPin Shallow = Graph.Lerp(Graph.Scalar(1.35f), Graph.Scalar(0.8f), Depth);
+		const FPin Break = Graph.Saturate(Graph.Add(Graph.Mul(Graph.Mask(WaveA, true, false), Graph.Scalar(2.f)), Graph.Scalar(0.6f)));
+		const FPin Foam = Graph.Mul(Graph.Mul(Graph.OneMinus(Graph.DepthFade(Graph.Scalar(1.f), 40.f)), Break), Graph.Scalar(0.35f));
+		Graph.Output(Graph.Lerp(Graph.Mul(Water, Shallow), Graph.Color(FLinearColor(0.62f, 0.65f, 0.62f)), Foam), MP_BaseColor);
 		const FPin Opacity = Graph.Add(Graph.Lerp(Graph.Scalar(0.86f), Graph.Scalar(0.74f), Sea), Graph.Mul(Graph.Fresnel(4.f), Graph.Scalar(0.2f)));
 		// Clear in the shallows: the water fades out within about a metre of the ground under it, so the sand shows
 		// through at the edge and the land runs into the water with no line between them (the user's reference,
@@ -1818,7 +1943,97 @@ namespace
 		float TileSize;
 		float Roughness;
 		float Metallic;
+		/** The pattern's normal map (none on glass and roofs, whose materials take none), how strongly, and how weathered. */
+		UTexture2D* Bumps = nullptr;
+		float Bump = 1.f;
+		float Grime = 0.f;
 	};
+
+	/**
+	 * How strongly a surface shows its pattern's relief: 1 as drawn, less where paint fills the grain or a fine tile
+	 * crowds the photograph's relief together (2026-12-21 look-and-feel audit 1).
+	 */
+	float SurfaceBump(EMapSurface Look)
+	{
+		switch (Look)
+		{
+		case EMapSurface::Trim:
+		case EMapSurface::PaintGreen:
+		case EMapSurface::PaintBlue:
+		case EMapSurface::PaintRed:
+		case EMapSurface::Teal:
+		case EMapSurface::PaintWhite:
+		case EMapSurface::PaintBlack:
+		case EMapSurface::CraneYellow:
+		case EMapSurface::Galvanised:
+			return 0.4f;
+		case EMapSurface::Sandbag:
+		case EMapSurface::CanvasRed:
+		case EMapSurface::CanvasBlue:
+		case EMapSurface::CanvasYellow:
+		case EMapSurface::Film:
+		case EMapSurface::DadoGreen:
+		case EMapSurface::RedOxide:
+			return 0.3f;
+		default:
+			return 1.f;
+		}
+	}
+
+	/**
+	 * How weathered a surface's walls are (the streaks in M_BD_Surface): render, concrete and cladding most, brick and
+	 * stone less (their own colour hides it), none on what is indoors, cloth, rust (already streaked) or furniture.
+	 */
+	float SurfaceGrime(EMapSurface Look)
+	{
+		switch (Look)
+		{
+		case EMapSurface::Concrete:
+		case EMapSurface::Precast:
+			return 1.f;
+		case EMapSurface::PlasterOchre:
+		case EMapSurface::PlasterPink:
+		case EMapSurface::PlasterBlue:
+		case EMapSurface::PlasterMint:
+		case EMapSurface::PlasterCream:
+		case EMapSurface::PlasterWhite:
+		case EMapSurface::PlasterTerracotta:
+			return 0.85f;
+		case EMapSurface::RenderGrey:
+		case EMapSurface::CladTeal:
+		case EMapSurface::CladBlue:
+		case EMapSurface::CladOlive:
+		case EMapSurface::ContainerRed:
+		case EMapSurface::ContainerBlue:
+		case EMapSurface::ContainerGreen:
+		case EMapSurface::ContainerOrange:
+		case EMapSurface::ContainerGrey:
+		case EMapSurface::Galvanised:
+		case EMapSurface::PaintAzure:
+			return 0.65f;
+		case EMapSurface::ConcreteDark:
+		case EMapSurface::BrickRed:
+		case EMapSurface::BrickOld:
+		case EMapSurface::Stone:
+		case EMapSurface::MudPlaster:
+		case EMapSurface::TinBlue:
+		case EMapSurface::TinRed:
+		case EMapSurface::TinGreen:
+		case EMapSurface::TinRust:
+		case EMapSurface::TinGrey:
+		case EMapSurface::Shutter:
+		case EMapSurface::PaintWhite:
+			return 0.5f;
+		case EMapSurface::BoardGrey:
+		case EMapSurface::BoardRed:
+		case EMapSurface::BoardNatural:
+		case EMapSurface::Wood:
+		case EMapSurface::WoodDark:
+			return 0.35f;
+		default:
+			return 0.f;
+		}
+	}
 
 	UMaterialInterface* MakeSurfaceInstance(UMaterial* Parent, const FSurfaceLook& Look)
 	{
@@ -1835,6 +2050,12 @@ namespace
 		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("TileSize")), Look.TileSize);
 		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Roughness")), Look.Roughness);
 		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Metallic")), Look.Metallic);
+		if (Look.Bumps)
+		{
+			Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Bumps")), Look.Bumps);
+			Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Bump")), Look.Bump);
+			Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Grime")), Look.Grime);
+		}
 		Instance->PostEditChange();
 		return IronveilEditorAssets::SaveAsset(Instance) ? Instance : nullptr;
 	}
@@ -2731,6 +2952,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Brick = SaveTexture(TEXT("T_BD_Brick"), Size, Draw(Size, BrickPixel), true, false, true);
 	UTexture2D* Plaster = SaveTexture(TEXT("T_BD_Plaster"), Size, Draw(Size, PlasterPixel), true, false, true);
 	UTexture2D* Concrete = SaveTexture(TEXT("T_BD_Concrete"), Size, Draw(Size, ConcretePixel), true, false, true);
+	UTexture2D* Granite = SaveTexture(TEXT("T_BD_Granite"), Size, Draw(Size, GranitePixel), true, false, true);
 	UTexture2D* Tin = SaveTexture(TEXT("T_BD_Tin"), Size, Draw(Size, TinPixel), true, false, true);
 	UTexture2D* Rust = SaveTexture(TEXT("T_BD_Rust"), Size, Draw(Size, RustPixel), true, false, true);
 	UTexture2D* DrawnWood = SaveTexture(TEXT("T_BD_Wood"), Size, Draw(Size, WoodPixel), true, false, true);
@@ -2755,7 +2977,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* MudPlaster = SaveTexture(TEXT("T_BD_MudPlaster"), Size, Draw(Size, MudPlasterPixel), true, false, true);
 	UTexture2D* Pavers = SaveTexture(TEXT("T_BD_Pavers"), Size, Draw(Size, PaversPixel), true, false, true);
 	UTexture2D* Macro = SaveTexture(TEXT("T_BD_Macro"), 256, Draw(256, MacroPixel), false, false, true);
-	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
+	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 512, DrawWaterNormals(512), false, true, true);
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
 	UTexture2D* RoadRepairs = SaveTexture(TEXT("T_BD_RoadRepairs"), 1024, Draw(1024, RoadRepairPixel), false, false, true);
@@ -2796,12 +3018,26 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* PhotoStone = Photo(TEXT("T_Brick_Cut_Stone_D"), TEXT("T_BD_Photo_Stone"), 1024, false, Brick);
 	UTexture2D* PhotoCobble = Photo(TEXT("T_CobbleStone_Smooth_D"), TEXT("T_BD_Photo_Cobble"), 1024, false, Concrete);
 
-	UMaterial* Surface = MakeSurfaceMaterial(Plaster, Macro);
+	// A flat normal map, for the surfaces whose pattern has no relief (below).
+	TArray<FLinearColor> FlatPixels;
+	FlatPixels.Init(FLinearColor(0.5f, 0.5f, 1.f, 1.f), 16);
+	UTexture2D* FlatBumps = SaveTexture(TEXT("T_BD_FlatNormal"), 4, FlatPixels, false, true, true);
+	if (!FlatBumps)
+	{
+		return false;
+	}
+	UMaterial* Surface = MakeSurfaceMaterial(Plaster, FlatBumps, Macro);
 	Out.Terrain = MakeTerrainMaterial(Ground);
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
-	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, RoadLines, RoadRepairs, Macro, FLinearColor::White, -0.1f);
-	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, LocalLines, RoadRepairs, Macro, FLinearColor(1.12f, 1.1f, 1.06f), 0.15f);
+	// The asphalt's aggregate, 3 mm proud (NormalsFromShade), for the roads and the surfaces.
+	UTexture2D* AsphaltBumps = SaveTexture(TEXT("T_BD_AsphaltNormal"), Size, NormalsFromShade(Draw(Size, AsphaltPixel), Size, 400.f, 0.3f), false, true, true);
+	if (!AsphaltBumps)
+	{
+		return false;
+	}
+	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, AsphaltBumps, RoadLines, RoadRepairs, Macro, FLinearColor::White, -0.1f);
+	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, AsphaltBumps, LocalLines, RoadRepairs, Macro, FLinearColor(1.12f, 1.1f, 1.06f), 0.15f);
 	Out.DirtRoad = MakeTrackMaterial(TEXT("M_BD_RoadTrack"), Ground.Dirt, Ground.Grass, TrackMask, Macro);
 	Out.Path = MakeTrackMaterial(TEXT("M_BD_Path"), Ground.Dirt, Ground.Grass, PathMask, Macro);
 	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad || !Out.Path)
@@ -2838,52 +3074,106 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		return false;
 	}
 
+	// Relief for the surfaces (2026-12-21 look-and-feel audit 1): a normal map beside each drawn pattern, from the same
+	// painter (NormalsFromShade: TileCm the width it covers, DepthCm its relief), and the Starter Content's own beside
+	// each photograph; the flat one where a surface has none.
+	auto Relief = [&](const TCHAR* Name, FPixelFunction Pixel, float TileCm, float DepthCm)
+	{
+		return SaveTexture(Name, Size, NormalsFromShade(Draw(Size, Pixel), Size, TileCm, DepthCm), false, true, true);
+	};
+	TMap<UTexture2D*, UTexture2D*> BumpsOf;
+	BumpsOf.Add(Plaster, Relief(TEXT("T_BD_PlasterNormal"), PlasterPixel, 200.f, 0.3f));
+	BumpsOf.Add(Concrete, Relief(TEXT("T_BD_ConcreteNormal"), ConcretePixel, 200.f, 0.2f));
+	BumpsOf.Add(Granite, Relief(TEXT("T_BD_GraniteNormal"), GranitePixel, 200.f, 0.8f));
+	// Corrugation about 1.5 cm deep, a container's and a warehouse's ribs about 2 cm.
+	BumpsOf.Add(Tin, Relief(TEXT("T_BD_TinNormal"), TinPixel, 100.f, 1.5f));
+	BumpsOf.Add(Shutter, Relief(TEXT("T_BD_ShutterNormal"), ShutterPixel, 100.f, 1.2f));
+	BumpsOf.Add(Cladding, Relief(TEXT("T_BD_CladdingNormal"), CladdingPixel, 100.f, 1.5f));
+	BumpsOf.Add(Container, Relief(TEXT("T_BD_ContainerNormal"), ContainerPixel, 200.f, 2.f));
+	BumpsOf.Add(Rust, Relief(TEXT("T_BD_RustNormal"), RustPixel, 400.f, 0.4f));
+	BumpsOf.Add(RoofTile, Relief(TEXT("T_BD_RoofTileNormal"), [](float U, float V) { return RoofTilePixel(U, V, false); }, 110.f, 1.5f));
+	BumpsOf.Add(RoofTileTurned, Relief(TEXT("T_BD_RoofTileTurnedNormal"), [](float U, float V) { return RoofTilePixel(U, V, true); }, 110.f, 1.5f));
+	BumpsOf.Add(Slate, Relief(TEXT("T_BD_SlateNormal"), [](float U, float V) { return SlatePixel(U, V, false); }, 120.f, 1.f));
+	BumpsOf.Add(SlateTurned, Relief(TEXT("T_BD_SlateTurnedNormal"), [](float U, float V) { return SlatePixel(U, V, true); }, 120.f, 1.f));
+	BumpsOf.Add(Straw, Relief(TEXT("T_BD_StrawNormal"), StrawPixel, 160.f, 1.f));
+	BumpsOf.Add(Veneer, Relief(TEXT("T_BD_VeneerNormal"), VeneerPixel, 100.f, 0.1f));
+	BumpsOf.Add(Boards, Relief(TEXT("T_BD_FloorBoardsNormal"), BoardsPixel, 100.f, 0.4f));
+	BumpsOf.Add(Quarry, Relief(TEXT("T_BD_FloorQuarryNormal"), TilesPixel, 100.f, 0.4f));
+	BumpsOf.Add(TerrazzoChips, Relief(TEXT("T_BD_TerrazzoNormal"), TerrazzoPixel, 100.f, 0.1f));
+	BumpsOf.Add(Batten, Relief(TEXT("T_BD_BattenNormal"), BattenPixel, 200.f, 1.5f));
+	BumpsOf.Add(Weave, Relief(TEXT("T_BD_WeaveNormal"), WeavePixel, 100.f, 0.8f));
+	BumpsOf.Add(MudPlaster, Relief(TEXT("T_BD_MudPlasterNormal"), MudPlasterPixel, 200.f, 0.6f));
+	BumpsOf.Add(Pavers, Relief(TEXT("T_BD_PaversNormal"), PaversPixel, 160.f, 0.6f));
+	BumpsOf.Add(WeatheredWood, Relief(TEXT("T_BD_WeatheredWoodNormal"), WeatheredWoodPixel, 120.f, 0.4f));
+	BumpsOf.Add(Asphalt, AsphaltBumps);
+	// The weathered concrete photograph has no normal map of its own: the poured one's pores and pits stand in.
+	UTexture2D* PouredBumps = Photo(TEXT("T_Concrete_Poured_N"), TEXT("T_BD_Photo_ConcreteNormal"), 512, true, nullptr);
+	BumpsOf.Add(PhotoConcrete, PouredBumps);
+	BumpsOf.Add(PhotoGrime, PouredBumps);
+	BumpsOf.Add(PhotoBrick, Photo(TEXT("T_Brick_Clay_Old_N"), TEXT("T_BD_Photo_BrickNormal"), 512, true, nullptr));
+	BumpsOf.Add(PhotoWood, Photo(TEXT("T_Wood_Pine_N"), TEXT("T_BD_Photo_WoodNormal"), 512, true, nullptr));
+	BumpsOf.Add(PhotoSteel, Photo(TEXT("T_Metal_Steel_N"), TEXT("T_BD_Photo_SteelNormal"), 512, true, nullptr));
+	BumpsOf.Add(PhotoStone, Photo(TEXT("T_Brick_Cut_Stone_N"), TEXT("T_BD_Photo_StoneNormal"), 512, true, nullptr));
+	BumpsOf.Add(PhotoCobble, Photo(TEXT("T_CobbleStone_Smooth_N"), TEXT("T_BD_Photo_CobbleNormal"), 512, true, nullptr));
+	BumpsOf.Add(Ground.Dirt, Ground.DirtNormal);
+	for (TPair<UTexture2D*, UTexture2D*>& Pair : BumpsOf)
+	{
+		if (!Pair.Value)
+		{
+			UE_LOG(LogIronveilContent, Warning, TEXT("Bengal Delta art: %s has no normal map; it stays flat."), *GetNameSafe(Pair.Key));
+			Pair.Value = FlatBumps;
+		}
+	}
+
+	// 2026-12-21 look-and-feel audit 1: brick and stone lifted out of near-black, painted sheet metal made paint (not
+	// metal, which a phone without reflections draws dull and dark; its tint lowered as much as the metal had darkened
+	// it), the rocks grey granite, and window glass its own material.
 	const FSurfaceLook Looks[] = {
-		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.3f, 1.0f, 0.88f), 80.f, 0.88f, 0.f },
-		{ EMapSurface::BrickOld, TEXT("BrickOld"), PhotoBrick, FLinearColor(0.9f, 0.72f, 0.64f), 80.f, 0.92f, 0.f },
+		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.6f, 1.22f, 1.04f), 80.f, 0.88f, 0.f },
+		{ EMapSurface::BrickOld, TEXT("BrickOld"), PhotoBrick, FLinearColor(1.35f, 1.05f, 0.92f), 80.f, 0.92f, 0.f },
 		{ EMapSurface::PlasterOchre, TEXT("PlasterOchre"), Plaster, FLinearColor(0.74f, 0.55f, 0.28f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterPink, TEXT("PlasterPink"), Plaster, FLinearColor(0.72f, 0.5f, 0.45f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterBlue, TEXT("PlasterBlue"), Plaster, FLinearColor(0.5f, 0.62f, 0.7f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterMint, TEXT("PlasterMint"), Plaster, FLinearColor(0.56f, 0.68f, 0.55f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterCream, TEXT("PlasterCream"), Plaster, FLinearColor(0.8f, 0.72f, 0.56f), 200.f, 0.9f, 0.f },
-		// Whites stay well short of full white: in the afternoon sun a brighter one blooms into a soft blur.
-		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.76f, 0.74f, 0.68f), 200.f, 0.9f, 0.f },
+		// Whites stay well short of full white: in the low afternoon sun, full on a wall, a brighter one glares.
+		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.66f, 0.64f, 0.59f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Plaster, FLinearColor(0.8f, 0.58f, 0.4f), 200.f, 0.9f, 0.f },
 		// Concrete: the weathered photograph for the walls and the paving, darker than raw so sunlit squares do not glare.
 		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.75f, 0.75f, 0.73f), 400.f, 0.9f, 0.f },
 		{ EMapSurface::ConcreteDark, TEXT("ConcreteDark"), PhotoConcrete, FLinearColor(0.42f, 0.42f, 0.41f), 400.f, 0.9f, 0.f },
-		{ EMapSurface::TinBlue, TEXT("TinBlue"), Tin, FLinearColor(0.2f, 0.38f, 0.6f), 100.f, 0.5f, 0.45f },
-		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.6f, 0.16f, 0.12f), 100.f, 0.5f, 0.45f },
-		{ EMapSurface::TinGreen, TEXT("TinGreen"), Tin, FLinearColor(0.2f, 0.45f, 0.26f), 100.f, 0.5f, 0.45f },
-		{ EMapSurface::TinRust, TEXT("TinRust"), Tin, FLinearColor(0.55f, 0.32f, 0.2f), 100.f, 0.6f, 0.3f },
-		{ EMapSurface::TinGrey, TEXT("TinGrey"), Tin, FLinearColor(0.62f, 0.64f, 0.65f), 100.f, 0.45f, 0.55f },
-		{ EMapSurface::Rust, TEXT("Rust"), Rust, FLinearColor::White, 400.f, 0.75f, 0.3f },
-		{ EMapSurface::RustDark, TEXT("RustDark"), Rust, FLinearColor(0.6f, 0.58f, 0.56f), 400.f, 0.8f, 0.3f },
+		{ EMapSurface::TinBlue, TEXT("TinBlue"), Tin, FLinearColor(0.15f, 0.28f, 0.44f), 100.f, 0.55f, 0.f },
+		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.44f, 0.12f, 0.09f), 100.f, 0.55f, 0.f },
+		{ EMapSurface::TinGreen, TEXT("TinGreen"), Tin, FLinearColor(0.15f, 0.33f, 0.19f), 100.f, 0.55f, 0.f },
+		{ EMapSurface::TinRust, TEXT("TinRust"), Tin, FLinearColor(0.47f, 0.27f, 0.17f), 100.f, 0.65f, 0.f },
+		{ EMapSurface::TinGrey, TEXT("TinGrey"), Tin, FLinearColor(0.5f, 0.52f, 0.53f), 100.f, 0.5f, 0.45f },
+		{ EMapSurface::Rust, TEXT("Rust"), Rust, FLinearColor(0.92f, 0.92f, 0.92f), 400.f, 0.75f, 0.1f },
+		{ EMapSurface::RustDark, TEXT("RustDark"), Rust, FLinearColor(0.55f, 0.53f, 0.51f), 400.f, 0.8f, 0.1f },
 		{ EMapSurface::Wood, TEXT("Wood"), PhotoWood, FLinearColor(0.85f, 0.75f, 0.62f), 150.f, 0.82f, 0.f },
 		{ EMapSurface::WoodDark, TEXT("WoodDark"), PhotoWood, FLinearColor(0.45f, 0.38f, 0.32f), 150.f, 0.85f, 0.f },
 		{ EMapSurface::Bamboo, TEXT("Bamboo"), PhotoWood, FLinearColor(1.15f, 1.05f, 0.55f), 150.f, 0.7f, 0.f },
-		{ EMapSurface::ContainerRed, TEXT("ContainerRed"), Container, FLinearColor(0.55f, 0.1f, 0.07f), 200.f, 0.6f, 0.3f },
-		{ EMapSurface::ContainerBlue, TEXT("ContainerBlue"), Container, FLinearColor(0.07f, 0.2f, 0.45f), 200.f, 0.6f, 0.3f },
-		{ EMapSurface::ContainerGreen, TEXT("ContainerGreen"), Container, FLinearColor(0.1f, 0.33f, 0.16f), 200.f, 0.6f, 0.3f },
-		{ EMapSurface::ContainerOrange, TEXT("ContainerOrange"), Container, FLinearColor(0.8f, 0.35f, 0.06f), 200.f, 0.6f, 0.3f },
-		{ EMapSurface::ContainerGrey, TEXT("ContainerGrey"), Container, FLinearColor(0.45f, 0.47f, 0.5f), 200.f, 0.6f, 0.3f },
-		{ EMapSurface::Window, TEXT("Window"), Concrete, FLinearColor(0.03f, 0.045f, 0.06f), 200.f, 0.12f, 0.6f },
+		{ EMapSurface::ContainerRed, TEXT("ContainerRed"), Container, FLinearColor(0.44f, 0.08f, 0.06f), 200.f, 0.6f, 0.f },
+		{ EMapSurface::ContainerBlue, TEXT("ContainerBlue"), Container, FLinearColor(0.06f, 0.16f, 0.36f), 200.f, 0.6f, 0.f },
+		{ EMapSurface::ContainerGreen, TEXT("ContainerGreen"), Container, FLinearColor(0.08f, 0.26f, 0.13f), 200.f, 0.6f, 0.f },
+		{ EMapSurface::ContainerOrange, TEXT("ContainerOrange"), Container, FLinearColor(0.64f, 0.28f, 0.05f), 200.f, 0.6f, 0.f },
+		{ EMapSurface::ContainerGrey, TEXT("ContainerGrey"), Container, FLinearColor(0.36f, 0.38f, 0.4f), 200.f, 0.6f, 0.f },
+		{ EMapSurface::Window, TEXT("Window"), Concrete, FLinearColor::White, 200.f, 0.06f, 0.f },
 		{ EMapSurface::Metal, TEXT("Metal"), PhotoSteel, FLinearColor(0.6f, 0.62f, 0.66f), 200.f, 0.4f, 0.8f },
-		{ EMapSurface::CraneYellow, TEXT("CraneYellow"), Concrete, FLinearColor(0.85f, 0.6f, 0.08f), 200.f, 0.5f, 0.4f },
+		{ EMapSurface::CraneYellow, TEXT("CraneYellow"), Concrete, FLinearColor(0.72f, 0.5f, 0.07f), 200.f, 0.55f, 0.f },
 		{ EMapSurface::Sandbag, TEXT("Sandbag"), Plaster, FLinearColor(0.5f, 0.42f, 0.27f), 60.f, 1.f, 0.f },
 		{ EMapSurface::Earth, TEXT("Earth"), Ground.Dirt, TerrainDirtTint, 400.f, 0.95f, 0.f },
 		{ EMapSurface::Asphalt, TEXT("Asphalt"), Asphalt, FLinearColor::White, 400.f, 0.85f, 0.f },
 		{ EMapSurface::CanvasRed, TEXT("CanvasRed"), Plaster, FLinearColor(0.7f, 0.12f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasBlue, TEXT("CanvasBlue"), Plaster, FLinearColor(0.08f, 0.25f, 0.6f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
-		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.86f, 0.86f, 0.84f), 200.f, 0.6f, 0.f },
+		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.72f, 0.72f, 0.7f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
-		{ EMapSurface::Rock, TEXT("Rock"), Ground.Rock, FLinearColor(0.68f, 0.66f, 0.62f), 180.f, 0.85f, 0.f },
+		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.76f, 0.75f, 0.72f), 200.f, 0.85f, 0.f },
 		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
 		{ EMapSurface::RoofSlateTurned, TEXT("RoofSlateTurned"), SlateTurned, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
-		{ EMapSurface::Stone, TEXT("Stone"), PhotoStone, FLinearColor(0.95f, 0.9f, 0.82f), 220.f, 0.9f, 0.f },
+		{ EMapSurface::Stone, TEXT("Stone"), PhotoStone, FLinearColor(1.3f, 1.24f, 1.12f), 220.f, 0.9f, 0.f },
 		{ EMapSurface::Cobble, TEXT("Cobble"), PhotoCobble, FLinearColor(0.7f, 0.68f, 0.64f), 300.f, 0.9f, 0.f },
 		{ EMapSurface::PaintGreen, TEXT("PaintGreen"), PhotoWood, FLinearColor(0.16f, 0.3f, 0.2f), 150.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlue, TEXT("PaintBlue"), PhotoWood, FLinearColor(0.16f, 0.24f, 0.36f), 150.f, 0.6f, 0.f },
@@ -2892,7 +3182,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::Paving, TEXT("Paving"), PhotoConcrete, FLinearColor(0.86f, 0.86f, 0.84f), 500.f, 0.85f, 0.f },
 		// Emulsion over cast concrete: matt, the concrete's pores and pitting showing through the paint, as on the railings
 		// of the coast's jetties (a brighter tint than raw, since the photograph is darker than the drawn plaster).
-		{ EMapSurface::PaintAzure, TEXT("PaintAzure"), PhotoConcrete, FLinearColor(0.09f, 0.4f, 0.92f), 160.f, 0.86f, 0.f },
+		{ EMapSurface::PaintAzure, TEXT("PaintAzure"), PhotoConcrete, FLinearColor(0.25f, 0.4f, 0.55f), 160.f, 0.86f, 0.f },
 		{ EMapSurface::PaintRed, TEXT("PaintRed"), PhotoWood, FLinearColor(0.5f, 0.07f, 0.05f), 150.f, 0.6f, 0.f },
 		// The weathered photograph, dark and green: the tides' stain on a jetty's columns.
 		{ EMapSurface::ConcreteTidal, TEXT("ConcreteTidal"), PhotoGrime, FLinearColor(0.27f, 0.29f, 0.23f), 300.f, 0.92f, 0.f },
@@ -2919,16 +3209,30 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.8f, 0.78f, 0.74f), 120.f, 0.9f, 0.f },
 		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.7f, 0.72f, 0.74f), 300.f, 0.5f, 0.25f },
 		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.8f, 0.81f, 0.79f), 300.f, 0.75f, 0.f },
-		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.68f, 0.7f, 0.72f), 100.f, 0.5f, 0.45f },
+		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.62f, 0.64f, 0.66f), 100.f, 0.5f, 0.2f },
 		{ EMapSurface::Precast, TEXT("Precast"), PhotoConcrete, FLinearColor(0.9f, 0.9f, 0.87f), 250.f, 0.85f, 0.f },
-		{ EMapSurface::CladTeal, TEXT("CladTeal"), Cladding, FLinearColor(0.1f, 0.21f, 0.19f), 100.f, 0.55f, 0.3f },
-		{ EMapSurface::CladBlue, TEXT("CladBlue"), Cladding, FLinearColor(0.12f, 0.17f, 0.27f), 100.f, 0.55f, 0.3f },
-		{ EMapSurface::CladOlive, TEXT("CladOlive"), Cladding, FLinearColor(0.17f, 0.2f, 0.13f), 100.f, 0.6f, 0.25f },
+		{ EMapSurface::CladTeal, TEXT("CladTeal"), Cladding, FLinearColor(0.085f, 0.18f, 0.16f), 100.f, 0.6f, 0.f },
+		{ EMapSurface::CladBlue, TEXT("CladBlue"), Cladding, FLinearColor(0.1f, 0.145f, 0.23f), 100.f, 0.6f, 0.f },
+		{ EMapSurface::CladOlive, TEXT("CladOlive"), Cladding, FLinearColor(0.15f, 0.18f, 0.115f), 100.f, 0.65f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
+	UMaterial* Glass = MakeGlassMaterial();
+	if (!Glass)
+	{
+		return false;
+	}
 	for (const FSurfaceLook& Look : Looks)
 	{
-		UMaterialInterface* Instance = MakeSurfaceInstance(Surface, Look);
+		const bool bGlass = Look.Look == EMapSurface::Window;
+		FSurfaceLook Dressed = Look;
+		if (!bGlass)
+		{
+			UTexture2D* const* Bumps = BumpsOf.Find(Look.Pattern);
+			Dressed.Bumps = Bumps ? *Bumps : FlatBumps;
+			Dressed.Bump = SurfaceBump(Look.Look);
+			Dressed.Grime = SurfaceGrime(Look.Look);
+		}
+		UMaterialInterface* Instance = MakeSurfaceInstance(bGlass ? Glass : Surface, Dressed);
 		if (!Instance)
 		{
 			return false;

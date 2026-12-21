@@ -74,6 +74,12 @@ namespace IronveilMapCommandletDetail
 	/** How strongly the sky lights what the sun does not reach, and how much of the sun a shadow takes away. */
 	constexpr float SkyFillIntensity = 2.2f;
 	constexpr float SunShadowAmount = 0.85f;
+	/** The sun's disc (degrees): a touch wider than the default's, for shadows a little soft at their far ends. */
+	constexpr float SunSourceAngle = 1.f;
+	/** Screen-space contact shadows, as a share of the screen: the small dark line where things meet the ground. */
+	constexpr float SunContactShadowLength = 0.04f;
+	/** The map's sun, also over the showcase and the catalog, so objects are judged under the light they stand in. */
+	const FRotator MapSunRotation(-27.f, 35.f, 0.f);
 	/** The atmosphere's haze (Mie scattering) over the template's: distant land paler, the horizon softer. */
 	constexpr float SkyHazeScale = 2.2f;
 	/** The sky drawn this much brighter than the atmosphere's own (its zenith a clear blue, not navy). */
@@ -115,6 +121,11 @@ namespace IronveilMapCommandletDetail
 					It->SetActorRotation(SunRotation);
 					UE_LOG(LogIronveilContent, Display, TEXT("Lighting|sun intensity %.2f|shadow amount %.2f"), Sun->Intensity, Sun->ShadowAmount);
 					Sun->SetShadowAmount(SunShadowAmount);
+					// 2026-12-21 look-and-feel audit 1: a slightly softer sun edge and contact shadows, so walls, props and
+					// the player sit on the ground instead of floating over the lifted shade.
+					Sun->LightSourceAngle = SunSourceAngle;
+					Sun->ContactShadowLength = SunContactShadowLength;
+					Sun->MarkRenderStateDirty();
 				}
 			}
 			TArray<USkyLightComponent*> SkyLights;
@@ -581,7 +592,7 @@ namespace IronveilMapCommandletDetail
 			WorldValues.CreatePhysicsScene(true);
 			FScopedEditorWorld EditorWorld(Catalog, WorldValues);
 			UWorld& World = *EditorWorld.GetWorld();
-			PrepareTemplate(World, FRotator(-38.f, 140.f, 0.f));
+			PrepareTemplate(World, MapSunRotation);
 			Kit.Place(World);
 			FActorSpawnParameters Parameters;
 			Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -635,7 +646,7 @@ namespace IronveilMapCommandletDetail
 		WorldValues.CreatePhysicsScene(true);
 		FScopedEditorWorld EditorWorld(Showcase, WorldValues);
 		UWorld& World = *EditorWorld.GetWorld();
-		PrepareTemplate(World, FRotator(-38.f, 140.f, 0.f));
+		PrepareTemplate(World, MapSunRotation);
 		for (int32 Index = 0; Index < Roads.Num(); ++Index)
 		{
 			PlaceMesh(World, Roads[Index].Mesh, Roads[Index].Location, FString::Printf(TEXT("SC_Road_%02d"), Index), TEXT("Showcase/Roads"), true);
@@ -799,8 +810,8 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		WorldValues.CreatePhysicsScene(true);
 		FScopedEditorWorld EditorWorld(Map, WorldValues);
 		UWorld& World = *EditorWorld.GetWorld();
-		// Late afternoon from the south-west: long shadows that show the shape of the land.
-		PrepareTemplate(World, FRotator(-38.f, 35.f, 0.f));
+		// Late afternoon from the south-west, 27 degrees up: long shadows that show the shape of the land.
+		PrepareTemplate(World, MapSunRotation);
 
 		for (int32 Index = 0; Index < Tiles.Num(); ++Index)
 		{
