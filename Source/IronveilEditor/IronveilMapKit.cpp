@@ -271,6 +271,28 @@ bool FIronveilMapKit::HasRoomForTree(const FVector2D& Metres, double Crown, doub
 	return true;
 }
 
+int32 FIronveilMapKit::TreesWithin(const FVector2D& Metres, double Reach) const
+{
+	const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres);
+	const FIntPoint Cell(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm));
+	const int32 Cells = FMath::Max(1, FMath::CeilToInt(Reach * 100.0 / TreeCellCm));
+	int32 Count = 0;
+	for (int32 DY = -Cells; DY <= Cells; ++DY)
+	{
+		for (int32 DX = -Cells; DX <= Cells; ++DX)
+		{
+			if (const TArray<int32>* Found = TreeCells.Find(Cell + FIntPoint(DX, DY)))
+			{
+				for (const int32 Index : *Found)
+				{
+					Count += FVector2D::Distance(World, Trees[Index].World) <= Reach * 100.0 ? 1 : 0;
+				}
+			}
+		}
+	}
+	return Count;
+}
+
 double FIronveilMapKit::DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown) const
 {
 	const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres);

@@ -341,11 +341,11 @@ namespace IronveilMapBarriersDetail
 
 	/**
 	 * An end wall across a half circle of Radius, from X (its outer face, facing Out along X) inward by Thickness, with a
-	 * doorway DoorWidth by DoorHeight and, where WindowWidth > 0, a window over it (WindowBottom to WindowTop): bands of
+	 * doorway DoorwayWidth by DoorHeight and, where WindowWidth > 0, a window over it (WindowBottom to WindowTop): bands of
 	 * trapezoids following the arch, the openings' reveals, and the window's pane (PaneSection). bLitOutward lights the
 	 * inner face as if it faced out (a film that glows with the light through it).
 	 */
-	void EndWall(FIronveilMeshBuilder& Mesh, int32 Section, int32 PaneSection, float X, float Out, float Thickness, float Radius, float DoorWidth, float DoorHeight,
+	void EndWall(FIronveilMeshBuilder& Mesh, int32 Section, int32 PaneSection, float X, float Out, float Thickness, float Radius, float DoorwayWidth, float DoorHeight,
 		float WindowWidth, float WindowBottom, float WindowTop, float Tone, bool bLitOutward)
 	{
 		TArray<float> Bands = { 0.f, DoorHeight * 0.5f, DoorHeight };
@@ -371,7 +371,7 @@ namespace IronveilMapBarriersDetail
 			const float W0 = HalfWidth(Z0);
 			const float W1 = HalfWidth(Z1);
 			const float Middle = (Z0 + Z1) * 0.5f;
-			const float Hole = Middle < DoorHeight ? DoorWidth * 0.5f : (WindowWidth > 0.f && Middle > WindowBottom && Middle < WindowTop ? WindowWidth * 0.5f : 0.f);
+			const float Hole = Middle < DoorHeight ? DoorwayWidth * 0.5f : (WindowWidth > 0.f && Middle > WindowBottom && Middle < WindowTop ? WindowWidth * 0.5f : 0.f);
 			for (const float Face : { X, Inner })
 			{
 				const FVector3f& Normal = Face == X ? OutNormal : InNormal;
@@ -407,7 +407,7 @@ namespace IronveilMapBarriersDetail
 					FVector3f(0.f, 0.f, 1.f), Reveal);
 			}
 		};
-		Opening(DoorWidth * 0.5f, 0.f, DoorHeight, false);
+		Opening(DoorwayWidth * 0.5f, 0.f, DoorHeight, false);
 		if (WindowWidth > 0.f)
 		{
 			Opening(WindowWidth * 0.5f, WindowBottom, WindowTop, true);
@@ -576,7 +576,7 @@ namespace IronveilMapBarriersDetail
 	{
 		constexpr float Half = ArchHutLength * 0.5f;
 		constexpr float R = ArchHutRadius;
-		constexpr float DoorWidth = 180.f;
+		constexpr float DoorwayWidth = 180.f;
 		constexpr float DoorHeight = 240.f;
 		if (bNear)
 		{
@@ -612,12 +612,12 @@ namespace IronveilMapBarriersDetail
 		for (const float End : { -1.f, 1.f })
 		{
 			const float X = End * (Half - 4.f);
-			EndWall(Mesh, 1, 2, X, End, 4.f, R - 0.5f, DoorWidth, DoorHeight, 110.f, 272.f, 332.f, 0.88f, false);
+			EndWall(Mesh, 1, 2, X, End, 4.f, R - 0.5f, DoorwayWidth, DoorHeight, 110.f, 272.f, 332.f, 0.88f, false);
 			if (!bNear)
 			{
 				continue;
 			}
-			OpeningFrame(Mesh, 1, X, End, DoorWidth * 0.5f, 0.f, DoorHeight, 10.f, 2.5f, 0.72f);
+			OpeningFrame(Mesh, 1, X, End, DoorwayWidth * 0.5f, 0.f, DoorHeight, 10.f, 2.5f, 0.72f);
 			OpeningFrame(Mesh, 1, X, End, 55.f, 272.f, 332.f, 8.f, 2.5f, 0.72f);
 			// The window's cross bars, through the wall's thickness.
 			const float Back = X - End * 4.f;
@@ -627,7 +627,7 @@ namespace IronveilMapBarriersDetail
 			constexpr float Skirt = 110.f;
 			for (const float Side : { -1.f, 1.f })
 			{
-				const float Y0 = DoorWidth * 0.5f + 10.f;
+				const float Y0 = DoorwayWidth * 0.5f + 10.f;
 				const float Y1 = FMath::Sqrt(FMath::Max(FMath::Square(R - 0.5f) - FMath::Square(Skirt + 5.f), 0.f)) - 2.f;
 				CorrugatedSkirt(Mesh, 0, X, End, Side > 0.f ? Y0 : -Y1, Side > 0.f ? Y1 : -Y0, Skirt);
 			}
@@ -672,7 +672,7 @@ namespace IronveilMapBarriersDetail
 		constexpr float Half = GreenhouseLength * 0.5f;
 		constexpr float R = GreenhouseRadius;
 		constexpr float Spacing = 150.f;
-		constexpr float DoorWidth = 160.f;
+		constexpr float DoorwayWidth = 160.f;
 		constexpr float DoorHeight = 220.f;
 		const int32 Bays = FMath::RoundToInt(GreenhouseLength / Spacing);
 		const int32 Segments = bNear ? 16 : 10;
@@ -680,10 +680,10 @@ namespace IronveilMapBarriersDetail
 		SmoothArch(Mesh, 0, GreenhouseLength, R - 0.5f, bNear ? Bays * 4 : Bays, Segments, true, 0.9f, bNear ? 6.f : 0.f, Spacing, true);
 		for (const float End : { -1.f, 1.f })
 		{
-			EndWall(Mesh, 0, 0, End * Half, End, 0.5f, R, DoorWidth, DoorHeight, 0.f, 0.f, 0.f, 0.9f, true);
+			EndWall(Mesh, 0, 0, End * Half, End, 0.5f, R, DoorwayWidth, DoorHeight, 0.f, 0.f, 0.f, 0.9f, true);
 			if (bNear)
 			{
-				OpeningFrame(Mesh, 2, End * Half, End, DoorWidth * 0.5f, 0.f, DoorHeight, 8.f, 6.f, 0.85f);
+				OpeningFrame(Mesh, 2, End * Half, End, DoorwayWidth * 0.5f, 0.f, DoorHeight, 8.f, 6.f, 0.85f);
 			}
 		}
 		if (bNear)
@@ -844,14 +844,14 @@ namespace IronveilMapBarriersDetail
 	}
 
 	/** Steps down from a doorway at each end of a hut (local +-X) to the ground, and a walk route in through each. */
-	void HutDoors(FIronveilMapKit& Kit, const FMapFrame& Frame, const FString& Name, float Length, float DoorWidth)
+	void HutDoors(FIronveilMapKit& Kit, const FMapFrame& Frame, const FString& Name, float Length, float DoorwayWidth)
 	{
 		// In the side frame X runs along the hut's Y and Y toward its -X, so its +X end faces -Y there.
 		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
 		for (const float End : { 1.f, -1.f })
 		{
 			const float FaceY = -End * (Length * 0.5f + 5.f);
-			const float Run = DoorSteps(Kit, Side, 0.f, FaceY, -End, DoorWidth + 40.f, EMapSurface::ConcreteDark);
+			const float Run = DoorSteps(Kit, Side, 0.f, FaceY, -End, DoorwayWidth + 40.f, EMapSurface::ConcreteDark);
 			Kit.Route(Name + (End > 0.f ? TEXT(": in at the east door") : TEXT(": in at the west door")),
 				{ OutsideDoor(Kit, Side, 0.f, FaceY, -End, Run), Frame.World(FVector(End * (Length * 0.5f - 150.f), 0.f, 0.f)) });
 		}

@@ -1,6 +1,7 @@
 #include "IronveilMapPlaces.h"
 #include "IronveilMapShowcase.h"
 
+#include "Algo/NoneOf.h"
 #include "Engine/StaticMesh.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapBarriers.h"
@@ -3443,6 +3444,105 @@ namespace
 	}
 
 	/**
+	 * The reference's close conifer woods (2026-12-21 review 1: the map had copses but no closed stand anywhere): five
+	 * stands of fir with a few tall pines and a dead snag, 60 to 75 m across, their crowns closing overhead, two up the
+	 * ridge and the rest at the island's wild edge, well away from the roads and every place, so there is somewhere to move
+	 * through unseen and fight at close range, unlike the open copses. Their edges are ragged, not round; trunks about
+	 * 6 m apart, so a player still runs between them. Planted before the rest of the land's trees, which keep clear.
+	 */
+	int32 BuildConiferStands(FIronveilMapKit& Kit)
+	{
+		const FGeo& Geo = Kit.Geography;
+		struct FCandidate
+		{
+			FVector2D Center;
+			bool bRidge;
+			float Order;
+		};
+		TArray<FCandidate> Candidates;
+		for (double Y = 60.0; Y < FGeo::MapSize - 60.0; Y += 20.0)
+		{
+			for (double X = 60.0; X < FGeo::MapSize - 60.0; X += 20.0)
+			{
+				const FVector2D P(X, Y);
+				const float Height = Geo.HeightAt(P);
+				const double Sea = Geo.SeaDistance(P);
+				const bool bRidge = Height > 3200.f;
+				const bool bEdge = Sea > -260.0 && Sea < -110.0 && Height > 300.f;
+				if ((!bRidge && !bEdge) || IsInBuiltUpArea(P) || IsOnIsland(P) || FGeo::SwampWeight(P, 15.0) > 0.1 || Geo.RoadDistance(P) < 40.0
+					|| Geo.RiverDistance(P) < 40.0 || !Kit.IsFree(P, 45.0) || Geo.SlopeAt(P) > 0.3f)
+				{
+					continue;
+				}
+				Candidates.Add({ P, bRidge, static_cast<float>(FMath::Frac(FMath::Sin(X * 12.9898 + Y * 78.233) * 43758.5453)) });
+			}
+		}
+		Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.Order < B.Order; });
+		// Five woods, each big enough to fight through (60 to 75 m across), far enough apart that open ground lies between.
+		constexpr int32 MaxStands = 5;
+		constexpr double StandsApart = 200.0;
+		TArray<FCandidate> Chosen;
+		// Two up the ridge first, then the island's edge, then wherever is left.
+		for (const int32 Pass : { 0, 1, 2 })
+		{
+			for (const FCandidate& Candidate : Candidates)
+			{
+				const bool bWanted = Pass == 2 || (Pass == 0) == Candidate.bRidge;
+				const bool bApart = Algo::NoneOf(Chosen, [&](const FCandidate& Other) { return FVector2D::Distance(Other.Center, Candidate.Center) < StandsApart; });
+				if (Chosen.Num() < MaxStands && bWanted && bApart && (Pass > 0 || Chosen.Num() < 2))
+				{
+					Chosen.Add(Candidate);
+				}
+			}
+		}
+		FRandomStream Random(2231);
+		int32 Planted = 0;
+		for (const FCandidate& Stand : Chosen)
+		{
+			const double Radius = 28.0 + 10.0 * Random.FRand();
+			const float Seed = Random.FRandRange(0.f, 100.f);
+			int32 InStand = 0;
+			constexpr double Spacing = 6.0;
+			for (double DY = -Radius * 1.3; DY <= Radius * 1.3; DY += Spacing)
+			{
+				for (double DX = -Radius * 1.3; DX <= Radius * 1.3; DX += Spacing)
+				{
+					const FVector2D P = Stand.Center + FVector2D(DX + Random.FRandRange(-1.8, 1.8), DY + Random.FRandRange(-1.8, 1.8));
+					const double Roll = Random.FRand();
+					const float Scale = Random.FRandRange(0.85f, 1.15f);
+					// A ragged edge: the stand's reach varies round it and is broken by small bays.
+					const FVector2D Offset = P - Stand.Center;
+					const float Reach = 0.8f + 0.35f * FMath::PerlinNoise2D(FVector2D(Offset.X / 14.0 + Seed, Offset.Y / 14.0 - Seed));
+					if (Offset.Size() > Radius * Reach)
+					{
+						continue;
+					}
+					const float Height = Geo.HeightAt(P);
+					if (Height < 100.f || Geo.RoadDistance(P) < 4.0 || !Kit.IsFree(P, 2.0) || Geo.SlopeAt(P) > 0.45f)
+					{
+						continue;
+					}
+					const EMapMesh Kind = Roll < 0.82 ? EMapMesh::Fir : (Roll < 0.95 ? EMapMesh::TallPine : EMapMesh::Snag);
+					const EMapMesh Variant = PlantVariant(Kind, P);
+					const double Crown = IronveilMapFoliage::CrownRadius(Variant) * Scale;
+					if (!Kit.ClearOfStructures(P, Crown * 0.8) || !Kit.HasRoomForTree(P, Crown, 5.0))
+					{
+						continue;
+					}
+					Kit.Mesh(Variant, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), FVector(FGeo::ToWorld2D(P), Height - 15.f), FVector(Scale)), EMapCollision::Block,
+						EMapCull::Tree, nullptr, true);
+					Kit.Marks.AddDot(P, static_cast<float>(Crown * 0.8), TreeMark);
+					++InStand;
+				}
+			}
+			UE_LOG(LogIronveilContent, Display, TEXT("Foliage|Conifer stand|%.0f|%.0f|%s|%d trees"), Stand.Center.X, Stand.Center.Y, Stand.bRidge ? TEXT("ridge") : TEXT("edge"), InStand);
+			Planted += InStand;
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Conifer stands: %d trees in %d stands (%d places they could stand)."), Planted, Chosen.Num(), Candidates.Num());
+		return Planted;
+	}
+
+	/**
 	 * Trees, palms, bamboo, mangroves, bushes and rocks over the open land, by region. Woods are laid out for play, not as
 	 * a carpet: copses of three to six trees whose crowns meet (a noise at about 32 m, a quarter of a wood's ground), open
 	 * ground between them with a lone tree or a bush, so there is cover to fight from, sight lines and ground to cross
@@ -3455,6 +3555,7 @@ namespace
 		FRandomStream Random(2201);
 		const int32 TreesBefore = Kit.TreeCount();
 		const int32 Roadside = BuildRoadGroves(Kit);
+		BuildConiferStands(Kit);
 		int32 Placed = 0;
 		int32 Crowded = 0;
 		const FGeo& Geo = Kit.Geography;
@@ -3749,6 +3850,7 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	}
 	IronveilMapStory::Build(Kit);
 	IronveilMapRiver::BuildBanks(Kit);
+	BuildCrosswalks(Kit);
 	// Power lines once everything is built, so their poles and wires keep clear of it; before the trees, which keep clear of them.
 	IronveilMapBarriers::PowerLines(Kit);
 	BuildSpawns(Kit);
@@ -4152,6 +4254,83 @@ namespace
 		}
 		return Rows;
 	}
+}
+
+void IronveilMapPlaces::BuildCrosswalks(FIronveilMapKit& Kit)
+{
+	using FRoad = FGeo::FRoad;
+	// Zebra stripes as painted on the reference's streets: 50 cm wide, 2.5 m long down the road, a metre apart.
+	constexpr double StripeLength = 2.5;
+	constexpr double StripeWidth = 0.5;
+	constexpr double Pitch = 1.0;
+	// Paint a few millimetres thick, just proud of the tarmac so it never flickers through it.
+	constexpr float PaintThickness = 1.f;
+	constexpr float PaintLift = 0.6f;
+	int32 Crossings = 0;
+	int32 Stripes = 0;
+	for (const FRoad& Road : Kit.Geography.GetRoads())
+	{
+		if (Road.Kind != FRoad::EKind::Street || Road.Points.Num() < 2)
+		{
+			continue;
+		}
+		for (const bool bStart : { true, false })
+		{
+			const FRoad::FEnd& End = bStart ? Road.Start : Road.End;
+			if (End.Kind != FRoad::EEnd::Join)
+			{
+				continue;
+			}
+			// Back past the road it joins and the flare of its mouth, so the crossing lies on this street's own tarmac:
+			// found by walking in along the street's points (a few metres apart) from that end.
+			const double Back = End.JoinHalfWidth / FMath::Max(End.JoinSine, 0.5) + 3.0 + StripeLength * 0.5;
+			const int32 Last = Road.Points.Num() - 1;
+			double Walked = 0.0;
+			FVector2D Middle = FVector2D::ZeroVector;
+			FVector2D Inward = FVector2D::ZeroVector;
+			for (int32 Step = 0; Step < Last; ++Step)
+			{
+				const FVector2D& From = Road.Points[bStart ? Step : Last - Step];
+				const FVector2D& To = Road.Points[bStart ? Step + 1 : Last - Step - 1];
+				const double Length = FVector2D::Distance(From, To);
+				if (Walked + Length >= Back && Length > UE_KINDA_SMALL_NUMBER)
+				{
+					Inward = (To - From) / Length;
+					Middle = From + Inward * (Back - Walked);
+					break;
+				}
+				Walked += Length;
+			}
+			if (Inward.IsZero())
+			{
+				continue;
+			}
+			const FVector2D Tip = Middle - Inward;
+			const FVector2D Across(-Inward.Y, Inward.X);
+			const FVector2D WorldInward = FGeo::ToWorld2D(Middle) - FGeo::ToWorld2D(Tip);
+			const float Yaw = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(WorldInward.Y, WorldInward.X)));
+			const int32 Count = FMath::FloorToInt32((Road.Width - 0.7) / Pitch) + 1;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const FVector2D Center = Middle + Across * ((Index - (Count - 1) * 0.5) * Pitch);
+				// Laid along the street's slope: its surface at each end of the stripe.
+				double Edge = 0.0;
+				float Near = 0.f;
+				float Far = 0.f;
+				if (!Kit.Geography.RoadSurfaceAt(Center - Inward * (StripeLength * 0.5), Edge, Near) || Edge > -0.1
+					|| !Kit.Geography.RoadSurfaceAt(Center + Inward * (StripeLength * 0.5), Edge, Far) || Edge > -0.1)
+				{
+					continue;
+				}
+				const float Pitched = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Far - Near, StripeLength * 100.0)));
+				Kit.Box(EMapSurface::PaintWhite, FVector(FGeo::ToWorld2D(Center), (Near + Far) * 0.5f + PaintLift),
+					FVector(StripeLength * 100.0, StripeWidth * 100.0, PaintThickness), FRotator(Pitched, Yaw, 0.f).Quaternion(), EMapCollision::None, EMapCull::Prop);
+				++Stripes;
+			}
+			++Crossings;
+		}
+	}
+	UE_LOG(LogIronveilContent, Display, TEXT("Crosswalks: %d over the town streets, %d stripes."), Crossings, Stripes);
 }
 
 bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Highway, UMaterialInterface* Local, UMaterialInterface* Track,

@@ -30,6 +30,8 @@ namespace IronveilMapPlaces
 	 */
 	bool BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Highway, UMaterialInterface* Local, UMaterialInterface* Track,
 		TArray<IronveilMapTerrain::FTile>& OutMeshes, const FString& PackagePrefix = TEXT("/Game/Maps/BengalDelta/Roads/SM_BD_Road_"));
+	/** Painted crossings over each town street where it meets another road, a few metres back from the junction. */
+	void BuildCrosswalks(FIronveilMapKit& Kit);
 	/** Its reusable objects, for the asset showcase (IronveilMapShowcase). */
 	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);
 

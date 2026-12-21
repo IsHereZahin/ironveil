@@ -1350,7 +1350,7 @@ namespace IronveilMapTreesDetail
 				for (int32 Index = 0; Index < 3; ++Index)
 				{
 					const FVector3f Out = Out0(Start + Index * PI / 3.f);
-					Add(Top - Up * 52.f, (Up + Out * Random.FRandRange(-0.08f, 0.08f)).GetSafeNormal(), Out, Leaves.CardSize.X * 1.35f, Stem.WindEnd, 0.96f, 1.f);
+					Add(Top - Up * 52.f, (Up + Out * Random.FRandRange(-0.08f, 0.08f)).GetSafeNormal(), Out, Leaves.CardSize.X * (Leaves.bClosedCrown ? 1.35f : 0.9f), Stem.WindEnd, 0.96f, 1.f);
 				}
 				if (!Leaves.bClosedCrown)
 				{
@@ -1393,7 +1393,9 @@ namespace IronveilMapTreesDetail
 				continue;
 			}
 			++Branches;
-			const FVector3f Start = Stem.At(0.06f);
+			// An open crown's limbs bare for their inner part, their needles gathered into clumps out along them.
+			const bool bOpen = !Leaves.bClosedCrown;
+			const FVector3f Start = Stem.At(bOpen ? 0.4f : 0.06f);
 			const FVector3f End = Stem.At(1.f);
 			const FVector3f Axis = (End - Start).GetSafeNormal(UE_SMALL_NUMBER, Up);
 			// The painted bough is about nine tenths of its card long.
@@ -1408,10 +1410,18 @@ namespace IronveilMapTreesDetail
 			{
 				// Rolled either side into a shallow roof over the branch.
 				const float Roll = Sign * Random.FRandRange(0.45f, 0.7f);
-				Add(Start, Axis, UpFace * FMath::Cos(Roll) + SideFace * FMath::Sin(Roll), Size * Random.FRandRange(0.85f, 0.98f), Wind, 0.7f, 0.92f);
+				// An open crown's limb keeps one, its clump rounded on one side and the limb left to show on the other.
+				if (!bOpen || Sign > 0.f)
+				{
+					Add(Start, Axis, UpFace * FMath::Cos(Roll) + SideFace * FMath::Sin(Roll), Size * Random.FRandRange(0.85f, 0.98f), Wind, 0.7f, 0.92f);
+				}
 				// Side boughs forking off the branch, level with it, so each tier of branches closes into a skirt.
 				for (const float T : { 0.3f, 0.58f })
 				{
+					if (bOpen && T < 0.5f)
+					{
+						continue;
+					}
 					const FVector3f SideAxis = (Axis * 0.75f + Across * (Sign * Random.FRandRange(0.6f, 0.9f)) - Up * Random.FRandRange(0.2f, 0.45f)).GetSafeNormal();
 					Add(Stem.At(T), SideAxis, Up, Size * (1.f - T) * Random.FRandRange(0.8f, 0.95f), Stem.WindAt(T), 0.55f, 0.96f);
 				}
@@ -1431,7 +1441,7 @@ namespace IronveilMapTreesDetail
 			const int32 Count = FMath::RoundToInt(Stem.Length() * 0.65f / FMath::Max(Leaves.Spacing, 1.f));
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
-				const float T = 0.3f + 0.65f * (Index + Random.FRand()) / Count;
+				const float T = (bOpen ? 0.45f : 0.3f) + (bOpen ? 0.5f : 0.65f) * (Index + Random.FRand()) / Count;
 				const float Yaw = Random.FRandRange(0.f, 2.f * PI);
 				Add(Stem.At(T), (Out * 0.5f + Up * Leaves.TasselLift + RandomUnit(Random) * 0.3f).GetSafeNormal(), Out * FMath::Cos(Yaw) + Across * FMath::Sin(Yaw),
 					Random.FRandRange(Leaves.CardSize.X, Leaves.CardSize.Y), Stem.WindAt(T), 0.3f, 0.85f);
@@ -3341,7 +3351,7 @@ namespace IronveilMapTreesDetail
 	}
 
 	/**
-	 * The tall pine: a straight trunk, bare to about 8 m, warm orange-brown, then twenty stout limbs staggered over the
+	 * The tall pine: a straight trunk, bare to about 8.5 m, warm orange-brown, then 28 stout limbs staggered over the
 	 * top 8 m, uneven and turning up at their ends into tufts of dark blue-green needles, the trunk and limbs showing
 	 * between them, its top a rounded tuft: the open, irregular pine crown that stands over the woods' edges and the open
 	 * ground, unlike the fir's closed spire (2026-12-21 reference review: the earlier pine's one flat layer of needle pads
@@ -3365,14 +3375,15 @@ namespace IronveilMapTreesDetail
 		Species.Envelope.Upper = 0.4f;
 		Species.Envelope.Lumps = 0.35f;
 		Species.Envelope.Phase = 4.1f;
-		Species.Levels = { Branching(20, { 0.5f, 0.96f }, { 55.f, 80.f }, { 0.6f, 1.f }, 0.35f, 0.4f, 0.35f, 0.3f, 0.4f, 0.3f, 0.15f) };
+		Species.Levels = { Branching(28, { 0.52f, 0.97f }, { 55.f, 80.f }, { 0.6f, 1.f }, 0.35f, 0.4f, 0.35f, 0.3f, 0.4f, 0.3f, 0.15f) };
 		FFoliage& Leaves = Species.Leaves;
 		Leaves.bClosedCrown = false;
 		Leaves.TasselLift = 0.6f;
-		Leaves.CardSize = FVector2f(78.f, 104.f);
-		Leaves.Spacing = 32.f;
+		Leaves.CardSize = FVector2f(90.f, 118.f);
+		Leaves.Spacing = 24.f;
 		Leaves.Droop = 0.06f;
-		Leaves.Tint = FLinearColor(0.64f, 0.72f, 0.74f);
+		// A lighter blue-green than the fir's, as a pine's needles are.
+		Leaves.Tint = FLinearColor(0.8f, 0.88f, 0.9f);
 		Leaves.Jitter = FLinearColor(0.05f, 0.08f, 0.05f);
 		Leaves.InnerShade = 0.58f;
 		Species.BarkTint = FLinearColor(0.68f, 0.48f, 0.36f);

@@ -380,6 +380,7 @@ IronveilMapShowcase::FPlan IronveilMapShowcase::Lay(const FIronveilShowcaseList&
 	const FVector2D RoadsAt(Origin.X + 20.0, Top - RoadsDepth * 0.5);
 	Plan.Ground.Height = GroundHeight;
 	Plan.Ground.Roads = ShowcaseRoads(RoadsAt);
+	UE_LOG(LogIronveilContent, Display, TEXT("Showcase|Roads|%.1f|%.1f|the highway's west end"), RoadsAt.X, RoadsAt.Y);
 	Plan.Ground.Paths = ShowcasePaths(RoadsAt);
 	Plan.Bounds += FBox2D(FVector2D(Origin.X, Top - RoadsDepth), FVector2D(Origin.X + 360.0, Top));
 	for (int32 Cover = 0; Cover < 4; ++Cover)
@@ -436,6 +437,7 @@ void IronveilMapShowcase::Build(FIronveilMapKit& Kit, const FPlan& Plan, const F
 	if (Plan.Ground.Roads.Num() > 0)
 	{
 		IronveilMapStory::AddShowcaseRoadside(Kit, Plan.Ground.Roads[0].Points[Plan.Ground.Roads[0].Points.Num() * 3 / 4]);
+		IronveilMapPlaces::BuildCrosswalks(Kit);
 		IronveilMapBarriers::PowerLines(Kit);
 		// The yards the roads end on: concrete for a paved road, trodden earth for a track.
 		for (const FIronveilMapGeography::FRoad& Road : Plan.Ground.Roads)

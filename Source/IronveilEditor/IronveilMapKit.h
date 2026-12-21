@@ -178,6 +178,8 @@ public:
 	 * that tree's crown reach (0 when none is that near).
 	 */
 	double DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown = nullptr) const;
+	/** How many trees' trunks stand within Reach metres (20 m or less) of a point (design metres): how wooded it is. */
+	int32 TreesWithin(const FVector2D& Metres, double Reach) const;
 	/** How many of each kind of object the map holds (Allow), and how many more were asked for and left out. */
 	const TMap<FString, int32>& GetAllowed() const { return Allowed; }
 	const TMap<FString, int32>& GetRefused() const { return Refused; }

@@ -811,6 +811,184 @@ namespace
 		return FLinearColor(0.f, Wear, Edge);
 	}
 
+	/** StreakNoise summed over octaves: CellsX across and CellsY down at the coarsest, for features sized in metres on a stretched texture. */
+	float StreakFbm(float U, float V, int32 CellsX, int32 CellsY, int32 Octaves, int32 Seed)
+	{
+		float Sum = 0.f;
+		float Weight = 0.5f;
+		float Total = 0.f;
+		for (int32 Octave = 0; Octave < Octaves; ++Octave)
+		{
+			Sum += StreakNoise(U, V, CellsX << Octave, CellsY << Octave, Seed + Octave * 31) * Weight;
+			Total += Weight;
+			Weight *= 0.5f;
+		}
+		return Sum / Total;
+	}
+
+	/**
+	 * How far a point (X, Y metres) lies from the edge between two cells of a scattered network Cell metres across: the
+	 * gap between its nearest and second-nearest seeds, 0 on an edge. The seeds repeat every RowsY cells along Y, so a
+	 * texture drawn with it tiles that way.
+	 */
+	float CellEdge(float X, float Y, float Cell, int32 RowsY, int32 Seed)
+	{
+		const int32 CX = FMath::FloorToInt(X / Cell);
+		const int32 CY = FMath::FloorToInt(Y / Cell);
+		float Nearest = TNumericLimits<float>::Max();
+		float Second = TNumericLimits<float>::Max();
+		for (int32 DY = -1; DY <= 1; ++DY)
+		{
+			for (int32 DX = -1; DX <= 1; ++DX)
+			{
+				const int32 IX = CX + DX;
+				const int32 IY = CY + DY;
+				const int32 Row = ((IY % RowsY) + RowsY) % RowsY;
+				const float SeedX = (IX + 0.1f + 0.8f * Hash2(IX, Row, Seed)) * Cell;
+				const float SeedY = (IY + 0.1f + 0.8f * Hash2(IX, Row, Seed + 1)) * Cell;
+				const float Distance = FMath::Sqrt(FMath::Square(X - SeedX) + FMath::Square(Y - SeedY));
+				if (Distance < Nearest)
+				{
+					Second = Nearest;
+					Nearest = Distance;
+				}
+				else if (Distance < Second)
+				{
+					Second = Distance;
+				}
+			}
+		}
+		return Second - Nearest;
+	}
+
+	/** 1 on a crack's line DistanceCm from it, falling to 0 a little past its half width. */
+	float CrackLine(float DistanceCm, float HalfWidthCm)
+	{
+		return 1.f - FMath::SmoothStep(HalfWidthCm * 0.5f, HalfWidthCm * 1.5f, DistanceCm);
+	}
+
+	/**
+	 * A paved road's repairs and what lies on it, across its width (U, about 7 m) and 36 m along it (V, the road's own
+	 * UVs at a quarter scale), as on the reference's roads (frame 14): R a patch cut square and relaid (each patch one
+	 * rank, 0.3 to 1, over all of it, so the material can show more or fewer of them, each whole), G a crack sealed with
+	 * tar (a joint meandering down the middle, cracks along the edges and across the road, crazing in a wheel track), B a
+	 * fallen leaf blown against the edge (0 none, 0.35 to 1 its hue).
+	 */
+	FLinearColor RoadRepairPixel(float U, float V)
+	{
+		constexpr float Width = 7.f;
+		constexpr float Length = 36.f;
+		const float Along = V * Length;
+
+		// One chance of a patch in each 6 m, laid wholly inside it so the texture tiles.
+		float Patch = 0.f;
+		const int32 Cell = FMath::FloorToInt(Along / 6.f);
+		const float Kind = Hash2(Cell, 0, 191);
+		if (Kind < 0.7f)
+		{
+			float Left = 0.f;
+			float Right = 0.f;
+			float Long = 0.f;
+			if (Kind < 0.3f)
+			{
+				// One lane relaid.
+				const bool bFar = Hash2(Cell, 1, 191) > 0.5f;
+				Left = bFar ? 0.52f : 0.07f;
+				Right = bFar ? 0.93f : 0.48f;
+				Long = 2.f + 3.2f * Hash2(Cell, 2, 191);
+			}
+			else if (Kind < 0.42f)
+			{
+				// A trench cut across the road for a pipe or a cable.
+				Left = 0.02f;
+				Right = 0.98f;
+				Long = 0.8f + 0.5f * Hash2(Cell, 2, 191);
+			}
+			else
+			{
+				// A pothole squared off and filled, in a wheel track.
+				const float Track = Hash2(Cell, 1, 191) > 0.5f ? 0.73f : 0.27f;
+				const float Half = 0.07f + 0.06f * Hash2(Cell, 3, 191);
+				Left = Track - Half;
+				Right = Track + Half;
+				Long = 0.9f + 0.9f * Hash2(Cell, 2, 191);
+			}
+			const float From = Cell * 6.f + 0.3f + (5.4f - Long) * Hash2(Cell, 4, 191);
+			if (U > Left && U < Right && Along > From && Along < From + Long)
+			{
+				Patch = 0.3f + 0.7f * Hash2(Cell, 5, 191);
+			}
+		}
+
+		// The joint down the middle, wandering a little and jagged, sealed in stretches.
+		const float Joint = 0.5f + 0.02f * (StreakNoise(0.5f, V, 1, 24, 193) - 0.5f) + 0.004f * (StreakNoise(U, V, 4, 360, 195) - 0.5f);
+		float Crack = CrackLine(FMath::Abs(U - Joint) * Width * 100.f, 1.6f) * FMath::SmoothStep(0.42f, 0.52f, StreakNoise(0.5f, V, 1, 12, 194));
+		// Along the edges, where the road's shoulder has settled.
+		for (const float Side : { 0.1f, 0.9f })
+		{
+			const float Line = Side + 0.025f * (StreakNoise(Side, V, 2, 30, 196) - 0.5f) + 0.004f * (StreakNoise(U, V, 4, 360, 197) - 0.5f);
+			Crack = FMath::Max(Crack, CrackLine(FMath::Abs(U - Line) * Width * 100.f, 1.4f) * FMath::SmoothStep(0.55f, 0.65f, StreakNoise(Side, V, 1, 9, 198)));
+		}
+		// Across the road: a chance in each 3 m, wholly inside it; most reach only part way.
+		const int32 Band = FMath::FloorToInt(Along / 3.f);
+		if (Hash2(Band, 0, 199) < 0.22f)
+		{
+			const float Start = Hash2(Band, 1, 199) * 0.45f;
+			const float End = FMath::Min(Start + 0.2f + 0.55f * Hash2(Band, 2, 199), 1.f);
+			const float At = Band * 3.f + 0.5f + 2.f * Hash2(Band, 3, 199) + 0.5f * (StreakFbm(U, 0.5f, 8, 1, 2, 200) - 0.5f) + 0.03f * (StreakNoise(U, 0.5f, 64, 1, 201) - 0.5f);
+			const float Reach = FMath::SmoothStep(Start, Start + 0.04f, U) * (1.f - FMath::SmoothStep(End - 0.04f, End, U));
+			Crack = FMath::Max(Crack, CrackLine(FMath::Abs(Along - At) * 100.f, 3.f) * Reach);
+		}
+		// Crazing in stretches of a wheel track, where the surface has fatigued: a network of small polygons (about 25 cm),
+		// their edges a little ragged.
+		const float Tracks = FMath::Max(1.f - FMath::SmoothStep(0.05f, 0.09f, FMath::Abs(U - 0.27f)), 1.f - FMath::SmoothStep(0.05f, 0.09f, FMath::Abs(U - 0.73f)));
+		const float Fatigued = Tracks * FMath::SmoothStep(0.62f, 0.7f, StreakNoise(U, V, 3, 18, 202));
+		if (Fatigued > 0.f)
+		{
+			const float Ragged = 0.03f * (StreakNoise(U, V, 56, 288, 203) - 0.5f);
+			const float Edge = CellEdge(U * Width + Ragged, Along - Ragged, 0.25f, 144, 204);
+			Crack = FMath::Max(Crack, (1.f - FMath::SmoothStep(0.012f, 0.03f, Edge)) * Fatigued);
+		}
+		// A patch is fresh, with no cracks yet.
+		Crack *= Patch > 0.f ? 0.f : 1.f;
+
+		// Leaves drift against the edges, thickest at the kerb and in drifts along it.
+		const float FromEdge = FMath::Min(U, 1.f - U) * Width;
+		const float Drift = (1.f - FMath::SmoothStep(0.1f, 0.9f, FromEdge)) * (0.25f + 0.75f * StreakNoise(U, V, 2, 24, 205));
+		float Leaf = 0.f;
+		// 512 cells along, so they meet across the texture's seam.
+		constexpr float LeafCell = Length / 512.f;
+		const float CellX = U * Width / LeafCell;
+		const float CellY = Along / LeafCell;
+		const int32 LeafX = FMath::FloorToInt(CellX);
+		const int32 LeafY = FMath::FloorToInt(CellY);
+		constexpr int32 LeafRows = 512;
+		for (int32 DY = -1; DY <= 1 && Leaf == 0.f; ++DY)
+		{
+			for (int32 DX = -1; DX <= 1 && Leaf == 0.f; ++DX)
+			{
+				const int32 X = LeafX + DX;
+				const int32 Y = ((LeafY + DY) % LeafRows + LeafRows) % LeafRows;
+				if (Hash2(X, Y, 206) > Drift * 0.45f)
+				{
+					continue;
+				}
+				// A leaf 4 to 7 cm long, lying at any angle.
+				const float Angle = Hash2(X, Y, 207) * PI;
+				const float Size = (0.04f + 0.03f * Hash2(X, Y, 208)) * 0.5f;
+				float DXm = (CellX - (X + Hash2(X, Y, 209))) * LeafCell;
+				float DYm = (CellY - (LeafY + DY + Hash2(X, Y, 210))) * LeafCell;
+				const float Lengthwise = DXm * FMath::Cos(Angle) + DYm * FMath::Sin(Angle);
+				const float Crosswise = -DXm * FMath::Sin(Angle) + DYm * FMath::Cos(Angle);
+				if (FMath::Square(Lengthwise / Size) + FMath::Square(Crosswise / (Size * 0.55f)) < 1.f)
+				{
+					Leaf = 0.35f + 0.65f * Hash2(X, Y, 211);
+				}
+			}
+		}
+		return FLinearColor(Patch, Crack, Leaf);
+	}
+
 	/** A dirt track across its width (U) and 9 m along it (V): R the wheel ruts, G grass down the middle and the verges, B puddles in the ruts. */
 	FLinearColor TrackPixel(float U, float V)
 	{
@@ -1494,7 +1672,12 @@ namespace
 	 * greyer); the markings, worn wheel tracks and edges by the road's UVs. The edge and the shoulder beyond it are pale
 	 * dusty grey, as on the user's reference road (2026-12-14), not orange earth: the grass verge starts right after.
 	 */
-	UMaterial* MakePavedRoadMaterial(const TCHAR* Name, UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Macro, const FLinearColor& Tint)
+	/**
+	 * Mending: how much more (or, below 0, less) of the road's repairs show than its stretch of the world alone gives: a
+	 * local road is older and mended more than the main road.
+	 */
+	UMaterial* MakePavedRoadMaterial(const TCHAR* Name, UTexture2D* Asphalt, UTexture2D* Lines, UTexture2D* Repairs, UTexture2D* Macro, const FLinearColor& Tint,
+		float Mending)
 	{
 		UMaterial* Material = NewMaterial(Name);
 		if (!Material)
@@ -1509,11 +1692,35 @@ namespace
 		const FPin Wear = { Marks.Expression, 2 };
 		const FPin Edge = { Marks.Expression, 3 };
 		const FPin Tarmac = Graph.Texture(Asphalt, UV);
+		// The repairs' 36 m along the road; which show is gated by slow light and dark over the world, so a stretch of
+		// road may be smooth and the next mended all over, and their repeat never lines up.
+		const FPin Repaired = Graph.Texture(Repairs, Graph.Mul(Graph.TexCoord(0), Graph.Append(Graph.Scalar(1.f), Graph.Scalar(0.25f))));
+		const FPin PatchRank = { Repaired.Expression, 1 };
+		const FPin Crack = { Repaired.Expression, 2 };
+		const FPin LeafHue = { Repaired.Expression, 3 };
+		const FPin Stretch = { Graph.Texture(Macro, Graph.Div(XY, Graph.Scalar(9000.f))).Expression, 1 };
+		const FPin Gate = Graph.Saturate(Graph.Add(Graph.Mul(Graph.Sub(Stretch, Graph.Scalar(0.42f)), Graph.Scalar(3.f)), Graph.Scalar(Mending)));
+		// Each patch shows whole or not at all: its rank against the gate, sharpened.
+		const FPin Patch = Graph.Saturate(Graph.Mul(Graph.Sub(PatchRank, Graph.Sub(Graph.Scalar(1.05f), Gate)), Graph.Scalar(40.f)));
+		const FPin Sealed = Graph.Mul(Crack, Graph.Add(Graph.Scalar(0.5f), Graph.Mul(Gate, Graph.Scalar(0.5f))));
+		const FPin LeafDrift = { Graph.Texture(Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(5300.f)), Graph.Scalar(0.37f))).Expression, 1 };
+		const FPin Leaf = Graph.Mul(Graph.Saturate(Graph.Mul(LeafHue, Graph.Scalar(4.f))), Graph.Saturate(Graph.Mul(Graph.Sub(LeafDrift, Graph.Scalar(0.3f)), Graph.Scalar(2.5f))));
 		FPin Color = Graph.Mul(Graph.Mul(Tarmac, Graph.Color(Tint)), Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Wear, Graph.Scalar(0.3f))));
 		Color = Graph.Lerp(Color, Graph.Mul(Tarmac, Graph.Color(FLinearColor(1.75f, 1.68f, 1.5f))), Edge);
-		Color = Graph.Lerp(Color, Graph.Color(FLinearColor(0.78f, 0.78f, 0.74f)), Paint);
+		// Relaid tarmac, darker and less worn, older patches less so; it cuts the paint where it crosses a line.
+		Color = Graph.Lerp(Color, Graph.Mul(Tarmac, Graph.Add(Graph.Scalar(0.62f), Graph.Mul(PatchRank, Graph.Scalar(0.2f)))), Patch);
+		const FPin Painted = Graph.Mul(Paint, Graph.OneMinus(Patch));
+		Color = Graph.Lerp(Color, Graph.Color(FLinearColor(0.78f, 0.78f, 0.74f)), Painted);
+		Color = Graph.Lerp(Color, Graph.Mul(Color, Graph.Scalar(0.4f)), Sealed);
+		const FPin LeafColor = Graph.Lerp(Graph.Color(FLinearColor(0.2f, 0.065f, 0.025f)), Graph.Color(FLinearColor(0.3f, 0.17f, 0.05f)),
+			Graph.Saturate(Graph.Mul(Graph.Sub(LeafHue, Graph.Scalar(0.35f)), Graph.Scalar(1.55f))));
+		Color = Graph.Lerp(Color, LeafColor, Leaf);
 		Graph.Output(Graph.Mul(Color, Graph.MacroVariation(Macro, 0.1f)), MP_BaseColor);
-		Graph.Output(Graph.Lerp(Graph.Lerp(Graph.Scalar(0.9f), Graph.Scalar(0.72f), Wear), Graph.Scalar(0.55f), Paint), MP_Roughness);
+		FPin Roughness = Graph.Lerp(Graph.Lerp(Graph.Scalar(0.9f), Graph.Scalar(0.72f), Wear), Graph.Scalar(0.55f), Painted);
+		Roughness = Graph.Lerp(Roughness, Graph.Scalar(0.8f), Graph.Mul(Patch, Graph.Scalar(0.6f)));
+		Roughness = Graph.Lerp(Roughness, Graph.Scalar(0.6f), Sealed);
+		Roughness = Graph.Lerp(Roughness, Graph.Scalar(0.85f), Leaf);
+		Graph.Output(Roughness, MP_Roughness);
 		Graph.Output(Graph.Scalar(0.4f), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
@@ -2551,10 +2758,11 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* WaterNormals = SaveTexture(TEXT("T_BD_WaterNormal"), 256, DrawWaterNormals(256), false, true, true);
 	UTexture2D* RoadLines = SaveTexture(TEXT("T_BD_RoadLines"), 256, Draw(256, RoadLinesPixel), false, false, true);
 	UTexture2D* LocalLines = SaveTexture(TEXT("T_BD_RoadLocal"), 256, Draw(256, LocalRoadPixel), false, false, true);
+	UTexture2D* RoadRepairs = SaveTexture(TEXT("T_BD_RoadRepairs"), 1024, Draw(1024, RoadRepairPixel), false, false, true);
 	UTexture2D* TrackMask = SaveTexture(TEXT("T_BD_TrackMask"), 256, Draw(256, TrackPixel), false, false, true);
 	UTexture2D* PathMask = SaveTexture(TEXT("T_BD_PathMask"), 256, Draw(256, PathPixel), false, false, true);
 	const bool bTextures = Grass && Dirt && Sand && Mud && Field && Brick && Plaster && Concrete && Tin && Rust && DrawnWood && Veneer && Asphalt && Container && Macro && WaterNormals
-		&& RoadLines && LocalLines && TrackMask && PathMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw && TileCourse && SlateCourse && ClayRidge && SlateRidge && TinSheet
+		&& RoadLines && LocalLines && RoadRepairs && TrackMask && PathMask && RoofTile && RoofTileTurned && Slate && SlateTurned && Straw && TileCourse && SlateCourse && ClayRidge && SlateRidge && TinSheet
 		&& Boards && Quarry && TerrazzoChips && Batten && Weave && MudPlaster;
 	if (!bTextures || !WaterMask)
 	{
@@ -2592,8 +2800,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	Out.Terrain = MakeTerrainMaterial(Ground);
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
-	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, RoadLines, Macro, FLinearColor::White);
-	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, LocalLines, Macro, FLinearColor(1.12f, 1.1f, 1.06f));
+	Out.Road = MakePavedRoadMaterial(TEXT("M_BD_RoadPaved"), Asphalt, RoadLines, RoadRepairs, Macro, FLinearColor::White, -0.1f);
+	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, LocalLines, RoadRepairs, Macro, FLinearColor(1.12f, 1.1f, 1.06f), 0.15f);
 	Out.DirtRoad = MakeTrackMaterial(TEXT("M_BD_RoadTrack"), Ground.Dirt, Ground.Grass, TrackMask, Macro);
 	Out.Path = MakeTrackMaterial(TEXT("M_BD_Path"), Ground.Dirt, Ground.Grass, PathMask, Macro);
 	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad || !Out.Path)

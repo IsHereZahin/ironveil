@@ -562,7 +562,9 @@ namespace
 		const double Trunk = Kit.DistanceToTree(P, 20.0, &Crown);
 		const double TrunkClear = FMath::SmoothStep(0.6, 1.2, Trunk);
 		const double Shade = Crown > 0.0 && Trunk < Crown ? 1.0 - 0.5 * (1.0 - FMath::SmoothStep(0.35, 0.9, Trunk / Crown)) : 1.0;
-		const double TreeFoot = FMath::SmoothStep(0.8, 1.5, Trunk) * (1.0 - FMath::SmoothStep(1.5, 4.0, Trunk));
+		// In a wood (several trunks within 9 m) the floor lies in shade and needles: thin grass and no long tufts.
+		const double Wood = FMath::SmoothStep(2.5, 5.5, static_cast<double>(Kit.TreesWithin(P, 9.0)));
+		const double TreeFoot = FMath::SmoothStep(0.8, 1.5, Trunk) * (1.0 - FMath::SmoothStep(1.5, 4.0, Trunk)) * (1.0 - Wood);
 
 		// Banks: the river's (a belt of kash grass above its beach) and the ponds'; the paddies' bunds; the dunes.
 		const double Bank = FMath::SmoothStep(2.5, 5.0, Terms.MainEdge) * (1.0 - FMath::SmoothStep(16.0, 26.0, Terms.MainEdge));
@@ -589,13 +591,13 @@ namespace
 		const double RoadShort = FMath::SmoothStep(3.5, 7.0, Terms.Road);
 		const double RoadTall = FMath::SmoothStep(7.0, 14.0, Terms.Road);
 
-		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear
+		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear * (1.0 - 0.75 * Wood)
 			* FMath::Max(FMath::Max(0.85 * Meadow * Terms.PlaceClear, 0.6 * Bank * HardClear), FMath::Max3(0.5 * PondBank * HardClear, 0.5 * FieldEdge * Terms.PlaceClear, 0.6 * Terms.Lawn));
-		const double Tall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * FMath::Max(
+		const double Tall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * (1.0 - Wood) * FMath::Max(
 			Terms.Turf * RoadTall * FMath::Max(FMath::Max3(0.75 * Core * Meadow * Terms.PlaceClear, 0.7 * Bank * Gaps * HardClear, 0.55 * FieldEdge * Terms.PlaceClear),
 				FMath::Max(0.45 * PondBank * Gaps * HardClear, 0.6 * TreeFoot * Meadow * Terms.PlaceClear)),
 			0.55 * Dune * (1.0 - Ground.R) * (1.0 - Ground.B) * Terms.PlaceClear * RoadTall);
-		const double Flowers = Terms.Turf * Terms.ShoreClear * Terms.PlaceClear * RoadShort * Meadow * Drift * 0.6 * (1.0 - Terms.Hill) * Shade * TrunkClear * (1.0 - Terms.Lawn);
+		const double Flowers = Terms.Turf * Terms.ShoreClear * Terms.PlaceClear * RoadShort * Meadow * Drift * 0.6 * (1.0 - Terms.Hill) * Shade * TrunkClear * (1.0 - Terms.Lawn) * (1.0 - Wood);
 		return FColor(CoverByte(Short), CoverByte(Tall), CoverByte(Flowers), 0);
 	}
 }
