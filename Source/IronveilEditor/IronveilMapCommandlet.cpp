@@ -75,7 +75,16 @@ namespace IronveilMapCommandletDetail
 	constexpr float SkyFillIntensity = 2.2f;
 	constexpr float SunShadowAmount = 0.85f;
 	/** The atmosphere's haze (Mie scattering) over the template's: distant land paler, the horizon softer. */
-	constexpr float SkyHazeScale = 1.5f;
+	constexpr float SkyHazeScale = 2.2f;
+	/** The sky drawn this much brighter than the atmosphere's own (its zenith a clear blue, not navy). */
+	const FLinearColor SkyBrightness(1.4f, 1.4f, 1.4f);
+	/** The height fog's own light over the sky's: distant land fades into a pale blue haze, not a dusky one. */
+	const FLinearColor HazeLight(0.13f, 0.2f, 0.29f);
+	/**
+	 * The height fog thinner than the template's: the island still softens a little over its 1.5 km, and the far
+	 * shore's hills 5 to 9 km off (SM_BD_FarHills) stay in sight through the haze instead of vanishing into it.
+	 */
+	constexpr float FogThinning = 0.45f;
 
 	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun turns to SunRotation. */
 	void PrepareTemplate(UWorld& World, const FRotator& SunRotation)
@@ -167,8 +176,9 @@ namespace IronveilMapCommandletDetail
 
 	/**
 	 * The reference's daytime sky (2026-12-21): the template's volumetric clouds go (phones never draw them) for the drawn
-	 * cloud dome, so PC and phones show the same clouds; the atmosphere's haze is thickened a little, so distant hills
-	 * fade toward a pale horizon under a deep blue sky.
+	 * cloud dome and the horizon's cloud band, so PC and phones show the same clouds; the far shore's hills close the sea
+	 * round; the atmosphere's haze is thickened, so those hills fade toward a pale horizon, and the sky is drawn a little
+	 * brighter, a clear daytime blue rather than a deep one.
 	 */
 	void PlaceSky(UWorld& World, const IronveilMapArt::FLibrary& Art)
 	{
@@ -184,11 +194,14 @@ namespace IronveilMapCommandletDetail
 				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|atmosphere mie %.3f|rayleigh %.3f|sky luminance %s"), Atmosphere->MieScatteringScale, Atmosphere->RayleighScatteringScale,
 					*Atmosphere->SkyLuminanceFactor.ToString());
 				Atmosphere->SetMieScatteringScale(Atmosphere->MieScatteringScale * SkyHazeScale);
+				Atmosphere->SetSkyLuminanceFactor(SkyBrightness);
 			}
 			if (UExponentialHeightFogComponent* Fog = It->FindComponentByClass<UExponentialHeightFogComponent>())
 			{
 				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|fog density %.4f|falloff %.3f|start %.0f|inscattering %s"), Fog->FogDensity, Fog->FogHeightFalloff,
 					Fog->StartDistance, *Fog->FogInscatteringLuminance.ToString());
+				Fog->SetFogInscatteringColor(HazeLight);
+				Fog->SetFogDensity(Fog->FogDensity * FogThinning);
 			}
 		}
 		for (AActor* Actor : Doomed)
@@ -196,13 +209,25 @@ namespace IronveilMapCommandletDetail
 			UE_LOG(LogIronveilContent, Display, TEXT("Lighting|volumetric clouds %s removed for the cloud dome"), *Actor->GetName());
 			World.DestroyActor(Actor);
 		}
-		if (Art.CloudDome)
+		const auto PlaceSkyMesh = [&World](UStaticMesh* Mesh, const TCHAR* Label)
 		{
-			UStaticMeshComponent* Component = PlaceMesh(World, Art.CloudDome, FVector::ZeroVector, TEXT("BD_CloudDome"), TEXT("BengalDelta"), false)->GetStaticMeshComponent();
+			UStaticMeshComponent* Component = PlaceMesh(World, Mesh, FVector::ZeroVector, Label, TEXT("BengalDelta"), false)->GetStaticMeshComponent();
 			Component->SetCastShadow(false);
 			Component->bNeverDistanceCull = true;
 			// Drawn before every other see-through surface (the water), which lies in front of it wherever they meet.
 			Component->TranslucencySortPriority = -100;
+		};
+		if (Art.CloudDome)
+		{
+			PlaceSkyMesh(Art.CloudDome, TEXT("BD_CloudDome"));
+		}
+		if (Art.CloudBand)
+		{
+			PlaceSkyMesh(Art.CloudBand, TEXT("BD_CloudBand"));
+		}
+		if (Art.FarHills)
+		{
+			PlaceSkyMesh(Art.FarHills, TEXT("BD_FarHills"));
 		}
 	}
 
@@ -242,7 +267,8 @@ namespace IronveilMapCommandletDetail
 	/** One water surface over the whole map and out to the horizon, at the water level. */
 	UStaticMesh* BuildWaterPlane(UMaterialInterface* Material)
 	{
-		constexpr float Half = 400000.f;
+		// Out past the far shore's hills (SM_BD_FarHills), so their feet stand in it from every height.
+		constexpr float Half = 1200000.f;
 		constexpr int32 Cells = 16;
 		FIronveilMeshBuilder Mesh;
 		TArray<int32> Indices;
@@ -262,6 +288,37 @@ namespace IronveilMapCommandletDetail
 			}
 		}
 		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_Water"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+	}
+
+	/**
+	 * The sea bed out past the heightfield, a metre under its deepest (so the heightfield always lies over it), under the
+	 * whole water plane: the open sea reads as deep water to the horizon, with no edge where the heightfield ends. The
+	 * terrain's own material, with the deep sea's sand weight, so the two match where they meet.
+	 */
+	UStaticMesh* BuildSeaBed(UMaterialInterface* Material)
+	{
+		constexpr float Half = 1200000.f;
+		constexpr float Depth = -900.f;
+		constexpr int32 Cells = 16;
+		const FLinearColor DeepSand(0.f, 1.f, 0.f, 0.f);
+		FIronveilMeshBuilder Mesh;
+		TArray<int32> Indices;
+		for (int32 Y = 0; Y <= Cells; ++Y)
+		{
+			for (int32 X = 0; X <= Cells; ++X)
+			{
+				Indices.Add(Mesh.AddVertex(FVector3f(-Half + 2.f * Half * X / Cells, -Half + 2.f * Half * Y / Cells, Depth), FVector3f::UpVector, DeepSand));
+			}
+		}
+		for (int32 Y = 0; Y < Cells; ++Y)
+		{
+			for (int32 X = 0; X < Cells; ++X)
+			{
+				const int32 Row = Cells + 1;
+				Mesh.AddQuad(0, Indices[Y * Row + X], Indices[Y * Row + X + 1], Indices[(Y + 1) * Row + X + 1], Indices[(Y + 1) * Row + X], FVector3f::UpVector);
+			}
+		}
+		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_SeaBed"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 	}
 
 	void BuildMapNavigation(UWorld& World)
@@ -683,7 +740,8 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 	TArray<IronveilMapTerrain::FTile> Paths;
 	bOk &= IronveilMapTerrain::BuildPathMeshes(Geography, Art.Path, Paths);
 	UStaticMesh* Water = BuildWaterPlane(Art.Water);
-	bOk &= Water != nullptr;
+	UStaticMesh* SeaBed = BuildSeaBed(Art.Terrain);
+	bOk &= Water != nullptr && SeaBed != nullptr;
 	UE_LOG(LogIronveilContent, Display, TEXT("Bengal Delta: art, %d terrain tiles, %d roads and %d paths ready (%.1f s)."), Tiles.Num(), Roads.Num(), Paths.Num(),
 		FPlatformTime::Seconds() - Start);
 
@@ -757,6 +815,9 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		PlacePaths(World, Paths, TEXT("BD_Path"), TEXT("BengalDelta/Paths"));
 		AStaticMeshActor* WaterActor = PlaceMesh(World, Water, FVector(0.f, 0.f, FIronveilMapGeography::WaterLevel), TEXT("BD_Water"), TEXT("BengalDelta"), false);
 		WaterActor->GetStaticMeshComponent()->SetCastShadow(false);
+		UStaticMeshComponent* SeaBedComponent = PlaceMesh(World, SeaBed, FVector::ZeroVector, TEXT("BD_SeaBed"), TEXT("BengalDelta"), false)->GetStaticMeshComponent();
+		SeaBedComponent->SetCastShadow(false);
+		SeaBedComponent->bNeverDistanceCull = true;
 		Kit.Place(World);
 
 		FActorSpawnParameters Parameters;

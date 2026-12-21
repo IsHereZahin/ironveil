@@ -431,10 +431,12 @@ void IronveilMapShowcase::Build(FIronveilMapKit& Kit, const FPlan& Plan, const F
 		UE_LOG(LogIronveilContent, Display, TEXT("Showcase|%s|%s|%.1f|%.1f|%.1f|%.1f|world %.0f %.0f %.0f"), *Item.Section, *Item.Name, Placed.Center.X, Placed.Center.Y, Item.Size.X,
 			Item.Size.Y, World.X, World.Y, GroundHeight);
 	}
-	// What stands by the roads on the map stands by them here: power poles, and a checkpoint on the highway.
+	// What stands by the roads on the map stands by them here: a checkpoint on the highway, and power lines along the
+	// paved roads wherever the items leave them room.
 	if (Plan.Ground.Roads.Num() > 0)
 	{
 		IronveilMapStory::AddShowcaseRoadside(Kit, Plan.Ground.Roads[0].Points[Plan.Ground.Roads[0].Points.Num() * 3 / 4]);
+		IronveilMapBarriers::PowerLines(Kit);
 		// The yards the roads end on: concrete for a paved road, trodden earth for a track.
 		for (const FIronveilMapGeography::FRoad& Road : Plan.Ground.Roads)
 		{

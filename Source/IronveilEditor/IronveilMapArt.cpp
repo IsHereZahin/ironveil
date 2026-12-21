@@ -642,6 +642,36 @@ namespace
 		return TinPixel(V, U);
 	}
 
+	/**
+	 * 1 m: a warehouse's profiled cladding, its ribs level (V runs up a wall): five trapezoid ribs a metre, each a narrow lit
+	 * crest, a shadowed flank and a wide pan with a stiffener line, and dirt run down from the eaves in streaks.
+	 */
+	FLinearColor CladdingPixel(float U, float V)
+	{
+		const float Phase = FMath::Frac(V * 5.f);
+		float Shade = 0.84f;
+		if (Phase < 0.16f)
+		{
+			Shade = 1.f;
+		}
+		else if (Phase < 0.24f)
+		{
+			Shade = 0.58f;
+		}
+		else if (Phase > 0.92f)
+		{
+			Shade = 0.94f;
+		}
+		else if (Phase > 0.57f && Phase < 0.6f)
+		{
+			Shade = 0.76f;
+		}
+		// Dirt in soft patches over the sheet, never in blocks (which read as tiles).
+		const float Dirt = FMath::SmoothStep(0.5f, 0.9f, TileFbm(U, V, 4, 3, 95)) * 0.16f;
+		Shade *= 1.f - Dirt;
+		return FLinearColor(Shade, Shade, Shade);
+	}
+
 	/** 1.2 m: pine boards weathered silver-grey, the grain in fine streaks up them, a little brown left in places. */
 	FLinearColor WeatheredWoodPixel(float U, float V)
 	{
@@ -842,19 +872,137 @@ namespace
 	}
 
 	/**
-	 * 6 km of sky seen from below, tiling: a few big heaps of fair-weather cumulus, most of a kilometre across, with wide
-	 * blue gaps between them (A the cover, about a third of the sky), soft at their edges, white where thin and a light
-	 * blue-grey only under their thickest middles.
+	 * 6 km of sky seen from below, tiling: big heaps of fair-weather cumulus, a kilometre or two across, with wide blue
+	 * gaps between them (A the cover, a little under half the sky), firm at their edges: white and thin at their rims,
+	 * lumpy with billows, and grey-blue under their thick flat bases, as cumulus are from below.
 	 */
 	FLinearColor CloudPixel(float U, float V)
 	{
-		const float Heaps = TileFbm(U, V, 3, 3, 9101);
-		const float Billows = TileFbm(U, V, 12, 4, 9133);
-		const float Shape = Heaps * 0.82f + Billows * 0.26f;
-		const float Thick = FMath::SmoothStep(0.62f, 0.82f, Shape);
-		FLinearColor Color = Mix(FLinearColor(0.98f, 0.98f, 0.99f), FLinearColor(0.74f, 0.77f, 0.84f), Thick * (0.8f + 0.2f * Billows));
-		Color.A = FMath::SmoothStep(0.52f, 0.66f, Shape);
+		const float Heaps = TileFbm(U, V, 2, 3, 9101);
+		const float Billows = TileFbm(U, V, 10, 4, 9133);
+		const float Lumps = TileFbm(U, V, 24, 2, 9157);
+		const float Shape = Heaps * 0.8f + Billows * 0.28f;
+		const float Thick = FMath::SmoothStep(0.58f, 0.78f, Shape);
+		const float Shade = Thick * (0.7f + 0.3f * Billows) * (0.75f + 0.5f * Lumps);
+		FLinearColor Color = Mix(FLinearColor(0.99f, 0.99f, 1.f), FLinearColor(0.6f, 0.64f, 0.72f), Shade);
+		Color.A = FMath::SmoothStep(0.51f, 0.61f, Shape);
 		return Color;
+	}
+
+	/** The horizon's cloud band (BuildCloudBand): its bottom and top over the sea (cm), and its distance out. */
+	constexpr float CloudBandBottom = 60000.f;
+	constexpr float CloudBandTop = 360000.f;
+	constexpr float CloudBandRadius = 1600000.f;
+	/** A quarter of the way round the band at its distance (km): the width one strip of CloudBandPixel covers. */
+	constexpr float CloudBandStripKm = 2.f * PI * CloudBandRadius / 100000.f / 4.f;
+
+	/**
+	 * The cumulus low over the horizon seen from the side (2026-12-21, the owner's gameplay reference), where the dome's
+	 * clouds, seen edge on, would only be thin streaks: two strips one over the other (V 0..0.5 and 0.5..1, each a
+	 * quarter of the way round the horizon and the band's height), each a row of heaps on flat bases at about one level,
+	 * each heap a body of big billows crowned with smaller ones, every billow lit on its sunward side and shaded on the
+	 * other, greying toward the base; soft broken edges. Clear sky at both ends of a strip, so any strip joins any other.
+	 */
+	FLinearColor CloudBandPixel(float U, float V)
+	{
+		const int32 Strip = V < 0.5f ? 0 : 1;
+		const float HeightKm = (1.f - (V - 0.5f * Strip) * 2.f) * (CloudBandTop - CloudBandBottom) / 100000.f;
+		const float AlongKm = U * CloudBandStripKm;
+		// The sun high and to one side, the same for every billow (the drawn light never contradicts itself).
+		const FVector3f Sun = FVector3f(-0.35f, 0.75f, 0.55f).GetSafeNormal();
+		constexpr int32 Heaps = 6;
+		constexpr int32 Puffs = 26;
+		float Best = -1.f;
+		FVector3f Normal = FVector3f::UpVector;
+		float HeapTop = 1.f;
+		float Base = 0.f;
+		const float StripBase = 0.25f + 0.2f * Hash2(Strip, 4, 9290);
+		for (int32 Heap = 0; Heap < Heaps; ++Heap)
+		{
+			const int32 Seed = 9200 + Strip * 100 + Heap * 7;
+			if (Hash2(Heap, Strip, Seed) < 0.15f)
+			{
+				continue;
+			}
+			// Each heap in its own slot, clear of the strip's ends.
+			const float Center = (0.1f + 0.8f * (Heap + 0.5f) / Heaps + (Hash2(Heap, 1, Seed) - 0.5f) * 0.03f) * CloudBandStripKm;
+			const float Width = 1.2f + 1.8f * Hash2(Heap, 2, Seed);
+			const float Tall = 0.35f + 1.4f * FMath::Square(Hash2(Heap, 3, Seed));
+			const float HeapBase = StripBase + 0.06f * Hash2(Heap, 8, Seed);
+			if (FMath::Abs(AlongKm - Center) > 0.5f * Width + 0.9f)
+			{
+				continue;
+			}
+			const float Scale = FMath::Clamp(Width * 0.5f, 0.7f, 1.3f);
+			for (int32 Puff = 0; Puff < Puffs; ++Puff)
+			{
+				// The first billows big and low (the heap's body), the later ones smaller and out on its outline.
+				const float Rank = (Puff + 0.5f) / Puffs;
+				const float Radius = FMath::Lerp(0.42f, 0.13f, Rank) * (0.8f + 0.4f * Hash2(Puff, 6, Seed)) * Scale;
+				const float Across = (Hash2(Puff, 5, Seed) - 0.5f) * Width * FMath::Lerp(0.6f, 1.f, Rank);
+				const float Crown = Tall * FMath::Sqrt(FMath::Max(0.f, 1.f - FMath::Square(2.f * Across / Width)));
+				const float Up = FMath::Lerp(Radius * 0.5f, FMath::Max(Radius * 0.5f, Crown), FMath::Lerp(0.3f, 1.f, Rank) * (0.6f + 0.4f * Hash2(Puff, 7, Seed)));
+				const float DX = AlongKm - (Center + Across);
+				const float DY = HeightKm - (HeapBase + Up);
+				const float Distance = FMath::Sqrt(DX * DX + DY * DY);
+				const float Inside = 1.f - Distance / Radius;
+				if (Inside > Best)
+				{
+					Best = Inside;
+					Normal = FVector3f(DX / Radius, DY / Radius, FMath::Sqrt(FMath::Max(0.f, 1.f - FMath::Square(Distance / Radius))));
+					HeapTop = FMath::Max(0.3f, Tall + 0.3f);
+					Base = HeapBase;
+				}
+			}
+		}
+		const float Edge = (TileFbm(U, V, 24, 3, 9301) - 0.5f) * 0.25f;
+		const float Above = HeightKm - Base;
+		const float Alpha = FMath::SmoothStep(0.f, 0.2f, Best + Edge) * FMath::SmoothStep(-0.03f, 0.12f, Above);
+		const float Lit = FMath::Clamp(FVector3f::DotProduct(Normal, Sun), 0.f, 1.f);
+		const float Height = FMath::Clamp(Above / HeapTop, 0.f, 1.f);
+		const float Light = FMath::Clamp(0.22f + 0.55f * Lit + 0.25f * Height, 0.f, 1.f) * FMath::Lerp(0.8f, 1.f, FMath::SmoothStep(0.f, 0.25f, Above));
+		FLinearColor Color = Mix(FLinearColor(0.52f, 0.56f, 0.64f), FLinearColor(0.93f, 0.94f, 0.96f), Light);
+		Color.A = Alpha;
+		return Color;
+	}
+
+	/**
+	 * The far shore's hills round the sea (2026-12-21, the owner's gameplay reference, whose valleys end in hazy hills):
+	 * the ridge's height (m) at an angle round the map, 0..1, from a few waves round the circle, so it joins up all the
+	 * way round, varied enough that no two stretches look alike.
+	 */
+	float FarRidge(float Angle, int32 Seed)
+	{
+		static constexpr int32 Waves[] = { 2, 3, 5, 9, 14, 23, 37, 61, 97 };
+		static constexpr float Weights[] = { 0.3f, 0.45f, 0.35f, 0.22f, 0.14f, 0.08f, 0.05f, 0.03f, 0.02f };
+		static_assert(UE_ARRAY_COUNT(Waves) == UE_ARRAY_COUNT(Weights));
+		float Sum = 0.f;
+		float Total = 0.f;
+		for (int32 Index = 0; Index < static_cast<int32>(UE_ARRAY_COUNT(Waves)); ++Index)
+		{
+			const float Phase = 2.f * PI * Hash2(Index, Seed, 9400);
+			Sum += Weights[Index] * FMath::Sin(Waves[Index] * Angle + Phase);
+			Total += Weights[Index];
+		}
+		return 0.5f + 0.5f * Sum / Total;
+	}
+
+	/**
+	 * Fine detail round the far shore, 0..1 at an angle round the map: waves a few hundred metres long at the hills'
+	 * distance (SM_BD_FarHills is drawn every half degree, four or more points to the shortest), for spurs and gullies
+	 * down their slopes and a broken ridge line.
+	 */
+	float FarSpurs(float Angle, int32 Seed)
+	{
+		static constexpr int32 Waves[] = { 29, 43, 67, 101, 151 };
+		static constexpr float Weights[] = { 0.35f, 0.3f, 0.2f, 0.1f, 0.05f };
+		static_assert(UE_ARRAY_COUNT(Waves) == UE_ARRAY_COUNT(Weights));
+		float Sum = 0.f;
+		for (int32 Index = 0; Index < static_cast<int32>(UE_ARRAY_COUNT(Waves)); ++Index)
+		{
+			Sum += Weights[Index] * FMath::Sin(Waves[Index] * Angle + 2.f * PI * Hash2(Index, Seed, 9450));
+		}
+		return 0.5f + 0.5f * Sum;
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1006,16 +1154,14 @@ namespace
 			Graph.OneMinus(Graph.Mul(Dry, Graph.Scalar(0.85f))));
 		Grass = Graph.Mul(Graph.Lerp(Grass, Graph.Texture(Layers.Moss, Graph.Div(XY, Graph.Scalar(330.f))), MossPatch), Graph.Color(TerrainGrassTint));
 		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Graph.Mul(Dry, Graph.Sub(Graph.Scalar(1.f), Graph.Mul(Patches, Graph.Scalar(0.25f)))));
-		// Late-season straw patches all over the open grass, tens of metres across (the macro read at another size), so
-		// the green breaks into green and gold as in the reference rather than one even lawn.
-		const FPin StrawPatches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(2300.f))).Expression, 1 };
-		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.4f)), Graph.Scalar(2.5f))), Graph.Scalar(0.8f));
+		// Late-season straw patches all over the open grass, tens of metres across, so the green breaks into green and
+		// gold as in the reference rather than one even lawn: the macro read at two sizes that never line up, so the
+		// patches never fall into a grid. (Bare earth is laid by use, in the vertex weights: IronveilMapGeography.)
+		const FPin StrawA = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(2300.f))).Expression, 1 };
+		const FPin StrawB = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(5900.f)), Graph.Scalar(0.37f))).Expression, 1 };
+		const FPin StrawPatches = Graph.Mul(Graph.Add(StrawA, StrawB), Graph.Scalar(0.5f));
+		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.42f)), Graph.Scalar(3.2f))), Graph.Scalar(0.8f));
 		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Straw);
-		// Bare earth showing through the dry grass in worn patches a few metres across, as over the reference's open
-		// country; none in the moss-green hollows, which also breaks the patches' 17 m repeat over the tens of metres.
-		const FPin BarePatches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(1700.f))).Expression, 1 };
-		const FPin Bare = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(BarePatches, Graph.Scalar(0.56f)), Graph.Scalar(6.f))), Graph.Scalar(0.8f)),
-			Graph.OneMinus(MossPatch));
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
 		// than one sheet of stone.
@@ -1048,7 +1194,7 @@ namespace
 			Field = Graph.Lerp(Field, Graph.Color(TerrainCropTint), Crop);
 		}
 		const FPin Earth = Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach);
-		FPin Ground = Graph.Lerp(Grass, Earth, Bare);
+		FPin Ground = Grass;
 		Ground = Graph.Lerp(Ground, Field, { Weights.Expression, 4 });
 		Ground = Graph.Lerp(Ground, Earth, DirtWeight);
 		{
@@ -1077,7 +1223,7 @@ namespace
 		if (Layers.GrassNormal && Layers.DirtNormal && Layers.RockNormal)
 		{
 			FPin Normal = Graph.Texture(Layers.GrassNormal, UV, true);
-			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.DirtNormal, UV, true), Graph.Saturate(Graph.Add(DirtWeight, Bare)));
+			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.DirtNormal, UV, true), DirtWeight);
 			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.RockNormal, Graph.Div(XY, Graph.Scalar(300.f)), true), Steep);
 			// Softened: the shapes come from the land itself, the maps only add grain.
 			Graph.Output(Graph.Lerp(Normal, Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Scalar(0.35f)), MP_Normal);
@@ -1131,10 +1277,19 @@ namespace
 		Material->OpacityMaskClipValue = 0.4f;
 		FGraph Graph(*Material);
 		const FPin Wire = Graph.Texture(Pattern, Graph.TexCoord(0));
-		Graph.Output(Graph.Mul(Wire, Graph.Color(FLinearColor(0.62f, 0.64f, 0.66f))), MP_BaseColor);
-		// Boosted, so the wire still shows where the mips have blurred it to a pixel; far off, where it averages out to a
-		// fifth, it drops away and the fence leaves the view clear.
-		Graph.Output(Graph.Saturate(Graph.Mul({ Wire.Expression, 4 }, Graph.Scalar(1.6f))), MP_OpacityMask);
+		Graph.Output(Graph.Color(FLinearColor(0.55f, 0.57f, 0.59f)), MP_BaseColor);
+		// Boosted, so the wire still shows where the mips have blurred it to a pixel. Further off, where it averages out
+		// to a fifth and would drop away (leaving bare posts that look passable), a fixed stipple of 2.5 cm cells in the
+		// fence's plane takes over from 10 m to 19 m: about a third of them drawn, the grey haze a far mesh fence makes.
+		const FPin Near = Graph.Saturate(Graph.Mul({ Wire.Expression, 4 }, Graph.Scalar(1.6f)));
+		const FPin World = Graph.WorldPosition();
+		const FPin Cells = Graph.Mul(World, Graph.Scalar(0.4f));
+		const FPin Cell = Graph.Sub(Cells, Graph.Frac(Cells));
+		const FPin Spread = Graph.Mask(Graph.Color(FLinearColor(0.1031f, 0.11369f, 0.13787f)), true, true, true);
+		const FPin Noise = Graph.Frac(Graph.Mul(Graph.Sin(Graph.Dot(Cell, Spread)), Graph.Scalar(43758.5453f)));
+		const FPin Far = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Distance(Graph.CameraPosition(), World), Graph.Scalar(1000.f)), Graph.Scalar(1.f / 900.f)));
+		const FPin Haze = Graph.Step(Noise, Graph.Mul(Far, Graph.Scalar(0.32f)));
+		Graph.Output(Graph.Max(Near, Haze), MP_OpacityMask);
 		Graph.Output(Graph.Scalar(0.55f), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.6f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
@@ -1174,6 +1329,164 @@ namespace
 			}
 		}
 		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_CloudDome"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+	}
+
+	/**
+	 * M_BD_CloudBand: the horizon's side-on cumulus (CloudBandPixel) along the band's UVs, lit like the dome's clouds
+	 * (the band's normals point up, so the sun and the sky light every quarter of it alike).
+	 */
+	UMaterial* MakeCloudBandMaterial(UTexture2D* Clouds)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_CloudBand"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		Material->BlendMode = BLEND_Translucent;
+		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
+		FGraph Graph(*Material);
+		const FPin Sample = Graph.Texture(Clouds, Graph.TexCoord(0));
+		Graph.Output(Sample, MP_BaseColor);
+		Graph.Output({ Sample.Expression, 4 }, MP_Opacity);
+		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * SM_BD_CloudBand: a ring of sky CloudBandRadius out, from CloudBandBottom to CloudBandTop over the sea, its faces
+	 * turned in; each quarter shows one strip of CloudBandPixel, the two strips taking turns, so the same clouds come
+	 * round only every half turn.
+	 */
+	UStaticMesh* BuildCloudBand(UMaterialInterface* Material)
+	{
+		constexpr int32 Quarters = 4;
+		constexpr int32 PerQuarter = 16;
+		FIronveilMeshBuilder Mesh;
+		for (int32 Quarter = 0; Quarter < Quarters; ++Quarter)
+		{
+			const float Top = 0.5f * (Quarter % 2);
+			for (int32 Step = 0; Step < PerQuarter; ++Step)
+			{
+				const float Angle0 = 2.f * PI * (Quarter * PerQuarter + Step) / (Quarters * PerQuarter);
+				const float Angle1 = 2.f * PI * (Quarter * PerQuarter + Step + 1) / (Quarters * PerQuarter);
+				const FVector3f Out0(FMath::Cos(Angle0), FMath::Sin(Angle0), 0.f);
+				const FVector3f Out1(FMath::Cos(Angle1), FMath::Sin(Angle1), 0.f);
+				const float U0 = static_cast<float>(Step) / PerQuarter;
+				const float U1 = static_cast<float>(Step + 1) / PerQuarter;
+				const FVector3f Up = FVector3f::UpVector;
+				const int32 A = Mesh.AddVertex(Out0 * CloudBandRadius + Up * CloudBandBottom, Up, FLinearColor::White, FVector2f(U0, Top + 0.5f));
+				const int32 B = Mesh.AddVertex(Out1 * CloudBandRadius + Up * CloudBandBottom, Up, FLinearColor::White, FVector2f(U1, Top + 0.5f));
+				const int32 C = Mesh.AddVertex(Out1 * CloudBandRadius + Up * CloudBandTop, Up, FLinearColor::White, FVector2f(U1, Top));
+				const int32 D = Mesh.AddVertex(Out0 * CloudBandRadius + Up * CloudBandTop, Up, FLinearColor::White, FVector2f(U0, Top));
+				Mesh.AddQuad(0, A, B, C, D, -(Out0 + Out1));
+			}
+		}
+		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_CloudBand"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+	}
+
+	/** M_BD_FarHills: the far shore's hills in their vertex colours, fully rough; the atmosphere's haze does the rest. */
+	UMaterial* MakeFarHillsMaterial()
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_FarHills"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		FGraph Graph(*Material);
+		Graph.Output(Graph.Mask(Graph.VertexColor(), true, true, true), MP_BaseColor);
+		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.2f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * SM_BD_FarHills: the far shore round the sea, two ranges one behind the other: rolling wooded hills about 5 km from
+	 * the map's middle, 40 to 290 m high, and hills rising to mountains about 9 km out, 60 to 660 m, their feet under the sea (which
+	 * reaches past them), so the open sea ends in hazy hills on every side. Darker and greener low down, greyer on the
+	 * tops, in patches of wood and open ground, dark as wooded land is, so the haze over them reads blue-grey rather than
+	 * white. No collision and no shadow (PlaceSky).
+	 */
+	UStaticMesh* BuildFarHills(UMaterialInterface* Material)
+	{
+		struct FRange
+		{
+			float Ridge;
+			float Wander;
+			float Low;
+			float High;
+			float Front;
+			float Back;
+			int32 Seed;
+			FLinearColor Wood;
+			FLinearColor Open;
+			FLinearColor Tops;
+		};
+		const FRange Ranges[] = {
+			{ 500000.f, 50000.f, 4000.f, 26000.f, 80000.f, 120000.f, 3,
+				FLinearColor(0.035f, 0.05f, 0.028f), FLinearColor(0.085f, 0.08f, 0.05f), FLinearColor(0.075f, 0.075f, 0.062f) },
+			{ 880000.f, 60000.f, 6000.f, 60000.f, 150000.f, 200000.f, 7,
+				FLinearColor(0.045f, 0.058f, 0.042f), FLinearColor(0.08f, 0.078f, 0.058f), FLinearColor(0.1f, 0.1f, 0.09f) },
+		};
+		constexpr int32 Steps = 720;
+		// Across a range from its foot on the sea side, over the ridge, down its back: where (share of Front or Back)
+		// and how high (share of the ridge's height; the foot under the sea).
+		static constexpr float Across[] = { -1.f, -0.62f, -0.3f, 0.f, 0.45f, 1.f };
+		static constexpr float Lift[] = { -0.1f, 0.2f, 0.62f, 1.f, 0.6f, 0.2f };
+		static_assert(UE_ARRAY_COUNT(Across) == UE_ARRAY_COUNT(Lift));
+		constexpr int32 Rows = static_cast<int32>(UE_ARRAY_COUNT(Across));
+		FIronveilMeshBuilder Mesh;
+		for (const FRange& Range : Ranges)
+		{
+			TArray<FVector3f> Points;
+			Points.SetNum(Steps * Rows);
+			for (int32 Step = 0; Step < Steps; ++Step)
+			{
+				const float Angle = 2.f * PI * Step / Steps;
+				// Peaks rising out of lower ground, the ridge line broken finely, and spurs and gullies down the slopes, so
+				// the sun picks out their shape through the haze.
+				const float Height = (Range.Low + (Range.High - Range.Low) * FMath::Pow(FarRidge(Angle, Range.Seed), 1.9f)) * (0.88f + 0.24f * FarSpurs(Angle, Range.Seed + 3));
+				const float Ridge = Range.Ridge + Range.Wander * (2.f * FarRidge(Angle, Range.Seed + 1) - 1.f);
+				const float Spur = 2.f * FarSpurs(Angle, Range.Seed + 4) - 1.f;
+				for (int32 Row = 0; Row < Rows; ++Row)
+				{
+					const float Radius = Ridge + Across[Row] * (Across[Row] < 0.f ? Range.Front : Range.Back);
+					const float Ribbed = Row == 1 || Row == 2 ? 1.f + 0.35f * Spur : 1.f;
+					const float Z = Row == 0 ? -3000.f : Lift[Row] * Height * Ribbed;
+					Points[Step * Rows + Row] = FVector3f(Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle), Z);
+				}
+			}
+			auto At = [&](int32 Step, int32 Row) { return Points[((Step + Steps) % Steps) * Rows + FMath::Clamp(Row, 0, Rows - 1)]; };
+			TArray<int32> Grid;
+			Grid.SetNum(Steps * Rows);
+			for (int32 Step = 0; Step < Steps; ++Step)
+			{
+				const float Angle = 2.f * PI * Step / Steps;
+				const float Wooded = FMath::SmoothStep(0.4f, 0.6f, FarRidge(Angle * 3.f, Range.Seed + 2));
+				for (int32 Row = 0; Row < Rows; ++Row)
+				{
+					FVector3f Normal = FVector3f::CrossProduct(At(Step + 1, Row) - At(Step - 1, Row), At(Step, Row + 1) - At(Step, Row - 1)).GetSafeNormal();
+					if (Normal.Z < 0.f)
+					{
+						Normal = -Normal;
+					}
+					const FLinearColor Slope = Mix(Range.Open, Range.Wood, Wooded);
+					const FLinearColor Color = Mix(Slope, Range.Tops, FMath::SmoothStep(0.5f, 1.f, Lift[Row]));
+					Grid[Step * Rows + Row] = Mesh.AddVertex(At(Step, Row), Normal, Color);
+				}
+			}
+			for (int32 Step = 0; Step < Steps; ++Step)
+			{
+				const int32 Next = (Step + 1) % Steps;
+				for (int32 Row = 0; Row + 1 < Rows; ++Row)
+				{
+					const FVector3f Facing = FVector3f::CrossProduct(At(Next, Row) - At(Step, Row), At(Step, Row + 1) - At(Step, Row));
+					const FVector3f Upward = Facing.Z < 0.f ? -Facing : Facing;
+					Mesh.AddQuad(0, Grid[Step * Rows + Row], Grid[Next * Rows + Row], Grid[Next * Rows + Row + 1], Grid[Step * Rows + Row + 1], Upward);
+				}
+			}
+		}
+		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_FarHills"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 	}
 
 	/**
@@ -2292,7 +2605,13 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Clouds = SaveTexture(TEXT("T_BD_Clouds"), 1024, Draw(1024, CloudPixel), true, false, true);
 	UMaterial* CloudMaterial = Clouds ? MakeCloudMaterial(Clouds) : nullptr;
 	Out.CloudDome = CloudMaterial ? BuildCloudDome(CloudMaterial) : nullptr;
-	if (!Out.CloudDome)
+	// The low clouds and the far shore's hills round the horizon (the reference's hazy hills under big cumulus).
+	UTexture2D* CloudBand = SaveTexture(TEXT("T_BD_CloudBand"), 1024, Draw(1024, CloudBandPixel), true, false, true);
+	UMaterial* CloudBandMaterial = CloudBand ? MakeCloudBandMaterial(CloudBand) : nullptr;
+	Out.CloudBand = CloudBandMaterial ? BuildCloudBand(CloudBandMaterial) : nullptr;
+	UMaterial* FarHillsMaterial = MakeFarHillsMaterial();
+	Out.FarHills = FarHillsMaterial ? BuildFarHills(FarHillsMaterial) : nullptr;
+	if (!Out.CloudDome || !Out.CloudBand || !Out.FarHills)
 	{
 		return false;
 	}
@@ -2305,7 +2624,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	}
 	UTexture2D* Shutter = SaveTexture(TEXT("T_BD_Shutter"), Size, Draw(Size, ShutterPixel), true, false, true);
 	UTexture2D* WeatheredWood = SaveTexture(TEXT("T_BD_WeatheredWood"), Size, Draw(Size, WeatheredWoodPixel), true, false, true);
-	if (!Shutter || !WeatheredWood)
+	UTexture2D* Cladding = SaveTexture(TEXT("T_BD_Cladding"), Size, Draw(Size, CladdingPixel), true, false, true);
+	if (!Shutter || !WeatheredWood || !Cladding)
 	{
 		return false;
 	}
@@ -2388,11 +2708,14 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::Pavers, TEXT("Pavers"), Pavers, FLinearColor::White, 160.f, 0.85f, 0.f },
 		// The temperate countryside's (2026-12-21): pine boards weathered silver-grey, galvanised steel (lighter and duller
 		// than Metal, its zinc gone matt), a greenhouse's milky film (short of full white, as the plasters are) and a roller door's slats.
-		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.95f, 0.95f, 0.95f), 120.f, 0.9f, 0.f },
+		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.8f, 0.78f, 0.74f), 120.f, 0.9f, 0.f },
 		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.7f, 0.72f, 0.74f), 300.f, 0.5f, 0.25f },
-		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.78f, 0.79f, 0.77f), 300.f, 0.45f, 0.f },
+		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.8f, 0.81f, 0.79f), 300.f, 0.75f, 0.f },
 		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.68f, 0.7f, 0.72f), 100.f, 0.5f, 0.45f },
 		{ EMapSurface::Precast, TEXT("Precast"), PhotoConcrete, FLinearColor(0.9f, 0.9f, 0.87f), 250.f, 0.85f, 0.f },
+		{ EMapSurface::CladTeal, TEXT("CladTeal"), Cladding, FLinearColor(0.1f, 0.21f, 0.19f), 100.f, 0.55f, 0.3f },
+		{ EMapSurface::CladBlue, TEXT("CladBlue"), Cladding, FLinearColor(0.12f, 0.17f, 0.27f), 100.f, 0.55f, 0.3f },
+		{ EMapSurface::CladOlive, TEXT("CladOlive"), Cladding, FLinearColor(0.17f, 0.2f, 0.13f), 100.f, 0.6f, 0.25f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	for (const FSurfaceLook& Look : Looks)

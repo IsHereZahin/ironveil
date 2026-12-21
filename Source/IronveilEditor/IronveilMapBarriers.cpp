@@ -152,21 +152,22 @@ namespace IronveilMapBarriersDetail
 		constexpr float PanelsTop = PanelHeight * Panels;
 		Box(Mesh, 0, FVector3f(-Half - 15.f, -15.f, -10.f), FVector3f(-Half + 15.f, 15.f, PrecastWallHeight + 6.f), 0.9f, 0.68f, 80.f);
 		Box(Mesh, 0, FVector3f(-Half - 17.f, -17.f, PrecastWallHeight + 6.f), FVector3f(-Half + 17.f, 17.f, PrecastWallHeight + 12.f), 0.95f);
-		const int32 Columns = bNear ? 12 : 1;
+		const int32 Columns = bNear ? 24 : 1;
 		for (int32 Panel = 0; Panel < Panels; ++Panel)
 		{
 			const float Z0 = Panel == 0 ? -10.f : Panel * PanelHeight + 0.8f;
 			const float Z1 = (Panel + 1) * PanelHeight - 0.8f;
-			const float Tone = 0.86f + 0.1f * Hash(Panel, 31);
+			const float Tone = 0.8f + 0.16f * Hash(Panel, 31);
 			for (const float Side : { -1.f, 1.f })
 			{
 				Face(Mesh, 0, FVector3f(-Half + 15.f, Side * 6.f, Z0), FVector3f(PrecastWallLength - 30.f, 0.f, 0.f), FVector3f(0.f, 0.f, Z1 - Z0), FVector3f(0.f, Side, 0.f),
 					Columns, 1, [&](int32 Column, float T)
 					{
-						// Rain off the coping runs down in streaks, stronger on the upper panels.
+						// Rain off the coping runs down in streaks from the top, each the whole wall's height and fading as it
+						// goes; dirt splashes up from the ground over the bottom panel.
 						const float Height = (Panel + T) / Panels;
-						const float Streak = 1.f - 0.14f * Hash(Column, 32 + Panel + (Side > 0.f ? 7 : 0)) * (0.3f + 0.7f * Height);
-						return Seen(Tone * 0.9f * Streak * Grime(FMath::Lerp(Z0, Z1, T), 0.64f, 70.f));
+						const float Streak = 1.f - 0.34f * FMath::Square(Hash(Column, 32 + (Side > 0.f ? 7 : 0))) * (0.25f + 0.75f * Height);
+						return Seen(Tone * 0.88f * Streak * Grime(FMath::Lerp(Z0, Z1, T), 0.52f, 90.f));
 					});
 			}
 			if (Panel > 0)
@@ -229,7 +230,8 @@ namespace IronveilMapBarriersDetail
 		Mesh.AddTube(0, FVector3f(-Half, 0.f, -5.f), FVector3f::UpVector, ChainLinkHeight + 13.f, 3.5f, 3.5f, Sides, Seen(0.85f), true);
 		Mesh.AddTube(0, FVector3f(-Half, 0.f, ChainLinkHeight - 4.f), FVector3f::ForwardVector, ChainLinkLength, 2.f, 2.f, Sides, Seen(0.9f), false);
 		Mesh.AddTube(0, FVector3f(-Half, 1.5f, 8.f), FVector3f::ForwardVector, ChainLinkLength, 0.4f, 0.4f, 3, Seen(0.75f), false);
-		// One quad, its UVs at true size (a repeat every 40 cm), drawn on both sides by its two-sided material.
+		// One quad, its UVs at true size (a repeat every 40 cm), drawn on both sides by its two-sided material (which keeps
+		// it showing as a haze far off).
 		constexpr float Tile = 40.f;
 		const FVector3f Normal(0.f, -1.f, 0.f);
 		auto Corner = [&](float X, float Z) { return Mesh.AddVertex(FVector3f(X, 1.5f, Z), Normal, FLinearColor::White, FVector2f(X / Tile, -Z / Tile)); };
@@ -437,8 +439,11 @@ namespace IronveilMapBarriersDetail
 		}
 	}
 
-	/** Each wave of a corrugated sheet bent round an arch: two flanks, each its own flat face, so the sun picks the waves out. */
-	void CorrugatedArch(FIronveilMeshBuilder& Mesh, int32 Section, float Length, float Radius, int32 Segments, float Pitch, float Depth)
+	/**
+	 * Each wave of a corrugated sheet bent round an arch: two flanks, each its own flat face, so the sun picks the waves
+	 * out. bInside turns them to face in (the sheets' backs, seen from inside), Tone times darker.
+	 */
+	void CorrugatedArch(FIronveilMeshBuilder& Mesh, int32 Section, float Length, float Radius, int32 Segments, float Pitch, float Depth, bool bInside = false, float Tone = 1.f)
 	{
 		const float Half = Length * 0.5f;
 		const int32 Waves = FMath::RoundToInt(Length / Pitch);
@@ -447,7 +452,7 @@ namespace IronveilMapBarriersDetail
 		{
 			// Sheets 90 cm wide, each a little lighter or darker; rust runs up from the ground on a few.
 			const int32 Sheet = FMath::FloorToInt((Index * Wave) / 90.f);
-			const float SheetTone = 0.9f + 0.1f * Hash(Sheet, 51);
+			const float SheetTone = (0.9f + 0.1f * Hash(Sheet, 51)) * Tone;
 			for (int32 Flank = 0; Flank < 2; ++Flank)
 			{
 				const float XA = -Half + Index * Wave + Flank * Wave * 0.5f;
@@ -459,13 +464,14 @@ namespace IronveilMapBarriersDetail
 				for (int32 Step = 0; Step <= Segments; ++Step)
 				{
 					const float Angle = PI * Step / Segments;
-					const FVector3f Normal = (ArcOut(Angle) - FVector3f(Slope, 0.f, 0.f)).GetSafeNormal();
+					const FVector3f Normal = (ArcOut(Angle) - FVector3f(Slope, 0.f, 0.f)).GetSafeNormal() * (bInside ? -1.f : 1.f);
 					const FVector3f A = ArcAt(XA, RA, Angle);
 					const FVector3f B = ArcAt(XB, RB, Angle);
-					const FLinearColor Color = Seen(SheetTone * Grime(A.Z, 0.62f, 90.f));
+					const FLinearColor Color = Seen(SheetTone * Grime(A.Z, bInside ? 0.8f : 0.62f, 90.f));
 					const int32 Corners[2] = { Mesh.AddVertex(A, Normal, Color), Mesh.AddVertex(B, Normal, Color) };
 					if (Step > 0)
 					{
+						// AddQuad winds the quad to face Normal, so the same corners serve both ways.
 						Mesh.AddQuad(Section, Previous[0], Previous[1], Corners[1], Corners[0], Normal);
 					}
 					Previous[0] = Corners[0];
@@ -490,19 +496,24 @@ namespace IronveilMapBarriersDetail
 			const float X = -Half + Length * Column / Columns;
 			float In = 0.f;
 			float Slope = 0.f;
+			// Film darkens where it lies on a hoop and is dirtier low down, splashed from the beds and the path.
+			float HoopShade = 1.f;
 			if (Sag > 0.f && HoopSpacing > 0.f)
 			{
 				const float Bay = FMath::Fmod(X + Half, HoopSpacing) / HoopSpacing;
 				In = Sag * FMath::Sin(PI * Bay);
 				Slope = -Sag * PI / HoopSpacing * FMath::Cos(PI * Bay);
+				HoopShade = 0.8f + 0.2f * FMath::Sin(PI * Bay);
 			}
+			const float Foot = bInside ? 0.85f : (Sag > 0.f ? 0.55f : 0.66f);
+			const float Fade = Sag > 0.f ? 110.f : 70.f;
 			for (int32 Step = 0; Step <= Segments; ++Step)
 			{
 				const float Angle = PI * Step / Segments;
 				const FVector3f Out = (ArcOut(Angle) - FVector3f(Slope, 0.f, 0.f)).GetSafeNormal();
 				const FVector3f P = ArcAt(X, Radius - In, Angle);
 				const FVector3f Normal = bInside && !bLitOut ? -Out : Out;
-				Index.Add(Mesh.AddVertex(P, Normal, Seen(Tone * Grime(P.Z, bInside ? 0.85f : 0.66f, 70.f))));
+				Index.Add(Mesh.AddVertex(P, Normal, Seen(Tone * HoopShade * Grime(P.Z, Foot, Fade))));
 			}
 		}
 		for (int32 Column = 0; Column < Columns; ++Column)
@@ -518,9 +529,48 @@ namespace IronveilMapBarriersDetail
 	}
 
 	/**
-	 * The arched hut: corrugated galvanised sheets bent over a half circle (section 0), their unpainted backs inside;
-	 * white-painted board end walls with battens, a doorway and a window over it (section 1, the pane section 2); a concrete
-	 * kerb along each foot (section 3).
+	 * A skirt of upright corrugated sheet on a wall's outer face at X (facing Out), from Y0 to Y1 and Height up: waves 7.6
+	 * cm apart, each flank its own face; sheets 76 cm wide, a few rusting up from the ground; a flashing along its top.
+	 */
+	void CorrugatedSkirt(FIronveilMeshBuilder& Mesh, int32 Section, float X, float Out, float Y0, float Y1, float Height)
+	{
+		constexpr float Pitch = 7.6f;
+		constexpr float Depth = 1.8f;
+		const int32 Waves = FMath::Max(FMath::RoundToInt((Y1 - Y0) / Pitch), 1);
+		const float Wave = (Y1 - Y0) / Waves;
+		const FLinearColor Rust(1.f, 0.74f, 0.56f);
+		for (int32 Index = 0; Index < Waves; ++Index)
+		{
+			const int32 Sheet = FMath::FloorToInt((Index * Wave) / 76.f);
+			const float Tone = 0.82f + 0.14f * Hash(Sheet, 57);
+			const bool bRusty = Hash(Sheet, 58) > 0.55f;
+			auto Color = [&](float Z)
+			{
+				const float Rusting = bRusty ? FMath::Clamp(1.f - Z / 70.f, 0.f, 1.f) : 0.f;
+				return Seen(Tone * Grime(Z, 0.7f, 50.f)) * FMath::Lerp(FLinearColor::White, Rust, Rusting);
+			};
+			for (int32 Flank = 0; Flank < 2; ++Flank)
+			{
+				const float YA = Y0 + Index * Wave + Flank * Wave * 0.5f;
+				const float YB = YA + Wave * 0.5f;
+				const float XA = X + Out * (Flank == 0 ? 0.5f : 0.5f + Depth);
+				const float XB = X + Out * (Flank == 0 ? 0.5f + Depth : 0.5f);
+				const FVector3f Normal = FVector3f(Out * Wave * 0.5f, (Flank == 0 ? -1.f : 1.f) * Depth, 0.f).GetSafeNormal();
+				const int32 A = Mesh.AddVertex(FVector3f(XA, YA, 0.f), Normal, Color(0.f));
+				const int32 B = Mesh.AddVertex(FVector3f(XB, YB, 0.f), Normal, Color(0.f));
+				const int32 C = Mesh.AddVertex(FVector3f(XB, YB, Height), Normal, Color(Height));
+				const int32 D = Mesh.AddVertex(FVector3f(XA, YA, Height), Normal, Color(Height));
+				Mesh.AddQuad(Section, A, B, C, D, Normal);
+			}
+		}
+		const float F0 = FMath::Min(X, X + Out * 3.5f);
+		Box(Mesh, Section, FVector3f(F0, Y0, Height), FVector3f(F0 + 3.5f, Y1, Height + 5.f), 0.85f);
+	}
+
+	/**
+	 * The arched hut: corrugated galvanised sheets bent over a half circle (section 0), their unpainted backs inside on
+	 * steel ribs; grey board-and-batten end walls over a corrugated skirt, with a doorway and a mullioned window over it
+	 * (section 1, the pane section 2); a concrete kerb along each foot (section 3).
 	 */
 	void BuildArchHut(FIronveilMeshBuilder& Mesh, bool bNear)
 	{
@@ -539,34 +589,71 @@ namespace IronveilMapBarriersDetail
 					const float A0 = PI * Step / 24.f;
 					const float A1 = PI * (Step + 1) / 24.f;
 					const float X = End * Half;
-					Quad(Mesh, 0, ArcAt(X, R - 0.5f, A0), ArcAt(X, R + 2.5f, A0), ArcAt(X, R + 2.5f, A1), ArcAt(X, R - 0.5f, A1), FVector3f(End, 0.f, 0.f), Seen(0.7f));
+					Quad(Mesh, 0, ArcAt(X, R - 3.f, A0), ArcAt(X, R + 2.5f, A0), ArcAt(X, R + 2.5f, A1), ArcAt(X, R - 3.f, A1), FVector3f(End, 0.f, 0.f), Seen(0.7f));
+				}
+			}
+			// Inside, the sheets' corrugated backs on steel ribs 2 m apart.
+			CorrugatedArch(Mesh, 0, ArchHutLength, R - 3.f, 16, 20.f, 2.5f, true, 0.7f);
+			for (float X = -Half + 100.f; X < Half; X += 200.f)
+			{
+				for (int32 Step = 0; Step < 16; ++Step)
+				{
+					const FVector3f A = ArcAt(X, R - 6.f, PI * Step / 16.f);
+					const FVector3f B = ArcAt(X, R - 6.f, PI * (Step + 1) / 16.f);
+					Mesh.AddTube(0, A, (B - A).GetSafeNormal(), (B - A).Size(), 3.f, 3.f, 6, Seen(0.6f), false);
 				}
 			}
 		}
 		else
 		{
 			SmoothArch(Mesh, 0, ArchHutLength, R + 1.2f, 12, 16, false, 0.84f);
+			SmoothArch(Mesh, 0, ArchHutLength, R - 0.5f, 4, 12, true, 0.62f);
 		}
-		SmoothArch(Mesh, 0, ArchHutLength, R - 0.5f, bNear ? 12 : 4, bNear ? 24 : 12, true, 0.62f);
 		for (const float End : { -1.f, 1.f })
 		{
 			const float X = End * (Half - 4.f);
-			EndWall(Mesh, 1, 2, X, End, 4.f, R - 0.5f, DoorWidth, DoorHeight, 110.f, 272.f, 332.f, 0.92f, false);
+			EndWall(Mesh, 1, 2, X, End, 4.f, R - 0.5f, DoorWidth, DoorHeight, 110.f, 272.f, 332.f, 0.88f, false);
 			if (!bNear)
 			{
 				continue;
 			}
-			OpeningFrame(Mesh, 1, X, End, DoorWidth * 0.5f, 0.f, DoorHeight, 10.f, 2.5f, 0.78f);
-			OpeningFrame(Mesh, 1, X, End, 55.f, 272.f, 332.f, 8.f, 2.5f, 0.78f);
-			// Battens over the boards' joints, clear of the door's frame.
-			for (const float Y : { 125.f, 185.f, 245.f, 305.f })
+			OpeningFrame(Mesh, 1, X, End, DoorWidth * 0.5f, 0.f, DoorHeight, 10.f, 2.5f, 0.72f);
+			OpeningFrame(Mesh, 1, X, End, 55.f, 272.f, 332.f, 8.f, 2.5f, 0.72f);
+			// The window's cross bars, through the wall's thickness.
+			const float Back = X - End * 4.f;
+			Box(Mesh, 1, FVector3f(FMath::Min(X, Back), -2.f, 272.f), FVector3f(FMath::Max(X, Back), 2.f, 332.f), 0.7f);
+			Box(Mesh, 1, FVector3f(FMath::Min(X, Back), -55.f, 300.f), FVector3f(FMath::Max(X, Back), 55.f, 304.f), 0.7f);
+			// A skirt of corrugated sheet to 1.1 m each side of the door, the boards above it.
+			constexpr float Skirt = 110.f;
+			for (const float Side : { -1.f, 1.f })
 			{
-				for (const float Side : { -1.f, 1.f })
+				const float Y0 = DoorWidth * 0.5f + 10.f;
+				const float Y1 = FMath::Sqrt(FMath::Max(FMath::Square(R - 0.5f) - FMath::Square(Skirt + 5.f), 0.f)) - 2.f;
+				CorrugatedSkirt(Mesh, 0, X, End, Side > 0.f ? Y0 : -Y1, Side > 0.f ? Y1 : -Y0, Skirt);
+			}
+			// Battens over the boards' joints, 30 cm apart, each board its own weathered grey: down the sides above the
+			// skirt, and over the doorway and the window.
+			const float X0 = FMath::Min(X, X + End * 2.f);
+			auto Batten = [&](float Y, float Bottom)
+			{
+				const float Top = FMath::Sqrt(FMath::Max(R * R - Y * Y, 0.f)) - 6.f;
+				if (Top > Bottom + 10.f)
 				{
-					const float Top = FMath::Sqrt(FMath::Max(R * R - Y * Y, 0.f)) - 6.f;
-					const float X0 = FMath::Min(X, X + End * 2.f);
-					Box(Mesh, 1, FVector3f(X0, Side * Y - 3.f, 0.f), FVector3f(X0 + 2.f, Side * Y + 3.f, Top), 0.86f, 0.72f, 60.f);
+					Box(Mesh, 1, FVector3f(X0, Y - 3.f, Bottom), FVector3f(X0 + 2.f, Y + 3.f, Top), 0.74f + 0.16f * Hash(FMath::RoundToInt(Y), 59), 0.8f, 60.f);
 				}
+			};
+			for (float Y = 120.f; Y < R - 20.f; Y += 30.f)
+			{
+				Batten(Y, Skirt + 5.f);
+				Batten(-Y, Skirt + 5.f);
+			}
+			for (const float Y : { -75.f, 75.f })
+			{
+				Batten(Y, DoorHeight + 10.f);
+			}
+			for (const float Y : { -45.f, -15.f, 15.f, 45.f })
+			{
+				Batten(Y, 342.f);
 			}
 		}
 		for (const float Side : { -1.f, 1.f })
@@ -589,11 +676,11 @@ namespace IronveilMapBarriersDetail
 		constexpr float DoorHeight = 220.f;
 		const int32 Bays = FMath::RoundToInt(GreenhouseLength / Spacing);
 		const int32 Segments = bNear ? 16 : 10;
-		SmoothArch(Mesh, 0, GreenhouseLength, R, bNear ? Bays * 4 : Bays, Segments, false, 0.94f, bNear ? 6.f : 0.f, Spacing);
-		SmoothArch(Mesh, 0, GreenhouseLength, R - 0.5f, bNear ? Bays * 4 : Bays, Segments, true, 0.94f, bNear ? 6.f : 0.f, Spacing, true);
+		SmoothArch(Mesh, 0, GreenhouseLength, R, bNear ? Bays * 4 : Bays, Segments, false, 0.9f, bNear ? 6.f : 0.f, Spacing);
+		SmoothArch(Mesh, 0, GreenhouseLength, R - 0.5f, bNear ? Bays * 4 : Bays, Segments, true, 0.9f, bNear ? 6.f : 0.f, Spacing, true);
 		for (const float End : { -1.f, 1.f })
 		{
-			EndWall(Mesh, 0, 0, End * Half, End, 0.5f, R, DoorWidth, DoorHeight, 0.f, 0.f, 0.f, 0.94f, true);
+			EndWall(Mesh, 0, 0, End * Half, End, 0.5f, R, DoorWidth, DoorHeight, 0.f, 0.f, 0.f, 0.9f, true);
 			if (bNear)
 			{
 				OpeningFrame(Mesh, 2, End * Half, End, DoorWidth * 0.5f, 0.f, DoorHeight, 8.f, 6.f, 0.85f);
@@ -612,6 +699,14 @@ namespace IronveilMapBarriersDetail
 				}
 			}
 			Mesh.AddTube(1, FVector3f(-Half, 0.f, R - 8.f), FVector3f::ForwardVector, GreenhouseLength, 2.5f, 2.5f, 6, Seen(0.85f), false);
+			// The side vents' film rolled up along each flank, a metre up, as it is left on a warm day.
+			constexpr float VentZ = 105.f;
+			const float VentY = FMath::Sqrt(R * R - VentZ * VentZ) + 6.f;
+			for (const float Side : { -1.f, 1.f })
+			{
+				const FLinearColor Rolled = Seen(0.7f);
+				Mesh.AddTube(0, FVector3f(-Half + 20.f, Side * VentY, VentZ), FVector3f::ForwardVector, GreenhouseLength - 40.f, 7.f, 7.f, 8, Rolled, false);
+			}
 		}
 		for (const float Side : { -1.f, 1.f })
 		{
@@ -620,11 +715,102 @@ namespace IronveilMapBarriersDetail
 		}
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------
+	// Power lines.
+
+	constexpr float ArmTop = 872.f;
+	constexpr float SideReach = 80.f;
+	constexpr float InsulatorHeight = 16.f;
+	/** Where the wires sit over a pole's foot: the side ones on the crossarm's insulators, one on the pole's top. */
+	constexpr float WireSideZ = ArmTop + InsulatorHeight;
+	constexpr float WireTopZ = PolePowerHeight + InsulatorHeight;
+	/** How far a wire hangs below its ends at a span's middle. */
+	constexpr float WireSag = 55.f;
+
+	/**
+	 * A slim spun-concrete pole (its foot 60 cm in the ground, stained darker low down where rain splashes it), a steel
+	 * crossarm across the line (local Y) on two braces (section 2), three porcelain insulators (section 1); with
+	 * bTransformer, a steel transformer drum on two brackets below the arm (section 2).
+	 */
+	void BuildPole(FIronveilMeshBuilder& Mesh, bool bNear, bool bTransformer)
+	{
+		const int32 Sides = bNear ? 10 : 5;
+		const FLinearColor Top = Seen(0.97f);
+		Mesh.AddTube(0, FVector3f(0.f, 0.f, -60.f), FVector3f::UpVector, PolePowerHeight + 60.f, 13.f, 8.5f, Sides, Seen(0.74f), true, &Top);
+		Box(Mesh, 2, FVector3f(-5.f, -SideReach - 15.f, ArmTop - 9.f), FVector3f(5.f, SideReach + 15.f, ArmTop), 0.75f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			// A flat brace from the pole up to the arm, 50 cm out.
+			const FQuat4f Turn(FVector3f(1.f, 0.f, 0.f), FMath::Atan2(60.f, Side * 50.f));
+			const FVector3f Middle(0.f, Side * 25.f, ArmTop - 40.f);
+			Box(Mesh, 2, Middle - FVector3f(1.5f, 39.f, 2.f), Middle + FVector3f(1.5f, 39.f, 2.f), 0.7f, 1.f, 1.f, Turn, Middle);
+		}
+		for (const FVector3f& At : { FVector3f(0.f, -SideReach, ArmTop), FVector3f(0.f, SideReach, ArmTop), FVector3f(0.f, 0.f, PolePowerHeight) })
+		{
+			Mesh.AddTube(1, At, FVector3f::UpVector, InsulatorHeight, 4.5f, 3.f, Sides, Seen(0.92f));
+		}
+		if (bTransformer)
+		{
+			// A steel drum hung on two brackets bolted to the pole, a lid a little wider than it, two bushings on top.
+			for (const float Z : { 655.f, 715.f })
+			{
+				Box(Mesh, 2, FVector3f(9.f, -12.f, Z), FVector3f(22.f, 12.f, Z + 8.f), 0.7f);
+			}
+			Mesh.AddTube(2, FVector3f(44.f, 0.f, 640.f), FVector3f::UpVector, 92.f, 23.f, 23.f, bNear ? 14 : 7, Seen(0.62f));
+			Mesh.AddTube(2, FVector3f(44.f, 0.f, 732.f), FVector3f::UpVector, 6.f, 25.f, 22.f, bNear ? 14 : 7, Seen(0.7f));
+			for (const float Y : { -9.f, 9.f })
+			{
+				Mesh.AddTube(1, FVector3f(44.f, Y, 738.f), FVector3f::UpVector, 16.f, 3.5f, 2.5f, Sides, Seen(0.9f));
+			}
+		}
+	}
+
+	/**
+	 * The three wires of one span, a metre long along X from the near pole's side insulators (Z = 0 there), sagging
+	 * WireSag at the middle: stretched along X to the next pole, and turned up or down to its height.
+	 */
+	void BuildWires(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const int32 Segments = bNear ? 12 : 6;
+		const int32 Sides = bNear ? 4 : 3;
+		for (const FVector3f& End : { FVector3f(0.f, -SideReach, 0.f), FVector3f(0.f, SideReach, 0.f), FVector3f(0.f, 0.f, WireTopZ - WireSideZ) })
+		{
+			auto At = [&End](float T) { return End + FVector3f(100.f * T, 0.f, -WireSag * 4.f * T * (1.f - T)); };
+			for (int32 Step = 0; Step < Segments; ++Step)
+			{
+				const FVector3f A = At(static_cast<float>(Step) / Segments);
+				const FVector3f B = At(static_cast<float>(Step + 1) / Segments);
+				// A little thicker than a real conductor, so it reads as an unbroken line 40 m off rather than dashes.
+				Mesh.AddTube(0, A, (B - A).GetSafeNormal(), (B - A).Size(), 1.6f, 1.6f, Sides, Seen(1.f), false);
+			}
+		}
+	}
+
+	/** A pole at Spot (map metres), its crossarm square to Along (a map direction). Returns its foot (world). */
+	FVector PowerPole(FIronveilMapKit& Kit, const FVector2D& Spot, const FVector2D& Along, bool bTransformer)
+	{
+		const FVector Foot = Kit.Geography.GroundAt(Spot);
+		const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Along.X, Along.Y));
+		Kit.Mesh(bTransformer ? EMapMesh::PowerPoleTransformer : EMapMesh::PowerPole, FTransform(FRotator(0.f, Yaw, 0.f), Foot), EMapCollision::Block, EMapCull::Building);
+		Kit.Reserve(Spot, FVector2D(0.3, 0.3), Yaw, 1.0);
+		return Foot;
+	}
+
+	/** The wires from the pole standing at From to the one at To (their feet, world). */
+	void PowerSpan(FIronveilMapKit& Kit, const FVector& From, const FVector& To)
+	{
+		const FVector A = From + FVector(0.f, 0.f, WireSideZ);
+		const FVector Span = To + FVector(0.f, 0.f, WireSideZ) - A;
+		const FRotator Turn(FMath::RadiansToDegrees(FMath::Atan2(Span.Z, Span.Size2D())), FMath::RadiansToDegrees(FMath::Atan2(Span.Y, Span.X)), 0.f);
+		Kit.Mesh(EMapMesh::PowerWire, FTransform(Turn, A, FVector(Span.Size() / 100.f, 1.f, 1.f)), EMapCollision::None, EMapCull::Building, nullptr, false);
+	}
+
+	/** One of the meshes this file saves: how to build it, its materials, when it drops to its far detail, its collision. */
 	struct FBarrierMesh
 	{
 		EMapMesh Kind;
 		const TCHAR* Name;
-		void (*Build)(FIronveilMeshBuilder&, bool);
+		TFunction<void(FIronveilMeshBuilder&, bool)> Build;
 		TArray<UMaterialInterface*> Materials;
 		float FarFrom;
 		EIronveilMeshCollision Collision;
@@ -693,8 +879,13 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 		  EIronveilMeshCollision::Simple,
 		  { FBox3f(FVector3f(-Barrier, -30.5f, 0.f), FVector3f(Barrier, 30.5f, 30.f)), FBox3f(FVector3f(-Barrier, -15.5f, 30.f), FVector3f(Barrier, 15.5f, 81.f)) } },
 		{ EMapMesh::ArchHut, TEXT("SM_BD_ArchHut"), BuildArchHut,
-		  { Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Window), Out.Surface(EMapSurface::ConcreteDark) }, 0.25f,
+		  { Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::BoardGrey), Out.Surface(EMapSurface::Window), Out.Surface(EMapSurface::ConcreteDark) }, 0.25f,
 		  EIronveilMeshCollision::Exact, {} },
+		{ EMapMesh::PowerPole, TEXT("SM_BD_PowerPole"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPole(Mesh, bNear, false); },
+		  { Out.Surface(EMapSurface::Precast), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal) }, 0.04f, EIronveilMeshCollision::Simple, {} },
+		{ EMapMesh::PowerPoleTransformer, TEXT("SM_BD_PowerPoleTransformer"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPole(Mesh, bNear, true); },
+		  { Out.Surface(EMapSurface::Precast), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal) }, 0.04f, EIronveilMeshCollision::Simple, {} },
+		{ EMapMesh::PowerWire, TEXT("SM_BD_PowerWire"), BuildWires, { Out.Surface(EMapSurface::PaintBlack) }, 0.02f, EIronveilMeshCollision::None, {} },
 		// Only the film collides: the hoops and boards lie inside it.
 		{ EMapMesh::Greenhouse, TEXT("SM_BD_Greenhouse"), BuildGreenhouse, { Out.Surface(EMapSurface::Film), Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::Wood) },
 		  0.25f, EIronveilMeshCollision::Exact, {}, 1 },
@@ -709,6 +900,10 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 		Part.Build(Far, false);
 		FIronveilMeshCollisionShapes Shapes;
 		Shapes.Boxes = Part.Solid;
+		if (Part.Kind == EMapMesh::PowerPole || Part.Kind == EMapMesh::PowerPoleTransformer)
+		{
+			Shapes.Capsules.Add({ FVector3f(0.f, 0.f, PolePowerHeight * 0.5f), 13.f, PolePowerHeight - 26.f });
+		}
 		UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / Part.Name, { &Near, &Far }, { 1.f, Part.FarFrom }, Part.Materials, Part.Collision, Shapes,
 			Part.CollisionSections);
 		Out.Meshes[static_cast<int32>(Part.Kind)] = Mesh;
@@ -826,7 +1021,8 @@ void IronveilMapBarriers::ArchHut(FIronveilMapKit& Kit, const FVector2D& Center,
 		for (const float Leaf : { -1.f, 1.f })
 		{
 			const FMapFrame Hinge = Frame.Child(FVector(End * (Half + 4.f), Leaf * 90.f, 0.f), Leaf * 90.f);
-			Kit.Mesh(EMapMesh::DoorPlank, FTransform(Hinge.Rotation(), Hinge.World(FVector::ZeroVector), FVector(1.2f, 1.f, 0.96f)), EMapCollision::None, EMapCull::Prop);
+			Kit.Mesh(EMapMesh::DoorPlank, FTransform(Hinge.Rotation(), Hinge.World(FVector::ZeroVector), FVector(1.2f, 1.f, 0.96f)), EMapCollision::None, EMapCull::Prop,
+				Kit.Art.Surface(EMapSurface::BoardGrey));
 		}
 	}
 	// Inside, under the arch where it is still high enough: shelving down one side, crates and a bench down the other.
@@ -861,6 +1057,105 @@ void IronveilMapBarriers::Greenhouse(FIronveilMapKit& Kit, const FVector2D& Cent
 	Kit.Loot(Frame.World(FVector(300.f, 0.f, 0.f)), ELootTier::Basic, Random, ELootTheme::Residential);
 }
 
+void IronveilMapBarriers::PowerLines(FIronveilMapKit& Kit)
+{
+	using namespace IronveilMapBarriersDetail;
+	using FRoad = FIronveilMapGeography::FRoad;
+	constexpr double Spacing = 40.0;
+	constexpr int32 TransformerEvery = 7;
+	int32 Poles = 0;
+	int32 Spans = 0;
+	int32 Lines = 0;
+	int32 Refused = 0;
+	const TArray<FRoad>& Roads = Kit.Geography.GetRoads();
+	for (int32 RoadIndex = 0; RoadIndex < Roads.Num(); ++RoadIndex)
+	{
+		const FRoad& Road = Roads[RoadIndex];
+		if (!Road.bPaved || (Road.Kind != FRoad::EKind::Highway && Road.Kind != FRoad::EKind::Local) || Road.Points.Num() < 2)
+		{
+			continue;
+		}
+		// Down one side of the road, the sides taken in turn from road to road, a pole every 40 m beyond the verge.
+		// Just past the verge ReserveRoads keeps clear (3 m along the highway, 2 m along a local road).
+		constexpr double BeyondEdge = 4.0;
+		const double Side = RoadIndex % 2 == 0 ? 1.0 : -1.0;
+		const double Offset = Road.Width * 0.5 + BeyondEdge;
+		TArray<double> Along = { 0.0 };
+		for (int32 Point = 1; Point < Road.Points.Num(); ++Point)
+		{
+			Along.Add(Along.Last() + FVector2D::Distance(Road.Points[Point - 1], Road.Points[Point]));
+		}
+		// Where the poles can stand, in runs whose wires run clear: over nothing built, not hanging over this road.
+		TArray<TArray<FVector2D>> Runs;
+		TArray<FVector2D> Tangents;
+		bool bBroken = true;
+		int32 Segment = 1;
+		for (double S = 12.0; S < Along.Last() - 12.0; S += Spacing)
+		{
+			while (Segment < Along.Num() - 1 && Along[Segment] < S)
+			{
+				++Segment;
+			}
+			const FVector2D A = Road.Points[Segment - 1];
+			const FVector2D B = Road.Points[Segment];
+			const FVector2D Tangent = (B - A).GetSafeNormal();
+			const double T = (S - Along[Segment - 1]) / FMath::Max(Along[Segment] - Along[Segment - 1], 0.01);
+			const FVector2D Spot = FMath::Lerp(A, B, T) + FVector2D(-Tangent.Y, Tangent.X) * Side * Offset;
+			const bool bStands = !Kit.Geography.IsWater(Spot, 30.f) && Kit.IsFree(Spot, 0.3) && !Kit.NearKeepClear(Spot, 2.0)
+				&& Kit.Geography.RoadDistance(Spot) > BeyondEdge - 1.0;
+			if (!bStands)
+			{
+				++Refused;
+				bBroken = true;
+				continue;
+			}
+			bool bClear = !bBroken;
+			for (int32 Sample = 1; bClear && Sample < 10; ++Sample)
+			{
+				const FVector2D P = FMath::Lerp(Runs.Last().Last(), Spot, Sample / 10.0);
+				// RoadDistance is from the nearest road's edge: the arm's outer wire hangs 0.8 m nearer the road than the pole.
+				bClear = Kit.IsFree(P, 0.2) && Kit.Geography.RoadDistance(P) > 1.5;
+			}
+			if (!bClear)
+			{
+				Runs.AddDefaulted();
+			}
+			Runs.Last().Add(Spot);
+			Tangents.Add(Tangent);
+			bBroken = false;
+		}
+		// A pole alone carries nothing, so only runs of two or more are built.
+		int32 Spot = 0;
+		for (const TArray<FVector2D>& Run : Runs)
+		{
+			if (Run.Num() < 2)
+			{
+				Spot += Run.Num();
+				continue;
+			}
+			FVector Previous = FVector::ZeroVector;
+			for (int32 Index = 0; Index < Run.Num(); ++Index)
+			{
+				const FVector Foot = PowerPole(Kit, Run[Index], Tangents[Spot++], Poles % TransformerEvery == TransformerEvery - 1);
+				++Poles;
+				if (Index > 0)
+				{
+					PowerSpan(Kit, Previous, Foot);
+					const FVector2D From = Run[Index - 1];
+					Kit.Reserve((From + Run[Index]) * 0.5, FVector2D(FVector2D::Distance(From, Run[Index]) * 0.5, 0.4),
+						FMath::RadiansToDegrees(FMath::Atan2(Run[Index].X - From.X, Run[Index].Y - From.Y)), 2.0);
+					++Spans;
+				}
+				Previous = Foot;
+			}
+			UE_LOG(LogIronveilContent, Display, TEXT("Barriers|Power line|%.0f|%.0f|%d poles"), Run[0].X, Run[0].Y, Run.Num());
+			++Lines;
+		}
+	}
+	UE_LOG(LogIronveilContent, Display, TEXT("Power lines: %d poles, %d spans of wire in %d runs along the paved roads; %d spots had no room for a pole."), Poles, Spans, Lines,
+		Refused);
+}
+
 void IronveilMapBarriers::AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out)
 {
 	using IronveilMapShowcase::FaceWalk;
@@ -876,6 +1171,16 @@ void IronveilMapBarriers::AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out)
 	Straight(TEXT("Precast wall with razor wire"), ERun::PrecastWall, {}, 9102, true);
 	Straight(TEXT("Chain-link fence"), ERun::ChainLink, { { 7.5, 3.0 } }, 9103, false);
 	Straight(TEXT("Jersey barriers"), ERun::JerseyBarriers, {}, 9104, false);
+	Out.Add({ TEXT("Power lines"), TEXT("Power line (three poles, a transformer)"), FVector2D(64.0, 4.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
+	{
+		using namespace IronveilMapBarriersDetail;
+		const FVector2D Along(1.0, 0.0);
+		const FVector West = PowerPole(Kit, Center - FVector2D(30.0, 0.0), Along, false);
+		const FVector Middle = PowerPole(Kit, Center, Along, true);
+		const FVector East = PowerPole(Kit, Center + FVector2D(30.0, 0.0), Along, false);
+		PowerSpan(Kit, West, Middle);
+		PowerSpan(Kit, Middle, East);
+	} });
 	Out.Add({ TEXT("Sheds and huts"), TEXT("Arched hut"), FVector2D(16.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { ArchHut(Kit, Center, FaceWalk, 9105); } });
 	Out.Add({ TEXT("Sheds and huts"), TEXT("Greenhouse tunnel"), FVector2D(19.0, 8.5), [](FIronveilMapKit& Kit, const FVector2D& Center) { Greenhouse(Kit, Center, FaceWalk, 9106); } });
 }

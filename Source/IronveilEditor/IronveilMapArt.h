@@ -116,6 +116,10 @@ enum class EMapSurface : uint8
 	Film,
 	Shutter,
 	Precast,
+	/** Industrial cladding (2026-12-21): profiled steel sheet in wide level ribs, painted teal, blue or olive. */
+	CladTeal,
+	CladBlue,
+	CladOlive,
 	Count
 };
 
@@ -355,6 +359,13 @@ enum class EMapMesh : uint8
 	JerseyBarrier,
 	ArchHut,
 	Greenhouse,
+	/**
+	 * A concrete power pole 9.4 m tall with its steel crossarm and insulators (another with a transformer on it), and the three
+	 * wires of one span, a metre long, stretched from pole to pole (IronveilMapBarriers::PowerLines).
+	 */
+	PowerPole,
+	PowerPoleTransformer,
+	PowerWire,
 	Count
 };
 
@@ -401,6 +412,10 @@ namespace IronveilMapArt
 		TMap<EMapSurface, UMaterialInterface*> TinSheets;
 		/** The sky's cloud dome (SM_BD_CloudDome): drawn cumulus over the whole map and out toward the horizon. */
 		UStaticMesh* CloudDome = nullptr;
+		/** The horizon's side-on cumulus (SM_BD_CloudBand): a ring of drawn clouds low over the far hills. */
+		UStaticMesh* CloudBand = nullptr;
+		/** The far shore (SM_BD_FarHills): two ranges of hazy hills round the sea, past the map's edge. */
+		UStaticMesh* FarHills = nullptr;
 		/** M_BD_ChainLink: galvanised wire in a diamond mesh, masked and two-sided, along a mesh's UVs. */
 		UMaterialInterface* ChainLink = nullptr;
 

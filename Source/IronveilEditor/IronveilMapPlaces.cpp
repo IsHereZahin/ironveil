@@ -47,6 +47,7 @@ namespace
 		case EMapSurface::TinGreen: return FLinearColor(0.35f, 0.55f, 0.38f);
 		case EMapSurface::TinRust: return FLinearColor(0.6f, 0.42f, 0.3f);
 		case EMapSurface::TinGrey: return FLinearColor(0.68f, 0.69f, 0.7f);
+		case EMapSurface::Galvanised: return FLinearColor(0.6f, 0.62f, 0.63f);
 		case EMapSurface::BrickRed: case EMapSurface::BrickOld: return FLinearColor(0.62f, 0.36f, 0.28f);
 		case EMapSurface::RoofTile: case EMapSurface::RoofTileTurned: return FLinearColor(0.62f, 0.3f, 0.22f);
 		case EMapSurface::RoofSlate: case EMapSurface::RoofSlateTurned: return FLinearColor(0.3f, 0.32f, 0.36f);
@@ -100,8 +101,58 @@ namespace
 	}
 
 	/**
-	 * A big single-storey shed (hangar, warehouse, factory hall): tall walls with a wide door in front and a small one
-	 * behind, high windows, a curved (Barrel) or pitched roof, crates inside and loot.
+	 * Steel pallet racking along a shed's wall inside, its depth along the frame's X at X and its bays from Y0 to Y1: blue
+	 * uprights, yellow beams at three levels, two pallets to a level, most of them loaded.
+	 */
+	void PalletRacks(FIronveilMapKit& Kit, const FMapFrame& Frame, float X, float Y0, float Y1, FRandomStream& Random)
+	{
+		constexpr float Bay = 250.f;
+		constexpr float Depth = 110.f;
+		constexpr float Top = 460.f;
+		const int32 Bays = FMath::FloorToInt((Y1 - Y0) / Bay);
+		if (Bays < 1)
+		{
+			return;
+		}
+		const float Start = (Y0 + Y1 - Bays * Bay) * 0.5f;
+		for (int32 Index = 0; Index <= Bays; ++Index)
+		{
+			for (const float Side : { -1.f, 1.f })
+			{
+				Kit.Box(Frame, EMapSurface::PaintBlue, FVector(X + Side * (Depth * 0.5f - 4.f), Start + Index * Bay, Top * 0.5f), FVector(8.f, 8.f, Top), FQuat::Identity,
+					EMapCollision::Block, EMapCull::Prop);
+			}
+		}
+		for (int32 Index = 0; Index < Bays; ++Index)
+		{
+			const float Y = Start + (Index + 0.5f) * Bay;
+			for (const float Level : { 15.f, 165.f, 315.f })
+			{
+				for (const float Side : { -1.f, 1.f })
+				{
+					Kit.Box(Frame, EMapSurface::CraneYellow, FVector(X + Side * (Depth * 0.5f - 4.f), Y, Level + 6.f), FVector(10.f, Bay - 8.f, 12.f), FQuat::Identity,
+						EMapCollision::Block, EMapCull::Prop);
+				}
+				for (const float Along : { -0.25f, 0.25f })
+				{
+					if (Random.FRand() < 0.2f)
+					{
+						continue;
+					}
+					const FVector Pallet(X, Y + Along * Bay, Level + 19.f);
+					Kit.Box(Frame, EMapSurface::Wood, Pallet, FVector(100.f, 110.f, 14.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+					const float Load = Random.FRandRange(70.f, 120.f);
+					Kit.Box(Frame, Random.FRand() < 0.5f ? EMapSurface::Veneer : EMapSurface::WoodDark, Pallet + FVector(0.f, 0.f, 7.f + Load * 0.5f), FVector(96.f, 104.f, Load),
+						FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+				}
+			}
+		}
+	}
+
+	/**
+	 * A big single-storey shed (hangar, warehouse, factory hall): tall clad walls on a concrete plinth with a wide door in
+	 * front and a small one behind, high windows, trimmed corners, a fascia and downpipes, a curved (Barrel) or pitched
+	 * roof, goods inside (racking in a warehouse) and loot.
 	 */
 	void BigShed(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, float W, float D, float H, EMapSurface Walls, EMapSurface Roof, float DoorWidth, float DoorHeight,
 		bool bBarrel, ELootTier Loot, int32 LootSpots, int32 Seed, ELootTheme Theme = ELootTheme::Auto)
@@ -135,6 +186,49 @@ namespace
 		TArray<FMapOpening> Back = High;
 		Back.Add({ W * 0.2f, 140.f, 0.f, 240.f, false });
 		Wall(Kit, Frame, Walls, Walls, -W * 0.5f, W, D * 0.5f - T * 0.5f, 0.f, H, Back, 1.f, T);
+		// Outside: a concrete plinth half a metre up the walls (broken at the doors), white-trimmed corners, a fascia along
+		// the eaves and a downpipe near each corner.
+		{
+			constexpr float Plinth = 50.f;
+			constexpr float Proud = 6.f;
+			auto PlinthRun = [&](const FMapFrame& Face, float From, float To, float Y, float Out, const TArray<FVector2D>& Gaps)
+			{
+				float Start = From;
+				TArray<FVector2D> Sorted = Gaps;
+				Sorted.Sort([](const FVector2D& A, const FVector2D& B) { return A.X < B.X; });
+				Sorted.Add(FVector2D(To, To));
+				for (const FVector2D& Gap : Sorted)
+				{
+					if (Gap.X - Start > 10.f)
+					{
+						Kit.Box(Face, EMapSurface::ConcreteDark, FVector((Start + Gap.X) * 0.5f, Y + Out * Proud * 0.5f, Plinth * 0.5f), FVector(Gap.X - Start, Proud, Plinth),
+							FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+					}
+					Start = Gap.Y;
+				}
+			};
+			PlinthRun(Frame, -W * 0.5f - Proud, W * 0.5f + Proud, -D * 0.5f, -1.f, { FVector2D(-DoorWidth * 0.5f - 12.f, DoorWidth * 0.5f + 12.f) });
+			PlinthRun(Frame, -W * 0.5f - Proud, W * 0.5f + Proud, D * 0.5f, 1.f, { FVector2D(-W * 0.3f - 75.f, -W * 0.3f + 75.f) });
+			const FMapFrame SideFace = Frame.Child(FVector::ZeroVector, 90.f);
+			for (const float Face : { 1.f, -1.f })
+			{
+				PlinthRun(SideFace, -D * 0.5f, D * 0.5f, Face * W * 0.5f, Face, { FVector2D(-75.f, 75.f) });
+			}
+			for (const float X : { -1.f, 1.f })
+			{
+				for (const float Y : { -1.f, 1.f })
+				{
+					Kit.Box(Frame, EMapSurface::PaintWhite, FVector(X * (W * 0.5f + 2.f), Y * (D * 0.5f + 2.f), H * 0.5f), FVector(26.f, 26.f, H), FQuat::Identity,
+						EMapCollision::Block, EMapCull::Prop);
+					Kit.Box(Frame, EMapSurface::Metal, FVector(X * (W * 0.5f - 90.f), Y * (D * 0.5f + 9.f), H * 0.5f), FVector(11.f, 11.f, H), FQuat::Identity,
+						EMapCollision::None, EMapCull::Small);
+				}
+			}
+			for (const float Y : { -1.f, 1.f })
+			{
+				Kit.Box(Frame, EMapSurface::PaintWhite, FVector(0.f, Y * (D * 0.5f + 3.f), H - 14.f), FVector(W + 10.f, 8.f, 28.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+		}
 		const FMapFrame Side = Frame.Child(FVector::ZeroVector, 90.f);
 		const TArray<FMapOpening> SideOpenings = { { (D - 2.f * T) * 0.5f, 140.f, 0.f, 240.f, false }, { (D - 2.f * T) * 0.2f, 300.f, H - 300.f, H - 120.f, false } };
 		Wall(Kit, Side, Walls, Walls, -D * 0.5f + T, D - 2.f * T, W * 0.5f - T * 0.5f, 0.f, H, SideOpenings, 1.f, T);
@@ -181,6 +275,16 @@ namespace
 		{
 			// Trimmed in the walls' own look: a works shed has no painted boards.
 			PitchedRoof(Kit, Frame, W, D, H, 14.f, Roof, Walls, T, false, false, false, false, Walls, false);
+		}
+		if (Theme == ELootTheme::Warehouse)
+		{
+			// Racking down both long sides inside, clear of the side doors in their middles.
+			const float RackX = W * 0.5f - T - 70.f;
+			for (const float End : { -1.f, 1.f })
+			{
+				PalletRacks(Kit, Frame, End * RackX, -D * 0.5f + T + 60.f, -200.f, Random);
+				PalletRacks(Kit, Frame, End * RackX, 200.f, D * 0.5f - T - 60.f, Random);
+			}
 		}
 		// Crates for cover and the loot among them.
 		// A stack or two of goods against the back wall: what a store holds, not crates strewn over its floor.
@@ -983,7 +1087,7 @@ namespace
 
 		// South of the avenue: the hangar, its door to the avenue; the motor pool on its apron at the north road's end;
 		// the helipad and the supply depot in the south-west.
-		BigShed(Kit, FVector2D(460.0, 1340.0), FaceNorth, 4000.f, 2500.f, 1000.f, EMapSurface::TinGrey, EMapSurface::TinGrey, 1400.f, 750.f, true, ELootTier::Best, 4, 3200, ELootTheme::Military);
+		BigShed(Kit, FVector2D(460.0, 1340.0), FaceNorth, 4000.f, 2500.f, 1000.f, EMapSurface::CladOlive, EMapSurface::Galvanised, 1400.f, 750.f, true, ELootTier::Best, 4, 3200, ELootTheme::Military);
 		{
 			const FVector2D Pool(520.0, 1307.0);
 			Kit.Box(EMapSurface::Concrete, Kit.Geography.GroundAt(Pool, -14.f), FVector(2000.f, 4400.f, 40.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
@@ -1016,6 +1120,57 @@ namespace
 			Kit.Loot(Kit.Geography.GroundAt(FVector2D(411.0, 1301.0)), ELootTier::Good, Random, ELootTheme::Military);
 		}
 		Bunker(Kit, FVector2D(460.0, 1301.0), FaceSouth, 3300);
+		// A working base fills its yard (the 2026-12-21 reference): arched stores in pairs either side of the avenue's
+		// east half, containers stacked two high, and a sandbagged post in each corner; each where the ground is free.
+		{
+			int32 Huts = 0;
+			const FVector2D HutSpots[] = { { 488.0, 1322.0 }, { 501.0, 1322.0 }, { 545.0, 1342.0 }, { 545.0, 1355.0 }, { 512.0, 1405.0 }, { 512.0, 1418.0 },
+				{ 520.0, 1446.0 }, { 395.0, 1405.0 } };
+			for (int32 Index = 0; Index < UE_ARRAY_COUNT(HutSpots) && Huts < 6; ++Index)
+			{
+				const float HutYaw = HutSpots[Index].X > 530.0 || HutSpots[Index].Y > 1440.0 ? 90.f : 0.f;
+				if (CanBuild(Kit, HutSpots[Index], HutYaw, 7.6, 4.4))
+				{
+					IronveilMapBarriers::ArchHut(Kit, HutSpots[Index], HutYaw, 1210 + Index);
+					++Huts;
+				}
+			}
+			const EMapSurface Paints[] = { EMapSurface::ContainerGreen, EMapSurface::ContainerGrey, EMapSurface::ContainerRed, EMapSurface::ContainerBlue };
+			const FVector2D Stacks[] = { { 532.0, 1388.0 }, { 532.0, 1393.0 }, { 480.0, 1356.0 }, { 559.0, 1300.0 }, { 360.0, 1300.0 } };
+			for (int32 Index = 0; Index < UE_ARRAY_COUNT(Stacks); ++Index)
+			{
+				if (!CanBuild(Kit, Stacks[Index], FaceNorth, 3.6, 1.6))
+				{
+					continue;
+				}
+				const FVector Base = Kit.Geography.GroundAt(Stacks[Index], -4.f);
+				Container(Kit, Base, FaceNorth, Paints[Index % 4]);
+				if (Index % 2 == 0)
+				{
+					Container(Kit, Base + FVector(0.f, 0.f, 259.f), FaceNorth + Random.FRandRange(-3.f, 3.f), Paints[(Index + 1) % 4]);
+				}
+				Kit.Reserve(Stacks[Index], FVector2D(3.1, 1.3), FaceNorth, 1.0);
+			}
+			// The posts: a ring of sandbags three-quarters round, open toward the yard.
+			const FVector2D Posts[] = { { 345.0, 1303.0 }, { 555.0, 1303.0 }, { 345.0, 1443.0 }, { 555.0, 1443.0 } };
+			for (const FVector2D& Post : Posts)
+			{
+				if (!CanBuild(Kit, Post, 0.f, 3.0, 3.0))
+				{
+					continue;
+				}
+				const FVector2D Inward = (Center - Post).GetSafeNormal();
+				const float Open = FMath::RadiansToDegrees(FMath::Atan2(Inward.X, Inward.Y));
+				const FMapFrame Ring(Kit.Geography.GroundAt(Post), Open);
+				for (int32 Bag = 0; Bag < 10; ++Bag)
+				{
+					const float Angle = FMath::DegreesToRadians(60.f + 240.f * Bag / 9.f);
+					SandbagStack(Kit, Ring, FVector(FMath::Cos(Angle) * 220.f, FMath::Sin(Angle) * 220.f, 0.f), FMath::RadiansToDegrees(Angle) + 90.f);
+				}
+				Kit.Reserve(Post, FVector2D(2.6, 2.6), 0.f, 0.5);
+				Kit.Loot(Ring.World(FVector::ZeroVector), ELootTier::Basic, Random, ELootTheme::Military);
+			}
+		}
 		// Spreading trees along the avenue, well apart.
 		for (double X = 424.0; X < 560.0; X += 34.0)
 		{
@@ -2507,7 +2662,7 @@ namespace
 		FenceLine(Kit, FVector2D(1410.0, 262.0), FVector2D(1410.0, 352.0), TArray<FFenceGap>{ { 30.0, 8.0 }, { 70.0, 7.0 } }, false, &Random);
 		FenceLine(Kit, FVector2D(1565.0, 262.0), FVector2D(1565.0, 352.0), TArray<FFenceGap>{ { 28.0, 8.0 }, { 68.0, 8.0 } }, false, &Random);
 		// The warehouse between the two gates, the port office by the west one, a fuel tank by the east one.
-		BigShed(Kit, FVector2D(1487.0, 336.0), FaceSouth, 4000.f, 1600.f, 800.f, EMapSurface::TinGrey, EMapSurface::TinBlue, 1000.f, 600.f, false, ELootTier::Medium, 4, 4600, ELootTheme::Warehouse);
+		BigShed(Kit, FVector2D(1487.0, 336.0), FaceSouth, 4000.f, 1600.f, 800.f, EMapSurface::CladTeal, EMapSurface::Galvanised, 1000.f, 600.f, false, ELootTier::Medium, 4, 4600, ELootTheme::Warehouse);
 		FBuildingSpec Office;
 		Office.Center = FVector2D(1424.0, 338.0);
 		Office.Yaw = FaceSouth;
@@ -3594,6 +3749,8 @@ void IronveilMapPlaces::Build(FIronveilMapKit& Kit)
 	}
 	IronveilMapStory::Build(Kit);
 	IronveilMapRiver::BuildBanks(Kit);
+	// Power lines once everything is built, so their poles and wires keep clear of it; before the trees, which keep clear of them.
+	IronveilMapBarriers::PowerLines(Kit);
 	BuildSpawns(Kit);
 	BuildFoliage(Kit);
 	BuildBarrier(Kit);
@@ -4260,11 +4417,11 @@ void IronveilMapPlaces::AddShowcaseItems(FIronveilShowcaseList& Out)
 	using IronveilMapShowcase::FaceWalk;
 	Out.Add({ TEXT("Sheds and huts"), TEXT("Hangar (barrel roof)"), FVector2D(42.0, 28.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
-		BigShed(Kit, Center, FaceWalk, 4000.f, 2500.f, 1000.f, EMapSurface::TinGrey, EMapSurface::TinGrey, 1400.f, 750.f, true, ELootTier::Best, 4, 6201, ELootTheme::Military);
+		BigShed(Kit, Center, FaceWalk, 4000.f, 2500.f, 1000.f, EMapSurface::CladOlive, EMapSurface::Galvanised, 1400.f, 750.f, true, ELootTier::Best, 4, 6201, ELootTheme::Military);
 	} });
 	Out.Add({ TEXT("Sheds and huts"), TEXT("Warehouse (pitched roof)"), FVector2D(42.0, 19.0), [](FIronveilMapKit& Kit, const FVector2D& Center)
 	{
-		BigShed(Kit, Center, FaceWalk, 4000.f, 1600.f, 800.f, EMapSurface::TinGrey, EMapSurface::TinBlue, 1000.f, 600.f, false, ELootTier::Medium, 4, 6202, ELootTheme::Warehouse);
+		BigShed(Kit, Center, FaceWalk, 4000.f, 1600.f, 800.f, EMapSurface::CladTeal, EMapSurface::Galvanised, 1000.f, 600.f, false, ELootTier::Medium, 4, 6202, ELootTheme::Warehouse);
 	} });
 	Out.Add({ TEXT("Sheds and huts"), TEXT("Bunker"), FVector2D(12.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Bunker(Kit, Center, FaceWalk, 6203); } });
 	Out.Add({ TEXT("Sheds and huts"), TEXT("Sentry box"), FVector2D(3.0, 3.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { SentryBox(Kit, Center, FaceWalk); } });

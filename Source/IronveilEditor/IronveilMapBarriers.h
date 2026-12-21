@@ -11,11 +11,11 @@ class FIronveilMapKit;
 struct FIronveilShowcaseItem;
 
 /**
- * The walls, fences and huts of the temperate countryside (2026-12-21, the owner's gameplay reference): a weathered
- * board fence, a precast concrete wall with razor wire along its top, chain-link, concrete jersey barriers, an arched
- * corrugated hut and a greenhouse tunnel. Each is a modelled mesh at its true size (EMapMesh::FenceBoard and the kinds
- * after it), shaded in its vertex colours over the surface it is drawn in, with a plainer stand-in for far off; the runs
- * and huts below set them out on the ground.
+ * The walls, fences, huts and power lines of the temperate countryside (2026-12-21, the owner's gameplay reference): a
+ * weathered board fence, a precast concrete wall with razor wire along its top, chain-link, concrete jersey barriers, an
+ * arched corrugated hut, a greenhouse tunnel, and concrete power poles with their wires. Each is a modelled mesh at its
+ * true size (EMapMesh::FenceBoard and the kinds after it), shaded in its vertex colours over the surface it is drawn in,
+ * with a plainer stand-in for far off; the runs, huts and lines below set them out on the ground.
  */
 namespace IronveilMapBarriers
 {
@@ -36,7 +36,10 @@ namespace IronveilMapBarriers
 	inline constexpr float GreenhouseLength = 1500.f;
 	inline constexpr float GreenhouseRadius = 300.f;
 
-	/** Builds the meshes and the chain-link's material into Out. False if any could not be saved. */
+	/** A power pole's height over its foot, to the insulator on its top. */
+	inline constexpr float PolePowerHeight = 940.f;
+
+	/** Builds the meshes into Out. False if any could not be saved. */
 	bool Build(IronveilMapArt::FLibrary& Out);
 
 	enum class ERun : uint8
@@ -74,6 +77,13 @@ namespace IronveilMapBarriers
 
 	/** The greenhouse tunnel, laid out as the arched hut is: a doorway at each end, two soil beds either side of its path. */
 	void Greenhouse(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed);
+
+	/**
+	 * Power lines along the paved roads between places: concrete poles 40 m apart beyond one verge (every seventh with a
+	 * transformer), three wires sagging between them; a line breaks where a pole would stand on something built, in a
+	 * doorway's way or in water, and no span runs over a building or across a road.
+	 */
+	void PowerLines(FIronveilMapKit& Kit);
 
 	/** Each of them, for the asset showcase (IronveilMapShowcase). */
 	void AddShowcaseItems(TArray<FIronveilShowcaseItem>& Out);

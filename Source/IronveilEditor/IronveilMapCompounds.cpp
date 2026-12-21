@@ -150,6 +150,52 @@ namespace IronveilMapCompoundsDetail
 	}
 
 	/**
+	 * Greenhouse tunnels outside a farm's fence, side by side 8 m apart with a walk between them, their ends to the farm:
+	 * a row of up to four behind it, or else two in front to one side, clear of the way in at the front's middle; one
+	 * alone where no row fits.
+	 */
+	void GreenhouseRow(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed)
+	{
+		const TArray<TArray<FVector2D>> Rows = {
+			{ FVector2D(-12.0, 32.0), FVector2D(-4.0, 32.0), FVector2D(4.0, 32.0), FVector2D(12.0, 32.0) },
+			{ FVector2D(-20.0, -32.0), FVector2D(-12.0, -32.0) },
+			{ FVector2D(12.0, -32.0), FVector2D(20.0, -32.0) },
+		};
+		const float TunnelYaw = Yaw + 90.f;
+		TArray<FVector2D> Single;
+		for (const TArray<FVector2D>& Row : Rows)
+		{
+			// Every tunnel is checked before any is built: a built one keeps the ground beside it clear.
+			TArray<FVector2D> Spots;
+			for (const FVector2D& Local : Row)
+			{
+				const FVector2D Spot = LocalPoint(Center, Yaw, Local.X, Local.Y);
+				if (!GreenhouseFits(Kit, Spot, TunnelYaw))
+				{
+					break;
+				}
+				Spots.Add(Spot);
+			}
+			if (Spots.Num() >= 2)
+			{
+				for (int32 Index = 0; Index < Spots.Num(); ++Index)
+				{
+					IronveilMapBarriers::Greenhouse(Kit, Spots[Index], TunnelYaw, Seed + Index);
+				}
+				return;
+			}
+			if (Single.IsEmpty() && Spots.Num() == 1)
+			{
+				Single = Spots;
+			}
+		}
+		if (!Single.IsEmpty())
+		{
+			IronveilMapBarriers::Greenhouse(Kit, Single[0], TunnelYaw, Seed);
+		}
+	}
+
+	/**
 	 * The wooden country boat under its bamboo hood, moored or drawn up and heeled Heel degrees: afloat at its draught on
 	 * the water, or resting on the bank where there is none.
 	 */
@@ -268,17 +314,7 @@ namespace IronveilMapCompoundsDetail
 		Haystacks(Kit, LocalPoint(Center, Yaw, 6.0, -12.0), Random);
 		TubeWell(Kit, Kit.Geography.GroundAt(LocalPoint(Center, Yaw, -2.0, -6.0)));
 		FencedYard(Kit, Center, Yaw, 22.0, 18.0, Random, -15.0 + Half.X * 0.5);
-		// A greenhouse tunnel outside the fence where the ground is free: behind the farm, or else in front of it to one
-		// side, clear of the way in at the front's middle.
-		for (const FVector2D Local : { FVector2D(-4.0, 27.0), FVector2D(-13.0, -27.0), FVector2D(13.0, -27.0) })
-		{
-			const FVector2D Spot = LocalPoint(Center, Yaw, Local.X, Local.Y);
-			if (GreenhouseFits(Kit, Spot, Yaw))
-			{
-				IronveilMapBarriers::Greenhouse(Kit, Spot, Yaw, Seed + 5);
-				break;
-			}
-		}
+		GreenhouseRow(Kit, Center, Yaw, Seed + 5);
 		Grove(Kit, Center, 27.0, 4, Random);
 	}
 

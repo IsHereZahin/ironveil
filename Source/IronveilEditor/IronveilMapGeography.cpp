@@ -1340,7 +1340,8 @@ void FIronveilMapGeography::BuildRoads()
 	// on it; most at the land's own height there, so every place stands a little higher or lower than the next.
 	Levelled = {
 		{ On(Village, { 255.0, 1255.0 }), { 125.0, 95.0 }, NaturalLevel, 40.0, 0.f, FVector2D(0.6, 0.0) },
-		{ On(Cantonment, { 450.0, 1373.0 }), { 120.0, 85.0 }, NaturalLevel, 35.0 },
+		// The base's yard worn to earth and grit by its traffic.
+		{ On(Cantonment, { 450.0, 1373.0 }), { 120.0, 85.0 }, NaturalLevel, 35.0, 0.7f },
 		{ On(BrickFields, { 520.0, 880.0 }), { 98.0, 68.0 }, NaturalLevel, 30.0 },
 		{ On(OldTown, { 1201.0, 1240.0 }), { 100.0, 90.0 }, NaturalLevel, 45.0, 0.f, FVector2D(0.0, 1.1) },
 		// The fort's ground reaches out past its gate for the forecourt the road ends on.
@@ -2197,10 +2198,16 @@ void FIronveilMapGeography::BuildHeights()
 			const FVector2D P(-Margin + IX * GridSpacing, -Margin + IY * GridSpacing);
 			const float Height = Heights[IY * GridPoints + IX];
 			const float Slope = SlopeAt(P);
-			// Bare earth on the steep slopes, in patches over the moderate ones and over the high ground, so no hill is
-			// all lawn (the terrain material lays rock on the steepest).
-			double Dirt = FMath::Max(SmoothStep(0.16, 0.36, Slope), SmoothStep(0.05, 0.13, Slope) * SmoothStep(0.5, 0.66, Fbm(P.X / 24.0, P.Y / 24.0, 2, 61)) * 0.6);
-			Dirt = FMath::Max(Dirt, SmoothStep(3400.0, 5000.0, static_cast<double>(Height)) * SmoothStep(0.55, 0.7, Fbm(P.X / 18.0, P.Y / 18.0, 2, 67)) * 0.45);
+			// Bare earth by what wears it (2026-12-21 reference review: round patches spread evenly read as spots): on the
+			// steep slopes (the terrain material lays rock on the steepest), and in long winding rills across the
+			// moderate ones, where water runs and walkers and animals cross, each a few metres wide and fading out over
+			// more than a cell of the grid, so its edge never shows the grid's steps.
+			double Dirt = SmoothStep(0.16, 0.36, Slope);
+			{
+				const double Warp = 1.6 * (Fbm(P.X / 50.0, P.Y / 50.0, 2, 81) - 0.5);
+				const double Rill = 1.0 - FMath::Abs(2.0 * Fbm(P.X / 38.0 + Warp, P.Y / 38.0 - Warp, 3, 61) - 1.0);
+				Dirt = FMath::Max(Dirt, SmoothStep(0.06, 0.14, Slope) * SmoothStep(0.86, 0.96, Rill) * 0.55);
+			}
 			// The dry hillside's turf worn through to pale stony earth in patches (the material pales its earth), more of
 			// them where the slope steepens; each patch fades out over a few metres, wider than a cell of the grid, so its
 			// edge never shows the grid's steps.
@@ -2266,15 +2273,23 @@ void FIronveilMapGeography::BuildHeights()
 			// Worn ground where people work and walk: the brick fields' working yard and the compounds' yards.
 			using namespace IronveilMapLayout;
 			Dirt = FMath::Max(Dirt, RectangleWeight(P, On(BrickFields, { 495.0, 885.0 }), FVector2D(52.0, 30.0), 12.0) * 0.75);
+			double RoadEdge = 0.0;
+			const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(P, RoadEdge, T);
 			for (const FLevelledArea& Area : Levelled)
 			{
 				if (Area.Worn > 0.f)
 				{
 					Dirt = FMath::Max(Dirt, RectangleWeight(P, Area.Center, Area.HalfSize * 0.7, 6.0) * Area.Worn);
 				}
+				// A place's gateway: where a road or track runs along or into it, the ground beside the road trodden bare
+				// in a broken apron, where vehicles pull off and people cross.
+				if (Road && RoadEdge < 9.0)
+				{
+					const double Apron = RectangleWeight(P, Area.Center, Area.HalfSize, 5.0) * (1.0 - SmoothStep(3.0, 9.0, RoadEdge));
+					Dirt = FMath::Max(Dirt, Apron * SmoothStep(0.35, 0.6, Fbm(P.X / 9.0, P.Y / 9.0, 2, 89)) * 0.6);
+				}
 			}
-			double RoadEdge = 0.0;
-			if (const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(P, RoadEdge, T))
+			if (Road)
 			{
 				// A paved road's grass verge runs up to its shoulder, as on the user's reference road (2026-12-14), only
 				// faintly dusty along the edge, fading out over more than a cell of the terrain's grid so its line never

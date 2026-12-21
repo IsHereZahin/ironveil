@@ -393,72 +393,6 @@ namespace
 		Kit.Marks.AddRect(P, FVector2D(9.0, Half / 100.0 + 3.0), 90.f - Yaw, ArmyMark);
 	}
 
-	/**
-	 * A wooden power pole by a road, the first spot along the roads with room for it (the map has one, not a line of
-	 * copies); the storm may have left it leaning, or down across the verge.
-	 */
-	int32 PowerLines(FIronveilMapKit& Kit)
-	{
-		constexpr double PoleSpacing = 60.0;
-		FRandomStream Random(7601);
-		int32 Poles = 0;
-		for (const FIronveilMapGeography::FRoad& Road : Kit.Geography.GetRoads())
-		{
-			double Carried = 0.0;
-			for (int32 Index = 0; Index + 1 < Road.Points.Num(); ++Index)
-			{
-				const FVector2D A = Road.Points[Index];
-				const FVector2D B = Road.Points[Index + 1];
-				const double Length = FVector2D::Distance(A, B);
-				const FVector2D Along = (B - A) / FMath::Max(Length, 0.01);
-				const FVector2D Across(Along.Y, -Along.X);
-				for (double At = PoleSpacing - Carried; At < Length; At += PoleSpacing)
-				{
-					// Just beyond the strip kept clear along a paved road (ReserveRoads keeps 3 m past its edge), and clear of
-					// every other road (on the inside of a bend the road itself comes back close).
-					const FVector2D P = A + Along * At + Across * (Road.Width * 0.5 + 4.0);
-					if (Kit.Geography.IsWater(P, 40.f) || !Kit.IsFree(P, 0.3) || Kit.Geography.RoadDistance(P) < 3.0 || Kit.NearKeepClear(P, 2.5))
-					{
-						continue;
-					}
-					// The storm pushed poles over away from the road, into the fields: never across it. A pole only goes
-					// down where there is open ground to lie on.
-					const float Roll = Random.FRand();
-					float Lean = Roll < 0.08f ? 84.f : (Roll < 0.24f ? Random.FRandRange(14.f, 30.f) : Random.FRandRange(-2.f, 2.f));
-					const FVector2D Away = (Across + Along * Random.FRandRange(-0.35, 0.35)).GetSafeNormal();
-					if (Lean > 80.f)
-					{
-						for (const double Out : { 3.0, 6.0, 9.0 })
-						{
-							const FVector2D Lying = P + Away * Out;
-							if (!Kit.IsFree(Lying, 0.5) || Kit.Geography.RoadDistance(Lying) < 2.0 || Kit.Geography.IsWater(Lying, 20.f))
-							{
-								Lean = 22.f;
-							}
-						}
-					}
-					// Never leaning into the clear space before a door or window.
-					if (Lean > 5.f && Lean < 80.f && Kit.NearKeepClear(P + Away * (9.2 * FMath::Sin(FMath::DegreesToRadians(Lean))), 1.5))
-					{
-						Lean = Random.FRandRange(-2.f, 2.f);
-					}
-					const float Yaw = Lean > 5.f ? YawAlong(Away) : YawAlong(Across) + Random.FRandRange(-20.f, 20.f);
-					const FMapFrame Pole(FTransform(FRotator(0.f, Yaw, 0.f).Quaternion() * FQuat(FVector::RightVector, FMath::DegreesToRadians(Lean)), Kit.Geography.GroundAt(P, -20.f)));
-					Kit.Box(Pole, EMapSurface::WoodDark, FVector(0.f, 0.f, 460.f), FVector(24.f, 24.f, 920.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-					Kit.Box(Pole, EMapSurface::WoodDark, FVector(0.f, 0.f, 840.f), FVector(14.f, 190.f, 14.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-					for (const float Side : { -80.f, 0.f, 80.f })
-					{
-						Kit.Box(Pole, EMapSurface::PaintWhite, FVector(0.f, Side, 862.f), FVector(10.f, 10.f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-					}
-					Kit.Reserve(P, FVector2D(0.4, 0.4), 0.f, 0.6);
-					return ++Poles;
-				}
-				Carried = FMath::Fmod(Carried + Length, PoleSpacing);
-			}
-		}
-		return Poles;
-	}
-
 	// ---------------------------------------------------------------------------------------------------------------
 	// Cover for open ground.
 
@@ -772,11 +706,10 @@ void IronveilMapStory::Build(FIronveilMapKit& Kit)
 	ReliefCamp(Kit);
 	// The army's checkpoint holds the Arch Bridge's island end, on the straight just off the deck.
 	Checkpoint(Kit, FVector2D(249.0, 905.0), 7011);
-	const int32 Poles = PowerLines(Kit);
 	const int32 Cover = OpenGroundCover(Kit);
 	const int32 Crags = FaceBoulders(Kit);
-	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, the lighthouse, the relief camp, the checkpoint, %d power pole, %d pieces of cover in the open and %d crags on the steep faces."),
-		Poles, Cover, Crags);
+	UE_LOG(LogIronveilContent, Display, TEXT("Story: the ship, the crash site, the lighthouse, the relief camp, the checkpoint, %d pieces of cover in the open and %d crags on the steep faces."),
+		Cover, Crags);
 }
 
 void IronveilMapStory::AddPlaces(TArray<FIronveilMapPlace>& Places)
@@ -835,6 +768,5 @@ void IronveilMapStory::AddShowcaseItems(FIronveilShowcaseList& Out)
 
 void IronveilMapStory::AddShowcaseRoadside(FIronveilMapKit& Kit, const FVector2D& Near)
 {
-	PowerLines(Kit);
 	Checkpoint(Kit, Near, 6790);
 }

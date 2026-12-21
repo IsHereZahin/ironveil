@@ -651,6 +651,14 @@ namespace IronveilMapTreesDetail
 		float DeeperFromT = 0.2f;
 		/** Sprays lean up by this much: 0 straight out from the twig, 1 well up. */
 		float UpBias = 0.35f;
+		/**
+		 * Boughs: closed round the leader, with a spire of short boughs at the top, more wrapped round it up the crown and a
+		 * skirt at each branch's foot, so the trunk never shows (a fir's dense cone); off for a pine's open crown, its
+		 * limbs and trunk showing between the tufts out along them, its top a rounded tuft.
+		 */
+		bool bClosedCrown = true;
+		/** Boughs: the tassels along a branch hang down (-0.75, a fir's) or turn up into tufts (over 0, a pine's). */
+		float TasselLift = -0.75f;
 		/** Sprays face between the sky (0) and out of the crown's side (1), somewhere in this range. */
 		FVector2f Facing = FVector2f(0.2f, 0.85f);
 		/** Tips droop (a share of the card's size) and sides cup. */
@@ -1338,6 +1346,16 @@ namespace IronveilMapTreesDetail
 			{
 				const FVector3f Top = Stem.At(1.f);
 				const float Start = Random.FRandRange(0.f, 2.f * PI);
+				// The tip: three sprays standing crossed over the leader's end, so it never ends in a bare spike.
+				for (int32 Index = 0; Index < 3; ++Index)
+				{
+					const FVector3f Out = Out0(Start + Index * PI / 3.f);
+					Add(Top - Up * 52.f, (Up + Out * Random.FRandRange(-0.08f, 0.08f)).GetSafeNormal(), Out, Leaves.CardSize.X * 1.35f, Stem.WindEnd, 0.96f, 1.f);
+				}
+				if (!Leaves.bClosedCrown)
+				{
+					continue;
+				}
 				// The top: a spire of short boughs sloping down and out all round the leader, shorter toward the tip.
 				for (int32 Index = 0; Index < 9; ++Index)
 				{
@@ -1345,12 +1363,6 @@ namespace IronveilMapTreesDetail
 					const FVector3f Out(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
 					const float Down = 15.f + 16.f * Index;
 					Add(Top - Up * Down, (Out * 0.8f - Up * 0.45f).GetSafeNormal(), Up, Random.FRandRange(Leaves.CardSize.X, Leaves.CardSize.Y) * (0.45f + 0.055f * Index), Stem.WindEnd, 0.95f, 1.f);
-				}
-				// The tip: three sprays standing crossed over the leader's end, so it never ends in a bare spike.
-				for (int32 Index = 0; Index < 3; ++Index)
-				{
-					const FVector3f Out = Out0(Start + Index * PI / 3.f);
-					Add(Top - Up * 52.f, (Up + Out * Random.FRandRange(-0.08f, 0.08f)).GetSafeNormal(), Out, Leaves.CardSize.X * 1.35f, Stem.WindEnd, 0.96f, 1.f);
 				}
 				// Short boughs hanging close round the leader all the way up the crown, turning as they climb, so the
 				// trunk never shows as a bare pole between the tiers from any side. They start at the crown's foot: a
@@ -1408,6 +1420,10 @@ namespace IronveilMapTreesDetail
 			// tier from any side.
 			for (const float T : { 0.06f, 0.2f })
 			{
+				if (!Leaves.bClosedCrown)
+				{
+					break;
+				}
 				const float Turn = Random.FRandRange(-0.5f, 0.5f);
 				Add(Stem.At(T) + Up * 12.f, (Out * 0.45f - Up * 0.9f).GetSafeNormal(), Out * FMath::Cos(Turn) + Across * FMath::Sin(Turn),
 					Random.FRandRange(Leaves.CardSize.X, Leaves.CardSize.Y) * 1.2f, Stem.WindAt(T), 0.6f, 0.8f);
@@ -1417,7 +1433,7 @@ namespace IronveilMapTreesDetail
 			{
 				const float T = 0.3f + 0.65f * (Index + Random.FRand()) / Count;
 				const float Yaw = Random.FRandRange(0.f, 2.f * PI);
-				Add(Stem.At(T), (Out * 0.5f - Up * 0.75f + RandomUnit(Random) * 0.3f).GetSafeNormal(), Out * FMath::Cos(Yaw) + Across * FMath::Sin(Yaw),
+				Add(Stem.At(T), (Out * 0.5f + Up * Leaves.TasselLift + RandomUnit(Random) * 0.3f).GetSafeNormal(), Out * FMath::Cos(Yaw) + Across * FMath::Sin(Yaw),
 					Random.FRandRange(Leaves.CardSize.X, Leaves.CardSize.Y), Stem.WindAt(T), 0.3f, 0.85f);
 			}
 		}
@@ -3022,7 +3038,7 @@ namespace IronveilMapTreesDetail
 		Species.Envelope.WidestAt = 0.4f;
 		Species.Envelope.Lower = 0.3f;
 		Species.Envelope.Upper = 0.55f;
-		Species.Envelope.Lumps = 0.14f;
+		Species.Envelope.Lumps = 0.26f;
 		Species.Envelope.Phase = Seed * 1.7f;
 		// A leader up the middle, so the dome is whole over the trunk, and five limbs spreading round it.
 		Species.Levels = {
@@ -3038,7 +3054,8 @@ namespace IronveilMapTreesDetail
 		Leaves.DeeperFromT = 0.25f;
 		Leaves.PuffRadius = FVector2f(140.f, 220.f) * Leafy;
 		Leaves.PuffFlat = 0.72f;
-		Leaves.PuffApart = 0.44f;
+		// Masses kept apart, so the crown is open and irregular with sky and limbs showing through it.
+		Leaves.PuffApart = 0.56f;
 		Leaves.PuffSpacing = 210.f * Leafy;
 		Leaves.PuffCards = 12;
 		Leaves.Tint = FLinearColor(0.95f, 0.97f, 0.93f);
@@ -3079,7 +3096,7 @@ namespace IronveilMapTreesDetail
 		Species.Envelope.WidestAt = 0.45f;
 		Species.Envelope.Lower = 0.4f;
 		Species.Envelope.Upper = 0.6f;
-		Species.Envelope.Lumps = 0.1f;
+		Species.Envelope.Lumps = 0.22f;
 		Species.Envelope.Phase = Seed * 1.3f;
 		Species.Levels = {
 			Branching(6, { 0.7f, 1.f }, { 15.f, 45.f }, { 0.6f, 0.8f }, 4.f, 0.7f, 0.45f, 0.2f, 0.35f, 0.f, 0.08f),
@@ -3094,7 +3111,7 @@ namespace IronveilMapTreesDetail
 		Leaves.DeeperFromT = 0.25f;
 		Leaves.PuffRadius = FVector2f(115.f, 180.f) * Leafy;
 		Leaves.PuffFlat = 0.78f;
-		Leaves.PuffApart = 0.44f;
+		Leaves.PuffApart = 0.54f;
 		Leaves.PuffSpacing = 190.f * Leafy;
 		Leaves.PuffCards = 12;
 		Leaves.Tint = FLinearColor(0.96f, 0.97f, 0.92f);
@@ -3304,17 +3321,19 @@ namespace IronveilMapTreesDetail
 		Species.Envelope.WidestAt = 0.08f;
 		Species.Envelope.Lower = 0.6f;
 		Species.Envelope.Upper = 1.3f;
-		Species.Envelope.Lumps = 0.08f;
+		Species.Envelope.Lumps = 0.18f;
 		Species.Envelope.Phase = 0.7f;
-		Species.Levels = { Branching(90, { 0.24f, 0.985f }, { 95.f, 112.f }, { 0.75f, 1.f }, 0.25f, 0.15f, 0.35f, -0.25f, 0.3f, 0.35f, 0.04f) };
+		// Eleven tiers of six, far enough apart that sky shows between some of them, so the cone is never one smooth mass.
+		Species.Levels = { Branching(66, { 0.24f, 0.985f }, { 95.f, 112.f }, { 0.6f, 1.f }, 0.25f, 0.15f, 0.35f, -0.25f, 0.3f, 0.35f, 0.06f) };
 		Species.Levels[0].Whorl = 6;
 		Species.Levels[0].bUndrawn = true;
 		FFoliage& Leaves = Species.Leaves;
 		Leaves.CardSize = FVector2f(78.f, 118.f);
 		Leaves.Spacing = 44.f;
-		// The woods' dark mass, darker than the pines.
+		// The woods' dark mass, darker than the pines; each bough its own shade, deep shadow between the tiers.
 		Leaves.Tint = FLinearColor(0.72f, 0.77f, 0.77f);
-		Leaves.InnerShade = 0.62f;
+		Leaves.Jitter = FLinearColor(0.06f, 0.1f, 0.06f);
+		Leaves.InnerShade = 0.52f;
 		// Firs stand in groups: the far LOD keeps fewer, bigger boughs.
 		Leaves.LodShare = { 1.f, 0.5f, 0.26f, 0.065f };
 		Species.BarkTint = FLinearColor(0.4f, 0.36f, 0.33f);
@@ -3322,69 +3341,57 @@ namespace IronveilMapTreesDetail
 	}
 
 	/**
-	 * The tall pine (a Scots pine's kind): a straight bare trunk to about 7.5 m, warm red-brown, then a few stout limbs
-	 * climbing out of it, each ending in flat clumps of needles, so the crown is separate pads on visible
-	 * wood with sky between them, about 12 m across, flat-topped, 15 m high in all: the tree that stands over the woods'
-	 * edges and the open ground.
+	 * The tall pine: a straight trunk, bare to about 8 m, warm orange-brown, then twenty stout limbs staggered over the
+	 * top 8 m, uneven and turning up at their ends into tufts of dark blue-green needles, the trunk and limbs showing
+	 * between them, its top a rounded tuft: the open, irregular pine crown that stands over the woods' edges and the open
+	 * ground, unlike the fir's closed spire (2026-12-21 reference review: the earlier pine's one flat layer of needle pads
+	 * read as an umbrella, so these tufts lie on three or four levels).
 	 */
 	FSpecies TallPine()
 	{
 		FSpecies Species = Pine();
 		Species.Seed = 47;
-		Species.TrunkHeight = 1330.f;
-		Species.TrunkRadius = 27.f;
-		Species.TrunkTip = 0.12f;
-		// Near straight: a leaning, bowed bare trunk under a high crown reads as a palm.
+		Species.TrunkHeight = 1650.f;
+		Species.TrunkRadius = 29.f;
+		Species.TrunkTip = 0.2f;
 		Species.Lean = 0.012f;
-		Species.Sinuous = 0.02f;
+		Species.Sinuous = 0.03f;
 		Species.FlareHeight = 85.f;
-		Species.Envelope.Bottom = 780.f;
-		Species.Envelope.Top = 1390.f;
-		Species.Envelope.Radius = 420.f;
-		Species.Envelope.WidestAt = 0.45f;
-		Species.Envelope.Lower = 0.4f;
-		Species.Envelope.Upper = 0.45f;
+		Species.Envelope.Bottom = 850.f;
+		Species.Envelope.Top = 1720.f;
+		Species.Envelope.Radius = 400.f;
+		Species.Envelope.WidestAt = 0.5f;
+		Species.Envelope.Lower = 0.5f;
+		Species.Envelope.Upper = 0.4f;
 		Species.Envelope.Lumps = 0.35f;
 		Species.Envelope.Phase = 4.1f;
-		// Nine limbs climbing out of the upper trunk (not in whorls: an old pine's are irregular), each forking into three.
-		Species.Levels = {
-			Branching(9, { 0.58f, 0.95f }, { 48.f, 75.f }, { 0.7f, 1.f }, 0.5f, 0.64f, 0.35f, 0.25f, 0.5f, 0.2f, 0.1f),
-			Branching(3, { 0.35f, 1.f }, { 30.f, 55.f }, { 0.8f, 1.f }, 0.6f, 0.55f, 0.4f, 0.2f, 0.4f, 0.15f, 0.12f) };
+		Species.Levels = { Branching(20, { 0.5f, 0.96f }, { 55.f, 80.f }, { 0.6f, 1.f }, 0.35f, 0.4f, 0.35f, 0.3f, 0.4f, 0.3f, 0.15f) };
 		FFoliage& Leaves = Species.Leaves;
-		// Flat needle clumps at the forks' ends and a few along the limbs, the crown left open between them.
-		Leaves.Crown = ECrown::Puffs;
-		Leaves.Sheet = ESheet::Pine;
-		Leaves.FromLevel = 1;
-		Leaves.FromT = 0.55f;
-		Leaves.DeeperFromT = 0.3f;
-		Leaves.PuffRadius = FVector2f(95.f, 140.f);
-		Leaves.PuffFlat = 0.55f;
-		Leaves.PuffApart = 0.55f;
-		Leaves.PuffSpacing = 230.f;
-		Leaves.bFillCrown = false;
-		Leaves.bLeaderPuff = true;
-		Leaves.PuffCards = 12;
-		Leaves.Tint = FLinearColor(0.9f, 0.94f, 0.9f);
-		Leaves.Jitter = FLinearColor(0.06f, 0.07f, 0.06f);
-		Leaves.InnerShade = 0.6f;
-		Leaves.VolumeNormals = 0.5f;
-		Leaves.LodShare = { 1.f, 0.55f, 0.28f, 0.12f };
-		Leaves.LodGrow = { 1.f, 1.3f, 1.8f, 2.6f };
-		Species.BarkTint = FLinearColor(0.56f, 0.43f, 0.35f);
+		Leaves.bClosedCrown = false;
+		Leaves.TasselLift = 0.6f;
+		Leaves.CardSize = FVector2f(78.f, 104.f);
+		Leaves.Spacing = 32.f;
+		Leaves.Droop = 0.06f;
+		Leaves.Tint = FLinearColor(0.64f, 0.72f, 0.74f);
+		Leaves.Jitter = FLinearColor(0.05f, 0.08f, 0.05f);
+		Leaves.InnerShade = 0.58f;
+		Species.BarkTint = FLinearColor(0.68f, 0.48f, 0.36f);
+		Species.CrownBarkShade = 1.f;
 		return Species;
 	}
 
 	/**
-	 * The snag: a dead tree about 9 m high standing in the open and at the woods' edges, its bark long gone to weathered
-	 * grey wood, its top broken off, a few bare limbs broken short and a twig or two on them. No leaves.
+	 * The snag: a dead tree about 15 m high standing in the open and at the woods' edges, its bark long gone to dark
+	 * weathered grey wood, its top broken off, its limbs broken short or still long, thin twigs drooping from them. No
+	 * leaves.
 	 */
 	FSpecies Snag()
 	{
 		FSpecies Species;
 		Species.Seed = 53;
 		Species.bExcurrent = true;
-		Species.TrunkHeight = 880.f;
-		Species.TrunkRadius = 24.f;
+		Species.TrunkHeight = 1500.f;
+		Species.TrunkRadius = 33.f;
 		// Snapped off, not tapering to a point: the end is closed by AddBrokenEnd.
 		Species.TrunkTip = 0.5f;
 		Species.Lean = 0.05f;
@@ -3393,19 +3400,20 @@ namespace IronveilMapTreesDetail
 		Species.FlareLobes = 5;
 		Species.FlareHeight = 80.f;
 		Species.Bumpy = 0.08f;
-		Species.Envelope.Bottom = 300.f;
-		Species.Envelope.Top = 900.f;
-		Species.Envelope.Radius = 280.f;
+		Species.Envelope.Bottom = 450.f;
+		Species.Envelope.Top = 1520.f;
+		Species.Envelope.Radius = 380.f;
 		Species.Envelope.WidestAt = 0.4f;
 		Species.Envelope.Lumps = 0.2f;
 		Species.Envelope.Phase = 2.2f;
 		// Limbs only up to four fifths of the trunk, so its top stands bare as a snapped stump; some broken short, two or
 		// three still long, all ending blunt where they broke.
 		Species.Levels = {
-			Branching(8, { 0.35f, 0.8f }, { 55.f, 80.f }, { 0.3f, 1.f }, 0.3f, 0.45f, 0.8f, 0.1f, 0.3f, 0.1f, 0.12f),
-			Branching(2, { 0.4f, 0.9f }, { 30.f, 50.f }, { 0.4f, 0.6f }, 0.5f, 0.5f, 0.5f, 0.f, 0.2f, 0.f, 0.15f) };
+			Branching(13, { 0.3f, 0.82f }, { 55.f, 85.f }, { 0.3f, 1.f }, 0.3f, 0.42f, 0.8f, 0.1f, 0.3f, 0.1f, 0.12f),
+			Branching(4, { 0.3f, 0.95f }, { 35.f, 65.f }, { 0.4f, 0.7f }, 0.5f, 0.45f, 0.4f, -0.15f, 0.25f, 0.f, 0.15f),
+			Branching(3, { 0.3f, 1.f }, { 40.f, 80.f }, { 0.5f, 0.8f }, 0.5f, 0.4f, 0.3f, -0.35f, 0.2f, 0.f, 0.18f) };
 		Species.Bark = EBark::DeadWood;
-		Species.BarkTint = FLinearColor(0.95f, 0.92f, 0.86f);
+		Species.BarkTint = FLinearColor(0.58f, 0.57f, 0.55f);
 		Species.Wind = 0.f;
 		return Species;
 	}
@@ -3600,16 +3608,17 @@ namespace IronveilMapTreesDetail
 		const TArray<float> ShrubLODs = { 1.f, 0.05f, 0.02f };
 
 		// The great spreading tree in two sizes with different limbs, and the island's one giant by the bazaar.
-		Tree(EMapMesh::TreeRain, TEXT("SM_BD_CanopyTree"), Canopy(0.5f, 2), TrunkShape(33.f, 270.f), TreeLODs);
-		Tree(EMapMesh::TreeRain2, TEXT("SM_BD_CanopyTree2"), Canopy(0.44f, 6), TrunkShape(29.f, 260.f), TreeLODs);
-		Tree(EMapMesh::Banyan, TEXT("SM_BD_GreatTree"), Canopy(0.54f, 9, 1.25f), TrunkShape(37.f, 280.f), TreeLODs);
+		// Full grown, 11 to 12 m, as the reference's autumn broadleaves stand (2026-12-21; they were 7 m).
+		Tree(EMapMesh::TreeRain, TEXT("SM_BD_CanopyTree"), Canopy(0.85f, 2), TrunkShape(52.f, 400.f), TreeLODs);
+		Tree(EMapMesh::TreeRain2, TEXT("SM_BD_CanopyTree2"), Canopy(0.75f, 6), TrunkShape(46.f, 380.f), TreeLODs);
+		Tree(EMapMesh::Banyan, TEXT("SM_BD_GreatTree"), Canopy(0.9f, 9, 1.25f), TrunkShape(56.f, 420.f), TreeLODs);
 		// The upright tree in two sizes.
-		Tree(EMapMesh::TreeBroad, TEXT("SM_BD_ShadeTree"), Shade(0.5f, 11), TrunkShape(20.f, 270.f), TreeLODs);
-		FSpecies YoungUpright = Shade(0.42f, 14);
+		Tree(EMapMesh::TreeBroad, TEXT("SM_BD_ShadeTree"), Shade(0.85f, 11), TrunkShape(30.f, 420.f), TreeLODs);
+		FSpecies YoungUpright = Shade(0.7f, 14);
 		YoungUpright.Leaves.Sheet = ESheet::Autumn;
 		// A mass on the leader too: without it the young crown parts into two lobes over a notch (heart-shaped).
 		YoungUpright.Leaves.bLeaderPuff = true;
-		Tree(EMapMesh::TreeBroad2, TEXT("SM_BD_ShadeTree2"), YoungUpright, TrunkShape(17.f, 255.f), TreeLODs);
+		Tree(EMapMesh::TreeBroad2, TEXT("SM_BD_ShadeTree2"), YoungUpright, TrunkShape(25.f, 380.f), TreeLODs);
 		// The pine, the slim pale tree and the small bushy tree.
 		Tree(EMapMesh::Pine, TEXT("SM_BD_Pine"), Pine(), TrunkShape(22.f, 480.f), TreeLODs);
 		Tree(EMapMesh::TreeBroad3, TEXT("SM_BD_Birch"), Birch(), TrunkShape(13.f, 420.f), TreeLODs);
@@ -3617,7 +3626,7 @@ namespace IronveilMapTreesDetail
 		// The temperate woods' tall conifers, and the dead snag grown bare: its skeleton alone, so no limb is hidden as a
 		// leafless twig would be.
 		Tree(EMapMesh::Fir, TEXT("SM_BD_Fir"), Fir(), TrunkShape(30.f, 520.f), TreeLODs);
-		Tree(EMapMesh::TallPine, TEXT("SM_BD_TallPine"), TallPine(), TrunkShape(26.f, 980.f), TreeLODs);
+		Tree(EMapMesh::TallPine, TEXT("SM_BD_TallPine"), TallPine(), TrunkShape(28.f, 720.f), TreeLODs);
 		{
 			const FSpecies Dead = Snag();
 			FPlan Bare;
@@ -3640,7 +3649,7 @@ namespace IronveilMapTreesDetail
 						AddBrokenEnd(Mesh, Stem, Sides, Bare.BarkTint * Stem.Tint, 53 + Index);
 					}
 				}
-			}, TrunkShape(23.f, 700.f), TreeLODs, false);
+			}, TrunkShape(31.f, 1100.f), TreeLODs, false);
 		}
 		// The mangrove in two growths, and the roots laid on the mud round each.
 		const FSpecies ThreeStemmed = Mangrove(61, 3);
@@ -3744,21 +3753,21 @@ double IronveilMapFoliage::CrownRadius(EMapMesh Kind)
 {
 	switch (Kind)
 	{
-	case EMapMesh::TreeBroad:
+	case EMapMesh::TreeBroad: return 5.3;
 	case EMapMesh::Maple: return 3.5;
-	case EMapMesh::TreeBroad2: return 3.3;
+	case EMapMesh::TreeBroad2: return 5.0;
 	case EMapMesh::TreeBroad3: return 2.0;
 	case EMapMesh::TreeColumn2: return 2.5;
 	case EMapMesh::Mangrove:
 	case EMapMesh::Mangrove2: return 2.6;
-	case EMapMesh::TreeRain:
+	case EMapMesh::TreeRain: return 7.5;
 	case EMapMesh::Cherry: return 4.4;
-	case EMapMesh::TreeRain2: return 4.1;
-	case EMapMesh::Banyan: return 5.8;
+	case EMapMesh::TreeRain2: return 6.7;
+	case EMapMesh::Banyan: return 9.4;
 	case EMapMesh::Pine: return 2.5;
-	case EMapMesh::Fir: return 3.4;
+	case EMapMesh::Fir: return 3.6;
 	case EMapMesh::TallPine: return 4.1;
-	case EMapMesh::Snag: return 2.0;
+	case EMapMesh::Snag: return 3.5;
 	case EMapMesh::Palm:
 	case EMapMesh::Palm2: return 3.0;
 	case EMapMesh::Bamboo: return 4.9;
