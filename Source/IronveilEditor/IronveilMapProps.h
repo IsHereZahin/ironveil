@@ -31,4 +31,12 @@ namespace IronveilMapProps
 	inline constexpr float TinSheetWidth = 90.f;
 	inline constexpr float TinSheetLength = 240.f;
 	inline constexpr float TinSheetLift = 2.2f;
+
+	/** How high the gravel heap (EMapMesh::GravelHeap) stands at scale 1 (cm), 1 m round its foot: scale Z by height over this. */
+	inline constexpr float GravelHeapHeight = 57.f;
+
+	/** The stone crusher's hopper (EMapMesh::Hopper): half the width of its mouth and of its rim, and its height (cm). */
+	inline constexpr float HopperMouth = 120.f;
+	inline constexpr float HopperRim = 280.f;
+	inline constexpr float HopperRise = 240.f;
 }

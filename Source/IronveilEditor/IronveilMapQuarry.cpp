@@ -5,6 +5,7 @@
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
+#include "IronveilMapProps.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of
 // the same names in their anonymous namespaces.
@@ -36,47 +37,147 @@ namespace IronveilMapQuarryDetail
 		return Kit.Geography.HeightAt(FGeo::FromWorld2D(FVector2D(World))) - Frame.World(FVector::ZeroVector).Z;
 	}
 
-	/** A gravel heap: stacked rings of earth, wide at the foot, rounded on top. */
+	/** A gravel heap (EMapMesh::GravelHeap) Radius round its foot and Height high, sunk a little so its toe meets the ground; turned by where it stands. */
 	void Heap(FIronveilMapKit& Kit, const FVector& Base, float Radius, float Height)
 	{
-		constexpr int32 Rings = 5;
-		for (int32 Ring = 0; Ring < Rings; ++Ring)
+		const float Turn = FMath::Frac(FMath::Abs(Base.X * 0.0013f + Base.Y * 0.0007f)) * 360.f;
+		Kit.Mesh(EMapMesh::GravelHeap, FTransform(FRotator(0.f, Turn, 0.f), Base - FVector(0.f, 0.f, 8.f), FVector(Radius / 100.f, Radius / 100.f, Height / IronveilMapProps::GravelHeapHeight)),
+			EMapCollision::Block, EMapCull::Building);
+	}
+
+	/**
+	 * A conveyor from A to B (frame-local, the belt's line): a steel truss of two chords a side with diagonals between
+	 * them, the belt on its idlers on top and its return rollers underneath, a drum at each end and an A-frame of legs to
+	 * the floor every 5 m or so; Load, when set, is the gravel riding on the belt.
+	 */
+	void Conveyor(FIronveilMapKit& Kit, const FMapFrame& Frame, const FVector& A, const FVector& B, float Width, const EMapSurface* Load)
+	{
+		const FVector Span = B - A;
+		const float Length = Span.Size();
+		const FVector Along = Span / Length;
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Along).GetSafeNormal();
+		const FVector Down = FVector::CrossProduct(Side, Along);
+		constexpr float Depth = 60.f;
+		for (const float S : { -1.f, 1.f })
 		{
-			const float T = static_cast<float>(Ring) / Rings;
-			Kit.Cylinder(EMapSurface::Earth, Base + FVector(0.f, 0.f, Height * (T + 0.5f / Rings) - 10.f), Radius * 2.f * (1.f - T * 0.85f), Height / Rings + 20.f, FQuat::Identity,
-				EMapCollision::Block, EMapCull::Prop);
+			const FVector Edge = Side * S * Width * 0.5f;
+			Beam(Kit, Frame, EMapSurface::RustDark, A + Edge, B + Edge, 8.f, 22.f, EMapCollision::Block, EMapCull::Building);
+			Beam(Kit, Frame, EMapSurface::RustDark, A + Edge + Down * Depth, B + Edge + Down * Depth, 8.f, 12.f, EMapCollision::None, EMapCull::Prop);
+			const int32 Panels = FMath::Max(2, FMath::RoundToInt(Length / 150.f));
+			for (int32 Panel = 0; Panel < Panels; ++Panel)
+			{
+				const FVector From = A + Along * (Length * Panel / Panels) + Edge + (Panel % 2 ? Down * Depth : FVector::ZeroVector);
+				const FVector To = A + Along * (Length * (Panel + 1) / Panels) + Edge + (Panel % 2 ? FVector::ZeroVector : Down * Depth);
+				Beam(Kit, Frame, EMapSurface::RustDark, From, To, 6.f, 6.f, EMapCollision::None, EMapCull::Small);
+			}
+		}
+		// The belt, troughed over its idlers, and the rollers it comes back on.
+		const FQuat Lay = FRotationMatrix::MakeFromXY(Along, Side).ToQuat();
+		Kit.Box(Frame, EMapSurface::PaintBlack, (A + B) * 0.5f - Down * 14.f, FVector(Length, Width - 18.f, 4.f), Lay, EMapCollision::None, EMapCull::Prop);
+		if (Load)
+		{
+			Kit.Box(Frame, *Load, (A + B) * 0.5f - Down * 18.f, FVector(Length * 0.94f, Width * 0.45f, 6.f), Lay, EMapCollision::None, EMapCull::Small);
+		}
+		const FQuat AcrossBelt = Frame.Rotation(FQuat::FindBetweenNormals(FVector::UpVector, Side));
+		for (float At = 60.f; At < Length - 30.f; At += 240.f)
+		{
+			Kit.Cylinder(EMapSurface::Metal, Frame.World(A + Along * At + Down * (Depth - 12.f)), 12.f, Width - 14.f, AcrossBelt, EMapCollision::None, EMapCull::Small);
+		}
+		for (const FVector& End : { A, B })
+		{
+			Kit.Cylinder(EMapSurface::Metal, Frame.World(End - Down * 4.f), 44.f, Width - 10.f, AcrossBelt, EMapCollision::None, EMapCull::Prop);
+		}
+		// Legs: an A-frame to the floor wherever the truss is over 1.5 m up, every 5 m or so.
+		for (float At = 250.f; At < Length - 150.f; At += 500.f)
+		{
+			const FVector Point = A + Along * At + Down * Depth;
+			if (Point.Z < 150.f)
+			{
+				continue;
+			}
+			for (const float S : { -1.f, 1.f })
+			{
+				Beam(Kit, Frame, EMapSurface::RustDark, Point + Side * S * Width * 0.5f, FVector(Point.X, Point.Y, 0.f) + Side * S * (Width * 0.5f + 40.f), 12.f, 12.f,
+					EMapCollision::Block, EMapCull::Prop);
+			}
 		}
 	}
 
 	/**
-	 * The crusher: a hopper on four legs over the crushing box, a conveyor climbing to it from the floor, another
-	 * carrying gravel out to its heap.
+	 * The crusher: a jaw crusher on a braced steel tower under its hopper, a platform with railings round the hopper's
+	 * mouth, a truss conveyor climbing to it from the floor and another carrying gravel out to its heap. Since the
+	 * 2026-12-21 look-and-feel audit modelled to read as plant: the crusher's body with its two flywheels and the motor
+	 * driving them through a belt guard, the hopper a flaring funnel of plate, the conveyors trusses with rollers, and
+	 * conical heaps at gravel's angle of repose.
 	 */
 	void Crusher(FIronveilMapKit& Kit, const FMapFrame& Frame)
 	{
 		constexpr float Top = 650.f;
-		for (const FVector2D& Leg : { FVector2D(-220.f, -220.f), FVector2D(220.f, -220.f), FVector2D(-220.f, 220.f), FVector2D(220.f, 220.f) })
+		constexpr float Leg = 260.f;
+		// The tower: four legs, ties round it at two heights, and crossed braces on its two closed sides.
+		for (const FVector2D& Corner : { FVector2D(-Leg, -Leg), FVector2D(Leg, -Leg), FVector2D(-Leg, Leg), FVector2D(Leg, Leg) })
 		{
-			Kit.Box(Frame, EMapSurface::RustDark, FVector(Leg.X, Leg.Y, Top * 0.5f), FVector(36.f, 36.f, Top), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
+			Kit.Box(Frame, EMapSurface::RustDark, FVector(Corner.X, Corner.Y, Top * 0.5f), FVector(30.f, 30.f, Top), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
 		}
-		for (const float Z : { 200.f, 430.f })
+		for (const float Z : { 180.f, 430.f })
 		{
-			Kit.Box(Frame, EMapSurface::RustDark, FVector(0.f, -220.f, Z), FVector(470.f, 20.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-			Kit.Box(Frame, EMapSurface::RustDark, FVector(0.f, 220.f, Z), FVector(470.f, 20.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			for (const float S : { -1.f, 1.f })
+			{
+				Kit.Box(Frame, EMapSurface::RustDark, FVector(0.f, S * Leg, Z), FVector(Leg * 2.f, 14.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::RustDark, FVector(S * Leg, 0.f, Z), FVector(14.f, Leg * 2.f, 20.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			}
 		}
-		Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, 0.f, 230.f), FVector(300.f, 300.f, 220.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
-		// The hopper: a box flaring out on top.
-		Kit.Box(Frame, EMapSurface::Rust, FVector(0.f, 0.f, Top + 110.f), FVector(520.f, 520.f, 220.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
-		// The conveyors: belts on frames, one up to the hopper, one out to the heap.
-		Beam(Kit, Frame, EMapSurface::PaintBlack, FVector(-1700.f, 0.f, 90.f), FVector(-260.f, 0.f, Top + 200.f), 90.f, 25.f, EMapCollision::Block, EMapCull::Building);
-		Beam(Kit, Frame, EMapSurface::PaintBlack, FVector(160.f, 0.f, 200.f), FVector(1500.f, 0.f, 560.f), 80.f, 25.f, EMapCollision::Block, EMapCull::Building);
-		for (const float X : { -1300.f, -800.f })
+		for (const float S : { -1.f, 1.f })
 		{
-			const float Z = FMath::GetMappedRangeValueClamped(FVector2f(-1700.f, -260.f), FVector2f(90.f, Top + 200.f), X);
-			Kit.Box(Frame, EMapSurface::RustDark, FVector(X, 0.f, Z * 0.5f), FVector(16.f, 70.f, Z), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			Beam(Kit, Frame, EMapSurface::RustDark, FVector(-Leg, S * Leg, 430.f), FVector(Leg, S * Leg, Top), 8.f, 8.f, EMapCollision::None, EMapCull::Small);
+			Beam(Kit, Frame, EMapSurface::RustDark, FVector(Leg, S * Leg, 430.f), FVector(-Leg, S * Leg, Top), 8.f, 8.f, EMapCollision::None, EMapCull::Small);
 		}
-		Kit.Box(Frame, EMapSurface::RustDark, FVector(900.f, 0.f, 210.f), FVector(16.f, 70.f, 420.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		Heap(Kit, Frame.World(FVector(1700.f, 0.f, -20.f)), 520.f, 520.f);
+		// The jaw crusher on its beams: the body, a flywheel each side, the motor and its belt guard.
+		Kit.Box(Frame, EMapSurface::RustDark, FVector(0.f, 0.f, 180.f), FVector(330.f, 330.f, 24.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Box(Frame, EMapSurface::CraneYellow, FVector(0.f, 0.f, 300.f), FVector(240.f, 200.f, 220.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
+		Kit.Box(Frame, EMapSurface::CraneYellow, FVector(-90.f, 0.f, 430.f), FVector(60.f, 200.f, 40.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		const FQuat AxleAcross = Frame.Rotation(FQuat(FVector::ForwardVector, UE_HALF_PI));
+		for (const float S : { -1.f, 1.f })
+		{
+			Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(-30.f, S * 125.f, 340.f)), 170.f, 22.f, AxleAcross, EMapCollision::Block, EMapCull::Prop);
+			Kit.Cylinder(EMapSurface::Metal, Frame.World(FVector(-30.f, S * 140.f, 340.f)), 40.f, 12.f, AxleAcross, EMapCollision::None, EMapCull::Small);
+		}
+		Kit.Box(Frame, EMapSurface::PaintGreen, FVector(110.f, 190.f, 245.f), FVector(110.f, 70.f, 70.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Beam(Kit, Frame, EMapSurface::CraneYellow, FVector(150.f, 150.f, 250.f), FVector(-30.f, 150.f, 340.f), 14.f, 50.f, EMapCollision::None, EMapCull::Prop);
+		// The hopper (a funnel of plate flaring from the crusher's mouth to a rim 5.6 m square) on the platform.
+		constexpr float Mouth = IronveilMapProps::HopperMouth;
+		constexpr float Rim = IronveilMapProps::HopperRim;
+		constexpr float Rise = IronveilMapProps::HopperRise;
+		Kit.Mesh(EMapMesh::Hopper, FTransform(Frame.Rotation(), Frame.World(FVector(0.f, 0.f, Top))), EMapCollision::Block, EMapCull::Building);
+		// The chute from the hopper's mouth down into the crusher's jaws.
+		Kit.Box(Frame, EMapSurface::Rust, FVector(0.f, 0.f, 545.f), FVector(220.f, 200.f, 190.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		// The platform at the hopper's foot, its railing on three sides, open where the feed conveyor arrives.
+		Slab(Kit, Frame, EMapSurface::Galvanised, FVector2D(-Leg - 60.f, -Leg - 60.f), FVector2D(Leg + 60.f, Leg + 60.f), Top, FBox2D(FVector2D(-Mouth, -Mouth), FVector2D(Mouth, Mouth)), 10.f);
+		const float Edge = Leg + 55.f;
+		// Each railing as the middle of its line and whether it runs along Y.
+		const TPair<FVector2D, bool> Railings[] = { { FVector2D(Edge, 0.f), true }, { FVector2D(0.f, Edge), false }, { FVector2D(0.f, -Edge), false } };
+		for (const TPair<FVector2D, bool>& Railing : Railings)
+		{
+			const FVector2D& Middle = Railing.Key;
+			const bool bAlongY = Railing.Value;
+			const FVector Size = bAlongY ? FVector(5.f, Edge * 2.f, 5.f) : FVector(Edge * 2.f, 5.f, 5.f);
+			for (const float Z : { 55.f, 105.f })
+			{
+				Kit.Box(Frame, EMapSurface::Galvanised, FVector(Middle.X, Middle.Y, Top + Z), Size, FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			}
+			for (const float At : { -1.f, -0.33f, 0.33f, 1.f })
+			{
+				const FVector Post = bAlongY ? FVector(Middle.X, At * Edge, Top + 52.f) : FVector(At * Edge, Middle.Y, Top + 52.f);
+				Kit.Box(Frame, EMapSurface::Galvanised, Post, FVector(5.f, 5.f, 105.f), FQuat::Identity, EMapCollision::Block, EMapCull::Small);
+			}
+		}
+		// The conveyors: one up to the hopper's rim from the floor, one out from under the crusher to the heap.
+		Conveyor(Kit, Frame, FVector(-1700.f, 0.f, 90.f), FVector(-Rim - 40.f, 0.f, Top + Rise + 20.f), 100.f, nullptr);
+		const EMapSurface Gravel = EMapSurface::Gravel;
+		Conveyor(Kit, Frame, FVector(150.f, 0.f, 110.f), FVector(1450.f, 0.f, 500.f), 90.f, &Gravel);
+		// Its heaps at gravel's angle of repose (the heap's own 33 degrees, kept by scaling height with radius).
+		Heap(Kit, Frame.World(FVector(1700.f, 0.f, 0.f)), 520.f, 520.f * 0.57f);
+		Heap(Kit, Frame.World(FVector(1150.f, -480.f, 0.f)), 240.f, 240.f * 0.57f);
 	}
 }
 
@@ -174,5 +275,5 @@ void IronveilMapQuarry::AddShowcaseItems(FIronveilShowcaseList& Out)
 	using namespace IronveilMapQuarryDetail;
 	auto Frame = [](const FIronveilMapKit& Kit, const FVector2D& Center) { return FMapFrame(Kit.Geography.GroundAt(Center), IronveilMapShowcase::FaceWalk); };
 	Out.Add({ TEXT("Landmarks"), TEXT("Stone crusher and conveyors"), FVector2D(24.0, 12.0), [Frame](FIronveilMapKit& Kit, const FVector2D& Center) { Crusher(Kit, Frame(Kit, Center)); } });
-	Out.Add({ TEXT("Rocks"), TEXT("Gravel heap"), FVector2D(10.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Heap(Kit, Kit.Geography.GroundAt(Center), 450.f, 300.f); } });
+	Out.Add({ TEXT("Rocks"), TEXT("Gravel heap"), FVector2D(10.0, 10.0), [](FIronveilMapKit& Kit, const FVector2D& Center) { Heap(Kit, Kit.Geography.GroundAt(Center), 450.f, 450.f * 0.57f); } });
 }

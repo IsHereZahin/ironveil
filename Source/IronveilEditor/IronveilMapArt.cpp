@@ -499,6 +499,84 @@ namespace
 	}
 
 	/**
+	 * 1 m: a pool's glazed tiles, 12.5 cm square (eight to the metre), each its own shade between white and the palest
+	 * aqua, the glaze swelling a little toward each tile's middle, in pale grey grout; a few tiles dulled where the glaze
+	 * has gone, and faint blotches where the water dried. Drawn near white: a look tints it (pale for a pool's lining,
+	 * deep blue for the band at its water line).
+	 */
+	FLinearColor PoolTilesPixel(float U, float V)
+	{
+		constexpr int32 Count = 8;
+		const float X = U * Count;
+		const float Y = V * Count;
+		const int32 TileX = FMath::FloorToInt(X);
+		const int32 TileY = FMath::FloorToInt(Y);
+		const float InX = X - TileX;
+		const float InY = Y - TileY;
+		const float Edge = FMath::Min(FMath::Min(InX, 1.f - InX), FMath::Min(InY, 1.f - InY));
+		const float Grain = TileNoise(U * 256.f, V * 256.f, 256, 191);
+		const float Grout = 1.f - FMath::SmoothStep(0.018f, 0.04f, Edge);
+		const float Pillow = FMath::SmoothStep(0.04f, 0.22f, Edge);
+		const float Tone = Hash2(TileX, TileY, 192);
+		const float Dull = FMath::SmoothStep(0.92f, 0.95f, Hash2(TileX, TileY, 193));
+		const float Blotch = FMath::SmoothStep(0.55f, 0.8f, TileFbm(U, V, 4, 3, 194));
+		FLinearColor Glaze = Mix(FLinearColor(0.93f, 0.95f, 0.95f), FLinearColor(0.83f, 0.9f, 0.92f), Tone);
+		Glaze = Mix(Glaze, FLinearColor(0.74f, 0.74f, 0.7f), Dull * 0.7f);
+		Glaze = Glaze * (0.9f + 0.06f * Pillow + 0.04f * Grain) * (1.f - 0.12f * Blotch);
+		const FLinearColor Joint = FLinearColor(0.6f, 0.6f, 0.57f) * (0.85f + 0.3f * Grain) * (1.f - 0.25f * Blotch);
+		return Mix(Glaze, Joint, Grout);
+	}
+
+	/**
+	 * 1 m: fallen leaves over damp dark earth, four layers deep: broad leaves 5 to 10 cm long in the autumn trees' colours
+	 * (orange, red, gold, and brown going dark as they rot), each a pointed oval turned its own way with a paler midrib,
+	 * cupped so its middle catches the light; each layer over the one below it, the lowest the darkest.
+	 */
+	FLinearColor LeafLitterPixel(float U, float V)
+	{
+		const FLinearColor Colours[] = { FLinearColor(0.66f, 0.28f, 0.07f), FLinearColor(0.56f, 0.13f, 0.05f), FLinearColor(0.7f, 0.5f, 0.12f),
+			FLinearColor(0.44f, 0.26f, 0.1f), FLinearColor(0.3f, 0.19f, 0.09f) };
+		const float Grain = TileNoise(U * 256.f, V * 256.f, 256, 201);
+		FLinearColor Color = FLinearColor(0.13f, 0.1f, 0.07f) * (0.8f + 0.4f * Grain);
+		for (int32 Layer = 0; Layer < 4; ++Layer)
+		{
+			// A leaf to each cell of the layer, its middle anywhere in it; a leaf from a neighbouring cell may reach over.
+			const int32 Cells = 12 + Layer * 3;
+			const float X = U * Cells;
+			const float Y = V * Cells;
+			const int32 CX = FMath::FloorToInt(X);
+			const int32 CY = FMath::FloorToInt(Y);
+			for (int32 DY = -1; DY <= 1; ++DY)
+			{
+				for (int32 DX = -1; DX <= 1; ++DX)
+				{
+					// The cell's key wraps round the tile, so the leaves meet across its edges.
+					const int32 KX = ((CX + DX) % Cells + Cells) % Cells;
+					const int32 KY = ((CY + DY) % Cells + Cells) % Cells;
+					const int32 Seed = 202 + Layer * 16;
+					const float AlongX = X - (CX + DX + 0.15f + 0.7f * Hash2(KX, KY, Seed));
+					const float AlongY = Y - (CY + DY + 0.15f + 0.7f * Hash2(KX, KY, Seed + 1));
+					const float Angle = 2.f * PI * Hash2(KX, KY, Seed + 2);
+					const float Length = (0.3f + 0.3f * Hash2(KX, KY, Seed + 3)) * Cells / 12.f;
+					const float Width = Length * (0.5f + 0.2f * Hash2(KX, KY, Seed + 4));
+					const float A = AlongX * FMath::Cos(Angle) + AlongY * FMath::Sin(Angle);
+					const float B = -AlongX * FMath::Sin(Angle) + AlongY * FMath::Cos(Angle);
+					// Narrowing toward its tip (+A).
+					const float Taper = 1.f - 0.4f * FMath::Clamp(A / Length, 0.f, 1.f);
+					const float Inside = FMath::Square(A / Length) + FMath::Square(B / (Width * Taper));
+					if (Inside < 1.f)
+					{
+						const FLinearColor Leaf = Colours[FMath::Min(4, FMath::FloorToInt(5.f * Hash2(KX, KY, Seed + 5)))];
+						const float Rib = (FMath::Abs(B) < 0.06f * Width && A < 0.9f * Length) ? 1.25f : 1.f;
+						Color = Leaf * Rib * (0.75f + 0.1f * Layer) * (0.85f + 0.25f * (1.f - Inside)) * (0.9f + 0.2f * Grain);
+					}
+				}
+			}
+		}
+		return Color;
+	}
+
+	/**
 	 * 1 m: terrazzo, the polished floor of town flats and offices: marble chips of white, grey, black and rust in a warm
 	 * grey cement, a brass dividing strip along the tile's edges (a metre grid).
 	 */
@@ -2027,6 +2105,8 @@ namespace
 		case EMapSurface::TinGrey:
 		case EMapSurface::Shutter:
 		case EMapSurface::PaintWhite:
+		case EMapSurface::PoolTile:
+		case EMapSurface::PoolTileBlue:
 			return 0.5f;
 		case EMapSurface::BoardGrey:
 		case EMapSurface::BoardRed:
@@ -3073,7 +3153,9 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* Shutter = SaveTexture(TEXT("T_BD_Shutter"), Size, Draw(Size, ShutterPixel), true, false, true);
 	UTexture2D* WeatheredWood = SaveTexture(TEXT("T_BD_WeatheredWood"), Size, Draw(Size, WeatheredWoodPixel), true, false, true);
 	UTexture2D* Cladding = SaveTexture(TEXT("T_BD_Cladding"), Size, Draw(Size, CladdingPixel), true, false, true);
-	if (!Shutter || !WeatheredWood || !Cladding)
+	UTexture2D* PoolTiles = SaveTexture(TEXT("T_BD_PoolTiles"), Size, Draw(Size, PoolTilesPixel), true, false, true);
+	UTexture2D* LeafLitter = SaveTexture(TEXT("T_BD_LeafLitter"), Size, Draw(Size, LeafLitterPixel), true, false, true);
+	if (!Shutter || !WeatheredWood || !Cladding || !PoolTiles || !LeafLitter)
 	{
 		return false;
 	}
@@ -3109,6 +3191,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	BumpsOf.Add(MudPlaster, Relief(TEXT("T_BD_MudPlasterNormal"), MudPlasterPixel, 200.f, 0.6f));
 	BumpsOf.Add(Pavers, Relief(TEXT("T_BD_PaversNormal"), PaversPixel, 160.f, 0.6f));
 	BumpsOf.Add(WeatheredWood, Relief(TEXT("T_BD_WeatheredWoodNormal"), WeatheredWoodPixel, 120.f, 0.4f));
+	BumpsOf.Add(PoolTiles, Relief(TEXT("T_BD_PoolTilesNormal"), PoolTilesPixel, 100.f, 0.25f));
+	BumpsOf.Add(LeafLitter, Relief(TEXT("T_BD_LeafLitterNormal"), LeafLitterPixel, 100.f, 0.6f));
 	BumpsOf.Add(Asphalt, AsphaltBumps);
 	// The weathered concrete photograph has no normal map of its own: the poured one's pores and pits stand in.
 	UTexture2D* PouredBumps = Photo(TEXT("T_Concrete_Poured_N"), TEXT("T_BD_Photo_ConcreteNormal"), 512, true, nullptr);
@@ -3222,6 +3306,12 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CarRed, TEXT("CarRed"), Concrete, FLinearColor(0.4f, 0.045f, 0.035f), 200.f, 0.35f, 0.f },
 		{ EMapSurface::CarBlue, TEXT("CarBlue"), Concrete, FLinearColor(0.06f, 0.13f, 0.3f), 200.f, 0.35f, 0.f },
 		{ EMapSurface::CarSilver, TEXT("CarSilver"), Concrete, FLinearColor(0.5f, 0.51f, 0.53f), 200.f, 0.3f, 0.f },
+		// Tipped gravel: the ground's gravel photo, washed out toward crushed stone's pale grey.
+		{ EMapSurface::Gravel, TEXT("Gravel"), Ground.Dirt, FLinearColor(0.72f, 0.7f, 0.66f), 300.f, 0.95f, 0.f },
+		// The drained pool's glazed tiles, short of full white as the plasters are, and its drifted leaves.
+		{ EMapSurface::PoolTile, TEXT("PoolTile"), PoolTiles, FLinearColor(0.76f, 0.83f, 0.85f), 100.f, 0.3f, 0.f },
+		{ EMapSurface::PoolTileBlue, TEXT("PoolTileBlue"), PoolTiles, FLinearColor(0.13f, 0.25f, 0.42f), 100.f, 0.3f, 0.f },
+		{ EMapSurface::LeafLitter, TEXT("LeafLitter"), LeafLitter, FLinearColor::White, 100.f, 0.9f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	UMaterial* Glass = MakeGlassMaterial();

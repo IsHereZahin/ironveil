@@ -5,6 +5,7 @@
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
+#include "IronveilMapProps.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of
 // the same names in their anonymous namespaces.
@@ -104,33 +105,101 @@ namespace IronveilMapResortDetail
 	}
 
 	/**
-	 * The drained pool on its deck: a concrete deck a metre high with the pool sunk in its middle, steps up on to the
+	 * The drained pool on its deck: a pale concrete deck a metre high with the pool sunk in its middle, steps up on to the
 	 * deck from the beach and from the hotel, steps down into the pool's shallow end. Cover to fight from, in and out.
+	 * Since the 2026-12-21 look-and-feel audit the pool reads as one: lined with pale glazed tiles under a stone coping,
+	 * a band of deep blue tiles and a grey-green tide mark where the water stood, a steel ladder at the deep end, its drain,
+	 * and leaves drifted into the deep end's corners.
 	 */
 	void Pool(FIronveilMapKit& Kit, const FVector2D& P, FRandomStream& Random)
 	{
-		// Local X runs north along the beach, local Y east toward the hotel.
+		// Local X runs north along the beach, local Y east toward the hotel; the deep end is the south (-X) one.
 		float Lowest = 0.f;
 		const float Highest = GroundUnder(Kit, P, ToWest, 2600.f, 1500.f, Lowest);
 		const FVector2D World = FGeo::ToWorld2D(P);
 		const FMapFrame Frame(FVector(World.X, World.Y, Highest), ToWest);
 		constexpr float DeckHeight = 100.f;
-		const FBox2D PoolRect(FVector2D(-1000.f, -400.f), FVector2D(1000.f, 400.f));
-		Slab(Kit, Frame, EMapSurface::Concrete, FVector2D(-1300.f, -750.f), FVector2D(1300.f, 750.f), DeckHeight, PoolRect, DeckHeight + Highest - Lowest + 20.f);
-		Kit.Box(Frame, EMapSurface::PlasterBlue, FVector(0.f, 0.f, 2.f), FVector(2000.f, 800.f, 4.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-		// A line of dark tiles at the old water line, and the pool's coping.
-		Kit.Box(Frame, EMapSurface::PaintBlue, FVector(0.f, 0.f, DeckHeight + 2.f), FVector(2040.f, 840.f, 4.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		constexpr float HalfX = 1000.f;
+		constexpr float HalfY = 400.f;
+		const FBox2D PoolRect(FVector2D(-HalfX, -HalfY), FVector2D(HalfX, HalfY));
+		Slab(Kit, Frame, EMapSurface::Precast, FVector2D(-1300.f, -750.f), FVector2D(1300.f, 750.f), DeckHeight, PoolRect, DeckHeight + Highest - Lowest + 20.f);
+
+		// The tiled floor and the lining a few centimetres in front of the deck's cut faces, up under the coping.
+		constexpr float Floor = 4.f;
+		constexpr float Lining = 3.f;
+		Kit.Box(Frame, EMapSurface::PoolTile, FVector(0.f, 0.f, Floor * 0.5f), FVector(HalfX * 2.f, HalfY * 2.f, Floor), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		// Each wall as (its middle's offset along X, along Y, its length, whether it runs along X).
+		struct FPoolWall { float X; float Y; float Length; bool bAlongX; };
+		const FPoolWall Walls[] = { { 0.f, -HalfY, HalfX * 2.f, true }, { 0.f, HalfY, HalfX * 2.f, true }, { -HalfX, 0.f, HalfY * 2.f - 2.f * Lining, false },
+			{ HalfX, 0.f, HalfY * 2.f - 2.f * Lining, false } };
+		// A layer of the lining's face Proud of the deck's cut face (cm) and Thick, from Z0 for Height.
+		const auto Facing = [&](const FPoolWall& Wall, EMapSurface Look, float Proud, float Thick, float Z0, float Height, EMapCollision Collision, EMapCull Cull)
+		{
+			const float In = Proud - Thick * 0.5f;
+			const FVector Middle = Wall.bAlongX ? FVector(Wall.X, Wall.Y - FMath::Sign(Wall.Y) * In, Z0 + Height * 0.5f)
+												: FVector(Wall.X - FMath::Sign(Wall.X) * In, Wall.Y, Z0 + Height * 0.5f);
+			const FVector Size = Wall.bAlongX ? FVector(Wall.Length, Thick, Height) : FVector(Thick, Wall.Length, Height);
+			Kit.Box(Frame, Look, Middle, Size, FQuat::Identity, Collision, Cull);
+		};
+		constexpr float BandTop = DeckHeight - 16.f;
+		for (const FPoolWall& Wall : Walls)
+		{
+			Facing(Wall, EMapSurface::PoolTile, Lining, Lining, Floor, DeckHeight - Floor, EMapCollision::None, EMapCull::Prop);
+			// A row of deep blue tiles at the water line, and under it the grey-green mark the water left.
+			Facing(Wall, EMapSurface::PoolTileBlue, Lining + 1.f, 1.f, BandTop - 12.f, 12.f, EMapCollision::None, EMapCull::Small);
+			Facing(Wall, EMapSurface::ConcreteTidal, Lining + 0.5f, 0.5f, BandTop - 20.f, 8.f, EMapCollision::None, EMapCull::Small);
+		}
+		// The coping: stone slabs round the edge, overhanging the pool a little.
+		constexpr float CopingWidth = 36.f;
+		constexpr float CopingHeight = 7.f;
+		constexpr float Overhang = 4.f;
+		const float CopingMiddle = CopingWidth * 0.5f - Overhang;
+		for (const float Side : { -1.f, 1.f })
+		{
+			Kit.Box(Frame, EMapSurface::Stone, FVector(0.f, Side * (HalfY + CopingMiddle), DeckHeight + CopingHeight * 0.5f),
+				FVector(HalfX * 2.f + 2.f * (CopingWidth - Overhang), CopingWidth, CopingHeight), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::Stone, FVector(Side * (HalfX + CopingMiddle), 0.f, DeckHeight + CopingHeight * 0.5f),
+				FVector(CopingWidth, HalfY * 2.f - 2.f * Overhang, CopingHeight), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		}
+
 		constexpr float StepRiser = 17.f;
 		constexpr float StepTread = 30.f;
 		const float Run = StairRun(DeckHeight, StepRiser, StepTread);
-		// Into the shallow end: along the pool's north wall.
-		Stairs(Kit, Frame.Child(FVector(1000.f - Run, 0.f, 0.f), 0.f), FVector::ZeroVector, DeckHeight, 300.f, EMapSurface::Concrete, StepRiser, StepTread);
+		// Into the shallow end: along the pool's north wall, tiled as the pool is.
+		Stairs(Kit, Frame.Child(FVector(HalfX - Run, 0.f, 0.f), 0.f), FVector::ZeroVector, DeckHeight, 300.f, EMapSurface::PoolTile, StepRiser, StepTread);
 		// On to the deck from the beach (west) and from the hotel (east).
-		Stairs(Kit, Frame.Child(FVector(0.f, -750.f - Run, 0.f), 90.f), FVector(0.f, 0.f, Lowest - Highest), DeckHeight + Highest - Lowest, 500.f, EMapSurface::Concrete, StepRiser, StepTread);
-		Stairs(Kit, Frame.Child(FVector(-600.f, 750.f + Run, 0.f), -90.f), FVector(0.f, 0.f, Lowest - Highest), DeckHeight + Highest - Lowest, 400.f, EMapSurface::Concrete, StepRiser, StepTread);
+		Stairs(Kit, Frame.Child(FVector(0.f, -750.f - Run, 0.f), 90.f), FVector(0.f, 0.f, Lowest - Highest), DeckHeight + Highest - Lowest, 500.f, EMapSurface::Precast, StepRiser, StepTread);
+		Stairs(Kit, Frame.Child(FVector(-600.f, 750.f + Run, 0.f), -90.f), FVector(0.f, 0.f, Lowest - Highest), DeckHeight + Highest - Lowest, 400.f, EMapSurface::Precast, StepRiser, StepTread);
 		Kit.Route(TEXT("Resort pool: up on to the deck from the beach and down into the pool"), { Frame.World(FVector(0.f, -750.f - Run - 150.f, Lowest - Highest)),
 			Frame.World(FVector(0.f, -600.f, DeckHeight)), Frame.World(FVector(1150.f, -560.f, DeckHeight)), Frame.World(FVector(1150.f, 0.f, DeckHeight)),
-			Frame.World(FVector(1000.f - Run - 80.f, 0.f, 0.f)), Frame.World(FVector(0.f, 0.f, 0.f)) });
+			Frame.World(FVector(HalfX - Run - 80.f, 0.f, 0.f)), Frame.World(FVector(0.f, 0.f, 0.f)) });
+
+		// The deep end's ladder: two steel rails standing off the wall, bent back over the coping into the deck, three treads.
+		{
+			constexpr float Off = 14.f;
+			constexpr float Top = DeckHeight + 75.f;
+			const float WallX = -HalfX + Off;
+			const float BackX = -HalfX - CopingWidth + Overhang - 10.f;
+			const FQuat Upright = Frame.Rotation();
+			const FQuat AlongX = Frame.Rotation(FQuat(FVector::RightVector, UE_HALF_PI));
+			for (const float Y : { 175.f, 225.f })
+			{
+				Kit.Cylinder(EMapSurface::Metal, Frame.World(FVector(WallX, Y, (Floor + Top) * 0.5f)), 4.5f, Top - Floor, Upright, EMapCollision::None, EMapCull::Small);
+				Kit.Cylinder(EMapSurface::Metal, Frame.World(FVector((WallX + BackX) * 0.5f, Y, Top)), 4.5f, WallX - BackX + 4.5f, AlongX, EMapCollision::None, EMapCull::Small);
+				Kit.Cylinder(EMapSurface::Metal, Frame.World(FVector(BackX, Y, (DeckHeight + Top) * 0.5f)), 4.5f, Top - DeckHeight, Upright, EMapCollision::None, EMapCull::Small);
+			}
+			for (const float Z : { 32.f, 62.f, 92.f })
+			{
+				Kit.Box(Frame, EMapSurface::Metal, FVector(WallX - 3.f, 200.f, Z), FVector(9.f, 50.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			}
+		}
+		// The main drain in the deep end's floor, and leaves drifted into its corners (the gravel heap's shape, flattened).
+		Kit.Box(Frame, EMapSurface::PaintBlack, FVector(-760.f, 0.f, Floor + 0.5f), FVector(40.f, 40.f, 1.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		UMaterialInterface* Leaves = Kit.Art.Surface(EMapSurface::LeafLitter);
+		Kit.Mesh(EMapMesh::GravelHeap, FTransform(Frame.Rotation(FQuat(FVector::UpVector, 0.35f)), Frame.World(FVector(-860.f, -270.f, Floor)),
+			FVector(1.9f, 1.5f, 16.f / IronveilMapProps::GravelHeapHeight)), EMapCollision::Block, EMapCull::Prop, Leaves);
+		Kit.Mesh(EMapMesh::GravelHeap, FTransform(Frame.Rotation(FQuat(FVector::UpVector, -0.6f)), Frame.World(FVector(-910.f, 320.f, Floor)),
+			FVector(1.1f, 0.9f, 10.f / IronveilMapProps::GravelHeapHeight)), EMapCollision::Block, EMapCull::Prop, Leaves);
 		// Loungers along the deck's edges, a parasol or two.
 		for (const float X : { -1150.f, -700.f, 600.f })
 		{

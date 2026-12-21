@@ -124,6 +124,15 @@ enum class EMapSurface : uint8
 	CarRed,
 	CarBlue,
 	CarSilver,
+	/** Tipped gravel (2026-12-21): the ground's gravel photo, paler and greyer than the earth. */
+	Gravel,
+	/**
+	 * The drained pool's (2026-12-21 look-and-feel audit 1): glazed tiles, pale for its lining and deep blue for the band
+	 * at its water line, and fallen leaves over damp earth, drifted into its deep end.
+	 */
+	PoolTile,
+	PoolTileBlue,
+	LeafLitter,
 	Count
 };
 
@@ -386,6 +395,14 @@ enum class EMapMesh : uint8
 	Hatchback,
 	Saloon,
 	Bus,
+	/**
+	 * The quarry's gravel heap and crusher's hopper, and Signal Hill's satellite dish (IronveilMapProps, 2026-12-21
+	 * look-and-feel audit 1). The heap is 1 m round its foot (IronveilMapProps::GravelHeapHeight high), scaled to each
+	 * heap; placed with another material, it is rubble of that, or leaves.
+	 */
+	GravelHeap,
+	Dish,
+	Hopper,
 	Count
 };
 

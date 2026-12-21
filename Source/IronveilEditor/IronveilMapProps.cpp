@@ -2543,6 +2543,163 @@ namespace IronveilMapPropsDetail
 		return bOk;
 	}
 
+	// ---------------------------------------------------------------------------------------------------------------
+	// Quarry and hilltop pieces (2026-12-21 look-and-feel audit 1, P0-7): a gravel heap and a satellite dish, modelled
+	// where they had been stacked discs and a squashed sphere.
+
+	/**
+	 * A heap of tipped gravel (EMapMesh::GravelHeap), 1 m round its foot and GravelHeapHeight high: its flanks at gravel's angle
+	 * of repose (about 33 degrees), a rounded crest, a toe slumping out onto the ground, and lumps and gullies down the
+	 * flanks where loads were tipped, so no two sides look alike. Darker at the toe and on the shaded side.
+	 */
+	void BuildGravelHeap(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const FVector2f Points[] = { { 104.f, -6.f }, { 98.f, 1.f }, { 84.f, 10.f }, { 64.f, 23.f }, { 44.f, 36.f }, { 26.f, 47.f }, { 13.f, 53.f }, { 4.f, 56.f },
+			{ 0.f, IronveilMapProps::GravelHeapHeight } };
+		const TArray<FVector2f> Profile = SmoothOutline(Points, bNear ? 3 : 1);
+		AddLathe(Mesh, 0, FVector3f::ZeroVector, Profile, bNear ? 32 : 12,
+			[](const FVector3f& Position, const FVector3f& Normal)
+			{
+				const float Toe = FMath::Lerp(0.74f, 1.f, FMath::SmoothStep(-6.f, 16.f, Position.Z));
+				return AsSeen(Grey(Toe * FMath::Lerp(0.84f, 1.f, FMath::SmoothStep(-0.2f, 0.7f, Normal.Z))));
+			},
+			[](const FVector3f& Direction, float Height, float Radius)
+			{
+				const float Lumps = Fbm3(FVector3f(Direction.X * 1.8f + 3.f, Direction.Y * 1.8f + 3.f, Height / 22.f), 3, 711) - 0.5f;
+				return FMath::Max(0.f, Radius * (1.f + 0.2f * Lumps));
+			});
+	}
+
+	/** The dish's radius and depth (cm): 5.6 m across, a paraboloid 0.18 of that deep. */
+	constexpr float DishRadius = 280.f;
+	constexpr float DishDepth = 100.f;
+
+	/**
+	 * A ground station's satellite dish (EMapMesh::Dish), opening up +Z from its vertex at the origin: a paraboloid shell
+	 * 4 cm thick with a rolled lip round its rim, three struts holding the feed horn at the focus, twelve ribs and a ring
+	 * girder across its back, and a hub behind it reaching 60 cm back down -Z to its mount. Section 0 the white shell, 1
+	 * the steel struts, ribs and hub, 2 the dark feed.
+	 */
+	void BuildDish(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const int32 Rings = bNear ? 12 : 5;
+		const int32 Sides = bNear ? 40 : 16;
+		constexpr float Thick = 4.f;
+		TArray<FVector2f> Front;
+		TArray<FVector2f> Back;
+		for (int32 Ring = 0; Ring <= Rings; ++Ring)
+		{
+			const float R = DishRadius * Ring / Rings;
+			const float Z = DishDepth * FMath::Square(R / DishRadius);
+			Back.Add(FVector2f(R, Z - Thick));
+			Front.Insert(FVector2f(R, Z), 0);
+		}
+		const auto Shell = [](const FVector3f& /*Position*/, const FVector3f& Normal) { return AsSeen(Grey(FMath::Lerp(0.8f, 0.94f, FMath::SmoothStep(-0.5f, 0.5f, Normal.Z)))); };
+		const auto AsDrawn = [](const FVector3f& /*Direction*/, float /*Height*/, float Radius) { return Radius; };
+		// The concave face runs from the rim in to the middle, so its faces look up into the bowl; the back runs outward.
+		AddLathe(Mesh, 0, FVector3f::ZeroVector, Front, Sides, Shell, AsDrawn);
+		AddLathe(Mesh, 0, FVector3f::ZeroVector, Back, Sides, Shell, AsDrawn);
+		const FVector2f Lip[] = { { DishRadius, DishDepth - Thick - 1.f }, { DishRadius + 3.f, DishDepth - Thick }, { DishRadius + 3.f, DishDepth + 1.f },
+			{ DishRadius - 0.5f, DishDepth + 1.5f } };
+		AddLathe(Mesh, 0, FVector3f::ZeroVector, Lip, Sides, Shell, AsDrawn);
+		const FVector3f Focus(0.f, 0.f, DishRadius * DishRadius / (4.f * DishDepth));
+		for (int32 Arm = 0; Arm < 3; ++Arm)
+		{
+			const float Angle = 2.f * PI * (Arm + 0.25f) / 3.f;
+			const FVector3f Rim(DishRadius * 0.96f * FMath::Cos(Angle), DishRadius * 0.96f * FMath::Sin(Angle), DishDepth * 0.92f);
+			AddBar(Mesh, 1, Rim, Focus, 2.5f, 2.5f, 0.75f);
+		}
+		// The feed horn at the focus, flaring back toward the dish.
+		Mesh.AddTube(2, Focus + FVector3f(0.f, 0.f, 15.f), -FVector3f::UpVector, 45.f, 9.f, 14.f, bNear ? 12 : 6, AsSeen(Grey(0.3f)));
+		// The hub behind the shell, on which it turns.
+		Mesh.AddTube(1, FVector3f(0.f, 0.f, -60.f), FVector3f::UpVector, 58.f, 26.f, 40.f, bNear ? 16 : 8, AsSeen(Grey(0.6f)));
+		// Ribs down the back from the hub to the rim and a ring girder between them part way out: what holds a dish's
+		// shape, and what shows from behind it (a bare shell from behind reads as an egg).
+		constexpr int32 Ribs = 12;
+		const int32 Pieces = bNear ? 4 : 2;
+		const auto OnBack = [Thick](float Radius, float Angle)
+		{
+			return FVector3f(Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle), DishDepth * FMath::Square(Radius / DishRadius) - Thick - 6.f);
+		};
+		constexpr float RingRadius = DishRadius * 0.6f;
+		for (int32 Rib = 0; Rib < Ribs; ++Rib)
+		{
+			const float Angle = 2.f * PI * Rib / Ribs;
+			for (int32 Piece = 0; Piece < Pieces; ++Piece)
+			{
+				const float From = FMath::Lerp(36.f, DishRadius - 6.f, static_cast<float>(Piece) / Pieces);
+				const float To = FMath::Lerp(36.f, DishRadius - 6.f, static_cast<float>(Piece + 1) / Pieces);
+				AddBar(Mesh, 1, OnBack(From, Angle), OnBack(To, Angle), 3.f, 6.f, 0.7f);
+			}
+			AddBar(Mesh, 1, OnBack(RingRadius, Angle), OnBack(RingRadius, 2.f * PI * (Rib + 1) / Ribs), 2.5f, 5.f, 0.7f);
+		}
+	}
+
+	/**
+	 * The stone crusher's hopper (EMapMesh::Hopper): a funnel of 8 cm plate, IronveilMapProps::HopperMouth square at its mouth
+	 * on the origin and HopperRim at its rim HopperRise up, darker inside; a steel angle round the rim and two stiffeners
+	 * down each face outside. Section 0 the plate, 1 the steel.
+	 */
+	void BuildHopper(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		using IronveilMapProps::HopperMouth;
+		using IronveilMapProps::HopperRim;
+		using IronveilMapProps::HopperRise;
+		constexpr float Thick = 8.f;
+		// Across a face's plate: out from the middle (radial), and up; its outer side looks out and down.
+		const FVector2f Slope = FVector2f(HopperRim - HopperMouth, HopperRise).GetSafeNormal();
+		for (int32 Face = 0; Face < 4; ++Face)
+		{
+			const float Angle = Face * UE_HALF_PI;
+			const FVector3f Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+			const FVector3f Along(-Out.Y, Out.X, 0.f);
+			const FVector3f Normal = Out * Slope.Y - FVector3f::UpVector * Slope.X;
+			const auto Corner = [&](float Half, float Z, float Side) { return Out * Half + Along * (Half * Side) + FVector3f(0.f, 0.f, Z); };
+			const auto Quad = [&](const FVector3f& A, const FVector3f& B, const FVector3f& C, const FVector3f& D, const FVector3f& Facing, float Tone)
+			{
+				const FLinearColor Shade = AsSeen(Grey(Tone));
+				Mesh.AddQuad(0, Mesh.AddVertex(A, Facing, Shade), Mesh.AddVertex(B, Facing, Shade), Mesh.AddVertex(C, Facing, Shade), Mesh.AddVertex(D, Facing, Shade), Facing);
+			};
+			const float InMouth = HopperMouth - Thick;
+			const float InRim = HopperRim - Thick;
+			Quad(Corner(HopperMouth, 0.f, -1.f), Corner(HopperMouth, 0.f, 1.f), Corner(HopperRim, HopperRise, 1.f), Corner(HopperRim, HopperRise, -1.f), Normal, 0.9f);
+			Quad(Corner(InMouth, 0.f, -1.f), Corner(InMouth, 0.f, 1.f), Corner(InRim, HopperRise, 1.f), Corner(InRim, HopperRise, -1.f), -Normal, 0.6f);
+			Quad(Corner(HopperRim, HopperRise, -1.f), Corner(HopperRim, HopperRise, 1.f), Corner(InRim, HopperRise, 1.f), Corner(InRim, HopperRise, -1.f), FVector3f::UpVector, 0.85f);
+			Quad(Corner(HopperMouth, 0.f, -1.f), Corner(HopperMouth, 0.f, 1.f), Corner(InMouth, 0.f, 1.f), Corner(InMouth, 0.f, -1.f), -FVector3f::UpVector, 0.5f);
+			Mesh.AddBox(1, Out * (HopperRim + 5.f) + FVector3f(0.f, 0.f, HopperRise - 8.f), FVector3f(5.f, HopperRim + 10.f, 8.f), FQuat4f(FVector3f::UpVector, Angle),
+				AsSeen(Grey(0.7f)));
+			if (bNear)
+			{
+				const float StiffenerTop = HopperMouth + (HopperRim - HopperMouth) * (HopperRise - 16.f) / HopperRise;
+				for (const float Side : { -0.45f, 0.45f })
+				{
+					AddBar(Mesh, 1, Corner(HopperMouth, 0.f, Side) + Normal * 3.f, Corner(StiffenerTop, HopperRise - 16.f, Side) + Normal * 3.f, 4.f, 3.f, 0.7f);
+				}
+			}
+		}
+	}
+
+	/** The quarry's and hilltop's pieces, near and far; both are climbed or stood under, so their own triangles collide. */
+	bool BuildQuarryAndHilltopMeshes(IronveilMapArt::FLibrary& Out)
+	{
+		bool bOk = true;
+		auto Save = [&](EMapMesh Kind, const TCHAR* Name, TFunctionRef<void(FIronveilMeshBuilder&, bool)> Build, const TArray<UMaterialInterface*>& Materials, float FarFrom)
+		{
+			FIronveilMeshBuilder Near(Materials.Num());
+			Build(Near, true);
+			FIronveilMeshBuilder Far(Materials.Num());
+			Build(Far, false);
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(Name), { &Near, &Far }, { 1.f, FarFrom }, Materials, EIronveilMeshCollision::Exact);
+			UE_LOG(LogIronveilContent, Display, TEXT("Quarry and hilltop|%s|%d|%d triangles"), Name, Near.NumTriangles(), Far.NumTriangles());
+			Out.Meshes[static_cast<int32>(Kind)] = Mesh;
+			bOk &= Mesh != nullptr;
+		};
+		Save(EMapMesh::GravelHeap, TEXT("SM_BD_GravelHeap"), BuildGravelHeap, { Out.Surface(EMapSurface::Gravel) }, 0.1f);
+		Save(EMapMesh::Dish, TEXT("SM_BD_Dish"), BuildDish, { Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal), Out.Surface(EMapSurface::PaintBlack) }, 0.12f);
+		Save(EMapMesh::Hopper, TEXT("SM_BD_Hopper"), BuildHopper, { Out.Surface(EMapSurface::Rust), Out.Surface(EMapSurface::RustDark) }, 0.1f);
+		return bOk;
+	}
+
 	/** The roofs' and walls' parts, each near and far (the far one plainer), none of them colliding: the deck or wall under each does. */
 	bool BuildRoofParts(IronveilMapArt::FLibrary& Out)
 	{
@@ -2593,5 +2750,6 @@ bool IronveilMapProps::Build(IronveilMapArt::FLibrary& Out)
 	bOk &= BuildPlasticTableMesh(Out);
 	bOk &= BuildClutterMeshes(Out);
 	bOk &= BuildVehicleMeshes(Out);
+	bOk &= BuildQuarryAndHilltopMeshes(Out);
 	return bOk;
 }

@@ -59,18 +59,17 @@ namespace IronveilMapHilltopsDetail
 	// ---------------------------------------------------------------------------------------------------------------
 	// Signal Hill's relay station.
 
-	/** The big dish on its plinth: a steel column, the dish turned up to the sky, its feed arm. */
+	/** The big dish (EMapMesh::Dish) on its plinth and steel column, tipped up toward the sky. */
 	void Dish(FIronveilMapKit& Kit, const FMapFrame& Frame)
 	{
 		Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, 15.f), FVector(340.f, 340.f, 110.f));
 		Kit.Cylinder(EMapSurface::Metal, Frame.World(FVector(0.f, 0.f, 190.f)), 60.f, 260.f, Frame.Rotation(), EMapCollision::Block, EMapCull::Prop);
-		// Tipped back 50 degrees toward the north-east, where the satellite was.
-		const FQuat Tilt = Frame.Rotation(FQuat(FRotator(-50.f, 35.f, 0.f)));
-		const FVector Middle = Frame.World(FVector(0.f, 0.f, 380.f));
-		Kit.Mesh(EMapMesh::Sphere, FTransform(Tilt, Middle, FVector(6.2f, 6.2f, 1.3f)), EMapCollision::Block, EMapCull::Building, Kit.Art.Surface(EMapSurface::PaintWhite));
-		const FVector Up = Tilt.RotateVector(FVector::UpVector);
-		Kit.Cylinder(EMapSurface::Metal, Middle + Up * 160.f, 14.f, 300.f, Tilt, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(EMapSurface::PaintBlack, Middle + Up * 310.f, FVector(40.f, 40.f, 50.f), Tilt, EMapCollision::None, EMapCull::Prop);
+		// Turned to the south-west and 40 degrees up, where the satellites over the equator are; its hub on a turning head
+		// on the column's top.
+		const FQuat Tilt = Frame.Rotation(FQuat(FRotator(-50.f, 215.f, 0.f)));
+		const FVector Top = Frame.World(FVector(0.f, 0.f, 320.f));
+		Kit.Box(Frame, EMapSurface::PaintWhite, FVector(0.f, 0.f, 300.f), FVector(110.f, 110.f, 50.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		Kit.Mesh(EMapMesh::Dish, FTransform(Tilt, Top + Tilt.RotateVector(FVector(0.f, 0.f, 60.f))), EMapCollision::Block, EMapCull::Building);
 	}
 
 	/** A wooden cable drum lying on its side, chest high: cover in the yard. */

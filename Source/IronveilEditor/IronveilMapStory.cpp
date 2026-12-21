@@ -5,6 +5,7 @@
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
+#include "IronveilMapProps.h"
 #include "World/IronveilMapInfo.h"
 
 namespace
@@ -662,40 +663,195 @@ void IronveilMapStory::Ruin(FIronveilMapKit& Kit, const FVector2D& Center, float
 	Kit.Footprint(Center, FVector2D(W, D) / 200.0, Yaw, RubbleMark);
 	const float Plinth = Highest + 20.f - Lowest + 50.f;
 	Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(0.f, 0.f, -Plinth * 0.5f), FVector(W + 20.f, D + 20.f, Plinth));
-	const EMapSurface Looks[] = { EMapSurface::Stone, EMapSurface::PlasterCream, EMapSurface::BrickOld, EMapSurface::BrickRed, EMapSurface::PlasterWhite };
-	const EMapSurface Look = Looks[Random.RandRange(0, 4)];
-	constexpr float T = 25.f;
-	// Each wall broken into pieces about 2.5 m wide at uneven heights (a corner standing two floors high, the rest
-	// low enough to climb or vault), a quarter of them gone altogether.
-	const auto BrokenSide = [&](const FMapFrame& SideFrame, float Length, float Y)
+
+	// A two-storey concrete frame left shelled (2026-12-21 look-and-feel audit 1, where it had been plain blocks of wall):
+	// pale columns on a grid of bays about 4 m, downstand beams between them, the first floor's slab over most bays, one
+	// bay's slab come down into a ramp up to it, broken columns and stubs above the slab with their bars bent out, low
+	// broken infill walls round the ground floor, and rubble heaped where it fell.
+	constexpr float Storey = 330.f;
+	constexpr float Column = 34.f;
+	constexpr float SlabThick = 22.f;
+	constexpr EMapSurface Bare = EMapSurface::Precast;
+	const int32 BaysX = FMath::Max(2, FMath::RoundToInt(W / 420.f));
+	const int32 BaysY = FMath::Max(1, FMath::RoundToInt(D / 380.f));
+	const float BayX = (W - Column) / BaysX;
+	const float BayY = (D - Column) / BaysY;
+	const auto GridX = [&](int32 I) { return -W * 0.5f + Column * 0.5f + I * BayX; };
+	const auto GridY = [&](int32 J) { return -D * 0.5f + Column * 0.5f + J * BayY; };
+	// The bay that fell rises toward +X onto the next bay's slab (37 to 41 degrees: under the 44 a player can walk up), so
+	// the first floor can be reached; it falls inside the frame where there are bays enough, so its foot is on the floor.
+	const int32 FallenX = BaysX >= 3 ? Random.RandRange(1, BaysX - 2) : 0;
+	const int32 FallenY = Random.RandRange(0, BaysY - 1);
+	const auto Bars = [&](const FVector& Local, const FVector& Out, int32 Count)
 	{
-		const int32 Pieces = FMath::Max(2, FMath::RoundToInt(Length / 260.f));
-		const float PieceLength = Length / Pieces;
-		for (int32 Piece = 0; Piece < Pieces; ++Piece)
+		for (int32 Bar = 0; Bar < Count; ++Bar)
 		{
-			if (Random.FRand() < 0.25f)
+			const FVector Offset(Random.FRandRange(-10.f, 10.f), Random.FRandRange(-10.f, 10.f), 0.f);
+			const FRotator Bent(Random.FRandRange(-30.f, 30.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-30.f, 30.f));
+			const FQuat Along = FQuat::FindBetweenNormals(FVector::UpVector, Out) * FQuat(Bent);
+			const float Length = Random.FRandRange(30.f, 80.f);
+			Kit.Box(EMapSurface::RustDark, Frame.World(Local + Offset) + Frame.Rotation(Along).RotateVector(FVector(0.f, 0.f, Length * 0.5f)), FVector(2.5f, 2.5f, Length),
+				Frame.Rotation(Along), EMapCollision::None, EMapCull::Small);
+		}
+	};
+
+	// Columns: most full height with a stub of the next storey over the slab, a fifth snapped short; those at the fallen
+	// bay's low edge crushed to stumps under it.
+	for (int32 I = 0; I <= BaysX; ++I)
+	{
+		for (int32 J = 0; J <= BaysY; ++J)
+		{
+			const bool bUnderFall = I == FallenX && (J == FallenY || J == FallenY + 1);
+			const bool bSnapped = bUnderFall || Random.FRand() < 0.2f;
+			const bool bStub = !bSnapped && Random.FRand() < 0.5f;
+			const float Height = bUnderFall ? Random.FRandRange(30.f, 60.f) : (bSnapped ? Random.FRandRange(110.f, 280.f) : Storey + (bStub ? Random.FRandRange(70.f, 220.f) : 0.f));
+			const FVector Foot(GridX(I), GridY(J), 0.f);
+			Kit.Box(Frame, Bare, Foot + FVector(0.f, 0.f, Height * 0.5f), FVector(Column, Column, Height));
+			if (bSnapped || bStub)
+			{
+				Bars(Foot + FVector(0.f, 0.f, Height - 4.f), FVector::UpVector, 4);
+			}
+		}
+	}
+
+	// The first floor: a slab over each bay but the fallen one, a third of them gone, the bay the ramp climbs to always
+	// there; bars bent out of a slab's edge where the next bay is gone.
+	TArray<bool> Slabs;
+	Slabs.Init(false, BaysX * BaysY);
+	for (int32 I = 0; I < BaysX; ++I)
+	{
+		for (int32 J = 0; J < BaysY; ++J)
+		{
+			const bool bFallen = I == FallenX && J == FallenY;
+			const bool bLanding = I == FallenX + 1 && J == FallenY;
+			Slabs[I * BaysY + J] = !bFallen && (bLanding || Random.FRand() > 0.33f);
+		}
+	}
+	for (int32 I = 0; I < BaysX; ++I)
+	{
+		for (int32 J = 0; J < BaysY; ++J)
+		{
+			if (!Slabs[I * BaysY + J])
 			{
 				continue;
 			}
-			const float Height = Random.FRand() < 0.3f ? Random.FRandRange(480.f, 640.f) : Random.FRandRange(70.f, 300.f);
-			const float X = -Length * 0.5f + PieceLength * (Piece + 0.5f);
-			Kit.Box(SideFrame, Look, FVector(X, Y, Height * 0.5f), FVector(PieceLength + 2.f, T, Height));
-			if (Height > 200.f && Random.FRand() < 0.5f)
+			const FVector Middle((GridX(I) + GridX(I + 1)) * 0.5f, (GridY(J) + GridY(J + 1)) * 0.5f, Storey + SlabThick * 0.5f);
+			Kit.Box(Frame, Bare, Middle, FVector(BayX + Column, BayY + Column, SlabThick));
+			for (const FIntPoint& Step : { FIntPoint(1, 0), FIntPoint(-1, 0), FIntPoint(0, 1), FIntPoint(0, -1) })
 			{
-				Kit.Box(SideFrame, Look, FVector(X + Random.FRandRange(-60.f, 60.f), Y, Height + 40.f), FVector(PieceLength * 0.45f, T, 80.f));
+				const int32 NI = I + Step.X;
+				const int32 NJ = J + Step.Y;
+				const bool bOpen = NI < 0 || NJ < 0 || NI >= BaysX || NJ >= BaysY || !Slabs[NI * BaysY + NJ];
+				if (bOpen && NI >= 0 && NJ >= 0 && NI < BaysX && NJ < BaysY)
+				{
+					const FVector Edge = Middle + FVector(Step.X * BayX * 0.5f, Step.Y * BayY * 0.5f, 0.f);
+					Bars(Edge, FVector(Step.X, Step.Y, -0.4f).GetSafeNormal(), 3);
+				}
 			}
 		}
+	}
+	// Downstand beams along the grid lines under the slab, a few broken out.
+	for (int32 J = 0; J <= BaysY; ++J)
+	{
+		for (int32 I = 0; I < BaysX; ++I)
+		{
+			if (Random.FRand() > 0.15f && !(I == FallenX && (J == FallenY || J == FallenY + 1)))
+			{
+				Kit.Box(Frame, Bare, FVector((GridX(I) + GridX(I + 1)) * 0.5f, GridY(J), Storey - 20.f), FVector(BayX, 26.f, 40.f));
+			}
+		}
+	}
+	for (int32 I = 0; I <= BaysX; ++I)
+	{
+		for (int32 J = 0; J < BaysY; ++J)
+		{
+			if (Random.FRand() > 0.15f && I != FallenX)
+			{
+				Kit.Box(Frame, Bare, FVector(GridX(I), (GridY(J) + GridY(J + 1)) * 0.5f, Storey - 20.f), FVector(26.f, BayY, 40.f));
+			}
+		}
+	}
+	// The fallen slab, from the ground at its low edge up onto the next bay's slab.
+	{
+		const float Run = BayX + Column * 0.5f;
+		const float Rise = Storey + SlabThick;
+		const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Rise, Run));
+		const FVector Low(GridX(FallenX) - Column * 0.5f, (GridY(FallenY) + GridY(FallenY + 1)) * 0.5f, 0.f);
+		const FVector Middle = Low + FVector(Run * 0.5f, 0.f, Rise * 0.5f - SlabThick * 0.5f);
+		Kit.Box(Frame, Bare, Middle, FVector(FMath::Sqrt(Run * Run + Rise * Rise) + 10.f, BayY - 10.f, SlabThick), FQuat(FRotator(Pitch, 0.f, Random.FRandRange(-3.f, 3.f))));
+		const FVector Landing((GridX(FallenX + 1) + GridX(FallenX + 2)) * 0.5f, Low.Y, Storey + SlabThick);
+		Kit.Route(TEXT("Ruined building: up the fallen slab on to the first floor"), { Frame.World(Low - FVector(FallenX > 0 ? BayX * 0.5f : -10.f, 0.f, 0.f)),
+			Frame.World(Middle + FVector(0.f, 0.f, SlabThick)), Frame.World(Landing) });
+	}
+
+	// Ground floor infill: a low broken wall in about half the spans round the edge, cover to crouch behind.
+	const EMapSurface Infills[] = { EMapSurface::BrickOld, EMapSurface::PlasterCream, EMapSurface::RenderGrey };
+	const EMapSurface Infill = Infills[Random.RandRange(0, 2)];
+	const auto Span = [&](const FVector& A, const FVector& B)
+	{
+		if (Random.FRand() < 0.5f)
+		{
+			return;
+		}
+		const FVector Along = B - A;
+		const float Length = Along.Size() - Column;
+		const float Height = Random.FRandRange(90.f, 240.f);
+		const FQuat Turn = FQuat(FVector::UpVector, FMath::Atan2(Along.Y, Along.X));
+		Kit.Box(Frame, Infill, (A + B) * 0.5f + FVector(0.f, 0.f, Height * 0.5f), FVector(Length, 20.f, Height), Turn);
 	};
-	BrokenSide(Frame, W, -D * 0.5f + T * 0.5f);
-	BrokenSide(Frame, W, D * 0.5f - T * 0.5f);
-	const FMapFrame Across = Frame.Child(FVector::ZeroVector, 90.f);
-	BrokenSide(Across, D - 2.f * T, W * 0.5f - T * 0.5f);
-	BrokenSide(Across, D - 2.f * T, -W * 0.5f + T * 0.5f);
-	// The floor above came down: a slab sloping from a wall to the ground, and rubble inside and out.
-	Kit.Box(Frame, EMapSurface::Concrete, FVector(W * 0.12f, D * 0.05f, 150.f), FVector(W * 0.55f, D * 0.6f, 22.f), FQuat(FRotator(-20.f, 0.f, Random.FRandRange(-6.f, 6.f))));
-	Rubble(Kit, Frame, FVector(-W * 0.25f, -D * 0.15f, 0.f), 260.f, Look, Random);
-	Rubble(Kit, Frame, FVector(Random.FRandRange(-W, W) * 0.4f, -D * 0.5f - 150.f, 0.f), 220.f, Look, Random);
-	Kit.Loot(Frame.World(FVector(-W * 0.3f, D * 0.25f, 0.f)), ELootTier::Medium, Random);
+	for (int32 I = 0; I < BaysX; ++I)
+	{
+		Span(FVector(GridX(I), GridY(0), 0.f), FVector(GridX(I + 1), GridY(0), 0.f));
+		Span(FVector(GridX(I), GridY(BaysY), 0.f), FVector(GridX(I + 1), GridY(BaysY), 0.f));
+	}
+	for (int32 J = 0; J < BaysY; ++J)
+	{
+		// The ramp's foot stays open where it meets the edge.
+		if (!(FallenX == 0 && J == FallenY))
+		{
+			Span(FVector(GridX(0), GridY(J), 0.f), FVector(GridX(0), GridY(J + 1), 0.f));
+		}
+		Span(FVector(GridX(BaysX), GridY(J), 0.f), FVector(GridX(BaysX), GridY(J + 1), 0.f));
+	}
+
+	// Rubble heaped where it fell (the gravel heap in broken concrete): in an open bay inside, and against the walls
+	// outside on the ground; loose blocks by the far wall. The loot in a bay of its own, clear of the ramp and the rubble.
+	UMaterialInterface* Broken = Kit.Art.Surface(Bare);
+	const auto Heap = [&](const FVector& Base, float Radius, float Height)
+	{
+		const float Scale = Radius / 100.f;
+		Kit.Mesh(EMapMesh::GravelHeap, FTransform(Frame.Rotation(FQuat(FVector::UpVector, Random.FRandRange(0.f, 2.f * PI))), Base - FVector(0.f, 0.f, 8.f),
+			FVector(Scale, Scale * Random.FRandRange(0.75f, 1.f), Height / IronveilMapProps::GravelHeapHeight)), EMapCollision::Block, EMapCull::Building, Broken);
+	};
+	const auto BayMiddle = [&](int32 I, int32 J) { return FVector((GridX(I) + GridX(I + 1)) * 0.5f, (GridY(J) + GridY(J + 1)) * 0.5f, 0.f); };
+	// Not in the fallen bay's row, where the way up the slab starts.
+	FIntPoint Rubbled(-1, -1);
+	for (int32 I = 0; I < BaysX && Rubbled.X < 0; ++I)
+	{
+		for (int32 J = 0; J < BaysY; ++J)
+		{
+			if (!Slabs[I * BaysY + J] && J != FallenY)
+			{
+				Rubbled = FIntPoint(I, J);
+				break;
+			}
+		}
+	}
+	if (Rubbled.X >= 0)
+	{
+		const float Radius = FMath::Min(BayX, BayY) * 0.32f;
+		Heap(Frame.World(BayMiddle(Rubbled.X, Rubbled.Y)), Radius, Radius * 0.75f);
+	}
+	Heap(OnGround(Kit, Frame, FVector(Random.FRandRange(-0.35f, 0.35f) * W, -D * 0.5f - 110.f, 0.f)), 220.f, 115.f);
+	Heap(OnGround(Kit, Frame, FVector(Random.FRandRange(-0.35f, 0.35f) * W, D * 0.5f + 100.f, 0.f)), 170.f, 85.f);
+	Rubble(Kit, Frame, FVector(W * 0.5f + 160.f, Random.FRandRange(-0.3f, 0.3f) * D, OnGround(Kit, Frame, FVector(W * 0.5f + 160.f, 0.f, 0.f)).Z - Frame.World(FVector::ZeroVector).Z), 200.f,
+		Infill, Random);
+	FIntPoint Loot((FallenX >= BaysX / 2) ? 0 : BaysX - 1, FallenY);
+	if (Loot == Rubbled)
+	{
+		Loot.Y = (Loot.Y + 1) % BaysY;
+	}
+	Kit.Loot(Frame.World(BayMiddle(Loot.X, Loot.Y) + FVector(0.f, BayY * 0.2f, 0.f)), ELootTier::Medium, Random);
 }
 
 void IronveilMapStory::Build(FIronveilMapKit& Kit)
