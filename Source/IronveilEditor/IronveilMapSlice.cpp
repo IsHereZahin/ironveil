@@ -1,14 +1,20 @@
 #include "IronveilMapSlice.h"
 
+#include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
 #include "IronveilMapBarriers.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapHouseParts.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
+#include "IronveilMapMaterialGraph.h"
+#include "IronveilMapPhotos.h"
 #include "IronveilMeshBuilder.h"
 
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Materials/Material.h"
+#include "Misc/Paths.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of the
 // same names in their anonymous namespaces.
@@ -229,10 +235,14 @@ namespace IronveilMapSliceDetail
 			0.35 * (1.0 - FMath::SmoothStep(0.3, 1.2, ShelterGap(P))));
 	}
 
+	double PathWear(const FVector2D& P);
+	double DriveWear(const FVector2D& P);
+
 	/**
 	 * Long grass and weeds where neither feet nor the plough reach (slice review 4, 2026-12-22: tufts sprinkled evenly
 	 * over the fields read as generated): a band just beyond the trodden foot of every wall and fence, and the margins
-	 * round the plots, broken into lengths with gaps.
+	 * round the plots, broken into lengths with gaps; none on the worn paths, the barn's drive or its forecourt (slice
+	 * review 7, 2026-12-22: a band of it stood across the barn's doors).
 	 */
 	double EdgeGrass(const FVector2D& P)
 	{
@@ -248,6 +258,7 @@ namespace IronveilMapSliceDetail
 			Grass = FMath::Max(Grass, FMath::SmoothStep(-1.5, 0.5, Outside) * (1.0 - FMath::SmoothStep(2.5, 4.5, Outside)));
 		}
 		Grass *= FMath::SmoothStep(0.3, 0.55, Noise(P / 7.0, 27));
+		Grass *= 1.0 - FMath::SmoothStep(0.1, 0.35, FMath::Max(PathWear(P), DriveWear(P)));
 		// Weeds gone to seed over about 40% of the fallow plot.
 		return FMath::Max(Grass, PlotWeight(P, FallowPlot) * FMath::SmoothStep(0.5, 0.6, Noise(P / 5.0, 28)));
 	}
@@ -271,8 +282,9 @@ namespace IronveilMapSliceDetail
 	/**
 	 * The pickup's drive off the country road to the barn's roller door: two wheel ruts 0.4 m wide and 1.7 m apart worn
 	 * to bare earth all along, the strip between them part worn, the ruts flaring out over the last 4 m to the road where
-	 * the wheels swing in off it; and before the door the forecourt it turns on, 10 by 6 m, worn nearly bare (slice
-	 * review 6, 2026-12-22: thinner and broken by the noise, the ruts came and went in the grass).
+	 * the wheels swing in off it; and before the doors the forecourt it turns on, a metre past each of the barn's corners
+	 * and 9 m deep, worn nearly bare (slice review 6, 2026-12-22: thinner and broken by the noise, the ruts came and went
+	 * in the grass).
 	 */
 	double DriveWear(const FVector2D& P)
 	{
@@ -285,7 +297,13 @@ namespace IronveilMapSliceDetail
 		const double Off = FMath::Abs(P.X - DriveX);
 		const double Rut = 1.0 - FMath::SmoothStep(0.2 + 0.3 * Flare, 0.35 + 0.5 * Flare, FMath::Abs(Off - Half));
 		const double Strip = 0.3 * (1.0 - FMath::SmoothStep(Half - 0.3, Half - 0.1, Off));
-		const double Forecourt = 0.9 * (1.0 - FMath::SmoothStep(0.0, 1.5, BoxGap(P, FVector2D(DriveX, Door - 3.0), FVector2D(5.0, 3.0))));
+		// Across the barn's whole front, only its edge wandering: deep enough that no cell of the cover grid (3.125 m) with
+		// long grass lies on it, as one did when it was 6 m deep and the noise thinned its middle too (slice reviews 7 and
+		// 8, 2026-12-22: a band of long grass still stood across the doors).
+		const FVector2D Reach = (P - FVector2D(BarnCenter.X + 0.5, Door - 4.5)).GetAbs() - FVector2D(8.5, 4.5);
+		const double Outside = FVector2D(FMath::Max(Reach.X, 0.0), FMath::Max(Reach.Y, 0.0)).Size() + FMath::Min(FMath::Max(Reach.X, Reach.Y), 0.0);
+		const double Ragged = 1.6 * (Noise(P / 2.2, 43) - 0.5);
+		const double Forecourt = 0.9 * (1.0 - FMath::SmoothStep(-0.6, 0.9, Outside + Ragged));
 		return FMath::Max(FMath::Max(Rut, Strip) * Along, Forecourt);
 	}
 
@@ -304,9 +322,12 @@ namespace IronveilMapSliceDetail
 		return PlotWeight(P, CropBand) * FMath::Lerp(1.0, 0.5, FMath::SmoothStep(3.3, 4.3, CropDepth(P)));
 	}
 
-	/** The crop body's top edge, inset from the band's edges, and the run of its sloping sides beyond that (metres). */
+	/**
+	 * The crop body's top edge, inset from the band's edges, and the run of its sides beyond that (metres): steep, so a
+	 * side stands as a wall of painted stalks (Round 8; at 1.5 m, smooth, it had to be low not to read as a bank).
+	 */
 	constexpr double CropBodyInset = 1.8;
-	constexpr double CropBodySlope = 1.5;
+	constexpr double CropBodySlope = 0.6;
 
 	/** A world location on the ground at a map point, Lift cm over it. */
 	FVector OnGround(const FIronveilMapKit& Kit, const FVector2D& Map, float Lift = 0.f)
@@ -393,6 +414,112 @@ namespace IronveilMapSliceDetail
 		return Area;
 	}
 
+	/** Where the slice's own meshes and materials are saved. */
+	const TCHAR* const SliceArt = TEXT("/Game/Maps/Slice");
+
+	/**
+	 * One of the slice's painted textures (Tools/BuildSliceTextures.py paints them into Local/Sources/Slice), imported
+	 * at most Width wide, or the copy saved last time when the painting is not on this machine.
+	 */
+	UTexture2D* Painted(const TCHAR* File, const TCHAR* SavedName, int32 Width)
+	{
+		return IronveilMapPhotos::ImportFile(FPaths::ProjectDir() / TEXT("Local/Sources/Slice") / File, SavedName, Width, IronveilMapPhotos::EUse::Color);
+	}
+
+	/** M_SL_<Name>: a painting shown as it is on its mesh's own UVs. */
+	UMaterialInterface* PaintedMaterial(const TCHAR* Name, UTexture2D* Painting, float Roughness)
+	{
+		UMaterial* const Material = Painting ? IronveilMapMaterials::New(SliceArt, Name) : nullptr;
+		if (!Material)
+		{
+			return nullptr;
+		}
+		IronveilMapMaterials::UseOnInstances(Material);
+		FIronveilMaterialGraph Graph(*Material);
+		Graph.Output(Graph.Texture(Painting, Graph.TexCoord(0)), MP_BaseColor);
+		Graph.Output(Graph.Scalar(Roughness), MP_Roughness);
+		return IronveilMapMaterials::Finish(Material, Graph);
+	}
+
+	/**
+	 * The shop's name on a panel for its sign board (FBuildingSpec::SignArt; slice review 7, 2026-12-22: a blank band
+	 * read as a blockout): a 100 cm square facing -Y, its painting reading left to right to a player in front (whose
+	 * right is the panel's -X). Null when there is no painting.
+	 */
+	UStaticMesh* ShopSign()
+	{
+		// Kept whole in memory (128 KB): on a panel stretched nine times its width the streamer judged it a far texture
+		// and dropped it to a blur.
+		UTexture2D* const Painting = Painted(TEXT("shop_sign.png"), TEXT("T_SL_ShopSign"), 2048);
+		if (Painting && !Painting->NeverStream)
+		{
+			Painting->NeverStream = true;
+			Painting->PostEditChange();
+			IronveilEditorAssets::SaveAsset(Painting);
+		}
+		UMaterialInterface* const Material = PaintedMaterial(TEXT("M_SL_ShopSign"), Painting, 0.55f);
+		if (!Material)
+		{
+			return nullptr;
+		}
+		FIronveilMeshBuilder Panel;
+		const FVector3f Facing(0.f, -1.f, 0.f);
+		const int32 TopLeft = Panel.AddVertex(FVector3f(50.f, 0.f, 50.f), Facing, FLinearColor::White, FVector2f(0.f, 0.f));
+		const int32 TopRight = Panel.AddVertex(FVector3f(-50.f, 0.f, 50.f), Facing, FLinearColor::White, FVector2f(1.f, 0.f));
+		const int32 FootRight = Panel.AddVertex(FVector3f(-50.f, 0.f, -50.f), Facing, FLinearColor::White, FVector2f(1.f, 1.f));
+		const int32 FootLeft = Panel.AddVertex(FVector3f(50.f, 0.f, -50.f), Facing, FLinearColor::White, FVector2f(0.f, 1.f));
+		Panel.AddQuad(0, TopLeft, TopRight, FootRight, FootLeft, Facing);
+		return IronveilMeshAssets::SaveStaticMesh(FString(SliceArt) / TEXT("SM_SL_ShopSign"), { &Panel }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+	}
+
+	/** The width (cm) of the crop's side painting across, and of its painting from above, each way. */
+	constexpr float StalksTileCm = 75.f;
+	constexpr float HeadsTileCm = 60.f;
+
+	/**
+	 * M_SL_CropBody: the crop body painted as standing wheat (Tools/BuildSliceTextures.py; vegetation review, Round 7,
+	 * 2026-12-22: a plain fill read as a flat plane between the stalks). Its sides wear the crop seen from the side, its
+	 * foot at V 1 and the ears at V 0, U along the band; its top the ears seen from above, laid by the world's XY; the
+	 * vertex alpha blends from one to the other (1 on the top), and the vertex red, at half, shades each vertex apart.
+	 * Seen from the air (vegetation and slice reviews 8, 2026-12-22: a pale cushion with a bright rim, read as a straw
+	 * mat): past about 30 m the top's painting covers the sides as well, so no rim of side-on ears rings it; looked down
+	 * on, it darkens toward a deep ochre, as a crop does when the eye sees down between the ears into their shade; and
+	 * it varies in broad patches about 12 m across, as a field ripens unevenly.
+	 */
+	UMaterialInterface* CropBodyMaterial(UTexture2D* Stalks, UTexture2D* Heads)
+	{
+		UMaterial* const Material = Stalks && Heads ? IronveilMapMaterials::New(SliceArt, TEXT("M_SL_CropBody")) : nullptr;
+		if (!Material)
+		{
+			return nullptr;
+		}
+		IronveilMapMaterials::UseOnInstances(Material);
+		FIronveilMaterialGraph Graph(*Material);
+		const FIronveilMaterialPin World = Graph.WorldPosition();
+		const FIronveilMaterialPin XY = Graph.Mask(World, true, true);
+		const FIronveilMaterialPin Side = Graph.Texture(Stalks, Graph.TexCoord(0));
+		const FIronveilMaterialPin Top = Graph.Texture(Heads, Graph.Div(XY, Graph.Scalar(HeadsTileCm)));
+		const FIronveilMaterialPin Vertex = Graph.VertexColor();
+		const FIronveilMaterialPin Range = Graph.Distance(Graph.CameraPosition(), World);
+		const FIronveilMaterialPin Far = Graph.Saturate(Graph.Div(Graph.Sub(Range, Graph.Scalar(2000.f)), Graph.Scalar(2000.f)));
+		const FIronveilMaterialPin Painting = Graph.Lerp(Side, Top, Graph.Max(FIronveilMaterialPin{ Vertex.Expression, 4 }, Far));
+		// How steeply the eye looks down on the pixel: 0 along the ground, 1 straight down.
+		const FIronveilMaterialPin Below = Graph.Mul(Graph.Mask(Graph.CameraRelativePosition(), false, false, true), Graph.Scalar(-1.f));
+		const FIronveilMaterialPin Down = Graph.Saturate(Graph.Div(Below, Graph.Max(Range, Graph.Scalar(1.f))));
+		const FIronveilMaterialPin Steep = Graph.Saturate(Graph.Div(Graph.Sub(Down, Graph.Scalar(0.12f)), Graph.Scalar(0.38f)));
+		FIronveilMaterialPin Tone = Graph.Lerp(Graph.Color(FLinearColor::White), Graph.Color(FLinearColor(0.8f, 0.74f, 0.58f)), Steep);
+		const FString MacroPath = IronveilMapArt::ArtRoot / TEXT("T_BD_Macro.T_BD_Macro");
+		if (UTexture2D* const Macro = LoadObject<UTexture2D>(nullptr, *MacroPath))
+		{
+			const FIronveilMaterialPin Ripening = { Graph.Texture(Macro, Graph.Div(XY, Graph.Scalar(4800.f))).Expression, 1 };
+			Tone = Graph.Mul(Tone, Graph.Lerp(Graph.Color(FLinearColor(0.8f, 0.78f, 0.74f)), Graph.Color(FLinearColor(1.12f, 1.1f, 1.f)), Ripening));
+		}
+		const FIronveilMaterialPin Shading = Graph.Mul(FIronveilMaterialPin{ Vertex.Expression, 1 }, Graph.Scalar(2.f));
+		Graph.Output(Graph.Mul(Graph.Mul(Painting, Shading), Tone), MP_BaseColor);
+		Graph.Output(Graph.Scalar(0.85f), MP_Roughness);
+		return IronveilMapMaterials::Finish(Material, Graph);
+	}
+
 	void Shop(FIronveilMapKit& Kit)
 	{
 		FBuildingSpec Spec;
@@ -413,6 +540,7 @@ namespace IronveilMapSliceDetail
 		Spec.Use = FBuildingSpec::EUse::Store;
 		Spec.bShopFront = true;
 		Spec.SignLook = EMapSurface::CanvasBlue;
+		Spec.SignArt = ShopSign();
 		Spec.bRoofAccess = true;
 		Spec.Doors = FBuildingSpec::EDoors::Glazed;
 		Spec.DoorLook = EMapSurface::PaintBlue;
@@ -429,6 +557,12 @@ namespace IronveilMapSliceDetail
 		Spec.FloorLook = EMapSurface::Terrazzo;
 		Spec.Interior = EMapSurface::PlasterWhite;
 		Spec.Fittings = FBuildingSpec::EFittings::Pendant;
+		// Curtains and blinds in the flat's windows over the shop, a render pilaster up each corner (slice review 7,
+		// 2026-12-22: bare holes into white rooms and knife-sharp corners read as a blockout).
+		Spec.bCurtains = true;
+		Spec.bBlinds = true;
+		Spec.Corners = FBuildingSpec::ECorners::Pilaster;
+		Spec.CornerLook = EMapSurface::RenderGrey;
 		Spec.WallUnits = 2;
 		Spec.bRoofTanks = true;
 		Spec.FrontageLook = EMapSurface::Concrete;
@@ -477,6 +611,10 @@ namespace IronveilMapSliceDetail
 		// One room the width of the house, the door in the middle of its front with a window either side, and a canopy over
 		// the door (a two-room plan moved the door into one room's front and left one window).
 		Spec.Plan = FBuildingSpec::EPlan::SideHall;
+		// Curtains and a blind half down in each window, so they read as a lived-in house's and not as holes (slice
+		// review 8, 2026-12-22); the openings stay open to see and shoot through.
+		Spec.bCurtains = true;
+		Spec.bBlinds = true;
 		Spec.bDoorCanopy = true;
 		Spec.bDoorLamp = true;
 		Spec.Loot = ELootTier::Medium;
@@ -662,6 +800,13 @@ namespace IronveilMapSliceDetail
 		Kit.Mesh(EMapMesh::PalletStack, FTransform(FRotator(0.f, 84.f, 0.f), OnGround(Kit, West)), EMapCollision::Block, EMapCull::Prop);
 		Kit.Mesh(EMapMesh::WaterDrum, FTransform(FRotator(0.f, 25.f, 0.f), OnGround(Kit, West + FVector2D(0.3, 2.6))), EMapCollision::Block, EMapCull::Prop);
 		Kit.Mesh(EMapMesh::WaterDrum, FTransform(FRotator(0.f, 160.f, 0.f), OnGround(Kit, West + FVector2D(-0.4, 3.3))), EMapCollision::Block, EMapCull::Prop);
+
+		// The drive kept clear from the road to the forecourt, so the lawn's tufts (on the cover map's 3.125 m cells,
+		// coarser than the ruts) stop short of it and no band of them hides the ruts' end (slice reviews 7 and 8,
+		// 2026-12-22).
+		const double DriveFrom = RoadYAt(BarnCenter.X + 2.5) + 3.0;
+		const double DriveTo = BarnCenter.Y - 4.5 - 8.0;
+		Kit.Reserve(FVector2D(BarnCenter.X + 2.5, (DriveFrom + DriveTo) * 0.5), FVector2D(2.2, (DriveTo - DriveFrom) * 0.5), 0.f, 0.5);
 	}
 
 	/** A board shed with a rusty tin roof, shut (not enterable): the fallow plot's tools. */
@@ -695,37 +840,59 @@ namespace IronveilMapSliceDetail
 
 	/**
 	 * The standing crop's body: one mesh following the ground, its top 0.67 to 0.83 m up and rolling on a 6 m noise, its
-	 * sides a long low ramp over CropBodySlope down to the ground, in the crop's own material: the stubble's colour at its
-	 * foot, so no line shows where it leaves the ground, to the dull gold of the heads at its top, lit flat (every
-	 * normal straight up) so it never shades as a curved solid (vegetation review, Round 7, 2026-12-22: a first body,
-	 * steep and smooth, read as a hump; a dark one, as a pit). Drawn as far as props are, so the band still stands as
-	 * crop from the air past the stools' 50 m. Its outline rounded
-	 * at the corners and wandering half a metre, so no straight edge shows; drawn only as far as the stools are (past
-	 * them the ground's own crop gold shows the band from the air). It stands CropBodyInset in from the band's edges, behind the close edge
-	 * stools, and the thinned stools inside stand out of its top, so the band reads as a dense crop at a fraction of the
-	 * triangles (slice and vegetation reviews 7, 2026-12-22: 2 m boxes of straw read as a hay block). Walked and shot
-	 * through, as the stools are.
+	 * sides falling steeply over CropBodySlope to the ground, painted as wheat (CropBodyMaterial): the stalks from
+	 * its foot up its sides to the ears, the ears from above over its top. Lit flat (every normal straight up) so it
+	 * never shades as a curved solid (vegetation review, Round 7, 2026-12-22: a first body, steep and smooth, read as a
+	 * hump; a dark one, as a pit), and drawn as far as props are, so the band still stands as crop from the air past the
+	 * stools' 50 m, casting its own shadow there (vegetation and slice reviews 8, 2026-12-22: from the air it floated, no
+	 * shadow at its foot, and its side away from the sun was lit as brightly as its top). Its outline rounded a metre at
+	 * the corners, as a combine leaves them, and wandering half a metre, so no straight edge shows. It stands
+	 * CropBodyInset in from the band's edges, behind the close edge stools, and the thinned stools inside stand out of
+	 * its top, so the band reads as a dense crop at a fraction of the triangles (slice and vegetation reviews 7,
+	 * 2026-12-22: 2 m boxes of straw read as a hay block). Walked and shot through, as the stools are.
 	 */
 	void CropBody(FIronveilMapKit& Kit)
 	{
-		const int32 GrainIndex = static_cast<int32>(IronveilMapFoliage::ECover::Grain);
-		UStaticMesh* const Stool = Kit.Art.GroundCover.IsValidIndex(GrainIndex) ? Kit.Art.GroundCover[GrainIndex] : nullptr;
-		UMaterialInterface* const Material = Stool ? Stool->GetMaterial(0) : nullptr;
+		UMaterialInterface* const Material =
+			CropBodyMaterial(Painted(TEXT("wheat_stalks.png"), TEXT("T_SL_WheatStalks"), 512), Painted(TEXT("wheat_heads.png"), TEXT("T_SL_WheatHeads"), 256));
 		if (!Material)
 		{
 			return;
 		}
 		const FBox2D Core(CropBand.Min + FVector2D(CropBodyInset, CropBodyInset), CropBand.Max - FVector2D(CropBodyInset, CropBodyInset));
-		const FBox2D Outer = Core.ExpandBy(CropBodySlope);
-		constexpr double Step = 0.5;
-		const int32 Columns = FMath::Max(2, FMath::RoundToInt(Outer.GetSize().X / Step));
-		const int32 Rows = FMath::Max(2, FMath::RoundToInt(Outer.GetSize().Y / Step));
-		const FVector2D Cell(Outer.GetSize().X / Columns, Outer.GetSize().Y / Rows);
+		// Wide enough that the outline's wander (half a metre out) still comes down to the ground inside the mesh.
+		const FBox2D Outer = Core.ExpandBy(CropBodySlope + 0.6);
+		// Grid lines 0.25 m apart through its outer 3 m, fine enough that the steep sides follow the wandering outline
+		// without steps, and a metre apart over the top between, which only rolls on a 6 m noise (vegetation review 8,
+		// 2026-12-22: at 0.25 m throughout it came to about 13k triangles, most of them on the flat top).
+		auto Lines = [](double Min, double Max)
+		{
+			constexpr double Fine = 0.25;
+			constexpr int32 FineSteps = 12;
+			const double InnerMin = Min + Fine * FineSteps;
+			const double InnerMax = Max - Fine * FineSteps;
+			TArray<double> Out;
+			for (int32 Step = 0; Step < FineSteps; ++Step)
+			{
+				Out.Add(Min + Fine * Step);
+			}
+			const int32 CoarseSteps = FMath::Max(1, FMath::RoundToInt(InnerMax - InnerMin));
+			for (int32 Step = 0; Step < CoarseSteps; ++Step)
+			{
+				Out.Add(FMath::Lerp(InnerMin, InnerMax, static_cast<double>(Step) / CoarseSteps));
+			}
+			for (int32 Step = 0; Step < FineSteps; ++Step)
+			{
+				Out.Add(InnerMax + Fine * Step);
+			}
+			Out.Add(Max);
+			return Out;
+		};
+		const TArray<double> Xs = Lines(Outer.Min.X, Outer.Max.X);
+		const TArray<double> Ys = Lines(Outer.Min.Y, Outer.Max.Y);
+		const int32 Columns = Xs.Num() - 1;
+		const int32 Rows = Ys.Num() - 1;
 		const FVector BodyOrigin = OnGround(Kit, Outer.GetCenter());
-		// Linear colours (the crop's material reads its vertex colours as sRGB-encoded linear), less blue-starved than they
-		// look: the material's late-season straw tint (up to 1.5, 1.22, 0.55) warms them toward the stubble's and the heads'.
-		const FLinearColor Top(0.26f, 0.19f, 0.085f);
-		const FLinearColor Foot(0.28f, 0.205f, 0.105f);
 		FRandomStream Random(2027);
 		TArray<FVector3f> Points;
 		TArray<float> Rise;
@@ -735,9 +902,9 @@ namespace IronveilMapSliceDetail
 		{
 			for (int32 Column = 0; Column <= Columns; ++Column)
 			{
-				const FVector2D Map = Outer.Min + FVector2D(Column * Cell.X, Row * Cell.Y);
-				// How far inside the core's outline (a rectangle rounded 2.5 m at its corners, wandering by the noise).
-				constexpr double Round = 2.5;
+				const FVector2D Map(Xs[Column], Ys[Row]);
+				// How far inside the core's outline (a rectangle rounded a metre at its corners, wandering by the noise).
+				constexpr double Round = 1.0;
 				const FVector2D Corner = (Map - Core.GetCenter()).GetAbs() - (Core.GetExtent() - FVector2D(Round, Round));
 				const double Outside = FVector2D(FMath::Max(Corner.X, 0.0), FMath::Max(Corner.Y, 0.0)).Size() + FMath::Min(FMath::Max(Corner.X, Corner.Y), 0.0) - Round;
 				const double Inside = -Outside + 1.0 * (Noise(Map / 3.5, 42) - 0.5);
@@ -757,10 +924,19 @@ namespace IronveilMapSliceDetail
 		{
 			for (int32 Column = 0; Column <= Columns; ++Column)
 			{
-				FLinearColor Color = FMath::Lerp(Foot, Top, Rise[At(Column, Row)]) * Random.FRandRange(0.85f, 1.15f);
-				// No sway: alpha 0.
-				Color.A = 0.f;
-				Vertices[At(Column, Row)] = Mesh.AddVertex(Points[At(Column, Row)], FVector3f::UpVector, Color);
+				// The side painting's ears just short of its top row (which the texture wraps to its foot), its foot at the
+				// ground, its U along the side: by map X on the long north and south sides, by map Y on the ends (read
+				// across both, it ran up the slope too and the stalks zigzagged). The painting from above over the top,
+				// taking over as the side levels out.
+				const float Up = Rise[At(Column, Row)];
+				const FVector2D Map(Xs[Column], Ys[Row]);
+				const FVector2D Reach = (Map - Core.GetCenter()).GetAbs() - Core.GetExtent();
+				const double Along = Reach.X > Reach.Y ? Map.Y : Map.X;
+				const FVector2f UV(static_cast<float>(Along * 100.0 / StalksTileCm), FMath::Lerp(0.98f, 0.06f, Up));
+				// A little apart at each vertex; the broad patches are the material's.
+				const float Tone = 0.5f * Random.FRandRange(0.94f, 1.06f);
+				const FLinearColor Color(Tone, Tone, Tone, FMath::SmoothStep(0.8f, 1.f, Up));
+				Vertices[At(Column, Row)] = Mesh.AddVertex(Points[At(Column, Row)], FVector3f::UpVector, Color, UV);
 			}
 		}
 		for (int32 Row = 0; Row < Rows; ++Row)
@@ -770,11 +946,10 @@ namespace IronveilMapSliceDetail
 				Mesh.AddQuad(0, Vertices[At(Column, Row)], Vertices[At(Column + 1, Row)], Vertices[At(Column + 1, Row + 1)], Vertices[At(Column, Row + 1)], FVector3f::UpVector);
 			}
 		}
-		UStaticMesh* const Body = IronveilMeshAssets::SaveStaticMesh(TEXT("/Game/Maps/Slice/SM_SL_CropBody"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+		UStaticMesh* const Body = IronveilMeshAssets::SaveStaticMesh(FString(SliceArt) / TEXT("SM_SL_CropBody"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 		if (Body)
 		{
-			// No shadow of its own: the stools over it cast the crop's.
-			Kit.Clump(Body, FTransform(BodyOrigin), EMapCull::Prop, false);
+			Kit.Clump(Body, FTransform(BodyOrigin), EMapCull::Prop, true);
 		}
 	}
 
@@ -1067,7 +1242,7 @@ namespace IronveilMapSliceDetail
 			const float Pick = Random.FRand();
 			const EMapMesh Kind = Pick < 0.55f ? Broadleaf() : (Pick < 0.85f ? EMapMesh::Fir : EMapMesh::TallPine);
 			const bool bConifer = Kind == EMapMesh::Fir || Kind == EMapMesh::TallPine;
-			Planted += PlantTree(Kit, Random, Kind, At, bConifer ? 1.05f : 0.7f, bConifer ? 1.35f : 1.3f, 6.0) ? 1 : 0;
+			Planted += PlantTree(Kit, Random, Kind, At, Kind == EMapMesh::Fir ? 0.75f : (bConifer ? 1.05f : 0.7f), bConifer ? 1.35f : 1.3f, 6.0) ? 1 : 0;
 		}
 		constexpr double Step = 5.0;
 		constexpr double WoodsReach = 300.0;
@@ -1122,7 +1297,9 @@ namespace IronveilMapSliceDetail
 					Spot -= Uphill * Random.FRandRange(5.0, 25.0);
 					Gap = FIronveilMapKit::MinTreeGap;
 				}
-				Planted += PlantTree(Kit, Random, Kind, Spot, bConifer ? 1.0f : 0.7f, bConifer ? 1.6f : 1.3f, Gap) ? 1 : 0;
+				// Young firs among the old, 10 m up to 24 (slice review 7, 2026-12-22: the firs stood all one height).
+				const float Least = Kind == EMapMesh::Fir ? 0.65f : (bConifer ? 1.0f : 0.7f);
+				Planted += PlantTree(Kit, Random, Kind, Spot, Least, bConifer ? 1.6f : 1.3f, Gap) ? 1 : 0;
 			}
 		}
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d trees in the woods."), Planted);
@@ -1229,6 +1406,41 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	for (const FVector2D& Spot : { FVector2D(722.0, 676.0), FVector2D(812.0, 697.0), FVector2D(809.0, 667.0), FVector2D(682.0, 664.0) })
 	{
 		Kit.Reserve(Spot, FVector2D(4.0, 4.0), 0.f, 0.5);
+	}
+	// More cover over the pasture's open plots, so no run of bare stubble or plough is much over 20 m (slice review 7,
+	// 2026-12-22): bales left in twos on the stubble, stones picked off the plough and heaped at its margins, the
+	// boulder the plough goes round, a pile of cordwood where the stubble meets the belt.
+	{
+		const FVector2D Bales[] = { { 742.0, 663.0 }, { 743.9, 661.6 }, { 700.0, 677.5 }, { 671.0, 656.0 }, { 672.6, 654.4 } };
+		for (int32 Bale = 0; Bale < UE_ARRAY_COUNT(Bales); ++Bale)
+		{
+			Kit.Mesh(EMapMesh::RoundBale, FTransform(FRotator(0.f, 25.f + Bale * 41.f, 0.f), OnGround(Kit, Bales[Bale])), EMapCollision::Block, EMapCull::Prop);
+			Kit.Reserve(Bales[Bale], FVector2D(2.0, 2.0), 0.f, 0.5);
+		}
+		Kit.Mesh(EMapMesh::WoodStack, FTransform(FRotator(0.f, 3.f, 0.f), OnGround(Kit, FVector2D(706.0, 648.5))), EMapCollision::Block, EMapCull::Prop);
+		Kit.Reserve(FVector2D(706.0, 648.5), FVector2D(3.0, 2.0), 0.f, 0.5);
+		const EMapMesh Stones[] = { EMapMesh::Rock, EMapMesh::RockSlab, EMapMesh::Rock };
+		// Their own stream: drawn from the hamlet's, they shifted every tree's pick after them (slice review 8,
+		// 2026-12-22: the autumn trees by the houses came out green).
+		FRandomStream Picks(2031);
+		// A heap of field stones a metre or two across: the biggest in the middle, the rest leaning on it.
+		auto Heap = [&](const FVector2D& Spot, float Biggest)
+		{
+			const int32 Count = Picks.RandRange(3, 5);
+			for (int32 Stone = 0; Stone < Count; ++Stone)
+			{
+				const double Angle = Picks.FRandRange(0.0, 2.0 * UE_DOUBLE_PI);
+				const FVector2D At = Spot + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (Stone == 0 ? 0.0 : Picks.FRandRange(0.7, 1.5));
+				const float Scale = Stone == 0 ? Biggest : Biggest * Picks.FRandRange(0.35f, 0.6f);
+				Kit.Mesh(Stones[Picks.RandRange(0, 2)], FTransform(FRotator(Picks.FRandRange(-12.f, 12.f), Picks.FRandRange(0.f, 360.f), Picks.FRandRange(-10.f, 10.f)),
+					OnGround(Kit, At, -18.f * Scale), FVector(Scale, Scale * Picks.FRandRange(0.8f, 1.1f), Scale * Picks.FRandRange(0.65f, 0.95f))), EMapCollision::Block,
+					EMapCull::Prop);
+			}
+			Kit.Reserve(Spot, FVector2D(2.5, 2.5), 0.f, 0.5);
+		};
+		Heap(FVector2D(809.0, 652.5), 1.1f);
+		Heap(FVector2D(766.5, 683.0), 0.9f);
+		Heap(FVector2D(786.0, 666.5), 1.6f);
 	}
 
 	IronveilMapBarriers::PowerLines(Kit);

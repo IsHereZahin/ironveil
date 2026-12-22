@@ -1402,11 +1402,34 @@ namespace
 	}
 
 	/**
-	 * M_BD_Glass: window glass (2026-12-21 look-and-feel audit 1). Windows were near-black metal, so every one read as
-	 * a hole. The pane's own colour now carries what it would reflect: the pale sky above the horizon and the dark ground
-	 * below, from the view reflected off it, rising toward the sky at a glancing view. A phone, which draws no
-	 * reflections, still sees glass; on PC the low roughness lays the real reflection over it. No texture: cheap.
+	 * What a window pane reflects (M_BD_Glass, M_BD_Interior; 2026-12-21 look-and-feel audit 1: windows were near-black
+	 * metal, so every one read as a hole), as the pane's own colour, from the view reflected off it: the ground's
+	 * warm grey below the horizon, a dark band of distant trees just over it, then the pale horizon sky deepening to blue
+	 * overhead. A player's eye level is the horizon in a pane, so a window reads as glass with the land and sky in it,
+	 * and stronger at a glancing view. A phone, which draws no reflections, still sees glass; on PC the low roughness
+	 * lays the real reflection over it. No texture: cheap. (Slice review 7, 2026-12-22: a pane seen square on came out
+	 * black, ground and sky alike.)
 	 */
+	FPin GlassReflection(FGraph& Graph)
+	{
+		const FPin View = Graph.Normalize(Graph.Sub(Graph.WorldPosition(), Graph.CameraPosition()));
+		const FPin Normal = Graph.VertexNormal();
+		// The view reflected off the pane (V - 2 (N.V) N): only how far up it points matters.
+		const FPin Reflected = Graph.Sub(View, Graph.Mul(Normal, Graph.Mul(Graph.Dot(Normal, View), Graph.Scalar(2.f))));
+		const FPin Rise = Graph.Mask(Reflected, false, false, true);
+		auto Band = [&Graph, &Rise](float From, float To)
+		{
+			return Graph.Saturate(Graph.Mul(Graph.Sub(Rise, Graph.Scalar(From)), Graph.Scalar(1.f / (To - From))));
+		};
+		const FPin Ground = Graph.Color(FLinearColor(0.1f, 0.094f, 0.078f));
+		const FPin Treeline = Graph.Color(FLinearColor(0.055f, 0.07f, 0.058f));
+		const FPin Horizon = Graph.Color(FLinearColor(0.42f, 0.5f, 0.6f));
+		const FPin Zenith = Graph.Color(FLinearColor(0.24f, 0.36f, 0.56f));
+		const FPin Low = Graph.Lerp(Ground, Treeline, Band(-0.03f, 0.f));
+		const FPin Sky = Graph.Lerp(Horizon, Zenith, Band(0.15f, 0.6f));
+		return Graph.Lerp(Low, Sky, Band(0.06f, 0.11f));
+	}
+
 	UMaterial* MakeGlassMaterial()
 	{
 		UMaterial* Material = NewMaterial(TEXT("M_BD_Glass"));
@@ -1416,14 +1439,118 @@ namespace
 		}
 		UseOnInstances(Material);
 		FGraph Graph(*Material);
-		const FPin View = Graph.Normalize(Graph.Sub(Graph.WorldPosition(), Graph.CameraPosition()));
-		const FPin Normal = Graph.VertexNormal();
-		// The view reflected off the pane (V - 2 (N.V) N): only how far up it points matters.
-		const FPin Reflected = Graph.Sub(View, Graph.Mul(Normal, Graph.Mul(Graph.Dot(Normal, View), Graph.Scalar(2.f))));
-		const FPin Up = Graph.Saturate(Graph.Add(Graph.Mul(Graph.Mask(Reflected, false, false, true), Graph.Scalar(2.5f)), Graph.Scalar(0.35f)));
-		const FPin Seen = Graph.Lerp(Graph.Color(FLinearColor(0.035f, 0.035f, 0.03f)), Graph.Color(FLinearColor(0.2f, 0.27f, 0.36f)), Up);
-		const FPin Glancing = Graph.Lerp(Graph.Scalar(0.45f), Graph.Scalar(1.f), Graph.Fresnel(3.f));
-		Graph.Output(Graph.Mul(Graph.Mul(Seen, Glancing), Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), MP_BaseColor);
+		const FPin Glancing = Graph.Lerp(Graph.Scalar(0.62f), Graph.Scalar(1.f), Graph.Fresnel(3.f));
+		Graph.Output(Graph.Mul(Graph.Mul(GlassReflection(Graph), Glancing), Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), MP_BaseColor);
+		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.06f), MP_Roughness);
+		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * The room behind an M_BD_Interior pane, in HLSL: the view followed from the pane into a box room behind it (3.6 m
+	 * between its side walls, its floor Sill under the pane's foot, 2.9 m to the ceiling, 5 m deep) and the colour of
+	 * the wall, floor or ceiling it meets. With Stock, a shop: shelves of goods along the back wall, terrazzo, panel
+	 * lights; without, a lived-in room, dimmer than a lit shop: painted walls, boards, a picture or a dresser. Darker
+	 * deep in and in the corners.
+	 */
+	const TCHAR* const InteriorCode = TEXT(R"(
+float3 n = normalize(N);
+float3 across = normalize(cross(float3(0, 0, 1), n));
+float3 v = normalize(Pos - Cam);
+float3 d = float3(dot(v, across), v.z, max(-dot(v, n), 0.05));
+const float Wide = 360.0;
+const float High = 290.0;
+const float Deep = 500.0;
+float a = dot(Pos, across) / Wide;
+float cell = floor(a);
+float x = (a - cell) * Wide;
+float y = Pos.z - (Foot - Sill);
+float tx = d.x > 0.0 ? (Wide - x) / max(d.x, 0.0001) : x / max(-d.x, 0.0001);
+float ty = d.y > 0.0 ? (High - y) / max(d.y, 0.0001) : y / max(-d.y, 0.0001);
+float tz = Deep / d.z;
+float t = min(tz, min(tx, ty));
+float3 p = float3(x + d.x * t, y + d.y * t, d.z * t);
+float hash = frac(sin(cell * 12.9898 + Foot * 0.0137) * 43758.5453);
+float3 wall = Stock > 0.5 ? float3(0.7, 0.69, 0.64) : lerp(float3(0.62, 0.55, 0.45), float3(0.5, 0.56, 0.6), hash);
+float3 color = wall;
+if (t == tz)
+{
+	if (Stock > 0.5)
+	{
+		float bay = (p.y - 18.0) / 44.0;
+		float shelf = floor(bay);
+		float inBay = (bay - shelf) * 44.0;
+		if (shelf >= 0.0 && shelf < 4.0)
+		{
+			float slot = floor(p.x / 21.0);
+			float pick = frac(sin(dot(float3(slot, shelf, cell), float3(12.9898, 78.233, 37.719))) * 43758.5453);
+			float pick2 = frac(pick * 7.31 + 0.17);
+			float tall = lerp(12.0, 32.0, pick2);
+			float edge = frac(p.x / 21.0);
+			float3 goods[5] = { float3(0.62, 0.12, 0.08), float3(0.12, 0.3, 0.62), float3(0.8, 0.62, 0.16), float3(0.18, 0.48, 0.26), float3(0.82, 0.8, 0.74) };
+			float3 product = goods[(int)min(pick2 * 5.0, 4.0)] * lerp(0.75, 1.1, pick);
+			color = (inBay > 4.0 && inBay - 4.0 < tall && edge > 0.07 && pick > 0.1) ? product : float3(0.16, 0.15, 0.14);
+			color = inBay < 4.0 ? float3(0.78, 0.78, 0.75) : color;
+		}
+	}
+	else
+	{
+		float2 q = float2(p.x - Wide * 0.5, p.y - 150.0);
+		color = (abs(q.x) < 45.0 && abs(q.y) < 30.0 && hash > 0.4) ? float3(0.3, 0.25, 0.2) : color;
+		color = (p.y < 85.0 && abs(p.x - Wide * 0.35) < 70.0 && hash < 0.6) ? float3(0.28, 0.18, 0.11) : color;
+	}
+}
+else if (t == ty)
+{
+	if (d.y < 0.0)
+	{
+		color = Stock > 0.5 ? float3(0.46, 0.45, 0.42) * (0.94 + 0.06 * step(0.5, frac((p.x + p.z) / 80.0))) : float3(0.32, 0.21, 0.12) * (0.85 + 0.15 * step(0.5, frac(p.x / 18.0)));
+	}
+	else
+	{
+		float lit = step(0.35, frac(p.z / 160.0)) * step(frac(p.z / 160.0), 0.6) * step(0.3, frac(p.x / 120.0)) * step(frac(p.x / 120.0), 0.7);
+		color = lerp(float3(0.82, 0.82, 0.8), float3(1.0, 1.0, 0.96), lit * step(0.5, Stock));
+	}
+}
+else
+{
+	color = wall * (p.y < 100.0 ? 0.85 : 1.0);
+}
+float depth = saturate(p.z / Deep);
+float corner = min(min(p.x, Wide - p.x), min(p.y, High - p.y));
+return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0)) * (Stock > 0.5 ? 1.0 : 0.55);
+)");
+
+	/**
+	 * M_BD_Interior: a pane with a room behind it (InteriorCode; slice review 7, 2026-12-22: the shop's windows read as
+	 * black panels). The room lights itself (emissive, about a third of a sunlit wall's brightness at InteriorLight), so
+	 * a pane in shade still shows it, and the land and sky reflect over it as on M_BD_Glass, more at a glancing view.
+	 * Opaque: a pane still stops players and shots (the side a player inside sees is plain glass). The pane's foot is
+	 * taken from its instance (customized UVs: its middle less half its height), so a pane of any size and height gets
+	 * its room's floor in the right place.
+	 */
+	UMaterial* MakeInteriorMaterial()
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_Interior"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		UseOnInstances(Material);
+		Material->NumCustomizedUVs = 1;
+		FGraph Graph(*Material);
+		const FPin Upright = Graph.LocalToWorldVector(Graph.Color(FLinearColor(0.f, 0.f, 1.f)));
+		const FPin HalfHeight = Graph.Mul(Graph.Power(Graph.Dot(Upright, Upright), 0.5f), Graph.Scalar(50.f));
+		const FPin Foot = Graph.Sub(Graph.Mask(Graph.ObjectPosition(), false, false, true), HalfHeight);
+		Graph.Output(Graph.Append(Foot, Graph.Scalar(0.f)), MP_CustomizedUVs0);
+		const FPin Room = Graph.Custom(InteriorCode,
+			{ { TEXT("Pos"), Graph.WorldPosition() }, { TEXT("Cam"), Graph.CameraPosition() }, { TEXT("N"), Graph.VertexNormal() },
+				{ TEXT("Foot"), Graph.Mask(Graph.TexCoord(0), true, false) }, { TEXT("Stock"), Graph.ScalarParameter(TEXT("Stock"), 0.f) },
+				{ TEXT("Sill"), Graph.ScalarParameter(TEXT("Sill"), 85.f) } },
+			3);
+		const FPin Reflecting = Graph.Lerp(Graph.Scalar(0.2f), Graph.Scalar(0.85f), Graph.Fresnel(4.f));
+		Graph.Output(Graph.Mul(Graph.Mul(GlassReflection(Graph), Reflecting), Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), MP_BaseColor);
+		Graph.Output(Graph.Mul(Graph.Mul(Room, Graph.OneMinus(Reflecting)), Graph.ScalarParameter(TEXT("InteriorLight"), 0.55f)), MP_EmissiveColor);
 		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.06f), MP_Roughness);
 		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
@@ -2225,6 +2352,7 @@ namespace
 		{
 		case EMapSurface::Concrete:
 		case EMapSurface::Precast:
+		case EMapSurface::Shutter:
 			return 1.f;
 		case EMapSurface::PlasterOchre:
 		case EMapSurface::PlasterPink:
@@ -2257,7 +2385,6 @@ namespace
 		case EMapSurface::TinGreen:
 		case EMapSurface::TinRust:
 		case EMapSurface::TinGrey:
-		case EMapSurface::Shutter:
 		case EMapSurface::PaintWhite:
 		case EMapSurface::PoolTile:
 		case EMapSurface::PoolTileBlue:
@@ -2273,7 +2400,7 @@ namespace
 		}
 	}
 
-	UMaterialInterface* MakeSurfaceInstance(UMaterial* Parent, const FSurfaceLook& Look)
+	UMaterialInterface* MakeSurfaceInstance(UMaterial* Parent, const FSurfaceLook& Look, std::initializer_list<TPair<FName, float>> Scalars = {})
 	{
 		const FString Name = FString::Printf(TEXT("MI_BD_%s"), Look.Name);
 		UPackage* Package = IronveilEditorAssets::MakeFreshPackage(IronveilMapArt::ArtRoot / Name, FPackageName::GetAssetPackageExtension());
@@ -2293,6 +2420,10 @@ namespace
 			Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Bumps")), Look.Bumps);
 			Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Bump")), Look.Bump);
 			Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Grime")), Look.Grime);
+		}
+		for (const TPair<FName, float>& Scalar : Scalars)
+		{
+			Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(Scalar.Key), Scalar.Value);
 		}
 		Instance->PostEditChange();
 		return IronveilEditorAssets::SaveAsset(Instance) ? Instance : nullptr;
@@ -3579,7 +3710,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.5f, 0.52f, 0.54f), 300.f, 0.5f, 0.25f },
 		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.8f, 0.81f, 0.79f), 300.f, 0.75f, 0.f },
 		// Weathered steel, not white (slice review 4, 2026-12-22: the barn's roller door was the whitest thing in view).
-		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.3f, 0.31f, 0.33f), 100.f, 0.5f, 0.2f },
+		// A roller door's slats weathered dark, streaked from the box down (slice review 7, 2026-12-22: it read clean white).
+		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.2f, 0.205f, 0.215f), 100.f, 0.5f, 0.2f },
 		{ EMapSurface::Precast, TEXT("Precast"), PhotoConcrete, FLinearColor(0.9f, 0.9f, 0.87f), 250.f, 0.85f, 0.f },
 		// Ribbed steel sheeting, a rib every 20 cm; the teal a fifth darker (slice review 6, 2026-12-22: the barn read as
 		// pastel mint in the sun).
@@ -3596,15 +3728,31 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PoolTile, TEXT("PoolTile"), PoolTiles, FLinearColor(0.76f, 0.83f, 0.85f), 100.f, 0.3f, 0.f },
 		{ EMapSurface::PoolTileBlue, TEXT("PoolTileBlue"), PoolTiles, FLinearColor(0.13f, 0.25f, 0.42f), 100.f, 0.3f, 0.f },
 		{ EMapSurface::LeafLitter, TEXT("LeafLitter"), LeafLitter, FLinearColor::White, 150.f, 0.9f, 0.f },
+		// Panes with a room behind them (M_BD_Interior): a shop's, and a closed building's.
+		{ EMapSurface::ShopWindow, TEXT("ShopWindow"), Concrete, FLinearColor::White, 200.f, 0.06f, 0.f },
+		{ EMapSurface::RoomWindow, TEXT("RoomWindow"), Concrete, FLinearColor::White, 200.f, 0.06f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	UMaterial* Glass = MakeGlassMaterial();
-	if (!Glass)
+	UMaterial* Interior = MakeInteriorMaterial();
+	if (!Glass || !Interior)
 	{
 		return false;
 	}
 	for (const FSurfaceLook& Look : Looks)
 	{
+		const bool bShop = Look.Look == EMapSurface::ShopWindow;
+		if (bShop || Look.Look == EMapSurface::RoomWindow)
+		{
+			// The shop's window sits on a 60 cm riser; a closed building's on its windows' sill (IronveilMapKit).
+			UMaterialInterface* Room = MakeSurfaceInstance(Interior, Look, { { TEXT("Stock"), bShop ? 1.f : 0.f }, { TEXT("Sill"), bShop ? 60.f : 85.f } });
+			if (!Room)
+			{
+				return false;
+			}
+			Out.Surfaces[static_cast<int32>(Look.Look)] = Room;
+			continue;
+		}
 		const bool bGlass = Look.Look == EMapSurface::Window;
 		FSurfaceLook Dressed = Look;
 		if (const FLinearColor* Fix = TintFix.Find(Look.Pattern))

@@ -12,6 +12,7 @@
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionCrossProduct.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionDDX.h"
 #include "Materials/MaterialExpressionDDY.h"
 #include "Materials/MaterialExpressionDepthFade.h"
@@ -267,6 +268,22 @@ FIronveilMaterialPin FIronveilMaterialGraph::DepthFade(const FPin& Opacity, floa
 	auto* Node = New<UMaterialExpressionDepthFade>();
 	Node->InOpacity.Connect(Opacity.Output, Opacity.Expression);
 	Node->FadeDistanceDefault = FadeDistance;
+	return { Node };
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components)
+{
+	auto* Node = New<UMaterialExpressionCustom>();
+	Node->Code = Code;
+	const ECustomMaterialOutputType Types[] = { CMOT_Float1, CMOT_Float2, CMOT_Float3, CMOT_Float4 };
+	Node->OutputType = Types[FMath::Clamp(Components, 1, 4) - 1];
+	Node->Inputs.Reset();
+	for (const TPair<FName, FPin>& Input : Inputs)
+	{
+		FCustomInput& Added = Node->Inputs.AddDefaulted_GetRef();
+		Added.InputName = Input.Key;
+		Added.Input.Connect(Input.Value.Output, Input.Value.Expression);
+	}
 	return { Node };
 }
 

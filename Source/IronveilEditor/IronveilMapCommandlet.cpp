@@ -94,9 +94,13 @@ namespace IronveilMapCommandletDetail
 	 * shore's hills 5 to 9 km off (SM_BD_FarHills) stay in sight through the haze instead of vanishing into it.
 	 */
 	constexpr float FogThinning = 0.45f;
-	/** Brackenford's haze over the template's (from 60 m out) and its grade's contrast (IronveilMapSlice). */
-	constexpr float SliceFogScale = 1.3f;
-	constexpr float SliceFogStart = 6000.f;
+	/**
+	 * Brackenford's haze over the template's (from 40 m out) and its grade's contrast (IronveilMapSlice): thick enough
+	 * that the wood edge 200 m off goes soft and blue (slice review 7, 2026-12-22: the far trees stood as sharp as the
+	 * near ones).
+	 */
+	constexpr float SliceFogScale = 1.9f;
+	constexpr float SliceFogStart = 4000.f;
 	constexpr float SliceContrast = 1.1f;
 
 	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun turns to SunRotation. */

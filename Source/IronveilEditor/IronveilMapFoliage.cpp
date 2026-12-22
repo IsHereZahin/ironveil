@@ -143,8 +143,10 @@ namespace
 		return FVector3f(FMath::Cos(Angle) * Reach, FMath::Sin(Angle) * Reach, 0.f);
 	}
 
-	const FLinearColor GrassRoot(0.035f, 0.07f, 0.014f);
-	const FLinearColor GrassTips[] = { { 0.15f, 0.27f, 0.05f }, { 0.19f, 0.3f, 0.06f }, { 0.12f, 0.23f, 0.04f }, { 0.25f, 0.28f, 0.08f } };
+	// Olive rather than fresh green, so the lawn sits in the warm autumn ground under it (slice review 7, 2026-12-22: the
+	// blades read cooler than the earth between them).
+	const FLinearColor GrassRoot(0.045f, 0.07f, 0.016f);
+	const FLinearColor GrassTips[] = { { 0.2f, 0.27f, 0.06f }, { 0.24f, 0.295f, 0.07f }, { 0.17f, 0.235f, 0.05f }, { 0.27f, 0.28f, 0.085f } };
 	/** Late-season grass gone to straw at its tips. */
 	const FLinearColor StrawTip(0.32f, 0.28f, 0.12f);
 

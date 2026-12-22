@@ -93,6 +93,11 @@ public:
 	FPin Fresnel(float Exponent);
 	/** A translucent surface's opacity, faded out where it comes within FadeDistance (cm) of what lies behind it. */
 	FPin DepthFade(const FPin& Opacity, float FadeDistance);
+	/**
+	 * HLSL code on named inputs (a Custom expression), its result Components floats (1 to 4): for maths too long to wire
+	 * node by node, such as a view followed into a room behind a pane.
+	 */
+	FPin Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components);
 
 	/** A slow variation in (1 - Strength)..(1 + Strength) from the macro texture, by world XY every 64 m. */
 	FPin MacroVariation(UTexture2D* Macro, float Strength);

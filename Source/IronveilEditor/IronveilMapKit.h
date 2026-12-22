@@ -389,6 +389,8 @@ struct FBuildingSpec
 	/** Curtains drawn back beside each window inside (CurtainLook; Count: the furniture's fabric). */
 	bool bCurtains = false;
 	EMapSurface CurtainLook = EMapSurface::Count;
+	/** A roller blind in CurtainLook pulled part way down inside each window, its foot over a standing player's head. */
+	bool bBlinds = false;
 	/** What stands over the windows and doors outside (instead of the plain head moulding). */
 	enum class EHood : uint8
 	{
@@ -549,6 +551,11 @@ struct FBuildingSpec
 	bool bShopFront = false;
 	/** The shop front's sign board over the shutter box (Count: one of a few at random). */
 	EMapSurface SignLook = EMapSurface::Count;
+	/**
+	 * The shop's name painted on a panel laid over the sign board's face: a 100 cm square in the XZ plane facing -Y, its
+	 * UVs over the whole of it, stretched to the board (null: the board left plain).
+	 */
+	UStaticMesh* SignArt = nullptr;
 	/**
 	 * Spans of the ground floor's front wall kept free of windows, each its centre (cm along the building's X from its
 	 * centre) and width: where the caller fixes something to the wall outside, such as a barn's roller door.

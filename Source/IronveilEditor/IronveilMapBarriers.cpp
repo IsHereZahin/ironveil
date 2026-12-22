@@ -569,8 +569,9 @@ namespace IronveilMapBarriersDetail
 
 	/**
 	 * The arched hut: corrugated galvanised sheets bent over a half circle (section 0), their unpainted backs inside on
-	 * steel ribs; grey board-and-batten end walls over a corrugated skirt, with a doorway and a mullioned window over it
-	 * (section 1, the pane section 2); a concrete kerb along each foot (section 3).
+	 * steel ribs; olive-painted sheet end walls over a corrugated skirt, battened every 30 cm, with a doorway and a
+	 * mullioned window over it (section 1, the pane section 2); a concrete kerb along each foot (section 3). Grey boards
+	 * there read as courses of stone blocks (slice review 8, 2026-12-22).
 	 */
 	void BuildArchHut(FIronveilMeshBuilder& Mesh, bool bNear)
 	{
@@ -623,7 +624,7 @@ namespace IronveilMapBarriersDetail
 			const float Back = X - End * 4.f;
 			Box(Mesh, 1, FVector3f(FMath::Min(X, Back), -2.f, 272.f), FVector3f(FMath::Max(X, Back), 2.f, 332.f), 0.7f);
 			Box(Mesh, 1, FVector3f(FMath::Min(X, Back), -55.f, 300.f), FVector3f(FMath::Max(X, Back), 55.f, 304.f), 0.7f);
-			// A skirt of corrugated sheet to 1.1 m each side of the door, the boards above it.
+			// A skirt of corrugated sheet to 1.1 m each side of the door, the painted sheets above it.
 			constexpr float Skirt = 110.f;
 			for (const float Side : { -1.f, 1.f })
 			{
@@ -631,8 +632,8 @@ namespace IronveilMapBarriersDetail
 				const float Y1 = FMath::Sqrt(FMath::Max(FMath::Square(R - 0.5f) - FMath::Square(Skirt + 5.f), 0.f)) - 2.f;
 				CorrugatedSkirt(Mesh, 0, X, End, Side > 0.f ? Y0 : -Y1, Side > 0.f ? Y1 : -Y0, Skirt);
 			}
-			// Battens over the boards' joints, 30 cm apart, each board its own weathered grey: down the sides above the
-			// skirt, and over the doorway and the window.
+			// Battens over the sheets' joints, 30 cm apart, each a shade of its own: down the sides above the skirt, and
+			// over the doorway and the window.
 			const float X0 = FMath::Min(X, X + End * 2.f);
 			auto Batten = [&](float Y, float Bottom)
 			{
@@ -881,7 +882,7 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 		  EIronveilMeshCollision::Simple,
 		  { FBox3f(FVector3f(-Barrier, -30.5f, 0.f), FVector3f(Barrier, 30.5f, 30.f)), FBox3f(FVector3f(-Barrier, -15.5f, 30.f), FVector3f(Barrier, 15.5f, 81.f)) } },
 		{ EMapMesh::ArchHut, TEXT("SM_BD_ArchHut"), BuildArchHut,
-		  { Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::BoardGrey), Out.Surface(EMapSurface::Window), Out.Surface(EMapSurface::ConcreteDark) }, 0.25f,
+		  { Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::CladOlive), Out.Surface(EMapSurface::Window), Out.Surface(EMapSurface::ConcreteDark) }, 0.25f,
 		  EIronveilMeshCollision::Exact, {} },
 		{ EMapMesh::PowerPole, TEXT("SM_BD_PowerPole"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPole(Mesh, bNear, false); },
 		  { Out.Surface(EMapSurface::Precast), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal) }, 0.04f, EIronveilMeshCollision::Simple, {} },
@@ -1054,14 +1055,15 @@ void IronveilMapBarriers::ArchHut(FIronveilMapKit& Kit, const FVector2D& Center,
 	Kit.Mesh(EMapMesh::ArchHut, FTransform(Frame.Rotation(), Frame.World(FVector::ZeroVector)), EMapCollision::Block, EMapCull::Building);
 	UE_LOG(LogIronveilContent, Display, TEXT("Barriers|Arched hut|%.1f|%.1f"), Center.X, Center.Y);
 	HutDoors(Kit, Frame, FString::Printf(TEXT("Arched hut (%.0f, %.0f)"), Center.X, Center.Y), ArchHutLength, 180.f);
-	// The doors' two plank leaves folded back flat against each end wall, outside.
+	// The doors' two plank leaves folded back flat against each end wall, outside, dark-stained against the olive (grey
+	// ones read as stone slabs beside the doorway; slice review 8, 2026-12-22).
 	for (const float End : { 1.f, -1.f })
 	{
 		for (const float Leaf : { -1.f, 1.f })
 		{
 			const FMapFrame Hinge = Frame.Child(FVector(End * (Half + 4.f), Leaf * 90.f, 0.f), Leaf * 90.f);
 			Kit.Mesh(EMapMesh::DoorPlank, FTransform(Hinge.Rotation(), Hinge.World(FVector::ZeroVector), FVector(1.2f, 1.f, 0.96f)), EMapCollision::None, EMapCull::Prop,
-				Kit.Art.Surface(EMapSurface::BoardGrey));
+				Kit.Art.Surface(EMapSurface::WoodDark));
 		}
 	}
 	// Inside, under the arch where it is still high enough: shelving down one side, crates and a bench down the other.

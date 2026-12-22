@@ -133,6 +133,12 @@ enum class EMapSurface : uint8
 	PoolTile,
 	PoolTileBlue,
 	LeafLitter,
+	/**
+	 * Window panes with a room drawn behind them (2026-12-22, slice review 7): a shop's, its shelves stocked, and a closed
+	 * building's, a lived-in room. Opaque, so they stop players and shots as glass does.
+	 */
+	ShopWindow,
+	RoomWindow,
 	Count
 };
 

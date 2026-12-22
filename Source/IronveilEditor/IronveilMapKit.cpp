@@ -928,8 +928,22 @@ namespace
 		for (const FOpening& Window : Windows)
 		{
 			const float X = Start + Window.Center;
-			Kit.Box(Frame, EMapSurface::Window, FVector(X, Y + Outward * 3.f, Z0 + (WindowSill + Head) * 0.5f), FVector(Window.Width, 4.f, Head - WindowSill), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			// A room drawn behind the pane (2026-12-22, slice review 7: plain glass on a closed block read as a black panel).
+			Kit.Box(Frame, EMapSurface::RoomWindow, FVector(X, Y + Outward * 3.f, Z0 + (WindowSill + Head) * 0.5f), FVector(Window.Width, 4.f, Head - WindowSill), FQuat::Identity,
+				EMapCollision::None, EMapCull::Prop);
 			Kit.Box(Frame, Trim, FVector(X, Y + Outward * 6.f, Z0 + WindowSill - 4.f), FVector(Window.Width + 16.f, 12.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			// Its frame and a cross of glazing bars, so it reads as a window and not a panel (slice review 7, 2026-12-22).
+			const float Mid = Z0 + (WindowSill + Head) * 0.5f;
+			const float Tall = Head - WindowSill;
+			for (const float Side : { -1.f, 1.f })
+			{
+				Kit.Box(Frame, Trim, FVector(X + Side * (Window.Width * 0.5f + 3.f), Y + Outward * 5.5f, Mid), FVector(6.f, 5.f, Tall + 6.f), FQuat::Identity, EMapCollision::None,
+					EMapCull::Small);
+			}
+			Kit.Box(Frame, Trim, FVector(X, Y + Outward * 5.5f, Z0 + Head + 3.f), FVector(Window.Width + 12.f, 5.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			Kit.Box(Frame, Trim, FVector(X, Y + Outward * 5.5f, Mid), FVector(4.f, 4.f, Tall), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+			Kit.Box(Frame, Trim, FVector(X, Y + Outward * 5.5f, Z0 + WindowSill + Tall * 0.62f), FVector(Window.Width, 4.f, 4.f), FQuat::Identity, EMapCollision::None,
+				EMapCull::Small);
 		}
 	}
 }
@@ -3434,6 +3448,18 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				Kit.Finish(In, EMapSurface::Metal, FVector((L + R) * 0.5f, Y, Rail + 1.f), FVector(O.Width + 2.f * CurtainWidth + 16.f, 2.f, 2.f));
 			}
 		}
+		if (Spec.bBlinds && WindowKind != FBuildingSpec::EWindows::Flap)
+		{
+			// A quarter to two fifths of the way down, never under 1.9 m, so a player inside still sees and shoots out.
+			const float Drop = FMath::Min(Height * Dressing.FRandRange(0.25f, 0.4f), O.Top - 190.f);
+			if (Drop > 15.f)
+			{
+				const float Y = InnerY - Out * 4.f;
+				Kit.Box(In, CurtainLook, FVector((L + R) * 0.5f, Y, Z0 + O.Top - Drop * 0.5f), FVector(O.Width - 6.f, 1.5f, Drop), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+				Kit.Box(In, EMapSurface::Metal, FVector((L + R) * 0.5f, Y, Z0 + O.Top - Drop - 1.5f), FVector(O.Width - 6.f, 3.f, 3.f), FQuat::Identity, EMapCollision::None,
+					EMapCull::Small);
+			}
+		}
 	};
 	/** What stands over an opening outside (FBuildingSpec::Hood); a door gets all but the surround (it has its frame). */
 	auto DressHood = [&](int32 Floor, int32 Face, const FOpening& O)
@@ -3666,13 +3692,26 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			const EMapSurface Signs[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::CanvasYellow, EMapSurface::PaintWhite };
 			const EMapSurface Sign = Spec.SignLook != EMapSurface::Count ? Spec.SignLook : Signs[Random.RandRange(0, 3)];
 			Kit.Box(Frame, Sign, FVector(0.f, -D * 0.5f - 20.f, 300.f), FVector(W - 120.f, 10.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			if (Spec.SignArt)
+			{
+				Kit.Clump(Spec.SignArt, FTransform(Frame.Rotation(), Frame.World(FVector(0.f, -D * 0.5f - 25.5f, 300.f)), FVector((W - 120.f) / 100.f, 1.f, 0.5f)), EMapCull::Prop, false);
+			}
 			// A white edge round the board, behind it.
 			Kit.Box(Frame, EMapSurface::PaintWhite, FVector(0.f, -D * 0.5f - 16.f, 300.f), FVector(W - 110.f, 6.f, 60.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-			// The shop window (2026-12-22 slice review: an open hole showing the stair read as a blockout): dark glass set
-			// 12 cm into the opening over a riser, on black frames with a mullion about every 1.2 m, the doorway in the
-			// middle left open under a glazed transom. The glass stops players and shots; the way in is the doorway.
+			// The shop window (2026-12-22 slice review: an open hole showing the stair read as a blockout): glass set 12 cm
+			// into the opening over a riser, on black frames with a mullion about every 1.2 m, the doorway in the middle
+			// left open under a glazed transom. The glass stops players and shots; the way in is the doorway. Each pane in
+			// two halves: outside, the shop drawn behind it (ShopWindow; slice review 7: black panels); inside, plain glass.
 			const float Opening = W - 160.f;
 			const float GlassY = -D * 0.5f + 12.f;
+			auto Pane = [&](float X, float Width, float Bottom, float Top)
+			{
+				for (const float Half : { -1.f, 1.f })
+				{
+					Kit.Box(Frame, Half < 0.f ? EMapSurface::ShopWindow : EMapSurface::Window, FVector(X, GlassY + Half * 0.75f, Z0 + (Bottom + Top) * 0.5f),
+						FVector(Width, 1.5f, Top - Bottom), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				}
+			};
 			constexpr float Riser = 60.f;
 			constexpr float Head = 262.f;
 			constexpr float DoorWay = 140.f;
@@ -3684,7 +3723,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				const float Mid = (From + To) * 0.5f;
 				const float Span = FMath::Abs(To - From);
 				Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(Mid, GlassY, Z0 + Riser * 0.5f), FVector(Span, 16.f, Riser), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
-				Kit.Box(Frame, EMapSurface::Window, FVector(Mid, GlassY, Z0 + (Riser + Head) * 0.5f), FVector(Span, 3.f, Head - Riser), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				Pane(Mid, Span, Riser, Head);
 				Kit.Box(Frame, EMapSurface::PaintBlack, FVector(Mid, GlassY - 4.f, Z0 + Riser), FVector(Span, 8.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 				const int32 Panes = FMath::Max(1, FMath::RoundToInt(Span / 120.f));
 				for (int32 Bar = 0; Bar <= Panes; ++Bar)
@@ -3695,8 +3734,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				}
 			}
 			Kit.Box(Frame, EMapSurface::PaintBlack, FVector(0.f, GlassY - 4.f, Z0 + Head + 4.f), FVector(Opening, 8.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-			Kit.Box(Frame, EMapSurface::Window, FVector(0.f, GlassY, Z0 + (DoorTop + Head) * 0.5f), FVector(DoorWay, 3.f, Head - DoorTop), FQuat::Identity, EMapCollision::Block,
-				EMapCull::Prop);
+			Pane(0.f, DoorWay, DoorTop, Head);
 			Kit.Box(Frame, EMapSurface::PaintBlack, FVector(0.f, GlassY - 4.f, Z0 + DoorTop), FVector(DoorWay, 8.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 			// The meter box on the pier beside the window, and the downpipes down both front corners from the roof.
 			Kit.Box(Frame, EMapSurface::TinGrey, FVector(Opening * 0.5f + 40.f, -D * 0.5f - 7.5f, Z0 + 140.f), FVector(30.f, 15.f, 40.f), FQuat::Identity, EMapCollision::None,
