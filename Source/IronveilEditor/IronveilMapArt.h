@@ -448,6 +448,8 @@ namespace IronveilMapArt
 		UMaterialInterface* Foliage = nullptr;
 		/** The ground cover clumps, one per IronveilMapFoliage::ECover. */
 		TArray<UStaticMesh*> GroundCover;
+		/** The macro noise (T_BD_Macro) the ground, the grass and the plants vary by over tens of metres. */
+		UTexture2D* Macro = nullptr;
 		/** M_BD_Roof's instances: one course of clay tiles or of slates, and ridge tiles in clay and in grey. */
 		UMaterialInterface* TileCourses = nullptr;
 		UMaterialInterface* SlateCourses = nullptr;

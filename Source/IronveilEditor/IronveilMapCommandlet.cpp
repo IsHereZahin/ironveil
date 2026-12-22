@@ -99,8 +99,13 @@ namespace IronveilMapCommandletDetail
 	 * that the wood edge 200 m off goes soft and blue (slice review 7, 2026-12-22: the far trees stood as sharp as the
 	 * near ones).
 	 */
-	constexpr float SliceFogScale = 1.9f;
+	constexpr float SliceFogScale = 2.5f;
 	constexpr float SliceFogStart = 4000.f;
+	/**
+	 * Brackenford's haze a little paler and bluer than the island's, so its wooded hills 300 m and more off fade toward a
+	 * blue-grey (slice review 11, 2026-12-22: the far ridge stood olive and as sharp as the near fields).
+	 */
+	const FLinearColor SliceHaze(0.15f, 0.215f, 0.31f);
 	constexpr float SliceContrast = 1.1f;
 
 	/** The template's floor and start go; its lights become fully dynamic (nothing is baked) and the sun turns to SunRotation. */
@@ -204,7 +209,7 @@ namespace IronveilMapCommandletDetail
 	 * round; the atmosphere's haze is thickened, so those hills fade toward a pale horizon, and the sky is drawn a little
 	 * brighter, a clear daytime blue rather than a deep one.
 	 */
-	void PlaceSky(UWorld& World, const IronveilMapArt::FLibrary& Art, float FogScale = FogThinning, float FogStart = -1.f)
+	void PlaceSky(UWorld& World, const IronveilMapArt::FLibrary& Art, float FogScale = FogThinning, float FogStart = -1.f, const FLinearColor& Haze = HazeLight)
 	{
 		TArray<AActor*> Doomed;
 		for (TActorIterator<AActor> It(&World); It; ++It)
@@ -224,7 +229,7 @@ namespace IronveilMapCommandletDetail
 			{
 				UE_LOG(LogIronveilContent, Display, TEXT("Lighting|fog density %.4f|falloff %.3f|start %.0f|inscattering %s"), Fog->FogDensity, Fog->FogHeightFalloff,
 					Fog->StartDistance, *Fog->FogInscatteringLuminance.ToString());
-				Fog->SetFogInscatteringColor(HazeLight);
+				Fog->SetFogInscatteringColor(Haze);
 				Fog->SetFogDensity(Fog->FogDensity * FogScale);
 				if (FogStart >= 0.f)
 				{
@@ -789,7 +794,7 @@ namespace IronveilMapCommandletDetail
 		// The slice's look under trial (review 2026-12-22): more haze from 60 m out, so the woods 300 m off fade into a
 		// pale distance, and a firmer grade. It reaches the island once the slice is approved.
 		PlacePostProcess(World, SliceContrast);
-		PlaceSky(World, Art, SliceFogScale, SliceFogStart);
+		PlaceSky(World, Art, SliceFogScale, SliceFogStart, SliceHaze);
 		if (bNavigation)
 		{
 			// Over the playable square, from under its lowest ground to over the water tower.

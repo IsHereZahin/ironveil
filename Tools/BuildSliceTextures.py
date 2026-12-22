@@ -1,13 +1,17 @@
-"""Paint the Brackenford slice's own textures: its standing wheat, and the corner shop's sign.
+"""Paint the Brackenford slice's own textures: its standing wheat, the corner shop's sign and the far trees.
 
     python Tools/BuildSliceTextures.py <out folder> <font.ttf>
 
-Writes three PNGs into the folder (the map generator imports them from Local/Sources/Slice, IronveilMapSlice):
+Writes four PNGs into the folder (the map generator imports them from Local/Sources/Slice, IronveilMapSlice):
 - wheat_stalks.png, 512 square, repeating across: the crop seen from the side, its ears in the top quarter over
   stalks 1 to 2 cm wide and the dark gaps between them, down to its foot at the bottom row;
 - wheat_heads.png, 256 square, repeating both ways: the same crop seen from above, a mat of ears;
 - shop_sign.png, 2048 x 128: the shop's name in white on its blue board, painted for a board 17.6 times as wide as it
-  is high (the texture is stretched to a power of two afterwards, so the letters come out true on the board).
+  is high (the texture is stretched to a power of two afterwards, so the letters come out true on the board);
+- far_trees.png, 512 square with alpha: eight trees for the cards on the hills round the slice, each in a cell 128
+  wide and 256 high, the conifers along the top row (two firs, a tall pine, a spruce) and the autumn broadleaves along
+  the bottom (orange, red, gold, late green), lit from the upper left, their colour run out past their outlines so the
+  smaller mips keep no dark fringe.
 
 The lettering is the engine's own Roboto Bold (Engine/Content/Slate/Fonts, Apache 2.0). Needs Pillow and numpy.
 """
@@ -215,6 +219,137 @@ def paint_sign(font_path, width=2048, height=128, board_ratio=17.6, seed=13):
     return image.resize((width, height), Image.LANCZOS)
 
 
+def paint_far_trees(size=512, seed=14):
+    """Eight tree silhouettes for the far woods: lit from the upper left, a ragged outline, sky through the crowns."""
+    s = size * SCALE
+    cell_w, cell_h = s // 4, s // 2
+    rng = np.random.default_rng(seed)
+    image = Image.new('RGBA', (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+
+    def lit(base, light, dark, t):
+        """Base toward light (t < 0) or dark (t > 0)."""
+        return mix(base, light, -t) if t < 0 else mix(base, dark, t)
+
+    def trunk(ox, oy, cx, top, foot, width, color):
+        draw.polygon([(ox + cx - width * 0.5, oy + foot), (ox + cx + width * 0.5, oy + foot), (ox + cx + width * 0.2, oy + top),
+                      (ox + cx - width * 0.2, oy + top)], fill=color + (255,))
+
+    def conifer(ox, oy, top, foot, half, tiers, colors, droop, ragged):
+        """A cone of drooping tiers, each a sawtooth fringe, the lit side to the left."""
+        base, light, dark = colors
+
+        def placed(points):
+            return [(ox + x, oy + y) for x, y in points]
+
+        cx = cell_w * 0.5 + rng.uniform(-2, 2) * SCALE
+        trunk(ox, oy, cx, top + (foot - top) * 0.5, cell_h - 3 * SCALE, half * 0.16, (70, 52, 38))
+        for tier in range(tiers):
+            t0 = tier / tiers
+            t1 = (tier + 1) / tiers
+            y_top = top + (foot - top) * t0 * 0.92
+            y_low = top + (foot - top) * t1
+            width = half * (0.12 + 0.88 * t1 ** 0.9) * rng.uniform(0.85, 1.1)
+            points = [(cx, y_top)]
+            teeth = 7
+            for k in range(teeth + 1):
+                a = k / teeth
+                x = cx + width * (1.0 - 2.0 * a)
+                y = y_low + droop * (1.0 - abs(1.0 - 2.0 * a)) * -0.4 + rng.uniform(-ragged, ragged)
+                points.append((x, y + rng.uniform(0, ragged)))
+                if k < teeth:
+                    xm = cx + width * (1.0 - 2.0 * (a + 0.5 / teeth))
+                    points.append((xm, y - rng.uniform(ragged * 0.6, ragged * 1.8)))
+            shade_t = 0.15 + 0.5 * t1
+            draw.polygon(placed(points), fill=lit(base, light, dark, shade_t) + (255,))
+            # The lit flank: a narrower fringe on the left, the shade side darker on the right.
+            left = [(cx - width * 0.05, y_top + (y_low - y_top) * 0.15)] + [(px, py - ragged * 0.5) for px, py in points[1:] if px < cx - width * 0.15]
+            if len(left) > 2:
+                draw.polygon(placed(left), fill=lit(base, light, dark, -0.55 + 0.4 * t1) + (255,))
+            right = [(cx + width * 0.05, y_top + (y_low - y_top) * 0.3)] + [(px, py) for px, py in points[1:] if px > cx + width * 0.25]
+            if len(right) > 2:
+                draw.polygon(placed(right), fill=lit(base, light, dark, 0.55 + 0.3 * t1) + (255,))
+        draw.polygon(placed([(cx, top - (foot - top) * 0.04), (cx + half * 0.06, top + (foot - top) * 0.05), (cx - half * 0.06, top + (foot - top) * 0.05)]),
+                     fill=lit(base, light, dark, -0.2) + (255,))
+
+    def lumps(ox, oy, cx, cy, rx, ry, count, radius, colors, sky_gaps):
+        """A crown of overlapping round lumps inside an ellipse, each darker below and lit at its upper left."""
+        base, light, dark = colors
+        spots = []
+        for _ in range(count):
+            angle = rng.uniform(0, 2 * math.pi)
+            reach = math.sqrt(rng.uniform(0, 1))
+            spots.append((cx + math.cos(angle) * rx * reach, cy + math.sin(angle) * ry * reach, radius * rng.uniform(0.6, 1.15)))
+        spots.sort(key=lambda p: p[1])
+        for x, y, r in spots:
+            depth = (y - (cy - ry)) / (2 * ry)
+            draw.ellipse([ox + x - r, oy + y - r, ox + x + r, oy + y + r], fill=lit(base, light, dark, 0.45 * depth - 0.05) + (255,))
+            draw.ellipse([ox + x - r * 0.85, oy + y - r * 0.9, ox + x + r * 0.35, oy + y + r * 0.2],
+                         fill=lit(base, light, dark, 0.45 * depth - 0.45) + (255,))
+        for _ in range(sky_gaps):
+            angle = rng.uniform(0, 2 * math.pi)
+            reach = rng.uniform(0.35, 0.8)
+            x = cx + math.cos(angle) * rx * reach
+            y = cy + math.sin(angle) * ry * reach
+            r = radius * rng.uniform(0.12, 0.25)
+            draw.ellipse([ox + x - r, oy + y - r, ox + x + r, oy + y + r], fill=(0, 0, 0, 0))
+
+    fir = ((36, 60, 40), (70, 98, 60), (20, 36, 28))
+    spruce = ((30, 50, 38), (58, 84, 60), (16, 30, 26))
+    pine = ((44, 66, 42), (82, 108, 64), (24, 40, 30))
+    w, h = cell_w, cell_h
+    conifer(0, 0, h * 0.05, h * 0.9, w * 0.4, 11, fir, 6 * SCALE, 3 * SCALE)
+    conifer(w, 0, h * 0.04, h * 0.86, w * 0.34, 13, fir, 5 * SCALE, 2.5 * SCALE)
+    # The tall pine: a bare trunk to half way, its crown in a few flat clumps.
+    trunk(2 * w, 0, w * 0.5, h * 0.12, h - 3 * SCALE, w * 0.07, (120, 82, 58))
+    for k, (dx, dy, rx) in enumerate([(-0.12, 0.16, 0.24), (0.14, 0.24, 0.26), (-0.06, 0.33, 0.3), (0.1, 0.42, 0.22), (0.0, 0.08, 0.16)]):
+        draw.line([(2 * w + w * 0.5, h * (dy + 0.05)), (2 * w + w * (0.5 + dx * 1.6), h * dy)], fill=(96, 70, 50, 255), width=int(2 * SCALE))
+        lumps(2 * w, 0, w * (0.5 + dx * 1.6), h * dy, w * rx, h * 0.045, 14, w * 0.07, pine, 2)
+    conifer(3 * w, 0, h * 0.06, h * 0.92, w * 0.46, 9, spruce, 10 * SCALE, 4 * SCALE)
+
+    broad = [((190, 100, 36), (236, 150, 66), (112, 52, 24)),
+             ((166, 50, 32), (214, 92, 58), (96, 26, 22)),
+             ((200, 156, 44), (238, 198, 92), (126, 92, 30)),
+             ((86, 106, 46), (128, 148, 68), (48, 64, 30))]
+    for column, colors in enumerate(broad):
+        ox, oy = column * w, h
+        cx = w * 0.5 + rng.uniform(-3, 3) * SCALE
+        trunk(ox, oy, cx, h * 0.55, h - 3 * SCALE, w * 0.09, (78, 62, 50))
+        for side in (-1, 1):
+            draw.line([(ox + cx, oy + h * 0.74), (ox + cx + side * w * 0.22, oy + h * 0.58)], fill=(78, 62, 50, 255), width=int(3 * SCALE))
+        lumps(ox, oy, cx, h * 0.5, w * 0.37, h * 0.25, 70, w * 0.12, colors, 6)
+
+    # Colour run out past every outline (alpha left as painted), so filtered and smaller mips keep no dark fringe:
+    # each empty pixel takes the average of the painted ones near it, ring by ring outward.
+    pixels = np.asarray(image, float)
+    alpha = pixels[:, :, 3]
+    # Needles and leaves: a fine speckle over the flat paint, a few pixels across once scaled down.
+    speckle = np.asarray(Image.fromarray(rng.integers(0, 256, (s // 3, s // 3), dtype=np.uint8)).resize((s, s), Image.BILINEAR), float) / 255.0
+    colour = pixels[:, :, :3] * (0.84 + 0.32 * speckle[:, :, None])
+    known = alpha > 0.0
+
+    def box(field):
+        padded = np.pad(field, ((2, 2), (2, 2)) + ((0, 0),) * (field.ndim - 2), mode='wrap')
+        total = np.zeros_like(field)
+        for dy in range(5):
+            for dx in range(5):
+                total += padded[dy:dy + field.shape[0], dx:dx + field.shape[1]]
+        return total
+
+    for _ in range(40):
+        if known.all():
+            break
+        weight = known.astype(float)
+        summed = box(colour * weight[:, :, None])
+        counted = box(weight)
+        grow = (~known) & (counted > 0.0)
+        colour[grow] = summed[grow] / counted[grow][:, None]
+        known = known | grow
+    colour[~known] = colour[known].mean(axis=0)
+    out = np.dstack([np.clip(colour, 0, 255), alpha]).astype(np.uint8)
+    return Image.fromarray(out, 'RGBA').resize((size, size), Image.LANCZOS)
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -224,6 +359,7 @@ def main():
     paint_stalks().save(os.path.join(folder, 'wheat_stalks.png'))
     paint_heads().save(os.path.join(folder, 'wheat_heads.png'))
     paint_sign(font_path).save(os.path.join(folder, 'shop_sign.png'))
+    paint_far_trees().save(os.path.join(folder, 'far_trees.png'))
     print('wrote', folder)
 
 

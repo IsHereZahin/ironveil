@@ -32,9 +32,15 @@ namespace
 	 * map, swaying, and shrunk into its own root as it nears the edge of the ring round the player
 	 * (AIronveilGroundCover sets Focus, FadeStart and FadeEnd), so the ring's edge is a smooth band, never a line.
 	 */
-	UMaterial* MakeGrassMaterial(UTexture2D* Macro)
+	/**
+	 * M_BD_Grass (or Name under Folder): the ground cover's blades in their vertex colours, dried toward straw in patches,
+	 * swaying in the wind, shrinking into their roots at the edge of the ring round the player. Specular and Roughness: the
+	 * blades' sheen, which at grazing angles reflects the sky over their colour.
+	 */
+	UMaterial* MakeGrassMaterial(UTexture2D* Macro, const FString& Folder = IronveilMapArt::ArtRoot, const TCHAR* Name = TEXT("M_BD_Grass"), float Specular = 0.28f,
+		float Roughness = 0.78f)
 	{
-		UMaterial* Material = IronveilMapMaterials::New(IronveilMapArt::ArtRoot, TEXT("M_BD_Grass"));
+		UMaterial* Material = IronveilMapMaterials::New(Folder, Name);
 		if (!Material)
 		{
 			return nullptr;
@@ -55,8 +61,8 @@ namespace
 		const FPlantPin Color = Graph.Mul(Graph.Mul(Graph.Power({ Vertex.Expression, 0 }, 2.2f), Straw), Graph.MacroVariation(Macro, 0.1f));
 		Graph.Output(Color, MP_BaseColor);
 		Graph.Output(Graph.BothSidesNormal(), MP_Normal);
-		Graph.Output(Graph.Scalar(0.78f), MP_Roughness);
-		Graph.Output(Graph.Scalar(0.28f), MP_Specular);
+		Graph.Output(Graph.Scalar(Roughness), MP_Roughness);
+		Graph.Output(Graph.Scalar(Specular), MP_Specular);
 
 		// Each clump shrinks into its root (the instance's origin, a few centimetres under the ground) by its distance from
 		// Focus, the player the camera follows: full size inside FadeStart, gone at FadeEnd, smoothly between. A tile loaded
@@ -189,6 +195,39 @@ namespace
 			for (int32 Side = 0; Side < 2; ++Side)
 			{
 				AddBlade(Mesh, Head - FVector3f(0.f, 0.f, 12.f), Yaw + Side * PI * 0.5f, 13.f, 1.3f, 0.f, 1, Straw, Scaled(Straw, 1.1f), 1.f);
+			}
+		}
+	}
+
+	/**
+	 * Long grass left standing through the autumn and gone to straw (slice review 11, 2026-12-22: no golden margin along
+	 * any fence or verge): forty-five blades 95 to 140 cm falling open from the clump's middle, golden ochre over darker
+	 * stems, and six seed stalks over them, a head on each; tall enough to hide a crouching player (vegetation review
+	 * 12: at 80 to 120 cm in paler colours it read cream and knee high).
+	 */
+	void BuildStraw(FIronveilMeshBuilder& Mesh)
+	{
+		FRandomStream Random(305);
+		const FLinearColor Root(0.21f, 0.155f, 0.054f);
+		const FLinearColor Tips[] = { { 0.45f, 0.31f, 0.114f }, { 0.49f, 0.34f, 0.127f }, { 0.41f, 0.285f, 0.1f }, { 0.535f, 0.386f, 0.16f } };
+		for (int32 Blade = 0; Blade < 45; ++Blade)
+		{
+			const FVector3f Base = ClumpPoint(Random, 30.f);
+			const float Out = FMath::Atan2(Base.Y, Base.X) + Random.FRandRange(-0.6f, 0.6f);
+			AddBlade(Mesh, Base, Out, Random.FRandRange(95.f, 140.f), Random.FRandRange(2.f, 3.f), Random.FRandRange(0.3f, 0.6f), 3, Root,
+				Tips[Random.RandHelper(UE_ARRAY_COUNT(Tips))]);
+		}
+		const FLinearColor Head(0.5f, 0.36f, 0.15f);
+		for (int32 Stalk = 0; Stalk < 6; ++Stalk)
+		{
+			const FVector3f Base = ClumpPoint(Random, 22.f);
+			const float Yaw = Random.FRandRange(0.f, 2.f * PI);
+			const float Height = Random.FRandRange(125.f, 155.f);
+			AddBlade(Mesh, Base, Yaw, Height, 0.8f, 0.15f, 2, Root, Head);
+			const FVector3f Top = Base + FVector3f(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f) * 0.15f * Height + FVector3f(0.f, 0.f, Height * 0.96f);
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				AddBlade(Mesh, Top - FVector3f(0.f, 0.f, 14.f), Yaw + Side * PI * 0.5f, 15.f, 1.6f, 0.f, 1, Head, Scaled(Head, 1.1f), 1.f);
 			}
 		}
 	}
@@ -610,7 +649,10 @@ namespace
 		const double LawnClear = Geography.IsFlat() ? 1.0 : Terms.PlaceClear;
 		// No lawn tufts standing on a small map's leaf litter; they keep to its glades (vegetation review 10, 2026-12-22).
 		const double OffLitter = 1.0 - Geography.FlatLitterAt(P);
-		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear * (1.0 - 0.75 * Wood) * OffLitter
+		// A small map's tufts thin on its mown yards and gather in its rough patches (slice review 11, 2026-12-22: tufts
+		// spread evenly over every lawn).
+		const double Rough = Geography.HasFlatData() ? FMath::Clamp(0.3 + 1.6 * Geography.FlatDataAt(P).X, 0.0, 1.0) : 1.0;
+		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear * (1.0 - 0.75 * Wood) * OffLitter * Rough
 			* FMath::Max(FMath::Max(0.85 * Meadow * LawnClear, 0.6 * Bank * HardClear), FMath::Max3(0.5 * PondBank * HardClear, 0.5 * FieldEdge * LawnClear, 0.6 * Terms.Lawn));
 		const double MeadowTall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * (1.0 - Wood) * FMath::Max(
 			Terms.Turf * RoadTall * FMath::Max(FMath::Max3(0.75 * Core * Meadow * Terms.PlaceClear, 0.7 * Bank * Gaps * HardClear, 0.55 * FieldEdge * Terms.PlaceClear),
@@ -656,6 +698,22 @@ bool IronveilMapFoliage::BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*
 		bOk &= Mesh != nullptr;
 	}
 	return bOk;
+}
+
+UStaticMesh* IronveilMapFoliage::BuildStrawGrass(UTexture2D* Macro, const FString& Root)
+{
+	// Its own matte material: in the grass's sheen the straw reflected the pale sky and read cream rather than golden
+	// (round 12, 2026-12-22: sRGB 197, 182, 149 in sun against 153, 120, 64 asked).
+	UMaterial* const Material = Macro ? MakeGrassMaterial(Macro, Root, TEXT("M_SL_StrawGrass"), 0.06f, 0.95f) : nullptr;
+	if (!Material)
+	{
+		return nullptr;
+	}
+	FIronveilMeshBuilder Clump;
+	BuildStraw(Clump);
+	UStaticMesh* const Mesh = IronveilMeshAssets::SaveStaticMesh(Root / TEXT("SM_SL_StrawGrass"), { &Clump }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+	UE_LOG(LogIronveilContent, Display, TEXT("  SM_SL_StrawGrass: %d triangles."), Clump.NumTriangles());
+	return Mesh;
 }
 
 void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover, double MeadowShare, double TallShare,

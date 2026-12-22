@@ -52,6 +52,13 @@ namespace IronveilMapFoliage
 	bool BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*>& OutMeshes);
 
 	/**
+	 * A clump of long grass gone to straw, 1 to 1.4 m tall with seed heads, in its own matte grass material
+	 * (M_SL_StrawGrass), both saved under Root (SM_SL_StrawGrass): set down one by one in the stands a small map lays
+	 * along its hedges and fences.
+	 */
+	UStaticMesh* BuildStrawGrass(UTexture2D* Macro, const FString& Root);
+
+	/**
 	 * Fills the cover actor's grids (height and cover over the playable square) and its kinds. MeadowShare is the share
 	 * of the open land grass grows on (about a third on the island, more on a small map's farmland); TallShare the share
 	 * of it grown long at the meadows' hearts. GrainScale and GrainDensity size and thicken the standing crop (a small

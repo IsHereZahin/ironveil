@@ -1706,6 +1706,13 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	 * the sky lights it blue: slice review 10; warmer at 0.32, 0.3, 0.29 it lit brighter than the lawn in sun).
 	 */
 	const FLinearColor TerrainLitterTint(0.27f, 0.255f, 0.245f);
+	/** A small map's rank grass gone to straw, times its lawn (linear; slice review 11, 2026-12-22: toward sRGB 140, 115, 64). */
+	const FLinearColor TerrainRankStraw(1.9f, 1.5f, 1.7f);
+	/** A wood's earth under its litter: damp humus, darker and warmer than the yards' dust (times the earth). */
+	const FLinearColor TerrainDuffTint(0.6f, 0.5f, 0.42f);
+	/** The far woods' canopy seen from the hamlet: conifers in shade (linear), and autumn crowns in patches. */
+	const FLinearColor TerrainCanopyTint(0.018f, 0.032f, 0.018f);
+	const FLinearColor TerrainCanopyAutumn(0.16f, 0.055f, 0.012f);
 
 	/**
 	 * M_BD_Terrain, seen from above in 4 m tiles: grass (with patches of moss green over tens of metres against the
@@ -1803,10 +1810,34 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			? Graph.Max(Straw, Graph.Saturate(Graph.Add(Graph.Add(Graph.Add(Graph.Scalar(0.4f), Graph.Mul(Wear, Graph.Scalar(1.2f))), Graph.Mul(Graph.Sub(StrawC, Graph.Scalar(0.5f)), Graph.Scalar(0.6f))),
 				Mottle)))
 			: Straw;
-		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Dryness);
+		// A small map's own data in the second UV channel (FFlatGround::Data): how rough its grass grows (0 a mown yard,
+		// 0.35 the common sward, 1 a dry, rank patch) and the far woods' canopy under their cards.
+		FPin Rough = Graph.Scalar(0.35f);
+		FPin Forest = Graph.Scalar(0.f);
+		if (bDetail)
+		{
+			const FPin Data = Graph.TexCoord(1);
+			Rough = Graph.Mask(Data, true, false);
+			Forest = Graph.Mask(Data, false, true);
+		}
+		// Mown yards stay green (slice review 11, 2026-12-22: every lawn one olive-yellow, yards and verges alike).
+		const FPin Mown = Graph.Saturate(Graph.Div(Graph.Sub(Graph.Scalar(0.25f), Rough), Graph.Scalar(0.25f)));
+		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), bDetail ? Graph.Mul(Dryness, Graph.OneMinus(Graph.Mul(Mown, Graph.Scalar(0.6f)))) : Dryness);
 		if (bDetail)
 		{
 			Grass = Graph.Mul(Grass, Graph.Add(Graph.Scalar(0.9f), Graph.Mul(MottleB, Graph.Scalar(0.2f))));
+			// The rank patches gone to straw, toward sRGB 140, 115, 64 (slice review 11: no dry grass anywhere). Their edge
+			// cut sharply against the 8 m, 3 m and 1.5 m reads, so it frays rather than following the vertices' soft blend
+			// (round 12, 2026-12-22: from the air they read as smooth camouflage blobs, soft rectangles on the grid).
+			const FPin Fray = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(600.f)), Graph.Scalar(0.47f))).Expression, 1 };
+			FPin Edge = Graph.Sub(Rough, Graph.Scalar(0.6f));
+			Edge = Graph.Add(Edge, Graph.Mul(Graph.Sub(StrawC, Graph.Scalar(0.5f)), Graph.Scalar(0.4f)));
+			Edge = Graph.Add(Edge, Graph.Mul(Graph.Sub(MottleB, Graph.Scalar(0.5f)), Graph.Scalar(0.25f)));
+			Edge = Graph.Add(Edge, Graph.Mul(Graph.Sub(Fray, Graph.Scalar(0.5f)), Graph.Scalar(0.2f)));
+			const FPin Rank = Graph.Saturate(Graph.Mul(Edge, Graph.Scalar(4.f)));
+			// Not one even wash inside either: a little grass left green in the 3 m read.
+			const FPin Inside = Graph.Add(Graph.Scalar(0.7f), Graph.Mul(MottleB, Graph.Scalar(0.3f)));
+			Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainRankStraw)), Graph.Mul(Graph.Mul(Rank, Inside), Graph.Scalar(0.85f)));
 		}
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
@@ -1858,7 +1889,14 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			// Thin litter shows whole leaves on the earth, its brightest first, rather than a wash of both (a leaf's
 			// luminance here is about 0.1 in the gaps to 0.45).
 			const FPin Luminance = Graph.Dot(Leaves, Graph.Color(FLinearColor(0.3f, 0.59f, 0.11f)));
-			LitterMask = Graph.Saturate(Graph.Mul(Graph.Add(LitterWeight, Graph.Sub(Graph.Mul(Luminance, Graph.Scalar(2.f)), Graph.Scalar(1.f))), Graph.Scalar(5.f)));
+			// Earth showing through in patches half a metre to two across, about a fifth of the floor (slice review 11,
+			// 2026-12-22: an unbroken carpet of leaves).
+			const FPin Gaps = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(600.f)), Graph.Scalar(0.71f))).Expression, 1 };
+			const FPin Thinned = Graph.Sub(LitterWeight, Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Gaps, Graph.Scalar(0.56f)), Graph.Scalar(5.f))), Graph.Scalar(0.8f)));
+			LitterMask = Graph.Saturate(Graph.Mul(Graph.Add(Thinned, Graph.Sub(Graph.Mul(Luminance, Graph.Scalar(2.f)), Graph.Scalar(1.f))), Graph.Scalar(5.f)));
+			// Under the trees the earth is dark, damp humus rather than the yards' dust (slice review 11: a pale, grey-flecked
+			// patch on the floor).
+			Earth = Graph.Lerp(Earth, Graph.Mul(Earth, Graph.Color(TerrainDuffTint)), Graph.Saturate(Graph.Mul(LitterWeight, Graph.Scalar(2.f))));
 			const FPin Damp = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(130.f)), Graph.Scalar(0.43f))).Expression, 1 };
 			const FPin Shade = Graph.Mul(Graph.Add(Graph.Scalar(0.6f), Graph.Mul(MottleB, Graph.Scalar(0.8f))), Graph.Add(Graph.Scalar(0.7f), Graph.Mul(Damp, Graph.Scalar(0.6f))));
 			FallenLook = Graph.Mul(Graph.Mul(Leaves, Graph.Color(TerrainLitterTint)), Shade);
@@ -1884,6 +1922,16 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			const FPin AlongY = Graph.Texture(Layers.Rock, Graph.Div(Graph.Mask(World, true, false, true), Graph.Scalar(300.f)));
 			const FPin Rock = Graph.Mul(Graph.Mul(Graph.Lerp(AlongY, AlongX, FacesX), Graph.Color(TerrainRockTint)), Bleach);
 			Ground = Graph.Lerp(Ground, Rock, Steep);
+		}
+		if (bDetail)
+		{
+			// The far woods' floor and the canopy between their painted trees: dark conifer green, mottled, with autumn
+			// crowns in patches (slice review 11, 2026-12-22: the hills past the wood an empty olive plain).
+			const FPin Fine = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(1300.f)), Graph.Scalar(0.29f))).Expression, 1 };
+			const FPin Autumn = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(9000.f)), Graph.Scalar(0.83f))).Expression, 1 };
+			FPin Canopy = Graph.Mul(Graph.Color(TerrainCanopyTint), Graph.Add(Graph.Scalar(0.75f), Graph.Mul(Fine, Graph.Scalar(0.5f))));
+			Canopy = Graph.Lerp(Canopy, Graph.Color(TerrainCanopyAutumn), Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(Autumn, Graph.Scalar(0.58f)), Graph.Scalar(6.f))), Fine));
+			Ground = Graph.Lerp(Ground, Canopy, Forest);
 		}
 		if (!bDetail)
 		{
@@ -3995,6 +4043,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Out.Mesh(EMapMesh::RailPanel);
 	bOk &= IronveilMapFoliage::BuildPlants(Macro, Out);
 	bOk &= IronveilMapFoliage::BuildGroundCover(Macro, Out.GroundCover);
+	Out.Macro = Macro;
 	{
 		// The gable prism: two sloping faces from a 100 cm base up to a ridge 100 cm high, closed at both ends.
 		FIronveilMeshBuilder Prism;

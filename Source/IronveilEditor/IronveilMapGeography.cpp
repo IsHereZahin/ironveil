@@ -803,6 +803,7 @@ FIronveilMapGeography::FIronveilMapGeography(const FFlatGround& Flat) : bFlat(tr
 		FlatCrop = Flat.Crop;
 		FlatTall = Flat.Tall;
 		FlatLitter = Flat.Litter;
+		FlatData = Flat.Data;
 		Levelled = Flat.Levelled;
 		BuildHeights();
 		return;
@@ -2547,6 +2548,10 @@ namespace
 				const int32 Vertex = Mesh.AddVertex(FVector3f(World.X, World.Y, Height), Normal, Geography.GroundWeights(Metres),
 					FVector2f(static_cast<float>(World.X / 10000.0), static_cast<float>(World.Y / 10000.0)));
 				Mesh.SetTangent(Vertex, FVector3f::ForwardVector);
+				if (Geography.HasFlatData())
+				{
+					Mesh.SetData(Vertex, FVector2f(Geography.FlatDataAt(Metres)));
+				}
 				Indices[Y * Side + X] = Vertex;
 			}
 		}

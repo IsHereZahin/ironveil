@@ -180,6 +180,12 @@ public:
 		TFunction<double(const FVector2D&)> Tall;
 		/** How much of the bare ground (Weights' R) is fallen leaves rather than earth (0 to 1): a wood's floor. */
 		TFunction<double(const FVector2D&)> Litter;
+		/**
+		 * What the terrain carries in its second UV channel for the small map's terrain material (M_BD_TerrainDetail),
+		 * each 0 to 1: X how rough the grass grows (0 a mown yard, about 0.35 the common sward, 1 a dry, rank patch), Y
+		 * how much of the ground lies under far forest past the playable square (the canopy's colour under its tree cards).
+		 */
+		TFunction<FVector2D(const FVector2D&)> Data;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -265,6 +271,9 @@ public:
 	double FlatTallAt(const FVector2D& Metres) const { return FlatTall ? FlatTall(Metres) : 0.0; }
 	/** A small map's leaf litter at a point (FFlatGround::Litter), 0 where it has none and on the island. */
 	double FlatLitterAt(const FVector2D& Metres) const { return FlatLitter ? FlatLitter(Metres) : 0.0; }
+	/** Whether a small map's terrain carries FFlatGround::Data, and its value at a point (zero where it has none). */
+	bool HasFlatData() const { return static_cast<bool>(FlatData); }
+	FVector2D FlatDataAt(const FVector2D& Metres) const { return FlatData ? FlatData(Metres) : FVector2D::ZeroVector; }
 
 	const TArray<FRoad>& GetRoads() const { return Roads; }
 	const TArray<FPath>& GetPaths() const { return Paths; }
@@ -354,6 +363,7 @@ private:
 	TFunction<double(const FVector2D&)> FlatCrop;
 	TFunction<double(const FVector2D&)> FlatTall;
 	TFunction<double(const FVector2D&)> FlatLitter;
+	TFunction<FVector2D(const FVector2D&)> FlatData;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 
