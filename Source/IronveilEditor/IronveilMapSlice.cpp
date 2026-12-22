@@ -167,11 +167,8 @@ namespace IronveilMapSliceDetail
 		return FVector2D(FMath::Max(FMath::Abs(P.X - Center.X) - Half.X, 0.0), FMath::Max(FMath::Abs(P.Y - Center.Y) - Half.Y, 0.0)).Size();
 	}
 
-	/**
-	 * Earth trodden bare at the foot of everything built (2026-12-22 slice review 3: every wall rose straight out of the
-	 * lawn): within about a metre of each building, garden wall and fence, gone by 2 m. 1 at the foot.
-	 */
-	double FootWear(const FVector2D& P)
+	/** How far P lies from the nearest building (metres). */
+	double BuildingGap(const FVector2D& P)
 	{
 		double Near = 1.0e6;
 		const FVector2D Boxes[][2] = { { ShopCenter, { 5.0, 6.0 } }, { FarmhouseCenter, { 6.0, 4.0 } }, { HutCenter, { 3.8, 6.0 } },
@@ -180,6 +177,13 @@ namespace IronveilMapSliceDetail
 		{
 			Near = FMath::Min(Near, BoxGap(P, Box[0], Box[1]));
 		}
+		return Near;
+	}
+
+	/** How far P lies from the nearest garden wall or fence (metres). */
+	double FenceGap(const FVector2D& P)
+	{
+		double Near = 1.0e6;
 		const FVector2D SW = FarmPlot.Min;
 		const FVector2D NE = FarmPlot.Max;
 		const FVector2D Lo = TowerCenter - FVector2D(6.0, 6.0);
@@ -191,7 +195,38 @@ namespace IronveilMapSliceDetail
 		{
 			Near = FMath::Min(Near, SegmentGap(P, Run[0], Run[1]));
 		}
-		return 1.0 - FMath::SmoothStep(0.8, 2.0, Near);
+		return Near;
+	}
+
+	/**
+	 * Earth trodden bare at the foot of everything built (2026-12-22 slice review 3: every wall rose straight out of the
+	 * lawn): within about a metre of each building, gone by 2 m; a narrower strip along garden walls and fences (at a
+	 * building's width either side of a fence it read as a ditch dug along it). 1 at the foot.
+	 */
+	double FootWear(const FVector2D& P)
+	{
+		return FMath::Max(1.0 - FMath::SmoothStep(0.8, 2.0, BuildingGap(P)), 1.0 - FMath::SmoothStep(0.3, 0.9, FenceGap(P)));
+	}
+
+	/**
+	 * Long grass and weeds where neither feet nor the plough reach (slice review 4, 2026-12-22: tufts sprinkled evenly
+	 * over the fields read as generated): a band just beyond the trodden foot of every wall and fence, and the margins
+	 * round the plots, broken into lengths with gaps.
+	 */
+	double EdgeGrass(const FVector2D& P)
+	{
+		const double Gap = BuildingGap(P);
+		const double Fence = FenceGap(P);
+		double Grass = FMath::Max(FMath::SmoothStep(1.2, 2.2, Gap) * (1.0 - FMath::SmoothStep(3.5, 6.0, Gap)),
+			FMath::SmoothStep(0.5, 1.0, Fence) * (1.0 - FMath::SmoothStep(2.5, 4.5, Fence)));
+		for (const FBox2D& Plot : { StubblePlot, PloughedPlot, EastPlot, FallowPlot })
+		{
+			const FVector2D Half = Plot.GetExtent();
+			const FVector2D From = P - Plot.GetCenter();
+			const double Outside = FMath::Max(FMath::Abs(From.X) - Half.X, FMath::Abs(From.Y) - Half.Y);
+			Grass = FMath::Max(Grass, FMath::SmoothStep(-1.5, 0.5, Outside) * (1.0 - FMath::SmoothStep(2.5, 4.5, Outside)));
+		}
+		return Grass * FMath::SmoothStep(0.3, 0.55, Noise(P / 7.0, 27));
 	}
 
 	/**
@@ -263,11 +298,13 @@ namespace IronveilMapSliceDetail
 		Worn = FMath::Max(Worn, Patch(FVector2D(Allotment.GetCenter().X, Allotment.Min.Y - 1.5), FVector2D(2.0, 2.5), 4.0) * 0.5);
 		Worn = FMath::Max(Worn, Patch(TowerCenter + FVector2D(-7.0, -2.0), FVector2D(3.0, 3.0), 6.0) * 0.5);
 		// The farmyard trodden between its side gate and the lean-to.
-		Worn = FMath::Max(Worn, Patch(FVector2D(731.0, 747.5), FVector2D(7.0, 3.0), 4.0) * 0.45);
+		Worn = FMath::Max(Worn, Patch(FVector2D(731.0, 747.5), FVector2D(7.0, 3.0), 4.0) * 0.7);
 		double Dirt = Worn * (0.55 + 0.45 * Broken);
-		const double Fine = 0.6 + 0.4 * Noise(P / 1.5, 25);
-		Dirt = FMath::Max(Dirt, FootWear(P) * 0.65 * Fine);
-		Dirt = FMath::Max(Dirt, PathWear(P) * 0.55 * Fine);
+		// Strong enough that the ground texture's threshold (M_BD_TerrainDetail) shows earth at every foot and along every
+		// path, broken only at its edges (slice review 4, 2026-12-22: at 0.65 and 0.55 they came out a faint tint).
+		const double Fine = 0.8 + 0.2 * Noise(P / 1.5, 25);
+		Dirt = FMath::Max(Dirt, FootWear(P) * 0.9 * Fine);
+		Dirt = FMath::Max(Dirt, PathWear(P) * 0.8 * Fine);
 		// The woods' floor, needles and leaf litter over bare earth just inside the crowns; further in grass comes back
 		// between the trunks, and deep in, where the trees thin out, it is meadow again.
 		auto Floor = [](double Depth)
@@ -276,9 +313,9 @@ namespace IronveilMapSliceDetail
 		};
 		const double Belt = BeltDepth(P) < 37.0 ? Floor(BeltDepth(P)) : 0.0;
 		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.85 + 0.3 * Noise(P / 5.0, 24)));
-		// The fallow plot: earth through the straw in patches.
+		// The fallow plot: earth through the straw in patches a few metres across.
 		const double Fallow = PlotWeight(P, FallowPlot);
-		Dirt = FMath::Max(Dirt, Fallow * 0.3 * FMath::SmoothStep(0.35, 0.7, Noise(P / 6.0, 26)));
+		Dirt = FMath::Max(Dirt, Fallow * 0.6 * FMath::SmoothStep(0.45, 0.65, Noise(P / 6.0, 26)));
 		// The ploughed plot.
 		Dirt = FMath::Max(Dirt, 0.9 * PlotWeight(P, PloughedPlot));
 		const double Field = FMath::Max(FMath::Max3(PlotWeight(P, StubblePlot), PlotWeight(P, EastPlot), EastFieldWeight(P)), 0.6 * Fallow);
@@ -404,6 +441,30 @@ namespace IronveilMapSliceDetail
 		IronveilMapBarriers::Run(Kit, ERun::BoardFence, SW, NW, {}, 303, false, 0.05f);
 		IronveilMapBarriers::Run(Kit, ERun::BoardFence, NW, NE, { FGap{ 727.0 - NW.X, 3.0 } }, 304, false, 0.05f);
 
+		// The garden path from the foot of the door's steps to the gate, in lengths that follow the ground (the frontage's
+		// own paving runs from the gate out to the road; slice review 4, 2026-12-22: lawn between the door and the gate).
+		{
+			const double From = FarmhouseCenter.Y - 5.0;
+			const double To = FarmPlot.Min.Y + 0.1;
+			constexpr int32 Lengths = 4;
+			for (int32 Piece = 0; Piece < Lengths; ++Piece)
+			{
+				// Each length tilted to the ground at its two ends (the garden falls toward the gate), so they meet end to end.
+				const double Near = FMath::Lerp(From, To, static_cast<double>(Piece) / Lengths);
+				const double Far = FMath::Lerp(From, To, static_cast<double>(Piece + 1) / Lengths);
+				const float NearZ = static_cast<float>(OnGround(Kit, FVector2D(FarmhouseCenter.X, Near)).Z);
+				const float FarZ = static_cast<float>(OnGround(Kit, FVector2D(FarmhouseCenter.X, Far)).Z);
+				const float Length = static_cast<float>(FMath::Abs(Far - Near) * 100.0);
+				const FVector Mid = OnGround(Kit, FVector2D(FarmhouseCenter.X, (Near + Far) * 0.5));
+				const FMapFrame Slab(FVector(Mid.X, Mid.Y, (NearZ + FarZ) * 0.5f), 0.f);
+				// The frame's X runs north, from the far (gate) end to the near (door) end.
+				const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(NearZ - FarZ, Length));
+				Kit.Box(Slab, EMapSurface::Paving, FVector(0.f, 0.f, -13.f), FVector(Length + 4.f, 120.f, 30.f), FRotator(Pitch, 0.f, 0.f).Quaternion(), EMapCollision::Block,
+					EMapCull::Prop);
+			}
+			Kit.Reserve(FVector2D(FarmhouseCenter.X, (From + To) * 0.5), FVector2D(0.7, FMath::Abs(From - To) * 0.5), 0.f, 0.2);
+		}
+
 		// The yard beside the house, off the side road's gate: pallets and drums; a washing line and a bench in the front garden.
 		{
 			const FVector Foot = OnGround(Kit, FVector2D(714.5, 729.0));
@@ -495,6 +556,10 @@ namespace IronveilMapSliceDetail
 				FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		}
 		Kit.Box(Front, EMapSurface::TinGrey, FVector(DoorX, WallY - 16.f, DoorHeight + 28.f), FVector(DoorWidth + 30.f, 32.f, 36.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		// Mud splashed up its foot, and the concrete apron the pickup stands on in front of it, a hand's breadth proud of
+		// the ground (slice review 4, 2026-12-22: lawn ran right up to a clean white door).
+		Kit.Box(Front, EMapSurface::Earth, FVector(DoorX, WallY - 6.5f, 15.f), FVector(DoorWidth - 4.f, 1.f, 30.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		Kit.Box(Front, EMapSurface::Concrete, FVector(DoorX, WallY - 200.f, -12.f), FVector(600.f, 400.f, 40.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 	}
 
 	/** A board shed with a rusty tin roof, shut (not enterable): the fallow plot's tools. */
@@ -770,6 +835,7 @@ FIronveilMapGeography::FFlatGround IronveilMapSlice::Ground()
 	Ground.Levelled.Add(Pad(ShedCenter, FVector2D(2.5, 2.2), 3.0, 0.2f, 0.3f));
 	Ground.Weights = &Wear;
 	Ground.Crop = &Crop;
+	Ground.Tall = &EdgeGrass;
 	return Ground;
 }
 
@@ -781,9 +847,13 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	Farmhouse(Kit, Random);
 	Barn(Kit);
 	Shed(Kit);
-	// The pickup parked by the barn.
-	Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, 182.f, 0.f), OnGround(Kit, FVector2D(787.5, 743.0))), EMapCollision::Block, EMapCull::Prop,
-		Kit.Art.Surface(EMapSurface::CarSilver));
+	// The car parked behind the barn's east end, along its back wall (slice review 4, 2026-12-22: in front of the barn
+	// it stood in three of the views, a toy among the buildings).
+	{
+		const FVector2D Parked(802.5, 759.0);
+		Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, 90.f, 0.f), OnGround(Kit, Parked)), EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(EMapSurface::CarSilver));
+		Kit.Reserve(Parked, FVector2D(2.2, 1.0), 90.f, 0.5);
+	}
 
 	using IronveilMapBarriers::ERun;
 	// The field east of the track, fenced along it from the junction's corner up towards the wood edge.

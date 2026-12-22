@@ -76,6 +76,11 @@ namespace
 	constexpr float MinCover = 0.08f;
 	/** Clumps lean up to this far off upright either way (degrees). */
 	constexpr float MaxLean = 7.f;
+	/** The clumping noise's cell (cm), its cut-offs, and the share of the ground its clumps cover on average (measured). */
+	constexpr float ClumpCell = 250.f;
+	constexpr float ClumpLow = 0.5f;
+	constexpr float ClumpHigh = 0.8f;
+	constexpr float ClumpMean = 0.28f;
 	/** Grass kinds that hide a player lying in them: drawn as far on every platform, so nobody sees what others cannot. */
 	constexpr int32 TallGrassChannel = 1;
 	constexpr int32 GrainChannel = 3;
@@ -106,6 +111,20 @@ namespace
 			return static_cast<float>(State & 0xFFFFFF) / 16777215.f;
 		}
 	};
+
+	/** A smooth noise over the ground (0 to 1, changing over about Cell cm), fixed in the world like the lattice. */
+	float GroundNoise(const FVector2D& Point, float Cell, int32 Salt)
+	{
+		const FVector2D Scaled = Point / Cell;
+		const int32 X = FMath::FloorToInt(Scaled.X);
+		const int32 Y = FMath::FloorToInt(Scaled.Y);
+		const float FX = static_cast<float>(Scaled.X - X);
+		const float FY = static_cast<float>(Scaled.Y - Y);
+		auto Corner = [Salt](int32 CX, int32 CY) { return FGroundLatticeRandom(HashGroundLattice(CX, CY, Salt)).Next(); };
+		const float SX = FX * FX * (3.f - 2.f * FX);
+		const float SY = FY * FY * (3.f - 2.f * FY);
+		return FMath::Lerp(FMath::Lerp(Corner(X, Y), Corner(X + 1, Y), SX), FMath::Lerp(Corner(X, Y + 1), Corner(X + 1, Y + 1), SX), SY);
+	}
 }
 
 AIronveilGroundCover::AIronveilGroundCover()
@@ -322,8 +341,10 @@ void AIronveilGroundCover::ScatterTile(int32 KindIndex, const FIntPoint& Tile, f
 		return;
 	}
 	// One candidate per cell of the full-density lattice, fixed in the world: a lower density keeps a subset of the
-	// same clumps (phones show some of what a PC shows, at the same spots), and a tile loaded again is identical.
-	const float Spacing = 100.f / FMath::Sqrt(Kind.Density);
+	// same clumps (phones show some of what a PC shows, at the same spots), and a tile loaded again is identical. A kind
+	// that gathers into clumps has a denser lattice, thinned out between its clumps.
+	const float Gather = 1.f + FMath::Max(Kind.Clumping, 0.f);
+	const float Spacing = 100.f / FMath::Sqrt(Kind.Density * Gather);
 	const FVector2D Min(Tile.X * Kind.TileSize, Tile.Y * Kind.TileSize);
 	const FVector2D Max = Min + FVector2D(Kind.TileSize);
 	const float GridMax = (GridPoints - 1) * GridSpacing;
@@ -353,7 +374,11 @@ void AIronveilGroundCover::ScatterTile(int32 KindIndex, const FIntPoint& Tile, f
 				continue;
 			}
 			const float Amount = CoverAt(Point, Kind.Channel);
-			if (Amount < MinCover || Keep > Amount || Thin >= DensityScale)
+			// Kept in proportion to the clump noise, scaled so that on average one candidate in Gather is kept.
+			const float Bunch = Gather > 1.f
+				? FMath::Min(FMath::SmoothStep(ClumpLow, ClumpHigh, GroundNoise(Point, ClumpCell, KindIndex * 7919 + 29)) / (Gather * ClumpMean), 1.f)
+				: 1.f;
+			if (Amount < MinCover || Keep > Amount * Bunch || Thin >= DensityScale)
 			{
 				continue;
 			}

@@ -699,8 +699,11 @@ namespace IronveilMapCommandletDetail
 		const double Start = FPlatformTime::Seconds();
 		const FIronveilMapGeography Ground(IronveilMapSlice::Ground());
 		const FBox2D Playable = IronveilMapSlice::PlayableArea();
+		// The wear over the playable square in a texture (about 30 cm a texel), finer than the terrain's grid can draw it.
+		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Playable, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"));
+		UMaterialInterface* TerrainLook = IronveilMapArt::MakeGroundDetailInstance(Art.TerrainDetail, GroundDetail, Playable, TEXT("/Game/Maps/Slice/MI_Brackenford_Terrain"));
 		TArray<IronveilMapTerrain::FTile> Tiles;
-		bool bOk = IronveilMapTerrain::BuildTiles(Ground, Art.Terrain, Tiles, TEXT("/Game/Maps/Slice/Terrain"), &Playable);
+		bool bOk = TerrainLook && IronveilMapTerrain::BuildTiles(Ground, TerrainLook, Tiles, TEXT("/Game/Maps/Slice/Terrain"), &Playable);
 		TArray<IronveilMapTerrain::FTile> Roads;
 		bOk &= IronveilMapPlaces::BuildRoadMeshes(Ground, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads, TEXT("/Game/Maps/Slice/Roads/SM_SL_Road_"));
 		TArray<IronveilMapTerrain::FTile> Paths;

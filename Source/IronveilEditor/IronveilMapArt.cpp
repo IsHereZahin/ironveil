@@ -1494,10 +1494,16 @@ namespace
 	 * repetition), overlaid by the fields' stubble (vertex alpha; the crop's gold far off), dirt (red), rock where the
 	 * ground is steep, mud (blue) and sand (green); normal maps for the grass, the dirt and the rock. Eleven textures, so
 	 * phones' sampler limit holds with the renderer's own shadow and sky textures.
+	 *
+	 * With NoDetail, M_BD_TerrainDetail instead: a small map's ground, which has no water, so no mud or sand, and in their
+	 * place a ground texture over its playable square (TerrainGroundDetail, NoDetail until an instance sets it) that
+	 * gives the dirt and the fields finer than the vertices' 3.125 m (a wall's foot, a footpath, wheel ruts), the earth
+	 * breaking through the grass in patches rather than tinting it (slice review 4, 2026-12-22). Ten textures.
 	 */
-	UMaterial* MakeTerrainMaterial(const FTerrainLayers& Layers)
+	UMaterial* MakeTerrainMaterial(const FTerrainLayers& Layers, UTexture2D* NoDetail = nullptr)
 	{
-		UMaterial* Material = NewMaterial(TEXT("M_BD_Terrain"));
+		const bool bDetail = NoDetail != nullptr;
+		UMaterial* Material = NewMaterial(bDetail ? TEXT("M_BD_TerrainDetail") : TEXT("M_BD_Terrain"));
 		if (!Material)
 		{
 			return nullptr;
@@ -1506,7 +1512,26 @@ namespace
 		const FPin XY = Graph.Mask(Graph.WorldPosition(), true, true);
 		const FPin UV = Graph.Div(XY, Graph.Scalar(400.f));
 		const FPin Weights = Graph.VertexColor();
-		const FPin DirtWeight = { Weights.Expression, 1 };
+		FPin DirtWeight = { Weights.Expression, 1 };
+		FPin FieldWeight = { Weights.Expression, 4 };
+		if (bDetail)
+		{
+			const FPin Origin = Graph.Append(Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginX, 0.f), Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginY, 0.f));
+			const FPin DetailUV = Graph.Div(Graph.Sub(XY, Origin), Graph.ScalarParameter(IronveilMapArt::TerrainDetailSize, 1.f));
+			const FPin Detail = Graph.TextureParameter(IronveilMapArt::TerrainGroundDetail, NoDetail, DetailUV);
+			// The texture inside the square, faded into the vertex colours over its outer 1% (3 m on the slice).
+			auto Edge = [&Graph](const FPin& Share) { return Graph.Saturate(Graph.Mul(Share, Graph.Scalar(100.f))); };
+			const FPin U = Graph.Mask(DetailUV, true, false);
+			const FPin V = Graph.Mask(DetailUV, false, true);
+			const FPin Inside = Graph.Mul(Graph.Mul(Edge(U), Edge(Graph.OneMinus(U))), Graph.Mul(Edge(V), Edge(Graph.OneMinus(V))));
+			DirtWeight = Graph.Lerp(DirtWeight, { Detail.Expression, 1 }, Inside);
+			FieldWeight = Graph.Lerp(FieldWeight, { Detail.Expression, 2 }, Inside);
+			// Earth through grass by a threshold broken by metre-sized noise: worn ground (0.85) is earth all over, half-worn
+			// ground (0.5) earth in patches with grass between, light wear (0.2) only a scatter of bare spots.
+			const FPin Breakup = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(400.f)), Graph.Scalar(0.23f))).Expression, 1 };
+			DirtWeight = Graph.Saturate(Graph.Mul(Graph.Add(Graph.Sub(DirtWeight, Graph.Scalar(0.35f)), Graph.Mul(Graph.Sub(Breakup, Graph.Scalar(0.5f)), Graph.Scalar(1.6f))),
+				Graph.Scalar(3.5f)));
+		}
 		// One macro sample gives both the moss patches and the slow light and dark variation.
 		const FPin Patches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(6400.f))).Expression, 1 };
 		const FPin Variation = Graph.Add(Graph.Scalar(0.84f), Graph.Mul(Patches, Graph.Scalar(0.32f)));
@@ -1565,7 +1590,7 @@ namespace
 		}
 		const FPin Earth = Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach);
 		FPin Ground = Grass;
-		Ground = Graph.Lerp(Ground, Field, { Weights.Expression, 4 });
+		Ground = Graph.Lerp(Ground, Field, FieldWeight);
 		Ground = Graph.Lerp(Ground, Earth, DirtWeight);
 		{
 			// Rock faces are seen from the side, so the rock is laid on them from the side: along world X on faces
@@ -1579,8 +1604,11 @@ namespace
 			const FPin Rock = Graph.Mul(Graph.Mul(Graph.Lerp(AlongY, AlongX, FacesX), Graph.Color(TerrainRockTint)), Bleach);
 			Ground = Graph.Lerp(Ground, Rock, Steep);
 		}
-		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Mud, UV), { Weights.Expression, 3 });
-		Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Sand, UV), { Weights.Expression, 2 });
+		if (!bDetail)
+		{
+			Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Mud, UV), { Weights.Expression, 3 });
+			Ground = Graph.Lerp(Ground, Graph.Texture(Layers.Sand, UV), { Weights.Expression, 2 });
+		}
 		// Wet ground along the waterline: darker and with a soft sheen from the water's edge to about 20 cm over it (a
 		// metre or two up a beach), all wet below it, so land and water meet through a wet band rather than a line.
 		const FPin OverWater = Graph.Sub(Graph.Mask(Graph.WorldPosition(), false, false, true), Graph.ScalarParameter(IronveilMapArt::TerrainWaterLevel, 0.f));
@@ -3017,6 +3045,24 @@ FIronveilMaterialPin IronveilMapArt::DryHillsideWeight(FIronveilMaterialGraph& G
 	return Graph.Saturate(Graph.Add(Graph.Mul(Graph.OneMinus(Reach), Graph.Scalar(2.f)), Graph.Mul(Graph.Sub(Noise, Graph.Scalar(0.5f)), Graph.Scalar(0.8f))));
 }
 
+UMaterialInterface* IronveilMapArt::MakeGroundDetailInstance(UMaterialInterface* TerrainDetail, UTexture2D* Detail, const FBox2D& Area, const FString& PackageName)
+{
+	UPackage* Package = TerrainDetail && Detail ? IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension()) : nullptr;
+	if (!Package)
+	{
+		return nullptr;
+	}
+	const FVector2D Origin = FIronveilMapGeography::MapToWorld2D(Area.Min);
+	UMaterialInstanceConstant* Instance = NewObject<UMaterialInstanceConstant>(Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone);
+	Instance->SetParentEditorOnly(TerrainDetail);
+	Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TerrainGroundDetail), Detail);
+	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginX), static_cast<float>(Origin.X));
+	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginY), static_cast<float>(Origin.Y));
+	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailSize), static_cast<float>(Area.GetSize().GetMax() * 100.0));
+	Instance->PostEditChange();
+	return IronveilEditorAssets::SaveAsset(Instance) ? Instance : nullptr;
+}
+
 UMaterialInterface* IronveilMapArt::MakeTerrainInstance(UMaterialInterface* Terrain, const FString& Name, float WaterLevel)
 {
 	UPackage* Package = Terrain ? IronveilEditorAssets::MakeFreshPackage(ArtRoot / Name, FPackageName::GetAssetPackageExtension()) : nullptr;
@@ -3118,6 +3164,11 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	}
 	UMaterial* Surface = MakeSurfaceMaterial(Plaster, FlatBumps, Macro);
 	Out.Terrain = MakeTerrainMaterial(Ground);
+	// No wear anywhere: the detail terrain's ground texture until a small map gives its instance its own.
+	TArray<FLinearColor> NoWearPixels;
+	NoWearPixels.Init(FLinearColor::Black, 16);
+	UTexture2D* NoWear = SaveTexture(TEXT("T_BD_NoGroundDetail"), 4, NoWearPixels, false, false, false);
+	Out.TerrainDetail = NoWear ? MakeTerrainMaterial(Ground, NoWear) : nullptr;
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
 	// The asphalt's aggregate, 3 mm proud (NormalsFromShade), for the roads and the surfaces.
@@ -3130,7 +3181,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	Out.LocalRoad = MakePavedRoadMaterial(TEXT("M_BD_RoadLocal"), Asphalt, AsphaltBumps, LocalLines, RoadRepairs, Macro, FLinearColor(1.12f, 1.1f, 1.06f), 0.15f);
 	Out.DirtRoad = MakeTrackMaterial(TEXT("M_BD_RoadTrack"), Ground.Dirt, Ground.Grass, TrackMask, Macro);
 	Out.Path = MakeTrackMaterial(TEXT("M_BD_Path"), Ground.Dirt, Ground.Grass, PathMask, Macro);
-	if (!Surface || !Out.Terrain || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad || !Out.Path)
+	if (!Surface || !Out.Terrain || !Out.TerrainDetail || !Out.Foliage || !Out.Water || !Out.Road || !Out.LocalRoad || !Out.DirtRoad || !Out.Path)
 	{
 		return false;
 	}
@@ -3263,8 +3314,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.72f, 0.72f, 0.7f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
-		// Darker again (slice round 4, 2026-12-22: boulders in full sun read as white blobs against the grass).
-		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.36f, 0.355f, 0.34f), 200.f, 0.85f, 0.f },
+		// Darker and warmer again (slice reviews 4, 2026-12-22: boulders in full sun read as white blobs against the grass).
+		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.3f, 0.27f, 0.23f), 200.f, 0.85f, 0.f },
 		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
@@ -3275,7 +3326,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PaintBlue, TEXT("PaintBlue"), PhotoWood, FLinearColor(0.16f, 0.24f, 0.36f), 150.f, 0.6f, 0.f },
 		// Painted timber at a fine scale, so a narrow frame or sill shows grain instead of a smear of one colour.
 		{ EMapSurface::Trim, TEXT("Trim"), PhotoWood, FLinearColor(0.82f, 0.8f, 0.74f), 45.f, 0.55f, 0.f },
-		{ EMapSurface::Paving, TEXT("Paving"), PhotoConcrete, FLinearColor(0.6f, 0.6f, 0.58f), 500.f, 0.85f, 0.f },
+		{ EMapSurface::Paving, TEXT("Paving"), PhotoConcrete, FLinearColor(0.5f, 0.5f, 0.48f), 500.f, 0.85f, 0.f },
 		// Emulsion over cast concrete: matt, the concrete's pores and pitting showing through the paint, as on the railings
 		// of the coast's jetties (a brighter tint than raw, since the photograph is darker than the drawn plaster).
 		{ EMapSurface::PaintAzure, TEXT("PaintAzure"), PhotoConcrete, FLinearColor(0.25f, 0.4f, 0.55f), 160.f, 0.86f, 0.f },
@@ -3305,7 +3356,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.6f, 0.58f, 0.55f), 120.f, 0.9f, 0.f },
 		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.5f, 0.52f, 0.54f), 300.f, 0.5f, 0.25f },
 		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.8f, 0.81f, 0.79f), 300.f, 0.75f, 0.f },
-		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.62f, 0.64f, 0.66f), 100.f, 0.5f, 0.2f },
+		// Weathered steel, not white (slice review 4, 2026-12-22: the barn's roller door was the whitest thing in view).
+		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.3f, 0.31f, 0.33f), 100.f, 0.5f, 0.2f },
 		{ EMapSurface::Precast, TEXT("Precast"), PhotoConcrete, FLinearColor(0.9f, 0.9f, 0.87f), 250.f, 0.85f, 0.f },
 		{ EMapSurface::CladTeal, TEXT("CladTeal"), Cladding, FLinearColor(0.085f, 0.18f, 0.16f), 100.f, 0.6f, 0.f },
 		{ EMapSurface::CladBlue, TEXT("CladBlue"), Cladding, FLinearColor(0.1f, 0.145f, 0.23f), 100.f, 0.6f, 0.f },

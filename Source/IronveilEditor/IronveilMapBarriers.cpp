@@ -839,7 +839,9 @@ namespace IronveilMapBarriersDetail
 		const FMapFrame Frame(FVector(World.X, World.Y, Highest + 12.f), Yaw);
 		Kit.Footprint(Center, FVector2D(Length, Width) / 200.0, Yaw, MapColor);
 		const float Plinth = Highest + 12.f - (Lowest - 40.f);
-		Kit.Box(Frame, Floor, FVector(0.f, 0.f, -Plinth * 0.5f), FVector(Length + 30.f, Width + 30.f, Plinth), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
+		// Half a metre proud of the arch along each side, so the slab it stands on shows (slice review 4, 2026-12-22: the hut
+		// read as standing on the grass); at the ends only a lip, where the door steps come down.
+		Kit.Box(Frame, Floor, FVector(0.f, 0.f, -Plinth * 0.5f), FVector(Length + 30.f, Width + 100.f, Plinth), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
 		return Frame;
 	}
 

@@ -3675,7 +3675,8 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			const float PipeTop = Spec.Floors * FH + 40.f;
 			for (const float SideSign : { -1.f, 1.f })
 			{
-				Kit.Cylinder(EMapSurface::RenderGrey, Frame.World(FVector(SideSign * (W * 0.5f - 12.f), -D * 0.5f - 6.f, (PipeTop - 20.f) * 0.5f)), 8.f, PipeTop + 20.f, Frame.Rotation(),
+				// Galvanised grey: render grey disappeared against a white wall (slice review 4, 2026-12-22).
+				Kit.Cylinder(EMapSurface::Galvanised, Frame.World(FVector(SideSign * (W * 0.5f - 12.f), -D * 0.5f - 6.f, (PipeTop - 20.f) * 0.5f)), 8.f, PipeTop + 20.f, Frame.Rotation(),
 					EMapCollision::None, EMapCull::Prop);
 			}
 		}

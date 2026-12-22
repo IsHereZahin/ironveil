@@ -38,6 +38,13 @@ struct FIronveilGroundCoverKind
 	/** The cover map channel it reads: 0 R, 1 G, 2 B, 3 A. */
 	UPROPERTY(EditAnywhere, Category = "Ground Cover")
 	int32 Channel = 0;
+
+	/**
+	 * How much it gathers into clumps a metre or two across, as tall grass and flowers grow, rather than spreading
+	 * evenly (0). Its lattice is 1 + Clumping times as dense and a slow noise keeps the clumps, so about as many grow.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Ground Cover")
+	float Clumping = 0.f;
 };
 
 /**

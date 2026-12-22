@@ -801,6 +801,7 @@ FIronveilMapGeography::FIronveilMapGeography(const FFlatGround& Flat) : bFlat(tr
 		FlatRelief = Flat.Relief;
 		FlatWeights = Flat.Weights;
 		FlatCrop = Flat.Crop;
+	FlatTall = Flat.Tall;
 		Levelled = Flat.Levelled;
 		BuildHeights();
 		return;
@@ -2239,135 +2240,143 @@ void FIronveilMapGeography::BuildHeights()
 	{
 		for (int32 IX = 0; IX < GridPoints; ++IX)
 		{
-			const FVector2D P(-Margin + IX * GridSpacing, -Margin + IY * GridSpacing);
-			const float Height = Heights[IY * GridPoints + IX];
-			const float Slope = SlopeAt(P);
-			// Bare earth by what wears it (2026-12-21 reference review: round patches spread evenly read as spots): on the
-			// steep slopes (the terrain material lays rock on the steepest), and in long winding rills across the
-			// moderate ones, where water runs and walkers and animals cross, each a few metres wide and fading out over
-			// more than a cell of the grid, so its edge never shows the grid's steps.
-			double Dirt = SmoothStep(0.16, 0.36, Slope);
-			{
-				const double Warp = 1.6 * (Fbm(P.X / 50.0, P.Y / 50.0, 2, 81) - 0.5);
-				const double Rill = 1.0 - FMath::Abs(2.0 * Fbm(P.X / 38.0 + Warp, P.Y / 38.0 - Warp, 3, 61) - 1.0);
-				Dirt = FMath::Max(Dirt, SmoothStep(0.06, 0.14, Slope) * SmoothStep(0.86, 0.96, Rill) * 0.55);
-			}
-			// The dry hillside's turf worn through to pale stony earth in patches (the material pales its earth), more of
-			// them where the slope steepens; each patch fades out over a few metres, wider than a cell of the grid, so its
-			// edge never shows the grid's steps.
-			if (const double Dry = bFlat ? 0.0 : DryHillsideWeight(P); Dry > 0.0)
-			{
-				const double Worn = SmoothStep(0.6, 0.8, Fbm(P.X / 16.0, P.Y / 16.0, 2, 71) + 2.0 * Slope);
-				Dirt = FMath::Max(Dirt, Dry * Worn * 0.75);
-			}
-			double Sand = 0.0;
-			double Mud = 0.0;
-			double Field = 0.0;
-
-			const double Sea = SeaDistance(P);
-			// The island's coast, swamp, paddies and brick fields: none on a small map's own ground (FlatRelief).
-			if (!bFlat)
-			{
-				const double Mangrove = MangroveCoastWeight(P);
-				const double Flat = TidalFlatWeight(P);
-				// The tidal flat: mud the whole way up the beached hulls (about 110 m), wet sand at the water.
-				Mud = FMath::Max3(Mud, Mangrove * SmoothStep(-90.0, -25.0, Sea), Flat * SmoothStep(-130.0, -100.0, Sea));
-				Sand = FMath::Max3(Sand, Flat * SmoothStep(-35.0, -5.0, Sea) * 0.6,
-					(1.0 - FMath::Max(Mangrove, Flat)) * SmoothStep(-55.0, -22.0, Sea) * (1.0 - RockCoastWeight(P)));
-			}
-
-			double RiverEdge = 0.0;
-			double T = 0.0;
-			if (const FSegmentIndex::FSegment* Water = WaterIndex.Nearest(P, RiverEdge, T))
-			{
-				if (Water->Owner == 0)
-				{
-					// The river's beaches (the user's reference, 2026-12-14): pale sand from under the shallows up to the
-					// foot of the bank, both sides all the way along; the bed's mud only out in the deep, where the water
-					// hides it (the material lays sand over mud).
-					// The sand fades out by distance up the foot of the bank, over more than a cell of the terrain's grid: by
-					// height, on a steep bank, it went within one cell and the grid drew its edge as long teeth.
-					const double Width = RiverBeachWidth(P.Y, P.X > RiverCenterX(P.Y) ? 1.0 : -1.0);
-					const double Beach = (1.0 - SmoothStep(Width + 1.0, Width + 4.5, RiverEdge)) * (1.0 - SmoothStep(200.0, 350.0, static_cast<double>(Height)))
-						* SmoothStep(-40.0, -15.0, static_cast<double>(Height));
-					Sand = FMath::Max(Sand, Beach);
-					if (RiverEdge < 55.0)
-					{
-						Dirt = FMath::Max(Dirt, SmoothStep(0.08, 0.2, static_cast<double>(Slope)) * 0.9);
-					}
-				}
-				else
-				{
-					Mud = FMath::Max(Mud, 1.0 - SmoothStep(2.0, 8.0, RiverEdge));
-				}
-			}
-			for (const FVector3d& Pond : Ponds)
-			{
-				Mud = FMath::Max(Mud, 1.0 - SmoothStep(1.0, 5.0, FVector2D::Distance(P, FVector2D(Pond.X, Pond.Y)) - Pond.Z));
-			}
-			if (Height < -20.f && Sea <= 0.0)
-			{
-				Mud = 1.0;
-			}
-			if (!bFlat)
-			{
-				Mud = FMath::Max(Mud, SwampWeight(P, 30.0) * 0.75);
-			}
-
-			if (!bFlat && IsPaddy(P))
-			{
-				Field = 1.0 - SmoothStep(4.0, 9.0, -RiverEdge);
-			}
-
-			// Worn ground where people work and walk: the brick fields' working yard and the compounds' yards.
-			using namespace IronveilMapLayout;
-			if (!bFlat)
-			{
-				Dirt = FMath::Max(Dirt, RectangleWeight(P, On(BrickFields, { 495.0, 885.0 }), FVector2D(52.0, 30.0), 12.0) * 0.75);
-			}
-			double RoadEdge = 0.0;
-			const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(P, RoadEdge, T);
-			for (const FLevelledArea& Area : Levelled)
-			{
-				if (Area.Worn > 0.f)
-				{
-					Dirt = FMath::Max(Dirt, RectangleWeight(P, Area.Center, Area.HalfSize * 0.7, 6.0) * Area.Worn);
-				}
-				// A place's gateway: where a road or track runs along or into it, the ground beside the road trodden bare
-				// in a broken apron, where vehicles pull off and people cross.
-				if (Road && RoadEdge < 9.0)
-				{
-					const double Apron = RectangleWeight(P, Area.Center, Area.HalfSize, 5.0) * (1.0 - SmoothStep(3.0, 9.0, RoadEdge));
-					Dirt = FMath::Max(Dirt, Apron * SmoothStep(0.35, 0.6, Fbm(P.X / 9.0, P.Y / 9.0, 2, 89)) * 0.6);
-				}
-			}
-			if (Road)
-			{
-				// A paved road's grass verge runs up to its shoulder, as on the user's reference road (2026-12-14), only
-				// faintly dusty along the edge, fading out over more than a cell of the terrain's grid so its line never
-				// shows the grid's teeth (the 3.5 m band of bare earth looked laid on); an earth track fades out into the
-				// grass over a metre or two, with no hard edge.
-				const bool bTrack = !Roads[Road->Owner].bPaved;
-				Dirt = FMath::Max(Dirt, bTrack ? (1.0 - SmoothStep(-0.6, 1.8, RoadEdge)) * 0.55 : (1.0 - SmoothStep(0.0, 4.0, RoadEdge)) * 0.3);
-			}
-			// A path's worn earth, faint on the ground (its ribbon draws it up close): gone by 1.2 m past its edge, so
-			// from afar, where the ribbon is not drawn, the line still reads, and the terrain's cells blur it.
-			double PathEdge = 0.0;
-			if (PathIndex.Nearest(P, PathEdge, T))
-			{
-				Dirt = FMath::Max(Dirt, (1.0 - SmoothStep(-0.3, 1.2, PathEdge)) * 0.45);
-			}
-			if (FlatWeights)
-			{
-				const FLinearColor Own = FlatWeights(P);
-				Dirt = FMath::Max(Dirt, static_cast<double>(Own.R));
-				Sand = FMath::Max(Sand, static_cast<double>(Own.G));
-				Mud = FMath::Max(Mud, static_cast<double>(Own.B));
-				Field = FMath::Max(Field, static_cast<double>(Own.A));
-			}
-			WeightGrid[IY * GridPoints + IX] = FLinearColor(static_cast<float>(Dirt), static_cast<float>(Sand), static_cast<float>(Mud), static_cast<float>(Field));
+			WeightGrid[IY * GridPoints + IX] = WeightsAt(FVector2D(-Margin + IX * GridSpacing, -Margin + IY * GridSpacing), Heights[IY * GridPoints + IX]);
 		}
 	});
+}
+
+FLinearColor FIronveilMapGeography::WeightsAt(const FVector2D& P, float Height) const
+{
+	const float Slope = SlopeAt(P);
+	// Bare earth by what wears it (2026-12-21 reference review: round patches spread evenly read as spots): on the
+	// steep slopes (the terrain material lays rock on the steepest), and in long winding rills across the
+	// moderate ones, where water runs and walkers and animals cross, each a few metres wide and fading out over
+	// more than a cell of the grid, so its edge never shows the grid's steps.
+	double Dirt = SmoothStep(0.16, 0.36, Slope);
+	{
+		const double Warp = 1.6 * (Fbm(P.X / 50.0, P.Y / 50.0, 2, 81) - 0.5);
+		const double Rill = 1.0 - FMath::Abs(2.0 * Fbm(P.X / 38.0 + Warp, P.Y / 38.0 - Warp, 3, 61) - 1.0);
+		Dirt = FMath::Max(Dirt, SmoothStep(0.06, 0.14, Slope) * SmoothStep(0.86, 0.96, Rill) * 0.55);
+	}
+	// The dry hillside's turf worn through to pale stony earth in patches (the material pales its earth), more of
+	// them where the slope steepens; each patch fades out over a few metres, wider than a cell of the grid, so its
+	// edge never shows the grid's steps.
+	if (const double Dry = bFlat ? 0.0 : DryHillsideWeight(P); Dry > 0.0)
+	{
+		const double Worn = SmoothStep(0.6, 0.8, Fbm(P.X / 16.0, P.Y / 16.0, 2, 71) + 2.0 * Slope);
+		Dirt = FMath::Max(Dirt, Dry * Worn * 0.75);
+	}
+	double Sand = 0.0;
+	double Mud = 0.0;
+	double Field = 0.0;
+
+	const double Sea = SeaDistance(P);
+	// The island's coast, swamp, paddies and brick fields: none on a small map's own ground (FlatRelief).
+	if (!bFlat)
+	{
+		const double Mangrove = MangroveCoastWeight(P);
+		const double Flat = TidalFlatWeight(P);
+		// The tidal flat: mud the whole way up the beached hulls (about 110 m), wet sand at the water.
+		Mud = FMath::Max3(Mud, Mangrove * SmoothStep(-90.0, -25.0, Sea), Flat * SmoothStep(-130.0, -100.0, Sea));
+		Sand = FMath::Max3(Sand, Flat * SmoothStep(-35.0, -5.0, Sea) * 0.6,
+			(1.0 - FMath::Max(Mangrove, Flat)) * SmoothStep(-55.0, -22.0, Sea) * (1.0 - RockCoastWeight(P)));
+	}
+
+	double RiverEdge = 0.0;
+	double T = 0.0;
+	if (const FSegmentIndex::FSegment* Water = WaterIndex.Nearest(P, RiverEdge, T))
+	{
+		if (Water->Owner == 0)
+		{
+			// The river's beaches (the user's reference, 2026-12-14): pale sand from under the shallows up to the
+			// foot of the bank, both sides all the way along; the bed's mud only out in the deep, where the water
+			// hides it (the material lays sand over mud).
+			// The sand fades out by distance up the foot of the bank, over more than a cell of the terrain's grid: by
+			// height, on a steep bank, it went within one cell and the grid drew its edge as long teeth.
+			const double Width = RiverBeachWidth(P.Y, P.X > RiverCenterX(P.Y) ? 1.0 : -1.0);
+			const double Beach = (1.0 - SmoothStep(Width + 1.0, Width + 4.5, RiverEdge)) * (1.0 - SmoothStep(200.0, 350.0, static_cast<double>(Height)))
+				* SmoothStep(-40.0, -15.0, static_cast<double>(Height));
+			Sand = FMath::Max(Sand, Beach);
+			if (RiverEdge < 55.0)
+			{
+				Dirt = FMath::Max(Dirt, SmoothStep(0.08, 0.2, static_cast<double>(Slope)) * 0.9);
+			}
+		}
+		else
+		{
+			Mud = FMath::Max(Mud, 1.0 - SmoothStep(2.0, 8.0, RiverEdge));
+		}
+	}
+	for (const FVector3d& Pond : Ponds)
+	{
+		Mud = FMath::Max(Mud, 1.0 - SmoothStep(1.0, 5.0, FVector2D::Distance(P, FVector2D(Pond.X, Pond.Y)) - Pond.Z));
+	}
+	if (Height < -20.f && Sea <= 0.0)
+	{
+		Mud = 1.0;
+	}
+	if (!bFlat)
+	{
+		Mud = FMath::Max(Mud, SwampWeight(P, 30.0) * 0.75);
+	}
+
+	if (!bFlat && IsPaddy(P))
+	{
+		Field = 1.0 - SmoothStep(4.0, 9.0, -RiverEdge);
+	}
+
+	// Worn ground where people work and walk: the brick fields' working yard and the compounds' yards.
+	using namespace IronveilMapLayout;
+	if (!bFlat)
+	{
+		Dirt = FMath::Max(Dirt, RectangleWeight(P, On(BrickFields, { 495.0, 885.0 }), FVector2D(52.0, 30.0), 12.0) * 0.75);
+	}
+	double RoadEdge = 0.0;
+	const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(P, RoadEdge, T);
+	for (const FLevelledArea& Area : Levelled)
+	{
+		if (Area.Worn > 0.f)
+		{
+			Dirt = FMath::Max(Dirt, RectangleWeight(P, Area.Center, Area.HalfSize * 0.7, 6.0) * Area.Worn);
+		}
+		// A place's gateway: where a road or track runs along or into it, the ground beside the road trodden bare
+		// in a broken apron, where vehicles pull off and people cross.
+		if (Road && RoadEdge < 9.0)
+		{
+			const double Apron = RectangleWeight(P, Area.Center, Area.HalfSize, 5.0) * (1.0 - SmoothStep(3.0, 9.0, RoadEdge));
+			Dirt = FMath::Max(Dirt, Apron * SmoothStep(0.35, 0.6, Fbm(P.X / 9.0, P.Y / 9.0, 2, 89)) * 0.6);
+		}
+	}
+	if (Road)
+	{
+		// A paved road's grass verge runs up to its shoulder, as on the user's reference road (2026-12-14), only
+		// faintly dusty along the edge, fading out over more than a cell of the terrain's grid so its line never
+		// shows the grid's teeth (the 3.5 m band of bare earth looked laid on); an earth track fades out into the
+		// grass over a metre or two, with no hard edge.
+		const bool bTrack = !Roads[Road->Owner].bPaved;
+		Dirt = FMath::Max(Dirt, bTrack ? (1.0 - SmoothStep(-0.6, 1.8, RoadEdge)) * 0.55 : (1.0 - SmoothStep(0.0, 4.0, RoadEdge)) * 0.3);
+	}
+	// A path's worn earth, faint on the ground (its ribbon draws it up close): gone by 1.2 m past its edge, so
+	// from afar, where the ribbon is not drawn, the line still reads, and the terrain's cells blur it.
+	double PathEdge = 0.0;
+	if (PathIndex.Nearest(P, PathEdge, T))
+	{
+		Dirt = FMath::Max(Dirt, (1.0 - SmoothStep(-0.3, 1.2, PathEdge)) * 0.45);
+	}
+	if (FlatWeights)
+	{
+		const FLinearColor Own = FlatWeights(P);
+		Dirt = FMath::Max(Dirt, static_cast<double>(Own.R));
+		Sand = FMath::Max(Sand, static_cast<double>(Own.G));
+		Mud = FMath::Max(Mud, static_cast<double>(Own.B));
+		Field = FMath::Max(Field, static_cast<double>(Own.A));
+	}
+	return FLinearColor(static_cast<float>(Dirt), static_cast<float>(Sand), static_cast<float>(Mud), static_cast<float>(Field));
+}
+
+FLinearColor FIronveilMapGeography::FineGroundWeights(const FVector2D& Metres) const
+{
+	return bFlat && WeightGrid.Num() == 0 ? FLinearColor::Transparent : WeightsAt(Metres, MapHeightAt(Metres));
 }
 
 float FIronveilMapGeography::GridHeight(int32 IX, int32 IY) const
@@ -2701,6 +2710,41 @@ UTexture2D* IronveilMapTerrain::BuildWaterMask(const FIronveilMapGeography& Geog
 		}
 	}
 	return IronveilMapArt::SaveTexture(TEXT("T_BD_WaterMask"), Size, Pixels, false, false, false);
+}
+
+UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& PackageName)
+{
+	UPackage* Package = IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension());
+	if (!Package || Size <= 0)
+	{
+		return nullptr;
+	}
+	const double Side = Area.GetSize().GetMax();
+	TArray<FColor> Bytes;
+	Bytes.SetNumUninitialized(Size * Size);
+	// Column U runs along world X (the map's north) and row V along world Y (its east), as the terrain material reads it.
+	ParallelFor(Size, [&](int32 V)
+	{
+		for (int32 U = 0; U < Size; ++U)
+		{
+			const FVector2D Metres = Area.Min + FVector2D((V + 0.5) / Size, (U + 0.5) / Size) * Side;
+			const FLinearColor Weights = Geography.FineGroundWeights(Metres);
+			Bytes[V * Size + U] = FLinearColor(Weights.R, Weights.A, 0.f, 1.f).ToFColor(false);
+		}
+	});
+	// A PNG copy under Saved (not in source control), to look at the wear outside the editor.
+	const FString AssetName = FPackageName::GetShortName(PackageName);
+	FImageUtils::SaveImageByExtension(*(FPaths::ProjectSavedDir() / (AssetName.RightChop(2) + TEXT(".png"))), FImageView(Bytes.GetData(), Size, Size));
+	UTexture2D* Texture = NewObject<UTexture2D>(Package, *AssetName, RF_Public | RF_Standalone);
+	Texture->PreEditChange(nullptr);
+	Texture->Source.Init(Size, Size, 1, 1, TSF_BGRA8, reinterpret_cast<const uint8*>(Bytes.GetData()));
+	Texture->SRGB = false;
+	Texture->CompressionSettings = TC_Default;
+	Texture->LODGroup = TEXTUREGROUP_World;
+	Texture->AddressX = TA_Clamp;
+	Texture->AddressY = TA_Clamp;
+	Texture->PostEditChange();
+	return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
 }
 
 // -------------------------------------------------------------------------------------------------------------------

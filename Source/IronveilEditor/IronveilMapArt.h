@@ -429,6 +429,8 @@ namespace IronveilMapArt
 		UMaterialInterface* Surfaces[static_cast<int32>(EMapSurface::Count)] = {};
 		UStaticMesh* Meshes[static_cast<int32>(EMapMesh::Count)] = {};
 		UMaterialInterface* Terrain = nullptr;
+		/** M_BD_TerrainDetail: a small map's terrain, its wear read from a ground texture (MakeGroundDetailInstance). */
+		UMaterialInterface* TerrainDetail = nullptr;
 		UMaterialInterface* Water = nullptr;
 		/** The highway: asphalt with edge lines and a centre line. */
 		UMaterialInterface* Road = nullptr;
@@ -564,4 +566,16 @@ namespace IronveilMapArt
 
 	/** An instance of M_BD_Terrain saved under ArtRoot, for ground that meets water at another height than the map's. */
 	UMaterialInterface* MakeTerrainInstance(UMaterialInterface* Terrain, const FString& Name, float WaterLevel);
+
+	/** M_BD_TerrainDetail's parameters: its ground texture, and the world corner (cm) and side (cm) of the square it covers. */
+	inline constexpr const TCHAR* TerrainGroundDetail = TEXT("GroundDetail");
+	inline constexpr const TCHAR* TerrainDetailOriginX = TEXT("DetailOriginX");
+	inline constexpr const TCHAR* TerrainDetailOriginY = TEXT("DetailOriginY");
+	inline constexpr const TCHAR* TerrainDetailSize = TEXT("DetailSize");
+
+	/**
+	 * An instance of TerrainDetail saved as Package, laying Detail (IronveilMapTerrain::BuildGroundDetail) over Area
+	 * (map metres, its larger side), for a small map's terrain tiles.
+	 */
+	UMaterialInterface* MakeGroundDetailInstance(UMaterialInterface* TerrainDetail, UTexture2D* Detail, const FBox2D& Area, const FString& Package);
 }

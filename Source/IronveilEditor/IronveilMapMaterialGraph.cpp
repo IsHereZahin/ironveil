@@ -116,7 +116,8 @@ FIronveilMaterialPin FIronveilMaterialGraph::TextureParameter(FName Name, UTextu
 	auto* Node = New<UMaterialExpressionTextureSampleParameter2D>();
 	Node->ParameterName = Name;
 	Node->Texture = Default;
-	Node->SamplerType = bNormalMap ? SAMPLERTYPE_Normal : SAMPLERTYPE_Color;
+	// As Texture: a linear default (a data texture such as a ground mask) needs the linear sampler, or the material fails.
+	Node->SamplerType = bNormalMap ? SAMPLERTYPE_Normal : (Default && !Default->SRGB ? SAMPLERTYPE_LinearColor : SAMPLERTYPE_Color);
 	Node->Coordinates.Connect(UV.Output, UV.Expression);
 	return { Node };
 }

@@ -176,6 +176,8 @@ public:
 		TFunction<FLinearColor(const FVector2D&)> Weights;
 		/** How much standing crop (the ground cover's grain, 0 to 1) grows at a point of the small map's own ground. */
 		TFunction<double(const FVector2D&)> Crop;
+		/** How much long grass (0 to 1) grows at a point besides the meadows': along walls, fences and field margins. */
+		TFunction<double(const FVector2D&)> Tall;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -250,8 +252,15 @@ public:
 
 	/** The terrain's blend weights there: R dirt, G sand, B mud, A paddy (grass under them all). */
 	FLinearColor GroundWeights(const FVector2D& Metres) const;
+	/**
+	 * The same weights worked out at the point itself (map metres, no place's shift) rather than read off the grid, so
+	 * wear finer than a cell (a wall's foot, a footpath, wheel ruts) keeps its shape: for a small map's ground texture.
+	 */
+	FLinearColor FineGroundWeights(const FVector2D& Metres) const;
 	/** A small map's standing crop at a point (FFlatGround::Crop), 0 where it has none and on the island. */
 	double FlatCropAt(const FVector2D& Metres) const { return FlatCrop ? FlatCrop(Metres) : 0.0; }
+	/** A small map's long grass at a point besides its meadows' (FFlatGround::Tall), 0 where it has none and on the island. */
+	double FlatTallAt(const FVector2D& Metres) const { return FlatTall ? FlatTall(Metres) : 0.0; }
 
 	const TArray<FRoad>& GetRoads() const { return Roads; }
 	const TArray<FPath>& GetPaths() const { return Paths; }
@@ -290,6 +299,8 @@ private:
 	/** Ranks the roads and decides how each end finishes (EEnd), moving ends that give way onto the other road. */
 	void FinishRoads();
 	void BuildHeights();
+	/** The ground's blend weights (GroundWeights) at a point of the given height (cm), once the heights are built. */
+	FLinearColor WeightsAt(const FVector2D& P, float Height) const;
 	/** The roads' surface heights, their junctions met flush, and the index of their segments. */
 	void BuildRoadProfiles();
 	/**
@@ -337,6 +348,7 @@ private:
 	TFunction<double(const FVector2D&)> FlatRelief;
 	TFunction<FLinearColor(const FVector2D&)> FlatWeights;
 	TFunction<double(const FVector2D&)> FlatCrop;
+	TFunction<double(const FVector2D&)> FlatTall;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 
@@ -368,6 +380,13 @@ namespace IronveilMapTerrain
 
 	/** 1 where the water is sea, 0 for rivers, over the playable square (north up), for the water material. */
 	class UTexture2D* BuildWaterMask(const FIronveilMapGeography& Geography);
+
+	/**
+	 * A small map's ground wear (FineGroundWeights: R dirt, G field) worked out every texel over Area (map metres, its
+	 * larger side), U along world X and V along world Y from Area's world corner, Size texels square, saved as Package:
+	 * the terrain's grid is too coarse for a wall's foot or a footpath (M_BD_TerrainDetail reads it instead).
+	 */
+	class UTexture2D* BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& Package);
 }
 
 /** Marks drawn onto the map picture by whatever the map places (buildings, roads, trees). */

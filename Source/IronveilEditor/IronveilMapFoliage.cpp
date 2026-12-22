@@ -599,10 +599,13 @@ namespace
 
 		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear * (1.0 - 0.75 * Wood)
 			* FMath::Max(FMath::Max(0.85 * Meadow * Terms.PlaceClear, 0.6 * Bank * HardClear), FMath::Max3(0.5 * PondBank * HardClear, 0.5 * FieldEdge * Terms.PlaceClear, 0.6 * Terms.Lawn));
-		const double Tall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * (1.0 - Wood) * FMath::Max(
+		const double MeadowTall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * (1.0 - Wood) * FMath::Max(
 			Terms.Turf * RoadTall * FMath::Max(FMath::Max3(0.75 * Core * Meadow * Terms.PlaceClear, 0.7 * Bank * Gaps * HardClear, 0.55 * FieldEdge * Terms.PlaceClear),
 				FMath::Max(0.45 * PondBank * Gaps * HardClear, 0.6 * TreeFoot * Meadow * Terms.PlaceClear)),
 			0.55 * Dune * (1.0 - Ground.R) * (1.0 - Ground.B) * Terms.PlaceClear * RoadTall);
+		// A small map's own long grass along its walls, fences and field margins (slice review 4, 2026-12-22).
+		const double EdgeTall = Geography.IsFlat() ? 0.7 * Geography.FlatTallAt(P) * Terms.Turf * TrunkClear * Terms.PlaceClear * (1.0 - Wood) : 0.0;
+		const double Tall = FMath::Max(MeadowTall, EdgeTall);
 		const double Flowers = Terms.Turf * Terms.ShoreClear * Terms.PlaceClear * RoadShort * Meadow * Drift * 0.6 * (1.0 - Terms.Hill) * Shade * TrunkClear * (1.0 - Terms.Lawn) * (1.0 - Wood);
 		return FColor(CoverByte(Short), CoverByte(Tall), CoverByte(Flowers), 0);
 	}
@@ -732,6 +735,9 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 		Kind.Distance = Specs[Index].Distance;
 		Kind.TileSize = Specs[Index].TileSize;
 		Kind.Channel = Index;
+		// Tall grass and flowers in clumps (slice review 4, 2026-12-22: tufts spread evenly over the lawn read as
+		// generated); the short sward and the crop stay even.
+		Kind.Clumping = Index == static_cast<int32>(ECover::TallGrass) ? 2.5f : (Index == static_cast<int32>(ECover::Flowers) ? 1.5f : 0.f);
 	}
 
 	// A picture of where each kind grows (Saved/BengalDelta_GroundCover.png, north up, not in source control), to judge
