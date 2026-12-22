@@ -2886,7 +2886,20 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				return Window.bWindow && Window.Center + Window.Width * 0.5f > CoreMin && Window.Center - Window.Width * 0.5f < CoreMax;
 			});
 		}
-		FrontOpenings.Add(bPlanned ? Compose(FrontKeep, FaceWindows(0)) : WindowRow(W, WindowSill, WindowTop, WindowWidth, FrontKeep));
+		TArray<FOpening> FrontRow = bPlanned ? Compose(FrontKeep, FaceWindows(0)) : WindowRow(W, WindowSill, WindowTop, WindowWidth, FrontKeep);
+		if (Floor == 0)
+		{
+			// None behind what the caller fixes to the front wall (slice review 5, 2026-12-22: a window ran on behind the
+			// barn's roller door).
+			FrontRow.RemoveAll([&](const FOpening& Window)
+			{
+				return Window.bWindow && Spec.FrontBlanks.ContainsByPredicate([&](const FVector2f& Blank)
+				{
+					return FMath::Abs(Window.Center - (Blank.X + W * 0.5f)) < (Window.Width + Blank.Y) * 0.5f + 40.f;
+				});
+			});
+		}
+		FrontOpenings.Add(FrontRow);
 		BackOpenings.Add(Back);
 		// No window in a side wall another building stands against: it would look into that building's wall.
 		LeftOpenings.Add(Spec.bFlushLeft ? TArray<FOpening>() : (bPlanned ? FaceWindows(2) : WindowRow(D - 2.f * T, WindowSill, WindowTop, WindowWidth - 10.f, {})));

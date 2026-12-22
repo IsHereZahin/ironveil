@@ -541,6 +541,11 @@ struct FBuildingSpec
 	bool bShopFront = false;
 	/** The shop front's sign board over the shutter box (Count: one of a few at random). */
 	EMapSurface SignLook = EMapSurface::Count;
+	/**
+	 * Spans of the ground floor's front wall kept free of windows, each its centre (cm along the building's X from its
+	 * centre) and width: where the caller fixes something to the wall outside, such as a barn's roller door.
+	 */
+	TArray<FVector2f> FrontBlanks;
 	/** One of the map's two tall landmarks (the palace, the manor): the only buildings allowed a third floor. */
 	bool bLandmark = false;
 	/** Its upper floor reached by a stair outside, built by its design (a small village house): no stair core inside. */

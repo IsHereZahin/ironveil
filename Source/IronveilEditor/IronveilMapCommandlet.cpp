@@ -761,7 +761,8 @@ namespace IronveilMapCommandletDetail
 		Info->SetActorLabel(TEXT("SL_MapInfo"));
 
 		AIronveilGroundCover* GroundCover = World.SpawnActor<AIronveilGroundCover>(AIronveilGroundCover::StaticClass(), FTransform::Identity, Parameters);
-		IronveilMapFoliage::BakeGroundCover(Kit, Art.GroundCover, *GroundCover, IronveilMapSlice::MeadowShare, IronveilMapSlice::TallShare);
+		IronveilMapFoliage::BakeGroundCover(Kit, Art.GroundCover, *GroundCover, IronveilMapSlice::MeadowShare, IronveilMapSlice::TallShare, IronveilMapSlice::GrainScale,
+			IronveilMapSlice::GrainDensity);
 		GroundCover->SetActorLabel(TEXT("SL_GroundCover"));
 		GroundCover->SetFolderPath(TEXT("Brackenford"));
 		// The slice's look under trial (review 2026-12-22): more haze from 60 m out, so the woods 300 m off fade into a

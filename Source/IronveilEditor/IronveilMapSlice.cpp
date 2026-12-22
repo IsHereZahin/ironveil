@@ -167,17 +167,22 @@ namespace IronveilMapSliceDetail
 		return FVector2D(FMath::Max(FMath::Abs(P.X - Center.X) - Half.X, 0.0), FMath::Max(FMath::Abs(P.Y - Center.Y) - Half.Y, 0.0)).Size();
 	}
 
-	/** How far P lies from the nearest building (metres). */
+	/** How far P lies from the nearest house, shop, barn or shed (metres). */
 	double BuildingGap(const FVector2D& P)
 	{
 		double Near = 1.0e6;
-		const FVector2D Boxes[][2] = { { ShopCenter, { 5.0, 6.0 } }, { FarmhouseCenter, { 6.0, 4.0 } }, { HutCenter, { 3.8, 6.0 } },
-			{ Allotment.GetCenter() + FVector2D(0.5, 1.0), { 3.0, 7.5 } }, { BarnCenter, { 7.0, 4.5 } }, { ShedCenter, { 1.5, 1.25 } } };
+		const FVector2D Boxes[][2] = { { ShopCenter, { 5.0, 6.0 } }, { FarmhouseCenter, { 6.0, 4.0 } }, { BarnCenter, { 7.0, 4.5 } }, { ShedCenter, { 1.5, 1.25 } } };
 		for (const auto& Box : Boxes)
 		{
 			Near = FMath::Min(Near, BoxGap(P, Box[0], Box[1]));
 		}
 		return Near;
+	}
+
+	/** How far P lies from the arched hut or the greenhouse, which stand on slabs of their own (metres). */
+	double ShelterGap(const FVector2D& P)
+	{
+		return FMath::Min(BoxGap(P, HutCenter, { 4.3, 6.0 }), BoxGap(P, Allotment.GetCenter() + FVector2D(0.5, 1.0), { 3.5, 7.5 }));
 	}
 
 	/** How far P lies from the nearest garden wall or fence (metres). */
@@ -205,7 +210,10 @@ namespace IronveilMapSliceDetail
 	 */
 	double FootWear(const FVector2D& P)
 	{
-		return FMath::Max(1.0 - FMath::SmoothStep(0.8, 2.0, BuildingGap(P)), 1.0 - FMath::SmoothStep(0.3, 0.9, FenceGap(P)));
+		// Lighter along fences and round the slabbed huts, so it breaks into patches there rather than tracing their
+		// outline at one width (slice review 5, 2026-12-22: a trench by the fence, a frame round the hut).
+		return FMath::Max3(1.0 - FMath::SmoothStep(0.8, 2.0, BuildingGap(P)), 0.6 * (1.0 - FMath::SmoothStep(0.3, 0.9, FenceGap(P))),
+			0.35 * (1.0 - FMath::SmoothStep(0.3, 1.2, ShelterGap(P))));
 	}
 
 	/**
@@ -215,7 +223,7 @@ namespace IronveilMapSliceDetail
 	 */
 	double EdgeGrass(const FVector2D& P)
 	{
-		const double Gap = BuildingGap(P);
+		const double Gap = FMath::Min(BuildingGap(P), ShelterGap(P));
 		const double Fence = FenceGap(P);
 		double Grass = FMath::Max(FMath::SmoothStep(1.2, 2.2, Gap) * (1.0 - FMath::SmoothStep(3.5, 6.0, Gap)),
 			FMath::SmoothStep(0.5, 1.0, Fence) * (1.0 - FMath::SmoothStep(2.5, 4.5, Fence)));
@@ -226,7 +234,9 @@ namespace IronveilMapSliceDetail
 			const double Outside = FMath::Max(FMath::Abs(From.X) - Half.X, FMath::Abs(From.Y) - Half.Y);
 			Grass = FMath::Max(Grass, FMath::SmoothStep(-1.5, 0.5, Outside) * (1.0 - FMath::SmoothStep(2.5, 4.5, Outside)));
 		}
-		return Grass * FMath::SmoothStep(0.3, 0.55, Noise(P / 7.0, 27));
+		Grass *= FMath::SmoothStep(0.3, 0.55, Noise(P / 7.0, 27));
+		// Weeds gone to seed over about 40% of the fallow plot.
+		return FMath::Max(Grass, PlotWeight(P, FallowPlot) * FMath::SmoothStep(0.5, 0.6, Noise(P / 5.0, 28)));
 	}
 
 	/**
@@ -247,7 +257,7 @@ namespace IronveilMapSliceDetail
 		// The barn's drive: two wheel tracks 1.6 m apart, grass between them.
 		const double DriveX = BarnCenter.X + 2.5;
 		const double Along = FMath::SmoothStep(-1.0, 0.0, BarnCenter.Y - 4.5 - P.Y) * FMath::SmoothStep(-1.0, 0.0, P.Y - RoadYAt(P.X) - 3.0);
-		const double Track = 1.0 - FMath::SmoothStep(0.25, 0.55, FMath::Abs(FMath::Abs(P.X - DriveX) - 0.8));
+		const double Track = 1.0 - FMath::SmoothStep(0.35, 0.6, FMath::Abs(FMath::Abs(P.X - DriveX) - 0.8));
 		return FMath::Max(Wear, Track * Along);
 	}
 
@@ -313,9 +323,9 @@ namespace IronveilMapSliceDetail
 		};
 		const double Belt = BeltDepth(P) < 37.0 ? Floor(BeltDepth(P)) : 0.0;
 		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.85 + 0.3 * Noise(P / 5.0, 24)));
-		// The fallow plot: earth through the straw in patches a few metres across.
+		// The fallow plot: earth through the straw in rounded patches a few metres across.
 		const double Fallow = PlotWeight(P, FallowPlot);
-		Dirt = FMath::Max(Dirt, Fallow * 0.6 * FMath::SmoothStep(0.45, 0.65, Noise(P / 6.0, 26)));
+		Dirt = FMath::Max(Dirt, Fallow * 0.9 * FMath::SmoothStep(0.5, 0.62, 0.6 * Noise(P / 7.0, 26) + 0.4 * Noise(P / 3.1, 29)));
 		// The ploughed plot.
 		Dirt = FMath::Max(Dirt, 0.9 * PlotWeight(P, PloughedPlot));
 		const double Field = FMath::Max(FMath::Max3(PlotWeight(P, StubblePlot), PlotWeight(P, EastPlot), EastFieldWeight(P)), 0.6 * Fallow);
@@ -542,12 +552,13 @@ namespace IronveilMapSliceDetail
 		Spec.FrontageLook = EMapSurface::Concrete;
 		Spec.Loot = ELootTier::Good;
 		Spec.MapColor = FLinearColor(0.3f, 0.42f, 0.4f);
-		Building(Kit, Spec);
 		// The roller door, closed: its slats in a steel frame on the front wall east of the side door, its box over it.
-		const FMapFrame Front(OnGround(Kit, BarnCenter), Spec.Yaw);
 		constexpr float DoorX = -250.f;
 		constexpr float DoorWidth = 400.f;
 		constexpr float DoorHeight = 390.f;
+		Spec.FrontBlanks.Add(FVector2f(DoorX, DoorWidth + 30.f));
+		Building(Kit, Spec);
+		const FMapFrame Front(OnGround(Kit, BarnCenter), Spec.Yaw);
 		const float WallY = -Spec.Depth * 0.5f;
 		Kit.Box(Front, EMapSurface::Shutter, FVector(DoorX, WallY - 3.f, DoorHeight * 0.5f), FVector(DoorWidth, 6.f, DoorHeight), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 		for (const float Side : { -1.f, 1.f })
@@ -559,7 +570,28 @@ namespace IronveilMapSliceDetail
 		// Mud splashed up its foot, and the concrete apron the pickup stands on in front of it, a hand's breadth proud of
 		// the ground (slice review 4, 2026-12-22: lawn ran right up to a clean white door).
 		Kit.Box(Front, EMapSurface::Earth, FVector(DoorX, WallY - 6.5f, 15.f), FVector(DoorWidth - 4.f, 1.f, 30.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		Kit.Box(Front, EMapSurface::Concrete, FVector(DoorX, WallY - 200.f, -12.f), FVector(600.f, 400.f, 40.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+		// The apron reaches past the levelled pad on to ground that still rises toward the road, so its top is set a few
+		// centimetres over the highest ground under it and its foot under the lowest (slice review 5, 2026-12-22: laid
+		// level with the barn's floor it was buried but for a sliver at the door).
+		constexpr float ApronLength = 600.f;
+		constexpr float ApronDepth = 400.f;
+		const float ApronY = WallY - ApronDepth * 0.5f;
+		float High = -UE_BIG_NUMBER;
+		float Low = UE_BIG_NUMBER;
+		for (const float AlongX : { -0.5f, 0.f, 0.5f })
+		{
+			for (const float AlongY : { -0.5f, 0.f, 0.5f })
+			{
+				const FVector World = Front.World(FVector(DoorX + AlongX * ApronLength, ApronY + AlongY * ApronDepth, 0.f));
+				const float Z = static_cast<float>(OnGround(Kit, FIronveilMapGeography::FromWorld2D(FVector2D(World))).Z - World.Z);
+				High = FMath::Max(High, Z);
+				Low = FMath::Min(Low, Z);
+			}
+		}
+		const float Top = High + 8.f;
+		const float Foot = Low - 20.f;
+		Kit.Box(Front, EMapSurface::Concrete, FVector(DoorX, ApronY, (Top + Foot) * 0.5f), FVector(ApronLength, ApronDepth, Top - Foot), FQuat::Identity, EMapCollision::Block,
+			EMapCull::Prop);
 	}
 
 	/** A board shed with a rusty tin roof, shut (not enterable): the fallow plot's tools. */
@@ -847,13 +879,8 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	Farmhouse(Kit, Random);
 	Barn(Kit);
 	Shed(Kit);
-	// The car parked behind the barn's east end, along its back wall (slice review 4, 2026-12-22: in front of the barn
-	// it stood in three of the views, a toy among the buildings).
-	{
-		const FVector2D Parked(802.5, 759.0);
-		Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, 90.f, 0.f), OnGround(Kit, Parked)), EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(EMapSurface::CarSilver));
-		Kit.Reserve(Parked, FVector2D(2.2, 1.0), 90.f, 0.5);
-	}
+	// No car at the barn until there is a farm pickup to park there (slice review 5, 2026-12-22: the hatchback read as a
+	// toy wherever it stood).
 
 	using IronveilMapBarriers::ERun;
 	// The field east of the track, fenced along it from the junction's corner up towards the wood edge.

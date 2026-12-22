@@ -54,8 +54,9 @@ namespace IronveilMapFoliage
 	/**
 	 * Fills the cover actor's grids (height and cover over the playable square) and its kinds. MeadowShare is the share
 	 * of the open land grass grows on (about a third on the island, more on a small map's farmland); TallShare the share
-	 * of it grown long at the meadows' hearts.
+	 * of it grown long at the meadows' hearts. GrainScale and GrainDensity size and thicken the standing crop (a small
+	 * map's wheat stands taller and closer than the island's paddy).
 	 */
 	void BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover, double MeadowShare = 0.35,
-		double TallShare = 0.13);
+		double TallShare = 0.13, double GrainScale = 1.0, double GrainDensity = 1.0);
 }

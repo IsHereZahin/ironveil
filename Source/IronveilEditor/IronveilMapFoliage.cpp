@@ -645,7 +645,8 @@ bool IronveilMapFoliage::BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*
 	return bOk;
 }
 
-void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover, double MeadowShare, double TallShare)
+void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover, double MeadowShare, double TallShare,
+	double GrainScale, double GrainDensity)
 {
 	const FIronveilMapGeography& Geography = Kit.Geography;
 	const double Spacing = FIronveilMapGeography::GridSpacing;
@@ -735,9 +736,15 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 		Kind.Distance = Specs[Index].Distance;
 		Kind.TileSize = Specs[Index].TileSize;
 		Kind.Channel = Index;
-		// Tall grass and flowers in clumps (slice review 4, 2026-12-22: tufts spread evenly over the lawn read as
-		// generated); the short sward and the crop stay even.
-		Kind.Clumping = Index == static_cast<int32>(ECover::TallGrass) ? 2.5f : (Index == static_cast<int32>(ECover::Flowers) ? 1.5f : 0.f);
+		if (Index == static_cast<int32>(ECover::Grain))
+		{
+			Kind.Density *= static_cast<float>(GrainDensity);
+			Kind.MinScale *= static_cast<float>(GrainScale);
+			Kind.MaxScale *= static_cast<float>(GrainScale);
+		}
+		// Grass and flowers in clumps (slice reviews 4 and 5, 2026-12-22: tufts spread evenly over the lawn read as
+		// generated), the tall grass most; the crop stays even.
+		Kind.Clumping = Index == static_cast<int32>(ECover::TallGrass) ? 2.5f : (Index == static_cast<int32>(ECover::Grain) ? 0.f : (Index == static_cast<int32>(ECover::Flowers) ? 1.5f : 1.f));
 	}
 
 	// A picture of where each kind grows (Saved/BengalDelta_GroundCover.png, north up, not in source control), to judge

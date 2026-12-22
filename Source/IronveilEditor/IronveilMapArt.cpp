@@ -190,10 +190,12 @@ namespace
 	{
 		const float Wobble = (TileFbm(U, V, 8, 2, 55) - 0.5f) * 0.25f;
 		const float Row = FMath::Fmod(U * 16.f + Wobble, 1.f);
-		const float InRow = 1.f - FMath::SmoothStep(0.15f, 0.45f, FMath::Abs(Row - 0.5f));
+		// Straw lies between the rows too, so they show as a texture rather than hard stripes (slice review 5, 2026-12-22:
+		// the stubble read as a striped sheet; the rows' contrast halved at the same mean).
+		const float InRow = 0.4f + 0.6f * (1.f - FMath::SmoothStep(0.15f, 0.45f, FMath::Abs(Row - 0.5f)));
 		const float Stalks = TileNoise(U * 256.f, V * 256.f, 256, 51);
 		const float Loose = StreakNoise(U, V, 48, 192, 57);
-		const float Straw = FMath::Clamp(InRow * (0.4f + 0.6f * Stalks) * 0.65f + 0.25f * Loose + 0.1f * Stalks, 0.f, 1.f);
+		const float Straw = FMath::Clamp(InRow * (0.4f + 0.6f * Stalks) * 0.52f + 0.25f * Loose + 0.1f * Stalks, 0.f, 1.f);
 		const float Bare = FMath::SmoothStep(0.6f, 0.76f, TileFbm(U, V, 3, 3, 58));
 		const FLinearColor Earth = Mix(FLinearColor(0.12f, 0.085f, 0.045f), FLinearColor(0.17f, 0.12f, 0.065f), TileFbm(U, V, 4, 3, 52));
 		const FLinearColor Gold = Mix(FLinearColor(0.28f, 0.21f, 0.09f), FLinearColor(0.4f, 0.31f, 0.14f), TileFbm(U, V, 3, 3, 53));
@@ -1514,6 +1516,8 @@ namespace
 		const FPin Weights = Graph.VertexColor();
 		FPin DirtWeight = { Weights.Expression, 1 };
 		FPin FieldWeight = { Weights.Expression, 4 };
+		// The detail terrain's wear before its threshold: light wear dries the grass rather than baring it.
+		FPin Wear = DirtWeight;
 		if (bDetail)
 		{
 			const FPin Origin = Graph.Append(Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginX, 0.f), Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginY, 0.f));
@@ -1526,11 +1530,14 @@ namespace
 			const FPin Inside = Graph.Mul(Graph.Mul(Edge(U), Edge(Graph.OneMinus(U))), Graph.Mul(Edge(V), Edge(Graph.OneMinus(V))));
 			DirtWeight = Graph.Lerp(DirtWeight, { Detail.Expression, 1 }, Inside);
 			FieldWeight = Graph.Lerp(FieldWeight, { Detail.Expression, 2 }, Inside);
+			Wear = DirtWeight;
 			// Earth through grass by a threshold broken by metre-sized noise: worn ground (0.85) is earth all over, half-worn
-			// ground (0.5) earth in patches with grass between, light wear (0.2) only a scatter of bare spots.
+			// ground (0.5) earth in patches with grass between. The noise fades out below 0.4 and is gone by 0.12, so
+			// untrodden lawn never breaks to earth (slice review 5, 2026-12-22: bare spots freckled every lawn).
 			const FPin Breakup = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(400.f)), Graph.Scalar(0.23f))).Expression, 1 };
-			DirtWeight = Graph.Saturate(Graph.Mul(Graph.Add(Graph.Sub(DirtWeight, Graph.Scalar(0.35f)), Graph.Mul(Graph.Sub(Breakup, Graph.Scalar(0.5f)), Graph.Scalar(1.6f))),
-				Graph.Scalar(3.5f)));
+			const FPin Trodden = Graph.Saturate(Graph.Div(Graph.Sub(DirtWeight, Graph.Scalar(0.12f)), Graph.Scalar(0.28f)));
+			DirtWeight = Graph.Saturate(Graph.Mul(Graph.Add(Graph.Sub(DirtWeight, Graph.Scalar(0.35f)),
+				Graph.Mul(Graph.Mul(Graph.Sub(Breakup, Graph.Scalar(0.5f)), Graph.Scalar(1.6f)), Trodden)), Graph.Scalar(3.5f)));
 		}
 		// One macro sample gives both the moss patches and the slow light and dark variation.
 		const FPin Patches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(6400.f))).Expression, 1 };
@@ -1556,7 +1563,13 @@ namespace
 		const FPin StrawPatches = Graph.Add(Graph.Add(Graph.Mul(StrawA, Graph.Scalar(0.4f)), Graph.Mul(StrawB, Graph.Scalar(0.35f))), Graph.Mul(StrawC, Graph.Scalar(0.25f)));
 		// Soft-edged and only partly gold (review 2026-12-22: the sharper patches read as camouflage from the air).
 		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.34f)), Graph.Scalar(1.6f))), Graph.Scalar(0.8f));
-		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Straw);
+		// A small map's lawn is half dry all over, drier where it is lightly worn (verges, wall feet, yards) and in the 8 m
+		// patches: the khaki the island gets from its straw patches and blended wear (slice review 5, 2026-12-22: once the
+		// wear was thresholded, the lawn fell back to the raw green).
+		const FPin Dryness = bDetail
+			? Graph.Max(Straw, Graph.Saturate(Graph.Add(Graph.Add(Graph.Scalar(0.4f), Graph.Mul(Wear, Graph.Scalar(1.2f))), Graph.Mul(Graph.Sub(StrawC, Graph.Scalar(0.5f)), Graph.Scalar(0.6f)))))
+			: Straw;
+		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Dryness);
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
 		// than one sheet of stone.
