@@ -1480,7 +1480,7 @@ namespace
 	 * The photographed grass and earth, tinted to late-season country (2026-12-21, the owner's gameplay reference): a
 	 * yellow-olive grass going dry (no lawn green), and a warm brown earth like leaf litter.
 	 */
-	const FLinearColor TerrainGrassTint(0.62f, 0.57f, 0.3f);
+	const FLinearColor TerrainGrassTint(0.6f, 0.55f, 0.36f);
 	const FLinearColor TerrainDirtTint(0.78f, 0.55f, 0.37f);
 	const FLinearColor TerrainRockTint(0.5f, 0.46f, 0.4f);
 	/** On the dry hillside: the grass's green burnt toward straw, the earth and the rock bleached paler (multipliers). */
@@ -1525,9 +1525,12 @@ namespace
 		// patches never fall into a grid. (Bare earth is laid by use, in the vertex weights: IronveilMapGeography.)
 		const FPin StrawA = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(2300.f))).Expression, 1 };
 		const FPin StrawB = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(5900.f)), Graph.Scalar(0.37f))).Expression, 1 };
-		const FPin StrawPatches = Graph.Mul(Graph.Add(StrawA, StrawB), Graph.Scalar(0.5f));
+		// A third, finer read (about 8 m) breaks each patch up, so up close the lawn is never one even green (slice review 3,
+		// 2026-12-22).
+		const FPin StrawC = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(800.f)), Graph.Scalar(0.61f))).Expression, 1 };
+		const FPin StrawPatches = Graph.Add(Graph.Add(Graph.Mul(StrawA, Graph.Scalar(0.4f)), Graph.Mul(StrawB, Graph.Scalar(0.35f))), Graph.Mul(StrawC, Graph.Scalar(0.25f)));
 		// Soft-edged and only partly gold (review 2026-12-22: the sharper patches read as camouflage from the air).
-		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.42f)), Graph.Scalar(1.6f))), Graph.Scalar(0.65f));
+		const FPin Straw = Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StrawPatches, Graph.Scalar(0.34f)), Graph.Scalar(1.6f))), Graph.Scalar(0.8f));
 		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Straw);
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
@@ -2082,7 +2085,8 @@ namespace
 		case EMapSurface::PlasterCream:
 		case EMapSurface::PlasterWhite:
 		case EMapSurface::PlasterTerracotta:
-			return 0.85f;
+			// Lighter than raw concrete's (slice review 3, 2026-12-22: render smeared from eave to foot read as dirt).
+			return 0.55f;
 		case EMapSurface::RenderGrey:
 		case EMapSurface::CladTeal:
 		case EMapSurface::CladBlue:
@@ -3259,7 +3263,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.72f, 0.72f, 0.7f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
-		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.52f, 0.51f, 0.49f), 200.f, 0.85f, 0.f },
+		// Darker again (slice round 4, 2026-12-22: boulders in full sun read as white blobs against the grass).
+		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.36f, 0.355f, 0.34f), 200.f, 0.85f, 0.f },
 		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
@@ -3297,7 +3302,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::Pavers, TEXT("Pavers"), Pavers, FLinearColor::White, 160.f, 0.85f, 0.f },
 		// The temperate countryside's (2026-12-21): pine boards weathered silver-grey, galvanised steel (lighter and duller
 		// than Metal, its zinc gone matt), a greenhouse's milky film (short of full white, as the plasters are) and a roller door's slats.
-		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.8f, 0.78f, 0.74f), 120.f, 0.9f, 0.f },
+		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.6f, 0.58f, 0.55f), 120.f, 0.9f, 0.f },
 		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.5f, 0.52f, 0.54f), 300.f, 0.5f, 0.25f },
 		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.8f, 0.81f, 0.79f), 300.f, 0.75f, 0.f },
 		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.62f, 0.64f, 0.66f), 100.f, 0.5f, 0.2f },

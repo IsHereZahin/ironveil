@@ -3637,6 +3637,47 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			const EMapSurface Signs[] = { EMapSurface::CanvasRed, EMapSurface::CanvasBlue, EMapSurface::CanvasYellow, EMapSurface::PaintWhite };
 			const EMapSurface Sign = Spec.SignLook != EMapSurface::Count ? Spec.SignLook : Signs[Random.RandRange(0, 3)];
 			Kit.Box(Frame, Sign, FVector(0.f, -D * 0.5f - 20.f, 300.f), FVector(W - 120.f, 10.f, 50.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			// A white edge round the board, behind it.
+			Kit.Box(Frame, EMapSurface::PaintWhite, FVector(0.f, -D * 0.5f - 16.f, 300.f), FVector(W - 110.f, 6.f, 60.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			// The shop window (2026-12-22 slice review: an open hole showing the stair read as a blockout): dark glass set
+			// 12 cm into the opening over a riser, on black frames with a mullion about every 1.2 m, the doorway in the
+			// middle left open under a glazed transom. The glass stops players and shots; the way in is the doorway.
+			const float Opening = W - 160.f;
+			const float GlassY = -D * 0.5f + 12.f;
+			constexpr float Riser = 60.f;
+			constexpr float Head = 262.f;
+			constexpr float DoorWay = 140.f;
+			constexpr float DoorTop = 228.f;
+			for (const float SideSign : { -1.f, 1.f })
+			{
+				const float From = SideSign * DoorWay * 0.5f;
+				const float To = SideSign * Opening * 0.5f;
+				const float Mid = (From + To) * 0.5f;
+				const float Span = FMath::Abs(To - From);
+				Kit.Box(Frame, EMapSurface::ConcreteDark, FVector(Mid, GlassY, Z0 + Riser * 0.5f), FVector(Span, 16.f, Riser), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::Window, FVector(Mid, GlassY, Z0 + (Riser + Head) * 0.5f), FVector(Span, 3.f, Head - Riser), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::PaintBlack, FVector(Mid, GlassY - 4.f, Z0 + Riser), FVector(Span, 8.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+				const int32 Panes = FMath::Max(1, FMath::RoundToInt(Span / 120.f));
+				for (int32 Bar = 0; Bar <= Panes; ++Bar)
+				{
+					const float X = From + (To - From) * Bar / Panes;
+					Kit.Box(Frame, EMapSurface::PaintBlack, FVector(X, GlassY - 4.f, Z0 + (Riser + Head) * 0.5f), FVector(6.f, 8.f, Head - Riser), FQuat::Identity, EMapCollision::None,
+						EMapCull::Prop);
+				}
+			}
+			Kit.Box(Frame, EMapSurface::PaintBlack, FVector(0.f, GlassY - 4.f, Z0 + Head + 4.f), FVector(Opening, 8.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::Window, FVector(0.f, GlassY, Z0 + (DoorTop + Head) * 0.5f), FVector(DoorWay, 3.f, Head - DoorTop), FQuat::Identity, EMapCollision::Block,
+				EMapCull::Prop);
+			Kit.Box(Frame, EMapSurface::PaintBlack, FVector(0.f, GlassY - 4.f, Z0 + DoorTop), FVector(DoorWay, 8.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			// The meter box on the pier beside the window, and the downpipes down both front corners from the roof.
+			Kit.Box(Frame, EMapSurface::TinGrey, FVector(Opening * 0.5f + 40.f, -D * 0.5f - 7.5f, Z0 + 140.f), FVector(30.f, 15.f, 40.f), FQuat::Identity, EMapCollision::None,
+				EMapCull::Small);
+			const float PipeTop = Spec.Floors * FH + 40.f;
+			for (const float SideSign : { -1.f, 1.f })
+			{
+				Kit.Cylinder(EMapSurface::RenderGrey, Frame.World(FVector(SideSign * (W * 0.5f - 12.f), -D * 0.5f - 6.f, (PipeTop - 20.f) * 0.5f)), 8.f, PipeTop + 20.f, Frame.Rotation(),
+					EMapCollision::None, EMapCull::Prop);
+			}
 		}
 		if (Plans.IsValidIndex(Floor))
 		{
@@ -4687,15 +4728,16 @@ void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame,
 		// of it down the wall: white under clay tiles, black under slates.
 		const float MidX = (MinX + MaxX) * 0.5f;
 		Kit.Box(Frame, TrimLook, FVector(MidX, SideSign * (EaveOut + 1.5f), EaveTop - 10.f), FVector(MaxX - MinX, 3.f, 22.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-		if (!bGutters || Cover.bTin)
+		if (!bGutters)
 		{
 			continue;
 		}
-		const EMapSurface PipeLook = Cover.bSlate ? EMapSurface::PaintBlack : EMapSurface::PaintWhite;
+		// Galvanised under tin (2026-12-22 slice review: tin roofs had no gutters at all).
+		const EMapSurface PipeLook = Cover.bSlate ? EMapSurface::PaintBlack : (Cover.bTin ? EMapSurface::Galvanised : EMapSurface::PaintWhite);
 		const float GutterY = SideSign * (EaveOut + 3.f + 6.5f);
 		const float GutterTop = EaveTop - 4.f;
 		Kit.Mesh(EMapMesh::Gutter, FTransform(Frame.Rotation(FQuat(FVector::UpVector, SideSign < 0.f ? PI : 0.f)), Frame.World(FVector(MidX, GutterY, GutterTop)),
-			FVector((MaxX - MinX - 10.f) / 100.f, 1.f, 1.f)), EMapCollision::None, EMapCull::Prop, Cover.bSlate ? Kit.Art.Surface(EMapSurface::PaintBlack) : nullptr);
+			FVector((MaxX - MinX - 10.f) / 100.f, 1.f, 1.f)), EMapCollision::None, EMapCull::Prop, Cover.bSlate || Cover.bTin ? Kit.Art.Surface(PipeLook) : nullptr);
 		// Each side's downpipe at the other end from the opposite side's, beside the corner.
 		const float PipeX = SideSign * (Length * 0.5f - 18.f);
 		const float WallY = SideSign * (Span * 0.5f + 6.f);

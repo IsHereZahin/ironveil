@@ -2,6 +2,7 @@
 
 #include "IronveilMapArt.h"
 #include "IronveilMapBarriers.h"
+#include "IronveilMapHouseParts.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
 
@@ -74,6 +75,12 @@ namespace IronveilMapSliceDetail
 	const FBox2D Allotment(FVector2D(692.0, 726.0), FVector2D(707.0, 750.0));
 	/** The Quonset store behind the shop, between the side road and the field. */
 	const FVector2D HutCenter(773.0, 750.0);
+	/** The barn between the hut and the water tower, its front and roller door to the country road. */
+	const FVector2D BarnCenter(798.0, 751.0);
+	/** The shed at the fallow plot's corner, by the path out of the farm's back gate. */
+	const FVector2D ShedCenter(709.5, 766.0);
+	/** The fallow plot north-west of the farm: last year's stubble gone to straw and weeds, earth showing through. */
+	const FBox2D FallowPlot(FVector2D(656.0, 760.0), FVector2D(704.0, 812.0));
 	/** The cottage across the country road from the shop, facing it, its garden running back to the hedgerow. */
 	const FVector2D CottageCenter(790.0, 704.0);
 	/** The pasture south of the country road: its hedgerow 24 m off the road, the gate in it, the tree belt beyond. */
@@ -116,7 +123,7 @@ namespace IronveilMapSliceDetail
 	double WoodDepth(const FVector2D& At)
 	{
 		const double Along = FVector2D::DotProduct(At - IronveilMapSlice::Center, Uphill);
-		return Along - (70.0 + 18.0 * (Noise(At / 40.0, 11) - 0.5));
+		return Along - (70.0 + 30.0 * (Noise(At / 40.0, 11) - 0.5));
 	}
 
 	/** How far a point lies inside the tree belt across the pasture's far side (metres from its front; below 0 short of it). */
@@ -144,6 +151,69 @@ namespace IronveilMapSliceDetail
 		const double OffFence = FVector2D::DotProduct(P - FieldFenceA, FVector2D(Along.Y, -Along.X));
 		const double Inside = FMath::Min(FMath::Min(OffFence - 3.0, P.Y - 761.0), FMath::Min(TowerCenter.X - 9.0 - P.X, -WoodDepth(P) - 6.0));
 		return FMath::SmoothStep(-0.5, 0.8, Inside + 1.2 * (Noise(P / 6.0, 32) - 0.5));
+	}
+
+	/** How far P lies from a segment (metres). */
+	double SegmentGap(const FVector2D& P, const FVector2D& A, const FVector2D& B)
+	{
+		const FVector2D AB = B - A;
+		const double T = FMath::Clamp(FVector2D::DotProduct(P - A, AB) / FMath::Max(AB.SizeSquared(), 1e-6), 0.0, 1.0);
+		return FVector2D::Distance(P, A + AB * T);
+	}
+
+	/** How far P lies outside a rectangle (metres), 0 inside. */
+	double BoxGap(const FVector2D& P, const FVector2D& Center, const FVector2D& Half)
+	{
+		return FVector2D(FMath::Max(FMath::Abs(P.X - Center.X) - Half.X, 0.0), FMath::Max(FMath::Abs(P.Y - Center.Y) - Half.Y, 0.0)).Size();
+	}
+
+	/**
+	 * Earth trodden bare at the foot of everything built (2026-12-22 slice review 3: every wall rose straight out of the
+	 * lawn): within about a metre of each building, garden wall and fence, gone by 2 m. 1 at the foot.
+	 */
+	double FootWear(const FVector2D& P)
+	{
+		double Near = 1.0e6;
+		const FVector2D Boxes[][2] = { { ShopCenter, { 5.0, 6.0 } }, { FarmhouseCenter, { 6.0, 4.0 } }, { HutCenter, { 3.8, 6.0 } },
+			{ Allotment.GetCenter() + FVector2D(0.5, 1.0), { 3.0, 7.5 } }, { BarnCenter, { 7.0, 4.5 } }, { ShedCenter, { 1.5, 1.25 } } };
+		for (const auto& Box : Boxes)
+		{
+			Near = FMath::Min(Near, BoxGap(P, Box[0], Box[1]));
+		}
+		const FVector2D SW = FarmPlot.Min;
+		const FVector2D NE = FarmPlot.Max;
+		const FVector2D Lo = TowerCenter - FVector2D(6.0, 6.0);
+		const FVector2D Hi = TowerCenter + FVector2D(6.0, 6.0);
+		const FVector2D Runs[][2] = { { SW, { NE.X, SW.Y } }, { { NE.X, SW.Y }, NE }, { NE, { SW.X, NE.Y } }, { { SW.X, NE.Y }, SW },
+			{ Allotment.Min, { Allotment.Max.X, Allotment.Min.Y } }, { Allotment.Min, { Allotment.Min.X, Allotment.Max.Y } }, { { Allotment.Min.X, Allotment.Max.Y }, Allotment.Max },
+			{ FieldFenceA, FieldFenceB }, { Lo, { Hi.X, Lo.Y } }, { { Hi.X, Lo.Y }, Hi }, { Hi, { Lo.X, Hi.Y } }, { { Lo.X, Hi.Y }, Lo } };
+		for (const auto& Run : Runs)
+		{
+			Near = FMath::Min(Near, SegmentGap(P, Run[0], Run[1]));
+		}
+		return 1.0 - FMath::SmoothStep(0.8, 2.0, Near);
+	}
+
+	/**
+	 * The ways people walk, worn into the grass a metre wide: the farmyard from its side gate to the lean-to, the shop's
+	 * back door to the hut, the hut's far door to the bales, the farm's back gate past the shed to the fallow plot, and
+	 * the pickup's wheel tracks up to the barn's roller door.
+	 */
+	double PathWear(const FVector2D& P)
+	{
+		const FVector2D Paths[][2] = { { { 740.0, 744.5 }, { 733.0, 746.8 } }, { { 733.0, 746.8 }, { 726.0, 748.3 } }, { { 762.0, 737.0 }, { 772.5, 743.6 } },
+			{ { 773.0, 756.5 }, { 766.0, 765.5 } }, { { 727.0, 752.5 }, { 724.5, 762.0 } }, { { 724.5, 762.0 }, { 713.0, 769.0 } }, { { 713.0, 769.0 }, { 704.0, 772.0 } } };
+		double Near = 1.0e6;
+		for (const auto& Path : Paths)
+		{
+			Near = FMath::Min(Near, SegmentGap(P, Path[0], Path[1]));
+		}
+		double Wear = 1.0 - FMath::SmoothStep(0.45, 0.9, Near);
+		// The barn's drive: two wheel tracks 1.6 m apart, grass between them.
+		const double DriveX = BarnCenter.X + 2.5;
+		const double Along = FMath::SmoothStep(-1.0, 0.0, BarnCenter.Y - 4.5 - P.Y) * FMath::SmoothStep(-1.0, 0.0, P.Y - RoadYAt(P.X) - 3.0);
+		const double Track = 1.0 - FMath::SmoothStep(0.25, 0.55, FMath::Abs(FMath::Abs(P.X - DriveX) - 0.8));
+		return FMath::Max(Wear, Track * Along);
 	}
 
 	/** The standing crop: the uncut band in the east plot. */
@@ -192,15 +262,26 @@ namespace IronveilMapSliceDetail
 		Worn = FMath::Max(Worn, Patch(FVector2D(737.0, 709.0), FVector2D(4.5, 2.0), 5.0) * 0.45);
 		Worn = FMath::Max(Worn, Patch(FVector2D(Allotment.GetCenter().X, Allotment.Min.Y - 1.5), FVector2D(2.0, 2.5), 4.0) * 0.5);
 		Worn = FMath::Max(Worn, Patch(TowerCenter + FVector2D(-7.0, -2.0), FVector2D(3.0, 3.0), 6.0) * 0.5);
+		// The farmyard trodden between its side gate and the lean-to.
+		Worn = FMath::Max(Worn, Patch(FVector2D(731.0, 747.5), FVector2D(7.0, 3.0), 4.0) * 0.45);
 		double Dirt = Worn * (0.55 + 0.45 * Broken);
-		// The woods' floor, needles and leaf litter over bare earth, from just outside the crowns in; grass again where the
-		// trees thin out deep in.
-		const double Wood = FMath::SmoothStep(-3.0, 6.0, WoodDepth(P)) * (1.0 - FMath::SmoothStep(70.0, 90.0, WoodDepth(P)));
-		const double Belt = FMath::SmoothStep(-3.0, 6.0, BeltDepth(P)) * (1.0 - FMath::SmoothStep(34.0, 40.0, BeltDepth(P)));
-		Dirt = FMath::Max(Dirt, FMath::Max(Wood, Belt) * (0.5 + 0.25 * Noise(P / 5.0, 24)));
+		const double Fine = 0.6 + 0.4 * Noise(P / 1.5, 25);
+		Dirt = FMath::Max(Dirt, FootWear(P) * 0.65 * Fine);
+		Dirt = FMath::Max(Dirt, PathWear(P) * 0.55 * Fine);
+		// The woods' floor, needles and leaf litter over bare earth just inside the crowns; further in grass comes back
+		// between the trunks, and deep in, where the trees thin out, it is meadow again.
+		auto Floor = [](double Depth)
+		{
+			return FMath::SmoothStep(-3.0, 3.0, Depth) * (0.68 - 0.3 * FMath::SmoothStep(4.0, 12.0, Depth)) * (1.0 - FMath::SmoothStep(70.0, 90.0, Depth));
+		};
+		const double Belt = BeltDepth(P) < 37.0 ? Floor(BeltDepth(P)) : 0.0;
+		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.85 + 0.3 * Noise(P / 5.0, 24)));
+		// The fallow plot: earth through the straw in patches.
+		const double Fallow = PlotWeight(P, FallowPlot);
+		Dirt = FMath::Max(Dirt, Fallow * 0.3 * FMath::SmoothStep(0.35, 0.7, Noise(P / 6.0, 26)));
 		// The ploughed plot.
 		Dirt = FMath::Max(Dirt, 0.9 * PlotWeight(P, PloughedPlot));
-		const double Field = FMath::Max3(PlotWeight(P, StubblePlot), PlotWeight(P, EastPlot), EastFieldWeight(P));
+		const double Field = FMath::Max(FMath::Max3(PlotWeight(P, StubblePlot), PlotWeight(P, EastPlot), EastFieldWeight(P)), 0.6 * Fallow);
 		return FLinearColor(static_cast<float>(Dirt), 0.f, 0.f, static_cast<float>(Field));
 	}
 
@@ -239,7 +320,7 @@ namespace IronveilMapSliceDetail
 		Spec.RoofKind = FBuildingSpec::ERoof::Flat;
 		Spec.Use = FBuildingSpec::EUse::Store;
 		Spec.bShopFront = true;
-		Spec.SignLook = EMapSurface::PaintBlue;
+		Spec.SignLook = EMapSurface::CanvasBlue;
 		Spec.bRoofAccess = true;
 		Spec.Doors = FBuildingSpec::EDoors::Glazed;
 		Spec.DoorLook = EMapSurface::PaintBlue;
@@ -301,8 +382,9 @@ namespace IronveilMapSliceDetail
 		Spec.Frontage = FBuildingSpec::EFrontage::Path;
 		Spec.FrontageDepth = static_cast<float>((FarmhouseCenter.Y - 4.0 - FarmPlot.Min.Y) * 100.0);
 		Spec.DoorAt = 0.5f;
-		// A room either side of the hall, each lit from the front, and a canopy over the door.
-		Spec.Plan = FBuildingSpec::EPlan::CentralHall;
+		// One room the width of the house, the door in the middle of its front with a window either side, and a canopy over
+		// the door (a two-room plan moved the door into one room's front and left one window).
+		Spec.Plan = FBuildingSpec::EPlan::SideHall;
 		Spec.bDoorCanopy = true;
 		Spec.bDoorLamp = true;
 		Spec.Loot = ELootTier::Medium;
@@ -320,11 +402,20 @@ namespace IronveilMapSliceDetail
 		IronveilMapBarriers::Run(Kit, ERun::GardenWall, SE, NE, { FGap{ 22.0, 3.6 } }, 302);
 		// Board fences behind, the odd board gone.
 		IronveilMapBarriers::Run(Kit, ERun::BoardFence, SW, NW, {}, 303, false, 0.05f);
-		IronveilMapBarriers::Run(Kit, ERun::BoardFence, NW, NE, {}, 304, false, 0.05f);
+		IronveilMapBarriers::Run(Kit, ERun::BoardFence, NW, NE, { FGap{ 727.0 - NW.X, 3.0 } }, 304, false, 0.05f);
 
-		// The yard beside the house, off the side road's gate: the pickup, a skip of rubbish, pallets and drums.
-		Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, 182.f, 0.f), OnGround(Kit, FVector2D(735.5, 743.0))), EMapCollision::Block, EMapCull::Prop,
-			Kit.Art.Surface(EMapSurface::CarSilver));
+		// The yard beside the house, off the side road's gate: pallets and drums; a washing line and a bench in the front garden.
+		{
+			const FVector Foot = OnGround(Kit, FVector2D(714.5, 729.0));
+			const FMapFrame Line(Foot, 0.f);
+			for (const float X : { 0.f, IronveilMapHouseParts::WashingLength })
+			{
+				Kit.Box(Line, EMapSurface::Metal, FVector(X, 0.f, 95.f), FVector(5.f, 5.f, 205.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+			Kit.Mesh(EMapMesh::Washing, FTransform(Line.Rotation(), Line.World(FVector(0.f, 0.f, 185.f))), EMapCollision::None, EMapCull::Prop);
+			Kit.Mesh(EMapMesh::GardenBench, FTransform(FRotator(0.f, YawFacing(FVector2D(0.0, 1.0)), 0.f), OnGround(Kit, FVector2D(730.5, 734.5))), EMapCollision::Block,
+				EMapCull::Prop);
+		}
 		Kit.Mesh(EMapMesh::PalletStack, FTransform(FRotator(0.f, 12.f, 0.f), OnGround(Kit, FVector2D(737.5, 749.5))), EMapCollision::Block, EMapCull::Prop);
 		Kit.Mesh(EMapMesh::Pallet, FTransform(FRotator(0.f, 63.f, 0.f), OnGround(Kit, FVector2D(734.6, 750.2))), EMapCollision::Block, EMapCull::Prop);
 		for (int32 Drum = 0; Drum < 3; ++Drum)
@@ -358,6 +449,84 @@ namespace IronveilMapSliceDetail
 	}
 
 	/**
+	 * The barn: ribbed teal cladding on a dark concrete plinth under a grey tin roof, open inside (a store), a plank side
+	 * door and beside it the closed roller door the pickup backs up to.
+	 */
+	void Barn(FIronveilMapKit& Kit)
+	{
+		FBuildingSpec Spec;
+		Spec.Label = TEXT("Barn");
+		Spec.Center = BarnCenter;
+		Spec.Yaw = YawFacing(FVector2D(0.0, -1.0));
+		Spec.Width = 1400.f;
+		Spec.Depth = 900.f;
+		Spec.Floors = 1;
+		Spec.FloorHeight = 480.f;
+		Spec.Wall = EMapSurface::CladTeal;
+		Spec.Trim = EMapSurface::Galvanised;
+		Spec.Roof = EMapSurface::TinGrey;
+		Spec.RoofKind = FBuildingSpec::ERoof::Gable;
+		Spec.RoofPitch = 15.f;
+		Spec.Socle = EMapSurface::ConcreteDark;
+		Spec.SocleHeight = 40.f;
+		Spec.Use = FBuildingSpec::EUse::Store;
+		Spec.Plan = FBuildingSpec::EPlan::Open;
+		Spec.Windows = FBuildingSpec::EWindows::None;
+		Spec.Doors = FBuildingSpec::EDoors::Plank;
+		Spec.DoorLook = EMapSurface::WoodDark;
+		Spec.DoorAt = 0.78f;
+		Spec.FloorLook = EMapSurface::Concrete;
+		Spec.Interior = EMapSurface::CladTeal;
+		Spec.Frontage = FBuildingSpec::EFrontage::Landing;
+		Spec.FrontageLook = EMapSurface::Concrete;
+		Spec.Loot = ELootTier::Good;
+		Spec.MapColor = FLinearColor(0.3f, 0.42f, 0.4f);
+		Building(Kit, Spec);
+		// The roller door, closed: its slats in a steel frame on the front wall east of the side door, its box over it.
+		const FMapFrame Front(OnGround(Kit, BarnCenter), Spec.Yaw);
+		constexpr float DoorX = -250.f;
+		constexpr float DoorWidth = 400.f;
+		constexpr float DoorHeight = 390.f;
+		const float WallY = -Spec.Depth * 0.5f;
+		Kit.Box(Front, EMapSurface::Shutter, FVector(DoorX, WallY - 3.f, DoorHeight * 0.5f), FVector(DoorWidth, 6.f, DoorHeight), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		for (const float Side : { -1.f, 1.f })
+		{
+			Kit.Box(Front, EMapSurface::Galvanised, FVector(DoorX + Side * (DoorWidth * 0.5f + 6.f), WallY - 6.f, DoorHeight * 0.5f + 10.f), FVector(12.f, 12.f, DoorHeight + 20.f),
+				FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		}
+		Kit.Box(Front, EMapSurface::TinGrey, FVector(DoorX, WallY - 16.f, DoorHeight + 28.f), FVector(DoorWidth + 30.f, 32.f, 36.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+	}
+
+	/** A board shed with a rusty tin roof, shut (not enterable): the fallow plot's tools. */
+	void Shed(FIronveilMapKit& Kit)
+	{
+		FBuildingSpec Spec;
+		Spec.Label = TEXT("Shed");
+		Spec.Center = ShedCenter;
+		Spec.Yaw = YawFacing(FVector2D(1.0, 0.0));
+		Spec.Width = 300.f;
+		Spec.Depth = 250.f;
+		Spec.Floors = 1;
+		Spec.FloorHeight = 240.f;
+		Spec.Wall = EMapSurface::BoardGrey;
+		Spec.Trim = EMapSurface::WoodDark;
+		Spec.Roof = EMapSurface::TinRust;
+		Spec.RoofKind = FBuildingSpec::ERoof::Gable;
+		Spec.RoofPitch = 20.f;
+		Spec.Socle = EMapSurface::ConcreteDark;
+		Spec.SocleHeight = 20.f;
+		Spec.Doors = FBuildingSpec::EDoors::Plank;
+		Spec.DoorLook = EMapSurface::WoodDark;
+		Spec.Windows = FBuildingSpec::EWindows::Board;
+		Spec.Frontage = FBuildingSpec::EFrontage::None;
+		Spec.bEnterable = false;
+		Spec.bBackDoor = false;
+		Spec.LootSpotsPerFloor = 0;
+		Spec.MapColor = FLinearColor(0.5f, 0.48f, 0.44f);
+		Building(Kit, Spec);
+	}
+
+	/**
 	 * Plant a tree of Kind at a map point if it has room (clear of buildings, roads and spawn points), turned and sized at
 	 * random, slightly sunk so its roots sit in the ground on a slope.
 	 */
@@ -376,7 +545,9 @@ namespace IronveilMapSliceDetail
 			}
 		}
 		const float Scale = Random.FRandRange(MinScale, MaxScale);
-		return Kit.Mesh(Kind, FTransform(FRotator(0.f, Random.FRandRange(0.f, 360.f), 0.f), OnGround(Kit, At, -15.f), FVector(Scale)), EMapCollision::Block, EMapCull::Tree);
+		// Each leaning a degree or three its own way, so no two trunks stand parallel.
+		const FRotator Turn(Random.FRandRange(-3.f, 3.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-3.f, 3.f));
+		return Kit.Mesh(Kind, FTransform(Turn, OnGround(Kit, At, -15.f), FVector(Scale)), EMapCollision::Block, EMapCull::Tree);
 	}
 
 	/**
@@ -389,6 +560,19 @@ namespace IronveilMapSliceDetail
 		const FVector2D Across(Uphill.Y, -Uphill.X);
 		const float AlongEdge = ViewYaw(Across);
 		const EMapMesh Shapes[] = { EMapMesh::Rock, EMapMesh::RockTall, EMapMesh::Rock };
+		// Granite breaking through: a boulder head high or more, smaller ones round it, each sunk a little.
+		auto Granite = [&](const FVector2D& Spot)
+		{
+			const int32 Count = Random.RandRange(2, 4);
+			for (int32 Stone = 0; Stone < Count; ++Stone)
+			{
+				const double Angle = Random.FRandRange(0.0, 2.0 * UE_DOUBLE_PI);
+				const FVector2D At = Spot + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (Stone == 0 ? 0.0 : Random.FRandRange(2.0, 3.4));
+				const float Scale = Stone == 0 ? Random.FRandRange(1.7f, 2.3f) : Random.FRandRange(0.55f, 0.9f);
+				Kit.Mesh(Shapes[Random.RandRange(0, 2)], FTransform(FRotator(Random.FRandRange(-10.f, 10.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-8.f, 8.f)),
+					OnGround(Kit, At, -20.f * Scale), FVector(Scale, Scale * Random.FRandRange(0.8f, 1.1f), Scale * Random.FRandRange(0.7f, 1.f))), EMapCollision::Block, EMapCull::Prop);
+			}
+		};
 		bool bFallen = false;
 		int32 Groups = 0;
 		for (double Offset = -190.0; Offset < 190.0; Offset += Random.FRandRange(20.0, 30.0))
@@ -417,16 +601,7 @@ namespace IronveilMapSliceDetail
 			const float Pick = Random.FRand();
 			if (Pick < 0.45f)
 			{
-				// Granite: one boulder sunk deep, smaller ones round it.
-				const int32 Count = Random.RandRange(2, 4);
-				for (int32 Stone = 0; Stone < Count; ++Stone)
-				{
-					const double Angle = Random.FRandRange(0.0, 2.0 * UE_DOUBLE_PI);
-					const FVector2D At = Spot + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (Stone == 0 ? 0.0 : Random.FRandRange(1.6, 3.0));
-					const float Scale = Stone == 0 ? Random.FRandRange(1.1f, 1.6f) : Random.FRandRange(0.5f, 0.85f);
-					Kit.Mesh(Shapes[Random.RandRange(0, 2)], FTransform(FRotator(Random.FRandRange(-10.f, 10.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-8.f, 8.f)),
-						OnGround(Kit, At, -35.f * Scale), FVector(Scale, Scale * Random.FRandRange(0.8f, 1.1f), Scale * Random.FRandRange(0.7f, 1.f))), EMapCollision::Block, EMapCull::Prop);
-				}
+				Granite(Spot);
 			}
 			else if (Pick < 0.75f)
 			{
@@ -447,7 +622,17 @@ namespace IronveilMapSliceDetail
 			}
 			Kit.Reserve(Spot, FVector2D(3.0, 3.0), 0.f, 0.5);
 		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d groups along the wood edge%s."), Groups, bFallen ? TEXT(", the fallen tree among them") : TEXT(""));
+		// Two outcrops out in the open, in front of the wood: one by the farm track, one in the tower's field.
+		for (const FVector2D& Spot : { FVector2D(764.0, 798.0), FVector2D(832.0, 760.0) })
+		{
+			if (Kit.IsFree(Spot, 3.5) && Kit.Geography.RoadDistance(Spot) >= 6.0)
+			{
+				Granite(Spot);
+				Kit.Reserve(Spot, FVector2D(3.5, 3.5), 0.f, 0.5);
+				++Groups;
+			}
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d groups along the wood edge and in the fields%s."), Groups, bFallen ? TEXT(", the fallen tree among them") : TEXT(""));
 	}
 
 	void Trees(FIronveilMapKit& Kit, FRandomStream& Random)
@@ -540,7 +725,7 @@ namespace IronveilMapSliceDetail
 					Spot -= Uphill * Random.FRandRange(5.0, 25.0);
 					Gap = FIronveilMapKit::MinTreeGap;
 				}
-				Planted += PlantTree(Kit, Random, Kind, Spot, bConifer ? 1.2f : 0.7f, bConifer ? 1.55f : 1.3f, Gap) ? 1 : 0;
+				Planted += PlantTree(Kit, Random, Kind, Spot, bConifer ? 1.0f : 0.7f, bConifer ? 1.6f : 1.3f, Gap) ? 1 : 0;
 			}
 		}
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d trees in the woods."), Planted);
@@ -581,6 +766,8 @@ FIronveilMapGeography::FFlatGround IronveilMapSlice::Ground()
 	Ground.Levelled.Add(Pad(HutCenter, FVector2D(5.5, 7.5), 4.0, 0.3f, 0.f));
 	Ground.Levelled.Add(Pad(CottageCenter, FVector2D(6.0, 5.5), 4.0, 0.1f, 0.3f));
 	Ground.Levelled.Add(Pad(TowerCenter, FVector2D(4.5, 4.5), 4.0, 0.4f, 0.f, 50.f));
+	Ground.Levelled.Add(Pad(BarnCenter - FVector2D(0.0, 1.0), FVector2D(8.0, 6.0), 4.0, 0.25f, 0.2f));
+	Ground.Levelled.Add(Pad(ShedCenter, FVector2D(2.5, 2.2), 3.0, 0.2f, 0.3f));
 	Ground.Weights = &Wear;
 	Ground.Crop = &Crop;
 	return Ground;
@@ -592,6 +779,11 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	FRandomStream Random(2026);
 	Shop(Kit);
 	Farmhouse(Kit, Random);
+	Barn(Kit);
+	Shed(Kit);
+	// The pickup parked by the barn.
+	Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, 182.f, 0.f), OnGround(Kit, FVector2D(787.5, 743.0))), EMapCollision::Block, EMapCull::Prop,
+		Kit.Art.Surface(EMapSurface::CarSilver));
 
 	using IronveilMapBarriers::ERun;
 	// The field east of the track, fenced along it from the junction's corner up towards the wood edge.
@@ -600,7 +792,7 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	// Round bales by the field gate and a pair of jersey barriers someone left at the road's edge: cover along the track.
 	Kit.Mesh(EMapMesh::RoundBale, FTransform(FRotator(0.f, 30.f, 0.f), OnGround(Kit, FVector2D(764.0, 768.0))), EMapCollision::Block, EMapCull::Prop);
 	Kit.Mesh(EMapMesh::RoundBale, FTransform(FRotator(0.f, 112.f, 0.f), OnGround(Kit, FVector2D(766.2, 766.4))), EMapCollision::Block, EMapCull::Prop);
-	IronveilMapBarriers::Run(Kit, ERun::JerseyBarriers, FVector2D(800.0, RoadYAt(800.0) + 6.5), FVector2D(806.5, RoadYAt(806.5) + 6.8), {}, 307);
+	IronveilMapBarriers::Run(Kit, ERun::JerseyBarriers, FVector2D(808.0, RoadYAt(808.0) + 6.5), FVector2D(814.5, RoadYAt(814.5) + 6.8), {}, 307);
 	using IronveilMapBarriers::FGap;
 	// The water tower's pen: chain-link round its legs, the gate on the track's side.
 	{
