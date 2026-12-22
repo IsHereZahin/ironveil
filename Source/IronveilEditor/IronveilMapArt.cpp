@@ -1357,7 +1357,17 @@ namespace
 		UseOnInstances(Material);
 		// The relief is worked out in the world (below), as the pattern is projected rather than laid along the mesh.
 		Material->bTangentSpaceNormal = false;
+		// The world height of a kit box's top (its unit cube's half height, scaled by the instance), worked out per vertex,
+		// where an instance's own transform is known, for the streaks under each ledge (below). The mesh's own bounds
+		// will not do: an instanced mesh's are its whole component's. The second channel marks the kit's unit cube (every
+		// vertex half a metre over or under its middle), so a built mesh, whose top this is not, gets no ledge streaks.
+		Material->NumCustomizedUVs = 1;
 		FGraph Graph(*Material);
+		const FPin Upright = Graph.LocalToWorldVector(Graph.Color(FLinearColor(0.f, 0.f, 1.f)));
+		const FPin HalfHeight = Graph.Mul(Graph.Power(Graph.Dot(Upright, Upright), 0.5f), Graph.Scalar(50.f));
+		const FPin PieceTop = Graph.Add(Graph.Mask(Graph.ObjectPosition(), false, false, true), HalfHeight);
+		const FPin OnCube = Graph.Custom(TEXT("return abs(abs(Z) - 50.0) < 0.5 ? 1.0 : 0.0;"), { { TEXT("Z"), Graph.Mask(Graph.MeshPosition(), false, false, true) } }, 1);
+		Graph.Output(Graph.Append(PieceTop, OnCube), MP_CustomizedUVs0);
 		const FPin World = Graph.WorldPosition();
 		const FPin Position = Graph.Div(World, Graph.ScalarParameter(TEXT("TileSize"), 100.f));
 		const FPin VertexNormal = Graph.VertexNormal();
@@ -1390,44 +1400,72 @@ namespace
 		const FPin Across = Graph.Lerp(Graph.Mask(World, true, false), Graph.Mask(World, false, true), OnX);
 		const FPin StreakUV = Graph.Append(Graph.Div(Across, Graph.Scalar(160.f)), Graph.Div(Graph.Mask(World, false, false, true), Graph.Scalar(450.f)));
 		const FPin Streaks = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Texture(Macro, StreakUV), Graph.Scalar(0.58f)), Graph.Scalar(4.f)));
-		const FPin Grime = Graph.Mul(Graph.Mul(Graph.Mask(Streaks, true, false), Graph.OneMinus(OnFloor)), Graph.ScalarParameter(TEXT("Grime"), 0.f));
+		// And where rain runs off a ledge (slice review 8, 2026-12-22: plain clean walls): under every sill, parapet,
+		// floor band and coping, the top of each piece, a faint drip line, and streaks hanging from it in loose groups
+		// along the ledge with clean stretches between, each streak its own width and half a metre to two long, fading
+		// as it runs down. The noise sits around 0.48 (0.41-0.55 in half its texels), so it is stretched hard; a single
+		// spacing read as a row of even stripes, like siding.
+		const FPin Top = Graph.Mask(Graph.TexCoord(0), true, false);
+		const FPin Below = Graph.Custom(TEXT("return Top - Pos.z;"), { { TEXT("Top"), Top }, { TEXT("Pos"), World } }, 1);
+		auto Band = [&Graph, &Macro](const FPin& At, float From, float Stretch)
+		{
+			return Graph.Saturate(Graph.Mul(Graph.Sub(FPin{ Graph.Texture(Macro, At).Expression, 1 }, Graph.Scalar(From)), Graph.Scalar(Stretch)));
+		};
+		const FPin Groups = Band(Graph.Append(Graph.Div(Across, Graph.Scalar(260.f)), Graph.Div(Top, Graph.Scalar(700.f))), 0.41f, 5.f);
+		const FPin Lines = Band(Graph.Append(Graph.Div(Across, Graph.Scalar(48.f)), Graph.Add(Graph.Div(Top, Graph.Scalar(900.f)), Graph.Scalar(0.21f))), 0.45f, 7.f);
+		const FPin Reach = Graph.Add(Graph.Scalar(50.f), Graph.Mul(Graph.Scalar(170.f),
+			FPin{ Graph.Texture(Macro, Graph.Append(Graph.Div(Across, Graph.Scalar(130.f)), Graph.Scalar(0.37f))).Expression, 1 }));
+		const FPin Started = Graph.Saturate(Graph.Div(Below, Graph.Scalar(4.f)));
+		const FPin Fading = Graph.OneMinus(Graph.Saturate(Graph.Div(Below, Reach)));
+		const FPin Hanging = Graph.Mul(Graph.Mul(Graph.Mul(Groups, Lines), Graph.Mul(Fading, Fading)), Started);
+		const FPin DripLine = Graph.Mul(Graph.Mul(Graph.OneMinus(Graph.Saturate(Graph.Div(Below, Graph.Scalar(14.f)))), Started),
+			Graph.Add(Graph.Scalar(0.3f), Graph.Mul(Groups, Graph.Scalar(0.2f))));
+		const FPin OnWall = Graph.Mul(Graph.OneMinus(OnFloor), Graph.ScalarParameter(TEXT("Grime"), 0.f));
+		// Darker under the ledges than the scattered streaks, as the run-off carries the dirt there; at half strength they
+		// did not show from 10 m (slice review 9).
+		const FPin UnderLedge = Graph.Mul(Graph.Max(Hanging, DripLine), Graph.Mul(Graph.Mask(Graph.TexCoord(0), false, true), Graph.Scalar(0.85f)));
+		const FPin Grime = Graph.Mul(Graph.Max(Graph.Mul(Graph.Mask(Streaks, true, false), Graph.Scalar(0.28f)), UnderLedge), OnWall);
 
 		const FPin Shading = Graph.Mask(Graph.VertexColor(), true, true, true);
 		const FPin Tinted = Graph.Mul(Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), Shading);
-		const FPin Weathered = Graph.Mul(Tinted, Graph.OneMinus(Graph.Mul(Grime, Graph.Scalar(0.28f))));
+		// Grime is a warm grey-brown, so it takes more blue than red out (slice review 9: neutral grey read as shadow).
+		const FPin Weathered = Graph.Mul(Tinted, Graph.OneMinus(Graph.Mul(Grime, Graph.Color(FLinearColor(0.85f, 0.95f, 1.1f)))));
 		Graph.Output(Graph.Mul(Weathered, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
-		Graph.Output(Graph.Add(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), Graph.Mul(Grime, Graph.Scalar(0.08f))), MP_Roughness);
+		Graph.Output(Graph.Add(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), Graph.Mul(Grime, Graph.Scalar(0.2f))), MP_Roughness);
 		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
 	}
 
 	/**
 	 * What a window pane reflects (M_BD_Glass, M_BD_Interior; 2026-12-21 look-and-feel audit 1: windows were near-black
-	 * metal, so every one read as a hole), as the pane's own colour, from the view reflected off it: the ground's
-	 * warm grey below the horizon, a dark band of distant trees just over it, then the pale horizon sky deepening to blue
-	 * overhead. A player's eye level is the horizon in a pane, so a window reads as glass with the land and sky in it,
-	 * and stronger at a glancing view. A phone, which draws no reflections, still sees glass; on PC the low roughness
-	 * lays the real reflection over it. No texture: cheap. (Slice review 7, 2026-12-22: a pane seen square on came out
-	 * black, ground and sky alike.)
+	 * metal, so every one read as a hole), as the pane's own colour, from the view reflected off it (V - 2 (N.V) N): the
+	 * ground's warm grey below, a dark treeline whose top rises and falls around the compass, with a fir's peak every
+	 * few degrees, each its own height (slice review 9: smooth humps read as hills), drifting along a wall so
+	 * neighbouring panes differ, and the sky over it, pale at the horizon and deep blue above. The horizon sits a little
+	 * low, so a pane seen from the street holds trees across its lower part and sky over them, not one flat grey (slice
+	 * review 8, 2026-12-22). A phone, which draws no reflections, still sees glass; on PC the low roughness lays the real
+	 * reflection over it. No texture: cheap.
 	 */
+	const TCHAR* const ReflectionCode = TEXT(R"(
+float3 V = normalize(Rel);
+float3 R = V - 2.0 * dot(N, V) * N;
+float Az = atan2(R.y, R.x) + dot(Pane, float2(0.0009, 0.0013));
+float Tooth = Az * 95.0;
+float Cell = floor(Tooth);
+float Tall = frac(sin(Cell * 12.9898) * 43758.5453);
+float Peak = 1.0 - abs(frac(Tooth) - 0.5) * 2.0;
+float Top = 0.02 + 0.02 * sin(Az * 7.0) + 0.012 * sin(Az * 17.0 + 1.3) + Peak * (0.004 + 0.014 * Tall);
+float3 Ground = float3(0.1, 0.094, 0.078);
+float3 Trees = float3(0.03, 0.05, 0.032);
+float3 Sky = lerp(float3(0.72, 0.8, 0.9), float3(0.26, 0.42, 0.78), saturate((R.z - Top) / 0.4));
+float3 Low = lerp(Ground, Trees, saturate((R.z + 0.16) / 0.06));
+return lerp(Low, Sky, saturate((R.z - Top) / 0.01));
+)");
+
 	FPin GlassReflection(FGraph& Graph)
 	{
-		const FPin View = Graph.Normalize(Graph.Sub(Graph.WorldPosition(), Graph.CameraPosition()));
-		const FPin Normal = Graph.VertexNormal();
-		// The view reflected off the pane (V - 2 (N.V) N): only how far up it points matters.
-		const FPin Reflected = Graph.Sub(View, Graph.Mul(Normal, Graph.Mul(Graph.Dot(Normal, View), Graph.Scalar(2.f))));
-		const FPin Rise = Graph.Mask(Reflected, false, false, true);
-		auto Band = [&Graph, &Rise](float From, float To)
-		{
-			return Graph.Saturate(Graph.Mul(Graph.Sub(Rise, Graph.Scalar(From)), Graph.Scalar(1.f / (To - From))));
-		};
-		const FPin Ground = Graph.Color(FLinearColor(0.1f, 0.094f, 0.078f));
-		const FPin Treeline = Graph.Color(FLinearColor(0.055f, 0.07f, 0.058f));
-		const FPin Horizon = Graph.Color(FLinearColor(0.42f, 0.5f, 0.6f));
-		const FPin Zenith = Graph.Color(FLinearColor(0.24f, 0.36f, 0.56f));
-		const FPin Low = Graph.Lerp(Ground, Treeline, Band(-0.03f, 0.f));
-		const FPin Sky = Graph.Lerp(Horizon, Zenith, Band(0.15f, 0.6f));
-		return Graph.Lerp(Low, Sky, Band(0.06f, 0.11f));
+		return Graph.Custom(ReflectionCode, { { TEXT("Rel"), Graph.CameraRelativePosition() }, { TEXT("N"), Graph.VertexNormal() },
+			{ TEXT("Pane"), Graph.Mask(Graph.WorldPosition(), true, true) } }, 3);
 	}
 
 	UMaterial* MakeGlassMaterial()
@@ -1548,7 +1586,7 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 				{ TEXT("Foot"), Graph.Mask(Graph.TexCoord(0), true, false) }, { TEXT("Stock"), Graph.ScalarParameter(TEXT("Stock"), 0.f) },
 				{ TEXT("Sill"), Graph.ScalarParameter(TEXT("Sill"), 85.f) } },
 			3);
-		const FPin Reflecting = Graph.Lerp(Graph.Scalar(0.2f), Graph.Scalar(0.85f), Graph.Fresnel(4.f));
+		const FPin Reflecting = Graph.Lerp(Graph.Scalar(0.28f), Graph.Scalar(0.92f), Graph.Fresnel(3.f));
 		Graph.Output(Graph.Mul(Graph.Mul(GlassReflection(Graph), Reflecting), Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), MP_BaseColor);
 		Graph.Output(Graph.Mul(Graph.Mul(Room, Graph.OneMinus(Reflecting)), Graph.ScalarParameter(TEXT("InteriorLight"), 0.55f)), MP_EmissiveColor);
 		Graph.Output(Graph.ScalarParameter(TEXT("Roughness"), 0.06f), MP_Roughness);

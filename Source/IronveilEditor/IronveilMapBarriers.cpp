@@ -1055,15 +1055,15 @@ void IronveilMapBarriers::ArchHut(FIronveilMapKit& Kit, const FVector2D& Center,
 	Kit.Mesh(EMapMesh::ArchHut, FTransform(Frame.Rotation(), Frame.World(FVector::ZeroVector)), EMapCollision::Block, EMapCull::Building);
 	UE_LOG(LogIronveilContent, Display, TEXT("Barriers|Arched hut|%.1f|%.1f"), Center.X, Center.Y);
 	HutDoors(Kit, Frame, FString::Printf(TEXT("Arched hut (%.0f, %.0f)"), Center.X, Center.Y), ArchHutLength, 180.f);
-	// The doors' two plank leaves folded back flat against each end wall, outside, dark-stained against the olive (grey
-	// ones read as stone slabs beside the doorway; slice review 8, 2026-12-22).
+	// The doors' two leaves folded back flat against each end wall, outside, in plain galvanised sheet against the olive
+	// (grey boards read as stone slabs beside the doorway, stained ones as orange; slice reviews 8, 2026-12-22).
 	for (const float End : { 1.f, -1.f })
 	{
 		for (const float Leaf : { -1.f, 1.f })
 		{
 			const FMapFrame Hinge = Frame.Child(FVector(End * (Half + 4.f), Leaf * 90.f, 0.f), Leaf * 90.f);
 			Kit.Mesh(EMapMesh::DoorPlank, FTransform(Hinge.Rotation(), Hinge.World(FVector::ZeroVector), FVector(1.2f, 1.f, 0.96f)), EMapCollision::None, EMapCull::Prop,
-				Kit.Art.Surface(EMapSurface::WoodDark));
+				Kit.Art.Surface(EMapSurface::Galvanised));
 		}
 	}
 	// Inside, under the arch where it is still high enough: shelving down one side, crates and a bench down the other.

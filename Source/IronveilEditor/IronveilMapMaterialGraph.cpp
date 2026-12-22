@@ -30,6 +30,7 @@
 #include "Materials/MaterialExpressionPanner.h"
 #include "Materials/MaterialExpressionPerInstanceRandom.h"
 #include "Materials/MaterialExpressionPower.h"
+#include "Materials/MaterialExpressionPreSkinnedPosition.h"
 #include "Materials/MaterialExpressionSaturate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionSine.h"
@@ -151,6 +152,7 @@ FIronveilMaterialPin FIronveilMaterialGraph::VertexNormal() { return { New<UMate
 FIronveilMaterialPin FIronveilMaterialGraph::VertexColor() { return { New<UMaterialExpressionVertexColor>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::CameraPosition() { return { New<UMaterialExpressionCameraPositionWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::ObjectPosition() { return { New<UMaterialExpressionObjectPositionWS>() }; }
+FIronveilMaterialPin FIronveilMaterialGraph::MeshPosition() { return { New<UMaterialExpressionPreSkinnedPosition>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::Time() { return { New<UMaterialExpressionTime>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::PerInstanceRandom() { return { New<UMaterialExpressionPerInstanceRandom>() }; }
 

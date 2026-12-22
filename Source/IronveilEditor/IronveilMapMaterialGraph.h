@@ -47,6 +47,8 @@ public:
 	FPin CameraPosition();
 	/** The object's origin in the world (for an instanced mesh, the instance's), for the vertex shader. */
 	FPin ObjectPosition();
+	/** The mesh's own vertex position, before its transform, for the vertex shader (customized UVs). */
+	FPin MeshPosition();
 	/**
 	 * A direction in the mesh's own space turned and scaled into the world's (for an instanced mesh, by the instance's
 	 * transform), so its length is the mesh's scale along it. For the vertex shader (customized UVs).

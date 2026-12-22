@@ -378,14 +378,15 @@ namespace IronveilMapSliceDetail
 		Dirt = FMath::Max(Dirt, FootWear(P) * 0.9 * Fine);
 		Dirt = FMath::Max(Dirt, PathWear(P) * 0.8 * Fine);
 		Dirt = FMath::Max(Dirt, DriveWear(P));
-		// The woods' floor, needles and leaf litter over bare earth just inside the crowns; further in grass comes back
-		// between the trunks, and deep in, where the trees thin out, it is meadow again.
+		// The woods' floor, needles and leaf litter over bare earth under the crowns, broken by grass in patches a few
+		// metres across where the canopy lets light in; deep in, where the trees thin out, it is meadow again (slice
+		// review 8, 2026-12-22: mown lawn between the trunks).
 		auto Floor = [](double Depth)
 		{
-			return FMath::SmoothStep(-3.0, 3.0, Depth) * (0.68 - 0.3 * FMath::SmoothStep(4.0, 12.0, Depth)) * (1.0 - FMath::SmoothStep(70.0, 90.0, Depth));
+			return FMath::SmoothStep(-3.0, 3.0, Depth) * (0.74 - 0.1 * FMath::SmoothStep(4.0, 12.0, Depth)) * (1.0 - FMath::SmoothStep(70.0, 90.0, Depth));
 		};
 		const double Belt = BeltDepth(P) < 37.0 ? Floor(BeltDepth(P)) : 0.0;
-		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.85 + 0.3 * Noise(P / 5.0, 24)));
+		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.72 + 0.45 * Noise(P / 6.0, 24)));
 		// The fallow plot: earth through the straw in rounded patches a few metres across, the noise read turned and in three
 		// octaves (slice review 6, 2026-12-22: two square-on octaves drew worm-like rows from the air).
 		const double Fallow = PlotWeight(P, FallowPlot);
@@ -532,9 +533,10 @@ namespace IronveilMapSliceDetail
 		Spec.FloorHeight = 330.f;
 		// Off-white render on a grey plinth, the slab edges showing, steel windows: the restrained concrete look of the
 		// reference's roadside blocks. The stair inside runs on up to a stair house on the parapeted roof, the corner's
-		// high point over both roads.
+		// high point over both roads. Its coping and cornice grey, so the parapet's line shows against the render (slice
+		// review 8, 2026-12-22: white on white read as a bare parapet).
 		Spec.Wall = EMapSurface::PlasterWhite;
-		Spec.Trim = EMapSurface::PaintWhite;
+		Spec.Trim = EMapSurface::RenderGrey;
 		Spec.Roof = EMapSurface::Concrete;
 		Spec.RoofKind = FBuildingSpec::ERoof::Flat;
 		Spec.Use = FBuildingSpec::EUse::Store;
@@ -620,6 +622,17 @@ namespace IronveilMapSliceDetail
 		Spec.Loot = ELootTier::Medium;
 		Spec.MapColor = FLinearColor(0.85f, 0.84f, 0.8f);
 		Building(Kit, Spec);
+
+		// The farm's car, in from the side road's gate and left in the yard: cover and a sign someone lives here (slice
+		// review 8, 2026-12-22: empty yards).
+		{
+			const FVector2D Parked(735.0, 732.5);
+			if (Kit.IsFree(Parked, 1.0))
+			{
+				Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, 4.f, 0.f), OnGround(Kit, Parked)), EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(EMapSurface::CarSilver));
+				Kit.Reserve(Parked, FVector2D(2.2, 1.0), 4.f, 0.5);
+			}
+		}
 
 		using IronveilMapBarriers::ERun;
 		using IronveilMapBarriers::FGap;
@@ -1207,6 +1220,104 @@ namespace IronveilMapSliceDetail
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d groups along the wood edge and in the fields%s."), Groups, bFallen ? TEXT(", the fallen tree among them") : TEXT(""));
 	}
 
+	/**
+	 * Under the woods' canopy (slice review 8, 2026-12-22: trunks on a bare floor): thickets of young firs, five to
+	 * nine a metre or two apart, where the noise gathers them and all along the wood's outer edge, so some stretches
+	 * of floor are open and others close and the edge reads as one mass; and logs left lying, a stump by some. Only in
+	 * the woods: in the field belts they stood in rows like a nursery (slice review 9). Young trees rather than
+	 * shrubs: the map keeps to two big and two small bushes (the owner's rule). Its own random stream, so the trees and
+	 * the wall growth keep their picks.
+	 */
+	void Undergrowth(FIronveilMapKit& Kit)
+	{
+		FRandomStream Picks(2032);
+		constexpr double Reach = 220.0;
+		auto InWood = [](const FVector2D& At)
+		{
+			const double Depth = WoodDepth(At);
+			return Depth > 2.0 && Depth < 85.0;
+		};
+		int32 Saplings = 0;
+		TArray<FVector2D> Thickets;
+		for (double Y = IronveilMapSlice::Center.Y - Reach; Y <= IronveilMapSlice::Center.Y + Reach; Y += 9.0)
+		{
+			for (double X = IronveilMapSlice::Center.X - Reach; X <= IronveilMapSlice::Center.X + Reach; X += 9.0)
+			{
+				const FVector2D Middle = FVector2D(X, Y) + FVector2D(Picks.FRandRange(-3.5, 3.5), Picks.FRandRange(-3.5, 3.5));
+				const float Roll = Picks.FRand();
+				const int32 Count = Picks.RandRange(5, 9);
+				const bool bEdge = WoodDepth(Middle) < 12.0;
+				const float Chance = bEdge ? 0.55f : (Noise(Middle / 11.0, 19) > 0.52 ? 0.7f : 0.06f);
+				if (Roll > Chance || FVector2D::Distance(Middle, IronveilMapSlice::Center) > Reach || !InWood(Middle))
+				{
+					continue;
+				}
+				Thickets.Add(Middle);
+				for (int32 Index = 0; Index < Count; ++Index)
+				{
+					const double Angle = Picks.FRandRange(0.f, 2.f * PI);
+					const FVector2D At = Middle + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * FMath::Sqrt(Picks.FRand()) * 3.5;
+					const float Size = Picks.FRand();
+					const float Yaw = Picks.FRandRange(0.f, 360.f);
+					const float Wide = Picks.FRandRange(1.2f, 1.6f);
+					const FRotator Lean(Picks.FRandRange(-3.5f, 3.5f), Yaw, Picks.FRandRange(-3.5f, 3.5f));
+					// Not under a grown tree's crown (slice review 9): they gather where the light reaches, and a tall one
+					// would push up into a fir's lowest boughs.
+					double Crown = 0.0;
+					if (!InWood(At) || !Kit.IsFree(At, 0.5) || Kit.Geography.RoadDistance(At) < 4.0 || Kit.DistanceToTree(At, 6.0, &Crown) < FMath::Max(Crown, 1.4))
+					{
+						continue;
+					}
+					// 1.2 to 4.5 m (a grown fir is 15 m), wider than a scaled-down grown one, and sunk so the lowest boughs,
+					// which hang about 2 m clear of the ground on a grown fir, come down near the floor but stay off it (the
+					// owner's rule: no leaves on the ground), uphill too. They cast shadows: in the low sun, beside the trunks'
+					// long shadows, without one they looked pasted on (slice review 9).
+					const float Height = FMath::Lerp(0.08f, 0.3f, Size * Size);
+					const FVector Scale(Height * Wide, Height * Wide, Height);
+					Kit.Mesh(EMapMesh::Fir, FTransform(Lean, OnGround(Kit, At, -170.f * Height), Scale), EMapCollision::None, EMapCull::Prop);
+					++Saplings;
+				}
+			}
+		}
+		int32 Logs = 0;
+		for (double Y = IronveilMapSlice::Center.Y - Reach; Y <= IronveilMapSlice::Center.Y + Reach; Y += 14.0)
+		{
+			for (double X = IronveilMapSlice::Center.X - Reach; X <= IronveilMapSlice::Center.X + Reach; X += 14.0)
+			{
+				const FVector2D At = FVector2D(X, Y) + FVector2D(Picks.FRandRange(-5.0, 5.0), Picks.FRandRange(-5.0, 5.0));
+				const float Roll = Picks.FRand();
+				const float Yaw = Picks.FRandRange(0.f, 360.f);
+				const bool bThick = Picks.FRand() < 0.4f;
+				const bool bStump = Picks.FRand() < 0.4f;
+				const FVector2D Along(FMath::Sin(FMath::DegreesToRadians(Yaw)), FMath::Cos(FMath::DegreesToRadians(Yaw)));
+				if (Roll > 0.3f || FVector2D::Distance(At, IronveilMapSlice::Center) > Reach || !InWood(At) || !Kit.IsFree(At, 2.5)
+					|| Kit.Geography.RoadDistance(At) < 5.0 || Kit.DistanceToTree(At, 4.0) < 1.2 || Kit.DistanceToTree(At + Along * 1.8, 4.0) < 0.9
+					|| Kit.DistanceToTree(At - Along * 1.8, 4.0) < 0.9
+					|| Thickets.ContainsByPredicate([&At](const FVector2D& Thicket) { return FVector2D::Distance(At, Thicket) < 6.0; }))
+				{
+					continue;
+				}
+				// Lying on its side (its middle on the axis, so lifted by most of its radius), tipped to the ground under
+				// its ends: lying level across the slope, one end hung in the air (slice review 9).
+				const float Lift = bThick ? 17.f : 15.f;
+				const FVector Front = OnGround(Kit, At + Along * 2.2, Lift);
+				const FVector Back = OnGround(Kit, At - Along * 2.2, Lift);
+				const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Front.Z - Back.Z, 440.0));
+				Kit.Mesh(bThick ? EMapMesh::Log2 : EMapMesh::Log, FTransform(FRotator(Pitch, Yaw, Picks.FRandRange(0.f, 360.f)), (Front + Back) * 0.5),
+					EMapCollision::Block, EMapCull::Prop);
+				const FVector2D Side(Along.Y, -Along.X);
+				if (bStump && Kit.DistanceToTree(At + Side * 2.2, 3.0) > 1.3 && Kit.Geography.RoadDistance(At + Side * 2.2) > 4.0)
+				{
+					Kit.Mesh(EMapMesh::Stump, FTransform(FRotator(0.f, Yaw, 0.f), OnGround(Kit, At + Side * 2.2, -4.f), FVector(Picks.FRandRange(0.85f, 1.2f))), EMapCollision::Block,
+						EMapCull::Prop);
+				}
+				Kit.Reserve(At, FVector2D(2.2, 2.2), 0.f, 0.3);
+				++Logs;
+			}
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d young trees and %d logs under the woods."), Saplings, Logs);
+	}
+
 	void Trees(FIronveilMapKit& Kit, FRandomStream& Random)
 	{
 		const EMapMesh Broadleaves[] = { EMapMesh::TreeBroad, EMapMesh::TreeBroad2, EMapMesh::TreeRain2, EMapMesh::TreeBroad3 };
@@ -1278,6 +1389,14 @@ namespace IronveilMapSliceDetail
 				else if (Out > 190.0)
 				{
 					Chance = Noise(At / 50.0, 16) > 0.45 ? 0.35f : 0.f;
+				}
+				// Deep in the wood, the trees stand in groups of a few with glades between, not evenly over the floor (slice
+				// review 8, 2026-12-22); the outer 30 m, the field belts and the wall of trunks seen from the hamlet stay
+				// closed (thinned from 12 m, the edges lost their mass: slice review 9).
+				const bool bBehind = Depth > 30.0 && !bWall;
+				if (bBehind && Noise(At / 13.0, 18) < 0.36)
+				{
+					Chance *= 0.12f;
 				}
 				if (Chance <= 0.f || Random.FRand() > Chance)
 				{
@@ -1446,6 +1565,7 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	IronveilMapBarriers::PowerLines(Kit);
 	EdgeClutter(Kit, Random);
 	Trees(Kit, Random);
+	Undergrowth(Kit);
 	CropBody(Kit);
 	WallGrowth(Kit, Random);
 
