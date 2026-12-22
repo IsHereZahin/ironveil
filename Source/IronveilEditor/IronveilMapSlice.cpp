@@ -2,9 +2,13 @@
 
 #include "IronveilMapArt.h"
 #include "IronveilMapBarriers.h"
+#include "IronveilMapFoliage.h"
 #include "IronveilMapHouseParts.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
+#include "IronveilMeshBuilder.h"
+
+#include "Engine/StaticMesh.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of the
 // same names in their anonymous namespaces.
@@ -30,6 +34,13 @@ namespace IronveilMapSliceDetail
 		const double SX = FX * FX * (3.0 - 2.0 * FX);
 		const double SY = FY * FY * (3.0 - 2.0 * FY);
 		return FMath::Lerp(FMath::Lerp(Hash(X, Y), Hash(X + 1, Y), SX), FMath::Lerp(Hash(X, Y + 1), Hash(X + 1, Y + 1), SX), SY);
+	}
+
+	/** P turned by Degrees about the origin: a noise read through it has no rows along the map's axes. */
+	FVector2D Turned(const FVector2D& P, double Degrees)
+	{
+		const double Radians = FMath::DegreesToRadians(Degrees);
+		return FVector2D(P.X * FMath::Cos(Radians) - P.Y * FMath::Sin(Radians), P.X * FMath::Sin(Radians) + P.Y * FMath::Cos(Radians));
 	}
 
 	/** The way up the valley side: north-north-east, towards the wood edge. */
@@ -83,6 +94,8 @@ namespace IronveilMapSliceDetail
 	const FBox2D FallowPlot(FVector2D(656.0, 760.0), FVector2D(704.0, 812.0));
 	/** The cottage across the country road from the shop, facing it, its garden running back to the hedgerow. */
 	const FVector2D CottageCenter(790.0, 704.0);
+	/** The line of the cottage's picket fence across the front of its garden (map y): 4 m in front of the house. */
+	constexpr double CottageGardenFront = 709.25;
 	/** The pasture south of the country road: its hedgerow 24 m off the road, the gate in it, the tree belt beyond. */
 	constexpr double HedgeY = 690.5;
 	constexpr double HedgeGateX = 760.0;
@@ -241,8 +254,7 @@ namespace IronveilMapSliceDetail
 
 	/**
 	 * The ways people walk, worn into the grass a metre wide: the farmyard from its side gate to the lean-to, the shop's
-	 * back door to the hut, the hut's far door to the bales, the farm's back gate past the shed to the fallow plot, and
-	 * the pickup's wheel tracks up to the barn's roller door.
+	 * back door to the hut, the hut's far door to the bales, and the farm's back gate past the shed to the fallow plot.
 	 */
 	double PathWear(const FVector2D& P)
 	{
@@ -253,19 +265,48 @@ namespace IronveilMapSliceDetail
 		{
 			Near = FMath::Min(Near, SegmentGap(P, Path[0], Path[1]));
 		}
-		double Wear = 1.0 - FMath::SmoothStep(0.45, 0.9, Near);
-		// The barn's drive: two wheel tracks 1.6 m apart, grass between them.
-		const double DriveX = BarnCenter.X + 2.5;
-		const double Along = FMath::SmoothStep(-1.0, 0.0, BarnCenter.Y - 4.5 - P.Y) * FMath::SmoothStep(-1.0, 0.0, P.Y - RoadYAt(P.X) - 3.0);
-		const double Track = 1.0 - FMath::SmoothStep(0.35, 0.6, FMath::Abs(FMath::Abs(P.X - DriveX) - 0.8));
-		return FMath::Max(Wear, Track * Along);
+		return 1.0 - FMath::SmoothStep(0.45, 0.9, Near);
 	}
 
-	/** The standing crop: the uncut band in the east plot. */
+	/**
+	 * The pickup's drive off the country road to the barn's roller door: two wheel ruts 0.4 m wide and 1.7 m apart worn
+	 * to bare earth all along, the strip between them part worn, the ruts flaring out over the last 4 m to the road where
+	 * the wheels swing in off it; and before the door the forecourt it turns on, 10 by 6 m, worn nearly bare (slice
+	 * review 6, 2026-12-22: thinner and broken by the noise, the ruts came and went in the grass).
+	 */
+	double DriveWear(const FVector2D& P)
+	{
+		const double DriveX = BarnCenter.X + 2.5;
+		const double Door = BarnCenter.Y - 4.5;
+		const double RoadEdge = RoadYAt(P.X) + 3.0;
+		const double Along = FMath::SmoothStep(-1.0, 0.0, Door - P.Y) * FMath::SmoothStep(-1.0, 0.0, P.Y - RoadEdge);
+		const double Flare = 1.0 - FMath::SmoothStep(0.0, 4.0, P.Y - RoadEdge);
+		const double Half = 0.85 + 0.8 * Flare;
+		const double Off = FMath::Abs(P.X - DriveX);
+		const double Rut = 1.0 - FMath::SmoothStep(0.2 + 0.3 * Flare, 0.35 + 0.5 * Flare, FMath::Abs(Off - Half));
+		const double Strip = 0.3 * (1.0 - FMath::SmoothStep(Half - 0.3, Half - 0.1, Off));
+		const double Forecourt = 0.9 * (1.0 - FMath::SmoothStep(0.0, 1.5, BoxGap(P, FVector2D(DriveX, Door - 3.0), FVector2D(5.0, 3.0))));
+		return FMath::Max(FMath::Max(Rut, Strip) * Along, Forecourt);
+	}
+
+	/** How far P lies inside the crop band's edges (metres; below 0 outside it). */
+	double CropDepth(const FVector2D& P)
+	{
+		return FMath::Min(FMath::Min(P.X - CropBand.Min.X, CropBand.Max.X - P.X), FMath::Min(P.Y - CropBand.Min.Y, CropBand.Max.Y - P.Y));
+	}
+
+	/**
+	 * The standing crop: the uncut band in the east plot, its stools close from its edges in over the crop body's sloping
+	 * side to its top (CropBody), and half as close past that, where they only stand out of the body's top.
+	 */
 	double Crop(const FVector2D& P)
 	{
-		return PlotWeight(P, CropBand);
+		return PlotWeight(P, CropBand) * FMath::Lerp(1.0, 0.5, FMath::SmoothStep(3.3, 4.3, CropDepth(P)));
 	}
+
+	/** The crop body's top edge, inset from the band's edges, and the run of its sloping sides beyond that (metres). */
+	constexpr double CropBodyInset = 1.8;
+	constexpr double CropBodySlope = 1.5;
 
 	/** A world location on the ground at a map point, Lift cm over it. */
 	FVector OnGround(const FIronveilMapKit& Kit, const FVector2D& Map, float Lift = 0.f)
@@ -315,6 +356,7 @@ namespace IronveilMapSliceDetail
 		const double Fine = 0.8 + 0.2 * Noise(P / 1.5, 25);
 		Dirt = FMath::Max(Dirt, FootWear(P) * 0.9 * Fine);
 		Dirt = FMath::Max(Dirt, PathWear(P) * 0.8 * Fine);
+		Dirt = FMath::Max(Dirt, DriveWear(P));
 		// The woods' floor, needles and leaf litter over bare earth just inside the crowns; further in grass comes back
 		// between the trunks, and deep in, where the trees thin out, it is meadow again.
 		auto Floor = [](double Depth)
@@ -323,12 +365,15 @@ namespace IronveilMapSliceDetail
 		};
 		const double Belt = BeltDepth(P) < 37.0 ? Floor(BeltDepth(P)) : 0.0;
 		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.85 + 0.3 * Noise(P / 5.0, 24)));
-		// The fallow plot: earth through the straw in rounded patches a few metres across.
+		// The fallow plot: earth through the straw in rounded patches a few metres across, the noise read turned and in three
+		// octaves (slice review 6, 2026-12-22: two square-on octaves drew worm-like rows from the air).
 		const double Fallow = PlotWeight(P, FallowPlot);
-		Dirt = FMath::Max(Dirt, Fallow * 0.9 * FMath::SmoothStep(0.5, 0.62, 0.6 * Noise(P / 7.0, 26) + 0.4 * Noise(P / 3.1, 29)));
+		const FVector2D Across = Turned(P, 37.0);
+		const double Patches = 0.5 * Noise(Across / 7.0, 26) + 0.3 * Noise(Turned(P, -23.0) / 3.1, 29) + 0.2 * Noise(Across / 1.4, 30);
+		Dirt = FMath::Max(Dirt, Fallow * 0.9 * FMath::SmoothStep(0.5, 0.62, Patches));
 		// The ploughed plot.
 		Dirt = FMath::Max(Dirt, 0.9 * PlotWeight(P, PloughedPlot));
-		const double Field = FMath::Max(FMath::Max3(PlotWeight(P, StubblePlot), PlotWeight(P, EastPlot), EastFieldWeight(P)), 0.6 * Fallow);
+		const double Field = FMath::Max(FMath::Max3(PlotWeight(P, StubblePlot), PlotWeight(P, EastPlot), EastFieldWeight(P)), 0.85 * Fallow);
 		return FLinearColor(static_cast<float>(Dirt), 0.f, 0.f, static_cast<float>(Field));
 	}
 
@@ -592,6 +637,31 @@ namespace IronveilMapSliceDetail
 		const float Foot = Low - 20.f;
 		Kit.Box(Front, EMapSurface::Concrete, FVector(DoorX, ApronY, (Top + Foot) * 0.5f), FVector(ApronLength, ApronDepth, Top - Foot), FQuat::Identity, EMapCollision::Block,
 			EMapCull::Prop);
+
+		// The loft door high in the west gable end (the frame's +X), shut, in a plank frame, the hoist beam over it (slice
+		// review 6, 2026-12-22: the barn's blank ends read as a blockout).
+		const float EndX = Spec.Width * 0.5f;
+		constexpr float LoftFoot = 310.f;
+		constexpr float LoftWidth = 140.f;
+		constexpr float LoftHeight = 125.f;
+		Kit.Box(Front, EMapSurface::WoodDark, FVector(EndX + 3.f, 0.f, LoftFoot + LoftHeight * 0.5f), FVector(6.f, LoftWidth, LoftHeight), FQuat::Identity, EMapCollision::None,
+			EMapCull::Prop);
+		for (const float Side : { -1.f, 1.f })
+		{
+			Kit.Box(Front, EMapSurface::BoardGrey, FVector(EndX + 5.f, Side * (LoftWidth * 0.5f + 5.f), LoftFoot + LoftHeight * 0.5f + 4.f), FVector(8.f, 10.f, LoftHeight + 18.f),
+				FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		}
+		Kit.Box(Front, EMapSurface::BoardGrey, FVector(EndX + 5.f, 0.f, LoftFoot + LoftHeight + 8.f), FVector(8.f, LoftWidth + 30.f, 10.f), FQuat::Identity, EMapCollision::None,
+			EMapCull::Prop);
+		Kit.Box(Front, EMapSurface::BoardGrey, FVector(EndX + 7.f, 0.f, LoftFoot - 4.f), FVector(12.f, LoftWidth + 30.f, 8.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		Kit.Box(Front, EMapSurface::WoodDark, FVector(EndX + 35.f, 0.f, LoftFoot + LoftHeight + 45.f), FVector(70.f, 14.f, 16.f), FQuat::Identity, EMapCollision::None,
+			EMapCull::Prop);
+
+		// Pallets and drums stacked against the west end: cover between the hut and the barn (slice review 6).
+		const FVector2D West(BarnCenter.X - Spec.Width / 200.0 - 1.6, BarnCenter.Y - 1.5);
+		Kit.Mesh(EMapMesh::PalletStack, FTransform(FRotator(0.f, 84.f, 0.f), OnGround(Kit, West)), EMapCollision::Block, EMapCull::Prop);
+		Kit.Mesh(EMapMesh::WaterDrum, FTransform(FRotator(0.f, 25.f, 0.f), OnGround(Kit, West + FVector2D(0.3, 2.6))), EMapCollision::Block, EMapCull::Prop);
+		Kit.Mesh(EMapMesh::WaterDrum, FTransform(FRotator(0.f, 160.f, 0.f), OnGround(Kit, West + FVector2D(-0.4, 3.3))), EMapCollision::Block, EMapCull::Prop);
 	}
 
 	/** A board shed with a rusty tin roof, shut (not enterable): the fallow plot's tools. */
@@ -621,6 +691,236 @@ namespace IronveilMapSliceDetail
 		Spec.LootSpotsPerFloor = 0;
 		Spec.MapColor = FLinearColor(0.5f, 0.48f, 0.44f);
 		Building(Kit, Spec);
+	}
+
+	/**
+	 * The standing crop's body: one mesh following the ground, its top 0.67 to 0.83 m up and rolling on a 6 m noise, its
+	 * sides a long low ramp over CropBodySlope down to the ground, in the crop's own material: the stubble's colour at its
+	 * foot, so no line shows where it leaves the ground, to the dull gold of the heads at its top, lit flat (every
+	 * normal straight up) so it never shades as a curved solid (vegetation review, Round 7, 2026-12-22: a first body,
+	 * steep and smooth, read as a hump; a dark one, as a pit). Drawn as far as props are, so the band still stands as
+	 * crop from the air past the stools' 50 m. Its outline rounded
+	 * at the corners and wandering half a metre, so no straight edge shows; drawn only as far as the stools are (past
+	 * them the ground's own crop gold shows the band from the air). It stands CropBodyInset in from the band's edges, behind the close edge
+	 * stools, and the thinned stools inside stand out of its top, so the band reads as a dense crop at a fraction of the
+	 * triangles (slice and vegetation reviews 7, 2026-12-22: 2 m boxes of straw read as a hay block). Walked and shot
+	 * through, as the stools are.
+	 */
+	void CropBody(FIronveilMapKit& Kit)
+	{
+		const int32 GrainIndex = static_cast<int32>(IronveilMapFoliage::ECover::Grain);
+		UStaticMesh* const Stool = Kit.Art.GroundCover.IsValidIndex(GrainIndex) ? Kit.Art.GroundCover[GrainIndex] : nullptr;
+		UMaterialInterface* const Material = Stool ? Stool->GetMaterial(0) : nullptr;
+		if (!Material)
+		{
+			return;
+		}
+		const FBox2D Core(CropBand.Min + FVector2D(CropBodyInset, CropBodyInset), CropBand.Max - FVector2D(CropBodyInset, CropBodyInset));
+		const FBox2D Outer = Core.ExpandBy(CropBodySlope);
+		constexpr double Step = 0.5;
+		const int32 Columns = FMath::Max(2, FMath::RoundToInt(Outer.GetSize().X / Step));
+		const int32 Rows = FMath::Max(2, FMath::RoundToInt(Outer.GetSize().Y / Step));
+		const FVector2D Cell(Outer.GetSize().X / Columns, Outer.GetSize().Y / Rows);
+		const FVector BodyOrigin = OnGround(Kit, Outer.GetCenter());
+		// Linear colours (the crop's material reads its vertex colours as sRGB-encoded linear), less blue-starved than they
+		// look: the material's late-season straw tint (up to 1.5, 1.22, 0.55) warms them toward the stubble's and the heads'.
+		const FLinearColor Top(0.26f, 0.19f, 0.085f);
+		const FLinearColor Foot(0.28f, 0.205f, 0.105f);
+		FRandomStream Random(2027);
+		TArray<FVector3f> Points;
+		TArray<float> Rise;
+		Points.Reserve((Columns + 1) * (Rows + 1));
+		Rise.Reserve((Columns + 1) * (Rows + 1));
+		for (int32 Row = 0; Row <= Rows; ++Row)
+		{
+			for (int32 Column = 0; Column <= Columns; ++Column)
+			{
+				const FVector2D Map = Outer.Min + FVector2D(Column * Cell.X, Row * Cell.Y);
+				// How far inside the core's outline (a rectangle rounded 2.5 m at its corners, wandering by the noise).
+				constexpr double Round = 2.5;
+				const FVector2D Corner = (Map - Core.GetCenter()).GetAbs() - (Core.GetExtent() - FVector2D(Round, Round));
+				const double Outside = FVector2D(FMath::Max(Corner.X, 0.0), FMath::Max(Corner.Y, 0.0)).Size() + FMath::Min(FMath::Max(Corner.X, Corner.Y), 0.0) - Round;
+				const double Inside = -Outside + 1.0 * (Noise(Map / 3.5, 42) - 0.5);
+				const double Up = FMath::SmoothStep(-CropBodySlope, 0.0, Inside);
+				const double Height = 0.75 + 0.08 * (2.0 * Noise(Map / 6.0, 41) - 1.0) + Random.FRandRange(-0.03f, 0.03f);
+				// The foot on the ground: sunk into it, the crease drew a dark line along the band (vegetation review, Round 7).
+				const float Lift = static_cast<float>(Up * Height * 100.0);
+				Points.Add(FVector3f(OnGround(Kit, Map, Lift) - BodyOrigin));
+				Rise.Add(static_cast<float>(Up));
+			}
+		}
+		auto At = [Columns](int32 Column, int32 Row) { return Row * (Columns + 1) + Column; };
+		FIronveilMeshBuilder Mesh;
+		TArray<int32> Vertices;
+		Vertices.SetNumUninitialized(Points.Num());
+		for (int32 Row = 0; Row <= Rows; ++Row)
+		{
+			for (int32 Column = 0; Column <= Columns; ++Column)
+			{
+				FLinearColor Color = FMath::Lerp(Foot, Top, Rise[At(Column, Row)]) * Random.FRandRange(0.85f, 1.15f);
+				// No sway: alpha 0.
+				Color.A = 0.f;
+				Vertices[At(Column, Row)] = Mesh.AddVertex(Points[At(Column, Row)], FVector3f::UpVector, Color);
+			}
+		}
+		for (int32 Row = 0; Row < Rows; ++Row)
+		{
+			for (int32 Column = 0; Column < Columns; ++Column)
+			{
+				Mesh.AddQuad(0, Vertices[At(Column, Row)], Vertices[At(Column + 1, Row)], Vertices[At(Column + 1, Row + 1)], Vertices[At(Column, Row + 1)], FVector3f::UpVector);
+			}
+		}
+		UStaticMesh* const Body = IronveilMeshAssets::SaveStaticMesh(TEXT("/Game/Maps/Slice/SM_SL_CropBody"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+		if (Body)
+		{
+			// No shadow of its own: the stools over it cast the crop's.
+			Kit.Clump(Body, FTransform(BodyOrigin), EMapCull::Prop, false);
+		}
+	}
+
+	/**
+	 * Long grass and weeds where no mower or foot reaches (slice review 6, 2026-12-22: every wall and fence still rose
+	 * out of clean ground): a clump every 0.7 m or so along the foot of each building and either side of each wall and
+	 * fence, 0.3 to 0.8 m out, about two in three of them there and every 6 to 10 m a taller weed; clear of the doors,
+	 * the gates, the paths, the drive and the roads. Set down one by one: the cover map's cells (3.125 m) are far too
+	 * coarse for a strip this narrow. The fallow plot gets its weeds the same way, in small stands.
+	 */
+	void WallGrowth(FIronveilMapKit& Kit, FRandomStream& Random)
+	{
+		const TArray<UStaticMesh*>& Cover = Kit.Art.GroundCover;
+		const int32 TallIndex = static_cast<int32>(IronveilMapFoliage::ECover::TallGrass);
+		if (!Cover.IsValidIndex(TallIndex))
+		{
+			return;
+		}
+		UStaticMesh* const Tall = Cover[TallIndex];
+		// Doors, gates and what stands against the walls, each kept clear to Reach metres.
+		struct FOpening
+		{
+			FVector2D At;
+			double Reach;
+		};
+		const FVector2D BarnWest(BarnCenter.X - 8.6, BarnCenter.Y - 1.5);
+		const FOpening Openings[] = { { { 762.0, ShopCenter.Y + 6.0 }, 1.8 }, { { 767.8, 726.5 }, 1.6 }, { { 767.6, 730.1 }, 1.6 }, { { FarmhouseCenter.X, FarmhouseCenter.Y - 4.0 }, 2.0 },
+			{ { FarmhouseCenter.X, FarmPlot.Min.Y }, 2.3 }, { { FarmPlot.Max.X, FarmPlot.Min.Y + 22.0 }, 3.3 }, { { 727.0, FarmPlot.Max.Y }, 3.0 },
+			{ { Allotment.Min.X + 7.5, Allotment.Min.Y }, 2.2 }, { { TowerCenter.X - 6.0, TowerCenter.Y - 1.0 }, 2.7 }, { { ShedCenter.X + 1.5, ShedCenter.Y }, 1.8 },
+			{ BarnWest, 0.6 }, { BarnWest + FVector2D(0.0, 3.0), 0.6 }, { { 789.2, CottageGardenFront }, 1.6 }, { { 793.4, CottageGardenFront }, 1.3 },
+			{ { 785.0, CottageGardenFront - 2.2 }, 1.3 } };
+		auto Clear = [&](const FVector2D& P)
+		{
+			for (const FOpening& Opening : Openings)
+			{
+				if (FVector2D::Distance(P, Opening.At) < Opening.Reach)
+				{
+					return false;
+				}
+			}
+			return PathWear(P) < 0.25 && DriveWear(P) < 0.2 && Kit.Geography.RoadDistance(P) > 1.5;
+		};
+		auto Place = [&](const FVector2D& P, float Scale)
+		{
+			const FRotator Turn(Random.FRandRange(-6.f, 6.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-6.f, 6.f));
+			Kit.Clump(Tall, FTransform(Turn, OnGround(Kit, P, -3.f), FVector(Scale)));
+		};
+		int32 Placed = 0;
+		// Along A to B on the side Out (a unit map direction): runs 2 to 5 m long with 1 to 3 m between them, a clump every
+		// 0.45 m or so in a run, by turns 0.3 and 0.6 m out from the face, so they merge into a band (vegetation review,
+		// Round 7, 2026-12-22: single tufts at random read as a dotted row); every 6 to 10 m a taller weed.
+		auto Strip = [&](const FVector2D& A, const FVector2D& B, const FVector2D& Out)
+		{
+			const double Length = FVector2D::Distance(A, B);
+			const FVector2D Along = (B - A) / FMath::Max(Length, 1.e-3);
+			double NextWeed = Random.FRandRange(6.0, 10.0);
+			double At = Random.FRandRange(0.0, 2.0);
+			while (At < Length)
+			{
+				const double RunEnd = FMath::Min(At + Random.FRandRange(2.0, 5.0), Length);
+				bool bNear = Random.FRand() < 0.5f;
+				for (; At < RunEnd; At += Random.FRandRange(0.38, 0.52))
+				{
+					const FVector2D P = A + Along * At + Out * ((bNear ? 0.3 : 0.6) + Random.FRandRange(-0.08, 0.08));
+					bNear = !bNear;
+					if (!Clear(P))
+					{
+						continue;
+					}
+					const bool bWeed = At >= NextWeed;
+					NextWeed = bWeed ? At + Random.FRandRange(6.0, 10.0) : NextWeed;
+					Place(P, bWeed ? Random.FRandRange(1.25f, 1.45f) : Random.FRandRange(0.75f, 1.15f));
+					++Placed;
+				}
+				At = RunEnd + Random.FRandRange(1.0, 3.0);
+			}
+		};
+		// A building's sides (Half its half size in metres), all but those whose bits Skip sets (1 south, 2 east, 4 north,
+		// 8 west).
+		auto Foot = [&](const FVector2D& Center, const FVector2D& Half, uint8 Skip)
+		{
+			const FVector2D SW = Center - Half;
+			const FVector2D NE = Center + Half;
+			const FVector2D Corners[] = { SW, { NE.X, SW.Y }, NE, { SW.X, NE.Y } };
+			const FVector2D Outs[] = { { 0.0, -1.0 }, { 1.0, 0.0 }, { 0.0, 1.0 }, { -1.0, 0.0 } };
+			for (int32 Side = 0; Side < 4; ++Side)
+			{
+				if (!(Skip & (1 << Side)))
+				{
+					Strip(Corners[Side], Corners[(Side + 1) % 4], Outs[Side]);
+				}
+			}
+		};
+		// The shop's forecourt, the farmhouse's yard behind it, the barn's front with its drive and the hut's doored ends.
+		Foot(ShopCenter, { 5.0, 6.0 }, 1);
+		Foot(FarmhouseCenter, { 6.0, 4.0 }, 4);
+		Foot(BarnCenter, { 7.0, 4.5 }, 1);
+		Foot(ShedCenter, { 1.5, 1.25 }, 0);
+		Foot(HutCenter, { 4.3, 6.0 }, 1 | 4);
+		// The cottage (the house 2 m behind its footprint's middle) but for its front, and its picket-fenced front garden.
+		Foot(CottageCenter - FVector2D(0.0, 2.0), { 4.0, 3.25 }, 4);
+		// Walls and fences, both sides.
+		auto Fence = [&](const FVector2D& A, const FVector2D& B)
+		{
+			const FVector2D Along = (B - A).GetSafeNormal();
+			const FVector2D Out(Along.Y, -Along.X);
+			Strip(A, B, Out);
+			Strip(A, B, -Out);
+		};
+		const FVector2D SW = FarmPlot.Min;
+		const FVector2D NE = FarmPlot.Max;
+		Fence(SW, { NE.X, SW.Y });
+		Fence({ NE.X, SW.Y }, NE);
+		Fence(NE, { SW.X, NE.Y });
+		Fence({ SW.X, NE.Y }, SW);
+		Fence(Allotment.Min, { Allotment.Max.X, Allotment.Min.Y });
+		Fence({ Allotment.Min.X, Allotment.Max.Y }, Allotment.Min);
+		Fence(Allotment.Max, { Allotment.Min.X, Allotment.Max.Y });
+		Fence(FieldFenceA, FieldFenceB);
+		const FVector2D Lo = TowerCenter - FVector2D(6.0, 6.0);
+		const FVector2D Hi = TowerCenter + FVector2D(6.0, 6.0);
+		Fence(Lo, { Hi.X, Lo.Y });
+		Fence({ Hi.X, Lo.Y }, Hi);
+		Fence(Hi, { Lo.X, Hi.Y });
+		Fence({ Lo.X, Hi.Y }, Lo);
+		Fence({ 785.0, CottageGardenFront }, { 795.0, CottageGardenFront });
+		Fence({ 785.0, CottageGardenFront }, { 785.0, CottageGardenFront - 4.0 });
+		Fence({ 795.0, CottageGardenFront }, { 795.0, CottageGardenFront - 4.0 });
+
+		// The fallow plot's weeds: stands of three to six clumps, one every 25 m^2 or so, where the earth shows through.
+		const int32 Stands = FMath::RoundToInt(FallowPlot.GetArea() / 25.0);
+		for (int32 Stand = 0; Stand < Stands; ++Stand)
+		{
+			const FVector2D Middle(Random.FRandRange(FallowPlot.Min.X + 1.5, FallowPlot.Max.X - 1.5), Random.FRandRange(FallowPlot.Min.Y + 1.5, FallowPlot.Max.Y - 1.5));
+			if (!Clear(Middle) || !Kit.IsFree(Middle, 0.5))
+			{
+				continue;
+			}
+			const int32 Clumps = Random.RandRange(3, 6);
+			for (int32 Clump = 0; Clump < Clumps; ++Clump)
+			{
+				Place(Middle + FVector2D(Random.FRandRange(-1.0, 1.0), Random.FRandRange(-1.0, 1.0)), Random.FRandRange(0.8f, 1.35f));
+				++Placed;
+			}
+		}
+		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d clumps of long grass and weeds at the walls' and fences' feet and on the fallow plot."), Placed);
 	}
 
 	/**
@@ -934,6 +1234,8 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	IronveilMapBarriers::PowerLines(Kit);
 	EdgeClutter(Kit, Random);
 	Trees(Kit, Random);
+	CropBody(Kit);
+	WallGrowth(Kit, Random);
 
 	const FName Tag(TEXT("FFA"));
 	for (const FVector2D& Spot : Spawns)

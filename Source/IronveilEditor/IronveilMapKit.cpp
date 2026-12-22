@@ -51,6 +51,7 @@ namespace
 		case EMapCull::Tree: return 60000.f;
 		case EMapCull::Prop: return 18000.f;
 		case EMapCull::Small: return 11000.f;
+		case EMapCull::Grass: return 5000.f;
 		default: return 0.f;
 		}
 	}
@@ -197,6 +198,21 @@ bool FIronveilMapKit::Mesh(EMapMesh Kind, const FTransform& Transform, EMapColli
 		TreeCells.FindOrAdd(FIntPoint(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm))).Add(Index);
 	}
 	return true;
+}
+
+void FIronveilMapKit::Clump(UStaticMesh* ClumpMesh, const FTransform& Transform, EMapCull Cull, bool bCastShadow)
+{
+	if (!ClumpMesh)
+	{
+		return;
+	}
+	FGroupKey Key;
+	Key.Mesh = ClumpMesh;
+	Key.Collision = EMapCollision::None;
+	Key.Cull = Cull;
+	Key.bCastShadow = bCastShadow;
+	Key.Cell = CellOf(Transform.GetLocation());
+	Add(Key, Transform);
 }
 
 void FIronveilMapKit::LogPlantMix() const

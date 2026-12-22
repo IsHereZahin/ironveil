@@ -145,6 +145,8 @@ namespace
 
 	const FLinearColor GrassRoot(0.035f, 0.07f, 0.014f);
 	const FLinearColor GrassTips[] = { { 0.15f, 0.27f, 0.05f }, { 0.19f, 0.3f, 0.06f }, { 0.12f, 0.23f, 0.04f }, { 0.25f, 0.28f, 0.08f } };
+	/** Late-season grass gone to straw at its tips. */
+	const FLinearColor StrawTip(0.32f, 0.28f, 0.12f);
 
 	void BuildShortGrass(FIronveilMeshBuilder& Mesh)
 	{
@@ -152,9 +154,12 @@ namespace
 		const int32 Blades = 26;
 		for (int32 Blade = 0; Blade < Blades; ++Blade)
 		{
+			// Two blades in five gone to straw, and a little longer than a mown lawn's (slice review 6, 2026-12-22: tufts
+			// all one fresh green read as planted, against the reference's autumn grass).
 			const FVector3f Base = ClumpPoint(Random, 26.f);
-			AddBlade(Mesh, Base, Random.FRandRange(0.f, 2.f * PI), Random.FRandRange(20.f, 42.f), Random.FRandRange(2.2f, 3.4f), Random.FRandRange(0.2f, 0.5f),
-				2, GrassRoot, GrassTips[Random.RandHelper(UE_ARRAY_COUNT(GrassTips))]);
+			const FLinearColor& Tip = Random.FRand() < 0.4f ? StrawTip : GrassTips[Random.RandHelper(UE_ARRAY_COUNT(GrassTips))];
+			AddBlade(Mesh, Base, Random.FRandRange(0.f, 2.f * PI), Random.FRandRange(25.f, 50.f), Random.FRandRange(2.2f, 3.4f), Random.FRandRange(0.2f, 0.5f),
+				2, GrassRoot, Tip);
 		}
 	}
 
@@ -530,7 +535,8 @@ namespace
 		const FVector2D Warped = P + FVector2D(Perlin(P, 70.0, { 41.3, 7.9 }), Perlin(P, 70.0, { -13.1, 29.4 })) * 18.0;
 		Terms.Meadow = 0.6 * Perlin(Warped, 120.0, { 3.7, 11.2 }) + 0.3 * Perlin(Warped, 55.0, { -8.4, 5.3 }) + 0.1 * Perlin(Warped, 23.0, { 17.6, -2.9 })
 			+ 0.06 * (1.0 - FMath::SmoothStep(30.0, 90.0, Terms.MainEdge)) + 0.08 * Terms.Hill + (Geography.IsFlat() ? 0.0 : 0.06 * FMath::SmoothStep(0.02, 0.08, Terms.Slope))
-			+ 0.12 * Terms.Wild - 0.12 * Terms.Village - 0.15 * (1.0 - FMath::SmoothStep(20.0, 60.0, Terms.WorkedGap)) - 0.06 * (1.0 - FMath::SmoothStep(8.0, 25.0, Terms.Road));
+			+ 0.12 * Terms.Wild - 0.12 * Terms.Village - (Geography.IsFlat() ? 0.0 : 0.15 * (1.0 - FMath::SmoothStep(20.0, 60.0, Terms.WorkedGap)))
+			- 0.06 * (1.0 - FMath::SmoothStep(8.0, 25.0, Terms.Road));
 		Terms.Drift = Perlin(P, 35.0, { 9.1, -31.7 }) + 0.5 * Perlin(P, 15.0, { -3.3, 12.9 });
 		Terms.bEligible = !Terms.bBare && Height >= 12.f && Terms.Turf > 0.5 && Terms.PlaceClear > 0.5 && Terms.Road > 7.0;
 		return Terms;
@@ -597,8 +603,11 @@ namespace
 		const double RoadShort = FMath::SmoothStep(3.5, 7.0, Terms.Road);
 		const double RoadTall = FMath::SmoothStep(7.0, 14.0, Terms.Road);
 
+		// A small map's lawns grow right up to its buildings: its own baked wear already bares the ground where feet go
+		// (vegetation review, Round 7, 2026-12-22: no grass at all within 15 m of any building).
+		const double LawnClear = Geography.IsFlat() ? 1.0 : Terms.PlaceClear;
 		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear * (1.0 - 0.75 * Wood)
-			* FMath::Max(FMath::Max(0.85 * Meadow * Terms.PlaceClear, 0.6 * Bank * HardClear), FMath::Max3(0.5 * PondBank * HardClear, 0.5 * FieldEdge * Terms.PlaceClear, 0.6 * Terms.Lawn));
+			* FMath::Max(FMath::Max(0.85 * Meadow * LawnClear, 0.6 * Bank * HardClear), FMath::Max3(0.5 * PondBank * HardClear, 0.5 * FieldEdge * LawnClear, 0.6 * Terms.Lawn));
 		const double MeadowTall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * (1.0 - Wood) * FMath::Max(
 			Terms.Turf * RoadTall * FMath::Max(FMath::Max3(0.75 * Core * Meadow * Terms.PlaceClear, 0.7 * Bank * Gaps * HardClear, 0.55 * FieldEdge * Terms.PlaceClear),
 				FMath::Max(0.45 * PondBank * Gaps * HardClear, 0.6 * TreeFoot * Meadow * Terms.PlaceClear)),
@@ -736,6 +745,13 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 		Kind.Distance = Specs[Index].Distance;
 		Kind.TileSize = Specs[Index].TileSize;
 		Kind.Channel = Index;
+		// A small map's lawn two-thirds closer, so its patches hold 5 to 6 clumps a square metre, and drawn less far to pay
+		// for it (vegetation review, Round 7, 2026-12-22: 6 m stretches of bare lawn at the player's feet).
+		if (Index == static_cast<int32>(ECover::Grass) && Kit.Geography.IsFlat())
+		{
+			Kind.Density *= 1.67f;
+			Kind.Distance = 2800.f;
+		}
 		if (Index == static_cast<int32>(ECover::Grain))
 		{
 			Kind.Density *= static_cast<float>(GrainDensity);
@@ -743,8 +759,9 @@ void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArra
 			Kind.MaxScale *= static_cast<float>(GrainScale);
 		}
 		// Grass and flowers in clumps (slice reviews 4 and 5, 2026-12-22: tufts spread evenly over the lawn read as
-		// generated), the tall grass most; the crop stays even.
-		Kind.Clumping = Index == static_cast<int32>(ECover::TallGrass) ? 2.5f : (Index == static_cast<int32>(ECover::Grain) ? 0.f : (Index == static_cast<int32>(ECover::Flowers) ? 1.5f : 1.f));
+		// generated), the tall grass most; the crop stays even. The short grass gathered further, into patches a few
+		// metres across with bare lawn between (slice review 6): as many clumps, so it costs no more to draw.
+		Kind.Clumping = Index == static_cast<int32>(ECover::TallGrass) ? 2.5f : (Index == static_cast<int32>(ECover::Grain) ? 0.f : (Index == static_cast<int32>(ECover::Flowers) ? 1.5f : 2.f));
 	}
 
 	// A picture of where each kind grows (Saved/BengalDelta_GroundCover.png, north up, not in source control), to judge

@@ -42,6 +42,8 @@ enum class EMapCull : uint8
 	Prop,
 	/** Bushes, tea rows and small clutter: 110 m. */
 	Small,
+	/** Grass set down by hand: 50 m, as far as the long grass scattered round the player. */
+	Grass,
 	Count
 };
 
@@ -121,6 +123,12 @@ public:
 	 * (ApprovedPlant), and a bush past the map's few is left out: false when nothing was placed.
 	 */
 	bool Mesh(EMapMesh Kind, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, UMaterialInterface* Material = nullptr, bool bCastShadow = true);
+	/**
+	 * A ground cover clump (one of the library's GroundCover meshes, or a mesh in their material) set down at Transform,
+	 * where the cover map's cells are too coarse to put it (a wall's foot): no collision, and by default no shadow and
+	 * drawn as far as the clumps scattered round the player.
+	 */
+	void Clump(UStaticMesh* ClumpMesh, const FTransform& Transform, EMapCull Cull = EMapCull::Grass, bool bCastShadow = false);
 	/**
 	 * The map's palette of plants: spreading, upright, slim and bushy trees, the pine, coconut palm, bamboo, banana,
 	 * the mangrove (two growths) and two shrubs; the garden trees stand as the nearest of them.

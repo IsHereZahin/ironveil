@@ -15,6 +15,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "UObject/Package.h"
 
 const FString IronveilMapArt::ArtRoot = TEXT("/Game/Maps/BengalDelta/Art");
@@ -1483,7 +1484,9 @@ namespace
 	 * yellow-olive grass going dry (no lawn green), and a warm brown earth like leaf litter.
 	 */
 	const FLinearColor TerrainGrassTint(0.6f, 0.55f, 0.36f);
-	const FLinearColor TerrainDirtTint(0.78f, 0.55f, 0.37f);
+	// Lighter and less red (slice review 6, 2026-12-22: sunlit earth read about sRGB 125, 92, 72 against the reference's
+	// 160-175, 120-140, 85-100, and ploughed ground mauve from the air).
+	const FLinearColor TerrainDirtTint(0.92f, 0.7f, 0.46f);
 	const FLinearColor TerrainRockTint(0.5f, 0.46f, 0.4f);
 	/** On the dry hillside: the grass's green burnt toward straw, the earth and the rock bleached paler (multipliers). */
 	const FLinearColor TerrainDryGrass(1.45f, 1.02f, 0.6f);
@@ -1535,9 +1538,12 @@ namespace
 			// ground (0.5) earth in patches with grass between. The noise fades out below 0.4 and is gone by 0.12, so
 			// untrodden lawn never breaks to earth (slice review 5, 2026-12-22: bare spots freckled every lawn).
 			const FPin Breakup = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(400.f)), Graph.Scalar(0.23f))).Expression, 1 };
+			// Ground worn past 0.75 (a rut, a yard) never breaks either (slice review 6, 2026-12-22: a rut vanished into grass
+			// for 40% of its length where the noise ran low).
 			const FPin Trodden = Graph.Saturate(Graph.Div(Graph.Sub(DirtWeight, Graph.Scalar(0.12f)), Graph.Scalar(0.28f)));
+			const FPin Unbroken = Graph.Saturate(Graph.Mul(Graph.OneMinus(DirtWeight), Graph.Scalar(4.f)));
 			DirtWeight = Graph.Saturate(Graph.Mul(Graph.Add(Graph.Sub(DirtWeight, Graph.Scalar(0.35f)),
-				Graph.Mul(Graph.Mul(Graph.Sub(Breakup, Graph.Scalar(0.5f)), Graph.Scalar(1.6f)), Trodden)), Graph.Scalar(3.5f)));
+				Graph.Mul(Graph.Mul(Graph.Sub(Breakup, Graph.Scalar(0.5f)), Graph.Scalar(1.6f)), Graph.Mul(Trodden, Unbroken))), Graph.Scalar(3.5f)));
 		}
 		// One macro sample gives both the moss patches and the slow light and dark variation.
 		const FPin Patches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(6400.f))).Expression, 1 };
@@ -1566,10 +1572,20 @@ namespace
 		// A small map's lawn is half dry all over, drier where it is lightly worn (verges, wall feet, yards) and in the 8 m
 		// patches: the khaki the island gets from its straw patches and blended wear (slice review 5, 2026-12-22: once the
 		// wear was thresholded, the lawn fell back to the raw green).
+		// Mottled by an 18 m and a 3 m read as well, a little lighter and darker in the 3 m one: the photographed lawn is
+		// one even green where the drawn one it replaced was blotched (slice review 7, 2026-12-22).
+		const FPin MottleA = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(1800.f)), Graph.Scalar(0.53f))).Expression, 1 };
+		const FPin MottleB = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(300.f)), Graph.Scalar(0.19f))).Expression, 1 };
+		const FPin Mottle = Graph.Add(Graph.Mul(Graph.Sub(MottleA, Graph.Scalar(0.5f)), Graph.Scalar(0.9f)), Graph.Mul(Graph.Sub(MottleB, Graph.Scalar(0.5f)), Graph.Scalar(0.45f)));
 		const FPin Dryness = bDetail
-			? Graph.Max(Straw, Graph.Saturate(Graph.Add(Graph.Add(Graph.Scalar(0.4f), Graph.Mul(Wear, Graph.Scalar(1.2f))), Graph.Mul(Graph.Sub(StrawC, Graph.Scalar(0.5f)), Graph.Scalar(0.6f)))))
+			? Graph.Max(Straw, Graph.Saturate(Graph.Add(Graph.Add(Graph.Add(Graph.Scalar(0.4f), Graph.Mul(Wear, Graph.Scalar(1.2f))), Graph.Mul(Graph.Sub(StrawC, Graph.Scalar(0.5f)), Graph.Scalar(0.6f))),
+				Mottle)))
 			: Straw;
 		Grass = Graph.Lerp(Grass, Graph.Mul(Grass, Graph.Color(TerrainDryGrass)), Dryness);
+		if (bDetail)
+		{
+			Grass = Graph.Mul(Grass, Graph.Add(Graph.Scalar(0.9f), Graph.Mul(MottleB, Graph.Scalar(0.2f))));
+		}
 		// Rock from about 28 degrees, all rock by about 41: the hills' faces and the ridge's sea cliffs; broken by grass and
 		// earth in patches a few metres across (the same macro texture read finer), so a face is crags and ledges rather
 		// than one sheet of stone.
@@ -1796,6 +1812,94 @@ namespace
 		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_CloudBand"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 	}
 
+	/**
+	 * The photographed clouds (Tools/BuildSkyClouds.py: a CC0 pure-sky panorama's cumulus taken off its blue, the sun and
+	 * its glare left out): where they are on this machine, and the share of the way across the image (from its left
+	 * edge, turning right) at which the photograph's sun stood, 43 degrees up.
+	 */
+	const TCHAR* SkyCloudsFile = TEXT("Local/Sources/CC0/PolyHaven/sunflowers_puresky/sky_clouds.png");
+	constexpr float SkyCloudsSunU = 217.2f / 360.f;
+
+	/**
+	 * M_BD_SkyClouds: the photographed clouds over the game's own blue sky and sun, lit by the sun and the sky like any
+	 * surface (as the drawn dome's, so they follow the scene's exposure on PC and phones alike); still, so the clear sky
+	 * round the photograph's sun stays round the game's. Faded out at the horizon by the dome's vertex alpha.
+	 */
+	UMaterial* MakeSkyCloudMaterial(UTexture2D* Clouds)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_SkyClouds"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		Material->BlendMode = BLEND_Translucent;
+		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
+		FGraph Graph(*Material);
+		const FPin Sample = Graph.Texture(Clouds, Graph.TexCoord(0));
+		Graph.Output(Sample, MP_BaseColor);
+		Graph.Output(Graph.Mul({ Sample.Expression, 4 }, { Graph.VertexColor().Expression, 4 }), MP_Opacity);
+		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * SM_BD_SkyDome: a hemisphere 40 km out round the map's middle, its faces turned in, carrying the photographed clouds
+	 * from the horizon to the zenith (V down from the zenith, U round with the yaw), turned so the photograph's sun stands
+	 * at the map's sun's bearing (SunRotation). Rings close together low down, where the clouds crowd, and the vertex
+	 * alpha fading them out over the lowest 3 degrees into the haze and the far hills. Normals up, so the sun lights the
+	 * clouds as it did the drawn dome's.
+	 */
+	UStaticMesh* BuildSkyDome(UMaterialInterface* Material)
+	{
+		constexpr float Radius = 4000000.f;
+		constexpr int32 Sides = 96;
+		const float Elevations[] = { 0.f, 1.f, 2.f, 3.f, 5.f, 7.f, 10.f, 14.f, 19.f, 25.f, 32.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f };
+		constexpr int32 Rings = UE_ARRAY_COUNT(Elevations);
+		// The light points away from the sun: the sun stands at the light's yaw turned half round.
+		const float SunYaw = IronveilMapArt::SunRotation.Yaw + 180.f;
+		FIronveilMeshBuilder Mesh;
+		TArray<int32> Grid;
+		TArray<FVector3f> Directions;
+		for (int32 Ring = 0; Ring < Rings; ++Ring)
+		{
+			const float Elevation = FMath::DegreesToRadians(Elevations[Ring]);
+			const float Alpha = FMath::SmoothStep(0.f, 3.f, Elevations[Ring]);
+			// One more column than sides: the seam's two columns share a place but not a U.
+			for (int32 Side = 0; Side <= Sides; ++Side)
+			{
+				const float Yaw = 360.f * Side / Sides;
+				const float YawRadians = FMath::DegreesToRadians(Yaw);
+				const FVector3f Direction(FMath::Cos(Elevation) * FMath::Cos(YawRadians), FMath::Cos(Elevation) * FMath::Sin(YawRadians), FMath::Sin(Elevation));
+				const FVector2f UV(SkyCloudsSunU + (Yaw - SunYaw) / 360.f, (90.f - Elevations[Ring]) / 90.f);
+				Grid.Add(Mesh.AddVertex(Direction * Radius, FVector3f::UpVector, FLinearColor(1.f, 1.f, 1.f, Alpha), UV));
+				Directions.Add(Direction);
+			}
+		}
+		constexpr int32 Row = Sides + 1;
+		for (int32 Ring = 0; Ring + 1 < Rings; ++Ring)
+		{
+			for (int32 Side = 0; Side < Sides; ++Side)
+			{
+				const int32 A = Ring * Row + Side;
+				const int32 B = A + 1;
+				const int32 C = B + Row;
+				const int32 D = A + Row;
+				const FVector3f Inward = -(Directions[A] + Directions[B] + Directions[C] + Directions[D]);
+				if (Ring + 2 == Rings)
+				{
+					// The top ring meets at the zenith: one triangle per side.
+					Mesh.AddTriangle(0, Grid[A], Grid[B], Grid[C], Inward);
+				}
+				else
+				{
+					Mesh.AddQuad(0, Grid[A], Grid[B], Grid[C], Grid[D], Inward);
+				}
+			}
+		}
+		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_SkyDome"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+	}
+
 	/** M_BD_FarHills: the far shore's hills in their vertex colours, fully rough; the atmosphere's haze does the rest. */
 	UMaterial* MakeFarHillsMaterial()
 	{
@@ -1900,6 +2004,9 @@ namespace
 		return IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / TEXT("SM_BD_FarHills"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 	}
 
+	// The asphalt's repeat, on the roads and the asphalt look alike: the CC0 photograph's chippings at their real size.
+	constexpr float AsphaltTile = 200.f;
+
 	/**
 	 * M_BD_RoadPaved (the highway) and M_BD_RoadLocal: asphalt by world position, tinted (the local roads' older and
 	 * greyer); the markings, worn wheel tracks and edges by the road's UVs. The edge and the shoulder beyond it are pale
@@ -1921,7 +2028,7 @@ namespace
 		Material->bTangentSpaceNormal = false;
 		FGraph Graph(*Material);
 		const FPin XY = Graph.Mask(Graph.WorldPosition(), true, true);
-		const FPin UV = Graph.Div(XY, Graph.Scalar(400.f));
+		const FPin UV = Graph.Div(XY, Graph.Scalar(AsphaltTile));
 		const FPin Marks = Graph.Texture(Lines, Graph.TexCoord(0));
 		const FPin Paint = { Marks.Expression, 1 };
 		const FPin Wear = { Marks.Expression, 2 };
@@ -3167,6 +3274,80 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* PhotoStone = Photo(TEXT("T_Brick_Cut_Stone_D"), TEXT("T_BD_Photo_Stone"), 1024, false, Brick);
 	UTexture2D* PhotoCobble = Photo(TEXT("T_CobbleStone_Smooth_D"), TEXT("T_BD_Photo_Cobble"), 1024, false, Concrete);
 
+	// CC0 photographs (ambientCG, kept under Local\Sources\CC0; the slice plan's decision 7, 2026-12-21) over the drawn
+	// patterns and the Starter Content's: each scaled to the average of the texture it takes over from, so every look's
+	// tint keeps its meaning and the photograph brings real surface detail and its own relief. Where a set is neither on
+	// this machine nor saved in the project, the texture it would take over from stays, with its own relief.
+	struct FPhotoSet
+	{
+		UTexture2D* Color = nullptr;
+		UTexture2D* Normal = nullptr;
+	};
+	const FString CC0Folder = FPaths::ProjectDir() / TEXT("Local/Sources/CC0/ambientCG");
+	// What is left of a match the import could not make whole (a dark photograph is lifted at most fourfold, so its
+	// brightest grains keep their detail): made up in the tint of each look that uses the photograph.
+	TMap<UTexture2D*, FLinearColor> TintFix;
+	// SharedNormal: a set used twice (two looks from one photograph) imports its relief once.
+	auto CC0 = [&CC0Folder, &TintFix](const TCHAR* SetName, const TCHAR* Name, UTexture2D* Replaces, UTexture2D* SharedNormal = nullptr)
+	{
+		const TOptional<FLinearColor> Mean = IronveilMapPhotos::MeanColor(Replaces);
+		const FString Folder = CC0Folder / SetName;
+		FPhotoSet Result;
+		Result.Color = IronveilMapPhotos::ImportFile(Folder / FString::Printf(TEXT("%s_2K-JPG_Color.jpg"), SetName), *FString::Printf(TEXT("T_BD_CC0_%s"), Name), 1024,
+			IronveilMapPhotos::EUse::Color, Mean.IsSet() ? &Mean.GetValue() : nullptr);
+		if (!Result.Color)
+		{
+			return FPhotoSet{ Replaces, nullptr };
+		}
+		const TOptional<FLinearColor> Got = IronveilMapPhotos::MeanColor(Result.Color);
+		if (Mean.IsSet() && Got.IsSet())
+		{
+			auto Ratio = [](float Want, float Have) { return FMath::Clamp(Want / FMath::Max(Have, 1.e-3f), 0.5f, 3.f); };
+			const FLinearColor Fix(Ratio(Mean->R, Got->R), Ratio(Mean->G, Got->G), Ratio(Mean->B, Got->B), 1.f);
+			if (FMath::Max3(FMath::Abs(Fix.R - 1.f), FMath::Abs(Fix.G - 1.f), FMath::Abs(Fix.B - 1.f)) > 0.03f)
+			{
+				TintFix.Add(Result.Color, Fix);
+			}
+		}
+		Result.Normal = SharedNormal ? SharedNormal
+			: IronveilMapPhotos::ImportFile(Folder / FString::Printf(TEXT("%s_2K-JPG_NormalDX.jpg"), SetName), *FString::Printf(TEXT("T_BD_CC0_%sNormal"), Name),
+				1024, IronveilMapPhotos::EUse::Normal);
+		return Result;
+	};
+	// The ground: lawn, earth, the gravel look (matched to the gravel photograph the earth used to be), rock faces.
+	const FPhotoSet GrassPhoto = CC0(TEXT("Grass004"), TEXT("Grass"), Ground.Grass);
+	const FPhotoSet GravelPhoto = CC0(TEXT("Gravel022"), TEXT("Gravel"), Ground.Dirt);
+	const FPhotoSet EarthPhoto = CC0(TEXT("Ground106"), TEXT("Earth"), Ground.Dirt);
+	const FPhotoSet RockFacePhoto = CC0(TEXT("Rock030"), TEXT("RockFace"), Ground.Rock);
+	UTexture2D* const GravelNormal = GravelPhoto.Normal ? GravelPhoto.Normal : Ground.DirtNormal;
+	Ground.Grass = GrassPhoto.Color;
+	Ground.GrassNormal = GrassPhoto.Normal ? GrassPhoto.Normal : Ground.GrassNormal;
+	Ground.Dirt = EarthPhoto.Color;
+	Ground.DirtNormal = EarthPhoto.Normal ? EarthPhoto.Normal : Ground.DirtNormal;
+	Ground.Rock = RockFacePhoto.Color;
+	Ground.RockNormal = RockFacePhoto.Normal ? RockFacePhoto.Normal : Ground.RockNormal;
+	// The buildings and the things about them. Bricks, both concretes and the render (plaster looks only: canvas, sacks
+	// and film keep the drawn plaster's plain weave); corrugated steel for the tin walls and, ribs every 20 cm, the
+	// cladding; rust, granite, floor boards, weathered boards, asphalt and leaf litter.
+	const FPhotoSet BrickPhoto = CC0(TEXT("Bricks105"), TEXT("Brick"), PhotoBrick);
+	const FPhotoSet PouredPhoto = CC0(TEXT("Concrete040"), TEXT("ConcretePoured"), PhotoConcrete);
+	const FPhotoSet WeatheredPhoto = CC0(TEXT("Concrete042A"), TEXT("ConcreteWeathered"), PhotoGrime);
+	const FPhotoSet RenderPhoto = CC0(TEXT("PaintedPlaster017"), TEXT("Render"), Plaster);
+	const FPhotoSet TinPhoto = CC0(TEXT("CorrugatedSteel005"), TEXT("Tin"), Tin);
+	const FPhotoSet RustPhoto = CC0(TEXT("Rust009"), TEXT("Rust"), Rust);
+	const FPhotoSet GranitePhoto = CC0(TEXT("Rock030"), TEXT("Rock"), Granite, RockFacePhoto.Normal);
+	const FPhotoSet FloorPhoto = CC0(TEXT("Planks037A"), TEXT("FloorBoards"), Boards);
+	const FPhotoSet AsphaltPhoto = CC0(TEXT("Asphalt031"), TEXT("Asphalt"), Asphalt);
+	PhotoBrick = BrickPhoto.Color;
+	PhotoConcrete = PouredPhoto.Color;
+	PhotoGrime = WeatheredPhoto.Color;
+	UTexture2D* const Render = RenderPhoto.Color;
+	Tin = TinPhoto.Color;
+	Rust = RustPhoto.Color;
+	Granite = GranitePhoto.Color;
+	Boards = FloorPhoto.Color;
+	Asphalt = AsphaltPhoto.Color;
+
 	// A flat normal map, for the surfaces whose pattern has no relief (below).
 	TArray<FLinearColor> FlatPixels;
 	FlatPixels.Init(FLinearColor(0.5f, 0.5f, 1.f, 1.f), 16);
@@ -3185,7 +3366,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
 	// The asphalt's aggregate, 3 mm proud (NormalsFromShade), for the roads and the surfaces.
-	UTexture2D* AsphaltBumps = SaveTexture(TEXT("T_BD_AsphaltNormal"), Size, NormalsFromShade(Draw(Size, AsphaltPixel), Size, 400.f, 0.3f), false, true, true);
+	UTexture2D* AsphaltBumps = AsphaltPhoto.Normal ? AsphaltPhoto.Normal
+		: SaveTexture(TEXT("T_BD_AsphaltNormal"), Size, NormalsFromShade(Draw(Size, AsphaltPixel), Size, 400.f, 0.3f), false, true, true);
 	if (!AsphaltBumps)
 	{
 		return false;
@@ -3198,18 +3380,31 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	{
 		return false;
 	}
-	// The sky's big white clouds (2026-12-21, the owner's gameplay reference), drawn on a dome so phones, which draw no
-	// volumetric clouds, show the same sky as PC.
-	UTexture2D* Clouds = SaveTexture(TEXT("T_BD_Clouds"), 1024, Draw(1024, CloudPixel), true, false, true);
-	UMaterial* CloudMaterial = Clouds ? MakeCloudMaterial(Clouds) : nullptr;
-	Out.CloudDome = CloudMaterial ? BuildCloudDome(CloudMaterial) : nullptr;
-	// The low clouds and the far shore's hills round the horizon (the reference's hazy hills under big cumulus).
-	UTexture2D* CloudBand = SaveTexture(TEXT("T_BD_CloudBand"), 1024, Draw(1024, CloudBandPixel), true, false, true);
-	UMaterial* CloudBandMaterial = CloudBand ? MakeCloudBandMaterial(CloudBand) : nullptr;
-	Out.CloudBand = CloudBandMaterial ? BuildCloudBand(CloudBandMaterial) : nullptr;
+	// The sky's big white clouds (2026-12-21, the owner's gameplay reference) on a dome, so phones, which draw no
+	// volumetric clouds, show the same sky as PC: photographed cumulus (slice reviews 4 to 6, 2026-12-22: the drawn dome
+	// read as thin streaks), or drawn ones with a side-on band round the horizon where the project has no panorama.
+	UTexture2D* PhotoClouds = IronveilMapPhotos::ImportFile(FPaths::ProjectDir() / SkyCloudsFile, TEXT("T_BD_Photo_SkyClouds"), 4096, IronveilMapPhotos::EUse::Sky);
+	if (UMaterial* SkyClouds = PhotoClouds ? MakeSkyCloudMaterial(PhotoClouds) : nullptr)
+	{
+		Out.CloudDome = BuildSkyDome(SkyClouds);
+	}
+	else
+	{
+		UTexture2D* Clouds = SaveTexture(TEXT("T_BD_Clouds"), 1024, Draw(1024, CloudPixel), true, false, true);
+		UMaterial* CloudMaterial = Clouds ? MakeCloudMaterial(Clouds) : nullptr;
+		Out.CloudDome = CloudMaterial ? BuildCloudDome(CloudMaterial) : nullptr;
+		UTexture2D* CloudBand = SaveTexture(TEXT("T_BD_CloudBand"), 1024, Draw(1024, CloudBandPixel), true, false, true);
+		UMaterial* CloudBandMaterial = CloudBand ? MakeCloudBandMaterial(CloudBand) : nullptr;
+		Out.CloudBand = CloudBandMaterial ? BuildCloudBand(CloudBandMaterial) : nullptr;
+		if (!Out.CloudBand)
+		{
+			return false;
+		}
+	}
+	// The far shore's hills round the horizon (the reference's hazy hills under big cumulus).
 	UMaterial* FarHillsMaterial = MakeFarHillsMaterial();
 	Out.FarHills = FarHillsMaterial ? BuildFarHills(FarHillsMaterial) : nullptr;
-	if (!Out.CloudDome || !Out.CloudBand || !Out.FarHills)
+	if (!Out.CloudDome || !Out.FarHills)
 	{
 		return false;
 	}
@@ -3229,6 +3424,12 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	{
 		return false;
 	}
+	const FPhotoSet BoardPhoto = CC0(TEXT("Planks023A"), TEXT("BoardsWeathered"), WeatheredWood);
+	const FPhotoSet CladdingPhoto = CC0(TEXT("CorrugatedSteel005"), TEXT("Cladding"), Cladding, TinPhoto.Normal);
+	const FPhotoSet LitterPhoto = CC0(TEXT("ScatteredLeaves009"), TEXT("LeafLitter"), LeafLitter);
+	WeatheredWood = BoardPhoto.Color;
+	Cladding = CladdingPhoto.Color;
+	LeafLitter = LitterPhoto.Color;
 
 	// Relief for the surfaces (2026-12-21 look-and-feel audit 1): a normal map beside each drawn pattern, from the same
 	// painter (NormalsFromShade: TileCm the width it covers, DepthCm its relief), and the Starter Content's own beside
@@ -3238,37 +3439,42 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		return SaveTexture(Name, Size, NormalsFromShade(Draw(Size, Pixel), Size, TileCm, DepthCm), false, true, true);
 	};
 	TMap<UTexture2D*, UTexture2D*> BumpsOf;
-	BumpsOf.Add(Plaster, Relief(TEXT("T_BD_PlasterNormal"), PlasterPixel, 200.f, 0.3f));
+	// Each photograph's own relief where it has one; else the drawn pattern's.
+	auto PhotoBumps = [](const FPhotoSet& Set, TFunctionRef<UTexture2D*()> Drawn) { return Set.Normal ? Set.Normal : Drawn(); };
+	UTexture2D* const PlasterBumps = Relief(TEXT("T_BD_PlasterNormal"), PlasterPixel, 200.f, 0.3f);
+	BumpsOf.Add(Plaster, PlasterBumps);
+	BumpsOf.Add(Render, RenderPhoto.Normal ? RenderPhoto.Normal : PlasterBumps);
 	BumpsOf.Add(Concrete, Relief(TEXT("T_BD_ConcreteNormal"), ConcretePixel, 200.f, 0.2f));
-	BumpsOf.Add(Granite, Relief(TEXT("T_BD_GraniteNormal"), GranitePixel, 200.f, 0.8f));
+	BumpsOf.Add(Granite, PhotoBumps(GranitePhoto, [&] { return Relief(TEXT("T_BD_GraniteNormal"), GranitePixel, 200.f, 0.8f); }));
 	// Corrugation about 1.5 cm deep, a container's and a warehouse's ribs about 2 cm.
-	BumpsOf.Add(Tin, Relief(TEXT("T_BD_TinNormal"), TinPixel, 100.f, 1.5f));
+	BumpsOf.Add(Tin, PhotoBumps(TinPhoto, [&] { return Relief(TEXT("T_BD_TinNormal"), TinPixel, 100.f, 1.5f); }));
 	BumpsOf.Add(Shutter, Relief(TEXT("T_BD_ShutterNormal"), ShutterPixel, 100.f, 1.2f));
-	BumpsOf.Add(Cladding, Relief(TEXT("T_BD_CladdingNormal"), CladdingPixel, 100.f, 1.5f));
+	BumpsOf.Add(Cladding, PhotoBumps(CladdingPhoto, [&] { return Relief(TEXT("T_BD_CladdingNormal"), CladdingPixel, 100.f, 1.5f); }));
 	BumpsOf.Add(Container, Relief(TEXT("T_BD_ContainerNormal"), ContainerPixel, 200.f, 2.f));
-	BumpsOf.Add(Rust, Relief(TEXT("T_BD_RustNormal"), RustPixel, 400.f, 0.4f));
+	BumpsOf.Add(Rust, PhotoBumps(RustPhoto, [&] { return Relief(TEXT("T_BD_RustNormal"), RustPixel, 400.f, 0.4f); }));
 	BumpsOf.Add(RoofTile, Relief(TEXT("T_BD_RoofTileNormal"), [](float U, float V) { return RoofTilePixel(U, V, false); }, 110.f, 1.5f));
 	BumpsOf.Add(RoofTileTurned, Relief(TEXT("T_BD_RoofTileTurnedNormal"), [](float U, float V) { return RoofTilePixel(U, V, true); }, 110.f, 1.5f));
 	BumpsOf.Add(Slate, Relief(TEXT("T_BD_SlateNormal"), [](float U, float V) { return SlatePixel(U, V, false); }, 120.f, 1.f));
 	BumpsOf.Add(SlateTurned, Relief(TEXT("T_BD_SlateTurnedNormal"), [](float U, float V) { return SlatePixel(U, V, true); }, 120.f, 1.f));
 	BumpsOf.Add(Straw, Relief(TEXT("T_BD_StrawNormal"), StrawPixel, 160.f, 1.f));
 	BumpsOf.Add(Veneer, Relief(TEXT("T_BD_VeneerNormal"), VeneerPixel, 100.f, 0.1f));
-	BumpsOf.Add(Boards, Relief(TEXT("T_BD_FloorBoardsNormal"), BoardsPixel, 100.f, 0.4f));
+	BumpsOf.Add(Boards, PhotoBumps(FloorPhoto, [&] { return Relief(TEXT("T_BD_FloorBoardsNormal"), BoardsPixel, 100.f, 0.4f); }));
 	BumpsOf.Add(Quarry, Relief(TEXT("T_BD_FloorQuarryNormal"), TilesPixel, 100.f, 0.4f));
 	BumpsOf.Add(TerrazzoChips, Relief(TEXT("T_BD_TerrazzoNormal"), TerrazzoPixel, 100.f, 0.1f));
 	BumpsOf.Add(Batten, Relief(TEXT("T_BD_BattenNormal"), BattenPixel, 200.f, 1.5f));
 	BumpsOf.Add(Weave, Relief(TEXT("T_BD_WeaveNormal"), WeavePixel, 100.f, 0.8f));
 	BumpsOf.Add(MudPlaster, Relief(TEXT("T_BD_MudPlasterNormal"), MudPlasterPixel, 200.f, 0.6f));
 	BumpsOf.Add(Pavers, Relief(TEXT("T_BD_PaversNormal"), PaversPixel, 160.f, 0.6f));
-	BumpsOf.Add(WeatheredWood, Relief(TEXT("T_BD_WeatheredWoodNormal"), WeatheredWoodPixel, 120.f, 0.4f));
+	BumpsOf.Add(WeatheredWood, PhotoBumps(BoardPhoto, [&] { return Relief(TEXT("T_BD_WeatheredWoodNormal"), WeatheredWoodPixel, 120.f, 0.4f); }));
 	BumpsOf.Add(PoolTiles, Relief(TEXT("T_BD_PoolTilesNormal"), PoolTilesPixel, 100.f, 0.25f));
-	BumpsOf.Add(LeafLitter, Relief(TEXT("T_BD_LeafLitterNormal"), LeafLitterPixel, 100.f, 0.6f));
+	BumpsOf.Add(LeafLitter, PhotoBumps(LitterPhoto, [&] { return Relief(TEXT("T_BD_LeafLitterNormal"), LeafLitterPixel, 100.f, 0.6f); }));
 	BumpsOf.Add(Asphalt, AsphaltBumps);
 	// The weathered concrete photograph has no normal map of its own: the poured one's pores and pits stand in.
 	UTexture2D* PouredBumps = Photo(TEXT("T_Concrete_Poured_N"), TEXT("T_BD_Photo_ConcreteNormal"), 512, true, nullptr);
-	BumpsOf.Add(PhotoConcrete, PouredBumps);
-	BumpsOf.Add(PhotoGrime, PouredBumps);
-	BumpsOf.Add(PhotoBrick, Photo(TEXT("T_Brick_Clay_Old_N"), TEXT("T_BD_Photo_BrickNormal"), 512, true, nullptr));
+	BumpsOf.Add(PhotoConcrete, PouredPhoto.Normal ? PouredPhoto.Normal : PouredBumps);
+	BumpsOf.Add(PhotoGrime, WeatheredPhoto.Normal ? WeatheredPhoto.Normal : PouredBumps);
+	BumpsOf.Add(PhotoBrick, BrickPhoto.Normal ? BrickPhoto.Normal : Photo(TEXT("T_Brick_Clay_Old_N"), TEXT("T_BD_Photo_BrickNormal"), 512, true, nullptr));
+	BumpsOf.Add(GravelPhoto.Color, GravelNormal);
 	BumpsOf.Add(PhotoWood, Photo(TEXT("T_Wood_Pine_N"), TEXT("T_BD_Photo_WoodNormal"), 512, true, nullptr));
 	BumpsOf.Add(PhotoSteel, Photo(TEXT("T_Metal_Steel_N"), TEXT("T_BD_Photo_SteelNormal"), 512, true, nullptr));
 	BumpsOf.Add(PhotoStone, Photo(TEXT("T_Brick_Cut_Stone_N"), TEXT("T_BD_Photo_StoneNormal"), 512, true, nullptr));
@@ -3287,25 +3493,27 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	// metal, which a phone without reflections draws dull and dark; its tint lowered as much as the metal had darkened
 	// it), the rocks grey granite, and window glass its own material.
 	const FSurfaceLook Looks[] = {
-		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.6f, 1.22f, 1.04f), 80.f, 0.88f, 0.f },
-		{ EMapSurface::BrickOld, TEXT("BrickOld"), PhotoBrick, FLinearColor(1.35f, 1.05f, 0.92f), 80.f, 0.92f, 0.f },
-		{ EMapSurface::PlasterOchre, TEXT("PlasterOchre"), Plaster, FLinearColor(0.74f, 0.55f, 0.28f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterPink, TEXT("PlasterPink"), Plaster, FLinearColor(0.72f, 0.5f, 0.45f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterBlue, TEXT("PlasterBlue"), Plaster, FLinearColor(0.5f, 0.62f, 0.7f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterMint, TEXT("PlasterMint"), Plaster, FLinearColor(0.56f, 0.68f, 0.55f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterCream, TEXT("PlasterCream"), Plaster, FLinearColor(0.8f, 0.72f, 0.56f), 200.f, 0.9f, 0.f },
+		// A course every 7.5 cm (the photograph's 16 courses to a 120 cm repeat).
+		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.6f, 1.22f, 1.04f), 120.f, 0.88f, 0.f },
+		{ EMapSurface::BrickOld, TEXT("BrickOld"), PhotoBrick, FLinearColor(1.35f, 1.05f, 0.92f), 120.f, 0.92f, 0.f },
+		{ EMapSurface::PlasterOchre, TEXT("PlasterOchre"), Render, FLinearColor(0.74f, 0.55f, 0.28f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterPink, TEXT("PlasterPink"), Render, FLinearColor(0.72f, 0.5f, 0.45f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterBlue, TEXT("PlasterBlue"), Render, FLinearColor(0.5f, 0.62f, 0.7f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterMint, TEXT("PlasterMint"), Render, FLinearColor(0.56f, 0.68f, 0.55f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterCream, TEXT("PlasterCream"), Render, FLinearColor(0.8f, 0.72f, 0.56f), 200.f, 0.9f, 0.f },
 		// Whites stay well short of full white: in the low afternoon sun, full on a wall, a brighter one glares.
-		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Plaster, FLinearColor(0.66f, 0.64f, 0.59f), 200.f, 0.9f, 0.f },
-		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Plaster, FLinearColor(0.8f, 0.58f, 0.4f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterWhite, TEXT("PlasterWhite"), Render, FLinearColor(0.66f, 0.64f, 0.59f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PlasterTerracotta, TEXT("PlasterTerracotta"), Render, FLinearColor(0.8f, 0.58f, 0.4f), 200.f, 0.9f, 0.f },
 		// Concrete: the weathered photograph for the walls and the paving, darker than raw so sunlit squares do not glare
 		// (2026-12-22 slice review: nothing in the sun brighter than about sRGB 235).
 		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.62f, 0.62f, 0.6f), 400.f, 0.9f, 0.f },
 		{ EMapSurface::ConcreteDark, TEXT("ConcreteDark"), PhotoConcrete, FLinearColor(0.42f, 0.42f, 0.41f), 400.f, 0.9f, 0.f },
-		{ EMapSurface::TinBlue, TEXT("TinBlue"), Tin, FLinearColor(0.15f, 0.28f, 0.44f), 100.f, 0.55f, 0.f },
-		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.44f, 0.12f, 0.09f), 100.f, 0.55f, 0.f },
-		{ EMapSurface::TinGreen, TEXT("TinGreen"), Tin, FLinearColor(0.15f, 0.33f, 0.19f), 100.f, 0.55f, 0.f },
-		{ EMapSurface::TinRust, TEXT("TinRust"), Tin, FLinearColor(0.47f, 0.27f, 0.17f), 100.f, 0.65f, 0.f },
-		{ EMapSurface::TinGrey, TEXT("TinGrey"), Tin, FLinearColor(0.5f, 0.52f, 0.53f), 100.f, 0.5f, 0.45f },
+		// Corrugations 7.5 cm apart (the photograph's 20 to a 150 cm repeat).
+		{ EMapSurface::TinBlue, TEXT("TinBlue"), Tin, FLinearColor(0.15f, 0.28f, 0.44f), 150.f, 0.55f, 0.f },
+		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.44f, 0.12f, 0.09f), 150.f, 0.55f, 0.f },
+		{ EMapSurface::TinGreen, TEXT("TinGreen"), Tin, FLinearColor(0.15f, 0.33f, 0.19f), 150.f, 0.55f, 0.f },
+		{ EMapSurface::TinRust, TEXT("TinRust"), Tin, FLinearColor(0.47f, 0.27f, 0.17f), 150.f, 0.65f, 0.f },
+		{ EMapSurface::TinGrey, TEXT("TinGrey"), Tin, FLinearColor(0.5f, 0.52f, 0.53f), 150.f, 0.5f, 0.45f },
 		{ EMapSurface::Rust, TEXT("Rust"), Rust, FLinearColor(0.92f, 0.92f, 0.92f), 400.f, 0.75f, 0.1f },
 		{ EMapSurface::RustDark, TEXT("RustDark"), Rust, FLinearColor(0.55f, 0.53f, 0.51f), 400.f, 0.8f, 0.1f },
 		{ EMapSurface::Wood, TEXT("Wood"), PhotoWood, FLinearColor(0.85f, 0.75f, 0.62f), 150.f, 0.82f, 0.f },
@@ -3321,14 +3529,15 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::CraneYellow, TEXT("CraneYellow"), Concrete, FLinearColor(0.72f, 0.5f, 0.07f), 200.f, 0.55f, 0.f },
 		{ EMapSurface::Sandbag, TEXT("Sandbag"), Plaster, FLinearColor(0.5f, 0.42f, 0.27f), 60.f, 1.f, 0.f },
 		{ EMapSurface::Earth, TEXT("Earth"), Ground.Dirt, TerrainDirtTint, 400.f, 0.95f, 0.f },
-		{ EMapSurface::Asphalt, TEXT("Asphalt"), Asphalt, FLinearColor::White, 400.f, 0.85f, 0.f },
+		{ EMapSurface::Asphalt, TEXT("Asphalt"), Asphalt, FLinearColor::White, AsphaltTile, 0.85f, 0.f },
 		{ EMapSurface::CanvasRed, TEXT("CanvasRed"), Plaster, FLinearColor(0.7f, 0.12f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasBlue, TEXT("CanvasBlue"), Plaster, FLinearColor(0.08f, 0.25f, 0.6f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::CanvasYellow, TEXT("CanvasYellow"), Plaster, FLinearColor(0.85f, 0.65f, 0.1f), 100.f, 0.9f, 0.f },
 		{ EMapSurface::PaintWhite, TEXT("PaintWhite"), Concrete, FLinearColor(0.72f, 0.72f, 0.7f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::PaintBlack, TEXT("PaintBlack"), Concrete, FLinearColor(0.05f, 0.05f, 0.05f), 200.f, 0.5f, 0.f },
-		// Darker and warmer again (slice reviews 4, 2026-12-22: boulders in full sun read as white blobs against the grass).
-		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.3f, 0.27f, 0.23f), 200.f, 0.85f, 0.f },
+		// Darker and warmer again (slice reviews 4 to 6, 2026-12-22: boulders in full sun read as near-white blobs against the
+		// grass; about sRGB 150, 135, 115 in the sun is the aim).
+		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.2f, 0.17f, 0.14f), 200.f, 0.85f, 0.f },
 		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
@@ -3351,11 +3560,11 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::VeneerDark, TEXT("VeneerDark"), Veneer, FLinearColor(0.62f, 0.55f, 0.5f), 100.f, 0.55f, 0.f },
 		// The houses' own finishes (2026-12-14): a grey render socle, red oxide floors, a gloss dado, teal joinery, floors
 		// drawn true to size, board-and-batten, woven bamboo and earth plaster.
-		{ EMapSurface::RenderGrey, TEXT("RenderGrey"), Plaster, FLinearColor(0.34f, 0.34f, 0.33f), 200.f, 0.92f, 0.f },
+		{ EMapSurface::RenderGrey, TEXT("RenderGrey"), Render, FLinearColor(0.34f, 0.34f, 0.33f), 200.f, 0.92f, 0.f },
 		{ EMapSurface::RedOxide, TEXT("RedOxide"), PhotoConcrete, FLinearColor(0.62f, 0.2f, 0.15f), 300.f, 0.45f, 0.f },
-		{ EMapSurface::DadoGreen, TEXT("DadoGreen"), Plaster, FLinearColor(0.12f, 0.26f, 0.2f), 200.f, 0.45f, 0.f },
+		{ EMapSurface::DadoGreen, TEXT("DadoGreen"), Render, FLinearColor(0.12f, 0.26f, 0.2f), 200.f, 0.45f, 0.f },
 		{ EMapSurface::Teal, TEXT("Teal"), PhotoWood, FLinearColor(0.08f, 0.32f, 0.32f), 150.f, 0.6f, 0.f },
-		{ EMapSurface::FloorBoards, TEXT("FloorBoards"), Boards, FLinearColor(1.1f, 1.1f, 1.1f), 100.f, 0.6f, 0.f },
+		{ EMapSurface::FloorBoards, TEXT("FloorBoards"), Boards, FLinearColor(1.1f, 1.1f, 1.1f), 200.f, 0.6f, 0.f },
 		{ EMapSurface::FloorQuarry, TEXT("FloorQuarry"), Quarry, FLinearColor::White, 100.f, 0.7f, 0.f },
 		{ EMapSurface::Terrazzo, TEXT("Terrazzo"), TerrazzoChips, FLinearColor::White, 100.f, 0.35f, 0.f },
 		{ EMapSurface::BoardRed, TEXT("BoardRed"), Batten, FLinearColor(0.5f, 0.1f, 0.07f), 200.f, 0.8f, 0.f },
@@ -3372,19 +3581,21 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// Weathered steel, not white (slice review 4, 2026-12-22: the barn's roller door was the whitest thing in view).
 		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.3f, 0.31f, 0.33f), 100.f, 0.5f, 0.2f },
 		{ EMapSurface::Precast, TEXT("Precast"), PhotoConcrete, FLinearColor(0.9f, 0.9f, 0.87f), 250.f, 0.85f, 0.f },
-		{ EMapSurface::CladTeal, TEXT("CladTeal"), Cladding, FLinearColor(0.085f, 0.18f, 0.16f), 100.f, 0.6f, 0.f },
-		{ EMapSurface::CladBlue, TEXT("CladBlue"), Cladding, FLinearColor(0.1f, 0.145f, 0.23f), 100.f, 0.6f, 0.f },
-		{ EMapSurface::CladOlive, TEXT("CladOlive"), Cladding, FLinearColor(0.15f, 0.18f, 0.115f), 100.f, 0.65f, 0.f },
+		// Ribbed steel sheeting, a rib every 20 cm; the teal a fifth darker (slice review 6, 2026-12-22: the barn read as
+		// pastel mint in the sun).
+		{ EMapSurface::CladTeal, TEXT("CladTeal"), Cladding, FLinearColor(0.068f, 0.144f, 0.128f), 400.f, 0.6f, 0.f },
+		{ EMapSurface::CladBlue, TEXT("CladBlue"), Cladding, FLinearColor(0.1f, 0.145f, 0.23f), 400.f, 0.6f, 0.f },
+		{ EMapSurface::CladOlive, TEXT("CladOlive"), Cladding, FLinearColor(0.15f, 0.18f, 0.115f), 400.f, 0.65f, 0.f },
 		// Cars' paint: the drawn concrete's faint mottle as the only grain, glossier than the house paints.
 		{ EMapSurface::CarRed, TEXT("CarRed"), Concrete, FLinearColor(0.4f, 0.045f, 0.035f), 200.f, 0.35f, 0.f },
 		{ EMapSurface::CarBlue, TEXT("CarBlue"), Concrete, FLinearColor(0.06f, 0.13f, 0.3f), 200.f, 0.35f, 0.f },
 		{ EMapSurface::CarSilver, TEXT("CarSilver"), Concrete, FLinearColor(0.5f, 0.51f, 0.53f), 200.f, 0.3f, 0.f },
 		// Tipped gravel: the ground's gravel photo, washed out toward crushed stone's pale grey.
-		{ EMapSurface::Gravel, TEXT("Gravel"), Ground.Dirt, FLinearColor(0.72f, 0.7f, 0.66f), 300.f, 0.95f, 0.f },
+		{ EMapSurface::Gravel, TEXT("Gravel"), GravelPhoto.Color, FLinearColor(0.72f, 0.7f, 0.66f), 300.f, 0.95f, 0.f },
 		// The drained pool's glazed tiles, short of full white as the plasters are, and its drifted leaves.
 		{ EMapSurface::PoolTile, TEXT("PoolTile"), PoolTiles, FLinearColor(0.76f, 0.83f, 0.85f), 100.f, 0.3f, 0.f },
 		{ EMapSurface::PoolTileBlue, TEXT("PoolTileBlue"), PoolTiles, FLinearColor(0.13f, 0.25f, 0.42f), 100.f, 0.3f, 0.f },
-		{ EMapSurface::LeafLitter, TEXT("LeafLitter"), LeafLitter, FLinearColor::White, 100.f, 0.9f, 0.f },
+		{ EMapSurface::LeafLitter, TEXT("LeafLitter"), LeafLitter, FLinearColor::White, 150.f, 0.9f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	UMaterial* Glass = MakeGlassMaterial();
@@ -3396,6 +3607,10 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	{
 		const bool bGlass = Look.Look == EMapSurface::Window;
 		FSurfaceLook Dressed = Look;
+		if (const FLinearColor* Fix = TintFix.Find(Look.Pattern))
+		{
+			Dressed.Tint = Look.Tint * *Fix;
+		}
 		if (!bGlass)
 		{
 			UTexture2D* const* Bumps = BumpsOf.Find(Look.Pattern);

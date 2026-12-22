@@ -449,9 +449,12 @@ namespace IronveilMapArt
 		UMaterialInterface* SlateRidge = nullptr;
 		/** M_BD_Roof's instances painting the tin sheets, by tin look (EMapSurface::TinBlue and the others). */
 		TMap<EMapSurface, UMaterialInterface*> TinSheets;
-		/** The sky's cloud dome (SM_BD_CloudDome): drawn cumulus over the whole map and out toward the horizon. */
+		/**
+		 * The sky's clouds: photographed cumulus from horizon to zenith (SM_BD_SkyDome); or, where the project has no
+		 * panorama, drawn ones over the whole map and out toward the horizon (SM_BD_CloudDome).
+		 */
 		UStaticMesh* CloudDome = nullptr;
-		/** The horizon's side-on cumulus (SM_BD_CloudBand): a ring of drawn clouds low over the far hills. */
+		/** With the drawn clouds only (null with the photographed ones): a ring of side-on cumulus low over the far hills. */
 		UStaticMesh* CloudBand = nullptr;
 		/** The far shore (SM_BD_FarHills): two ranges of hazy hills round the sea, past the map's edge. */
 		UStaticMesh* FarHills = nullptr;
@@ -464,6 +467,12 @@ namespace IronveilMapArt
 
 	/** Where the generated art lives. */
 	extern const FString ArtRoot;
+
+	/**
+	 * The maps' sun as its light points (pitch, yaw): 27 degrees up in the south-west, low for long shadows. The sky
+	 * dome turns its photographed clouds so their sun stands where this one does.
+	 */
+	inline const FRotator SunRotation(-27.f, 35.f, 0.f);
 
 	/**
 	 * The concrete railing's parts as modelled (cm): RailPanel's width, depth and height, and the heights over its foot

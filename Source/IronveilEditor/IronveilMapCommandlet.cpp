@@ -82,7 +82,7 @@ namespace IronveilMapCommandletDetail
 	/** Screen-space contact shadows, as a share of the screen: the small dark line where things meet the ground. */
 	constexpr float SunContactShadowLength = 0.04f;
 	/** The map's sun, also over the showcase and the catalog, so objects are judged under the light they stand in. */
-	const FRotator MapSunRotation(-27.f, 35.f, 0.f);
+	const FRotator MapSunRotation = IronveilMapArt::SunRotation;
 	/** The atmosphere's haze (Mie scattering) over the template's: distant land paler, the horizon softer. */
 	constexpr float SkyHazeScale = 2.2f;
 	/** The sky drawn this much brighter than the atmosphere's own (its zenith a clear blue, not navy). */
@@ -194,8 +194,9 @@ namespace IronveilMapCommandletDetail
 	AStaticMeshActor* PlaceMesh(UWorld& World, UStaticMesh* Mesh, const FVector& Location, const FString& Label, const FString& Folder, bool bCollide);
 
 	/**
-	 * The reference's daytime sky (2026-12-21): the template's volumetric clouds go (phones never draw them) for the drawn
-	 * cloud dome and the horizon's cloud band, so PC and phones show the same clouds; the far shore's hills close the sea
+	 * The reference's daytime sky (2026-12-21): the template's volumetric clouds go (phones never draw them) for the cloud
+	 * dome (IronveilMapArt's photographed clouds, or drawn ones with a band round the horizon), so PC and phones show the
+	 * same clouds; the far shore's hills close the sea
 	 * round; the atmosphere's haze is thickened, so those hills fade toward a pale horizon, and the sky is drawn a little
 	 * brighter, a clear daytime blue rather than a deep one.
 	 */
