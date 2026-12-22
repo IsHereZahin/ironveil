@@ -1428,26 +1428,48 @@ namespace
 		// Darker under the ledges than the scattered streaks, as the run-off carries the dirt there; at half strength they
 		// did not show from 10 m (slice review 9).
 		const FPin UnderLedge = Graph.Mul(Graph.Max(Hanging, DripLine), Graph.Mul(Graph.Mask(Graph.TexCoord(0), false, true), Graph.Scalar(0.85f)));
-		// A merged building's dirty foot (slice review D8): splashed earth up to 30-55 cm, its top edge ragged along the
+		// A merged building's dirty foot (slice review D8): splashed earth up to 25-60 cm, its top edge ragged along the
 		// wall, darkest where the wall meets the ground. Only merged parts know their height over the ground.
 		const FPin OverGround = Graph.Custom(TEXT("return Data.y < -500.0 ? -1000.0 - Data.y : 10000.0;"), { { TEXT("Data"), MeshData } }, 1);
-		const FPin SplashTop = Graph.Add(Graph.Scalar(30.f), Graph.Mul(Graph.Scalar(25.f),
-			FPin{ Graph.Texture(Macro, Graph.Append(Graph.Div(Across, Graph.Scalar(90.f)), Graph.Scalar(0.71f))).Expression, 1 }));
-		const FPin Splashed = Graph.Saturate(Graph.Div(Graph.Sub(SplashTop, OverGround), Graph.Scalar(16.f)));
-		const FPin AtFoot = Graph.OneMinus(Graph.Saturate(Graph.Div(OverGround, Graph.Scalar(8.f))));
-		// Earth, the same on every look (round 10, 2026-12-22: scaled by the look's grime and darkening only, it vanished on
-		// render and on the dark socles; at half strength in a pale earth it still did not show on a grey socle): splashed
-		// earth darkens and browns a pale wall or socle.
-		const FPin Foot = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Add(Graph.Mul(Splashed, Graph.Scalar(0.75f)), Graph.Mul(AtFoot, Graph.Scalar(0.35f)))), Graph.Scalar(0.65f)),
-			Graph.OneMinus(OnFloor));
+		// Its top ragged at two sizes, a metre and 10-20 cm, so it reads as splashes rather than a painted band from 10 m
+		// (slice review 10, 2026-12-22). The noise repeats 4 cells a tile and sits round 0.48 (0.32-0.65 in 80% of it).
+		auto Swing = [&Graph, &Macro, &Across](float Spacing, float Row, float Reach)
+		{
+			const FPin Value = { Graph.Texture(Macro, Graph.Append(Graph.Div(Across, Graph.Scalar(Spacing)), Graph.Scalar(Row))).Expression, 1 };
+			return Graph.Mul(Graph.Sub(Value, Graph.Scalar(0.48f)), Graph.Scalar(Reach));
+		};
+		const FPin SplashTop = Graph.Add(Graph.Add(Graph.Scalar(42.f), Swing(400.f, 0.71f, 60.f)), Swing(60.f, 0.33f, 50.f));
+		const FPin Splashed = Graph.Saturate(Graph.Div(Graph.Sub(SplashTop, OverGround), Graph.Scalar(10.f)));
+		// Heaviest in the bottom 15 cm, thinning to its top.
+		const FPin Thick = Graph.Add(Graph.Scalar(0.35f), Graph.Mul(Graph.Scalar(0.45f), Graph.OneMinus(Graph.Saturate(Graph.Div(Graph.Sub(OverGround, Graph.Scalar(15.f)), Graph.Scalar(20.f))))));
+		const FPin Foot = Graph.Mul(Graph.Mul(Splashed, Thick), Graph.OneMinus(OnFloor));
 		const FPin Grime = Graph.Mul(Graph.Max(Graph.Mul(Graph.Mask(Streaks, true, false), Graph.Scalar(0.28f)), UnderLedge), OnWall);
 
 		const FPin Shading = Graph.Mask(Graph.VertexColor(), true, true, true);
 		const FPin Tinted = Graph.Mul(Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), Shading);
+		// Earth, the same on every look (round 10, 2026-12-22: scaled by the look's grime and darkening only, it vanished on
+		// render and on the dark socles): dark mud on a pale wall, pale dust on a dark socle, so it shows on both (slice
+		// review 10: a mud colour added nothing to the dark plinths).
+		const FPin Lightness = Graph.Dot(Tinted, Graph.Color(FLinearColor(0.3f, 0.59f, 0.11f)));
+		const FPin Earth = Graph.Lerp(Graph.Color(FLinearColor(0.17f, 0.145f, 0.115f)), Graph.Color(FLinearColor(0.07f, 0.055f, 0.04f)),
+			Graph.Saturate(Graph.Div(Graph.Sub(Lightness, Graph.Scalar(0.06f)), Graph.Scalar(0.15f))));
 		// Grime is a warm grey-brown, so it takes more blue than red out (slice review 9: neutral grey read as shadow).
-		const FPin Weathered = Graph.Lerp(Graph.Mul(Tinted, Graph.OneMinus(Graph.Mul(Grime, Graph.Color(FLinearColor(0.85f, 0.95f, 1.1f))))),
-			Graph.Color(FLinearColor(0.1f, 0.075f, 0.05f)), Foot);
-		Graph.Output(Graph.Mul(Weathered, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
+		const FPin Weathered = Graph.Lerp(Graph.Mul(Tinted, Graph.OneMinus(Graph.Mul(Grime, Graph.Color(FLinearColor(0.85f, 0.95f, 1.1f))))), Earth, Foot);
+		// A merged building's walls also hold the light as a built wall does (slice review 10): darker where they meet the
+		// ground (the bottom 25 cm) and in the lee of each ledge and eave (60 cm under it), and two or three soft stains a
+		// wall, a metre to three across, a little darker and warmer. A kit box knows neither, so the island is unchanged.
+		const FPin MergedWall = Graph.Mul(Merged, Graph.OneMinus(OnFloor));
+		const FPin Contact = Graph.Mul(Graph.OneMinus(Graph.Saturate(Graph.Div(OverGround, Graph.Scalar(25.f)))), Graph.Scalar(0.3f));
+		const FPin Lee = Graph.Mul(Graph.OneMinus(Graph.Saturate(Graph.Div(Below, Graph.Scalar(60.f)))), Graph.Scalar(0.2f));
+		// The stains in cells about 1.3 m across and twice as tall, as water runs down a wall, over a sixth of it (at a
+		// 0.6 m cell and a lower threshold they blotched every wall like camouflage; round ones read as airbrushed: round
+		// 11), on outside walls only (an indoor vertex stands 200 m under its ledge).
+		const FPin StainNoise = FPin{ Graph.Texture(Macro, Graph.Append(Graph.Div(Across, Graph.Scalar(520.f)), Graph.Add(Graph.Div(Graph.Mask(World, false, false, true), Graph.Scalar(1100.f)), Graph.Scalar(0.17f)))).Expression, 1 };
+		const FPin Outside = Graph.Step(Below, Graph.Scalar(10000.f));
+		const FPin Stain = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Mul(Graph.Sub(StainNoise, Graph.Scalar(0.6f)), Graph.Scalar(8.f))), Graph.Scalar(0.13f)), Outside);
+		const FPin Held = Graph.Mul(Graph.Mul(Graph.OneMinus(Graph.Mul(Contact, MergedWall)), Graph.OneMinus(Graph.Mul(Lee, MergedWall))),
+			Graph.OneMinus(Graph.Mul(Graph.Mul(Stain, MergedWall), Graph.Color(FLinearColor(0.92f, 1.f, 1.1f)))));
+		Graph.Output(Graph.Mul(Graph.Mul(Weathered, Held), Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
 		Graph.Output(Graph.Add(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), Graph.Mul(Graph.Max(Grime, Foot), Graph.Scalar(0.2f))), MP_Roughness);
 		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
@@ -1680,9 +1702,10 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	/**
 	 * The photographed leaf litter darkened to a wood floor's brown, darker than the lawn beside it (round 10, 2026-12-22:
 	 * untinted it lit to about sRGB 226, 179, 107, a pale orange carpet that read as sand from the air; at 0.5, 0.5, 0.72
-	 * it was still pale and, with the extra blue, pink beside the olive grass).
+	 * it was still pale and, with the extra blue, pink beside the olive grass; at 0.3, 0.3, 0.36 mauve in the shade, where
+	 * the sky lights it blue: slice review 10; warmer at 0.32, 0.3, 0.29 it lit brighter than the lawn in sun).
 	 */
-	const FLinearColor TerrainLitterTint(0.3f, 0.3f, 0.36f);
+	const FLinearColor TerrainLitterTint(0.27f, 0.255f, 0.245f);
 
 	/**
 	 * M_BD_Terrain, seen from above in 4 m tiles: grass (with patches of moss green over tens of metres against the
@@ -1713,6 +1736,8 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		// The detail terrain's wear before its threshold: light wear dries the grass rather than baring it.
 		FPin Wear = DirtWeight;
 		FPin LitterWeight = Graph.Scalar(0.f);
+		// How much light reaches the ground, 1 in the open (the detail texture's alpha): darker round each trunk's foot.
+		FPin Lit = Graph.Scalar(1.f);
 		if (bDetail)
 		{
 			const FPin Origin = Graph.Append(Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginX, 0.f), Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginY, 0.f));
@@ -1726,6 +1751,7 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			DirtWeight = Graph.Lerp(DirtWeight, { Detail.Expression, 1 }, Inside);
 			FieldWeight = Graph.Lerp(FieldWeight, { Detail.Expression, 2 }, Inside);
 			LitterWeight = Graph.Mul({ Detail.Expression, 3 }, Inside);
+			Lit = Graph.Lerp(Graph.Scalar(1.f), { Detail.Expression, 4 }, Inside);
 			Wear = DirtWeight;
 			// Earth through grass by a threshold broken by metre-sized noise: worn ground (0.85) is earth all over, half-worn
 			// ground (0.5) earth in patches with grass between. The noise fades out below 0.4 and is gone by 0.12, so
@@ -1815,14 +1841,16 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		}
 		FPin Earth = Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach);
 		FPin LitterMask = Graph.Scalar(0.f);
+		FPin Fallen = Graph.Scalar(0.f);
+		FPin FallenLook = Graph.Color(FLinearColor::Black);
 		if (bDetail && Layers.Litter)
 		{
 			// A wood's floor: fallen leaves over its earth (slice review 9, 2026-12-22: the floor read as bare brown earth),
 			// darker and lighter in 3 m patches and in damp ones about a metre across, so it is never one even carpet. The
-			// photo repeats every 1.7 m, out of step with the 3 m and 4 m layers, and past 15-30 m a second read 5.3 m
-			// across and turned 40 degrees takes over, so from the air its tiles never line up into cobbles (vegetation
-			// review 10, 2026-12-22).
-			const FPin Near = Graph.Texture(Layers.Litter, Graph.Div(XY, Graph.Scalar(170.f)));
+			// photo repeats every 2.2 m, out of step with the 3 m and 4 m layers (a little large, so a leaf reads from 2-8 m:
+			// slice review 10), and past 15-30 m a second read 5.3 m across and turned 40 degrees takes over, so from the
+			// air its tiles never line up into cobbles (vegetation review 10, 2026-12-22).
+			const FPin Near = Graph.Texture(Layers.Litter, Graph.Div(XY, Graph.Scalar(220.f)));
 			const FPin Turned = Graph.Custom(TEXT("return float2(XY.x * 0.766 - XY.y * 0.643, XY.x * 0.643 + XY.y * 0.766) / 530.0;"),
 				{ { TEXT("XY"), XY } }, 2);
 			const FPin Away = Graph.Saturate(Graph.Div(Graph.Sub(Graph.Distance(Graph.WorldPosition(), Graph.CameraPosition()), Graph.Scalar(1500.f)), Graph.Scalar(1500.f)));
@@ -1833,11 +1861,18 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			LitterMask = Graph.Saturate(Graph.Mul(Graph.Add(LitterWeight, Graph.Sub(Graph.Mul(Luminance, Graph.Scalar(2.f)), Graph.Scalar(1.f))), Graph.Scalar(5.f)));
 			const FPin Damp = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(130.f)), Graph.Scalar(0.43f))).Expression, 1 };
 			const FPin Shade = Graph.Mul(Graph.Add(Graph.Scalar(0.6f), Graph.Mul(MottleB, Graph.Scalar(0.8f))), Graph.Add(Graph.Scalar(0.7f), Graph.Mul(Damp, Graph.Scalar(0.6f))));
-			Earth = Graph.Lerp(Earth, Graph.Mul(Graph.Mul(Leaves, Graph.Color(TerrainLitterTint)), Shade), LitterMask);
+			FallenLook = Graph.Mul(Graph.Mul(Leaves, Graph.Color(TerrainLitterTint)), Shade);
+			Earth = Graph.Lerp(Earth, FallenLook, LitterMask);
+			// Where the litter thins out past a wood's edge its brightest leaves lie scattered on the grass, so lawn and
+			// floor meet over a few metres rather than along a painted line (slice review 10).
+			Fallen = Graph.Saturate(Graph.Mul(Graph.Add(LitterWeight, Graph.Sub(Graph.Mul(Luminance, Graph.Scalar(2.f)), Graph.Scalar(1.25f))), Graph.Scalar(5.f)));
 		}
 		FPin Ground = Grass;
 		Ground = Graph.Lerp(Ground, Field, FieldWeight);
 		Ground = Graph.Lerp(Ground, Earth, DirtWeight);
+		Ground = Graph.Lerp(Ground, FallenLook, Graph.Mul(Fallen, Graph.OneMinus(Graph.Max(DirtWeight, FieldWeight))));
+		// A trunk's foot in its own shade and damp (slice review 10, 2026-12-22: trunks stood on an even floor).
+		Ground = Graph.Mul(Ground, Lit);
 		{
 			// Rock faces are seen from the side, so the rock is laid on them from the side: along world X on faces
 			// turned toward X, along Y on the others, blended where they meet.

@@ -192,9 +192,9 @@ public:
 	void LogPlantMix() const;
 	/**
 	 * How far (metres) the nearest tree's trunk stands from a point (design metres), at most Reach (20 m or less), and
-	 * that tree's crown reach (0 when none is that near).
+	 * that tree's crown reach (0 when none is that near) and kind (left as it is when none is).
 	 */
-	double DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown = nullptr) const;
+	double DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown = nullptr, EMapMesh* OutKind = nullptr) const;
 	/** How many trees' trunks stand within Reach metres (20 m or less) of a point (design metres): how wooded it is. */
 	int32 TreesWithin(const FVector2D& Metres, double Reach) const;
 	/** How many of each kind of object the map holds (Allow), and how many more were asked for and left out. */
@@ -511,6 +511,8 @@ struct FBuildingSpec
 	bool bDish = false;
 	/** A small pitched canopy over the front door, and a frame round it. */
 	bool bDoorCanopy = false;
+	/** A louvred vent high in each free gable end of a gable roof, in the trim. */
+	bool bGableVents = false;
 	/**
 	 * A deck this deep along the front at the floor's height, built by the caller (a bungalow's veranda): the front
 	 * door's steps go down from its front edge instead of from the wall.

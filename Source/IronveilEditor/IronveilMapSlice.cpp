@@ -350,11 +350,18 @@ namespace IronveilMapSliceDetail
 	/**
 	 * The woods' glades, 0 to 1: patches 3 to 8 m across over about 15% of the floor where light gets in and grass grows
 	 * on the litter (vegetation review 10, 2026-12-22: the grass patches came from the material's 4 m noise and lay in a
-	 * grid of cobbles). Read by both the wear and the litter, so a glade is grass, not grass under leaves.
+	 * grid of cobbles), their edges ragged by a finer, turned read (slice review 10: one read made a lawn 10 m across with
+	 * one smooth edge). Read by both the wear and the litter, so a glade is grass, not grass under leaves.
 	 */
 	double Glade(const FVector2D& P)
 	{
-		return FMath::SmoothStep(0.68, 0.78, Noise(P / 9.0, 46));
+		return FMath::SmoothStep(0.62, 0.7, 0.65 * Noise(P / 6.5, 46) + 0.35 * Noise(Turned(P, 31.0) / 2.2, 47));
+	}
+
+	/** How far in from a wood's or a field belt's edge, the edge wandering a metre and a half either way (slice review 10). */
+	double RaggedDepth(double Depth, const FVector2D& P)
+	{
+		return Depth + 3.0 * (Noise(P / 3.5, 48) - 0.5);
 	}
 
 	/**
@@ -396,9 +403,9 @@ namespace IronveilMapSliceDetail
 		{
 			return FMath::SmoothStep(-3.0, 3.0, Depth) * (0.74 - 0.1 * FMath::SmoothStep(4.0, 12.0, Depth)) * (1.0 - FMath::SmoothStep(70.0, 90.0, Depth));
 		};
-		const double Belt = BeltDepth(P) < 37.0 ? Floor(BeltDepth(P)) : 0.0;
+		const double Belt = BeltDepth(P) < 37.0 ? Floor(RaggedDepth(BeltDepth(P), P)) : 0.0;
 		// Mostly floor, the grass kept to the lighter glades (slice review 9, 2026-12-22: lawn patches all through the woods).
-		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.82 + 0.4 * Noise(P / 6.0, 24)) * (1.0 - 0.5 * Glade(P)));
+		Dirt = FMath::Max(Dirt, FMath::Max(Floor(RaggedDepth(WoodDepth(P), P)), Belt) * (0.82 + 0.4 * Noise(P / 6.0, 24)) * (1.0 - 0.5 * Glade(P)));
 		// The fallow plot: earth through the straw in rounded patches a few metres across, the noise read turned and in three
 		// octaves (slice review 6, 2026-12-22: two square-on octaves drew worm-like rows from the air).
 		const double Fallow = PlotWeight(P, FallowPlot);
@@ -419,8 +426,8 @@ namespace IronveilMapSliceDetail
 	double Litter(const FVector2D& P)
 	{
 		auto Under = [](double Depth) { return FMath::SmoothStep(-3.0, 2.0, Depth) * (1.0 - FMath::SmoothStep(70.0, 90.0, Depth)); };
-		const double Belt = BeltDepth(P) < 37.0 ? Under(BeltDepth(P)) : 0.0;
-		const double Floor = FMath::Max(Under(WoodDepth(P)), Belt);
+		const double Belt = BeltDepth(P) < 37.0 ? Under(RaggedDepth(BeltDepth(P), P)) : 0.0;
+		const double Floor = FMath::Max(Under(RaggedDepth(WoodDepth(P), P)), Belt);
 		const double Patches = FMath::SmoothStep(0.3, 0.5, 0.7 * Noise(P / 2.5, 44) + 0.3 * Noise(P / 0.9, 45));
 		return Floor * (0.45 + 0.55 * Patches) * (1.0 - 0.85 * Glade(P)) * (1.0 - FMath::SmoothStep(0.15, 0.45, FMath::Max(PathWear(P), DriveWear(P))));
 	}
@@ -657,6 +664,7 @@ namespace IronveilMapSliceDetail
 		Spec.bBlinds = true;
 		Spec.bDoorCanopy = true;
 		Spec.bDoorLamp = true;
+		Spec.bGableVents = true;
 		Spec.Loot = ELootTier::Medium;
 		Spec.MapColor = FLinearColor(0.85f, 0.84f, 0.8f);
 		Building(Kit, Spec);
@@ -1471,6 +1479,11 @@ namespace IronveilMapSliceDetail
 		}
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d trees in the woods."), Planted);
 	}
+}
+
+double IronveilMapSlice::Glade(const FVector2D& Metres)
+{
+	return IronveilMapSliceDetail::Glade(Metres);
 }
 
 FBox2D IronveilMapSlice::PlayableArea()

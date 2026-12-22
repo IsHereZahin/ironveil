@@ -704,8 +704,27 @@ namespace IronveilMapCommandletDetail
 		const double Start = FPlatformTime::Seconds();
 		const FIronveilMapGeography Ground(IronveilMapSlice::Ground());
 		const FBox2D Playable = IronveilMapSlice::PlayableArea();
+		// The place first, so the ground's texture knows where its trees stand.
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Ground, Art, Marks);
+		IronveilMapSlice::Build(Kit);
 		// The wear over the playable square in a texture (about 30 cm a texel), finer than the terrain's grid can draw it.
-		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Playable, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"));
+		// Under a grown tree (slice review 10, 2026-12-22: trunks stood on an even floor, lone trees on clean lawn): its
+		// foot in its own shade and damp, a third darker within 1.5-2.5 m of the trunk, and its leaves fallen out to the
+		// crown's edge, thinning there, and kept out of the woods' glades as the floor's own litter is (vegetation review
+		// 11: the leaves under the crowns laid the glades over again; on the lawns it bites the odd ragged piece out of a
+		// tree's ring).
+		auto UnderTrees = [&Kit](const FVector2D& Metres)
+		{
+			double Crown = 0.0;
+			EMapMesh Kind = EMapMesh::Cube;
+			const double Trunk = Kit.DistanceToTree(Metres, 7.0, &Crown, &Kind);
+			const double Light = 1.0 - 0.35 * (1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Trunk));
+			// A dead snag has no leaves to drop.
+			const double Fallen = Crown > 0.0 && Kind != EMapMesh::Snag ? 0.75 * (1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Trunk)) * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres)) : 0.0;
+			return FVector2D(Light, Fallen);
+		};
+		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Playable, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"), UnderTrees);
 		UMaterialInterface* TerrainLook = IronveilMapArt::MakeGroundDetailInstance(Art.TerrainDetail, GroundDetail, Playable, TEXT("/Game/Maps/Slice/MI_Brackenford_Terrain"));
 		TArray<IronveilMapTerrain::FTile> Tiles;
 		bool bOk = TerrainLook && IronveilMapTerrain::BuildTiles(Ground, TerrainLook, Tiles, TEXT("/Game/Maps/Slice/Terrain"), &Playable);
@@ -713,9 +732,6 @@ namespace IronveilMapCommandletDetail
 		bOk &= IronveilMapPlaces::BuildRoadMeshes(Ground, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads, TEXT("/Game/Maps/Slice/Roads/SM_SL_Road_"));
 		TArray<IronveilMapTerrain::FTile> Paths;
 		bOk &= IronveilMapTerrain::BuildPathMeshes(Ground, Art.Path, Paths, TEXT("/Game/Maps/Slice/Roads/SM_SL_Path_"));
-		FIronveilMapMarks Marks;
-		FIronveilMapKit Kit(Ground, Art, Marks);
-		IronveilMapSlice::Build(Kit);
 		UTexture2D* Picture = IronveilMapPicture::Build(Ground, Marks, 1024, &Playable, TEXT("/Game/Maps/Slice/T_Brackenford_Map"));
 		bOk &= Picture != nullptr;
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d terrain tiles, %d roads, %d paths, %d instances, %d pickups (%.1f s)."), Tiles.Num(), Roads.Num(), Paths.Num(),

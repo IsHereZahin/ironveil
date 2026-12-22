@@ -44,6 +44,9 @@ namespace IronveilMapSlice
 	/** Everything standing on it: buildings, walls and fences, yards, trees, power lines, spawn points and loot. */
 	void Build(FIronveilMapKit& Kit);
 
+	/** How much of a wood's floor at Metres is a sunlit glade, 0 to 1: grass there, not leaves. */
+	double Glade(const FVector2D& Metres);
+
 	/** Where the first player starts (map metres) and which way they look (world yaw). */
 	FVector2D StartSpot();
 	float StartYaw();

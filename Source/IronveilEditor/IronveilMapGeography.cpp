@@ -2713,7 +2713,8 @@ UTexture2D* IronveilMapTerrain::BuildWaterMask(const FIronveilMapGeography& Geog
 	return IronveilMapArt::SaveTexture(TEXT("T_BD_WaterMask"), Size, Pixels, false, false, false);
 }
 
-UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& PackageName)
+UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& PackageName,
+	TFunction<FVector2D(const FVector2D&)> UnderTrees)
 {
 	UPackage* Package = IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension());
 	if (!Package || Size <= 0)
@@ -2730,8 +2731,10 @@ UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& G
 		{
 			const FVector2D Metres = Area.Min + FVector2D((V + 0.5) / Size, (U + 0.5) / Size) * Side;
 			const FLinearColor Weights = Geography.FineGroundWeights(Metres);
-			const float Litter = static_cast<float>(Geography.FlatLitterAt(Metres));
-			Bytes[V * Size + U] = FLinearColor(Weights.R, Weights.A, Litter, 1.f).ToFColor(false);
+			const FVector2D Trees = UnderTrees ? UnderTrees(Metres) : FVector2D(1.0, 0.0);
+			const float Litter = static_cast<float>(FMath::Clamp(FMath::Max(Geography.FlatLitterAt(Metres), Trees.Y), 0.0, 1.0));
+			const float Light = static_cast<float>(FMath::Clamp(Trees.X, 0.0, 1.0));
+			Bytes[V * Size + U] = FLinearColor(Weights.R, Weights.A, Litter, Light).ToFColor(false);
 		}
 	});
 	// A PNG copy under Saved (not in source control), to look at the wear outside the editor.

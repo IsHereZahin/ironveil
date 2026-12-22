@@ -387,12 +387,14 @@ namespace IronveilMapTerrain
 	class UTexture2D* BuildWaterMask(const FIronveilMapGeography& Geography);
 
 	/**
-	 * A small map's ground wear (FineGroundWeights: R dirt, G field; B its leaf litter, FlatLitterAt) worked out every
-	 * texel over Area (map metres, its larger side), U along world X and V along world Y from Area's world corner, Size
-	 * texels square, saved as Package: the terrain's grid is too coarse for a wall's foot or a footpath
-	 * (M_BD_TerrainDetail reads it instead).
+	 * A small map's ground wear (FineGroundWeights: R dirt, G field; B its leaf litter, FlatLitterAt; A how much light
+	 * reaches the ground) worked out every texel over Area (map metres, its larger side), U along world X and V along
+	 * world Y from Area's world corner, Size texels square, saved as Package: the terrain's grid is too coarse for a wall's
+	 * foot or a footpath (M_BD_TerrainDetail reads it instead). UnderTrees, at map metres, gives what the trees make of
+	 * the ground: X the light reaching it (1 in the open), Y the leaves fallen there (taken where more than the litter).
 	 */
-	class UTexture2D* BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& Package);
+	class UTexture2D* BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& Package,
+		TFunction<FVector2D(const FVector2D&)> UnderTrees = nullptr);
 }
 
 /** Marks drawn onto the map picture by whatever the map places (buildings, roads, trees). */

@@ -641,7 +641,7 @@ int32 FIronveilMapKit::TreesWithin(const FVector2D& Metres, double Reach) const
 	return Count;
 }
 
-double FIronveilMapKit::DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown) const
+double FIronveilMapKit::DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown, EMapMesh* OutKind) const
 {
 	const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres);
 	const FIntPoint Cell(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm));
@@ -661,6 +661,10 @@ double FIronveilMapKit::DistanceToTree(const FVector2D& Metres, double Reach, do
 					{
 						Nearest = Distance;
 						Crown = Trees[Index].Crown;
+						if (OutKind)
+						{
+							*OutKind = Trees[Index].Kind;
+						}
 					}
 				}
 			}
@@ -4757,6 +4761,28 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			PitchedRoof(Kit, RoofFrame, Length, Span, Top, Spec.RoofPitch, RoofLook, TopWall, T, !bAlongDepth && Spec.bFlushLeft, !bAlongDepth && Spec.bFlushRight,
 				bAlongDepth && Spec.bFlushRight, bAlongDepth && Spec.bFlushLeft, Spec.Trim, true, Spec.Eave);
 			RidgeHeight = Span * 0.5f * FMath::Tan(FMath::DegreesToRadians(Spec.RoofPitch));
+			if (Spec.bGableVents)
+			{
+				// A roof space's vent two fifths up each free gable (slice review 10, 2026-12-22: blank gables): a trim
+				// plate, a dark opening and four slats across it, each a little prouder than the last.
+				for (const float EndSign : { -1.f, 1.f })
+				{
+					if (EndSign < 0.f ? (!bAlongDepth && Spec.bFlushLeft) : (!bAlongDepth && Spec.bFlushRight))
+					{
+						continue;
+					}
+					const float Face = EndSign * Length * 0.5f;
+					const float Middle = Top + RidgeHeight * 0.42f;
+					Kit.Box(RoofFrame, Spec.Trim, FVector(Face + EndSign * 1.f, 0.f, Middle), FVector(2.f, 52.f, 38.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+					Kit.Box(RoofFrame, EMapSurface::PaintBlack, FVector(Face + EndSign * 2.f, 0.f, Middle), FVector(1.f, 42.f, 28.f), FQuat::Identity, EMapCollision::None,
+						EMapCull::Prop);
+					for (int32 Slat = 0; Slat < 4; ++Slat)
+					{
+						Kit.Box(RoofFrame, Spec.Trim, FVector(Face + EndSign * 3.5f, 0.f, Middle - 10.5f + Slat * 7.f), FVector(4.f, 44.f, 2.5f),
+							FQuat(FVector::RightVector, EndSign * FMath::DegreesToRadians(30.f)), EMapCollision::None, EMapCull::Prop);
+					}
+				}
+			}
 		}
 		else
 		{
