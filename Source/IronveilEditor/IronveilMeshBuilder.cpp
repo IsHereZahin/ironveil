@@ -55,6 +55,12 @@ void FIronveilMeshBuilder::SetTangent(int32 Vertex, const FVector3f& Tangent)
 	Vertices[Vertex].Tangent = Tangent;
 }
 
+void FIronveilMeshBuilder::SetData(int32 Vertex, const FVector2f& Data)
+{
+	Vertices[Vertex].Data = Data;
+	bHasData = true;
+}
+
 void FIronveilMeshBuilder::AddTriangle(int32 Section, int32 A, int32 B, int32 C, const FVector3f& Facing)
 {
 	// The engine takes (C - A) x (B - A) as a triangle's front.
@@ -101,6 +107,190 @@ void FIronveilMeshBuilder::AddBox(int32 Section, const FVector3f& Center, const 
 				}
 			}
 			AddQuad(Section, Corners[0], Corners[1], Corners[2], Corners[3], Rotation.RotateVector(Normal));
+		}
+	}
+}
+
+void FIronveilMeshBuilder::AddBevelledBox(int32 Section, const FVector3f& Center, const FVector3f& HalfSize, const FQuat4f& Rotation, float Bevel, uint32 Edges,
+	int32 Segments, const FLinearColor& Color, TFunctionRef<FVector2f(const FVector3f& Position, const FVector3f& Normal)> DataAt)
+{
+	const float B = FMath::Clamp(Bevel, 0.f, 0.45f * HalfSize.GetMin());
+	// How far the edge between the face on axis AxisA (side SignA) and the one on AxisB (side SignB) is cut back.
+	auto Cut = [B, Edges](int32 AxisA, float SignA, int32 AxisB, float SignB)
+	{
+		const bool bAFirst = AxisA < AxisB;
+		const int32 Bit = BevelledEdge(3 - AxisA - AxisB, bAFirst ? SignA : SignB, bAFirst ? SignB : SignA);
+		return (Edges >> Bit) & 1u ? B : 0.f;
+	};
+	auto Axis = [](int32 Index, float Sign)
+	{
+		FVector3f Direction = FVector3f::ZeroVector;
+		Direction[Index] = Sign;
+		return Direction;
+	};
+	// A corner of a polygon in box space, with the normal of the face its vertex takes.
+	struct FCorner
+	{
+		FVector3f Local;
+		FVector3f Normal;
+	};
+	// Where the strips along X break: evenly over the middle of the box, between its ends' bevels.
+	TArray<float> Breaks;
+	const int32 Count = FMath::Max(Segments, 1);
+	for (int32 Step = 1; Step < Count; ++Step)
+	{
+		Breaks.Add(FMath::Lerp(-(HalfSize.X - B), HalfSize.X - B, static_cast<float>(Step) / Count));
+	}
+	// The part of a convex polygon on one side of the plane X = Limit (Keep: 1 the far side, -1 the near).
+	auto ClipX = [](const TArray<FCorner>& Polygon, float Limit, float Keep)
+	{
+		TArray<FCorner> Kept;
+		for (int32 Index = 0; Index < Polygon.Num(); ++Index)
+		{
+			const FCorner& P = Polygon[Index];
+			const FCorner& Q = Polygon[(Index + 1) % Polygon.Num()];
+			const float DP = (P.Local.X - Limit) * Keep;
+			const float DQ = (Q.Local.X - Limit) * Keep;
+			if (DP >= 0.f)
+			{
+				Kept.Add(P);
+			}
+			if ((DP >= 0.f) != (DQ >= 0.f))
+			{
+				const float T = DP / (DP - DQ);
+				Kept.Add({ FMath::Lerp(P.Local, Q.Local, T), FMath::Lerp(P.Normal, Q.Normal, T).GetSafeNormal() });
+			}
+		}
+		return Kept;
+	};
+	// A convex polygon (box space, its corners in order round it) as a fan of triangles facing LocalFacing, cut at the
+	// breaks so no strip has a vertex its neighbour lacks.
+	auto Polygon = [&](const TArray<FCorner>& Corners, const FVector3f& LocalFacing)
+	{
+		const FVector3f Facing = Rotation.RotateVector(LocalFacing);
+		for (int32 Strip = 0; Strip <= Breaks.Num(); ++Strip)
+		{
+			TArray<FCorner> Piece = Corners;
+			if (Strip > 0)
+			{
+				Piece = ClipX(Piece, Breaks[Strip - 1], 1.f);
+			}
+			if (Strip < Breaks.Num())
+			{
+				Piece = ClipX(Piece, Breaks[Strip], -1.f);
+			}
+			if (Piece.Num() < 3)
+			{
+				continue;
+			}
+			TArray<int32, TInlineAllocator<8>> Indices;
+			for (const FCorner& Corner : Piece)
+			{
+				const FVector3f Position = Center + Rotation.RotateVector(Corner.Local);
+				const FVector3f Normal = Rotation.RotateVector(Corner.Normal);
+				const int32 Index = AddVertex(Position, Normal, Color);
+				SetData(Index, DataAt(Position, Normal));
+				Indices.Add(Index);
+			}
+			for (int32 Fan = 1; Fan + 1 < Indices.Num(); ++Fan)
+			{
+				const FVector3f& A = Vertices[Indices[0]].Position;
+				if (FVector3f::CrossProduct(Vertices[Indices[Fan]].Position - A, Vertices[Indices[Fan + 1]].Position - A).SizeSquared() > 1.e-6f)
+				{
+					AddTriangle(Section, Indices[0], Indices[Fan], Indices[Fan + 1], Facing);
+				}
+			}
+		}
+	};
+
+	// The faces: each a rectangle drawn in from its cut edges; where the edge across a corner is cut and neither of the
+	// face's own edges there is, the face's corner is cut off along it.
+	for (int32 N = 0; N < 3; ++N)
+	{
+		const int32 U = N == 0 ? 1 : 0;
+		const int32 V = N == 2 ? 1 : 2;
+		for (const float SN : { -1.f, 1.f })
+		{
+			TArray<FCorner> Corners;
+			for (const float SU : { -1.f, 1.f })
+			{
+				for (const float SV : { -1.f, 1.f })
+				{
+					const float EU = Cut(N, SN, U, SU);
+					const float EV = Cut(N, SN, V, SV);
+					const float EO = Cut(U, SU, V, SV);
+					FVector3f Local = FVector3f::ZeroVector;
+					Local[N] = SN * HalfSize[N];
+					if (EO > EU + EV)
+					{
+						Local[U] = SU * HalfSize[U];
+						Local[V] = SV * (HalfSize[V] - EO);
+						Corners.Add({ Local, Axis(N, SN) });
+						Local[U] = SU * (HalfSize[U] - EO);
+						Local[V] = SV * HalfSize[V];
+						Corners.Add({ Local, Axis(N, SN) });
+					}
+					else
+					{
+						Local[U] = SU * (HalfSize[U] - EU);
+						Local[V] = SV * (HalfSize[V] - EV);
+						Corners.Add({ Local, Axis(N, SN) });
+					}
+				}
+			}
+			// In order round the face (it is convex, about its middle).
+			Corners.Sort([U, V](const FCorner& A, const FCorner& C) { return FMath::Atan2(A.Local[V], A.Local[U]) < FMath::Atan2(C.Local[V], C.Local[U]); });
+			Polygon(Corners, Axis(N, SN));
+		}
+	}
+	if (B <= 0.f)
+	{
+		return;
+	}
+	// The bevels: a strip along each cut edge, from one face's drawn-in edge to the other's, its ends where those stop.
+	for (int32 Along = 0; Along < 3; ++Along)
+	{
+		const int32 Low = Along == 0 ? 1 : 0;
+		const int32 High = Along == 2 ? 1 : 2;
+		for (const float SL : { -1.f, 1.f })
+		{
+			for (const float SH : { -1.f, 1.f })
+			{
+				if (Cut(Low, SL, High, SH) <= 0.f)
+				{
+					continue;
+				}
+				TArray<FCorner> Corners;
+				for (const bool bLowSide : { true, false })
+				{
+					for (const float End : bLowSide ? TArray<float>{ -1.f, 1.f } : TArray<float>{ 1.f, -1.f })
+					{
+						FVector3f Local = FVector3f::ZeroVector;
+						Local[Low] = SL * (bLowSide ? HalfSize[Low] : HalfSize[Low] - B);
+						Local[High] = SH * (bLowSide ? HalfSize[High] - B : HalfSize[High]);
+						Local[Along] = End * (HalfSize[Along] - Cut(bLowSide ? Low : High, bLowSide ? SL : SH, Along, End));
+						Corners.Add({ Local, bLowSide ? Axis(Low, SL) : Axis(High, SH) });
+					}
+				}
+				Polygon(Corners, Axis(Low, SL) + Axis(High, SH));
+			}
+		}
+	}
+	// The corners where three cut edges meet: a triangle. (Where two meet, their bevels close the corner between them.)
+	for (const float SX : { -1.f, 1.f })
+	{
+		for (const float SY : { -1.f, 1.f })
+		{
+			for (const float SZ : { -1.f, 1.f })
+			{
+				if (Cut(0, SX, 1, SY) <= 0.f || Cut(0, SX, 2, SZ) <= 0.f || Cut(1, SY, 2, SZ) <= 0.f)
+				{
+					continue;
+				}
+				Polygon({ { FVector3f(SX * HalfSize.X, SY * (HalfSize.Y - B), SZ * (HalfSize.Z - B)), Axis(0, SX) },
+					{ FVector3f(SX * (HalfSize.X - B), SY * HalfSize.Y, SZ * (HalfSize.Z - B)), Axis(1, SY) },
+					{ FVector3f(SX * (HalfSize.X - B), SY * (HalfSize.Y - B), SZ * HalfSize.Z), Axis(2, SZ) } }, FVector3f(SX, SY, SZ));
+			}
 		}
 	}
 }
@@ -247,6 +437,7 @@ void FIronveilMeshBuilder::Append(const FIronveilMeshBuilder& Other, const FTran
 		Copy.Normal = Transform.TransformVectorNoScale(Vertex.Normal);
 		Copy.Tangent = Transform.TransformVectorNoScale(Vertex.Tangent);
 	}
+	bHasData |= Other.bHasData;
 	for (int32 Section = 0; Section < Other.SectionIndices.Num(); ++Section)
 	{
 		if (!SectionIndices.IsValidIndex(Section))
@@ -291,7 +482,7 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 	TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
 	TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
 	TPolygonGroupAttributesRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
-	UVs.SetNumChannels(1);
+	UVs.SetNumChannels(bHasData ? 2 : 1);
 
 	Description.ReserveNewVertices(Vertices.Num());
 	Description.ReserveNewVertexInstances(Vertices.Num());
@@ -318,6 +509,10 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 		}
 		Colors[Instance] = FVector4f(Vertex.Color.R, Vertex.Color.G, Vertex.Color.B, Vertex.Color.A);
 		UVs.Set(Instance, 0, Vertex.UV);
+		if (bHasData)
+		{
+			UVs.Set(Instance, 1, Vertex.Data);
+		}
 		Instances.Add(Instance);
 	}
 	for (int32 Section = 0; Section < SectionIndices.Num(); ++Section)

@@ -801,7 +801,8 @@ FIronveilMapGeography::FIronveilMapGeography(const FFlatGround& Flat) : bFlat(tr
 		FlatRelief = Flat.Relief;
 		FlatWeights = Flat.Weights;
 		FlatCrop = Flat.Crop;
-	FlatTall = Flat.Tall;
+		FlatTall = Flat.Tall;
+		FlatLitter = Flat.Litter;
 		Levelled = Flat.Levelled;
 		BuildHeights();
 		return;
@@ -2729,7 +2730,8 @@ UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& G
 		{
 			const FVector2D Metres = Area.Min + FVector2D((V + 0.5) / Size, (U + 0.5) / Size) * Side;
 			const FLinearColor Weights = Geography.FineGroundWeights(Metres);
-			Bytes[V * Size + U] = FLinearColor(Weights.R, Weights.A, 0.f, 1.f).ToFColor(false);
+			const float Litter = static_cast<float>(Geography.FlatLitterAt(Metres));
+			Bytes[V * Size + U] = FLinearColor(Weights.R, Weights.A, Litter, 1.f).ToFColor(false);
 		}
 	});
 	// A PNG copy under Saved (not in source control), to look at the wear outside the editor.

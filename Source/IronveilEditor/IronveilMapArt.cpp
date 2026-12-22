@@ -1357,17 +1357,21 @@ namespace
 		UseOnInstances(Material);
 		// The relief is worked out in the world (below), as the pattern is projected rather than laid along the mesh.
 		Material->bTangentSpaceNormal = false;
-		// The world height of a kit box's top (its unit cube's half height, scaled by the instance), worked out per vertex,
-		// where an instance's own transform is known, for the streaks under each ledge (below). The mesh's own bounds
-		// will not do: an instanced mesh's are its whole component's. The second channel marks the kit's unit cube (every
-		// vertex half a metre over or under its middle), so a built mesh, whose top this is not, gets no ledge streaks.
+		// The world height the rain runs from over each vertex, for the streaks under each ledge (below), worked out in the
+		// vertex shader, where an instance's own transform is known (the mesh's bounds will not do: an instanced mesh's
+		// are its whole component's). A merged building (FIronveilMapKit::BeginMerge) carries it in its second UV channel,
+		// its x the world height and its y as -1000 less the vertex's height over the ground; a kit box's is its unit
+		// cube's top (half its scaled height over its middle). The second channel out marks either, so a built mesh, whose
+		// top this is not, gets no ledge streaks.
 		Material->NumCustomizedUVs = 1;
 		FGraph Graph(*Material);
+		const FPin MeshData = Graph.TexCoord(1);
+		const FPin Merged = Graph.Custom(TEXT("return Data.y < -500.0 ? 1.0 : 0.0;"), { { TEXT("Data"), MeshData } }, 1);
 		const FPin Upright = Graph.LocalToWorldVector(Graph.Color(FLinearColor(0.f, 0.f, 1.f)));
 		const FPin HalfHeight = Graph.Mul(Graph.Power(Graph.Dot(Upright, Upright), 0.5f), Graph.Scalar(50.f));
-		const FPin PieceTop = Graph.Add(Graph.Mask(Graph.ObjectPosition(), false, false, true), HalfHeight);
+		const FPin PieceTop = Graph.Lerp(Graph.Add(Graph.Mask(Graph.ObjectPosition(), false, false, true), HalfHeight), Graph.Mask(MeshData, true, false), Merged);
 		const FPin OnCube = Graph.Custom(TEXT("return abs(abs(Z) - 50.0) < 0.5 ? 1.0 : 0.0;"), { { TEXT("Z"), Graph.Mask(Graph.MeshPosition(), false, false, true) } }, 1);
-		Graph.Output(Graph.Append(PieceTop, OnCube), MP_CustomizedUVs0);
+		Graph.Output(Graph.Append(PieceTop, Graph.Max(OnCube, Merged)), MP_CustomizedUVs0);
 		const FPin World = Graph.WorldPosition();
 		const FPin Position = Graph.Div(World, Graph.ScalarParameter(TEXT("TileSize"), 100.f));
 		const FPin VertexNormal = Graph.VertexNormal();
@@ -1424,14 +1428,27 @@ namespace
 		// Darker under the ledges than the scattered streaks, as the run-off carries the dirt there; at half strength they
 		// did not show from 10 m (slice review 9).
 		const FPin UnderLedge = Graph.Mul(Graph.Max(Hanging, DripLine), Graph.Mul(Graph.Mask(Graph.TexCoord(0), false, true), Graph.Scalar(0.85f)));
+		// A merged building's dirty foot (slice review D8): splashed earth up to 30-55 cm, its top edge ragged along the
+		// wall, darkest where the wall meets the ground. Only merged parts know their height over the ground.
+		const FPin OverGround = Graph.Custom(TEXT("return Data.y < -500.0 ? -1000.0 - Data.y : 10000.0;"), { { TEXT("Data"), MeshData } }, 1);
+		const FPin SplashTop = Graph.Add(Graph.Scalar(30.f), Graph.Mul(Graph.Scalar(25.f),
+			FPin{ Graph.Texture(Macro, Graph.Append(Graph.Div(Across, Graph.Scalar(90.f)), Graph.Scalar(0.71f))).Expression, 1 }));
+		const FPin Splashed = Graph.Saturate(Graph.Div(Graph.Sub(SplashTop, OverGround), Graph.Scalar(16.f)));
+		const FPin AtFoot = Graph.OneMinus(Graph.Saturate(Graph.Div(OverGround, Graph.Scalar(8.f))));
+		// Earth, the same on every look (round 10, 2026-12-22: scaled by the look's grime and darkening only, it vanished on
+		// render and on the dark socles; at half strength in a pale earth it still did not show on a grey socle): splashed
+		// earth darkens and browns a pale wall or socle.
+		const FPin Foot = Graph.Mul(Graph.Mul(Graph.Saturate(Graph.Add(Graph.Mul(Splashed, Graph.Scalar(0.75f)), Graph.Mul(AtFoot, Graph.Scalar(0.35f)))), Graph.Scalar(0.65f)),
+			Graph.OneMinus(OnFloor));
 		const FPin Grime = Graph.Mul(Graph.Max(Graph.Mul(Graph.Mask(Streaks, true, false), Graph.Scalar(0.28f)), UnderLedge), OnWall);
 
 		const FPin Shading = Graph.Mask(Graph.VertexColor(), true, true, true);
 		const FPin Tinted = Graph.Mul(Graph.Mul(Pattern, Graph.ColorParameter(TEXT("Tint"), FLinearColor::White)), Shading);
 		// Grime is a warm grey-brown, so it takes more blue than red out (slice review 9: neutral grey read as shadow).
-		const FPin Weathered = Graph.Mul(Tinted, Graph.OneMinus(Graph.Mul(Grime, Graph.Color(FLinearColor(0.85f, 0.95f, 1.1f)))));
+		const FPin Weathered = Graph.Lerp(Graph.Mul(Tinted, Graph.OneMinus(Graph.Mul(Grime, Graph.Color(FLinearColor(0.85f, 0.95f, 1.1f))))),
+			Graph.Color(FLinearColor(0.1f, 0.075f, 0.05f)), Foot);
 		Graph.Output(Graph.Mul(Weathered, Graph.MacroVariation(Macro, 0.12f)), MP_BaseColor);
-		Graph.Output(Graph.Add(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), Graph.Mul(Grime, Graph.Scalar(0.2f))), MP_Roughness);
+		Graph.Output(Graph.Add(Graph.ScalarParameter(TEXT("Roughness"), 0.85f), Graph.Mul(Graph.Max(Grime, Foot), Graph.Scalar(0.2f))), MP_Roughness);
 		Graph.Output(Graph.ScalarParameter(TEXT("Metallic"), 0.f), MP_Metallic);
 		return FinishMaterial(Material, Graph);
 	}
@@ -1457,7 +1474,7 @@ float Peak = 1.0 - abs(frac(Tooth) - 0.5) * 2.0;
 float Top = 0.02 + 0.02 * sin(Az * 7.0) + 0.012 * sin(Az * 17.0 + 1.3) + Peak * (0.004 + 0.014 * Tall);
 float3 Ground = float3(0.1, 0.094, 0.078);
 float3 Trees = float3(0.03, 0.05, 0.032);
-float3 Sky = lerp(float3(0.72, 0.8, 0.9), float3(0.26, 0.42, 0.78), saturate((R.z - Top) / 0.4));
+float3 Sky = lerp(float3(0.5, 0.57, 0.66), float3(0.22, 0.36, 0.68), saturate((R.z - Top) / 0.4));
 float3 Low = lerp(Ground, Trees, saturate((R.z + 0.16) / 0.06));
 return lerp(Low, Sky, saturate((R.z - Top) / 0.01));
 )");
@@ -1642,6 +1659,8 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		UTexture2D* Mud = nullptr;
 		UTexture2D* Field = nullptr;
 		UTexture2D* Macro = nullptr;
+		/** Fallen leaves, for a small map's wood floor (M_BD_TerrainDetail only). */
+		UTexture2D* Litter = nullptr;
 	};
 
 	/**
@@ -1658,6 +1677,12 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	const FLinearColor TerrainDryEarth(1.25f, 1.42f, 1.7f);
 	/** The ripe grain's gold as a mass seen from afar (linear: the ears' and stalks' vertex colours, shaded). */
 	const FLinearColor TerrainCropTint(0.2f, 0.14f, 0.037f);
+	/**
+	 * The photographed leaf litter darkened to a wood floor's brown, darker than the lawn beside it (round 10, 2026-12-22:
+	 * untinted it lit to about sRGB 226, 179, 107, a pale orange carpet that read as sand from the air; at 0.5, 0.5, 0.72
+	 * it was still pale and, with the extra blue, pink beside the olive grass).
+	 */
+	const FLinearColor TerrainLitterTint(0.3f, 0.3f, 0.36f);
 
 	/**
 	 * M_BD_Terrain, seen from above in 4 m tiles: grass (with patches of moss green over tens of metres against the
@@ -1668,7 +1693,8 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	 * With NoDetail, M_BD_TerrainDetail instead: a small map's ground, which has no water, so no mud or sand, and in their
 	 * place a ground texture over its playable square (TerrainGroundDetail, NoDetail until an instance sets it) that
 	 * gives the dirt and the fields finer than the vertices' 3.125 m (a wall's foot, a footpath, wheel ruts), the earth
-	 * breaking through the grass in patches rather than tinting it (slice review 4, 2026-12-22). Ten textures.
+	 * breaking through the grass in patches rather than tinting it (slice review 4, 2026-12-22), and fallen leaves over the
+	 * earth where the texture's blue says (a wood's floor). Eleven textures.
 	 */
 	UMaterial* MakeTerrainMaterial(const FTerrainLayers& Layers, UTexture2D* NoDetail = nullptr)
 	{
@@ -1686,6 +1712,7 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		FPin FieldWeight = { Weights.Expression, 4 };
 		// The detail terrain's wear before its threshold: light wear dries the grass rather than baring it.
 		FPin Wear = DirtWeight;
+		FPin LitterWeight = Graph.Scalar(0.f);
 		if (bDetail)
 		{
 			const FPin Origin = Graph.Append(Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginX, 0.f), Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginY, 0.f));
@@ -1698,6 +1725,7 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			const FPin Inside = Graph.Mul(Graph.Mul(Edge(U), Edge(Graph.OneMinus(U))), Graph.Mul(Edge(V), Edge(Graph.OneMinus(V))));
 			DirtWeight = Graph.Lerp(DirtWeight, { Detail.Expression, 1 }, Inside);
 			FieldWeight = Graph.Lerp(FieldWeight, { Detail.Expression, 2 }, Inside);
+			LitterWeight = Graph.Mul({ Detail.Expression, 3 }, Inside);
 			Wear = DirtWeight;
 			// Earth through grass by a threshold broken by metre-sized noise: worn ground (0.85) is earth all over, half-worn
 			// ground (0.5) earth in patches with grass between. The noise fades out below 0.4 and is gone by 0.12, so
@@ -1707,8 +1735,11 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			// for 40% of its length where the noise ran low).
 			const FPin Trodden = Graph.Saturate(Graph.Div(Graph.Sub(DirtWeight, Graph.Scalar(0.12f)), Graph.Scalar(0.28f)));
 			const FPin Unbroken = Graph.Saturate(Graph.Mul(Graph.OneMinus(DirtWeight), Graph.Scalar(4.f)));
+			// Nor does a wood's floor: its noise repeats every 4 m and laid grass on the litter in a grid of cobbles (vegetation
+			// review 10, 2026-12-22). Its glades are in the baked wear instead.
+			const FPin Breaks = Graph.Mul(Graph.Mul(Trodden, Unbroken), Graph.OneMinus(LitterWeight));
 			DirtWeight = Graph.Saturate(Graph.Mul(Graph.Add(Graph.Sub(DirtWeight, Graph.Scalar(0.35f)),
-				Graph.Mul(Graph.Mul(Graph.Sub(Breakup, Graph.Scalar(0.5f)), Graph.Scalar(1.6f)), Graph.Mul(Trodden, Unbroken))), Graph.Scalar(3.5f)));
+				Graph.Mul(Graph.Mul(Graph.Sub(Breakup, Graph.Scalar(0.5f)), Graph.Scalar(1.6f)), Breaks)), Graph.Scalar(3.5f)));
 		}
 		// One macro sample gives both the moss patches and the slow light and dark variation.
 		const FPin Patches = { Graph.Texture(Layers.Macro, Graph.Div(XY, Graph.Scalar(6400.f))).Expression, 1 };
@@ -1782,7 +1813,28 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			const FPin Crop = Graph.Mul(Graph.Mul(Far, Graph.OneMinus(InCut)), Graph.Scalar(0.85f));
 			Field = Graph.Lerp(Field, Graph.Color(TerrainCropTint), Crop);
 		}
-		const FPin Earth = Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach);
+		FPin Earth = Graph.Mul(Graph.Mul(Graph.Texture(Layers.Dirt, UV), Graph.Color(TerrainDirtTint)), Bleach);
+		FPin LitterMask = Graph.Scalar(0.f);
+		if (bDetail && Layers.Litter)
+		{
+			// A wood's floor: fallen leaves over its earth (slice review 9, 2026-12-22: the floor read as bare brown earth),
+			// darker and lighter in 3 m patches and in damp ones about a metre across, so it is never one even carpet. The
+			// photo repeats every 1.7 m, out of step with the 3 m and 4 m layers, and past 15-30 m a second read 5.3 m
+			// across and turned 40 degrees takes over, so from the air its tiles never line up into cobbles (vegetation
+			// review 10, 2026-12-22).
+			const FPin Near = Graph.Texture(Layers.Litter, Graph.Div(XY, Graph.Scalar(170.f)));
+			const FPin Turned = Graph.Custom(TEXT("return float2(XY.x * 0.766 - XY.y * 0.643, XY.x * 0.643 + XY.y * 0.766) / 530.0;"),
+				{ { TEXT("XY"), XY } }, 2);
+			const FPin Away = Graph.Saturate(Graph.Div(Graph.Sub(Graph.Distance(Graph.WorldPosition(), Graph.CameraPosition()), Graph.Scalar(1500.f)), Graph.Scalar(1500.f)));
+			const FPin Leaves = Graph.Lerp(Near, Graph.Texture(Layers.Litter, Turned), Away);
+			// Thin litter shows whole leaves on the earth, its brightest first, rather than a wash of both (a leaf's
+			// luminance here is about 0.1 in the gaps to 0.45).
+			const FPin Luminance = Graph.Dot(Leaves, Graph.Color(FLinearColor(0.3f, 0.59f, 0.11f)));
+			LitterMask = Graph.Saturate(Graph.Mul(Graph.Add(LitterWeight, Graph.Sub(Graph.Mul(Luminance, Graph.Scalar(2.f)), Graph.Scalar(1.f))), Graph.Scalar(5.f)));
+			const FPin Damp = { Graph.Texture(Layers.Macro, Graph.Add(Graph.Div(XY, Graph.Scalar(130.f)), Graph.Scalar(0.43f))).Expression, 1 };
+			const FPin Shade = Graph.Mul(Graph.Add(Graph.Scalar(0.6f), Graph.Mul(MottleB, Graph.Scalar(0.8f))), Graph.Add(Graph.Scalar(0.7f), Graph.Mul(Damp, Graph.Scalar(0.6f))));
+			Earth = Graph.Lerp(Earth, Graph.Mul(Graph.Mul(Leaves, Graph.Color(TerrainLitterTint)), Shade), LitterMask);
+		}
 		FPin Ground = Grass;
 		Ground = Graph.Lerp(Ground, Field, FieldWeight);
 		Ground = Graph.Lerp(Ground, Earth, DirtWeight);
@@ -1816,6 +1868,8 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		{
 			FPin Normal = Graph.Texture(Layers.GrassNormal, UV, true);
 			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.DirtNormal, UV, true), DirtWeight);
+			// Leaves lie flatter than the earth's clods, which showed through them (vegetation review 10).
+			Normal = Graph.Lerp(Normal, Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Mul(Graph.Mul(LitterMask, DirtWeight), Graph.Scalar(0.5f)));
 			Normal = Graph.Lerp(Normal, Graph.Texture(Layers.RockNormal, Graph.Div(XY, Graph.Scalar(300.f)), true), Steep);
 			// Softened: the shapes come from the land itself, the maps only add grain.
 			Graph.Output(Graph.Lerp(Normal, Graph.Color(FLinearColor(0.f, 0.f, 1.f)), Graph.Scalar(0.35f)), MP_Normal);
@@ -3525,6 +3579,15 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	{
 		return false;
 	}
+	// Leaf litter, for its surface and for a small map's wood floor.
+	UTexture2D* LeafLitter = SaveTexture(TEXT("T_BD_LeafLitter"), Size, Draw(Size, LeafLitterPixel), true, false, true);
+	if (!LeafLitter)
+	{
+		return false;
+	}
+	const FPhotoSet LitterPhoto = CC0(TEXT("ScatteredLeaves009"), TEXT("LeafLitter"), LeafLitter);
+	LeafLitter = LitterPhoto.Color;
+	Ground.Litter = LeafLitter;
 	UMaterial* Surface = MakeSurfaceMaterial(Plaster, FlatBumps, Macro);
 	Out.Terrain = MakeTerrainMaterial(Ground);
 	// No wear anywhere: the detail terrain's ground texture until a small map gives its instance its own.
@@ -3588,17 +3651,14 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UTexture2D* WeatheredWood = SaveTexture(TEXT("T_BD_WeatheredWood"), Size, Draw(Size, WeatheredWoodPixel), true, false, true);
 	UTexture2D* Cladding = SaveTexture(TEXT("T_BD_Cladding"), Size, Draw(Size, CladdingPixel), true, false, true);
 	UTexture2D* PoolTiles = SaveTexture(TEXT("T_BD_PoolTiles"), Size, Draw(Size, PoolTilesPixel), true, false, true);
-	UTexture2D* LeafLitter = SaveTexture(TEXT("T_BD_LeafLitter"), Size, Draw(Size, LeafLitterPixel), true, false, true);
-	if (!Shutter || !WeatheredWood || !Cladding || !PoolTiles || !LeafLitter)
+	if (!Shutter || !WeatheredWood || !Cladding || !PoolTiles)
 	{
 		return false;
 	}
 	const FPhotoSet BoardPhoto = CC0(TEXT("Planks023A"), TEXT("BoardsWeathered"), WeatheredWood);
 	const FPhotoSet CladdingPhoto = CC0(TEXT("CorrugatedSteel005"), TEXT("Cladding"), Cladding, TinPhoto.Normal);
-	const FPhotoSet LitterPhoto = CC0(TEXT("ScatteredLeaves009"), TEXT("LeafLitter"), LeafLitter);
 	WeatheredWood = BoardPhoto.Color;
 	Cladding = CladdingPhoto.Color;
-	LeafLitter = LitterPhoto.Color;
 
 	// Relief for the surfaces (2026-12-21 look-and-feel audit 1): a normal map beside each drawn pattern, from the same
 	// painter (NormalsFromShade: TileCm the width it covers, DepthCm its relief), and the Starter Content's own beside

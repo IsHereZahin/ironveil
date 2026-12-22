@@ -6,13 +6,16 @@
 #include "Definitions/IronveilStarterDefinitions.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "Materials/Material.h"
 #include "GameFramework/PlayerStart.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouseParts.h"
 #include "IronveilMapProps.h"
+#include "IronveilMeshBuilder.h"
 #include "Items/ItemPickup.h"
 
 namespace
@@ -89,10 +92,339 @@ FIronveilMapKit::FIronveilMapKit(const FIronveilMapGeography& InGeography, const
 
 void FIronveilMapKit::Add(const FGroupKey& Key, const FTransform& Transform)
 {
-	if (Key.Mesh)
+	if (!Key.Mesh || (bMerging && Merge(Key, Transform)))
 	{
-		Groups.FindOrAdd(Key).Add(Transform);
+		return;
 	}
+	if (bMerging)
+	{
+		MergeOthers.Add(Key.Mesh->GetBoundingBox().TransformBy(Transform));
+	}
+	Groups.FindOrAdd(Key).Add(Transform);
+}
+
+bool FIronveilMapKit::Merge(const FGroupKey& Key, const FTransform& Transform)
+{
+	EMapMesh Shape = EMapMesh::Cube;
+	if (Key.Mesh == Art.Mesh(EMapMesh::Cylinder))
+	{
+		Shape = EMapMesh::Cylinder;
+	}
+	else if (Key.Mesh == Art.Mesh(EMapMesh::Prism))
+	{
+		Shape = EMapMesh::Prism;
+	}
+	else if (Key.Mesh != Art.Mesh(EMapMesh::Cube))
+	{
+		return false;
+	}
+	// Only the walls' look, which projects its pattern by the world's axes: glass, roofs and the rest read the part's
+	// own axes or its mesh's UVs, which a merged mesh no longer has.
+	const UMaterial* Base = Key.Material ? Key.Material->GetBaseMaterial() : nullptr;
+	if (!Base || Base->GetFName() != FName(TEXT("M_BD_Surface")) || Key.bHidden)
+	{
+		return false;
+	}
+	MergePieces.Add({ Shape, Key.Material, Transform });
+	if (Key.Collision != EMapCollision::None)
+	{
+		FGroupKey Hidden = Key;
+		Hidden.Material = nullptr;
+		Hidden.bHidden = true;
+		Hidden.bCastShadow = false;
+		Groups.FindOrAdd(Hidden).Add(Transform);
+	}
+	return true;
+}
+
+void FIronveilMapKit::BeginMerge(const FString& Root, const FString& Name)
+{
+	ensureMsgf(!bMerging, TEXT("BeginMerge(%s) inside the merge of %s"), *Name, *MergeName);
+	bMerging = true;
+	MergeRoot = Root;
+	MergeName = Name;
+	MergePieces.Reset();
+	MergeOthers.Reset();
+}
+
+void FIronveilMapKit::EndMerge()
+{
+	bMerging = false;
+	const TArray<FMergePiece> Pieces = MoveTemp(MergePieces);
+	MergePieces.Reset();
+	const TArray<FBox> Others = MoveTemp(MergeOthers);
+	MergeOthers.Reset();
+	if (Pieces.Num() == 0)
+	{
+		return;
+	}
+	TArray<UMaterialInterface*> Materials;
+	FBox Feet(ForceInit);
+	for (const FMergePiece& Piece : Pieces)
+	{
+		Materials.AddUnique(Piece.Material);
+		Feet += Piece.Transform.GetLocation();
+	}
+	// The mesh's origin: the middle of its parts, at the lowest of them, to the centimetre.
+	const FVector Origin(FMath::RoundToDouble(Feet.GetCenter().X), FMath::RoundToDouble(Feet.GetCenter().Y), FMath::RoundToDouble(Feet.Min.Z));
+
+	// Whether a point (world cm) lies in a part, give or take a centimetre. The unit shapes: the cube and the cylinder
+	// 100 cm across about their middles, the prism a 100 cm base with its ridge 100 cm over it.
+	auto Holds = [](const FMergePiece& Piece, const FVector& Point)
+	{
+		const FVector Scale = Piece.Transform.GetScale3D().GetAbs().ComponentMax(FVector(0.001));
+		const FVector Local = Piece.Transform.InverseTransformPosition(Point);
+		const FVector Slack(1.0 / Scale.X, 1.0 / Scale.Y, 1.0 / Scale.Z);
+		switch (Piece.Shape)
+		{
+		case EMapMesh::Prism:
+			return FMath::Abs(Local.X) <= 50.0 + Slack.X && FMath::Abs(Local.Y) <= 50.0 + Slack.Y && Local.Z >= -Slack.Z &&
+				Local.Z <= 100.0 * (1.0 - FMath::Abs(Local.Y) / 50.0) + Slack.Z;
+		case EMapMesh::Cylinder:
+			return FVector2D(Local.X * Scale.X, Local.Y * Scale.Y).Size() <= 50.0 * FMath::Max(Scale.X, Scale.Y) + 1.0 && FMath::Abs(Local.Z) <= 50.0 + Slack.Z;
+		default:
+			return FMath::Abs(Local.X) <= 50.0 + Slack.X && FMath::Abs(Local.Y) <= 50.0 + Slack.Y && FMath::Abs(Local.Z) <= 50.0 + Slack.Z;
+		}
+	};
+	// The height (world cm) of a part's top over a point: a prism's sloping edge, any other part's top face.
+	auto TopOver = [](const FMergePiece& Piece, const FVector& Point)
+	{
+		if (Piece.Shape == EMapMesh::Prism)
+		{
+			const FVector Local = Piece.Transform.InverseTransformPosition(Point);
+			const double Rise = 100.0 * (1.0 - FMath::Min(FMath::Abs(Local.Y), 50.0) / 50.0);
+			return Piece.Transform.TransformPosition(FVector(Local.X, Local.Y, Rise)).Z;
+		}
+		return Piece.Transform.TransformPosition(FVector(0.0, 0.0, 50.0)).Z;
+	};
+	// Where the rain that runs down a point on a part's face comes from: the part's own top, or, where something sits
+	// flush on it (an upper storey's wall, the gable over an end wall), that one's top, and so on up; a ledge standing
+	// out over the face (a sill, a band, the coping, the eaves) stops it, as the water drips from its edge.
+	auto RunsFrom = [&Pieces, &Others, &Holds, &TopOver](int32 Self, const FVector& Point, const FVector& Normal)
+	{
+		double Top = TopOver(Pieces[Self], Point);
+		const FVector Out = FVector(Normal.X, Normal.Y, 0.0).GetSafeNormal();
+		int32 Current = Self;
+		for (int32 Step = 0; Step < 6; ++Step)
+		{
+			const FVector Above(Point.X - Out.X, Point.Y - Out.Y, Top + 3.0);
+			const FVector Beyond(Point.X + Out.X * 3.0, Point.Y + Out.Y * 3.0, Top + 3.0);
+			int32 Over = INDEX_NONE;
+			bool bLedge = false;
+			for (int32 Index = 0; Index < Pieces.Num(); ++Index)
+			{
+				if (Index == Current)
+				{
+					continue;
+				}
+				if (Over == INDEX_NONE && Holds(Pieces[Index], Above))
+				{
+					Over = Index;
+				}
+				bLedge |= !Out.IsZero() && Holds(Pieces[Index], Beyond);
+			}
+			for (const FBox& Other : Others)
+			{
+				bLedge |= !Out.IsZero() && Other.IsInsideOrOn(Beyond);
+			}
+			if (Over == INDEX_NONE || bLedge)
+			{
+				break;
+			}
+			Top = TopOver(Pieces[Over], Point);
+			Current = Over;
+		}
+		return Top;
+	};
+	// Each part's box in the world (and the boxes of the parts the merge does not draw), and whether any stands over a
+	// point (a floor, a ceiling, the roof).
+	TArray<FBox> Bounds = Others;
+	for (const FMergePiece& Piece : Pieces)
+	{
+		const double Bottom = Piece.Shape == EMapMesh::Prism ? 0.0 : -50.0;
+		FBox Box(ForceInit);
+		for (int32 Corner = 0; Corner < 8; ++Corner)
+		{
+			Box += Piece.Transform.TransformPosition(FVector(Corner & 1 ? 50.0 : -50.0, Corner & 2 ? 50.0 : -50.0, Corner & 4 ? Bottom + 100.0 : Bottom));
+		}
+		Bounds.Add(Box);
+	}
+	auto Sheltered = [&Bounds](const FVector& Point)
+	{
+		for (const FBox& Box : Bounds)
+		{
+			if (Box.Min.Z > Point.Z + 1.0 && Point.X > Box.Min.X && Point.X < Box.Max.X && Point.Y > Box.Min.Y && Point.Y < Box.Max.Y)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	// A vertex's data for M_BD_Surface: the world height the rain runs from over it (not over the mesh's origin: a lone
+	// mesh's object position in a material is its bounds' middle, not its pivot), and its height over the ground, stored
+	// as -1000 less it (a value no ordinary UV takes, so the material knows a merged part). A wall facing a sheltered
+	// point a metre out (past the eaves) faces into the building, or under a porch: no rain streaks or dirty foot there.
+	// (Reserved footprints will not do: they take in forecourts and yards, so the shop's front read as indoors.)
+	auto DataAt = [&](int32 Self, const FVector& Point, const FVector& Normal)
+	{
+		const bool bWall = FMath::Abs(Normal.Z) < 0.7;
+		const bool bIndoors = bWall && Sheltered(Point + FVector(Normal.X, Normal.Y, 0.0).GetSafeNormal() * 100.0);
+		const FVector2D Design = FIronveilMapGeography::Unshifted(FIronveilMapGeography::MapFromWorld2D(FVector2D(Point)));
+		// Below the ground too (a socle's buried foot), so the height runs true up the face between its vertices.
+		const double OverGround = bIndoors ? 900.0 : FMath::Clamp(Point.Z - Geography.GroundAt(Design).Z, -400.0, 900.0);
+		const double Top = bIndoors ? Point.Z + 20000.0 : RunsFrom(Self, Point, Normal);
+		return FVector2f(static_cast<float>(Top), static_cast<float>(-1000.0 - OverGround));
+	};
+
+	// The cylinder and the gable prism as the art library draws them (the prism's ends split under the ridge, so the
+	// rain's height runs straight up each slope).
+	FIronveilMeshBuilder Tube;
+	Tube.AddTube(0, FVector3f(0.f, 0.f, -50.f), FVector3f::UpVector, 100.f, 50.f, 50.f, 12, FLinearColor::White);
+	FIronveilMeshBuilder LowTube;
+	LowTube.AddTube(0, FVector3f(0.f, 0.f, -50.f), FVector3f::UpVector, 100.f, 50.f, 50.f, 6, FLinearColor::White);
+	FIronveilMeshBuilder Prism;
+	{
+		const FVector3f LeftFoot(0.f, -50.f, 0.f);
+		const FVector3f RightFoot(0.f, 50.f, 0.f);
+		const FVector3f Apex(0.f, 0.f, 100.f);
+		const FVector3f Middle(0.f, 0.f, 0.f);
+		for (const float Side : { -1.f, 1.f })
+		{
+			const FVector3f Foot = Side < 0.f ? LeftFoot : RightFoot;
+			const FVector3f Slope = FVector3f(0.f, Side, 0.5f).GetSafeNormal();
+			const int32 A = Prism.AddVertex(Foot + FVector3f(-50.f, 0.f, 0.f), Slope);
+			const int32 B = Prism.AddVertex(Foot + FVector3f(50.f, 0.f, 0.f), Slope);
+			const int32 C = Prism.AddVertex(Apex + FVector3f(50.f, 0.f, 0.f), Slope);
+			const int32 D = Prism.AddVertex(Apex + FVector3f(-50.f, 0.f, 0.f), Slope);
+			Prism.AddQuad(0, A, B, C, D, Slope);
+			for (const float End : { -1.f, 1.f })
+			{
+				const FVector3f Normal(End, 0.f, 0.f);
+				const FVector3f Shift(End * 50.f, 0.f, 0.f);
+				Prism.AddTriangle(0, Prism.AddVertex(Foot + Shift, Normal), Prism.AddVertex(Middle + Shift, Normal), Prism.AddVertex(Apex + Shift, Normal), Normal);
+			}
+		}
+		const FVector3f Down(0.f, 0.f, -1.f);
+		Prism.AddQuad(0, Prism.AddVertex(LeftFoot + FVector3f(-50.f, 0.f, 0.f), Down), Prism.AddVertex(LeftFoot + FVector3f(50.f, 0.f, 0.f), Down),
+			Prism.AddVertex(RightFoot + FVector3f(50.f, 0.f, 0.f), Down), Prism.AddVertex(RightFoot + FVector3f(-50.f, 0.f, 0.f), Down), Down);
+	}
+	// A unit shape set where a part stands, its normals turned as its scale bends them.
+	auto Emit = [&Pieces, &Origin, &DataAt](FIronveilMeshBuilder& Into, const FIronveilMeshBuilder& Unit, int32 Index, int32 Section)
+	{
+		const FTransform& Transform = Pieces[Index].Transform;
+		const FVector Scale = Transform.GetScale3D();
+		const FVector SafeScale(FMath::Abs(Scale.X) < 0.001 ? 0.001 : Scale.X, FMath::Abs(Scale.Y) < 0.001 ? 0.001 : Scale.Y, FMath::Abs(Scale.Z) < 0.001 ? 0.001 : Scale.Z);
+		const int32 First = Into.NumVertices();
+		for (const FIronveilMeshBuilder::FVertex& Vertex : Unit.GetVertices())
+		{
+			const FVector Point = Transform.TransformPosition(FVector(Vertex.Position));
+			const FVector Normal = Transform.GetRotation().RotateVector(FVector(Vertex.Normal) / SafeScale).GetSafeNormal();
+			const int32 Added = Into.AddVertex(FVector3f(Point - Origin), FVector3f(Normal), Vertex.Color);
+			Into.SetData(Added, DataAt(Index, Point, Normal));
+		}
+		const TArray<int32>& Indices = Unit.GetSectionIndices(0);
+		const TArray<FIronveilMeshBuilder::FVertex>& Placed = Into.GetVertices();
+		for (int32 Corner = 0; Corner + 2 < Indices.Num(); Corner += 3)
+		{
+			const int32 A = First + Indices[Corner];
+			const int32 B = First + Indices[Corner + 1];
+			const int32 C = First + Indices[Corner + 2];
+			Into.AddTriangle(Section, A, B, C, Placed[A].Normal + Placed[B].Normal + Placed[C].Normal);
+		}
+	};
+
+	FIronveilMeshBuilder Near(Materials.Num());
+	FIronveilMeshBuilder Far(Materials.Num());
+	for (int32 Index = 0; Index < Pieces.Num(); ++Index)
+	{
+		const FMergePiece& Piece = Pieces[Index];
+		const int32 Section = Materials.IndexOfByKey(Piece.Material);
+		if (Piece.Shape == EMapMesh::Cylinder)
+		{
+			Emit(Near, Tube, Index, Section);
+			Emit(Far, LowTube, Index, Section);
+			continue;
+		}
+		if (Piece.Shape == EMapMesh::Prism)
+		{
+			Emit(Near, Prism, Index, Section);
+			Emit(Far, Prism, Index, Section);
+			continue;
+		}
+		FVector Half = Piece.Transform.GetScale3D().GetAbs() * 50.0;
+		FQuat Rotation = Piece.Transform.GetRotation();
+		// Strips run along the longer of its level sides.
+		if (Half.Y > Half.X)
+		{
+			Rotation = Rotation * FQuat(FVector::UpVector, UE_HALF_PI);
+			Swap(Half.X, Half.Y);
+		}
+		// A part with something flush on it is cut into metre strips, so the rain's height can follow a gable's slope
+		// across it.
+		const FVector OverTop = Piece.Transform.TransformPosition(FVector(0.0, 0.0, 50.0)) + FVector(0.0, 0.0, 3.0);
+		bool bCovered = false;
+		for (int32 Other = 0; Other < Pieces.Num() && !bCovered; ++Other)
+		{
+			bCovered = Other != Index && Holds(Pieces[Other], OverTop);
+		}
+		const int32 Segments = bCovered ? FMath::Max(1, FMath::RoundToInt(Half.X / 50.0)) : 1;
+		// Bevels of 2 cm, 1 cm on trims under 10 cm thick, none on slips under 3 cm; and only on the edges that stand free:
+		// where another part carries either face on past the edge (a wall's next length, the gable on an end wall, a sill
+		// let into the jamb), a bevel would cut a groove along the joint (slice round 10, 2026-12-22: a line of light across
+		// each gable). Tested across the edge either way, at three points along it.
+		const double Thinnest = 2.0 * Half.GetMin();
+		const float Bevel = Thinnest < 3.0 ? 0.f : (Thinnest < 10.0 ? 1.f : 2.f);
+		uint32 FreeEdges = 0;
+		for (int32 Along = 0; Along < 3 && Bevel > 0.f; ++Along)
+		{
+			const int32 Low = Along == 0 ? 1 : 0;
+			const int32 High = Along == 2 ? 1 : 2;
+			for (const double SL : { -1.0, 1.0 })
+			{
+				for (const double SH : { -1.0, 1.0 })
+				{
+					// 2 cm out past one face and in under the other (less in a thin part, so the point stays in its depth).
+					FVector LowSide = FVector::ZeroVector;
+					FVector HighSide = FVector::ZeroVector;
+					LowSide[Low] = SL;
+					HighSide[High] = SH;
+					LowSide = Rotation.RotateVector(LowSide);
+					HighSide = Rotation.RotateVector(HighSide);
+					const double InLow = FMath::Min(2.0, Half[Low] * 0.5);
+					const double InHigh = FMath::Min(2.0, Half[High] * 0.5);
+					bool bJoined = false;
+					for (const double Share : { -0.6, 0.0, 0.6 })
+					{
+						FVector Local = FVector::ZeroVector;
+						Local[Along] = Share * Half[Along];
+						Local[Low] = SL * Half[Low];
+						Local[High] = SH * Half[High];
+						const FVector Edge = Piece.Transform.GetLocation() + Rotation.RotateVector(Local);
+						for (int32 Other = 0; Other < Pieces.Num() && !bJoined; ++Other)
+						{
+							bJoined = Other != Index
+								&& (Holds(Pieces[Other], Edge + LowSide * 2.0 - HighSide * InHigh) || Holds(Pieces[Other], Edge + HighSide * 2.0 - LowSide * InLow));
+						}
+					}
+					FreeEdges |= bJoined ? 0u : 1u << FIronveilMeshBuilder::BevelledEdge(Along, static_cast<float>(SL), static_cast<float>(SH));
+				}
+			}
+		}
+		const FVector3f Center(Piece.Transform.GetLocation() - Origin);
+		auto Data = [&DataAt, &Origin, Index](const FVector3f& Position, const FVector3f& Normal) { return DataAt(Index, FVector(Position) + Origin, FVector(Normal)); };
+		Near.AddBevelledBox(Section, Center, FVector3f(Half), FQuat4f(Rotation), Bevel, FreeEdges, Segments, FLinearColor::White, Data);
+		Far.AddBevelledBox(Section, Center, FVector3f(Half), FQuat4f(Rotation), 0.f, 0u, Segments, FLinearColor::White, Data);
+	}
+	UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MergeRoot / FString::Printf(TEXT("SM_%s"), *MergeName), { &Near, &Far }, { 1.f, 0.25f }, Materials,
+		EIronveilMeshCollision::None, FIronveilMeshCollisionShapes(), -1, /*bFullPrecisionUVs*/ true);
+	if (!Mesh)
+	{
+		UE_LOG(LogIronveilContent, Error, TEXT("Merge %s: the mesh could not be saved."), *MergeName);
+		return;
+	}
+	MergedMeshes.Add({ Mesh, Origin, MergeName });
+	UE_LOG(LogIronveilContent, Display, TEXT("Merge %s: %d parts in %d looks, %d triangles near, %d far."), *MergeName, Pieces.Num(), Materials.Num(), Near.NumTriangles(),
+		Far.NumTriangles());
 }
 
 void FIronveilMapKit::Box(EMapSurface Look, const FVector& Center, const FVector& Size, const FQuat& Rotation, EMapCollision Collision, EMapCull Cull)
@@ -851,12 +1183,30 @@ void FIronveilMapKit::Place(UWorld& World) const
 			Component->SetVisibility(false);
 			break;
 		}
+		if (Key.bHidden)
+		{
+			Component->SetHiddenInGame(true);
+			Component->SetVisibility(false);
+		}
 		Component->SetCastShadow(Key.bCastShadow);
 		Component->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
 		Component->SetupAttachment(Actor->GetRootComponent());
 		Actor->AddInstanceComponent(Component);
 		Component->RegisterComponent();
 		Component->AddInstances(Group.Value, /*bShouldReturnIndices*/ false, /*bWorldSpace*/ true, /*bUpdateNavigation*/ false);
+	}
+
+	// The merged buildings: drawn only (their parts' hidden boxes collide), as far as a building.
+	for (const FMergedMesh& Merged : MergedMeshes)
+	{
+		AStaticMeshActor* Actor = World.SpawnActor<AStaticMeshActor>(AStaticMeshActor::StaticClass(), FTransform(Merged.Origin), Parameters);
+		UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
+		Component->SetMobility(EComponentMobility::Static);
+		Component->SetStaticMesh(Merged.Mesh);
+		Component->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		Component->LDMaxDrawDistance = CullDistance(EMapCull::Building);
+		Actor->SetActorLabel(FString::Printf(TEXT("BD_Merged_%s"), *Merged.Name));
+		Actor->SetFolderPath(TEXT("BengalDelta/Merged"));
 	}
 
 	for (const FSpawnPlacement& Spawn : Spawns)
@@ -4785,7 +5135,8 @@ void IronveilMapBuild::PitchedRoof(FIronveilMapKit& Kit, const FMapFrame& Frame,
 			{
 				continue;
 			}
-			const FVector OnDeck((EndSign < 0.f ? MinX : MaxX) - EndSign * 2.f, SideSign * EaveOut * 0.5f, (RidgeTop + EaveTop) * 0.5f);
+			// A centimetre proud of the deck's end, so the two never share a plane (which flickers in a merged building).
+			const FVector OnDeck((EndSign < 0.f ? MinX : MaxX) - EndSign * 1.f, SideSign * EaveOut * 0.5f, (RidgeTop + EaveTop) * 0.5f);
 			Kit.Box(Frame, TrimLook, OnDeck - Normal * 12.f, FVector(4.f, SlopeLength, 24.f), FQuat(FVector::ForwardVector, -SideSign * Pitch), EMapCollision::None, EMapCull::Prop);
 		}
 		if (bFlush)

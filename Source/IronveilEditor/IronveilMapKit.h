@@ -224,7 +224,18 @@ public:
 	/** Whether a point (map metres of the current design) lies within Radius metres of a door's or a window's clear space. */
 	bool NearKeepClear(const FVector2D& Metres, double Radius) const;
 
-	/** Creates the instanced components, pickups and spawn points in World. */
+	/**
+	 * Builds what is laid between BeginMerge and EndMerge as one mesh (slice review D6, 2026-12-22: buildings read as
+	 * instanced cubes): the boxes, finishes, cylinders and gable prisms in a walls' look (M_BD_Surface), their edges
+	 * bevelled, and on every vertex the height of the top the rain runs off above it and its height over the ground,
+	 * for the walls' streaks and dirty foot. What collides keeps its boxes, hidden. Saved as Root/SM_<Name>; everything
+	 * else (glass, roofs, furniture, plants) stays instanced.
+	 */
+	void BeginMerge(const FString& Root, const FString& Name);
+	/** Saves the merged mesh (and a plain far version) and starts placing parts one by one again. */
+	void EndMerge();
+
+	/** Creates the instanced components, merged meshes, pickups and spawn points in World. */
 	void Place(UWorld& World) const;
 	int32 NumInstances() const;
 	int32 NumPickups() const { return Pickups.Num(); }
@@ -237,19 +248,50 @@ private:
 		EMapCollision Collision = EMapCollision::Block;
 		EMapCull Cull = EMapCull::Building;
 		bool bCastShadow = true;
+		/** Collision only: the part is drawn in a merged mesh (BeginMerge). */
+		bool bHidden = false;
 		FIntPoint Cell;
 
 		bool operator==(const FGroupKey& Other) const
 		{
-			return Mesh == Other.Mesh && Material == Other.Material && Collision == Other.Collision && Cull == Other.Cull && bCastShadow == Other.bCastShadow && Cell == Other.Cell;
+			return Mesh == Other.Mesh && Material == Other.Material && Collision == Other.Collision && Cull == Other.Cull && bCastShadow == Other.bCastShadow &&
+				bHidden == Other.bHidden && Cell == Other.Cell;
 		}
 		friend uint32 GetTypeHash(const FGroupKey& Key)
 		{
 			return HashCombine(HashCombine(GetTypeHash(Key.Mesh), GetTypeHash(Key.Material)),
-				HashCombine(GetTypeHash(Key.Cell), static_cast<uint32>(Key.Collision) * 31u + static_cast<uint32>(Key.Cull) * 7u + (Key.bCastShadow ? 1u : 0u)));
+				HashCombine(GetTypeHash(Key.Cell), static_cast<uint32>(Key.Collision) * 31u + static_cast<uint32>(Key.Cull) * 7u + (Key.bCastShadow ? 1u : 0u) +
+					(Key.bHidden ? 2u : 0u)));
 		}
 	};
 	void Add(const FGroupKey& Key, const FTransform& Transform);
+	/** Takes a part into the merge under way, if it is one a merged mesh draws; its collision stays as a hidden part. */
+	bool Merge(const FGroupKey& Key, const FTransform& Transform);
+
+	/** A part taken into a merge: its shape (Cube, Cylinder or Prism), material and placing. */
+	struct FMergePiece
+	{
+		EMapMesh Shape = EMapMesh::Cube;
+		UMaterialInterface* Material = nullptr;
+		FTransform Transform;
+	};
+	TArray<FMergePiece> MergePieces;
+	/**
+	 * The world boxes of the parts placed during a merge that it does not draw (a cornice, roof sheets, an arch's
+	 * shell): ledges the rain drips from, and shelter over the walls under them.
+	 */
+	TArray<FBox> MergeOthers;
+	bool bMerging = false;
+	FString MergeRoot;
+	FString MergeName;
+	/** A merged mesh to place: its asset, where its origin stands, its name and how far it is drawn. */
+	struct FMergedMesh
+	{
+		UStaticMesh* Mesh = nullptr;
+		FVector Origin;
+		FString Name;
+	};
+	TArray<FMergedMesh> MergedMeshes;
 
 	struct FPickupPlacement
 	{

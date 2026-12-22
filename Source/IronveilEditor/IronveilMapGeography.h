@@ -178,6 +178,8 @@ public:
 		TFunction<double(const FVector2D&)> Crop;
 		/** How much long grass (0 to 1) grows at a point besides the meadows': along walls, fences and field margins. */
 		TFunction<double(const FVector2D&)> Tall;
+		/** How much of the bare ground (Weights' R) is fallen leaves rather than earth (0 to 1): a wood's floor. */
+		TFunction<double(const FVector2D&)> Litter;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -261,6 +263,8 @@ public:
 	double FlatCropAt(const FVector2D& Metres) const { return FlatCrop ? FlatCrop(Metres) : 0.0; }
 	/** A small map's long grass at a point besides its meadows' (FFlatGround::Tall), 0 where it has none and on the island. */
 	double FlatTallAt(const FVector2D& Metres) const { return FlatTall ? FlatTall(Metres) : 0.0; }
+	/** A small map's leaf litter at a point (FFlatGround::Litter), 0 where it has none and on the island. */
+	double FlatLitterAt(const FVector2D& Metres) const { return FlatLitter ? FlatLitter(Metres) : 0.0; }
 
 	const TArray<FRoad>& GetRoads() const { return Roads; }
 	const TArray<FPath>& GetPaths() const { return Paths; }
@@ -349,6 +353,7 @@ private:
 	TFunction<FLinearColor(const FVector2D&)> FlatWeights;
 	TFunction<double(const FVector2D&)> FlatCrop;
 	TFunction<double(const FVector2D&)> FlatTall;
+	TFunction<double(const FVector2D&)> FlatLitter;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 
@@ -382,9 +387,10 @@ namespace IronveilMapTerrain
 	class UTexture2D* BuildWaterMask(const FIronveilMapGeography& Geography);
 
 	/**
-	 * A small map's ground wear (FineGroundWeights: R dirt, G field) worked out every texel over Area (map metres, its
-	 * larger side), U along world X and V along world Y from Area's world corner, Size texels square, saved as Package:
-	 * the terrain's grid is too coarse for a wall's foot or a footpath (M_BD_TerrainDetail reads it instead).
+	 * A small map's ground wear (FineGroundWeights: R dirt, G field; B its leaf litter, FlatLitterAt) worked out every
+	 * texel over Area (map metres, its larger side), U along world X and V along world Y from Area's world corner, Size
+	 * texels square, saved as Package: the terrain's grid is too coarse for a wall's foot or a footpath
+	 * (M_BD_TerrainDetail reads it instead).
 	 */
 	class UTexture2D* BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& Package);
 }

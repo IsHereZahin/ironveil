@@ -348,6 +348,16 @@ namespace IronveilMapSliceDetail
 	}
 
 	/**
+	 * The woods' glades, 0 to 1: patches 3 to 8 m across over about 15% of the floor where light gets in and grass grows
+	 * on the litter (vegetation review 10, 2026-12-22: the grass patches came from the material's 4 m noise and lay in a
+	 * grid of cobbles). Read by both the wear and the litter, so a glade is grass, not grass under leaves.
+	 */
+	double Glade(const FVector2D& P)
+	{
+		return FMath::SmoothStep(0.68, 0.78, Noise(P / 9.0, 46));
+	}
+
+	/**
 	 * The ground's own wear (R: bare earth): the pasture gate where the tractor turns off the road and through the hedge,
 	 * the bale stand, the yard gate, the allotment's gate, the tower's pen and the wheel-worn pull-off on the junction's
 	 * corner; each broken up by noise so no edge runs straight.
@@ -369,8 +379,9 @@ namespace IronveilMapSliceDetail
 		Worn = FMath::Max(Worn, Patch(FVector2D(737.0, 709.0), FVector2D(4.5, 2.0), 5.0) * 0.45);
 		Worn = FMath::Max(Worn, Patch(FVector2D(Allotment.GetCenter().X, Allotment.Min.Y - 1.5), FVector2D(2.0, 2.5), 4.0) * 0.5);
 		Worn = FMath::Max(Worn, Patch(TowerCenter + FVector2D(-7.0, -2.0), FVector2D(3.0, 3.0), 6.0) * 0.5);
-		// The farmyard trodden between its side gate and the lean-to.
+		// The farmyard trodden between its side gate and the lean-to, and where the car stands.
 		Worn = FMath::Max(Worn, Patch(FVector2D(731.0, 747.5), FVector2D(7.0, 3.0), 4.0) * 0.7);
+		Worn = FMath::Max(Worn, Patch(FVector2D(735.0, 732.5), FVector2D(3.0, 1.8), 3.0) * 0.75);
 		double Dirt = Worn * (0.55 + 0.45 * Broken);
 		// Strong enough that the ground texture's threshold (M_BD_TerrainDetail) shows earth at every foot and along every
 		// path, broken only at its edges (slice review 4, 2026-12-22: at 0.65 and 0.55 they came out a faint tint).
@@ -386,7 +397,8 @@ namespace IronveilMapSliceDetail
 			return FMath::SmoothStep(-3.0, 3.0, Depth) * (0.74 - 0.1 * FMath::SmoothStep(4.0, 12.0, Depth)) * (1.0 - FMath::SmoothStep(70.0, 90.0, Depth));
 		};
 		const double Belt = BeltDepth(P) < 37.0 ? Floor(BeltDepth(P)) : 0.0;
-		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.72 + 0.45 * Noise(P / 6.0, 24)));
+		// Mostly floor, the grass kept to the lighter glades (slice review 9, 2026-12-22: lawn patches all through the woods).
+		Dirt = FMath::Max(Dirt, FMath::Max(Floor(WoodDepth(P)), Belt) * (0.82 + 0.4 * Noise(P / 6.0, 24)) * (1.0 - 0.5 * Glade(P)));
 		// The fallow plot: earth through the straw in rounded patches a few metres across, the noise read turned and in three
 		// octaves (slice review 6, 2026-12-22: two square-on octaves drew worm-like rows from the air).
 		const double Fallow = PlotWeight(P, FallowPlot);
@@ -397,6 +409,20 @@ namespace IronveilMapSliceDetail
 		Dirt = FMath::Max(Dirt, 0.9 * PlotWeight(P, PloughedPlot));
 		const double Field = FMath::Max(FMath::Max3(PlotWeight(P, StubblePlot), PlotWeight(P, EastPlot), EastFieldWeight(P)), 0.85 * Fallow);
 		return FLinearColor(static_cast<float>(Dirt), 0.f, 0.f, static_cast<float>(Field));
+	}
+
+	/**
+	 * How much of the woods' bare floor (Wear) is fallen leaves rather than earth: nearly all of it under the crowns,
+	 * thinning in patches a couple of metres across where the earth shows through, and none on the trodden paths and
+	 * the log track (slice review 9, 2026-12-22: the wood floor read as bare brown earth).
+	 */
+	double Litter(const FVector2D& P)
+	{
+		auto Under = [](double Depth) { return FMath::SmoothStep(-3.0, 2.0, Depth) * (1.0 - FMath::SmoothStep(70.0, 90.0, Depth)); };
+		const double Belt = BeltDepth(P) < 37.0 ? Under(BeltDepth(P)) : 0.0;
+		const double Floor = FMath::Max(Under(WoodDepth(P)), Belt);
+		const double Patches = FMath::SmoothStep(0.3, 0.5, 0.7 * Noise(P / 2.5, 44) + 0.3 * Noise(P / 0.9, 45));
+		return Floor * (0.45 + 0.55 * Patches) * (1.0 - 0.85 * Glade(P)) * (1.0 - FMath::SmoothStep(0.15, 0.45, FMath::Max(PathWear(P), DriveWear(P))));
 	}
 
 	/**
@@ -580,6 +606,18 @@ namespace IronveilMapSliceDetail
 		const double East = ShopCenter.X + ShopWidth / 200.0;
 		Kit.Mesh(EMapMesh::Dumpster, FTransform(FRotator(0.f, 94.f, 0.f), OnGround(Kit, FVector2D(East + 1.8, Front + 2.0))), EMapCollision::Block, EMapCull::Prop);
 		Kit.Mesh(EMapMesh::PalletStack, FTransform(FRotator(0.f, 81.f, 0.f), OnGround(Kit, FVector2D(East + 1.6, Front + 5.6))), EMapCollision::Block, EMapCull::Prop);
+		// A litter bin on the forecourt beside the steps (the shop's own ground, so no free-ground test) and crates along
+		// the east wall past the skip: a shop in use (slice review 9, 2026-12-22: the hamlet's yards bare).
+		const double West = ShopCenter.X - ShopWidth / 200.0;
+		const FVector2D Bin(West + 0.7, Front - 0.9);
+		Kit.Mesh(EMapMesh::LitterBin, FTransform(FRotator(0.f, 180.f, 0.f), OnGround(Kit, Bin)), EMapCollision::Block, EMapCull::Small);
+		Kit.Reserve(Bin, FVector2D(0.35, 0.35), 0.f, 0.3);
+		for (int32 Crate = 0; Crate < 2; ++Crate)
+		{
+			const FVector2D At(East + 1.2, Front + 8.4 + Crate * 0.75);
+			Kit.Mesh(EMapMesh::Crate, FTransform(FRotator(0.f, Crate == 0 ? 6.f : -9.f, 0.f), OnGround(Kit, At)), EMapCollision::Block, EMapCull::Prop);
+			Kit.Reserve(At, FVector2D(0.4, 0.4), 0.f, 0.3);
+		}
 	}
 
 	void Farmhouse(FIronveilMapKit& Kit, FRandomStream& Random)
@@ -631,6 +669,16 @@ namespace IronveilMapSliceDetail
 			{
 				Kit.Mesh(EMapMesh::Hatchback, FTransform(FRotator(0.f, 4.f, 0.f), OnGround(Kit, Parked)), EMapCollision::Block, EMapCull::Prop, Kit.Art.Surface(EMapSurface::CarSilver));
 				Kit.Reserve(Parked, FVector2D(2.2, 1.0), 4.f, 0.5);
+			}
+			// Firewood stacked against the house's east end, by the yard (slice review 9, 2026-12-22: bare yards).
+			for (const double Along : { 0.9, 2.2 })
+			{
+				const FVector2D Woodpile(FarmhouseCenter.X + 6.75, FarmhouseCenter.Y + Along);
+				if (Kit.IsFree(Woodpile, 0.5))
+				{
+					Kit.Mesh(EMapMesh::WoodStack, FTransform(FRotator(0.f, Along > 1.0 ? 2.f : -1.f, 0.f), OnGround(Kit, Woodpile)), EMapCollision::Block, EMapCull::Prop);
+					Kit.Reserve(Woodpile, FVector2D(0.35, 0.65), 0.f, 0.2);
+				}
 			}
 		}
 
@@ -1464,6 +1512,7 @@ FIronveilMapGeography::FFlatGround IronveilMapSlice::Ground()
 	Ground.Weights = &Wear;
 	Ground.Crop = &Crop;
 	Ground.Tall = &EdgeGrass;
+	Ground.Litter = &Litter;
 	return Ground;
 }
 
@@ -1471,10 +1520,21 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 {
 	using namespace IronveilMapSliceDetail;
 	FRandomStream Random(2026);
+	// Each building drawn as one merged mesh, bevelled and weathered from its own shape (slice review D6, 2026-12-22:
+	// the buildings read as instanced cubes).
+	const FString Buildings = FString(SliceArt) / TEXT("Buildings");
+	Kit.BeginMerge(Buildings, TEXT("SL_Shop"));
 	Shop(Kit);
+	Kit.EndMerge();
+	Kit.BeginMerge(Buildings, TEXT("SL_Farmhouse"));
 	Farmhouse(Kit, Random);
+	Kit.EndMerge();
+	Kit.BeginMerge(Buildings, TEXT("SL_Barn"));
 	Barn(Kit);
+	Kit.EndMerge();
+	Kit.BeginMerge(Buildings, TEXT("SL_Shed"));
 	Shed(Kit);
+	Kit.EndMerge();
 	// No car at the barn until there is a farm pickup to park there (slice review 5, 2026-12-22: the hatchback read as a
 	// toy wherever it stood).
 
@@ -1509,7 +1569,9 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	Kit.Mesh(EMapMesh::WaterDrum, FTransform(FRotator(0.f, 0.f, 0.f), OnGround(Kit, HutCenter + FVector2D(5.2, -8.0))), EMapCollision::Block, EMapCull::Prop);
 	Kit.Mesh(EMapMesh::WaterDrum, FTransform(FRotator(0.f, 120.f, 0.f), OnGround(Kit, HutCenter + FVector2D(5.9, -7.3))), EMapCollision::Block, EMapCull::Prop);
 	// The cottage across the road, facing the shop, in its own fenced garden.
+	Kit.BeginMerge(Buildings, TEXT("SL_Cottage"));
 	IronveilMapHouses::Build(Kit, EHouseDesign::Cottage, CottageCenter, YawFacing(FVector2D(0.0, 1.0)), ELootTier::Medium, 318, true);
+	Kit.EndMerge();
 	// The pasture south of the road: a gate in the hedgerow, a stand of round bales and pallets by the far gate, a
 	// burnt-out car pushed off the road into the grass. Cover across the open ground between the road and the belt.
 	IronveilMapBarriers::Run(Kit, ERun::BoardFence, FVector2D(HedgeGateX - 5.5, HedgeY), FVector2D(HedgeGateX - 2.0, HedgeY + 0.3), {}, 308);

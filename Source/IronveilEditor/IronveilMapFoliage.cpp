@@ -608,7 +608,9 @@ namespace
 		// A small map's lawns grow right up to its buildings: its own baked wear already bares the ground where feet go
 		// (vegetation review, Round 7, 2026-12-22: no grass at all within 15 m of any building).
 		const double LawnClear = Geography.IsFlat() ? 1.0 : Terms.PlaceClear;
-		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear * (1.0 - 0.75 * Wood)
+		// No lawn tufts standing on a small map's leaf litter; they keep to its glades (vegetation review 10, 2026-12-22).
+		const double OffLitter = 1.0 - Geography.FlatLitterAt(P);
+		const double Short = Terms.Turf * Terms.ShoreClear * RoadShort * Shade * TrunkClear * (1.0 - 0.75 * Wood) * OffLitter
 			* FMath::Max(FMath::Max(0.85 * Meadow * LawnClear, 0.6 * Bank * HardClear), FMath::Max3(0.5 * PondBank * HardClear, 0.5 * FieldEdge * LawnClear, 0.6 * Terms.Lawn));
 		const double MeadowTall = TrunkClear * Terms.ShoreClear * (1.0 - Terms.Lawn) * (1.0 - Wood) * FMath::Max(
 			Terms.Turf * RoadTall * FMath::Max(FMath::Max3(0.75 * Core * Meadow * Terms.PlaceClear, 0.7 * Bank * Gaps * HardClear, 0.55 * FieldEdge * Terms.PlaceClear),

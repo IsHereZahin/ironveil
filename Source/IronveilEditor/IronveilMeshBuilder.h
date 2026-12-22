@@ -21,6 +21,8 @@ public:
 		FLinearColor Color = FLinearColor::White;
 		/** The direction the texture's U runs along the surface, for normal maps; zero picks any direction. */
 		FVector3f Tangent = FVector3f::ZeroVector;
+		/** Values a material reads from the second UV channel (a merged building's weathering); see SetData. */
+		FVector2f Data = FVector2f::ZeroVector;
 	};
 
 	explicit FIronveilMeshBuilder(int32 SectionCount = 1);
@@ -28,6 +30,8 @@ public:
 	int32 AddVertex(const FVector3f& Position, const FVector3f& Normal, const FLinearColor& Color = FLinearColor::White, const FVector2f& UV = FVector2f::ZeroVector);
 	/** Sets a vertex's tangent (see FVertex::Tangent). */
 	void SetTangent(int32 Vertex, const FVector3f& Tangent);
+	/** Sets a vertex's data (see FVertex::Data); a mesh with any written gets a second UV channel. */
+	void SetData(int32 Vertex, const FVector2f& Data);
 	/** A triangle seen from the side Facing points to (its winding is chosen to match). */
 	void AddTriangle(int32 Section, int32 A, int32 B, int32 C, const FVector3f& Facing);
 	/** A quad A-B-C-D (in order round its edge) seen from Facing. */
@@ -35,6 +39,17 @@ public:
 
 	/** A box with flat faces, HalfSize along its own axes, turned by Rotation about Center. */
 	void AddBox(int32 Section, const FVector3f& Center, const FVector3f& HalfSize, const FQuat4f& Rotation, const FLinearColor& Color);
+	/**
+	 * A box whose edges are cut back by Bevel (a 45-degree strip, its normals turning from one face's to the other's, so
+	 * the edge catches a line of light): the edges whose bits are set in Edges, edge (Along, LowSign, HighSign) at bit
+	 * Along * 4 + (LowSign > 0 ? 2 : 0) + (HighSign > 0 ? 1 : 0), where Along is the axis it runs along and LowSign and
+	 * HighSign the sides of the other two axes, lower axis first (BevelledEdge). Its faces along its own X are cut into
+	 * Segments strips (for data that changes along them). Each vertex's data is DataAt(its position, its normal).
+	 */
+	void AddBevelledBox(int32 Section, const FVector3f& Center, const FVector3f& HalfSize, const FQuat4f& Rotation, float Bevel, uint32 Edges, int32 Segments,
+		const FLinearColor& Color, TFunctionRef<FVector2f(const FVector3f& Position, const FVector3f& Normal)> DataAt);
+	/** AddBevelledBox's bit for the edge along axis Along (0 to 2) on the LowSign side of the lower other axis and the HighSign side of the higher. */
+	static int32 BevelledEdge(int32 Along, float LowSign, float HighSign) { return Along * 4 + (LowSign > 0.f ? 2 : 0) + (HighSign > 0.f ? 1 : 0); }
 
 	/**
 	 * A tube from Base along Axis for Length, Sides round, its radius going from BaseRadius to TopRadius; smooth sides,
@@ -54,6 +69,7 @@ public:
 	void Append(const FIronveilMeshBuilder& Other, const FTransform3f& Transform);
 
 	int32 NumTriangles() const;
+	int32 NumVertices() const { return Vertices.Num(); }
 	FBox3f GetBounds() const;
 	const TArray<FVertex>& GetVertices() const { return Vertices; }
 	/** A section's triangles, three vertex indices each. */
@@ -64,6 +80,7 @@ public:
 private:
 	TArray<FVertex> Vertices;
 	TArray<TArray<int32>> SectionIndices;
+	bool bHasData = false;
 };
 
 /** How a generated mesh collides. */
