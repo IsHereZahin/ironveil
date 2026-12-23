@@ -698,7 +698,8 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	{
 		FLootHUDView LootView = Data.bScoreboardShown ? FLootHUDView() : GatherLootView();
 		LootView.bTouch = TouchWidget != nullptr;
-		LootView.bQuiet = Data.bAiming || ShotQuietLeft > 0.f;
+		LootView.bQuiet = ShotQuietLeft > 0.f;
+		LootView.bAiming = Data.bAiming;
 		LootView.bCovered = Data.bViewCovered;
 		LootLayer->Refresh(LootView, DeltaSeconds);
 		UpdatePickupToasts();
@@ -827,6 +828,7 @@ FMapView AIronveilHUD::GatherMapView() const
 	View.ViewYaw = ViewRotation.Yaw;
 	if (const AIronveilMapInfo* Info = MapInfo.Get())
 	{
+		View.MapName = Info->MapName;
 		if (const FIronveilMapPlace* Place = Info->FindPlaceAt(View.PlayerLocation))
 		{
 			View.PlaceName = Place->Name;
@@ -914,24 +916,33 @@ FLootHUDView AIronveilHUD::GatherLootView() const
 		AIronveilItemPickup* Pickup;
 		float Distance;
 		bool bUseless;
+		bool bHeals;
 	};
+	const UHealthComponent* Health = Character->GetHealth();
+	View.bHurt = Health && Health->GetHealth() < 0.5f * Health->GetMaxHealth();
 	TArray<FCandidate> Candidates;
 	for (TActorIterator<AIronveilItemPickup> It(GetWorld()); It; ++It)
 	{
 		const float Distance = FVector::Dist(It->GetActorLocation(), Feet);
 		if (It->IsAvailable() && It->GetContents().Item && Distance <= ListRange)
 		{
-			Candidates.Add({ *It, Distance, !IronveilItemPresentation::IsUseful(It->GetContents(), *Character) });
+			const UItemDefinition* Item = GetDefault<UItemDefinition>(It->GetContents().Item);
+			Candidates.Add({ *It, Distance, !IronveilItemPresentation::IsUseful(It->GetContents(), *Character),
+				IronveilItemPresentation::GetCategory(*Item) == IronveilItemPresentation::ECategory::Healing });
 		}
 	}
-	// What the player has no use for comes last, whatever its distance. Then nearest first, with what Interact takes at the
-	// head whatever the tie; its row is the one that carries the "E  Take" prompt.
+	// What the player has no use for comes last, whatever its distance, and what heals first while they are badly hurt. Then
+	// nearest first, with what Interact takes at the head whatever the tie; its row carries the "E  Take" prompt.
 	const AIronveilItemPickup* InteractTarget = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Feet, Character->GetInteractRange());
-	Candidates.Sort([InteractTarget](const FCandidate& A, const FCandidate& B)
+	Candidates.Sort([InteractTarget, bHurt = View.bHurt](const FCandidate& A, const FCandidate& B)
 	{
 		if (A.bUseless != B.bUseless)
 		{
 			return B.bUseless;
+		}
+		if (bHurt && A.bHeals != B.bHeals)
+		{
+			return A.bHeals;
 		}
 		if ((A.Pickup == InteractTarget) != (B.Pickup == InteractTarget))
 		{

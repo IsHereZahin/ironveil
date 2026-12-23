@@ -86,7 +86,7 @@ namespace
 	/** A finger landing just outside the drawn disc still counts. */
 	constexpr float TouchHitSlop = 1.12f;
 	/** Under the settings, scoreboard and menu icons, which have no outline. */
-	const FLinearColor BareShadeColor(0.f, 0.f, 0.f, 0.5f);
+	const FLinearColor BareShadeColor(0.f, 0.f, 0.f, 0.28f);
 	constexpr float TouchBadgeSize = 18.f;
 	/** The stick's line at rest, against full strength under a thumb. */
 	constexpr float TouchStickRestOpacity = 0.8f;

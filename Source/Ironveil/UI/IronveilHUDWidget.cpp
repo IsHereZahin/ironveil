@@ -305,7 +305,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	RewardSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 	CenterReward->SetVisibility(ESlateVisibility::Collapsed);
 	// A soft shade behind the words: they often stand on the sky.
-	UOverlay* ShadedBanner = MakeShaded(WidgetTree, Banner, FVector2D(170.f, 44.f), 0.6f);
+	UOverlay* ShadedBanner = MakeShaded(WidgetTree, Banner, FVector2D(260.f, 60.f), 0.36f);
 	CenterBanner = ShadedBanner;
 	AddToCanvas(Content, ShadedBanner, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, CallOutTop));
 	ShadedBanner->SetRenderTransformPivot(FVector2D(0.5f));
@@ -343,7 +343,9 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	KillsCaption = AddUnit(AddStat(IronveilIcons::Kill, NewKillsText, 24.f), LOCTEXT("Kills", "kills"));
 	KillsText = NewKillsText;
 	UTextBlock* NewTimerText = nullptr;
-	MatchTimerGroup = AddStat(IronveilIcons::Timer, NewTimerText, 24.f);
+	UHorizontalBox* TimerStat = AddStat(IronveilIcons::Timer, NewTimerText, 24.f);
+	AddUnit(TimerStat, LOCTEXT("TimeLeft", "left"));
+	MatchTimerGroup = TimerStat;
 	MatchTimerText = NewTimerText;
 	MatchTimerGroup->SetVisibility(ESlateVisibility::Collapsed);
 	AddToCanvas(Content, MatchStats, FAnchors(0.f, 0.f), FVector2D(0.f, 0.f), TopMargin);

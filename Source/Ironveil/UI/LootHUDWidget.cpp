@@ -39,7 +39,7 @@ namespace IronveilLootHUDDetail
 	const FVector2D NearbyPictureBox(84.f, 52.f);
 	constexpr float NearbyGlyphSize = 34.f;
 	constexpr float NearbyEdgeHeight = 2.f;
-	/** The list as the player moves about, and while they aim or shoot. */
+	/** The list as the player moves about, and while they shoot. */
 	constexpr float NearbyOpacity = 0.95f;
 	constexpr float NearbyQuietOpacity = 0.35f;
 	constexpr float NearbyUselessOpacity = 0.7f;
@@ -254,7 +254,7 @@ void ULootHUDWidget::Refresh(const FLootHUDView& View, float DeltaSeconds)
 		ToastSlot->SetAnchors(bTouchLayout ? TouchToastAnchor : DesktopToastAnchor);
 	}
 	UpdateRows(View);
-	ListOpacity = FMath::FInterpTo(ListOpacity, View.bQuiet ? NearbyQuietOpacity : NearbyOpacity, DeltaSeconds, NearbyFadeSpeed);
+	ListOpacity = FMath::FInterpTo(ListOpacity, View.bAiming ? 0.f : (View.bQuiet ? NearbyQuietOpacity : NearbyOpacity), DeltaSeconds, NearbyFadeSpeed);
 	RowBox->SetRenderOpacity(ListOpacity);
 	UpdateToasts(DeltaSeconds);
 	ToastBox->SetVisibility(View.bCovered ? ESlateVisibility::Hidden : ESlateVisibility::HitTestInvisible);
@@ -276,6 +276,16 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 	using namespace IronveilUIStyle;
 	using namespace IronveilLootHUDDetail;
 	bListOpen = bListOpen && View.bTouch && View.Nearby.Num() > ClosedRows;
+	uint32 Listed = View.bHurt ? 1 : 0;
+	for (const FLootRowView& Row : View.Nearby)
+	{
+		Listed += GetTypeHash(Row.Pickup);
+	}
+	if (Listed != ListedItems)
+	{
+		ListedItems = Listed;
+		ListPage = 0;
+	}
 	// A long list turns over a screenful at a time; one that has grown shorter falls back to its last.
 	ListPage = bListOpen ? FMath::Clamp(ListPage, 0, (View.Nearby.Num() - 1) / MaxRows) : 0;
 	const int32 First = ListPage * MaxRows;
@@ -288,7 +298,9 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 		SetTextIfNew(MoreText, bMoreFollow ? FText::Format(LOCTEXT("NearbyMore", "+{0} more"), Following) : LOCTEXT("NearbyFewer", "Show fewer"));
 		SetTextIfNew(MoreArrow, UIronveilUIResources::GetIconText(bMoreFollow ? IronveilIcons::ArrowDown : IronveilIcons::ArrowUp));
 		// A keyboard has nothing to open the list with, so there the line would only be a tease.
-		MoreButton->SetVisibility(View.bTouch && (bListOpen || bMoreFollow) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		MoreButton->SetVisibility(View.bTouch && (bListOpen || bMoreFollow)
+			? (View.bAiming ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Visible)
+			: ESlateVisibility::Collapsed);
 	}
 	for (int32 Index = 0; Index < Rows.Num(); ++Index)
 	{
@@ -320,7 +332,8 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 		const FText Verb = Source.bSwap ? LOCTEXT("Swap", "Swap") : LOCTEXT("Take", "Take");
 		SetTextIfNew(Row.Action.Get(), View.bTouch ? (Source.bSwap ? Verb : FText::GetEmpty()) : (Source.bInteract ? FText::Format(LOCTEXT("ActionKey", "E  {0}"), Verb) : FText::GetEmpty()));
 		Row.Content->SetRenderOpacity(Source.bUseless ? NearbyUselessOpacity : 1.f);
-		Button->SetVisibility(View.bTouch ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
+		// Out of sight while aiming, so out of a thumb's way as well.
+		Button->SetVisibility(View.bTouch && !View.bAiming ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
 	}
 }
 

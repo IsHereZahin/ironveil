@@ -25,6 +25,8 @@ struct FMapView
 	TArray<FVector> Teammates;
 	/** The named place the player is in, if any. */
 	FText PlaceName;
+	/** The whole map's name, for between its places. */
+	FText MapName;
 };
 
 /**

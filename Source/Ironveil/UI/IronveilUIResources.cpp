@@ -243,7 +243,7 @@ namespace
 		case EIronveilUITexture::Glow:
 			return White(FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.2f));
 		case EIronveilUITexture::SoftShade:
-			return White(1.f - FMath::SmoothStep(0.35f, 1.f, Distance));
+			return White(Coverage(Octagon - TouchEdge, Edge));
 		case EIronveilUITexture::RadialVignette:
 			return White(FMath::Pow(FMath::SmoothStep(0.62f, 1.38f, Distance), 1.6f));
 		case EIronveilUITexture::HorizontalFade:

@@ -1,8 +1,8 @@
 """Builds Content/UI/Fonts/GameIcons.ttf: every icon in the game's UI and the letters of its wordmark, drawn here in code.
 
 One line-icon family: a stroke of 2 on a 24-unit grid with round ends and joins, so a button, a list row and a menu
-all speak the same way. Weapons are the exception: solid side-on silhouettes with their parts cut in, because a kill
-feed row is read by the gun's outline. Shapes are added to and cut from a mask in order, the mask's edge is traced and
+all speak the same way. Two exceptions are solid: weapons, side-on silhouettes with their parts cut in, because a kill
+feed row is read by the gun's outline; and the four stances (sprint, jump, crouch, prone), found by shape under a thumb. Shapes are added to and cut from a mask in order, the mask's edge is traced and
 stored as a TrueType glyph at a private-use codepoint from U+F300 up (IronveilIcons in IronveilUIResources.h).
 
 Run from the project folder after changing an icon:  python -P Tools/BuildGameIconFont.py [output folder]
@@ -114,6 +114,16 @@ class Drawing:
         self.ops.append(("line", self.placed(points), w, cut))
         return self
 
+    def limb(self, *joints):
+        """A solid limb through ((x, y), thickness) joints, tapering from one to the next and round at each."""
+        for (point, width) in joints:
+            self.disc(*point, width / 2)
+        for ((x1, y1), w1), ((x2, y2), w2) in zip(joints, joints[1:]):
+            length = math.hypot(x2 - x1, y2 - y1)
+            nx, ny = -(y2 - y1) / length / 2, (x2 - x1) / length / 2
+            self.fill((x1 + nx * w1, y1 + ny * w1), (x2 + nx * w2, y2 + ny * w2), (x2 - nx * w2, y2 - ny * w2), (x1 - nx * w1, y1 - ny * w1))
+        return self
+
     def ring(self, cx, cy, r, w=STROKE, cut=False):
         return self.line(*arc_points(cx, cy, r, 0, 360), w=w, cut=cut)
 
@@ -176,20 +186,30 @@ def scope():
     return d.disc(12, 12, 1.25)
 
 
+def body(d, head, shoulder, hip, *limbs):
+    """A solid figure, thick enough to read under a thumb: the head, the trunk, then each limb's joints from the trunk out."""
+    d.disc(*head, 2.6)
+    d.limb((shoulder, 5.0), (hip, 4.2))
+    for limb in limbs:
+        d.limb(*limb)
+    return d
+
+
 def crouch():
     # Down on one knee: the back knee on the ground, the front shin upright, both hands forward.
-    d = Drawing().ring(13.4, 4.4, HEAD)
-    d.line((12.2, 8.8), (9.4, 14.2)).line((9.4, 14.2), (15.4, 14.8), (15.2, 20.6), (17.6, 20.6))
-    d.line((9.4, 14.2), (8.6, 20.6), (3.6, 20.6)).line((12.0, 9.4), (15.4, 11.4), (19.4, 9.6))
-    return d
+    return body(Drawing(), (13.6, 4.4), (12.0, 9.9), (8.4, 14.8),
+                (((8.4, 14.8), 3.9), ((15.6, 14.2), 3.3), ((15.2, 20.4), 2.6), ((18.2, 20.8), 2.2)),
+                (((8.4, 14.8), 3.9), ((9.2, 20.2), 3.2), ((3.4, 20.8), 2.2)),
+                (((12.4, 9.6), 2.9), ((16.2, 11.2), 2.5), ((20.4, 8.6), 2.1)))
 
 
 def jump():
-    # A leap over the ground: one leg reaching ahead, one kicked back, both arms swinging up.
-    d = Drawing().ring(14.4, 3.6, HEAD)
-    d.line((13.2, 7.8), (11.2, 12.6)).line((11.2, 12.6), (15.8, 13.4), (18.6, 17.2)).line((11.2, 12.6), (8.0, 16.4), (3.6, 15.2))
-    d.line((13.0, 8.2), (17.0, 9.4), (20.2, 6.4)).line((13.0, 8.2), (8.8, 8.8), (6.2, 6.4)).line((7.4, 21.4), (16.6, 21.4))
-    return d
+    # Off the ground: both knees drawn up, both arms thrown high, the ground left well below.
+    return body(Drawing(), (12.6, 3.6), (11.6, 8.6), (10.2, 12.9),
+                (((10.2, 12.9), 3.9), ((16.6, 11.8), 3.2), ((16.4, 16.6), 2.5), ((18.6, 16.9), 2.2)),
+                (((10.2, 12.9), 3.9), ((13.2, 16.2), 3.2), ((8.0, 18.2), 2.3)),
+                (((12.0, 8.0), 2.9), ((16.8, 7.6), 2.5), ((20.2, 3.8), 2.1)),
+                (((11.2, 8.0), 2.9), ((6.6, 7.8), 2.5), ((4.0, 3.8), 2.1))).line((6.0, 22.4), (18.0, 22.4), w=2.2)
 
 
 def reload():
@@ -239,10 +259,13 @@ def armor():
 
 
 def sprint():
-    d = Drawing().ring(15.2, 3.6, HEAD)
-    d.line((13.6, 7.8), (10.6, 13.6)).line((10.6, 13.6), (15.0, 16.0), (13.4, 21.4)).line((10.6, 13.6), (7.6, 18.0), (2.8, 17.6))
-    d.line((13.4, 8.2), (17.2, 11.0), (20.8, 9.0)).line((13.4, 8.2), (8.8, 7.8), (6.4, 11.2))
-    return d
+    # Flat out, leaning into it, the air streaming off behind.
+    d = body(Drawing(), (17.0, 3.8), (14.2, 8.7), (10.8, 13.4),
+             (((10.8, 13.4), 3.9), ((16.6, 15.0), 3.2), ((14.6, 20.6), 2.5), ((17.0, 21.2), 2.2)),
+             (((10.8, 13.4), 3.9), ((8.4, 18.4), 3.2), ((2.8, 19.2), 2.3)),
+             (((14.6, 8.4), 2.9), ((17.8, 11.6), 2.5), ((21.4, 9.0), 2.1)),
+             (((14.0, 8.0), 2.9), ((9.4, 8.4), 2.5), ((7.4, 11.6), 2.1)))
+    return d.line((2.0, 5.4), (7.4, 5.4), w=1.7).line((1.6, 9.6), (4.4, 9.6), w=1.7).line((2.0, 13.8), (5.6, 13.8), w=1.7)
 
 
 def trigger_guard(d, x, y, width=6.0, drop=4.4):
@@ -334,9 +357,10 @@ def kill():
 
 
 def prone():
-    d = Drawing().ring(17.4, 9.8, HEAD)
-    d.line((14.8, 13.4), (8.6, 14.8), (2.6, 15.2)).line((14.8, 13.4), (17.0, 15.8), (21.4, 15.2)).line((2.6, 19.8), (21.4, 19.8))
-    return d
+    # Flat on the ground, up on the elbows.
+    return body(Drawing(), (18.4, 9.4), (14.6, 13.6), (8.8, 15.6),
+                (((8.8, 15.6), 4.0), ((2.8, 16.6), 2.4)),
+                (((15.0, 13.8), 3.0), ((17.2, 17.0), 2.5), ((21.6, 16.2), 2.1))).line((2.4, 20.8), (21.6, 20.8), w=2.2)
 
 
 def grenade():

@@ -32,6 +32,9 @@ namespace
 	/** Over a view of the place only its foot is darkened, for the words that stand there: the view is what the screen shows. */
 	constexpr float LoadingShadeHeight = 640.f;
 	constexpr float LoadingShadeOpacity = 0.88f;
+	/** And its left side, behind the place's name: a white wall there would swallow it. */
+	constexpr float LoadingSideShadeWidth = 1100.f;
+	constexpr float LoadingSideShadeOpacity = 0.8f;
 
 	/**
 	 * A hairline track with a bright segment sweeping along it: the load is under way, with no promise of when it ends
@@ -103,6 +106,9 @@ namespace
 				ShadeBrush.SetResourceObject(UIronveilUIResources::GetTexture(EIronveilUITexture::VerticalFade));
 				ShadeBrush.ImageSize = FVector2D(4.f, LoadingShadeHeight);
 				ShadeBrush.TintColor = FSlateColor(BackdropColor.CopyWithNewOpacity(LoadingShadeOpacity));
+				SideShadeBrush.SetResourceObject(UIronveilUIResources::GetTexture(EIronveilUITexture::HorizontalFade));
+				SideShadeBrush.ImageSize = FVector2D(LoadingSideShadeWidth, 4.f);
+				SideShadeBrush.TintColor = FSlateColor(BackdropColor.CopyWithNewOpacity(LoadingSideShadeOpacity));
 			}
 			else if (Content.Picture)
 			{
@@ -124,7 +130,7 @@ namespace
 				LOCTEXT("TipHoldGrenade", "Hold the grenade button to aim the throw, and let go to throw it."),
 				LOCTEXT("TipCardHolster", "Tap the weapon card in your hands again to put it away and run faster."),
 				LOCTEXT("TipVault", "Run at a low wall or an open window to vault straight through it."),
-				LOCTEXT("TipZone", "The safe zone shrinks as the match goes on. Keep moving with it."),
+				LOCTEXT("TipMed", "A med kit takes seven seconds to use. Get behind cover first."),
 				LOCTEXT("TipProne", "Lie down in tall grass and you are hard to spot from a distance."),
 			};
 			const FText Tip = Tips[FMath::RandHelper(UE_ARRAY_COUNT(Tips))];
@@ -166,6 +172,17 @@ namespace
 					[
 						SNew(SImage)
 						.Image(&ShadeBrush)
+					]
+				]
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Left)
+				[
+					SNew(SBox)
+					.WidthOverride(LoadingSideShadeWidth)
+					.Visibility(ViewVisibility)
+					[
+						SNew(SImage)
+						.Image(&SideShadeBrush)
 					]
 				]
 				+ SOverlay::Slot()
@@ -272,6 +289,7 @@ namespace
 		TStrongObjectPtr<UTexture2D> Picture;
 		FSlateBrush ViewBrush;
 		FSlateBrush ShadeBrush;
+		FSlateBrush SideShadeBrush;
 		FSlateBrush PictureBrush;
 		FSlateBrush FadeBrush;
 		FSlateColorBrush Backdrop = FSlateColorBrush(IronveilUIStyle::BackdropColor);

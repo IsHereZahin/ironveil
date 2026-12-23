@@ -36,15 +36,15 @@ class IRONVEIL_API UMatchRewardsWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	/** Builds the panel at PanelSize (layout units); call once, before it is added. */
-	void Setup(const FVector2D& PanelSize, float PanelGap);
+	/** Builds the panel, at least MinHeight (layout units) high and as wide as it is given; call once, before it is added. */
+	void Setup(float MinHeight, float PanelGap);
 	/** Fills the panel and restarts its reveal. */
 	void SetView(const FMatchRewardsView& View);
 	void Advance(float DeltaSeconds);
 
 private:
 	UWidget* BuildEarnedColumn();
-	UWidget* BuildProgressColumn(float Width);
+	UWidget* BuildProgressColumn();
 	UWidget* BuildLine(const FIronveilRewardLine& Line);
 	/** The badge, bar and texts at ShownXP; passing a level pops the Level Up chip. */
 	void ShowExperience(int32 ShownXP);

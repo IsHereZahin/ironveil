@@ -13,6 +13,7 @@ class UBorder;
 class UButton;
 class UImage;
 class UScaleBox;
+class USizeBox;
 class UTextBlock;
 class UWidget;
 
@@ -254,6 +255,10 @@ private:
 	/** The results' summary: how it went, over the Experience panel. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> SummaryBody;
+
+	/** Sets the summary's width, once the screen's is known. */
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> ResultsBox;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMatchRewardsWidget> RewardsPanel;

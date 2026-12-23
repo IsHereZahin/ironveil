@@ -236,7 +236,6 @@ UWidget* UMatchOverlayWidget::BuildResultsSummary()
 {
 	using namespace IronveilUIStyle;
 
-	const float ResultsWidth = GetResultsWidth();
 	UVerticalBox* Body = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
 	// The place is the headline, larger than anything else on the screen; how it ended beside it, who did it at the right.
@@ -313,13 +312,13 @@ UWidget* UMatchOverlayWidget::BuildResultsSummary()
 	Body->AddChildToVerticalBox(Figures)->SetPadding(FMargin(0.f, 24.f, 0.f, 0.f));
 
 	RewardsPanel = WidgetTree->ConstructWidget<UMatchRewardsWidget>(UMatchRewardsWidget::StaticClass());
-	RewardsPanel->Setup(FVector2D(ResultsWidth, ResultsRewardsHeight), ResultsPanelGap);
+	RewardsPanel->Setup(ResultsRewardsHeight, ResultsPanelGap);
 	Body->AddChildToVerticalBox(RewardsPanel)->SetPadding(FMargin(0.f, ResultsPanelGap, 0.f, 0.f));
 
-	USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	Box->SetWidthOverride(ResultsWidth);
-	Box->SetContent(Body);
-	return Box;
+	ResultsBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	ResultsBox->SetWidthOverride(ResultsMinWidth);
+	ResultsBox->SetContent(Body);
+	return ResultsBox;
 }
 
 UWidget* UMatchOverlayWidget::BuildResultsButtons()
@@ -337,6 +336,13 @@ UWidget* UMatchOverlayWidget::BuildResultsButtons()
 	CentreButtonContent(PlayAgainButton);
 	for (UButton* Button : { ResultsQuitButton.Get(), ResultsMainMenuButton.Get(), ScoreboardButton.Get(), SummaryButton.Get(), PlayAgainButton.Get() })
 	{
+		if (Button != PlayAgainButton)
+		{
+			// They stand on a photograph here: on their usual breath of white a wall or an awning shows through the words.
+			FButtonStyle Solid = Button->GetStyle();
+			Solid.Normal.TintColor = FSlateColor(BackdropColor.CopyWithNewOpacity(0.82f));
+			Button->SetStyle(Solid);
+		}
 		UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button);
 		ButtonSlot->SetVerticalAlignment(VAlign_Center);
 		ButtonSlot->SetPadding(FMargin(ResultsButtonGap * 0.5f, 0.f));
@@ -483,10 +489,11 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 	}
 	if (ResultsDetailText)
 	{
-		ResultsDetailText->SetText(Results.Placement > 0 && Results.ParticipantCount > 0
-			? FText::Format(LOCTEXT("PlacementDetail", "Placed {0} of {1}. {2}"), Results.Placement, Results.ParticipantCount, Detail)
-			: Detail);
+		// The place itself is the headline beside this.
+		ResultsDetailText->SetText(Detail);
 	}
+	// Measured now: the screen's size is not known yet when this is built, before the first frame.
+	ResultsBox->SetWidthOverride(GetResultsWidth());
 	ShownResults = Results;
 	LoadResultsView(Results.View);
 	if (EliminatedByBlock)

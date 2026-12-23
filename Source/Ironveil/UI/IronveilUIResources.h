@@ -32,7 +32,7 @@ enum class EIronveilUITexture : uint8
 	SoftDisc,
 	Ring,
 	Glow,
-	/** A round shade with a full middle and a soft rim, under an icon that has no outline of its own. */
+	/** An even octagon in the buttons' shape, under an icon that has no outline of its own. */
 	SoftShade,
 	RadialVignette,
 	HorizontalFade,

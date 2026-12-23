@@ -41,8 +41,12 @@ struct FLootHUDView
 	bool bCovered = false;
 	/** On a phone the list's rows are tapped; on PC Interact takes the marked one. */
 	bool bTouch = false;
-	/** The player is aiming or shooting: the list steps back so the fight shows through it. */
+	/** The player is shooting: the list steps back so the fight shows through it. */
 	bool bQuiet = false;
+	/** The player looks through a sight: nothing but what they aim at. */
+	bool bAiming = false;
+	/** The player is badly hurt: what heals leads the list. */
+	bool bHurt = false;
 };
 
 /** A pickup notice: what was taken and how many ("+30"), or that it was put on. */
@@ -89,9 +93,9 @@ public:
 
 	/** Rows while the player moves about, and once "+4 more" is tapped: as many as stand clear of the buttons below. */
 	static constexpr int32 ClosedRows = 3;
-	static constexpr int32 MaxRows = 6;
-	/** The most the list ever holds, nearest first: three screenfuls, and picking up brings the rest nearer. */
-	static constexpr int32 MaxListed = MaxRows * 3;
+	static constexpr int32 MaxRows = 5;
+	/** The most the list ever holds, nearest first: four screenfuls, and picking up brings the rest nearer. */
+	static constexpr int32 MaxListed = MaxRows * 4;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -153,6 +157,8 @@ private:
 	/** Which screenful of the open list is up, and whether another follows it. */
 	int32 ListPage = 0;
 	bool bMoreFollow = false;
+	/** What the list held last time, whatever its order: another screenful of a changed list would hide its best. */
+	uint32 ListedItems = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanelSlot> RowBoxSlot;

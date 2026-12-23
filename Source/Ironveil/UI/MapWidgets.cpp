@@ -405,7 +405,7 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 		Dot->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 
-	IronveilUIStyle::SetTextIfNew(PlaceText, View.PlaceName);
+	IronveilUIStyle::SetTextIfNew(PlaceText, View.PlaceName.IsEmpty() ? View.MapName : View.PlaceName);
 	Compass->SetHeading(View.ViewYaw);
 }
 

@@ -40,7 +40,7 @@ namespace
 	constexpr float LobbyRightWidth = 440.f;
 	constexpr float LobbyStartHeight = 112.f;
 	constexpr float LobbyMapTileSize = 96.f;
-	constexpr float LobbyMapCardTileSize = 104.f;
+	constexpr float LobbyMapCardTileSize = 144.f;
 	constexpr float LobbyWordmarkSize = 38.f;
 
 	/** The dark edges under the words, as a share of the screen's width each. */

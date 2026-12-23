@@ -71,31 +71,30 @@ namespace IronveilMatchRewardsDetail
 	}
 }
 
-void UMatchRewardsWidget::Setup(const FVector2D& PanelSize, float PanelGap)
+void UMatchRewardsWidget::Setup(float MinHeight, float PanelGap)
 {
 	using namespace IronveilMatchRewardsDetail;
 	using namespace IronveilUIStyle;
 
 	// Two grounds of one height, side by side: what the match earned, and where that leaves the player.
-	const float PanelWidth = (PanelSize.X - PanelGap) * 0.5f;
 	UHorizontalBox* Page = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	const auto AddPanel = [this, Page, PanelWidth](UWidget* Content, float Gap)
+	const auto AddPanel = [this, Page](UWidget* Content, float Gap)
 	{
 		UBorder* Ground = MakePanel(WidgetTree, EPanelStyle::Card);
 		Ground->SetPadding(PanelInset);
 		Ground->SetVerticalAlignment(VAlign_Top);
 		Ground->SetContent(Content);
-		UHorizontalBoxSlot* GroundSlot = Page->AddChildToHorizontalBox(MakeBox(WidgetTree, Ground, FVector2D(PanelWidth, 0.f)));
+		UHorizontalBoxSlot* GroundSlot = Page->AddChildToHorizontalBox(Ground);
+		GroundSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		GroundSlot->SetVerticalAlignment(VAlign_Fill);
 		GroundSlot->SetPadding(FMargin(Gap, 0.f, 0.f, 0.f));
 	};
 	AddPanel(BuildEarnedColumn(), 0.f);
-	AddPanel(BuildProgressColumn(PanelWidth - PanelInset.GetTotalSpaceAlong<Orient_Horizontal>()), PanelGap);
+	AddPanel(BuildProgressColumn(), PanelGap);
 
 	// A least height, not a fixed one: a day's operations finished in one match add lines.
 	USizeBox* PageBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	PageBox->SetWidthOverride(PanelSize.X);
-	PageBox->SetMinDesiredHeight(PanelSize.Y);
+	PageBox->SetMinDesiredHeight(MinHeight);
 	PageBox->AddChild(Page);
 	WidgetTree->RootWidget = PageBox;
 	SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -131,7 +130,7 @@ UWidget* UMatchRewardsWidget::BuildLine(const FIronveilRewardLine& Line)
 	return MakeBox(WidgetTree, Row, FVector2D(0.f, LineHeight));
 }
 
-UWidget* UMatchRewardsWidget::BuildProgressColumn(float Width)
+UWidget* UMatchRewardsWidget::BuildProgressColumn()
 {
 	using namespace IronveilMatchRewardsDetail;
 	using namespace IronveilUIStyle;
@@ -170,7 +169,7 @@ UWidget* UMatchRewardsWidget::BuildProgressColumn(float Width)
 	LevelBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(LevelBar);
 	LevelBar->SetFillColorAndOpacity(AccentColor);
-	Column->AddChildToVerticalBox(MakeBox(WidgetTree, LevelBar, FVector2D(Width, LevelBarHeight)))->SetPadding(FMargin(0.f, 16.f, 0.f, 0.f));
+	Column->AddChildToVerticalBox(MakeBox(WidgetTree, LevelBar, FVector2D(0.f, LevelBarHeight)))->SetPadding(FMargin(0.f, 16.f, 0.f, 0.f));
 	ToNextText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
 	Column->AddChildToVerticalBox(ToNextText)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 
