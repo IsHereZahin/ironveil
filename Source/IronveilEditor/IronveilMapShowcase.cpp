@@ -37,9 +37,9 @@ namespace IronveilMapShowcaseDetail
 		TEXT("Rocks"), TEXT("Loot"),
 	};
 
-	/** The showcase's ground: flat at this height (world cm), its north-west corner here (map metres). */
+	/** The showcase's ground: flat at this height (world cm), its north-west corner at NorthWest (map metres). */
 	constexpr float GroundHeight = 100.f;
-	const FVector2D Origin(400.0, 1100.0);
+	const FVector2D NorthWest(400.0, 1100.0);
 	/** Between neighbours in a row, the walk in front of a row, and between a walk and the next row (metres). */
 	constexpr double ItemGap = 8.0;
 	constexpr double WalkDepth = 8.0;
@@ -120,6 +120,9 @@ namespace IronveilMapShowcaseDetail
 			{ EMapMesh::TreeBroad3, TEXT("Slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("Small bushy tree") }, { EMapMesh::Mangrove, TEXT("Mangrove") },
 			{ EMapMesh::Mangrove2, TEXT("Two-stemmed mangrove") }, { EMapMesh::Fir, TEXT("Fir") }, { EMapMesh::TallPine, TEXT("Tall pine") },
 			{ EMapMesh::Snag, TEXT("Dead snag") }, { EMapMesh::Bush, TEXT("Low shrub") }, { EMapMesh::Bush2, TEXT("Tall shrub") },
+			{ EMapMesh::TreeBroad4, TEXT("Red maple") }, { EMapMesh::Birch2, TEXT("Second birch") }, { EMapMesh::Thorn2, TEXT("Second thorn tree") },
+			{ EMapMesh::TreeBroad5, TEXT("Old ash") }, { EMapMesh::OldAsh2, TEXT("Second old ash") }, { EMapMesh::Bramble, TEXT("Thorn bush") },
+			{ EMapMesh::MoundRust, TEXT("Low shrub in rust") }, { EMapMesh::VaseRust, TEXT("Tall shrub in rust") }, { EMapMesh::BrambleRust, TEXT("Thorn bush in rust") },
 		};
 		for (const FPlant& Plant : Plants)
 		{
@@ -127,7 +130,8 @@ namespace IronveilMapShowcaseDetail
 			const EMapMesh Kind = Plant.Kind;
 			Out.Add({ TEXT("Trees and plants"), Plant.Name, FVector2D(Crown * 2.0, Crown * 2.0), [Kind](FIronveilMapKit& Kit, const FVector2D& Center)
 			{
-				const bool bSolid = Kind != EMapMesh::Bush && Kind != EMapMesh::Bush2;
+				const bool bSolid = Kind != EMapMesh::Bush && Kind != EMapMesh::Bush2 && Kind != EMapMesh::Bramble && Kind != EMapMesh::MoundRust && Kind != EMapMesh::VaseRust
+					&& Kind != EMapMesh::BrambleRust;
 				Kit.Mesh(Kind, FTransform(FRotator::ZeroRotator, Kit.Geography.GroundAt(Center, -15.f)), bSolid ? EMapCollision::Block : EMapCollision::None,
 					bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
 				if (Kind == EMapMesh::Mangrove || Kind == EMapMesh::Mangrove2)
@@ -294,7 +298,7 @@ IronveilMapShowcase::FPlan IronveilMapShowcase::Lay(const FIronveilShowcaseList&
 	{
 		Sections.AddUnique(Item.Section);
 	}
-	double Top = Origin.Y;
+	double Top = NorthWest.Y;
 	for (int32 SectionIndex = 0; SectionIndex < Sections.Num(); ++SectionIndex)
 	{
 		TArray<int32> Members;
@@ -329,10 +333,10 @@ IronveilMapShowcase::FPlan IronveilMapShowcase::Lay(const FIronveilShowcaseList&
 				Depth = FMath::Max(Depth, Size.Y);
 			}
 			// The first row of each section starts after a header band at its west end.
-			double X = Origin.X + (bFirstRow ? 14.0 : 0.0);
+			double X = NorthWest.X + (bFirstRow ? 14.0 : 0.0);
 			if (bFirstRow)
 			{
-				Plan.Headers.Add({ FBox2D(FVector2D(Origin.X, Top - Depth - WalkDepth), FVector2D(Origin.X + 8.0, Top)), SectionIndex });
+				Plan.Headers.Add({ FBox2D(FVector2D(NorthWest.X, Top - Depth - WalkDepth), FVector2D(NorthWest.X + 8.0, Top)), SectionIndex });
 			}
 			for (const int32 Index : Row)
 			{
@@ -341,21 +345,21 @@ IronveilMapShowcase::FPlan IronveilMapShowcase::Lay(const FIronveilShowcaseList&
 				Plan.Placed.Add({ Index, FVector2D(X + Size.X * 0.5, Top - Depth + Size.Y * 0.5) });
 				X += Size.X + ItemGap;
 			}
-			const FBox2D Walk(FVector2D(Origin.X, Top - Depth - WalkDepth), FVector2D(X, Top - Depth));
+			const FBox2D Walk(FVector2D(NorthWest.X, Top - Depth - WalkDepth), FVector2D(X, Top - Depth));
 			Plan.Walks.Add(Walk);
-			Plan.Bounds += FBox2D(FVector2D(Origin.X, Top - Depth - WalkDepth), FVector2D(X, Top));
+			Plan.Bounds += FBox2D(FVector2D(NorthWest.X, Top - Depth - WalkDepth), FVector2D(X, Top));
 			Top -= Depth + WalkDepth + RowGap;
 			bFirstRow = false;
 		}
 		Top -= RowGap;
 	}
 	// The roads south of the rows, and a patch of each ground cover beside them.
-	const FVector2D RoadsAt(Origin.X + 20.0, Top - RoadsDepth * 0.5);
+	const FVector2D RoadsAt(NorthWest.X + 20.0, Top - RoadsDepth * 0.5);
 	Plan.Ground.Height = GroundHeight;
 	Plan.Ground.Roads = ShowcaseRoads(RoadsAt);
 	UE_LOG(LogIronveilContent, Display, TEXT("Showcase|Roads|%.1f|%.1f|the highway's west end"), RoadsAt.X, RoadsAt.Y);
 	Plan.Ground.Paths = ShowcasePaths(RoadsAt);
-	Plan.Bounds += FBox2D(FVector2D(Origin.X, Top - RoadsDepth), FVector2D(Origin.X + 360.0, Top));
+	Plan.Bounds += FBox2D(FVector2D(NorthWest.X, Top - RoadsDepth), FVector2D(NorthWest.X + 360.0, Top));
 	for (int32 Cover = 0; Cover < 4; ++Cover)
 	{
 		TArray<FVector2D>& Patch = Plan.CoverPatches.AddDefaulted_GetRef();
@@ -367,7 +371,7 @@ IronveilMapShowcase::FPlan IronveilMapShowcase::Lay(const FIronveilShowcaseList&
 	}
 	Plan.Bounds += FBox2D(RoadsAt + FVector2D(360.0, -12.0), RoadsAt + FVector2D(440.0, 12.0));
 	Plan.Bounds = Plan.Bounds.ExpandBy(30.0);
-	Plan.Spawn = Plan.Walks.Num() > 0 ? FVector2D(Origin.X + 4.0, Plan.Walks[0].GetCenter().Y) : Origin;
+	Plan.Spawn = Plan.Walks.Num() > 0 ? FVector2D(NorthWest.X + 4.0, Plan.Walks[0].GetCenter().Y) : NorthWest;
 	return Plan;
 }
 

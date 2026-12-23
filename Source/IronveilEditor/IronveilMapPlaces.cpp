@@ -8,6 +8,7 @@
 #include "IronveilMapCompounds.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
+#include "IronveilMapGround.h"
 #include "IronveilMapHilltops.h"
 #include "IronveilMapHouses.h"
 #include "IronveilMapKit.h"
@@ -4606,6 +4607,11 @@ void IronveilMapPlaces::BuildCrosswalks(FIronveilMapKit& Kit)
 bool IronveilMapPlaces::BuildRoadMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Highway, UMaterialInterface* Local, UMaterialInterface* Track,
 	TArray<IronveilMapTerrain::FTile>& OutMeshes, const FString& PackagePrefix)
 {
+	// A small map with ground of its own has its roads built into it, kerbs, shoulders and ruts included.
+	if (Geography.HasFineLand())
+	{
+		return IronveilMapGround::BuildRoads(Geography, OutMeshes, PackagePrefix);
+	}
 	bool bOk = true;
 	const TArray<FGeo::FRoad>& Roads = Geography.GetRoads();
 	TArray<TArray<FRoadRow>> AllRows;

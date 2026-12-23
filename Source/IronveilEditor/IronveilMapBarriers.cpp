@@ -3,9 +3,11 @@
 #include "Engine/StaticMesh.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
+#include "IronveilMapFittings.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapShowcase.h"
+#include "IronveilMapWallArt.h"
 #include "IronveilMeshBuilder.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of
@@ -230,6 +232,60 @@ namespace IronveilMapBarriersDetail
 		Mesh.AddTube(0, FVector3f(-Half, 0.f, -5.f), FVector3f::UpVector, ChainLinkHeight + 13.f, 3.5f, 3.5f, Sides, Seen(0.85f), true);
 		Mesh.AddTube(0, FVector3f(-Half, 0.f, ChainLinkHeight - 4.f), FVector3f::ForwardVector, ChainLinkLength, 2.f, 2.f, Sides, Seen(0.9f), false);
 		Mesh.AddTube(0, FVector3f(-Half, 1.5f, 8.f), FVector3f::ForwardVector, ChainLinkLength, 0.4f, 0.4f, 3, Seen(0.75f), false);
+		if (bNear)
+		{
+			// A domed cap on the post, a clamp where the rail meets it, and the wire ties that hold the fabric up.
+			Mesh.AddTube(0, FVector3f(-Half, 0.f, ChainLinkHeight + 8.f), FVector3f::UpVector, 2.f, 4.1f, 3.8f, Sides, Seen(0.8f), true);
+			Mesh.AddTube(0, FVector3f(-Half, 0.f, ChainLinkHeight + 10.f), FVector3f::UpVector, 1.8f, 3.8f, 1.6f, Sides, Seen(0.9f), true);
+			for (const float Z : { 8.f, ChainLinkHeight * 0.5f, ChainLinkHeight - 4.f })
+			{
+				Mesh.AddTube(0, FVector3f(-Half, 0.f, Z - 1.6f), FVector3f::UpVector, 3.2f, 4.f, 4.f, Sides, Seen(0.62f), true);
+				Box(Mesh, 0, FVector3f(-Half + 3.2f, -1.f, Z - 1.6f), FVector3f(-Half + 6.f, 2.4f, Z + 1.6f), 0.6f);
+			}
+			for (float X = -Half + 45.f; X < Half - 10.f; X += 52.f)
+			{
+				Mesh.AddTube(0, FVector3f(X, 0.f, ChainLinkHeight - 4.f), FVector3f(0.96f, 0.28f, 0.f), 0.5f, 2.6f, 2.6f, Sides, Seen(0.5f), true);
+			}
+			// The fabric, hung from its ties: dipping between them, bellied between the posts, its foot kicked out and curled
+			// where it has been climbed under.
+			constexpr float Tile = 40.f;
+			constexpr int32 Columns = 14;
+			constexpr int32 Rows = 6;
+			auto Hung = [&](float S, float T)
+			{
+				const float X = FMath::Lerp(-Half + 3.5f, Half, S);
+				const float Dip = 1.6f * FMath::Square(FMath::Sin(UE_PI * (X + Half - 45.f) / 52.f));
+				const float Foot = FMath::Square(1.f - T);
+				const float Curl = Foot * Foot * (3.f + 5.f * FMath::Sin(S * 9.4f + 0.6f));
+				const float Belly = 3.2f * FMath::Sin(UE_PI * S) * FMath::Sin(UE_PI * FMath::Clamp(T * 1.1f, 0.f, 1.f));
+				const float Lift = Foot * Foot * 3.f * (1.f + FMath::Sin(S * 12.5f));
+				return FVector3f(X, 1.5f - Belly - Curl, FMath::Lerp(4.f + Lift, ChainLinkHeight - 3.f - Dip, T));
+			};
+			TArray<int32> Index;
+			for (int32 Row = 0; Row <= Rows; ++Row)
+			{
+				for (int32 Column = 0; Column <= Columns; ++Column)
+				{
+					const float S = static_cast<float>(Column) / Columns;
+					// The rows closer together toward the foot, where it curls.
+					const float T = FMath::Square(static_cast<float>(Row) / Rows) * 0.5f + 0.5f * Row / Rows;
+					const FVector3f At = Hung(S, T);
+					const FVector3f Across = Hung(S + 0.01f, T) - Hung(S - 0.01f, T);
+					const FVector3f Up = Hung(S, T + 0.01f) - Hung(S, T - 0.01f);
+					const FVector3f Facing = FVector3f::CrossProduct(Across, Up).GetSafeNormal();
+					Index.Add(Mesh.AddVertex(At, Facing.Y > 0.f ? -Facing : Facing, FLinearColor::White, FVector2f(At.X / Tile, -At.Z / Tile)));
+				}
+			}
+			for (int32 Row = 0; Row < Rows; ++Row)
+			{
+				for (int32 Column = 0; Column < Columns; ++Column)
+				{
+					const int32 A = Row * (Columns + 1) + Column;
+					Mesh.AddQuad(1, Index[A], Index[A + 1], Index[A + Columns + 2], Index[A + Columns + 1], FVector3f(0.f, -1.f, 0.f));
+				}
+			}
+			return;
+		}
 		// One quad, its UVs at true size (a repeat every 40 cm), drawn on both sides by its two-sided material (which keeps
 		// it showing as a haze far off).
 		constexpr float Tile = 40.f;
@@ -632,30 +688,57 @@ namespace IronveilMapBarriersDetail
 				const float Y1 = FMath::Sqrt(FMath::Max(FMath::Square(R - 0.5f) - FMath::Square(Skirt + 5.f), 0.f)) - 2.f;
 				CorrugatedSkirt(Mesh, 0, X, End, Side > 0.f ? Y0 : -Y1, Side > 0.f ? Y1 : -Y0, Skirt);
 			}
-			// Battens over the sheets' joints, 30 cm apart, each a shade of its own: down the sides above the skirt, and
-			// over the doorway and the window.
-			const float X0 = FMath::Min(X, X + End * 2.f);
-			auto Batten = [&](float Y, float Bottom)
+			// The painted sheets' ribs, one every 20 cm as rolled (screwed to the frame on their crests): down the sides above
+			// the skirt, and over the doorway and the window.
+			auto Rib = [&](float Y, float Bottom)
 			{
-				const float Top = FMath::Sqrt(FMath::Max(R * R - Y * Y, 0.f)) - 6.f;
-				if (Top > Bottom + 10.f)
+				const float Top = FMath::Sqrt(FMath::Max(R * R - FMath::Square(FMath::Abs(Y) + 3.5f), 0.f)) - 4.f;
+				if (Top <= Bottom + 6.f)
 				{
-					Box(Mesh, 1, FVector3f(X0, Y - 3.f, Bottom), FVector3f(X0 + 2.f, Y + 3.f, Top), 0.74f + 0.16f * Hash(FMath::RoundToInt(Y), 59), 0.8f, 60.f);
+					return;
 				}
+				constexpr float Foot = 4.6f;
+				constexpr float Crest = 2.4f;
+				constexpr float Deep = 2.4f;
+				const float Out = X + End * Deep;
+				const FVector3f Sides[] = { FVector3f(End * (Foot - Crest), -Deep, 0.f).GetSafeNormal(), FVector3f(End, 0.f, 0.f), FVector3f(End * (Foot - Crest), Deep, 0.f).GetSafeNormal() };
+				const FVector2f Line[] = { { X, Y - Foot }, { Out, Y - Crest }, { Out, Y + Crest }, { X, Y + Foot } };
+				for (int32 Flank = 0; Flank < 3; ++Flank)
+				{
+					const FVector2f& P = Line[Flank];
+					const FVector2f& Q = Line[Flank + 1];
+					GrimedQuad(Mesh, 1, FVector3f(P.X, P.Y, Bottom), FVector3f(Q.X, Q.Y, Bottom), FVector3f(Q.X, Q.Y, Top), FVector3f(P.X, P.Y, Top), Sides[Flank], Flank == 1 ? 0.92f : 0.86f);
+				}
+				Quad(Mesh, 1, FVector3f(X, Y - Foot, Bottom), FVector3f(X, Y + Foot, Bottom), FVector3f(Out, Y + Crest, Bottom), FVector3f(Out, Y - Crest, Bottom), FVector3f(0.f, 0.f, -1.f), Seen(0.5f));
 			};
-			for (float Y = 120.f; Y < R - 20.f; Y += 30.f)
+			for (float Y = 120.f; Y < R - 10.f; Y += 20.f)
 			{
-				Batten(Y, Skirt + 5.f);
-				Batten(-Y, Skirt + 5.f);
+				Rib(Y, Skirt + 5.f);
+				Rib(-Y, Skirt + 5.f);
 			}
-			for (const float Y : { -75.f, 75.f })
+			for (const float Y : { -80.f, 80.f })
 			{
-				Batten(Y, DoorHeight + 10.f);
+				Rib(Y, DoorHeight + 10.f);
 			}
-			for (const float Y : { -45.f, -15.f, 15.f, 45.f })
+			for (float Y = -60.f; Y < 61.f; Y += 20.f)
 			{
-				Batten(Y, 342.f);
+				Rib(Y, 342.f);
 			}
+			// The angle the end sheets are bolted to, round the arch's rim, a bolt every 40 cm, and a drip flashing over the door.
+			constexpr int32 Bends = 28;
+			for (int32 Step = 0; Step < Bends; ++Step)
+			{
+				const float A0 = UE_PI * Step / Bends;
+				const float A1 = UE_PI * (Step + 1) / Bends;
+				const float Rim = End * (Half + 1.2f);
+				const FVector3f Facing(End, 0.f, 0.f);
+				Quad(Mesh, 0, ArcAt(Rim, R - 7.f, A0), ArcAt(Rim, R + 3.2f, A0), ArcAt(Rim, R + 3.2f, A1), ArcAt(Rim, R - 7.f, A1), Facing, Seen(0.84f));
+				const FVector3f Under = -ArcOut((A0 + A1) * 0.5f);
+				Quad(Mesh, 0, ArcAt(Rim, R - 7.f, A0), ArcAt(X, R - 7.f, A0), ArcAt(X, R - 7.f, A1), ArcAt(Rim, R - 7.f, A1), Under, Seen(0.6f));
+				Mesh.AddTube(0, ArcAt(Rim, R - 3.f, (A0 + A1) * 0.5f), FVector3f(End, 0.f, 0.f), 1.1f, 1.5f, 1.3f, 6, Seen(0.5f));
+			}
+			Box(Mesh, 0, FVector3f(FMath::Min(X, X + End * 9.f), -DoorwayWidth * 0.5f - 16.f, DoorHeight + 10.f), FVector3f(FMath::Max(X, X + End * 9.f), DoorwayWidth * 0.5f + 16.f, DoorHeight + 12.f),
+				0.8f);
 		}
 		for (const float Side : { -1.f, 1.f })
 		{
@@ -685,6 +768,22 @@ namespace IronveilMapBarriersDetail
 			if (bNear)
 			{
 				OpeningFrame(Mesh, 2, End * Half, End, DoorwayWidth * 0.5f, 0.f, DoorHeight, 8.f, 6.f, 0.85f);
+				// The end's film battened to a timber frame: studs, rails and a board along its foot, their ends on the hoop.
+				const float X = End * Half;
+				auto Batten = [&](float Y0, float Y1, float Z0, float Z1)
+				{
+					Box(Mesh, 2, FVector3f(FMath::Min(X, X + End * 3.f), Y0, Z0), FVector3f(FMath::Max(X, X + End * 3.f), Y1, Z1), 0.82f, 0.7f, 40.f);
+				};
+				auto Reach = [R](float Z) { return FMath::Sqrt(FMath::Max(R * R - Z * Z, 0.f)) - 3.f; };
+				Batten(-Reach(DoorHeight + 16.f), Reach(DoorHeight + 16.f), DoorHeight + 8.f, DoorHeight + 16.f);
+				Batten(-4.f, 4.f, DoorHeight + 16.f, R - 5.f);
+				for (const float Side : { -1.f, 1.f })
+				{
+					const float Edge = DoorwayWidth * 0.5f + 8.f;
+					Batten(FMath::Min(Side * Edge, Side * Reach(20.f)), FMath::Max(Side * Edge, Side * Reach(20.f)), 0.f, 20.f);
+					Batten(FMath::Min(Side * Edge, Side * Reach(120.f)), FMath::Max(Side * Edge, Side * Reach(120.f)), 112.f, 120.f);
+					Batten(Side * 190.f - 4.f, Side * 190.f + 4.f, 20.f, Reach(194.f));
+				}
 			}
 		}
 		if (bNear)
@@ -807,6 +906,31 @@ namespace IronveilMapBarriersDetail
 	}
 
 	/** One of the meshes this file saves: how to build it, its materials, when it drops to its far detail, its collision. */
+	/** The hut's sheets as M_BD_Wall wears them: along its length and round its arch, or across and down its ends. */
+	IronveilMapWallArt::FPlace HutPlace(const FIronveilMeshBuilder::FVertex& Vertex, float Radius)
+	{
+		const FVector3f& P = Vertex.Position;
+		IronveilMapWallArt::FPlace Place;
+		const bool bEnd = FMath::Abs(Vertex.Normal.X) > 0.6f;
+		const FVector3f Outward = FVector3f(0.f, P.Y, P.Z).GetSafeNormal();
+		if (bEnd)
+		{
+			Place.UV = FVector2f(P.Y, -P.Z);
+			Place.U = FVector3f::RightVector;
+		}
+		else
+		{
+			// Its crests are half a pitch off the sheeting's own (CorrugatedArch starts in a trough).
+			Place.UV = FVector2f(P.X + 10.f, Radius * FMath::Atan2(P.Y, FMath::Max(P.Z, 0.f)));
+			Place.U = FVector3f::ForwardVector;
+			Place.V = FVector3f(0.f, Outward.Z, -Outward.Y);
+		}
+		const bool bInside = bEnd ? Vertex.Normal.X * P.X < 0.f : FVector3f::DotProduct(Vertex.Normal, Outward) < -0.2f;
+		Place.Below = bInside ? 20000.f : (bEnd ? FMath::Max(Radius - FMath::Abs(P.Z) - 0.2f * FMath::Abs(P.Y), 0.f) + 60.f : 200.f);
+		Place.Above = bInside ? 900.f : FMath::Max(P.Z + 12.f, 0.f);
+		return Place;
+	}
+
 	struct FBarrierMesh
 	{
 		EMapMesh Kind;
@@ -818,6 +942,8 @@ namespace IronveilMapBarriersDetail
 		TArray<FBox3f> Solid;
 		/** With Exact collision, how many of the first sections collide (all when negative). */
 		int32 CollisionSections = -1;
+		/** The arch's radius of a hut finished as the walls are (IronveilMapWallArt); 0 for what keeps the plain looks. */
+		float FinishedRadius = 0.f;
 	};
 
 	// ---------------------------------------------------------------------------------------------------------------
@@ -844,6 +970,203 @@ namespace IronveilMapBarriersDetail
 		// read as standing on the grass); at the ends only a lip, where the door steps come down.
 		Kit.Box(Frame, Floor, FVector(0.f, 0.f, -Plinth * 0.5f), FVector(Length + 30.f, Width + 100.f, Plinth), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
 		return Frame;
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Runs built piece by piece, for a merge (FIronveilMapKit::BeginMerge).
+
+	/** A length of a run between two of its posts: a frame at its middle on the lower ground, and the ground along it. */
+	struct FStretch
+	{
+		FMapFrame Frame;
+		float Half = 100.f;
+		/** The ground at its start and at its end (the frame's Z). */
+		float From = 0.f;
+		float To = 0.f;
+		/** Whether the run stops at its end: a post closes it. */
+		bool bClose = false;
+
+		float GroundAt(float X) const { return FMath::Lerp(From, To, (X + Half) / (2.f * Half)); }
+		FQuat Slope() const { return FRotator(FMath::RadiansToDegrees(FMath::Atan2(To - From, 2.f * Half)), 0.f, 0.f).Quaternion(); }
+	};
+
+	/** A sawn post in the ground, leaning a little, its top cut to a slope that sheds the rain. */
+	void SetPost(FIronveilMapKit& Kit, const FStretch& S, float X, float Y, float Top, float Thick, EMapSurface Look, FRandomStream& Random)
+	{
+		const float Ground = S.GroundAt(X);
+		const FQuat Lean = FRotator(Random.FRandRange(-1.3f, 1.3f), 0.f, Random.FRandRange(-1.1f, 1.1f)).Quaternion();
+		const FVector Foot(X, Y, Ground - 30.f);
+		Kit.Box(S.Frame, Look, Foot + Lean.RotateVector(FVector(0.f, 0.f, (Top + 30.f) * 0.5f)), FVector(Thick, Thick, Top + 30.f), Lean, EMapCollision::None, EMapCull::Prop);
+		Kit.Box(S.Frame, Look, Foot + Lean.RotateVector(FVector(0.f, 0.f, Top + 30.f)), FVector(Thick - 1.f, Thick - 0.6f, 2.4f), Lean * FQuat(FVector::ForwardVector, 0.24f), EMapCollision::None,
+			EMapCull::Prop);
+	}
+
+	/**
+	 * A length of board fence nailed up by hand: two rails on the posts' faces following the ground, and upright boards of
+	 * all widths over them, each with its own lean, foot and height; the odd one gone, snapped off or hanging by a nail.
+	 * Solid between the gaps.
+	 */
+	void LayBoards(FIronveilMapKit& Kit, const FStretch& S, FRandomStream& Random)
+	{
+		const EMapSurface Look = EMapSurface::BoardGrey;
+		SetPost(Kit, S, -S.Half + 5.f, 9.3f, BoardFenceHeight + Random.FRandRange(-2.f, 5.f), 9.5f, Look, Random);
+		if (S.bClose)
+		{
+			SetPost(Kit, S, S.Half - 5.f, 9.3f, BoardFenceHeight + Random.FRandRange(-2.f, 5.f), 9.5f, Look, Random);
+		}
+		const FQuat Slope = S.Slope();
+		for (const float Up : { 34.f, 106.f })
+		{
+			const FQuat Sag = Slope * FRotator(Random.FRandRange(-0.5f, 0.5f), 0.f, 0.f).Quaternion();
+			Kit.Box(S.Frame, Look, FVector(0.f, 2.9f, S.GroundAt(0.f) + Up + Random.FRandRange(-1.5f, 1.5f)), FVector(S.Half * 2.f + 2.f, 3.8f, 8.6f), Sag, EMapCollision::None, EMapCull::Prop);
+		}
+		float SolidFrom = -S.Half;
+		auto Close = [&](float X)
+		{
+			if (X - SolidFrom > 4.f)
+			{
+				const float Middle = (SolidFrom + X) * 0.5f;
+				Kit.Solid(S.Frame, FVector(Middle, 4.f, S.GroundAt(Middle) + BoardFenceHeight * 0.5f), FVector(X - SolidFrom, 11.f, BoardFenceHeight));
+			}
+		};
+		for (float X = -S.Half + 0.6f; X < S.Half - 4.f;)
+		{
+			const float Width = FMath::Min(Random.FRandRange(11.5f, 15.5f), S.Half - X);
+			const float Middle = X + Width * 0.5f;
+			const float Fate = Random.FRand();
+			const float Foot = Random.FRandRange(2.f, 7.f);
+			float Top = BoardFenceHeight + Random.FRandRange(-3.5f, 1.5f);
+			float Lean = Random.FRandRange(-0.8f, 0.8f);
+			const float Off = Random.FRandRange(-0.4f, 0.2f);
+			if (Fate < 0.035f)
+			{
+				// Gone: seen and shot through.
+				Close(X);
+				SolidFrom = X + Width;
+			}
+			else
+			{
+				if (Fate < 0.06f)
+				{
+					Top = Random.FRandRange(48.f, 92.f);
+				}
+				else if (Fate < 0.085f)
+				{
+					Lean = Random.FRandRange(3.5f, 6.5f) * (Fate < 0.07f ? -1.f : 1.f);
+				}
+				const float Ground = S.GroundAt(Middle);
+				Kit.Box(S.Frame, Look, FVector(Middle, Off, Ground + (Foot + Top) * 0.5f), FVector(Width, 2.f, Top - Foot), FRotator(Lean, 0.f, 0.f).Quaternion(), EMapCollision::None, EMapCull::Prop);
+			}
+			X += Width + Random.FRandRange(0.5f, 1.9f);
+		}
+		Close(S.Half);
+	}
+
+	/**
+	 * A length of rendered garden wall: a plinth a hand's breadth proud, the wall, coping stones laid end to end with a
+	 * weathered top, and a pier at its start (and where the run stops) on a base, under a stepped cap.
+	 */
+	void LayGardenWall(FIronveilMapKit& Kit, const FStretch& S, FRandomStream& Random)
+	{
+		constexpr float Thick = 22.f;
+		constexpr float Plinth = 24.f;
+		constexpr float Coping = 5.5f;
+		constexpr float Pier = 36.f;
+		constexpr float WallTop = GardenWallHeight - Coping - 2.f;
+		const float Length = S.Half * 2.f;
+		auto Part = [&](EMapSurface Look, const FVector& Center, const FVector& Size, const FQuat& Turn = FQuat::Identity)
+		{
+			Kit.Box(S.Frame, Look, Center, Size, Turn, EMapCollision::None, EMapCull::Prop);
+		};
+		Part(EMapSurface::RenderGrey, FVector(0.f, 0.f, (Plinth - 30.f) * 0.5f), FVector(Length, Thick + 6.f, Plinth + 30.f));
+		Part(EMapSurface::RenderGrey, FVector(0.f, 0.f, Plinth + 0.7f), FVector(Length, Thick + 2.6f, 1.6f));
+		Part(EMapSurface::PlasterCream, FVector(0.f, 0.f, (Plinth + WallTop) * 0.5f), FVector(Length, Thick, WallTop - Plinth));
+		Kit.Solid(S.Frame, FVector(0.f, 0.f, (GardenWallHeight - 30.f) * 0.5f), FVector(Length, Thick + 4.f, GardenWallHeight + 30.f));
+		const float From = -S.Half + Pier;
+		const float To = S.bClose ? S.Half - Pier : S.Half;
+		const int32 Stones = FMath::Max(1, FMath::RoundToInt((To - From) / 61.f));
+		const float Stone = (To - From) / Stones;
+		for (int32 Index = 0; Index < Stones; ++Index)
+		{
+			// The odd stone knocked off.
+			if (Random.FRand() < 0.03f)
+			{
+				continue;
+			}
+			const FVector At(From + (Index + 0.5f) * Stone, Random.FRandRange(-0.5f, 0.5f), WallTop + Coping * 0.5f + Random.FRandRange(-0.1f, 0.5f));
+			const FQuat Turn = FRotator(Random.FRandRange(-0.25f, 0.25f), Random.FRandRange(-0.4f, 0.4f), Random.FRandRange(-0.4f, 0.4f)).Quaternion();
+			Part(EMapSurface::Concrete, At, FVector(Stone - 0.7f, Thick + 10.f, Coping), Turn);
+			Part(EMapSurface::Concrete, At + FVector(0.f, 0.f, Coping * 0.5f + 0.9f), FVector(Stone - 0.7f, Thick - 5.f, 2.2f), Turn);
+		}
+		for (const float Side : { -1.f, 1.f })
+		{
+			if (Side > 0.f && !S.bClose)
+			{
+				continue;
+			}
+			const float X = Side * (S.Half - Pier * 0.5f);
+			constexpr float Head = GardenWallHeight + 14.f;
+			Part(EMapSurface::RenderGrey, FVector(X, 0.f, (Plinth + 2.f - 30.f) * 0.5f), FVector(Pier + 6.f, Pier + 6.f, Plinth + 32.f));
+			Part(EMapSurface::PlasterCream, FVector(X, 0.f, (Plinth + Head) * 0.5f), FVector(Pier, Pier, Head - Plinth));
+			Part(EMapSurface::Concrete, FVector(X, 0.f, Head + 2.8f), FVector(Pier + 11.f, Pier + 11.f, 5.6f));
+			Part(EMapSurface::Concrete, FVector(X, 0.f, Head + 6.8f), FVector(Pier - 1.f, Pier - 1.f, 2.6f));
+			Part(EMapSurface::Concrete, FVector(X, 0.f, Head + 9.f), FVector(Pier - 16.f, Pier - 16.f, 2.2f));
+			Kit.Solid(S.Frame, FVector(X, 0.f, (Head - 24.f) * 0.5f), FVector(Pier + 4.f, Pier + 4.f, Head + 36.f));
+		}
+	}
+
+	/** A board fence or a garden wall from A along Along, its openings exactly where and as wide as they are asked for, a post either side of each. */
+	void FinishedRun(FIronveilMapKit& Kit, ERun Kind, const FVector2D& A, const FVector2D& Along, double Length, float Yaw, TArray<FGap> Gaps, FRandomStream& Random, float MissingChance)
+	{
+		Gaps.Sort([](const FGap& P, const FGap& Q) { return P.At < Q.At; });
+		TArray<FVector2D> Spans;
+		double Cursor = 0.0;
+		for (const FGap& Gap : Gaps)
+		{
+			if (Gap.At - Gap.Width * 0.5 > Cursor + 0.3)
+			{
+				Spans.Add(FVector2D(Cursor, Gap.At - Gap.Width * 0.5));
+			}
+			Cursor = FMath::Max(Cursor, Gap.At + Gap.Width * 0.5);
+		}
+		if (Length > Cursor + 0.3)
+		{
+			Spans.Add(FVector2D(Cursor, Length));
+		}
+		const double Piece = (Kind == ERun::GardenWall ? GardenWallLength : BoardFenceLength) / 100.0;
+		for (const FVector2D& Span : Spans)
+		{
+			const int32 Count = FMath::Max(1, FMath::RoundToInt((Span.Y - Span.X) / Piece));
+			const double Step = (Span.Y - Span.X) / Count;
+			TArray<bool> Open;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const bool bMissing = MissingChance > 0.f && Random.FRand() < MissingChance;
+				Open.Add(bMissing || Kit.Geography.RoadDistance(A + Along * (Span.X + (Index + 0.5) * Step)) < 1.0);
+			}
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				if (Open[Index])
+				{
+					continue;
+				}
+				const FVector2D Start = A + Along * (Span.X + Index * Step);
+				const FVector2D End = A + Along * (Span.X + (Index + 1) * Step);
+				const float From = Kit.Geography.HeightAt(Start);
+				const float To = Kit.Geography.HeightAt(End);
+				const float Ground = FMath::Min(From, To) - 3.f;
+				const FVector2D World = FGeo::ToWorld2D((Start + End) * 0.5);
+				const FStretch Stretch{ FMapFrame(FVector(World.X, World.Y, Ground), Yaw), static_cast<float>(Step * 50.0), From - Ground, To - Ground, Index + 1 == Count || Open[Index + 1] };
+				if (Kind == ERun::GardenWall)
+				{
+					LayGardenWall(Kit, Stretch, Random);
+				}
+				else
+				{
+					LayBoards(Kit, Stretch, Random);
+				}
+			}
+		}
 	}
 
 	/** Steps down from a doorway at each end of a hut (local +-X) to the ground, and a walk route in through each. */
@@ -882,8 +1205,8 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 		  EIronveilMeshCollision::Simple,
 		  { FBox3f(FVector3f(-Barrier, -30.5f, 0.f), FVector3f(Barrier, 30.5f, 30.f)), FBox3f(FVector3f(-Barrier, -15.5f, 30.f), FVector3f(Barrier, 15.5f, 81.f)) } },
 		{ EMapMesh::ArchHut, TEXT("SM_BD_ArchHut"), BuildArchHut,
-		  { Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::CladOlive), Out.Surface(EMapSurface::Window), Out.Surface(EMapSurface::ConcreteDark) }, 0.25f,
-		  EIronveilMeshCollision::Exact, {} },
+		  { IronveilMapWallArt::Sheeting(EMapSurface::Galvanised), IronveilMapWallArt::Sheeting(EMapSurface::CladOlive), IronveilMapWallArt::Pane(),
+			IronveilMapWallArt::Fitted(Out, EMapSurface::ConcreteDark) }, 0.25f, EIronveilMeshCollision::Exact, {}, -1, ArchHutRadius },
 		{ EMapMesh::PowerPole, TEXT("SM_BD_PowerPole"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPole(Mesh, bNear, false); },
 		  { Out.Surface(EMapSurface::Precast), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal) }, 0.04f, EIronveilMeshCollision::Simple, {} },
 		{ EMapMesh::PowerPoleTransformer, TEXT("SM_BD_PowerPoleTransformer"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPole(Mesh, bNear, true); },
@@ -901,6 +1224,12 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 		Part.Build(Near, true);
 		FIronveilMeshBuilder Far(Sections);
 		Part.Build(Far, false);
+		if (Part.FinishedRadius > 0.f)
+		{
+			auto Place = [&Part](const FIronveilMeshBuilder::FVertex& Vertex) { return HutPlace(Vertex, Part.FinishedRadius); };
+			Near = IronveilMapWallArt::Dressed(Near, Sections, Place);
+			Far = IronveilMapWallArt::Dressed(Far, Sections, Place);
+		}
 		FIronveilMeshCollisionShapes Shapes;
 		Shapes.Boxes = Part.Solid;
 		if (Part.Kind == EMapMesh::PowerPole || Part.Kind == EMapMesh::PowerPoleTransformer)
@@ -946,15 +1275,20 @@ void IronveilMapBarriers::Run(FIronveilMapKit& Kit, ERun Kind, const FVector2D& 
 	const int32 Count = FMath::Max(1, FMath::RoundToInt(Length * 100.0 / Piece));
 	const double Step = Length / Count;
 	const float Stretch = static_cast<float>(Step * 100.0) / Piece;
+	const bool bFinished = Kit.IsMerging() && (Kind == ERun::BoardFence || Kind == ERun::GardenWall);
+	if (bFinished)
+	{
+		FinishedRun(Kit, Kind, A, Along, Length, Yaw, Gaps, Random, MissingChance);
+	}
 	TArray<bool> Open;
-	for (int32 Index = 0; Index < Count; ++Index)
+	for (int32 Index = 0; Index < Count && !bFinished; ++Index)
 	{
 		const double Mid = (Index + 0.5) * Step;
 		const bool bGap = Gaps.ContainsByPredicate([Mid](const FGap& Gap) { return Gap.Width > 0.0 && FMath::Abs(Mid - Gap.At) < Gap.Width * 0.5; });
 		const bool bMissing = MissingChance > 0.f && Random.FRand() < MissingChance;
 		Open.Add(bGap || bMissing || Kit.Geography.RoadDistance(A + Along * Mid) < 1.0);
 	}
-	for (int32 Index = 0; Index < Count; ++Index)
+	for (int32 Index = 0; Index < Open.Num(); ++Index)
 	{
 		if (Open[Index])
 		{
@@ -999,6 +1333,20 @@ void IronveilMapBarriers::Run(FIronveilMapKit& Kit, ERun Kind, const FVector2D& 
 			{
 				Kit.Cylinder(EMapSurface::Galvanised, Frame.World(FVector(HalfSpan, 0.f, (ChainLinkHeight + 3.f) * 0.5f)), 7.f, ChainLinkHeight + 13.f, Frame.Rotation(),
 					EMapCollision::Block, EMapCull::Prop);
+			}
+			if (Kit.IsMerging())
+			{
+				// Each post in its own pat of concrete, standing a little out of the ground.
+				for (const float Side : { -1.f, 1.f })
+				{
+					if (Side < 0.f || bClose)
+					{
+						const FVector2D At = Side < 0.f ? Start : End;
+						Kit.Cylinder(EMapSurface::Concrete, Frame.World(FVector(Side * HalfSpan, 0.f, Kit.Geography.HeightAt(At) - Ground - 12.f + Random.FRandRange(-1.f, 1.5f))),
+							Random.FRandRange(23.f, 29.f), 30.f, Frame.Rotation(FRotator(Random.FRandRange(-3.f, 3.f), 0.f, Random.FRandRange(-3.f, 3.f)).Quaternion()), EMapCollision::None,
+							EMapCull::Prop);
+					}
+				}
 			}
 			break;
 		case ERun::JerseyBarriers:
@@ -1045,6 +1393,68 @@ void IronveilMapBarriers::Run(FIronveilMapKit& Kit, ERun Kind, const FVector2D& 
 	Kit.Reserve((A + B) * 0.5, FVector2D(Length * 0.5, Kind == ERun::JerseyBarriers ? 0.4 : 0.3), Yaw, 1.5);
 }
 
+void IronveilMapBarriers::GardenGate(FIronveilMapKit& Kit, const FVector2D& Hinge, float Yaw, float Width, EMapSurface Look)
+{
+	const FVector2D World = FIronveilMapGeography::ToWorld2D(Hinge);
+	const FMapFrame Frame(FVector(World.X, World.Y, Kit.Geography.HeightAt(Hinge) + 5.f), Yaw);
+	auto Part = [&](EMapSurface Of, const FVector& Center, const FVector& Size, const FQuat& Turn = FQuat::Identity)
+	{
+		Kit.Box(Frame, Of, Center, Size, Turn, EMapCollision::None, EMapCull::Prop);
+	};
+	constexpr float Height = 98.f;
+	const int32 Boards = FMath::Max(3, FMath::RoundToInt(Width / 12.f));
+	const float Board = Width / Boards;
+	for (int32 Index = 0; Index < Boards; ++Index)
+	{
+		// Its top sweeps down to the middle and up again to the latch.
+		const float Across = (Index + 0.5f) / Boards * 2.f - 1.f;
+		const float Top = Height - 9.f * (1.f - Across * Across);
+		Part(Look, FVector((Index + 0.5f) * Board, 0.f, Top * 0.5f), FVector(Board - 0.9f, 2.f, Top));
+	}
+	for (const float Z : { 16.f, Height - 24.f })
+	{
+		Part(Look, FVector(Width * 0.5f, 2.6f, Z), FVector(Width - 3.f, 3.2f, 9.f));
+		Part(EMapSurface::RustDark, FVector(Width * 0.27f, -1.5f, Z), FVector(Width * 0.52f, 0.7f, 3.6f));
+		Kit.Cylinder(EMapSurface::RustDark, Frame.World(FVector(-1.f, -0.6f, Z)), 2.8f, 7.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
+	}
+	const FVector Low(6.f, 2.6f, 20.f);
+	const FVector High(Width - 6.f, 2.6f, Height - 28.f);
+	Part(Look, (Low + High) * 0.5f, FVector((High - Low).Size(), 3.f, 8.f), FRotationMatrix::MakeFromX(High - Low).ToQuat());
+	Part(EMapSurface::RustDark, FVector(Width - 7.f, -1.6f, Height - 24.f), FVector(16.f, 1.f, 2.6f));
+	Kit.Solid(Frame, FVector(Width * 0.5f, 1.f, Height * 0.5f), FVector(Width, 6.f, Height));
+}
+
+void IronveilMapBarriers::FieldGate(FIronveilMapKit& Kit, const FVector2D& Hinge, float Yaw, float Width)
+{
+	const FVector2D World = FIronveilMapGeography::ToWorld2D(Hinge);
+	const FMapFrame Frame(FVector(World.X, World.Y, Kit.Geography.HeightAt(Hinge)), Yaw);
+	auto Tube = [&](EMapSurface Look, const FVector& From, const FVector& To, float Diameter)
+	{
+		Kit.Cylinder(Look, Frame.World((From + To) * 0.5f), Diameter, static_cast<float>((To - From).Size()), Frame.Rotation(FRotationMatrix::MakeFromZ(To - From).ToQuat()), EMapCollision::None,
+			EMapCull::Prop);
+	};
+	// The hanging post, stout and weathered, the gate's hooks on it.
+	Kit.Box(Frame, EMapSurface::WoodDark, FVector(-12.f, 0.f, 52.f), FVector(17.f, 17.f, 185.f), FRotator(0.f, 4.f, 0.7f).Quaternion(), EMapCollision::Block, EMapCull::Prop);
+	constexpr float Low = 20.f;
+	constexpr float High = 114.f;
+	for (const float X : { 2.f, Width - 2.f })
+	{
+		Tube(EMapSurface::Galvanised, FVector(X, 0.f, Low - 2.f), FVector(X, 0.f, High + 2.f), 4.8f);
+	}
+	for (const float Z : { Low, 38.f, 58.f, 82.f, High })
+	{
+		Tube(EMapSurface::Galvanised, FVector(2.f, 0.f, Z), FVector(Width - 2.f, 0.f, Z), Z == High || Z == Low ? 4.4f : 3.4f);
+	}
+	Tube(EMapSurface::Galvanised, FVector(Width * 0.5f, 2.f, Low), FVector(Width * 0.5f, 2.f, High), 3.2f);
+	Tube(EMapSurface::Galvanised, FVector(4.f, 2.f, Low), FVector(Width * 0.5f, 2.f, High), 3.2f);
+	Tube(EMapSurface::Galvanised, FVector(Width - 4.f, 2.f, Low), FVector(Width * 0.5f, 2.f, High), 3.2f);
+	for (const float Z : { Low + 6.f, High - 6.f })
+	{
+		Kit.Box(Frame, EMapSurface::RustDark, FVector(-4.f, 0.f, Z), FVector(14.f, 2.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+	}
+	Kit.Box(Frame, EMapSurface::Metal, FVector(Width * 0.5f, 0.f, 62.f), FVector(Width, 6.f, 110.f), FQuat::Identity, EMapCollision::Railing, EMapCull::Prop);
+}
+
 void IronveilMapBarriers::ArchHut(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed)
 {
 	using namespace IronveilMapBarriersDetail;
@@ -1063,7 +1473,40 @@ void IronveilMapBarriers::ArchHut(FIronveilMapKit& Kit, const FVector2D& Center,
 		{
 			const FMapFrame Hinge = Frame.Child(FVector(End * (Half + 4.f), Leaf * 90.f, 0.f), Leaf * 90.f);
 			Kit.Mesh(EMapMesh::DoorPlank, FTransform(Hinge.Rotation(), Hinge.World(FVector::ZeroVector), FVector(1.2f, 1.f, 0.96f)), EMapCollision::None, EMapCull::Prop,
-				Kit.Art.Surface(EMapSurface::Galvanised));
+				IronveilMapWallArt::Fitted(Kit.Art, EMapSurface::Galvanised));
+		}
+		if (Kit.IsMerging())
+		{
+			// A lamp over the doorway, the supply's box and its conduit beside it.
+			IronveilMapFittings::FFace Wall;
+			Wall.In = Frame.Child(FVector::ZeroVector, 90.f);
+			Wall.FaceY = -End * (Half - 4.f);
+			Wall.Outward = -End;
+			IronveilMapFittings::BulkheadLamp(Kit, Wall, 0.f, 258.f);
+			if (End > 0.f)
+			{
+				IronveilMapFittings::MeterBox(Kit, Wall, 215.f, 128.f);
+				IronveilMapFittings::Pipe(Kit, Wall, EMapSurface::Galvanised, 215.f, 170.f, 262.f, 3.f);
+			}
+			else
+			{
+				IronveilMapFittings::Louvre(Kit, Wall, -190.f, 170.f, 60.f, 44.f, EMapSurface::Galvanised);
+			}
+		}
+	}
+	if (Kit.IsMerging())
+	{
+		// A stove's flue out through the arch, its collar and cowl, and a pair of ridge vents.
+		const FVector Flue(-330.f, -150.f, 0.f);
+		const float Shell = FMath::Sqrt(R * R - Flue.Y * Flue.Y);
+		Kit.Cylinder(EMapSurface::RustDark, Frame.World(Flue + FVector(0.f, 0.f, Shell + 28.f)), 17.f, 130.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
+		Kit.Cylinder(EMapSurface::Galvanised, Frame.World(Flue + FVector(0.f, 0.f, Shell + 5.f)), 34.f, 12.f, Frame.Rotation(FQuat(FVector::ForwardVector, 0.4f)), EMapCollision::None,
+			EMapCull::Prop);
+		Kit.Cylinder(EMapSurface::RustDark, Frame.World(Flue + FVector(0.f, 0.f, Shell + 100.f)), 28.f, 3.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
+		for (const float X : { -120.f, 220.f })
+		{
+			Kit.Cylinder(EMapSurface::Galvanised, Frame.World(FVector(X, 0.f, R + 10.f)), 30.f, 26.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
+			Kit.Cylinder(EMapSurface::Galvanised, Frame.World(FVector(X, 0.f, R + 29.f)), 46.f, 14.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
 		}
 	}
 	// Inside, under the arch where it is still high enough: shelving down one side, crates and a bench down the other.
@@ -1086,11 +1529,47 @@ void IronveilMapBarriers::Greenhouse(FIronveilMapKit& Kit, const FVector2D& Cent
 	Kit.Mesh(EMapMesh::Greenhouse, FTransform(Frame.Rotation(), Frame.World(FVector::ZeroVector)), EMapCollision::Block, EMapCull::Building, nullptr, false);
 	UE_LOG(LogIronveilContent, Display, TEXT("Barriers|Greenhouse|%.1f|%.1f"), Center.X, Center.Y);
 	HutDoors(Kit, Frame, FString::Printf(TEXT("Greenhouse (%.0f, %.0f)"), Center.X, Center.Y), GreenhouseLength, 160.f);
+	if (Kit.IsMerging())
+	{
+		// Boards on stakes hold in the raised earth the tunnel stands on.
+		constexpr float KerbX = GreenhouseLength * 0.5f + 17.5f;
+		constexpr float KerbY = R + 52.5f;
+		for (const float Side : { -1.f, 1.f })
+		{
+			for (int32 Course = 0; Course < 3; ++Course)
+			{
+				const float Z = -6.f - Course * 19.5f;
+				const float Out = Random.FRandRange(-0.6f, 0.6f);
+				Kit.Box(Frame, EMapSurface::BoardGrey, FVector(0.f, Side * (KerbY + Out), Z), FVector(2.f * KerbX + 10.f, 5.f, 18.8f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+				Kit.Box(Frame, EMapSurface::BoardGrey, FVector(Side * (KerbX + Out), 0.f, Z), FVector(5.f, 2.f * KerbY, 18.8f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+			for (float Along = -KerbX + 40.f; Along < KerbX; Along += 180.f)
+			{
+				Kit.Box(Frame, EMapSurface::WoodDark, FVector(Along, Side * (KerbY + 6.f), -24.f), FVector(8.f, 7.f, 62.f + Random.FRandRange(-4.f, 4.f)), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+			for (const float Across : { -0.92f, -0.5f, 0.5f, 0.92f })
+			{
+				Kit.Box(Frame, EMapSurface::WoodDark, FVector(Side * (KerbX + 6.f), Across * KerbY, -24.f), FVector(7.f, 8.f, 62.f + Random.FRandRange(-4.f, 4.f)), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+		}
+	}
 	// Two raised beds, straw laid over them, either side of a path down the middle.
 	for (const float Side : { -1.f, 1.f })
 	{
 		Kit.Box(Frame, EMapSurface::Earth, FVector(0.f, Side * 175.f, 11.f), FVector(GreenhouseLength - 320.f, 100.f, 22.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);
 		Kit.Box(Frame, EMapSurface::Straw, FVector(0.f, Side * 175.f, 23.f), FVector(GreenhouseLength - 340.f, 88.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		// The beds kept in by boards on stakes.
+		constexpr float BedLength = GreenhouseLength - 320.f;
+		for (const float Edge : { -1.f, 1.f })
+		{
+			const float Y = Side * 175.f + Edge * 51.5f;
+			Kit.Box(Frame, EMapSurface::Wood, FVector(0.f, Y, 12.f), FVector(BedLength + 6.f, 3.f, 25.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			for (float X = -BedLength * 0.5f + 20.f; X < BedLength * 0.5f; X += 190.f)
+			{
+				Kit.Box(Frame, EMapSurface::WoodDark, FVector(X, Y + Edge * 3.2f, 12.f), FVector(5.f, 3.6f, 30.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+			}
+			Kit.Box(Frame, EMapSurface::Wood, FVector(Edge * (BedLength * 0.5f + 1.5f), Side * 175.f, 12.f), FVector(3.f, 100.f, 25.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		}
 	}
 	FurnitureCrates(Kit, Frame.Child(FVector(Half - 100.f, -R + 110.f, 0.f), 180.f));
 	Kit.Mesh(EMapMesh::WaterDrum, FTransform(Frame.Rotation(), Frame.World(FVector(-Half + 100.f, R - 90.f, 0.f))), EMapCollision::Block, EMapCull::Small);
@@ -1149,6 +1628,19 @@ void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Cent
 				const float Half0 = HalfAt(Z0);
 				Member(EMapSurface::Galvanised, FVector(A.X * Half0, A.Y * Half0, Z0), FVector(B.X * Half, B.Y * Half, Z), 6.f, EMapCollision::None);
 				Member(EMapSurface::Galvanised, FVector(B.X * Half0, B.Y * Half0, Z0), FVector(A.X * Half, A.Y * Half, Z), 6.f, EMapCollision::None);
+				if (Kit.IsMerging())
+				{
+					// The plates the bracing is bolted to, at each leg and where the cross meets: they rust first.
+					const FVector Leg(A.X * Half, A.Y * Half, Z);
+					Kit.Box(Frame, EMapSurface::RustDark, Leg + FVector(0.f, 0.f, -4.f), FVector(20.5f, 20.5f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
+					const float Share = Half0 / (Half0 + Half);
+					const float MidZ = FMath::Lerp(Z0, Z, Share);
+					const float MidHalf = HalfAt(MidZ);
+					const FVector2D Between = (A + B) * 0.5;
+					const bool bAlongX = FMath::Abs(Between.Y) > 0.5;
+					Kit.Box(Frame, EMapSurface::RustDark, FVector(Between.X * MidHalf, Between.Y * MidHalf, MidZ), bAlongX ? FVector(20.f, 7.f, 20.f) : FVector(7.f, 20.f, 20.f), FQuat::Identity,
+						EMapCollision::None, EMapCull::Building);
+				}
 			}
 		}
 	}

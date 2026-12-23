@@ -8,6 +8,7 @@ namespace IronveilMapArt
 }
 
 class FIronveilMapKit;
+enum class EMapSurface : uint8;
 struct FIronveilShowcaseItem;
 
 /**
@@ -69,10 +70,20 @@ namespace IronveilMapBarriers
 	/**
 	 * A run from A to B (map metres) in sections stretched a little to fit it, each on the ground under it, a post closing
 	 * it wherever it stops; no section in a gap or across a road. bRazorWire tops a precast wall with coiled razor wire.
-	 * MissingChance leaves the odd section out (fallen or taken away), a way through.
+	 * MissingChance leaves the odd section out (fallen or taken away), a way through. Laid into a merge
+	 * (FIronveilMapKit::BeginMerge) a board fence is nailed up board by board and a garden wall built course by course,
+	 * each post and stone a little off the last.
 	 */
 	void Run(FIronveilMapKit& Kit, ERun Kind, const FVector2D& A, const FVector2D& B, const TArray<FGap>& Gaps, int32 Seed, bool bRazorWire = false,
 		float MissingChance = 0.f);
+
+	/**
+	 * A garden gate standing open: ledged and braced palings on strap hinges, from Hinge (map metres) along Yaw (as for
+	 * parts), Width cm wide, in a painted or a weathered look. Solid.
+	 */
+	void GardenGate(FIronveilMapKit& Kit, const FVector2D& Hinge, float Yaw, float Width, EMapSurface Look);
+	/** A field gate of galvanised tube on its hanging post, laid out as a garden gate: stops players, not eyes or bullets. */
+	void FieldGate(FIronveilMapKit& Kit, const FVector2D& Hinge, float Yaw, float Width);
 
 	/**
 	 * The arched hut with its middle at Center (map metres), its length along the frame's X turned by Yaw: on a concrete

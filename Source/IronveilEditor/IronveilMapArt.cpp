@@ -3,14 +3,18 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilMapConifers.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapBarriers.h"
+#include "IronveilMapFittings.h"
+#include "IronveilMapGround.h"
 #include "IronveilMapHouseParts.h"
 #include "IronveilMapLayout.h"
 #include "IronveilMapMaterialGraph.h"
 #include "IronveilMapPhotos.h"
 #include "IronveilMapProps.h"
+#include "IronveilMapWallArt.h"
 #include "IronveilMeshBuilder.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -18,7 +22,8 @@
 #include "Misc/Paths.h"
 #include "UObject/Package.h"
 
-const FString IronveilMapArt::ArtRoot = TEXT("/Game/Maps/BengalDelta/Art");
+FString IronveilMapArt::ArtRoot = TEXT("/Game/Maps/BengalDelta/Art");
+const TCHAR* const IronveilMapArt::SliceArtRoot = TEXT("/Game/Maps/Slice/Art");
 
 namespace
 {
@@ -1478,9 +1483,8 @@ namespace
 	/**
 	 * What a window pane reflects (M_BD_Glass, M_BD_Interior; 2026-12-21 look-and-feel audit 1: windows were near-black
 	 * metal, so every one read as a hole), as the pane's own colour, from the view reflected off it (V - 2 (N.V) N): the
-	 * ground's warm grey below, a dark treeline whose top rises and falls around the compass, with a fir's peak every
-	 * few degrees, each its own height (slice review 9: smooth humps read as hills), drifting along a wall so
-	 * neighbouring panes differ, and the sky over it, pale at the horizon and deep blue above. The horizon sits a little
+	 * ground's warm grey below, a dark treeline whose top rises and falls around the compass, soft-edged (gate review G8,
+	 * 2026-12-23: a peak drawn every few degrees read as saw teeth), drifting along a wall so neighbouring panes differ, and the sky over it, pale at the horizon and deep blue above. The horizon sits a little
 	 * low, so a pane seen from the street holds trees across its lower part and sky over them, not one flat grey (slice
 	 * review 8, 2026-12-22). A phone, which draws no reflections, still sees glass; on PC the low roughness lays the real
 	 * reflection over it. No texture: cheap.
@@ -1489,16 +1493,12 @@ namespace
 float3 V = normalize(Rel);
 float3 R = V - 2.0 * dot(N, V) * N;
 float Az = atan2(R.y, R.x) + dot(Pane, float2(0.0009, 0.0013));
-float Tooth = Az * 95.0;
-float Cell = floor(Tooth);
-float Tall = frac(sin(Cell * 12.9898) * 43758.5453);
-float Peak = 1.0 - abs(frac(Tooth) - 0.5) * 2.0;
-float Top = 0.02 + 0.02 * sin(Az * 7.0) + 0.012 * sin(Az * 17.0 + 1.3) + Peak * (0.004 + 0.014 * Tall);
+float Top = 0.03 + 0.02 * sin(Az * 7.0) + 0.012 * sin(Az * 17.0 + 1.3) + 0.009 * sin(Az * 43.0 + 0.4) + 0.006 * sin(Az * 101.0 + 2.1);
 float3 Ground = float3(0.1, 0.094, 0.078);
 float3 Trees = float3(0.03, 0.05, 0.032);
 float3 Sky = lerp(float3(0.5, 0.57, 0.66), float3(0.22, 0.36, 0.68), saturate((R.z - Top) / 0.4));
 float3 Low = lerp(Ground, Trees, saturate((R.z + 0.16) / 0.06));
-return lerp(Low, Sky, saturate((R.z - Top) / 0.01));
+return lerp(Low, Sky, smoothstep(Top - 0.02, Top + 0.02, R.z));
 )");
 
 	FPin GlassReflection(FGraph& Graph)
@@ -2006,7 +2006,8 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		Material->OpacityMaskClipValue = 0.4f;
 		FGraph Graph(*Material);
 		const FPin Wire = Graph.Texture(Pattern, Graph.TexCoord(0));
-		Graph.Output(Graph.Color(FLinearColor(0.55f, 0.57f, 0.59f)), MP_BaseColor);
+		// Weathered zinc: brighter, a run of it stood out from its posts and the grass behind like a white sheet.
+		Graph.Output(Graph.Color(FLinearColor(0.3f, 0.31f, 0.32f)), MP_BaseColor);
 		// Boosted, so the wire still shows where the mips have blurred it to a pixel. Further off, where it averages out
 		// to a fifth and would drop away (leaving bare posts that look passable), a fixed stipple of 2.5 cm cells in the
 		// fence's plane takes over from 10 m to 19 m: about a third of them drawn, the grey haze a far mesh fence makes.
@@ -3482,6 +3483,11 @@ UMaterialInterface* IronveilMapArt::MakeGroundDetailInstance(UMaterialInterface*
 	UMaterialInstanceConstant* Instance = NewObject<UMaterialInstanceConstant>(Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone);
 	Instance->SetParentEditorOnly(TerrainDetail);
 	Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TerrainGroundDetail), Detail);
+	const FString MixName = Detail->GetName() + IronveilMapGround::MixSuffix;
+	if (UTexture2D* const Mix = LoadObject<UTexture2D>(nullptr, *FString::Printf(TEXT("%s%s.%s"), *Detail->GetPackage()->GetName(), IronveilMapGround::MixSuffix, *MixName), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapGround::TerrainGroundMix), Mix);
+	}
 	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginX), static_cast<float>(Origin.X));
 	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginY), static_cast<float>(Origin.Y));
 	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailSize), static_cast<float>(Area.GetSize().GetMax() * 100.0));
@@ -3677,7 +3683,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	TArray<FLinearColor> NoWearPixels;
 	NoWearPixels.Init(FLinearColor::Black, 16);
 	UTexture2D* NoWear = SaveTexture(TEXT("T_BD_NoGroundDetail"), 4, NoWearPixels, false, false, false);
-	Out.TerrainDetail = NoWear ? MakeTerrainMaterial(Ground, NoWear) : nullptr;
+	Out.TerrainDetail = ArtRoot == SliceArtRoot ? IronveilMapGround::BuildTerrainMaterial(Macro, NoWear) : MakeTerrainMaterial(Ground, NoWear);
 	Out.Foliage = MakeFoliageMaterial(Macro);
 	Out.Water = MakeWaterMaterial(WaterNormals, WaterMask, MapWorldSize, MapWorldMin);
 	// The asphalt's aggregate, 3 mm proud (NormalsFromShade), for the roads and the surfaces.
@@ -3889,7 +3895,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// than Metal, its zinc gone matt), a greenhouse's milky film (short of full white, as the plasters are) and a roller door's slats.
 		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.6f, 0.58f, 0.55f), 120.f, 0.9f, 0.f },
 		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.5f, 0.52f, 0.54f), 300.f, 0.5f, 0.25f },
-		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.8f, 0.81f, 0.79f), 300.f, 0.75f, 0.f },
+		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.68f, 0.7f, 0.67f), 300.f, 0.75f, 0.f },
 		// Weathered steel, not white (slice review 4, 2026-12-22: the barn's roller door was the whitest thing in view).
 		// A roller door's slats weathered dark, streaked from the box down (slice review 7, 2026-12-22: it read clean white).
 		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.2f, 0.205f, 0.215f), 100.f, 0.5f, 0.2f },
@@ -3920,6 +3926,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	{
 		return false;
 	}
+	TArray<IronveilMapWallArt::FPlainLook> PlainLooks;
 	for (const FSurfaceLook& Look : Looks)
 	{
 		const bool bShop = Look.Look == EMapSurface::ShopWindow;
@@ -3953,6 +3960,15 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 			return false;
 		}
 		Out.Surfaces[static_cast<int32>(Look.Look)] = Instance;
+		if (!bGlass)
+		{
+			PlainLooks.Add({ Look.Look, Look.Name, Look.Pattern, Dressed.Bumps, Dressed.Tint, Look.TileSize, Look.Roughness, Look.Metallic, Dressed.Grime, Instance });
+		}
+	}
+	// The finishes the merged buildings, walls and fences wear instead (IronveilMapWallArt).
+	if (!IronveilMapWallArt::Build(MoveTemp(PlainLooks), FlatBumps, PhotoClouds))
+	{
+		return false;
 	}
 	// The roofs' modelled courses and ridges: patterns drawn in their own colours, so the tint stays white.
 	UMaterial* Roof = MakeRoofMaterial(TileCourse, Macro);
@@ -4042,6 +4058,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	bool bOk = Out.Mesh(EMapMesh::Cube) && Out.Mesh(EMapMesh::Cylinder) && Out.Mesh(EMapMesh::Chimney) && Out.Mesh(EMapMesh::RailPost) && Out.Mesh(EMapMesh::RailBar) &&
 		Out.Mesh(EMapMesh::RailPanel);
 	bOk &= IronveilMapFoliage::BuildPlants(Macro, Out);
+	// After the broadleaves: it pictures them for the far woods.
+	bOk &= IronveilMapConifers::Build(Macro, Out);
 	bOk &= IronveilMapFoliage::BuildGroundCover(Macro, Out.GroundCover);
 	Out.Macro = Macro;
 	{
@@ -4209,6 +4227,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		bOk &= Out.Mesh(EMapMesh::Umbrella) != nullptr;
 	}
 	bOk &= IronveilMapProps::Build(Out);
+	bOk &= IronveilMapFittings::Build();
 	bOk &= IronveilMapHouseParts::Build(Out);
 	bOk &= IronveilMapBarriers::Build(Out);
 	return bOk;

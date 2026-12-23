@@ -5,11 +5,12 @@
 class UTexture2D;
 
 /**
- * The Bengal Delta plants' textures, painted in code (IronveilMapTrees.cpp grows the plants that wear them):
- * - one bark per kind of tree: a tiling albedo (roughness in its alpha) and a normal map;
- * - one leaf sheet per kind: four cells, each a whole leafy cluster cut out by alpha (broadleaves and shrubs) or a
- *   bough of needles (the pine), or sprays on their twigs (bamboo); the coconut frond and the banana's leaves as long
- *   strips.
+ * The Bengal Delta plants' textures (IronveilMapTrees.cpp grows the plants that wear them):
+ * - one bark per kind of tree: a tiling albedo (roughness in its alpha) and a normal map, from a photo scan or, for
+ *   the birch, the dead wood and the tropical plants, painted in code;
+ * - one leaf sheet per kind: cells, each a whole branchlet cut out by alpha. The broadleaves', shrubs' and conifers'
+ *   are laid together from photo-scanned leaves and twigs (Tools/BuildScannedPlants.py) with a normal map; the bamboo's
+ *   sprays, the coconut frond and the banana's leaves (long strips) are painted in code.
  * Copies of every texture go to Saved/Vegetation as PNGs, for review outside the editor.
  */
 namespace IronveilMapPlantTextures
@@ -39,6 +40,8 @@ namespace IronveilMapPlantTextures
 		CutWood,
 		/** A long-dead tree's bare wood, its bark gone: silver-grey, grained, split by drying checks (the snag). */
 		DeadWood,
+		/** Dark grey-brown, finely scaled, green at the foot: the fir. */
+		Fir,
 		Count
 	};
 
@@ -61,7 +64,7 @@ namespace IronveilMapPlantTextures
 		Shade,
 		/** Small leaves hanging on fine twigs, autumn gold: the slim pale tree. */
 		Birch,
-		/** Boughs of needles. */
+		/** A pine's branch ends: forking shoots ending in brushes of long needles. */
 		Pine,
 		/** Small glossy leaves: the shrubs and the small bushy tree. */
 		Shrub,
@@ -72,6 +75,8 @@ namespace IronveilMapPlantTextures
 		Palm,
 		/** The upright tree's pointed leaves in autumn red: the young upright trees. */
 		Autumn,
+		/** Three whole boughs, two branchlets seen close, and a bare dead one (FirBoughs and on). */
+		Fir,
 		Count
 	};
 
@@ -102,16 +107,23 @@ namespace IronveilMapPlantTextures
 		}
 	};
 
+	/** The fir sheet's cells: whole boughs first, then hanging branchlets, then the dead twigs of a trunk's foot. */
+	constexpr int32 FirBoughs = 3;
+	constexpr int32 FirBranchlets = 2;
+	constexpr int32 FirDeadTwigs = FirBoughs + FirBranchlets;
+
 	struct FSheet
 	{
 		UTexture2D* Texture = nullptr;
+		/** The leaves' own normals; none on a painted sheet. */
+		UTexture2D* Normal = nullptr;
 		/** Its sprays, one per cell. */
 		TArray<FCardShape> Sprays;
 		/** Its strips (the palm frond, the banana's leaves) as UV boxes: base at Min.X, tip at Max.X, midrib halfway. */
 		TArray<FBox2f> Strips;
 	};
 
-	/** Paints and saves every sheet (T_BD_Leaves_<Name>). */
+	/** Imports or paints and saves every sheet (T_BD_Leaves_<Name>, and _N for a scanned one). */
 	bool BuildSheets(FSheet (&Out)[static_cast<int32>(ESheet::Count)]);
 
 	/** A short name for logs and asset names. */

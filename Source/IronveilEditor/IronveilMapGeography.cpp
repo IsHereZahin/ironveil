@@ -1,5 +1,6 @@
 #include "IronveilMapGeography.h"
 
+#include "Async/ParallelFor.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "IronveilEditorAssets.h"
@@ -7,6 +8,7 @@
 #include "IronveilMapLayout.h"
 #include "IronveilMeshBuilder.h"
 #include "ImageUtils.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "UObject/Package.h"
@@ -131,6 +133,19 @@ namespace
 				}
 			}
 			return Best;
+		}
+
+		/** Every segment that may reach P (those added within reach of its cell). */
+		template <typename FVisit>
+		void ForEachNear(const FVector2D& P, FVisit&& Visit) const
+		{
+			if (const TArray<int32>* const Candidates = Cells.Find(Key(CellOf(P.X), CellOf(P.Y))))
+			{
+				for (const int32 Index : *Candidates)
+				{
+					Visit(Segments[Index]);
+				}
+			}
 		}
 
 	private:
@@ -804,6 +819,9 @@ FIronveilMapGeography::FIronveilMapGeography(const FFlatGround& Flat) : bFlat(tr
 		FlatTall = Flat.Tall;
 		FlatLitter = Flat.Litter;
 		FlatData = Flat.Data;
+		FlatCarve = Flat.Carve;
+		FlatKerb = Flat.Kerb;
+		FlatMix = Flat.Mix;
 		Levelled = Flat.Levelled;
 		BuildHeights();
 		return;
@@ -2101,7 +2119,26 @@ void FIronveilMapGeography::BuildHeights()
 	BuildRoadProfiles();
 	BuildPathProfiles();
 
-	ParallelFor(GridPoints, [this](int32 IY)
+	// A small map with ground of its own: its land worked out at each point (SmallMapLand), finer over the playable square,
+	// and the backdrop's coarse cells laid well under the roads that cross them.
+	const bool bSmallMap = bFlat && FlatMix;
+	if (bSmallMap)
+	{
+		ParallelFor(GridPoints, [this](int32 IY)
+		{
+			for (int32 IX = 0; IX < GridPoints; ++IX)
+			{
+				const FVector2D P(-Margin + IX * GridSpacing, -Margin + IY * GridSpacing);
+				double Edge = 0.0;
+				double T = 0.0;
+				const double Under = RoadIndex.Nearest(P, Edge, T) ? 30.0 * (1.0 - SmoothStep(8.0, 13.0, Edge)) : 0.0;
+				Heights[IY * GridPoints + IX] = SmallMapLand(P) - static_cast<float>(Under);
+			}
+		});
+		BuildFineLand();
+	}
+
+	ParallelFor(bSmallMap ? 0 : GridPoints, [this](int32 IY)
 	{
 		for (int32 IX = 0; IX < GridPoints; ++IX)
 		{
@@ -2247,6 +2284,282 @@ void FIronveilMapGeography::BuildHeights()
 	});
 }
 
+float FIronveilMapGeography::SmallMapLand(const FVector2D& P) const
+{
+	double Height = NaturalHeight(P);
+	double Edge = 0.0;
+	double T = 0.0;
+	double Clear = 1.0;
+	if (const FSegmentIndex::FSegment* const Road = RoadIndex.Nearest(P, Edge, T))
+	{
+		// Levelled across the road and a step past it, back to the land over a bank at least 2.5 m out for each metre of
+		// cut or fill: narrower than the island's, for the shoulders and ditches are drawn by the road's own mesh.
+		const bool bPaved = Roads[Road->Owner].bPaved;
+		const double Surface = JunctionSurface(P, Road->Owner, FMath::Lerp(Road->HeightA, Road->HeightB, static_cast<float>(T))) - (bPaved ? 2.0 : 0.0);
+		const double Level = bPaved ? 1.5 : 0.6;
+		const double Rise = FMath::Abs(Height - Surface) / 100.0;
+		Height = FMath::Lerp(Surface, Height, SmoothStep(Level, Level + FMath::Max(bPaved ? 5.5 : 3.5, 2.5 * Rise), Edge));
+		Clear = bPaved ? SmoothStep(0.9, 1.8, Edge) : SmoothStep(0.2, 1.4, Edge);
+	}
+	if (FlatCarve && Clear > 0.0)
+	{
+		double Pads = 0.0;
+		for (const FLevelledArea& Area : Levelled)
+		{
+			Pads = FMath::Max(Pads, RectangleWeight(P, Area.Center, Area.HalfSize, Area.Feather * 0.6));
+		}
+		Height += FlatCarve(P) * Clear * (1.0 - Pads);
+	}
+	return static_cast<float>(Height);
+}
+
+void FIronveilMapGeography::BuildFineLand()
+{
+	FineLand.SetNumUninitialized(FinePoints * FinePoints);
+	FineMesh.SetNumUninitialized(FinePoints * FinePoints);
+	ParallelFor(FinePoints, [this](int32 IY)
+	{
+		for (int32 IX = 0; IX < FinePoints; ++IX)
+		{
+			const FVector2D P(FineMin + IX * FineSpacing, FineMin + IY * FineSpacing);
+			const float Land = SmallMapLand(P);
+			FineLand[IY * FinePoints + IX] = Land;
+			// Under the roads' own meshes, far enough in from their outer edges that no triangle with a sunk corner reaches
+			// past them (a cell's diagonal is 2.2 m).
+			FVerge Verge;
+			float Sunk = Land;
+			if (VergeAt(P, Verge))
+			{
+				if (Verge.Tarmac < TarmacReach - 2.2)
+				{
+					Sunk = FMath::Min(Land, Verge.Level) - (Verge.Tarmac < 0.6 ? 25.f : 14.f);
+				}
+				if (Verge.Track < TrackReach - 2.2)
+				{
+					Sunk = FMath::Min(Sunk, FMath::Min(Land, Verge.TrackLevel) - 22.f);
+				}
+			}
+			FineMesh[IY * FinePoints + IX] = Sunk;
+		}
+	});
+}
+
+float FIronveilMapGeography::FineMeshHeight(int32 IX, int32 IY) const
+{
+	return IX >= 0 && IY >= 0 && IX < FinePoints && IY < FinePoints ? FineMesh[IY * FinePoints + IX] : FineLandHeight(IX, IY);
+}
+
+float FIronveilMapGeography::FineLandHeight(int32 IX, int32 IY) const
+{
+	return IX >= 0 && IY >= 0 && IX < FinePoints && IY < FinePoints ? FineLand[IY * FinePoints + IX]
+		: MapHeightAt(FVector2D(FineMin + IX * FineSpacing, FineMin + IY * FineSpacing));
+}
+
+bool FIronveilMapGeography::VergeAt(const FVector2D& P, FVerge& Out) const
+{
+	double Edge = 0.0;
+	double NearT = 0.0;
+	if (!FlatMix || !RoadIndex.Nearest(P, Edge, NearT) || Edge > 8.0)
+	{
+		return false;
+	}
+	/** How P lies by one road: the nearest point along it, and how far past its last point P lies. */
+	struct FNear
+	{
+		double Distance = 1.0e6;
+		double Beyond = 0.0;
+		double Beside = 0.0;
+		float Height = 0.f;
+		const FSegmentIndex::FSegment* Segment = nullptr;
+		double T = 0.0;
+	};
+	TArray<FNear, TInlineAllocator<8>> Near;
+	Near.SetNum(Roads.Num());
+	RoadIndex.ForEachNear(P, [&](const FSegmentIndex::FSegment& Segment)
+	{
+		double T = 0.0;
+		const double Distance = SegmentDistance(P, Segment.A, Segment.B, T);
+		FNear& Best = Near[Segment.Owner];
+		if (Distance < Best.Distance)
+		{
+			Best.Distance = Distance;
+			Best.Height = FMath::Lerp(Segment.HeightA, Segment.HeightB, static_cast<float>(T));
+			Best.Segment = &Segment;
+			Best.T = T;
+		}
+	});
+	// The tarmac's edges: a road's own (square across an end that runs on into a track), and two of them met by a corner
+	// 6 m in radius, as a lorry turns.
+	constexpr double Corner = 6.0;
+	constexpr float CrownRise = 6.f;
+	int32 First = INDEX_NONE;
+	int32 Second = INDEX_NONE;
+	double FirstEdge = 1.0e6;
+	double SecondEdge = 1.0e6;
+	for (int32 Index = 0; Index < Roads.Num(); ++Index)
+	{
+		const FNear& Road = Near[Index];
+		if (!Road.Segment || !Roads[Index].bPaved)
+		{
+			continue;
+		}
+		// A side road starts on the middle of the road it joins: behind that point it has no tarmac to round a corner to.
+		if (Road.T <= 0.0 && Roads[Index].Start.Kind == FRoad::EEnd::Join && Road.Segment->A == Roads[Index].Points[0])
+		{
+			continue;
+		}
+		const double Half = Roads[Index].Width * 0.5;
+		double Outside = Road.Distance - Half;
+		if (Road.T >= 1.0 && Road.Segment->B == Roads[Index].Points.Last())
+		{
+			const FVector2D Along = (Road.Segment->B - Road.Segment->A).GetSafeNormal();
+			const FVector2D From = P - Road.Segment->B;
+			Outside = FMath::Max(FMath::Abs(FVector2D::CrossProduct(Along, From)) - Half, FVector2D::DotProduct(Along, From));
+		}
+		if (Outside < FirstEdge)
+		{
+			Second = First;
+			SecondEdge = FirstEdge;
+			First = Index;
+			FirstEdge = Outside;
+		}
+		else if (Outside < SecondEdge)
+		{
+			Second = Index;
+			SecondEdge = Outside;
+		}
+	}
+	Out = FVerge();
+	if (First != INDEX_NONE)
+	{
+		Out.Tarmac = FirstEdge;
+		if (Second != INDEX_NONE && FirstEdge < Corner && SecondEdge < Corner)
+		{
+			Out.Tarmac = Corner - FMath::Sqrt(FMath::Square(Corner - FirstEdge) + FMath::Square(Corner - SecondEdge));
+		}
+		// The road with right of way keeps its crown across the mouth; the other's grows from nothing at its edge.
+		int32 Owner = First;
+		double Grown = 1.0;
+		if (Second != INDEX_NONE)
+		{
+			const bool bFirstLeads = Roads[First].Rank < Roads[Second].Rank;
+			const double LeaderEdge = bFirstLeads ? FirstEdge : SecondEdge;
+			Owner = LeaderEdge <= 0.0 ? (bFirstLeads ? First : Second) : First;
+			if (Roads[Owner].Rank > FMath::Min(Roads[First].Rank, Roads[Second].Rank))
+			{
+				Grown = SmoothStep(0.0, Corner, LeaderEdge);
+			}
+		}
+		Out.Level = JunctionSurface(P, Owner, Near[Owner].Height) + 3.f;
+		const double Across = FMath::Min(Near[Owner].Distance / (Roads[Owner].Width * 0.5), 1.0);
+		Out.Crown = static_cast<float>(CrownRise * (1.0 - Across * Across) * Grown);
+		Out.Kerb = FlatKerb && Out.Tarmac < 3.0 && Out.Tarmac > -1.0 ? FlatKerb(P) : 0.0;
+	}
+	for (int32 Index = 0; Index < Roads.Num(); ++Index)
+	{
+		const FNear& Track = Near[Index];
+		if (!Track.Segment || Roads[Index].bPaved || Track.Distance >= Out.Track)
+		{
+			continue;
+		}
+		const TArray<FVector2D>& Points = Roads[Index].Points;
+		double Along = 0.0;
+		double Length = 0.0;
+		for (int32 Point = 0; Point + 1 < Points.Num(); ++Point)
+		{
+			const double Step = FVector2D::Distance(Points[Point], Points[Point + 1]);
+			if (Points[Point] == Track.Segment->A && Points[Point + 1] == Track.Segment->B)
+			{
+				Along = Length + Step * Track.T;
+			}
+			Length += Step;
+		}
+		Out.Track = Track.Distance;
+		Out.Along = Along;
+		Out.TrackLevel = JunctionSurface(P, Index, Track.Height);
+		// Its far end grown over: the ruts shallow out and the grass closes in over the last 6 m.
+		Out.Trace = SmoothStep(0.2, 6.0, Length - Along);
+	}
+	return Out.Tarmac < 8.0 || Out.Track < 8.0;
+}
+
+float FIronveilMapGeography::VergeSurface(const FVector2D& P, const FVerge& Verge, float Outer) const
+{
+	double Height = Outer;
+	double Smooth = TNumericLimits<double>::Max();
+	auto Land = [&]()
+	{
+		if (Smooth == TNumericLimits<double>::Max())
+		{
+			Smooth = SmallMapLand(P);
+		}
+		return Smooth;
+	};
+	const double Edge = Verge.Tarmac;
+	if (Edge < TarmacReach)
+	{
+		constexpr double KerbTop = 13.0;
+		const double Tarmac = Verge.Level + Verge.Crown;
+		if (Edge <= 0.05)
+		{
+			Height = Tarmac;
+		}
+		else
+		{
+			// Behind a kerb the ground is made up to its top; without one the shoulder falls away from the tarmac.
+			const double Kerb = Verge.Kerb;
+			const double Made = Verge.Level + KerbTop * Kerb * SmoothStep(0.05, 0.13, Edge) - Kerb * 1.5 * SmoothStep(0.13, 0.2, Edge)
+				- (1.0 - Kerb) * 4.0 * FMath::Min(Edge, 1.0);
+			Height = Edge < FMath::Lerp(0.7, 1.1, Kerb) ? Made : FMath::Lerp(Made, Land(), SmoothStep(FMath::Lerp(0.7, 1.1, Kerb), FMath::Lerp(2.0, 3.0, Kerb), Edge));
+			Height = Edge > TarmacReach - 1.0 ? FMath::Lerp(Height, static_cast<double>(Outer), SmoothStep(TarmacReach - 1.0, TarmacReach, Edge)) : Height;
+		}
+	}
+	if (Verge.Trace > 0.0 && Verge.Track < TrackReach && Edge > 0.05)
+	{
+		// Two wheel ruts 1.6 m apart, deeper in the soft stretches, the ground between them left standing and a low lip
+		// thrown up outside.
+		const double D = Verge.Track;
+		const double Wander = 0.1 * (ValueNoise(Verge.Along / 6.0, 0.4, 311) - 0.5);
+		const double Rut = 1.0 - SmoothStep(0.12, 0.36, FMath::Abs(D - 0.8 - Wander));
+		const double Deep = 5.0 + 6.0 * ValueNoise(Verge.Along / 4.5, 0.7, 312);
+		const double Tread = Verge.TrackLevel - 3.0 - Rut * Deep + 3.0 * (1.0 - SmoothStep(0.0, 0.5, D)) + 3.0 * (1.0 - SmoothStep(0.0, 0.3, FMath::Abs(D - 1.3)));
+		double Own = D < 1.3 ? Tread : FMath::Lerp(Tread, Land(), SmoothStep(1.3, 2.4, D));
+		Own = D > TrackReach - 0.9 ? FMath::Lerp(Own, static_cast<double>(Outer), SmoothStep(TrackReach - 0.9, TrackReach, D)) : Own;
+		Height = FMath::Lerp(Height, Own, Verge.Trace * SmoothStep(0.1, 1.6, Edge));
+	}
+	return static_cast<float>(Height);
+}
+
+FLinearColor FIronveilMapGeography::FineMix(const FVector2D& P) const
+{
+	FLinearColor Mix = FlatMix ? FlatMix(P) : FLinearColor(0.f, 0.5f, 0.5f, 0.f);
+	FVerge Verge;
+	if (!VergeAt(P, Verge))
+	{
+		return Mix;
+	}
+	const double Ragged = 0.6 * ValueNoise(P.X / 1.1, P.Y / 1.1, 321) + 0.4 * ValueNoise(P.X / 0.35, P.Y / 0.35, 322) - 0.5;
+	double Gravel = Mix.R;
+	if (Verge.Tarmac < 6.0)
+	{
+		// A broken gravel shoulder where there is no kerb, its outer edge ragged; behind a kerb only a little spilled over.
+		const double Edge = Verge.Tarmac;
+		const double Shoulder = (1.0 - SmoothStep(0.45, 1.5, Edge + 1.3 * Ragged)) * FMath::Lerp(0.75 + 0.25 * SmoothStep(0.3, 0.6, ValueNoise(P.X / 5.0, P.Y / 5.0, 323)), 0.35, Verge.Kerb);
+		Gravel = FMath::Max3(Gravel, Shoulder, 1.0 - SmoothStep(0.1, 0.35, Edge));
+	}
+	if (Verge.Trace > 0.0 && Verge.Track < 4.0)
+	{
+		// Loose stone dropped at a track's mouth, and some rolled into its ruts.
+		const double Mouth = (1.0 - SmoothStep(2.5, 6.5, Verge.Tarmac + 3.0 * Ragged)) * (1.0 - SmoothStep(1.3, 2.6, Verge.Track + 1.2 * Ragged));
+		const double Stones = (1.0 - SmoothStep(0.2, 0.55, FMath::Abs(Verge.Track - 0.8))) * 0.6 * SmoothStep(0.45, 0.7, ValueNoise(P.X / 1.7, P.Y / 1.7, 324));
+		Gravel = FMath::Max3(Gravel, Mouth * Verge.Trace, Stones * Verge.Trace);
+		// Rain stands in the ruts longest.
+		Mix.A = FMath::Max(Mix.A, static_cast<float>(0.55 * Verge.Trace * (1.0 - SmoothStep(0.1, 0.35, FMath::Abs(Verge.Track - 0.8))) * SmoothStep(0.4, 0.7, ValueNoise(P.X / 4.0, P.Y / 4.0, 325))));
+	}
+	Mix.R = static_cast<float>(FMath::Clamp(Gravel, 0.0, 1.0));
+	return Mix;
+}
+
 FLinearColor FIronveilMapGeography::WeightsAt(const FVector2D& P, float Height) const
 {
 	const float Slope = SlopeAt(P);
@@ -2356,7 +2669,22 @@ FLinearColor FIronveilMapGeography::WeightsAt(const FVector2D& P, float Height) 
 		// shows the grid's teeth (the 3.5 m band of bare earth looked laid on); an earth track fades out into the
 		// grass over a metre or two, with no hard edge.
 		const bool bTrack = !Roads[Road->Owner].bPaved;
-		Dirt = FMath::Max(Dirt, bTrack ? (1.0 - SmoothStep(-0.6, 1.8, RoadEdge)) * 0.55 : (1.0 - SmoothStep(0.0, 4.0, RoadEdge)) * 0.3);
+		FVerge Verge;
+		if (FlatMix && VergeAt(P, Verge))
+		{
+			// A small map's ground is drawn fine enough for the ruts themselves: earth in them and broken patches of it
+			// between and beside them, where the island's cells can only tint the whole track. Along the tarmac, the dust
+			// just past the shoulder, gone by 2.5 m.
+			const double Ragged = 0.6 * ValueNoise(P.X / 0.9, P.Y / 0.9, 331) + 0.4 * ValueNoise(P.X / 0.3, P.Y / 0.3, 332) - 0.5;
+			const double Rut = 1.0 - SmoothStep(0.24, 0.5, FMath::Abs(Verge.Track - 0.8) + 0.3 * Ragged);
+			const double Beside = 0.6 * (1.0 - SmoothStep(1.2, 1.9, Verge.Track + 0.8 * Ragged)) * SmoothStep(0.45, 0.65, ValueNoise(P.X / 2.3, P.Y / 2.3, 333));
+			Dirt = FMath::Max(Dirt, FMath::Max(Rut, Beside) * Verge.Trace);
+			Dirt = FMath::Max(Dirt, 0.7 * (1.0 - SmoothStep(0.6, 2.3, Verge.Tarmac + 1.6 * Ragged)));
+		}
+		else
+		{
+			Dirt = FMath::Max(Dirt, bTrack ? (1.0 - SmoothStep(-0.6, 1.8, RoadEdge)) * 0.55 : (1.0 - SmoothStep(0.0, 4.0, RoadEdge)) * 0.3);
+		}
 	}
 	// A path's worn earth, faint on the ground (its ribbon draws it up close): gone by 1.2 m past its edge, so
 	// from afar, where the ribbon is not drawn, the line still reads, and the terrain's cells blur it.
@@ -2399,22 +2727,26 @@ float FIronveilMapGeography::MapHeightAt(const FVector2D& Metres) const
 	{
 		return FlatHeight;
 	}
-	const double GX = (Metres.X + Margin) / GridSpacing;
-	const double GY = (Metres.Y + Margin) / GridSpacing;
+	// Over a small map's playable square its finer grid.
+	const double FineX = (Metres.X - FineMin) / FineSpacing;
+	const double FineY = (Metres.Y - FineMin) / FineSpacing;
+	const bool bFine = HasFineLand() && FineX >= 0.0 && FineY >= 0.0 && FineX < FinePoints - 1 && FineY < FinePoints - 1;
+	const double GX = bFine ? FineX : (Metres.X + Margin) / GridSpacing;
+	const double GY = bFine ? FineY : (Metres.Y + Margin) / GridSpacing;
 	const int32 IX = FMath::FloorToInt(GX);
 	const int32 IY = FMath::FloorToInt(GY);
 	const float FX = static_cast<float>(GX - IX);
 	const float FY = static_cast<float>(GY - IY);
 	// The terrain mesh splits each cell along the same diagonal, so this matches its surface exactly.
-	const float H00 = GridHeight(IX, IY);
-	const float H10 = GridHeight(IX + 1, IY);
-	const float H01 = GridHeight(IX, IY + 1);
-	const float H11 = GridHeight(IX + 1, IY + 1);
-	if (FX + FY <= 1.f)
-	{
-		return H00 + (H10 - H00) * FX + (H01 - H00) * FY;
-	}
-	return H11 + (H01 - H11) * (1.f - FX) + (H10 - H11) * (1.f - FY);
+	auto At = [&](int32 X, int32 Y) { return bFine ? FineLand[Y * FinePoints + X] : GridHeight(X, Y); };
+	const float H00 = At(IX, IY);
+	const float H10 = At(IX + 1, IY);
+	const float H01 = At(IX, IY + 1);
+	const float H11 = At(IX + 1, IY + 1);
+	const float Ground = FX + FY <= 1.f ? H00 + (H10 - H00) * FX + (H01 - H00) * FY : H11 + (H01 - H11) * (1.f - FX) + (H10 - H11) * (1.f - FY);
+	// By a small map's roads and tracks, their own meshes' surface.
+	FVerge Verge;
+	return HasFineLand() && VergeAt(Metres, Verge) ? VergeSurface(Metres, Verge, Ground) : Ground;
 }
 
 FVector FIronveilMapGeography::GroundAt(const FVector2D& Design, float Lift) const
@@ -2425,7 +2757,8 @@ FVector FIronveilMapGeography::GroundAt(const FVector2D& Design, float Lift) con
 	// On a road's tarmac the ground is its surface, which is walked on (the land is levelled a few centimetres under it).
 	double Edge = 0.0;
 	double T = 0.0;
-	const FSegmentIndex::FSegment* Road = RoadIndex.Nearest(Metres, Edge, T);
+	// (A small map's MapHeightAt gives its tarmac's surface already.)
+	const FSegmentIndex::FSegment* Road = HasFineLand() ? nullptr : RoadIndex.Nearest(Metres, Edge, T);
 	if (Road && Edge <= 0.0 && Roads.IsValidIndex(Road->Owner))
 	{
 		Ground = FMath::Max(Ground, FMath::Lerp(Road->HeightA, Road->HeightB, static_cast<float>(T)) + RoadLift(Roads[Road->Owner], Roads.Num()));
@@ -2473,6 +2806,11 @@ bool FIronveilMapGeography::RoadSurfaceAt(const FVector2D& Design, double& OutEd
 		return false;
 	}
 	OutSurface = FMath::Lerp(Segment->HeightA, Segment->HeightB, static_cast<float>(T)) + RoadLift(Roads[Segment->Owner], Roads.Num());
+	if (HasFineLand())
+	{
+		// Paving laid to a small map's road dives under its tarmac just short of the edge line, never over it.
+		OutSurface = MapHeightAt(Shifted(Design)) - 8.f;
+	}
 	return true;
 }
 
@@ -2520,12 +2858,152 @@ TArray<FVector2D> FIronveilMapGeography::GetShoreline() const
 
 namespace
 {
-	/** One terrain tile: GridX, GridY its first heightfield point, Quads cells of Stride points each per side. */
-	void BuildTileMesh(const FIronveilMapGeography& Geography, int32 GridX, int32 GridY, int32 Quads, int32 Stride, const FVector2D& CenterMetres,
-		bool bSkirts, FIronveilMeshBuilder& Mesh)
+	/** A vertex of the land at a map point, Height cm up, its normal from the slope toward east and north; CenterWorld is the tile's middle. */
+	int32 AddLandVertex(const FIronveilMapGeography& Geography, FIronveilMeshBuilder& Mesh, const FVector2D& Metres, float Height, float DEast, float DNorth, const FVector2D& CenterWorld)
+	{
+		const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres) - CenterWorld;
+		// UVs and tangent along world X and Y (the material samples by world position), so ground normal maps light the right
+		// way; the UVs stay small for precision and only steer the tangents.
+		const int32 Vertex = Mesh.AddVertex(FVector3f(World.X, World.Y, Height), FVector3f(-DNorth, -DEast, 1.f), Geography.GroundWeights(Metres),
+			FVector2f(static_cast<float>(World.X / 10000.0), static_cast<float>(World.Y / 10000.0)));
+		Mesh.SetTangent(Vertex, FVector3f::ForwardVector);
+		if (Geography.HasFlatData())
+		{
+			Mesh.SetData(Vertex, FVector2f(Geography.FlatDataAt(Metres)));
+		}
+		return Vertex;
+	}
+
+	/** A skirt hanging 4 m down from a tile's edge A to B, hiding the cracks where neighbouring tiles show different detail. */
+	void AddSkirt(FIronveilMeshBuilder& Mesh, int32 Section, int32 A, int32 B)
+	{
+		const FIronveilMeshBuilder::FVertex VA = Mesh.GetVertices()[A];
+		const FIronveilMeshBuilder::FVertex VB = Mesh.GetVertices()[B];
+		FVector3f Out = FVector3f::CrossProduct(VB.Position - VA.Position, FVector3f::UpVector);
+		const FVector3f Middle = (VA.Position + VB.Position) * 0.5f;
+		if (FVector3f::DotProduct(Out, FVector3f(Middle.X, Middle.Y, 0.f)) < 0.f)
+		{
+			Out = -Out;
+		}
+		const int32 LowA = Mesh.AddVertex(VA.Position - FVector3f(0.f, 0.f, 400.f), VA.Normal, VA.Color);
+		const int32 LowB = Mesh.AddVertex(VB.Position - FVector3f(0.f, 0.f, 400.f), VB.Normal, VB.Color);
+		const int32 TopA = Mesh.AddVertex(VA.Position, VA.Normal, VA.Color);
+		const int32 TopB = Mesh.AddVertex(VB.Position, VB.Normal, VB.Color);
+		Mesh.AddQuad(Section, TopA, TopB, LowB, LowA, Out);
+	}
+
+	/**
+	 * A small map's playable tile on its fine grid, with no more triangles than its shape needs: right triangles halved
+	 * again and again until the land lies within Tolerance cm of them at every point of the grid, and within RoadTolerance
+	 * cm beside the roads and the tracks. An even lawn takes a few big ones where a ditch, a bank or a rut keeps every
+	 * point, so nothing the eye or a foot meets changes (2026-12-23: the plain grid drew 8,704 a tile, most of them on
+	 * level ground). Skirts in section 1, which does not collide.
+	 */
+	void BuildAdaptiveTile(const FIronveilMapGeography& Geography, int32 GridX, int32 GridY, const FVector2D& CenterMetres, float Tolerance, float RoadTolerance, FIronveilMeshBuilder& Mesh)
+	{
+		using FGeo = FIronveilMapGeography;
+		constexpr int32 Cells = 64;
+		constexpr int32 Side = Cells + 1;
+		constexpr int32 Triangles = Cells * Cells * 2 - 2;
+		auto MetresAt = [&](int32 X, int32 Y) { return FVector2D(FGeo::FineMin + (GridX + X) * FGeo::FineSpacing, FGeo::FineMin + (GridY + Y) * FGeo::FineSpacing); };
+		auto HeightAt = [&](int32 X, int32 Y) { return Geography.FineMeshHeight(GridX + X, GridY + Y); };
+
+		// How far each point lies off the middle of the side it would halve, in tolerances, its children's errors included;
+		// worked out from the smallest triangles up.
+		TArray<float> Errors;
+		Errors.Init(0.f, Side * Side);
+		for (int32 Index = Triangles - 1; Index >= 0; --Index)
+		{
+			// The triangle's corners, followed down from one of the square's two halves by the bits of its number.
+			int32 Id = Index + 2;
+			FIntPoint A(0, 0);
+			FIntPoint B(0, 0);
+			FIntPoint C(0, 0);
+			if (Id & 1)
+			{
+				B = FIntPoint(Cells, Cells);
+				C = FIntPoint(Cells, 0);
+			}
+			else
+			{
+				A = FIntPoint(Cells, Cells);
+				C = FIntPoint(0, Cells);
+			}
+			while ((Id >>= 1) > 1)
+			{
+				const FIntPoint Middle((A.X + B.X) / 2, (A.Y + B.Y) / 2);
+				if (Id & 1)
+				{
+					B = A;
+					A = C;
+				}
+				else
+				{
+					A = B;
+					B = C;
+				}
+				C = Middle;
+			}
+			const FIntPoint Middle((A.X + B.X) / 2, (A.Y + B.Y) / 2);
+			FGeo::FVerge Verge;
+			const float Allowed = Geography.VergeAt(MetresAt(Middle.X, Middle.Y), Verge) ? RoadTolerance : Tolerance;
+			float& Error = Errors[Middle.Y * Side + Middle.X];
+			Error = FMath::Max(Error, FMath::Abs((HeightAt(A.X, A.Y) + HeightAt(B.X, B.Y)) * 0.5f - HeightAt(Middle.X, Middle.Y)) / Allowed);
+			if (Index < Triangles - Cells * Cells)
+			{
+				Error = FMath::Max3(Error, Errors[(A.Y + C.Y) / 2 * Side + (A.X + C.X) / 2], Errors[(B.Y + C.Y) / 2 * Side + (B.X + C.X) / 2]);
+			}
+		}
+
+		const FVector2D CenterWorld = FGeo::ToWorld2D(CenterMetres);
+		TArray<int32> Vertices;
+		Vertices.Init(INDEX_NONE, Side * Side);
+		auto VertexAt = [&](const FIntPoint& P)
+		{
+			int32& Vertex = Vertices[P.Y * Side + P.X];
+			if (Vertex == INDEX_NONE)
+			{
+				const int32 IX = GridX + P.X;
+				const int32 IY = GridY + P.Y;
+				constexpr float Run = static_cast<float>(2.0 * FGeo::FineSpacing * 100.0);
+				Vertex = AddLandVertex(Geography, Mesh, MetresAt(P.X, P.Y), HeightAt(P.X, P.Y), (Geography.FineLandHeight(IX + 1, IY) - Geography.FineLandHeight(IX - 1, IY)) / Run,
+					(Geography.FineLandHeight(IX, IY + 1) - Geography.FineLandHeight(IX, IY - 1)) / Run, CenterWorld);
+			}
+			return Vertex;
+		};
+		TArray<TPair<FIntPoint, FIntPoint>> Edges;
+		TFunction<void(const FIntPoint&, const FIntPoint&, const FIntPoint&)> Fill = [&](const FIntPoint& A, const FIntPoint& B, const FIntPoint& C)
+		{
+			const FIntPoint Middle((A.X + B.X) / 2, (A.Y + B.Y) / 2);
+			if (FMath::Abs(A.X - C.X) + FMath::Abs(A.Y - C.Y) > 1 && Errors[Middle.Y * Side + Middle.X] > 1.f)
+			{
+				Fill(C, A, Middle);
+				Fill(B, C, Middle);
+				return;
+			}
+			Mesh.AddTriangle(0, VertexAt(A), VertexAt(B), VertexAt(C), FVector3f::UpVector);
+			for (const TPair<FIntPoint, FIntPoint>& Edge : { MakeTuple(A, B), MakeTuple(B, C), MakeTuple(C, A) })
+			{
+				if ((Edge.Key.X == Edge.Value.X && Edge.Key.X % Cells == 0) || (Edge.Key.Y == Edge.Value.Y && Edge.Key.Y % Cells == 0))
+				{
+					Edges.Add(Edge);
+				}
+			}
+		};
+		Fill(FIntPoint(0, 0), FIntPoint(Cells, Cells), FIntPoint(Cells, 0));
+		Fill(FIntPoint(Cells, Cells), FIntPoint(0, 0), FIntPoint(0, Cells));
+		for (const TPair<FIntPoint, FIntPoint>& Edge : Edges)
+		{
+			AddSkirt(Mesh, 1, VertexAt(Edge.Key), VertexAt(Edge.Value));
+		}
+	}
+
+	/** One terrain tile: GridX, GridY its first heightfield point, Quads cells of Stride points each per side; its skirts in SkirtSection. */
+	void BuildTileMesh(const FIronveilMapGeography& Geography, int32 GridX, int32 GridY, int32 Quads, int32 Stride, const FVector2D& CenterMetres, int32 SkirtSection, FIronveilMeshBuilder& Mesh)
 	{
 		const double Spacing = FIronveilMapGeography::GridSpacing;
 		const double Origin = Geography.GetGridOrigin();
+		auto Land = [&](int32 IX, int32 IY) { return Geography.GridHeight(IX, IY); };
 		const FVector2D CenterWorld = FIronveilMapGeography::ToWorld2D(CenterMetres);
 		const int32 Side = Quads + 1;
 		TArray<int32> Indices;
@@ -2537,22 +3015,10 @@ namespace
 				const int32 IX = GridX + X * Stride;
 				const int32 IY = GridY + Y * Stride;
 				const FVector2D Metres(Origin + IX * Spacing, Origin + IY * Spacing);
-				const float Height = Geography.GridHeight(IX, IY);
 				// The slope from neighbouring points: east along +world Y, north along +world X.
-				const float DEast = (Geography.GridHeight(IX + Stride, IY) - Geography.GridHeight(IX - Stride, IY)) / static_cast<float>(2.0 * Stride * Spacing * 100.0);
-				const float DNorth = (Geography.GridHeight(IX, IY + Stride) - Geography.GridHeight(IX, IY - Stride)) / static_cast<float>(2.0 * Stride * Spacing * 100.0);
-				const FVector3f Normal(-DNorth, -DEast, 1.f);
-				const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres) - CenterWorld;
-				// UVs and tangent along world X and Y (the material samples by world position), so ground normal maps
-				// light the right way; the UVs stay small for precision and only steer the tangents.
-				const int32 Vertex = Mesh.AddVertex(FVector3f(World.X, World.Y, Height), Normal, Geography.GroundWeights(Metres),
-					FVector2f(static_cast<float>(World.X / 10000.0), static_cast<float>(World.Y / 10000.0)));
-				Mesh.SetTangent(Vertex, FVector3f::ForwardVector);
-				if (Geography.HasFlatData())
-				{
-					Mesh.SetData(Vertex, FVector2f(Geography.FlatDataAt(Metres)));
-				}
-				Indices[Y * Side + X] = Vertex;
+				const float DEast = (Land(IX + Stride, IY) - Land(IX - Stride, IY)) / static_cast<float>(2.0 * Stride * Spacing * 100.0);
+				const float DNorth = (Land(IX, IY + Stride) - Land(IX, IY - Stride)) / static_cast<float>(2.0 * Stride * Spacing * 100.0);
+				Indices[Y * Side + X] = AddLandVertex(Geography, Mesh, Metres, Land(IX, IY), DEast, DNorth, CenterWorld);
 			}
 		}
 		for (int32 Y = 0; Y < Quads; ++Y)
@@ -2568,34 +3034,12 @@ namespace
 				Mesh.AddTriangle(0, B, C, D, FVector3f::UpVector);
 			}
 		}
-		if (!bSkirts)
-		{
-			return;
-		}
-		// Skirts hang 4 m down from each edge, hiding the cracks where neighbouring tiles show different detail.
-		const TArray<FIronveilMeshBuilder::FVertex> Surface = Mesh.GetVertices();
-		auto Skirt = [&](int32 A, int32 B)
-		{
-			const FIronveilMeshBuilder::FVertex& VA = Surface[A];
-			const FIronveilMeshBuilder::FVertex& VB = Surface[B];
-			FVector3f Out = FVector3f::CrossProduct(VB.Position - VA.Position, FVector3f::UpVector);
-			const FVector3f Middle = (VA.Position + VB.Position) * 0.5f;
-			if (FVector3f::DotProduct(Out, FVector3f(Middle.X, Middle.Y, 0.f)) < 0.f)
-			{
-				Out = -Out;
-			}
-			const int32 LowA = Mesh.AddVertex(VA.Position - FVector3f(0.f, 0.f, 400.f), VA.Normal, VA.Color);
-			const int32 LowB = Mesh.AddVertex(VB.Position - FVector3f(0.f, 0.f, 400.f), VB.Normal, VB.Color);
-			const int32 TopA = Mesh.AddVertex(VA.Position, VA.Normal, VA.Color);
-			const int32 TopB = Mesh.AddVertex(VB.Position, VB.Normal, VB.Color);
-			Mesh.AddQuad(1, TopA, TopB, LowB, LowA, Out);
-		};
 		for (int32 Step = 0; Step < Quads; ++Step)
 		{
-			Skirt(Indices[Step], Indices[Step + 1]);
-			Skirt(Indices[Quads * Side + Step], Indices[Quads * Side + Step + 1]);
-			Skirt(Indices[Step * Side], Indices[(Step + 1) * Side]);
-			Skirt(Indices[Step * Side + Quads], Indices[(Step + 1) * Side + Quads]);
+			AddSkirt(Mesh, SkirtSection, Indices[Step], Indices[Step + 1]);
+			AddSkirt(Mesh, SkirtSection, Indices[Quads * Side + Step], Indices[Quads * Side + Step + 1]);
+			AddSkirt(Mesh, SkirtSection, Indices[Step * Side], Indices[(Step + 1) * Side]);
+			AddSkirt(Mesh, SkirtSection, Indices[Step * Side + Quads], Indices[(Step + 1) * Side + Quads]);
 		}
 	}
 }
@@ -2609,28 +3053,68 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 	const int32 MarginPoints = FMath::RoundToInt(FIronveilMapGeography::Margin / FIronveilMapGeography::GridSpacing);
 	bool bOk = true;
 	int32 WatersideTiles = 0;
+	// Scenery round a small map: 12.5 m detail with nothing to stand on, so its skirts need no section, and no draw call, of
+	// their own, and nine tiles go into one mesh wherever the playable square is not among them.
+	constexpr int32 BlockTiles = 3;
+	auto IsScenery = [&](int32 TX, int32 TY) { return Playable && !Playable->IsInside(FVector2D((TX + 0.5) * TileMetres, (TY + 0.5) * TileMetres)); };
+	auto IsSceneryBlock = [&](int32 TX, int32 TY)
+	{
+		bool bAll = true;
+		for (int32 Index = 0; Index < BlockTiles * BlockTiles; ++Index)
+		{
+			bAll &= IsScenery(TX / BlockTiles * BlockTiles + Index % BlockTiles, TY / BlockTiles * BlockTiles + Index / BlockTiles);
+		}
+		return bAll;
+	};
+	auto AddScenery = [&](int32 TX, int32 TY, int32 Tiles, const TCHAR* Name)
+	{
+		const FVector2D Center((TX + Tiles * 0.5) * TileMetres, (TY + Tiles * 0.5) * TileMetres);
+		FIronveilMeshBuilder Mesh(1);
+		BuildTileMesh(Geography, MarginPoints + TX * TileQuads, MarginPoints + TY * TileQuads, Tiles * TileQuads / 4, 4, Center, 0, Mesh);
+		UStaticMesh* const Saved = IronveilMeshAssets::SaveStaticMesh(Root / FString::Printf(TEXT("%s_%02d_%02d"), Name, TX, TY), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
+		bOk &= Saved != nullptr;
+		const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
+		OutTiles.Add({ Saved, FVector(World.X, World.Y, 0.0), false });
+	};
 	for (int32 TY = 0; TY < TilesPerSide; ++TY)
 	{
 		for (int32 TX = 0; TX < TilesPerSide; ++TX)
 		{
-			const FVector2D Center((TX + 0.5) * TileMetres, (TY + 0.5) * TileMetres);
-			if (Playable && !Playable->IsInside(Center))
+			if (IsSceneryBlock(TX, TY))
 			{
-				// Scenery round a small map: 12.5 m detail, nothing to stand on.
-				FIronveilMeshBuilder Mesh(2);
-				BuildTileMesh(Geography, MarginPoints + TX * TileQuads, MarginPoints + TY * TileQuads, TileQuads / 4, 4, Center, true, Mesh);
-				UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Root / FString::Printf(TEXT("SM_Terrain_%02d_%02d"), TX, TY), { &Mesh }, { 1.f },
-					{ Material, Material }, EIronveilMeshCollision::None);
-				bOk &= Saved != nullptr;
-				const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
-				OutTiles.Add({ Saved, FVector(World.X, World.Y, 0.0), false });
+				if (TX % BlockTiles == 0 && TY % BlockTiles == 0)
+				{
+					AddScenery(TX, TY, BlockTiles, TEXT("SM_TerrainBlock"));
+				}
 				continue;
 			}
+			if (IsScenery(TX, TY))
+			{
+				AddScenery(TX, TY, 1, TEXT("SM_Terrain"));
+				continue;
+			}
+			const FVector2D Center((TX + 0.5) * TileMetres, (TY + 0.5) * TileMetres);
 			TArray<FIronveilMeshBuilder> LODs;
-			for (const int32 Stride : { 1, 2, 4, 8 })
+			// How far a small map's tiles stray from the land, level by level (cm): each about a pixel and a half at the least
+			// distance it is seen from.
+			constexpr float Strays[] = { 1.f, 5.f, 18.f, 50.f };
+			constexpr float RoadStrays[] = { 1.f, 3.f, 6.f, 10.f };
+			for (int32 Level = 0; Level < 4; ++Level)
 			{
 				FIronveilMeshBuilder& Mesh = LODs.Emplace_GetRef(2);
-				BuildTileMesh(Geography, MarginPoints + TX * TileQuads, MarginPoints + TY * TileQuads, TileQuads / Stride, Stride, Center, true, Mesh);
+				if (Geography.HasFineLand())
+				{
+					// A small map's playable tiles on its fine grid, twice the island's detail.
+					const int32 FineX = FMath::RoundToInt((TX * TileMetres - FIronveilMapGeography::FineMin) / FIronveilMapGeography::FineSpacing);
+					const int32 FineY = FMath::RoundToInt((TY * TileMetres - FIronveilMapGeography::FineMin) / FIronveilMapGeography::FineSpacing);
+					BuildAdaptiveTile(Geography, FineX, FineY, Center, Strays[Level], RoadStrays[Level], Mesh);
+					continue;
+				}
+				BuildTileMesh(Geography, MarginPoints + TX * TileQuads, MarginPoints + TY * TileQuads, TileQuads >> Level, 1 << Level, Center, 1, Mesh);
+			}
+			if (Geography.HasFineLand())
+			{
+				UE_LOG(LogIronveilContent, Display, TEXT("Terrain tile %d, %d: %d, %d, %d and %d triangles."), TX, TY, LODs[0].NumTriangles(), LODs[1].NumTriangles(), LODs[2].NumTriangles(), LODs[3].NumTriangles());
 			}
 			// Along the river and the creek the beaches are narrower than a coarser level's cells, which would draw their
 			// edges as teeth, so those tiles keep their detail about two and a half times as far.
@@ -2643,7 +3127,12 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 				}
 			}
 			WatersideTiles += bWaterside ? 1 : 0;
-			const TArray<float> ScreenSizes = bWaterside ? TArray<float>{ 1.f, 0.2f, 0.1f, 0.05f } : TArray<float>{ 1.f, 0.5f, 0.25f, 0.12f };
+			TArray<float> ScreenSizes = bWaterside ? TArray<float>{ 1.f, 0.2f, 0.1f, 0.05f } : TArray<float>{ 1.f, 0.5f, 0.25f, 0.12f };
+			if (Geography.HasFineLand())
+			{
+				// The levels from about 95, 170 and 320 m off a tile's middle.
+				ScreenSizes = { 1.f, 1.33f, 0.74f, 0.39f };
+			}
 			const FString Name = FString::Printf(TEXT("SM_BD_Terrain_%02d_%02d"), TX, TY);
 			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(Root / Name, { &LODs[0], &LODs[1], &LODs[2], &LODs[3] }, ScreenSizes,
 				{ Material, Material }, EIronveilMeshCollision::Exact, FIronveilMeshCollisionShapes(), /*CollisionSections*/ 1);
@@ -2670,12 +3159,12 @@ bool IronveilMapTerrain::BuildTiles(const FIronveilMapGeography& Geography, UMat
 				continue;
 			}
 			const FVector2D Center = Min + FVector2D(OuterMetres * 0.5);
-			FIronveilMeshBuilder Mesh(2);
+			FIronveilMeshBuilder Mesh(1);
 			const int32 GridX = FMath::RoundToInt((Min.X + FIronveilMapGeography::Margin) / FIronveilMapGeography::GridSpacing);
 			const int32 GridY = FMath::RoundToInt((Min.Y + FIronveilMapGeography::Margin) / FIronveilMapGeography::GridSpacing);
-			BuildTileMesh(Geography, GridX, GridY, OuterQuads, OuterStride, Center, true, Mesh);
+			BuildTileMesh(Geography, GridX, GridY, OuterQuads, OuterStride, Center, 0, Mesh);
 			const FString Name = FString::Printf(TEXT("SM_BD_TerrainOuter_%d_%d"), CX, CY);
-			UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Root / Name, { &Mesh }, { 1.f }, { Material, Material }, EIronveilMeshCollision::None);
+			UStaticMesh* Saved = IronveilMeshAssets::SaveStaticMesh(Root / Name, { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None);
 			bOk &= Saved != nullptr;
 			const FVector2D World = FIronveilMapGeography::ToWorld2D(Center);
 			OutTiles.Add({ Saved, FVector(World.X, World.Y, 0.0), false });
@@ -2721,14 +3210,50 @@ UTexture2D* IronveilMapTerrain::BuildWaterMask(const FIronveilMapGeography& Geog
 UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& PackageName,
 	TFunction<FVector2D(const FVector2D&)> UnderTrees)
 {
-	UPackage* Package = IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension());
-	if (!Package || Size <= 0)
+	if (Size <= 0)
 	{
 		return nullptr;
 	}
+	// A small map with ground of its own needs its wheel ruts and gravel edges drawn: about 15 cm a texel.
+	Size = Geography.HasFineLand() ? 2048 : Size;
 	const double Side = Area.GetSize().GetMax();
+	auto Save = [Size](const TArray<FColor>& Texels, const FString& SavedPackage) -> UTexture2D*
+	{
+		UPackage* const Package = IronveilEditorAssets::MakeFreshPackage(SavedPackage, FPackageName::GetAssetPackageExtension());
+		if (!Package)
+		{
+			return nullptr;
+		}
+		// A PNG copy under Saved (not in source control), to look at the wear outside the editor.
+		const FString AssetName = FPackageName::GetShortName(SavedPackage);
+		FImageUtils::SaveImageByExtension(*(FPaths::ProjectSavedDir() / (AssetName.RightChop(2) + TEXT(".png"))), FImageView(Texels.GetData(), Size, Size));
+		UTexture2D* const Texture = NewObject<UTexture2D>(Package, *AssetName, RF_Public | RF_Standalone);
+		Texture->PreEditChange(nullptr);
+		Texture->Source.Init(Size, Size, 1, 1, TSF_BGRA8, reinterpret_cast<const uint8*>(Texels.GetData()));
+		Texture->SRGB = false;
+		Texture->CompressionSettings = TC_Default;
+		Texture->LODGroup = TEXTUREGROUP_World;
+		Texture->AddressX = TA_Clamp;
+		Texture->AddressY = TA_Clamp;
+		Texture->PostEditChange();
+		return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
+	};
 	TArray<FColor> Bytes;
 	Bytes.SetNumUninitialized(Size * Size);
+	if (Geography.HasFineLand())
+	{
+		ParallelFor(Size, [&](int32 V)
+		{
+			for (int32 U = 0; U < Size; ++U)
+			{
+				Bytes[V * Size + U] = Geography.FineMix(Area.Min + FVector2D((V + 0.5) / Size, (U + 0.5) / Size) * Side).ToFColor(false);
+			}
+		});
+		if (!Save(Bytes, PackageName + TEXT("_Mix")))
+		{
+			return nullptr;
+		}
+	}
 	// Column U runs along world X (the map's north) and row V along world Y (its east), as the terrain material reads it.
 	ParallelFor(Size, [&](int32 V)
 	{
@@ -2737,24 +3262,16 @@ UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& G
 			const FVector2D Metres = Area.Min + FVector2D((V + 0.5) / Size, (U + 0.5) / Size) * Side;
 			const FLinearColor Weights = Geography.FineGroundWeights(Metres);
 			const FVector2D Trees = UnderTrees ? UnderTrees(Metres) : FVector2D(1.0, 0.0);
-			const float Litter = static_cast<float>(FMath::Clamp(FMath::Max(Geography.FlatLitterAt(Metres), Trees.Y), 0.0, 1.0));
+			// Leaves gather in drifts and the wind bares the ground between them: spread evenly under a tree standing alone they
+			// drew a dark disc round it.
+			const double Blown = 0.6 * ValueNoise(Metres.X / 1.3, Metres.Y / 1.3, 501) + 0.4 * ValueNoise(Metres.X / 0.45, Metres.Y / 0.45, 502);
+			const double Fallen = Trees.Y > 0.02 ? FMath::SmoothStep(0.35, 0.8, Trees.Y + 1.1 * (Blown - 0.5)) : 0.0;
+			const float Litter = static_cast<float>(FMath::Clamp(FMath::Max(Geography.FlatLitterAt(Metres), Fallen), 0.0, 1.0));
 			const float Light = static_cast<float>(FMath::Clamp(Trees.X, 0.0, 1.0));
 			Bytes[V * Size + U] = FLinearColor(Weights.R, Weights.A, Litter, Light).ToFColor(false);
 		}
 	});
-	// A PNG copy under Saved (not in source control), to look at the wear outside the editor.
-	const FString AssetName = FPackageName::GetShortName(PackageName);
-	FImageUtils::SaveImageByExtension(*(FPaths::ProjectSavedDir() / (AssetName.RightChop(2) + TEXT(".png"))), FImageView(Bytes.GetData(), Size, Size));
-	UTexture2D* Texture = NewObject<UTexture2D>(Package, *AssetName, RF_Public | RF_Standalone);
-	Texture->PreEditChange(nullptr);
-	Texture->Source.Init(Size, Size, 1, 1, TSF_BGRA8, reinterpret_cast<const uint8*>(Bytes.GetData()));
-	Texture->SRGB = false;
-	Texture->CompressionSettings = TC_Default;
-	Texture->LODGroup = TEXTUREGROUP_World;
-	Texture->AddressX = TA_Clamp;
-	Texture->AddressY = TA_Clamp;
-	Texture->PostEditChange();
-	return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
+	return Save(Bytes, PackageName);
 }
 
 // -------------------------------------------------------------------------------------------------------------------
@@ -2838,8 +3355,23 @@ bool IronveilMapTerrain::BuildPathMeshes(const FIronveilMapGeography& Geography,
 // -------------------------------------------------------------------------------------------------------------------
 // The map picture.
 
-UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size, const FBox2D* View, const FString& PackageName)
+UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size, const FBox2D* View, const FString& PackageName,
+	const FString& Photo)
 {
+	FImage Aerial;
+	if (!Photo.IsEmpty())
+	{
+		FImage File;
+		if (FPaths::FileExists(Photo) && FImageUtils::LoadImage(*Photo, File) && File.SizeX > 0)
+		{
+			File.ResizeTo(Aerial, Size, Size, ERawImageFormat::RGBA32F, EGammaSpace::Linear);
+		}
+		else if (UTexture2D* Saved = LoadObject<UTexture2D>(nullptr, *FString::Printf(TEXT("%s.%s"), *PackageName, *FPackageName::GetShortName(PackageName))))
+		{
+			return Saved;
+		}
+	}
+	const bool bAerial = Aerial.SizeX == Size;
 	const FVector2D ViewMin = View ? View->Min : IronveilMapLayout::ViewMin;
 	const double ViewSize = View ? View->GetSize().GetMax() : IronveilMapLayout::ViewSize;
 	const double MetresPerPixel = ViewSize / Size;
@@ -2855,6 +3387,18 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 		for (int32 X = 0; X < Size; ++X)
 		{
 			const FVector2D P = PixelToMetres(X + 0.5, Y + 0.5);
+			if (bAerial)
+			{
+				// The photograph, lifted and a little less coloured, so that marks and labels stand out on it; the paved
+				// roads paler than their tarmac, which reads as a dark gap on a map.
+				FLinearColor Seen = Aerial.AsRGBA32F()[static_cast<int64>(Y) * Size + X];
+				Seen = FMath::Lerp(FLinearColor(Seen.GetLuminance(), Seen.GetLuminance(), Seen.GetLuminance()), Seen, 0.85f) * 1.25f;
+				const float Road = 1.f - FMath::SmoothStep(-0.5f, 0.1f, static_cast<float>(Geography.RoadDistance(P)));
+				Seen = FMath::Lerp(Seen, FLinearColor(0.62f, 0.6f, 0.55f), Road * 0.6f);
+				Seen.A = 1.f;
+				Pixels[Y * Size + X] = Seen;
+				continue;
+			}
 			const float Height = Geography.HeightAt(P);
 			FLinearColor Color;
 			if (Height < FIronveilMapGeography::WaterLevel - 6.f)
@@ -2906,7 +3450,7 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 	// Tracks are drawn tan over the white: the road index does not know which is which, so redo them by road.
 	for (const FIronveilMapGeography::FRoad& Road : Geography.GetRoads())
 	{
-		if (Road.bPaved)
+		if (Road.bPaved || bAerial)
 		{
 			continue;
 		}
@@ -2941,6 +3485,11 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 	const double PathLine = MetresPerPixel * 0.8;
 	for (const FIronveilMapGeography::FPath& Path : Geography.GetPaths())
 	{
+		if (bAerial)
+		{
+			// The photograph shows them as they are, and the buildings and trees.
+			break;
+		}
 		TMap<int32, float> Cover;
 		double Start = 0.0;
 		for (int32 Index = 0; Index + 1 < Path.Points.Num(); ++Index)
@@ -2978,6 +3527,10 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 	// Marks: buildings and other footprints with a dark outline, then tree crowns.
 	for (const FIronveilMapMarks::FRect& Rect : Marks.Rects)
 	{
+		if (bAerial)
+		{
+			break;
+		}
 		const double Radius = Rect.HalfSize.Size() + MetresPerPixel * 2.0;
 		const int32 MinX = FMath::FloorToInt(PixelX(Rect.Center.X - Radius));
 		const int32 MaxX = FMath::CeilToInt(PixelX(Rect.Center.X + Radius));
@@ -3007,6 +3560,10 @@ UTexture2D* IronveilMapPicture::Build(const FIronveilMapGeography& Geography, co
 	}
 	for (const FIronveilMapMarks::FDot& Dot : Marks.Dots)
 	{
+		if (bAerial)
+		{
+			break;
+		}
 		const int32 CX = FMath::RoundToInt(PixelX(Dot.Center.X));
 		const int32 CY = FMath::RoundToInt(PixelY(Dot.Center.Y));
 		const int32 Reach = FMath::CeilToInt(Dot.Radius / MetresPerPixel) + 1;

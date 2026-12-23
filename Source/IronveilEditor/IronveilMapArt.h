@@ -175,9 +175,9 @@ enum class EMapMesh : uint8
 	 */
 	Wedge,
 	/**
-	 * The map's trees (IronveilMapTrees.cpp): the upright tree (TreeBroad, a young one TreeBroad2), the great spreading
-	 * tree (TreeRain, a smaller one TreeRain2, the one giant Banyan), the slim pale tree (TreeBroad3), the small bushy
-	 * tree (TreeColumn2) and the pine (Pine); Bush is the low shrub, Bush2 the tall one.
+	 * The map's trees (IronveilMapBroadleaves, saved by IronveilMapTrees): the maple (TreeBroad, a second TreeBroad2), the
+	 * oak (TreeRain, a smaller one TreeRain2, the one giant Banyan), the birch (TreeBroad3), the small thorn tree
+	 * (TreeColumn2); and the pine (Pine). Bush is the low shrub, Bush2 the tall one.
 	 */
 	TreeColumn2,
 	/**
@@ -409,6 +409,44 @@ enum class EMapMesh : uint8
 	GravelHeap,
 	Dish,
 	Hopper,
+	/**
+	 * More shapes of the woods' trees, so no stand is one tree copied: a tall narrow and a broad old upright tree in
+	 * autumn red beside TreeBroad2, a thinned narrow and a broad ragged fir beside Fir, and a second tall pine.
+	 */
+	TreeBroad4,
+	TreeBroad5,
+	Fir2,
+	Fir3,
+	TallPine2,
+	/**
+	 * The broadleaved set's second shapes and its other shrubs (IronveilMapBroadleaves, 2026-12-23): TreeRain, TreeRain2
+	 * and Banyan are its oaks, TreeBroad, TreeBroad2 and TreeBroad4 its maples, TreeBroad3 its birch, TreeColumn2 its
+	 * thorn tree, TreeBroad5 its half-bare old ash, Bush its low mound and Bush2 its tall vase.
+	 */
+	Birch2,
+	Thorn2,
+	OldAsh2,
+	Bramble,
+	MoundRust,
+	VaseRust,
+	BrambleRust,
+	/**
+	 * The conifers' other shapes (IronveilMapConifers, 2026-12-23): Fir and Fir2 are its firs grown in the open, Fir3 and
+	 * FirForest2 those of the forest with a long bare stem, TallPine and TallPine2 its tall Scots pines, Snag its dead pole.
+	 */
+	FirForest2,
+	FirThin,
+	FirThin2,
+	FirHalfDead,
+	FirHalfDead2,
+	PineOld,
+	PineOld2,
+	Snag2,
+	/** Saplings 1.7, 2.9 and 4.6 m tall and a young pine: walked through, no collision. */
+	FirSapling,
+	FirSapling2,
+	FirSapling3,
+	PineSapling,
 	Count
 };
 
@@ -473,8 +511,12 @@ namespace IronveilMapArt
 		UStaticMesh* Mesh(EMapMesh Kind) const { return Meshes[static_cast<int32>(Kind)]; }
 	};
 
-	/** Where the generated art lives. */
-	extern const FString ArtRoot;
+	/**
+	 * Where the generated art lives: the island's folder, or the slice's own when only the slice is made (SliceArtRoot),
+	 * so working on the slice never changes the island. Set once, before anything is built.
+	 */
+	extern FString ArtRoot;
+	extern const TCHAR* const SliceArtRoot;
 
 	/**
 	 * The maps' sun as its light points (pitch, yaw): 27 degrees up in the south-west, low for long shadows. The sky

@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "IronveilMapGeography.h"
 
+struct FIronveilMapPlace;
+
 class FIronveilMapKit;
 
 /**
@@ -46,6 +48,9 @@ namespace IronveilMapSlice
 
 	/** How much of a wood's floor at Metres is a sunlit glade, 0 to 1: grass there, not leaves. */
 	double Glade(const FVector2D& Metres);
+
+	/** Its parts by name, for the map's labels and for saying where a player is: each at a spot beside its building. */
+	TArray<FIronveilMapPlace> Places();
 
 	/** Where the first player starts (map metres) and which way they look (world yaw). */
 	FVector2D StartSpot();

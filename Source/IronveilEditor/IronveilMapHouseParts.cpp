@@ -1,5 +1,7 @@
 #include "IronveilMapHouseParts.h"
 
+#include "IronveilMapWallArt.h"
+
 #include "Engine/StaticMesh.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
@@ -563,7 +565,7 @@ namespace IronveilMapHousePartsDetail
 			}
 		}
 		Profile.Append({ { 55.f, 112.f }, { 48.f, 123.f }, { 24.f, 130.f }, { 23.f, 132.f }, { 22.f, 136.f }, { 0.f, 137.f } });
-		Lathe(Mesh, 0, FVector3f::ZeroVector, FQuat4f::Identity, Profile, bNear ? 24 : 12, [](float Z, const FVector3f& Normal) { return 0.55f + 0.35f * FMath::Max(Normal.Z, 0.f) + 0.1f * FMath::Clamp(Z / 130.f, 0.f, 1.f); });
+		Lathe(Mesh, 0, FVector3f::ZeroVector, FQuat4f::Identity, Profile, bNear ? 24 : 18, [](float Z, const FVector3f& Normal) { return 0.55f + 0.35f * FMath::Max(Normal.Z, 0.f) + 0.1f * FMath::Clamp(Z / 130.f, 0.f, 1.f); });
 	}
 
 	/**
@@ -776,6 +778,8 @@ namespace IronveilMapHousePartsDetail
 		float FarFrom;
 		/** Solid parts: the boxes it collides with (none: walked and shot through). */
 		TArray<FBox3f> Solid;
+		/** Joinery finished as the walls are (IronveilMapWallArt): how high over the ground its foot hangs (cm); negative for what keeps the plain looks. */
+		float Lift = -1.f;
 	};
 }
 
@@ -784,15 +788,15 @@ bool IronveilMapHouseParts::Build(IronveilMapArt::FLibrary& Out)
 	using namespace IronveilMapHousePartsDetail;
 	constexpr float Half = FenceLength * 0.5f;
 	const FPart Parts[] = {
-		{ EMapMesh::WindowLeaf, TEXT("SM_BD_WindowLeaf"), BuildWindowLeaf, { EMapSurface::Trim, EMapSurface::Window }, 0.12f, {} },
-		{ EMapMesh::LouvreShutter, TEXT("SM_BD_LouvreShutter"), BuildLouvreShutter, { EMapSurface::PaintGreen }, 0.15f, {} },
+		{ EMapMesh::WindowLeaf, TEXT("SM_BD_WindowLeaf"), BuildWindowLeaf, { EMapSurface::Trim, EMapSurface::Window }, 0.12f, {}, 110.f },
+		{ EMapMesh::LouvreShutter, TEXT("SM_BD_LouvreShutter"), BuildLouvreShutter, { EMapSurface::PaintGreen }, 0.15f, {}, 110.f },
 		{ EMapMesh::DoorLeaf, TEXT("SM_BD_DoorLeaf"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildDoorLeaf(Mesh, bNear, false); }, { EMapSurface::WoodDark, EMapSurface::Metal },
-		  0.12f, {} },
+		  0.12f, {}, 15.f },
 		{ EMapMesh::DoorLeafGlazed, TEXT("SM_BD_DoorLeafGlazed"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildDoorLeaf(Mesh, bNear, true); },
-		  { EMapSurface::Trim, EMapSurface::Metal, EMapSurface::Window }, 0.12f, {} },
-		{ EMapMesh::DoorPlank, TEXT("SM_BD_DoorPlank"), BuildDoorPlank, { EMapSurface::Wood, EMapSurface::Metal }, 0.12f, {} },
+		  { EMapSurface::Trim, EMapSurface::Metal, EMapSurface::Window }, 0.12f, {}, 15.f },
+		{ EMapMesh::DoorPlank, TEXT("SM_BD_DoorPlank"), BuildDoorPlank, { EMapSurface::Wood, EMapSurface::Metal }, 0.12f, {}, 15.f },
 		{ EMapMesh::Curtain, TEXT("SM_BD_Curtain"), BuildCurtain, { EMapSurface::PlasterCream }, 0.1f, {} },
-		{ EMapMesh::FencePicket, TEXT("SM_BD_FencePicket"), BuildPicketFence, { EMapSurface::PaintWhite }, 0.15f, { FBox3f(FVector3f(-Half, -5.f, 0.f), FVector3f(Half, 5.f, PicketHeight)) } },
+		{ EMapMesh::FencePicket, TEXT("SM_BD_FencePicket"), BuildPicketFence, { EMapSurface::PaintWhite }, 0.15f, { FBox3f(FVector3f(-Half, -5.f, 0.f), FVector3f(Half, 5.f, PicketHeight)) }, 4.f },
 		{ EMapMesh::FenceRail, TEXT("SM_BD_FenceRail"), BuildRailFence, { EMapSurface::Wood }, 0.15f,
 		  { FBox3f(FVector3f(-Half, -7.f, 0.f), FVector3f(-Half + 14.f, 7.f, RailFenceHeight + 8.f)), FBox3f(FVector3f(-Half, -12.f, 29.f), FVector3f(Half, -7.f, 114.f)) } },
 		{ EMapMesh::FenceBamboo, TEXT("SM_BD_FenceBamboo"), BuildBambooFence, { EMapSurface::Bamboo }, 0.15f,
@@ -800,9 +804,15 @@ bool IronveilMapHouseParts::Build(IronveilMapArt::FLibrary& Out)
 		{ EMapMesh::GasBottle, TEXT("SM_BD_GasBottle"), BuildGasBottle, { EMapSurface::PaintRed, EMapSurface::Metal }, 0.08f, {} },
 		{ EMapMesh::WaterDrum, TEXT("SM_BD_WaterDrum"), BuildWaterDrum, { EMapSurface::PaintBlue }, 0.1f, { FBox3f(FVector3f(-29.f, -29.f, 0.f), FVector3f(29.f, 29.f, 88.f)) } },
 		{ EMapMesh::RoofTank, TEXT("SM_BD_RoofTank"), BuildRoofTank, { EMapSurface::PaintBlack }, 0.12f, { FBox3f(FVector3f(-55.f, -55.f, 0.f), FVector3f(55.f, 55.f, 137.f)) } },
-		{ EMapMesh::ACUnit, TEXT("SM_BD_ACUnit"), BuildACUnit, { EMapSurface::PaintWhite }, 0.1f, {} },
+		{ EMapMesh::ACUnit, TEXT("SM_BD_ACUnit"), [](FIronveilMeshBuilder& Mesh, bool bNear)
+		  {
+			  // Off the wall by its brackets' depth, so it hangs from them and not half in the wall.
+			  FIronveilMeshBuilder Unit;
+			  BuildACUnit(Unit, bNear);
+			  Mesh.Append(Unit, FTransform3f(FVector3f(0.f, -17.f, 0.f)));
+		  }, { EMapSurface::PaintWhite }, 0.1f, {} },
 		{ EMapMesh::SatelliteDish, TEXT("SM_BD_SatelliteDish"), BuildSatelliteDish, { EMapSurface::PaintWhite }, 0.1f, {} },
-		{ EMapMesh::GardenBench, TEXT("SM_BD_GardenBench"), BuildBench, { EMapSurface::Wood }, 0.1f, { FBox3f(FVector3f(-75.f, -20.f, 0.f), FVector3f(75.f, 25.f, 80.f)) } },
+		{ EMapMesh::GardenBench, TEXT("SM_BD_GardenBench"), BuildBench, { EMapSurface::Wood }, 0.1f, { FBox3f(FVector3f(-75.f, -20.f, 0.f), FVector3f(75.f, 25.f, 80.f)) }, 20.f },
 		{ EMapMesh::WoodStack, TEXT("SM_BD_WoodStack"), BuildWoodStack, { EMapSurface::Wood }, 0.1f, { FBox3f(FVector3f(-60.f, -30.f, 0.f), FVector3f(60.f, 30.f, 62.f)) } },
 		{ EMapMesh::ClayPots, TEXT("SM_BD_ClayPots"), BuildClayPots, { EMapSurface::PaintWhite }, 0.08f, {} },
 		{ EMapMesh::Washing, TEXT("SM_BD_Washing"), BuildWashing, { EMapSurface::PaintWhite }, 0.1f, {} },
@@ -820,7 +830,14 @@ bool IronveilMapHouseParts::Build(IronveilMapArt::FLibrary& Out)
 		TArray<UMaterialInterface*> Materials;
 		for (const EMapSurface Look : Part.Looks)
 		{
-			Materials.Add(Out.Surface(Look));
+			// Glass a leaf holds is seen through; the drawn look (M_BD_Glass) is for panes with nothing behind them.
+			Materials.Add(Look == EMapSurface::Window ? IronveilMapWallArt::Pane() : (Part.Lift >= 0.f ? IronveilMapWallArt::Fitted(Out, Look) : Out.Surface(Look)));
+		}
+		if (Part.Lift >= 0.f)
+		{
+			auto Place = [&Part](const FIronveilMeshBuilder::FVertex& Vertex) { return IronveilMapWallArt::Joinery(Vertex, Part.Lift); };
+			Near = IronveilMapWallArt::Dressed(Near, Sections, Place);
+			Far = IronveilMapWallArt::Dressed(Far, Sections, Place);
 		}
 		FIronveilMeshCollisionShapes Shapes;
 		Shapes.Boxes = Part.Solid;

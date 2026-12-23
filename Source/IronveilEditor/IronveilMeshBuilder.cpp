@@ -50,9 +50,10 @@ int32 FIronveilMeshBuilder::AddVertex(const FVector3f& Position, const FVector3f
 	return Vertices.Num() - 1;
 }
 
-void FIronveilMeshBuilder::SetTangent(int32 Vertex, const FVector3f& Tangent)
+void FIronveilMeshBuilder::SetTangent(int32 Vertex, const FVector3f& Tangent, float BinormalSign)
 {
 	Vertices[Vertex].Tangent = Tangent;
+	Vertices[Vertex].BinormalSign = BinormalSign;
 }
 
 void FIronveilMeshBuilder::SetData(int32 Vertex, const FVector2f& Data)
@@ -498,7 +499,7 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 		{
 			// The given direction made square to the normal; the bitangent follows the texture's V (DirectX-style maps).
 			Tangents[Instance] = (Vertex.Tangent - Vertex.Normal * FVector3f::DotProduct(Vertex.Tangent, Vertex.Normal)).GetSafeNormal();
-			BinormalSigns[Instance] = -1.f;
+			BinormalSigns[Instance] = Vertex.BinormalSign;
 		}
 		else
 		{
@@ -530,7 +531,7 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 
 UStaticMesh* IronveilMeshAssets::SaveStaticMesh(const FString& PackageName, const TArray<const FIronveilMeshBuilder*>& LODs, const TArray<float>& ScreenSizes,
 	const TArray<UMaterialInterface*>& SectionMaterials, EIronveilMeshCollision Collision, const FIronveilMeshCollisionShapes& Shapes, int32 CollisionSections,
-	bool bFullPrecisionUVs)
+	bool bFullPrecisionUVs, int32 ShadowLODs)
 {
 	UPackage* Package = LODs.Num() > 0 ? IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension()) : nullptr;
 	if (!Package)
@@ -564,7 +565,7 @@ UStaticMesh* IronveilMeshAssets::SaveStaticMesh(const FString& PackageName, cons
 		{
 			FMeshSectionInfo Info = Mesh->GetSectionInfoMap().Get(LOD, Section);
 			Info.MaterialIndex = Section;
-			Info.bCastShadow = true;
+			Info.bCastShadow = ShadowLODs < 0 || LOD < ShadowLODs;
 			Info.bEnableCollision = Collision == EIronveilMeshCollision::Exact && (CollisionSections < 0 || Section < CollisionSections);
 			Mesh->GetSectionInfoMap().Set(LOD, Section, Info);
 		}

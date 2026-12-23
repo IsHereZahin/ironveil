@@ -1441,6 +1441,24 @@ namespace IronveilMapPropsDetail
 		}
 	}
 
+	/**
+	 * The sheet from across the street, where a corrugation is a pixel wide: flat, shaded as its waves are on average (their
+	 * slopes turn an eighth of the light away), so a long roof keeps its brightness where the meshes meet.
+	 */
+	void BuildFlatTinSheet(FIronveilMeshBuilder& Mesh)
+	{
+		using IronveilMapProps::TinSheetLift;
+		constexpr float Half = IronveilMapProps::TinSheetWidth * 0.5f;
+		constexpr float Height = 0.9f;
+		constexpr float Shade = 0.9f * 0.88f;
+		const FVector3f Normal = FVector3f(0.f, -TinSheetLift / 100.f, 1.f).GetSafeNormal();
+		const auto Corner = [&](float Side, float Down)
+		{
+			return Mesh.AddVertex(FVector3f(Side * Half, Down * 100.f, Height + Down * TinSheetLift), Normal, AsSeen(Grey(Shade * FMath::Lerp(0.85f, 1.f, Down))), FVector2f(Side * Half / 100.f, Down));
+		};
+		Mesh.AddQuad(0, Corner(-1.f, 0.f), Corner(1.f, 0.f), Corner(1.f, 1.f), Corner(-1.f, 1.f), FVector3f::UpVector);
+	}
+
 	/** The bent tin flashing over a ridge (EMapMesh::TinRidge): its rounded crest on the origin, a flap falling 20 degrees to either side. */
 	void BuildTinRidge(FIronveilMeshBuilder& Mesh, bool)
 	{
@@ -2721,7 +2739,17 @@ namespace IronveilMapPropsDetail
 		Save(EMapMesh::RidgeTile, TEXT("SM_BD_RidgeTile"), BuildRidge, { Out.ClayRidge }, 0.2f);
 		Save(EMapMesh::RidgeSlate, TEXT("SM_BD_RidgeSlate"), BuildRidge, { Out.SlateRidge }, 0.2f);
 		Save(EMapMesh::Gutter, TEXT("SM_BD_Gutter"), BuildGutter, { Out.Surface(EMapSurface::PaintWhite) }, 0.2f);
-		Save(EMapMesh::TinSheet, TEXT("SM_BD_TinSheet"), BuildTinSheet, { Out.TinSheets.FindRef(EMapSurface::TinGrey) }, 0.3f);
+		{
+			// Three meshes: a hundred and more sheets stand in one view.
+			FIronveilMeshBuilder Sheets[] = { FIronveilMeshBuilder(1), FIronveilMeshBuilder(1), FIronveilMeshBuilder(1) };
+			BuildTinSheet(Sheets[0], true);
+			BuildTinSheet(Sheets[1], false);
+			BuildFlatTinSheet(Sheets[2]);
+			UStaticMesh* Mesh = IronveilMeshAssets::SaveStaticMesh(MeshPath(TEXT("SM_BD_TinSheet")), { &Sheets[0], &Sheets[1], &Sheets[2] }, { 1.f, 0.3f, 0.06f },
+				{ Out.TinSheets.FindRef(EMapSurface::TinGrey) }, EIronveilMeshCollision::None);
+			Out.Meshes[static_cast<int32>(EMapMesh::TinSheet)] = Mesh;
+			bOk &= Mesh != nullptr;
+		}
 		Save(EMapMesh::TinRidge, TEXT("SM_BD_TinRidge"), BuildTinRidge, { Out.TinSheets.FindRef(EMapSurface::TinGrey) }, 0.2f);
 		Save(EMapMesh::Coping, TEXT("SM_BD_Coping"), [](FIronveilMeshBuilder& Mesh, bool) { BuildCoping(Mesh); }, { Out.Surface(EMapSurface::Trim) }, 0.1f);
 		Save(EMapMesh::Cornice, TEXT("SM_BD_Cornice"), [](FIronveilMeshBuilder& Mesh, bool) { BuildCornice(Mesh); }, { Out.Surface(EMapSurface::Trim) }, 0.1f);

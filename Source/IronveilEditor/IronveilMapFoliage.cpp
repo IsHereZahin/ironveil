@@ -6,6 +6,7 @@
 #include "Engine/Texture2D.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapGeography.h"
+#include "IronveilMapGround.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapLayout.h"
 #include "IronveilMapMaterialGraph.h"
@@ -195,39 +196,6 @@ namespace
 			for (int32 Side = 0; Side < 2; ++Side)
 			{
 				AddBlade(Mesh, Head - FVector3f(0.f, 0.f, 12.f), Yaw + Side * PI * 0.5f, 13.f, 1.3f, 0.f, 1, Straw, Scaled(Straw, 1.1f), 1.f);
-			}
-		}
-	}
-
-	/**
-	 * Long grass left standing through the autumn and gone to straw (slice review 11, 2026-12-22: no golden margin along
-	 * any fence or verge): forty-five blades 95 to 140 cm falling open from the clump's middle, golden ochre over darker
-	 * stems, and six seed stalks over them, a head on each; tall enough to hide a crouching player (vegetation review
-	 * 12: at 80 to 120 cm in paler colours it read cream and knee high).
-	 */
-	void BuildStraw(FIronveilMeshBuilder& Mesh)
-	{
-		FRandomStream Random(305);
-		const FLinearColor Root(0.21f, 0.155f, 0.054f);
-		const FLinearColor Tips[] = { { 0.45f, 0.31f, 0.114f }, { 0.49f, 0.34f, 0.127f }, { 0.41f, 0.285f, 0.1f }, { 0.535f, 0.386f, 0.16f } };
-		for (int32 Blade = 0; Blade < 45; ++Blade)
-		{
-			const FVector3f Base = ClumpPoint(Random, 30.f);
-			const float Out = FMath::Atan2(Base.Y, Base.X) + Random.FRandRange(-0.6f, 0.6f);
-			AddBlade(Mesh, Base, Out, Random.FRandRange(95.f, 140.f), Random.FRandRange(2.f, 3.f), Random.FRandRange(0.3f, 0.6f), 3, Root,
-				Tips[Random.RandHelper(UE_ARRAY_COUNT(Tips))]);
-		}
-		const FLinearColor Head(0.5f, 0.36f, 0.15f);
-		for (int32 Stalk = 0; Stalk < 6; ++Stalk)
-		{
-			const FVector3f Base = ClumpPoint(Random, 22.f);
-			const float Yaw = Random.FRandRange(0.f, 2.f * PI);
-			const float Height = Random.FRandRange(125.f, 155.f);
-			AddBlade(Mesh, Base, Yaw, Height, 0.8f, 0.15f, 2, Root, Head);
-			const FVector3f Top = Base + FVector3f(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f) * 0.15f * Height + FVector3f(0.f, 0.f, Height * 0.96f);
-			for (int32 Side = 0; Side < 2; ++Side)
-			{
-				AddBlade(Mesh, Top - FVector3f(0.f, 0.f, 14.f), Yaw + Side * PI * 0.5f, 15.f, 1.6f, 0.f, 1, Head, Scaled(Head, 1.1f), 1.f);
 			}
 		}
 	}
@@ -668,6 +636,11 @@ namespace
 
 bool IronveilMapFoliage::BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*>& OutMeshes)
 {
+	// The slice's grass is cut from scanned blades; it reaches the island once the slice is approved.
+	if (IronveilMapArt::ArtRoot == IronveilMapArt::SliceArtRoot)
+	{
+		return IronveilMapGround::BuildCover(OutMeshes);
+	}
 	UMaterial* Grass = MakeGrassMaterial(Macro);
 	if (!Grass)
 	{
@@ -700,26 +673,15 @@ bool IronveilMapFoliage::BuildGroundCover(UTexture2D* Macro, TArray<UStaticMesh*
 	return bOk;
 }
 
-UStaticMesh* IronveilMapFoliage::BuildStrawGrass(UTexture2D* Macro, const FString& Root)
-{
-	// Its own matte material: in the grass's sheen the straw reflected the pale sky and read cream rather than golden
-	// (round 12, 2026-12-22: sRGB 197, 182, 149 in sun against 153, 120, 64 asked).
-	UMaterial* const Material = Macro ? MakeGrassMaterial(Macro, Root, TEXT("M_SL_StrawGrass"), 0.06f, 0.95f) : nullptr;
-	if (!Material)
-	{
-		return nullptr;
-	}
-	FIronveilMeshBuilder Clump;
-	BuildStraw(Clump);
-	UStaticMesh* const Mesh = IronveilMeshAssets::SaveStaticMesh(Root / TEXT("SM_SL_StrawGrass"), { &Clump }, { 1.f }, { Material }, EIronveilMeshCollision::None);
-	UE_LOG(LogIronveilContent, Display, TEXT("  SM_SL_StrawGrass: %d triangles."), Clump.NumTriangles());
-	return Mesh;
-}
-
 void IronveilMapFoliage::BakeGroundCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover, double MeadowShare, double TallShare,
 	double GrainScale, double GrainDensity)
 {
 	const FIronveilMapGeography& Geography = Kit.Geography;
+	if (Geography.HasFineLand())
+	{
+		IronveilMapGround::BakeCover(Kit, Meshes, Cover);
+		return;
+	}
 	const double Spacing = FIronveilMapGeography::GridSpacing;
 	const int32 Points = FMath::RoundToInt(FIronveilMapGeography::MapSize / Spacing) + 1;
 	const int32 MarginPoints = FMath::RoundToInt(FIronveilMapGeography::Margin / Spacing);

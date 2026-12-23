@@ -5,6 +5,7 @@
 
 class UMaterial;
 class UMaterialExpression;
+class UTexture;
 class UTexture2D;
 
 /** A material graph pin: an expression and which of its outputs to use. */
@@ -100,6 +101,16 @@ public:
 	 * node by node, such as a view followed into a room behind a pane.
 	 */
 	FPin Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components);
+	/**
+	 * The same with more results: each of Extra (a name the code assigns to, and its components) is output 1, 2 and so on
+	 * of the pin returned, so work shared between a colour, a normal and a roughness is done once.
+	 */
+	FPin Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components, std::initializer_list<TPair<FName, int32>> Extra);
+	/**
+	 * A texture itself (a texture array included), for Custom code to sample as it needs: in the code Name is the
+	 * texture and NameSampler its sampler. With Parameter, instances can swap it.
+	 */
+	FPin TextureObject(UTexture* Texture, FName Parameter = NAME_None);
 
 	/** A slow variation in (1 - Strength)..(1 + Strength) from the macro texture, by world XY every 64 m. */
 	FPin MacroVariation(UTexture2D* Macro, float Strength);

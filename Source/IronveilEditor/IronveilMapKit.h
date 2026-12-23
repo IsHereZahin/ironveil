@@ -115,6 +115,8 @@ public:
 	 * casts no shadow, so it adds nothing to the physics or the shadow pass.
 	 */
 	void Finish(const FMapFrame& Frame, EMapSurface Look, const FVector& LocalCenter, const FVector& Size, EMapCull Cull = EMapCull::Prop);
+	/** Something solid with nothing of its own to see: the body of a fence or a wall whose parts are drawn one by one. */
+	void Solid(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size, const FQuat& LocalRotation = FQuat::Identity, EMapCull Cull = EMapCull::Prop);
 	/** An upright cylinder Diameter across and Height tall, centred at Center (turned by Rotation). */
 	void Cylinder(EMapSurface Look, const FVector& Center, float Diameter, float Height, const FQuat& Rotation = FQuat::Identity,
 		EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
@@ -129,6 +131,18 @@ public:
 	 * drawn as far as the clumps scattered round the player.
 	 */
 	void Clump(UStaticMesh* ClumpMesh, const FTransform& Transform, EMapCull Cull = EMapCull::Grass, bool bCastShadow = false);
+	/**
+	 * A mesh from outside the library (a photo scan) set down at Transform in its own materials, solid or not as Collision
+	 * says; false, and nothing placed, where it is null. AuditKeepClear tests a solid one by its own box.
+	 */
+	bool Prop(UStaticMesh* PropMesh, const FTransform& Transform, EMapCollision Collision, EMapCull Cull, bool bCastShadow = true);
+	/**
+	 * A room's contents set down at Transform: nothing solid, no shadow, and (unlike Prop's) its box is not taken for
+	 * something the walls round it stand against, whose hidden faces a merge leaves out.
+	 */
+	void Indoors(UStaticMesh* RoomMesh, const FTransform& Transform, EMapCull Cull);
+	/** From here on Mesh lays StandIn, in its own materials, wherever Kind is asked for: the same pivot and box, a scan's look. */
+	void Substitute(EMapMesh Kind, UStaticMesh* StandIn);
 	/**
 	 * The map's palette of plants: spreading, upright, slim and bushy trees, the pine, coconut palm, bamboo, banana,
 	 * the mangrove (two growths) and two shrubs; the garden trees stand as the nearest of them.
@@ -185,6 +199,8 @@ public:
 	/** The least distance between two trees' trunks (metres). */
 	static constexpr double MinTreeGap = 7.5;
 	int32 TreeCount() const { return Trees.Num(); }
+	/** Every tree planted so far: where its trunk stands (world cm), its kind and its scale. */
+	void EachTree(TFunctionRef<void(const FVector2D& World, EMapMesh Kind, float Scale)> Visit) const;
 	/**
 	 * Logs the plants placed, kind by kind ("Plant mix|kind|count|same-kind neighbour %"): how many of each, and how
 	 * often a tree's nearest neighbour is of its own kind, so a grove repeating one design shows in the log.
@@ -221,6 +237,11 @@ public:
 	void KeepClear(const FString& What, const FVector& Center, const FVector2D& HalfSize, float Yaw, float Bottom, float Top);
 	/** Logs every solid piece standing in a door's or a window's clear space; returns how many there are. */
 	int32 AuditKeepClear() const;
+	/**
+	 * What stands on the ground so far and is solid enough to get behind: every solid piece at least LeastHeight cm tall over
+	 * the ground and half a metre long, as its box on the map (map metres); a tree by its trunk.
+	 */
+	TArray<FBox2D> CoverOnGround(double LeastHeight) const;
 	/** Whether a point (map metres of the current design) lies within Radius metres of a door's or a window's clear space. */
 	bool NearKeepClear(const FVector2D& Metres, double Radius) const;
 
@@ -234,6 +255,8 @@ public:
 	void BeginMerge(const FString& Root, const FString& Name);
 	/** Saves the merged mesh (and a plain far version) and starts placing parts one by one again. */
 	void EndMerge();
+	/** Whether parts laid now go into one mesh, so small ones (a rafter's end, a fence's every board) cost no instance each. */
+	bool IsMerging() const { return bMerging; }
 
 	/** Creates the instanced components, merged meshes, pickups and spawn points in World. */
 	void Place(UWorld& World) const;
@@ -281,6 +304,9 @@ private:
 	 * shell): ledges the rain drips from, and shelter over the walls under them.
 	 */
 	TArray<FBox> MergeOthers;
+	/** The meshes from outside the library that may be solid (Prop), and what stands in for a library mesh (Substitute). */
+	TSet<UStaticMesh*> SolidProps;
+	TMap<EMapMesh, UStaticMesh*> StandIns;
 	bool bMerging = false;
 	FString MergeRoot;
 	FString MergeName;
@@ -288,6 +314,8 @@ private:
 	struct FMergedMesh
 	{
 		UStaticMesh* Mesh = nullptr;
+		/** What casts its shadow, in one draw call (IronveilMapFar); null leaves the drawn mesh to cast it. */
+		UStaticMesh* Shadow = nullptr;
 		FVector Origin;
 		FString Name;
 	};
@@ -345,6 +373,24 @@ private:
 	};
 	TArray<FTreeSpot> Trees;
 	TMap<FIntPoint, TArray<int32>> TreeCells;
+};
+
+/** A room ready to be furnished by hand (FBuildingSpec::Furnish). */
+struct FRoomSpace
+{
+	/** The building's own frame: local X along its front, the front at local -Y, its ground floor at zero. */
+	FMapFrame Frame;
+	/** The floor inside the room's walls, in that frame. */
+	FBox2D Inner = FBox2D(ForceInit);
+	float FloorZ = 0.f;
+	float Height = 300.f;
+	int32 Floor = 0;
+	/** The stair core's walls, which stand in the room (not valid where it has none). */
+	FBox2D Core = FBox2D(ForceInit);
+	/** Whether a box of the floor is clear of doorways, windows used as ways in and the ways through. */
+	TFunction<bool(const FBox2D&)> IsClear;
+	/** The floor its pieces take: loot keeps clear of them. */
+	TArray<FBox2D>* Taken = nullptr;
 };
 
 /** What a building generator needs; sizes in cm. */
@@ -428,6 +474,15 @@ struct FBuildingSpec
 	EWindows Windows = EWindows::Casement;
 	/** The casement or steel leaves' paint (Count: Trim). */
 	EMapSurface FrameLook = EMapSurface::Count;
+	/**
+	 * Its windows glazed, their panes set back in the wall (IronveilMapFittings): players see and shoot through them but do
+	 * not climb them. One window on each floor, at the back where there is one, stays open as the way in and out.
+	 */
+	bool bGlazed = false;
+	/** Meters, pipes, vents, lamps and cables on its outer walls (IronveilMapFittings), by what it is used for. */
+	bool bFittings = false;
+	/** A striped awning over a shop front (Count: none). */
+	EMapSurface AwningLook = EMapSurface::Count;
 	/** Curtains drawn back beside each window inside (CurtainLook; Count: the furniture's fabric). */
 	bool bCurtains = false;
 	EMapSurface CurtainLook = EMapSurface::Count;
@@ -493,6 +548,11 @@ struct FBuildingSpec
 	EMapSurface DoorLook = EMapSurface::WoodDark;
 	/** A lantern on the wall beside the front door. */
 	bool bDoorLamp = false;
+	/** Furnishes a room by hand and returns true, or leaves it to the usual furniture (IronveilMapRooms). */
+	TFunction<bool(FIronveilMapKit&, const FRoomSpace&)> Furnish;
+	/** The upper storeys' floors (Count: FloorLook), and what the stair's steps are of (Count: FloorLook). */
+	EMapSurface UpperFloorLook = EMapSurface::Count;
+	EMapSurface StairLook = EMapSurface::Count;
 	/** What hangs from each room's ceiling. */
 	enum class EFittings : uint8
 	{

@@ -2,6 +2,10 @@
 
 #include "CoreMinimal.h"
 
+class UMaterialInterface;
+class UStaticMesh;
+class UTexture2D;
+
 /**
  * The Bengal Delta's land and water, as functions and a heightfield: a roughly round island in the sea, one landform
  * low in the west and along the shores and rising over the middle to a ridge along its east coast, a deep river cutting
@@ -186,6 +190,18 @@ public:
 		 * how much of the ground lies under far forest past the playable square (the canopy's colour under its tree cards).
 		 */
 		TFunction<FVector2D(const FVector2D&)> Data;
+		/**
+		 * What is dug out of or heaped on the land (cm, up positive) after its roads are levelled into it: ditches, banks,
+		 * cut slopes and the unevenness underfoot. Nothing of it reaches the tarmac, a track's tread or a pad.
+		 */
+		TFunction<double(const FVector2D&)> Carve;
+		/** How much of its full height (0 to 1) the kerb along a paved road's edge stands near a point. */
+		TFunction<double(const FVector2D&)> Kerb;
+		/**
+		 * The rest of what the ground is made of (M_SL_Ground), each 0 to 1: R gravel, G how dry its grass is, B how much
+		 * of its litter is needles rather than leaves, A how damp it lies. The roads add their own shoulders and ruts.
+		 */
+		TFunction<FLinearColor(const FVector2D&)> Mix;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -257,6 +273,46 @@ public:
 	 * The land is levelled 9 cm under it and the verges dip 34 cm, so even the highest stays under the land at its edges.
 	 */
 	static float RoadLift(const FRoad& Road, int32 RoadCount);
+
+	/**
+	 * Where a point (map metres) lies by a small map's roads, close up: their edges with the junctions' corners rounded
+	 * in, and the wheel tracks. The land, the road meshes and the ground's textures are all drawn from it, so they meet.
+	 */
+	struct FVerge
+	{
+		/** Metres outside the nearest tarmac (negative on it), its corners filleted; very large when none is near. */
+		double Tarmac = 1.0e6;
+		/** The tarmac's level at its edge there and how much its crown rises over that (cm). */
+		float Level = 0.f;
+		float Crown = 0.f;
+		/** How much of its full height the kerb stands there (0 to 1). */
+		double Kerb = 0.0;
+		/** Metres from the middle of the nearest earth track, the way along it, and its level (cm). */
+		double Track = 1.0e6;
+		double Along = 0.0;
+		float TrackLevel = 0.f;
+		/** How plain the track is there: 1 along it, fading out to nothing over its last metres. */
+		double Trace = 0.0;
+	};
+	/** Whether a small map's road or track is near a point, and where the point lies by it. */
+	bool VergeAt(const FVector2D& Metres, FVerge& Out) const;
+	/** FFlatGround::Mix at a point with the roads' gravel shoulders, mouths and rutted stones over it. */
+	FLinearColor FineMix(const FVector2D& Metres) const;
+	/** Whether the playable square carries finer heights than the grid (a small map with roads and relief of its own). */
+	bool HasFineLand() const { return FineLand.Num() > 0; }
+	/** The finer grid: its spacing, its first point and its points along each side (map metres). */
+	static constexpr double FineSpacing = GridSpacing * 0.5;
+	static constexpr double FineMin = 600.0 - GridSpacing;
+	static constexpr int32 FinePoints = 197;
+	/**
+	 * The terrain mesh's height at a fine grid point: the land, but sunk out of the way under the roads' and tracks' own
+	 * meshes. LandHeight is the land itself there, for the normals. Points outside the fine grid read the land.
+	 */
+	float FineMeshHeight(int32 IX, int32 IY) const;
+	float FineLandHeight(int32 IX, int32 IY) const;
+	/** How far past a tarmac's edge, and from a track's middle, their meshes carry the ground (metres). */
+	static constexpr double TarmacReach = 5.2;
+	static constexpr double TrackReach = 3.7;
 
 	/** The terrain's blend weights there: R dirt, G sand, B mud, A paddy (grass under them all). */
 	FLinearColor GroundWeights(const FVector2D& Metres) const;
@@ -348,6 +404,12 @@ private:
 	double ReliefWeight(const FVector2D& Metres, double PlaceReach) const;
 	/** The land with building areas levelled. */
 	float NaturalHeight(const FVector2D& Metres) const;
+	/** A small map's finished land at a point, worked out there: its pads, roads and tracks levelled in, then carved. */
+	float SmallMapLand(const FVector2D& Metres) const;
+	/** Lays the fine grid over the playable square and sinks the mesh under the roads (FineLand, FineMesh). */
+	void BuildFineLand();
+	/** The surface at P by a small map's roads: tarmac, kerb, shoulder, ditch and ruts, Outer (the terrain's) past them. */
+	float VergeSurface(const FVector2D& P, const FVerge& Verge, float Outer) const;
 
 	TArray<TArray<FVector3d>> Waterways;
 	/** How deep each waterway's bed lies (cm below the water) and how wide its banks are (metres). */
@@ -364,11 +426,17 @@ private:
 	TFunction<double(const FVector2D&)> FlatTall;
 	TFunction<double(const FVector2D&)> FlatLitter;
 	TFunction<FVector2D(const FVector2D&)> FlatData;
+	TFunction<double(const FVector2D&)> FlatCarve;
+	TFunction<double(const FVector2D&)> FlatKerb;
+	TFunction<FLinearColor(const FVector2D&)> FlatMix;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 
 	int32 GridPoints = 0;
 	TArray<float> Heights;
+	/** The fine grid over a small map's playable square: the land, and the terrain mesh (FineMeshHeight). */
+	TArray<float> FineLand;
+	TArray<float> FineMesh;
 };
 
 /** Writes the terrain as static mesh tiles and makes the map picture and water mask. */
@@ -376,7 +444,7 @@ namespace IronveilMapTerrain
 {
 	struct FTile
 	{
-		class UStaticMesh* Mesh = nullptr;
+		UStaticMesh* Mesh = nullptr;
 		FVector Location = FVector::ZeroVector;
 		bool bPlayable = true;
 	};
@@ -386,15 +454,15 @@ namespace IronveilMapTerrain
 	 * saved under Root. With Playable (map metres), only the tiles whose middles lie in it are played on; the rest of the
 	 * square is scenery like the surroundings (a small map's backdrop).
 	 */
-	bool BuildTiles(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutTiles,
+	bool BuildTiles(const FIronveilMapGeography& Geography, UMaterialInterface* Material, TArray<FTile>& OutTiles,
 		const FString& Root = TEXT("/Game/Maps/BengalDelta/Terrain"), const FBox2D* Playable = nullptr);
 
 	/** Each path's trodden earth as a ribbon laid on the ground (no collision), saved as PackagePrefix and its number. */
-	bool BuildPathMeshes(const FIronveilMapGeography& Geography, class UMaterialInterface* Material, TArray<FTile>& OutMeshes,
+	bool BuildPathMeshes(const FIronveilMapGeography& Geography, UMaterialInterface* Material, TArray<FTile>& OutMeshes,
 		const FString& PackagePrefix = TEXT("/Game/Maps/BengalDelta/Roads/SM_BD_Path_"));
 
 	/** 1 where the water is sea, 0 for rivers, over the playable square (north up), for the water material. */
-	class UTexture2D* BuildWaterMask(const FIronveilMapGeography& Geography);
+	UTexture2D* BuildWaterMask(const FIronveilMapGeography& Geography);
 
 	/**
 	 * A small map's ground wear (FineGroundWeights: R dirt, G field; B its leaf litter, FlatLitterAt; A how much light
@@ -402,8 +470,9 @@ namespace IronveilMapTerrain
 	 * world Y from Area's world corner, Size texels square, saved as Package: the terrain's grid is too coarse for a wall's
 	 * foot or a footpath (M_BD_TerrainDetail reads it instead). UnderTrees, at map metres, gives what the trees make of
 	 * the ground: X the light reaching it (1 in the open), Y the leaves fallen there (taken where more than the litter).
+	 * A small map with a ground mix (FFlatGround::Mix) gets a second texture beside it, Package with _Mix (FineMix).
 	 */
-	class UTexture2D* BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& Package,
+	UTexture2D* BuildGroundDetail(const FIronveilMapGeography& Geography, const FBox2D& Area, int32 Size, const FString& Package,
 		TFunction<FVector2D(const FVector2D&)> UnderTrees = nullptr);
 }
 
@@ -436,7 +505,9 @@ namespace IronveilMapPicture
 	/**
 	 * The top-down map: shaded relief, water, roads, then the marks; Size pixels square over the island's view, or over
 	 * View (map metres, its larger side) for a small map. Saved as the texture Package, with a PNG copy under Saved.
+	 * Photo: a picture of the built map straight from above over the same square (Local/TestTools/map_photo.py takes it),
+	 * drawn on in place of the painted land; where the file is missing the saved texture stays.
 	 */
-	class UTexture2D* Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size, const FBox2D* View = nullptr,
-		const FString& Package = TEXT("/Game/Maps/BengalDelta/T_BengalDelta_Map"));
+	UTexture2D* Build(const FIronveilMapGeography& Geography, const FIronveilMapMarks& Marks, int32 Size, const FBox2D* View = nullptr,
+		const FString& Package = TEXT("/Game/Maps/BengalDelta/T_BengalDelta_Map"), const FString& Photo = FString());
 }

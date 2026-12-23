@@ -5,16 +5,16 @@
 #include "ImageUtils.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
+#include "IronveilMapPhotos.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "UObject/Package.h"
 
 /*
- * Painted the way bark and leaves are in a good game's foliage: the bark from layers of tiling noise and cells shaped
- * after real bark (scales, ridges, plates, papery bands, rings), dark in its cracks, its normal map from the same
- * heights; a broadleaf's leaves as whole clusters, each leaf shaded (midrib, veins, a fold, gloss), gathered in tufts
- * that are light in their middle and dark at their rim, so a crown built from them is full and reads as masses of
- * leaves; a conifer's as boughs of needles on their twigs.
+ * The temperate trees' barks and leaves come from photo scans (Tools/BuildScannedPlants.py lays them out; imported
+ * here, each branchlet's card cut to its outline). The rest is painted: the bark from layers of tiling noise and cells
+ * shaped after real bark (papery bands, rings, grain), dark in its cracks, its normal map from the same heights; the
+ * bamboo's and the tropical plants' leaves each shaded (midrib, veins, a fold, gloss).
  */
 namespace IronveilMapPlantTexturesDetail
 {
@@ -239,169 +239,42 @@ namespace IronveilMapPlantTexturesDetail
 		return Out;
 	}
 
-	/**
-	 * Bark plates made natural: their outlines wander and fray (warped at two scales, by Warp cells), the fissures
-	 * between them open wider here and narrower there along their length, and some close to hairline cracks.
-	 */
-	struct FBarkPlates
-	{
-		/** 0 on a plate, 1 at the bottom of a fissure. */
-		float Fissure = 0.f;
-		/** 0 at a plate's edge, rising to 1 on its crown. */
-		float Body = 1.f;
-		/** The plate's own random value. */
-		float Plate = 0.f;
-		FVector2f Offset = FVector2f::ZeroVector;
-		float Across = 0.f;
-	};
-
-	FBarkPlates RaggedPlates(float U, float V, int32 CellsX, int32 CellsY, int32 Seed, float Width, float Warp)
-	{
-		const float CellU = 1.f / CellsX;
-		const float CellV = 1.f / CellsY;
-		const float WarpU = (TileFbm(U, V, 4, 3, 3, Seed + 1) - 0.5f) * Warp * CellU * 2.f + (TileFbm(U, V, CellsX * 3, CellsY * 3, 2, Seed + 2) - 0.5f) * Warp * CellU * 0.7f;
-		const float WarpV = (TileFbm(U, V, 3, 4, 3, Seed + 3) - 0.5f) * Warp * CellV * 2.f + (TileFbm(U, V, CellsX * 3, CellsY * 3, 2, Seed + 4) - 0.5f) * Warp * CellV * 0.7f;
-		const FPlates Plates = TilePlates(U + WarpU, V + WarpV, CellsX, CellsY, Seed);
-		const float Vary = TileFbm(U, V, CellsX * 2, CellsY * 2, 2, Seed + 5);
-		const float Open = FMath::SmoothStep(0.3f, 0.55f, TileNoise(U, V, CellsX, CellsY * 2, Seed + 6));
-		const float Wide = Width * (0.35f + 1.3f * Vary) * FMath::Lerp(0.3f, 1.f, Open) * (1.f - 0.45f * Plates.Across);
-		FBarkPlates Out;
-		Out.Fissure = (1.f - FMath::SmoothStep(0.f, Wide, Plates.Edge)) * FMath::Lerp(0.45f, 1.f, Open);
-		Out.Body = FMath::SmoothStep(Wide * 0.6f, Wide * 3.f, Plates.Edge);
-		Out.Plate = Hash01(Plates.Id, 1, Seed + 7);
-		Out.Offset = Plates.Offset;
-		Out.Across = Plates.Across;
-		return Out;
-	}
-
 	/** Fine ridged noise: the rough, flaky surface of a plate. */
 	float Flaky(float U, float V, int32 PeriodX, int32 PeriodY, int32 Seed)
 	{
 		return 1.f - FMath::Abs(2.f * TileFbm(U, V, PeriodX, PeriodY, 3, Seed) - 1.f);
 	}
 
-	/**
-	 * Furrowed bark, as on a real trunk: ridges that run up it side by side and wander together, with narrow furrows
-	 * between them that open and close along their length (so ridges part and join again) but never turn back on
-	 * themselves: no cells, no loops. Finer furrows split some ridges; short cracks cut across them here and there,
-	 * each ridge cracked at its own heights.
-	 */
-	struct FBarkRidges
-	{
-		/** 0 on a ridge, 1 at the bottom of a furrow. */
-		float Furrow = 0.f;
-		/** 0 beside a furrow, rising to 1 on the ridge's crown. */
-		float Body = 1.f;
-		/** A crack across a ridge: 0 none, 1 its bottom. */
-		float Break = 0.f;
-	};
-
-	FBarkRidges Ridged(float U, float V, int32 Across, int32 Along, float Breaks, int32 Seed)
-	{
-		// The ridges' sideways wander, in ridge widths: slow and large, with a quicker small one on top.
-		const float Wander = (TileFbm(U, V, 2, Along, 3, Seed + 1) - 0.5f) * 2.4f + (TileFbm(U, V, 6, Along * 3, 2, Seed + 2) - 0.5f) * 0.8f;
-		auto Stripes = [&](float Count, float Shift, float& Edge, int32& Id)
-		{
-			const float X = U * Count + Wander * Shift;
-			const float Whole = FMath::FloorToFloat(X);
-			const float Phase = X - Whole;
-			Id = WrapIndex(static_cast<int32>(Whole), static_cast<int32>(Count));
-			Edge = FMath::Min(Phase, 1.f - Phase);
-		};
-		float Edge = 0.f;
-		int32 Ridge = 0;
-		Stripes(static_cast<float>(Across), 1.f, Edge, Ridge);
-		const float Width = 0.07f + 0.14f * TileFbm(U, V, Across, Along * 2, 2, Seed + 3);
-		const float Open = FMath::SmoothStep(0.34f, 0.52f, TileNoise(U, V, FMath::Max(Across / 2, 2), Along * 2, Seed + 4));
-		float FineEdge = 0.f;
-		int32 FineRidge = 0;
-		Stripes(static_cast<float>(Across * 2), 1.6f, FineEdge, FineRidge);
-		const float Split = (1.f - FMath::SmoothStep(0.f, 0.1f, FineEdge)) * FMath::SmoothStep(0.56f, 0.7f, TileNoise(U, V, 5, Along * 2, Seed + 5));
-		FBarkRidges Out;
-		Out.Furrow = FMath::Max((1.f - FMath::SmoothStep(0.f, Width, Edge)) * FMath::Lerp(0.2f, 1.f, Open), 0.45f * Split);
-		Out.Body = FMath::Pow(FMath::SmoothStep(Width * 0.5f, 0.5f, Edge), 0.6f) * (1.f - 0.3f * Split);
-		const float Y = V * Along * 5.f + Hash01(Ridge, 0, Seed + 7) + (TileFbm(U, V, Across, 3, 2, Seed + 6) - 0.5f) * 0.6f;
-		const float Level = Y - FMath::FloorToFloat(Y);
-		Out.Break = (1.f - FMath::SmoothStep(0.f, 0.05f, FMath::Min(Level, 1.f - Level))) * Breaks * Out.Body
-			* FMath::SmoothStep(0.52f, 0.66f, TileNoise(U, V, Across, Along * 4, Seed + 8));
-		return Out;
-	}
-
-	FBarkSample RidgedBark(float U, float V, const FBarkRidges& Ridges, const FLinearColor& Dark, const FLinearColor& Light, int32 Seed)
-	{
-		const float Fibres = TileFbm(U, V, 96, 9, 3, Seed + 6);
-		const float Flakes = Flaky(U, V, 52, 30, Seed + 7);
-		const float Grit = TileNoise(U, V, 200, 200, Seed + 8);
-		const float Tone = TileFbm(U, V, 4, 3, 3, Seed + 9);
-		const float Deep = FMath::Max(Ridges.Furrow, Ridges.Break * 0.8f);
-		FBarkSample Out;
-		Out.Height = (1.f - Deep) * (0.3f + 0.4f * Ridges.Body) + 0.12f * Fibres * Ridges.Body + 0.1f * Flakes * Ridges.Body + 0.04f * Grit;
-		FLinearColor Color = FMath::Lerp(Dark, Light, FMath::Clamp(0.4f * Ridges.Body + 0.25f * Fibres + 0.2f * Flakes + 0.25f * Tone - 0.05f, 0.f, 1.f));
-		// The furrows: warm brown on their sides, near black at the bottom.
-		Color = FMath::Lerp(Color, FLinearColor(Dark.R * 0.8f, Dark.G * 0.68f, Dark.B * 0.58f), FMath::SmoothStep(0.f, 0.5f, Deep));
-		Color = FMath::Lerp(Color, FLinearColor(0.028f, 0.021f, 0.016f), FMath::SmoothStep(0.5f, 1.f, Deep) * 0.6f);
-		const float Lichen = FMath::SmoothStep(0.66f, 0.74f, TileFbm(U, V, 6, 5, 5, Seed + 10)) * FMath::SmoothStep(0.5f, 0.9f, Ridges.Body);
-		Color = FMath::Lerp(Color, FMath::Lerp(FLinearColor(0.15f, 0.17f, 0.12f), FLinearColor(0.21f, 0.23f, 0.17f), Grit), Lichen * 0.4f);
-		Out.Color = Scaled(Color, 0.88f + 0.24f * Grit);
-		Out.Roughness = FMath::Lerp(0.97f, 0.84f, Ridges.Body * (1.f - Deep));
-		return Out;
-	}
-
-	FBarkSample OakBark(float U, float V)
-	{
-		// The upright trees: grey-brown, in short thick ridges cut across often, so it breaks into rough blocks.
-		return RidgedBark(U, V, Ridged(U, V, 22, 3, 1.f, 103), FLinearColor(0.06f, 0.05f, 0.042f), FLinearColor(0.17f, 0.15f, 0.128f), 103);
-	}
-
-	FBarkSample FurrowedBark(float U, float V)
-	{
-		// The great spreading trees: long heavy ridges and deep furrows, dark brown, seldom cut across.
-		return RidgedBark(U, V, Ridged(U, V, 16, 2, 0.4f, 113), FLinearColor(0.052f, 0.04f, 0.031f), FLinearColor(0.155f, 0.128f, 0.1f), 113);
-	}
-
 	FBarkSample BirchBark(float U, float V)
 	{
-		// The slim pale tree: papery off-white bark banded faintly round the stem, crossed by thin dark lenticel lines,
-		// broken by rough black scars where branches were shed; a warmer inner bark where a sheet has peeled.
+		// The birch: papery white bark smoked grey in broad bands round the stem, crossed by thin dark lenticel lines, with
+		// black chevrons over the places where branches were shed, rough and split; a warmer inner bark where a sheet peeled.
 		const float Mottle = TileFbm(U, V, 5, 5, 4, 131);
-		const float Bands = TileFbm(U, V, 3, 40, 3, 132);
-		const FCells Pores = TileCells(U, V, 7, 30, 134);
-		const float Dash = FMath::Sqrt(FMath::Square(Pores.Offset.X / 0.05f) + FMath::Square(Pores.Offset.Y / 0.0035f));
-		const float Lenticel = (1.f - FMath::SmoothStep(0.6f, 1.f, Dash)) * (Hash01(Pores.Id, 3, 135) > 0.3f ? 1.f : 0.f);
+		const float Bands = TileFbm(U, V, 2, 34, 4, 132);
+		const float Smoke = FMath::SmoothStep(0.5f, 0.74f, TileFbm(U, V, 2, 7, 4, 142));
+		const FCells Pores = TileCells(U, V + (TileFbm(U, V, 8, 8, 2, 143) - 0.5f) * 0.01f, 7, 34, 134);
+		const float PoreLong = 0.025f + 0.06f * Hash01(Pores.Id, 4, 135);
+		const float Dash = FMath::Sqrt(FMath::Square(Pores.Offset.X / PoreLong) + FMath::Square(Pores.Offset.Y / 0.0036f));
+		const float Lenticel = (1.f - FMath::SmoothStep(0.5f, 1.f, Dash)) * (Hash01(Pores.Id, 3, 135) > 0.22f ? 1.f : 0.f);
 		const float Rough = Flaky(U, V, 48, 32, 140);
-		const FCells Scars = TileCells(U + (TileFbm(U, V, 6, 6, 2, 136) - 0.5f) * 0.05f, V, 3, 4, 137);
-		const float ScarShape = FMath::Sqrt(FMath::Square(Scars.Offset.X / 0.09f) + FMath::Square(Scars.Offset.Y / 0.045f)) + 0.35f * (TileFbm(U, V, 24, 24, 3, 138) - 0.5f);
-		const float Scar = (1.f - FMath::SmoothStep(0.55f, 1.f, ScarShape)) * (Hash01(Scars.Id, 5, 139) > 0.45f ? 1.f : 0.f);
-		const float Peel = FMath::SmoothStep(0.6f, 0.68f, TileFbm(U, V, 4, 9, 4, 141));
+		const FCells Scars = TileCells(U, V, 2, 5, 137);
+		const float ScarSize = 0.45f + 0.8f * Hash01(Scars.Id, 6, 139);
+		const float Along = FMath::Abs(Scars.Offset.X) / (0.15f * ScarSize);
+		// The tile's V climbs the stem: a chevron's arms droop from its middle.
+		const float Sag = Scars.Offset.Y + FMath::Abs(Scars.Offset.X) * 0.38f - 0.012f * ScarSize;
+		const float Thick = 0.026f * ScarSize * FMath::Max(1.f - Along, 0.f) + 0.004f;
+		const float ScarShape = FMath::Max(FMath::Abs(Sag) / Thick, Along) + 1.3f * (TileFbm(U, V, 30, 40, 3, 138) - 0.5f);
+		const float Scar = (1.f - FMath::SmoothStep(0.62f, 1.f, ScarShape)) * (Hash01(Scars.Id, 5, 139) > 0.35f ? 1.f : 0.f);
+		const float Peel = FMath::SmoothStep(0.62f, 0.7f, TileFbm(U, V, 3, 11, 4, 141));
 		FBarkSample Out;
-		Out.Height = 0.55f + 0.05f * Bands - 0.12f * Lenticel - 0.3f * Scar * (0.5f + 0.5f * Rough) + 0.08f * Peel;
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.3f, 0.285f, 0.255f), FLinearColor(0.5f, 0.485f, 0.44f), 0.5f * Mottle + 0.5f * Bands);
-		Color = FMath::Lerp(Color, FLinearColor(0.36f, 0.27f, 0.19f), Peel * 0.5f);
-		Color = FMath::Lerp(Color, FLinearColor(0.05f, 0.042f, 0.036f), Lenticel * 0.85f);
+		Out.Height = 0.55f + 0.07f * Bands - 0.12f * Lenticel - 0.3f * Scar * (0.5f + 0.5f * Rough) + 0.08f * Peel;
+		FLinearColor Color = FMath::Lerp(FLinearColor(0.31f, 0.3f, 0.275f), FLinearColor(0.52f, 0.505f, 0.465f), 0.45f * Mottle + 0.55f * Bands);
+		Color = FMath::Lerp(Color, FLinearColor(0.17f, 0.165f, 0.155f), Smoke * (0.35f + 0.4f * Rough));
+		Color = FMath::Lerp(Color, FLinearColor(0.36f, 0.27f, 0.19f), Peel * 0.55f);
+		Color = FMath::Lerp(Color, FLinearColor(0.06f, 0.05f, 0.043f), Lenticel * 0.8f);
 		Color = FMath::Lerp(Color, Scaled(FLinearColor(0.045f, 0.04f, 0.035f), 0.6f + 0.8f * Rough), Scar);
 		Out.Color = Color;
-		Out.Roughness = 0.62f + 0.3f * Scar + 0.08f * Lenticel;
-		return Out;
-	}
-
-	FBarkSample PineBark(float U, float V)
-	{
-		// The pine: rough grey-brown, split by narrow fissures into long thin strips that lift and curl at their edges,
-		// flaking, the reddish inner bark showing in the fissures and where flakes have fallen.
-		const FBarkPlates Strips = RaggedPlates(U, V, 16, 3, 122, 0.0045f, 0.4f);
-		const float Lift = Strips.Body * (1.f - FMath::SmoothStep(0.35f, 0.8f, Strips.Body));
-		const float Flakes = Flaky(U, V, 40, 12, 125);
-		const float Fallen = FMath::SmoothStep(0.7f, 0.76f, TileFbm(U, V, 10, 6, 4, 127)) * Strips.Body;
-		const float Crumbs = TileNoise(U, V, 160, 160, 126);
-		FBarkSample Out;
-		Out.Height = (1.f - Strips.Fissure) * (0.5f + 0.15f * Strips.Plate + 0.15f * Lift) + 0.1f * Flakes - 0.1f * Fallen + 0.03f * Crumbs;
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.1f, 0.086f, 0.073f), FLinearColor(0.21f, 0.185f, 0.158f), 0.4f * Strips.Plate + 0.6f * Flakes);
-		Color = FMath::Lerp(Color, FLinearColor(0.2f, 0.11f, 0.07f), Fallen * 0.7f);
-		Color = FMath::Lerp(Color, FLinearColor(0.12f, 0.055f, 0.035f), FMath::SmoothStep(0.f, 0.5f, Strips.Fissure) * 0.85f);
-		Color = FMath::Lerp(Color, FLinearColor(0.04f, 0.025f, 0.02f), FMath::SmoothStep(0.5f, 1.f, Strips.Fissure));
-		Color = FMath::Lerp(Color, Scaled(Color, 1.25f), Lift * 0.5f);
-		Out.Color = Scaled(Color, 0.92f + 0.16f * Crumbs);
-		Out.Roughness = FMath::Lerp(0.9f, 0.96f, Strips.Fissure);
+		Out.Roughness = 0.7f + 0.22f * Scar + 0.08f * Lenticel;
 		return Out;
 	}
 
@@ -456,28 +329,6 @@ namespace IronveilMapPlantTexturesDetail
 		Sample.Height = 0.6f + 0.05f * Late + 0.03f * Saw + 0.1f * BarkRim - 0.45f * Check - 0.15f * Pith;
 		Sample.Roughness = FMath::Lerp(0.84f, 0.95f, FMath::Max(Check, BarkRim));
 		return Sample;
-	}
-
-	FBarkSample SmoothBark(float U, float V)
-	{
-		// Shrubs and small trees: smooth grey bark, faintly striped up the stem, small raised lenticels across it, a few
-		// shallow cracks where it is old.
-		const float Streaks = TileFbm(U, V, 30, 3, 3, 141);
-		const float Mottle = TileFbm(U, V, 4, 4, 4, 142);
-		const FCells Pores = TileCells(U, V, 9, 26, 143);
-		const float Dash = FMath::Sqrt(FMath::Square(Pores.Offset.X / 0.03f) + FMath::Square(Pores.Offset.Y / 0.0045f));
-		const float Lenticel = (1.f - FMath::SmoothStep(0.6f, 1.f, Dash)) * (Hash01(Pores.Id, 3, 144) > 0.35f ? 1.f : 0.f);
-		// Fine splits up the stem where the bark has stretched, here and there.
-		const FPlates Cracks = TilePlates(U + (TileFbm(U, V, 4, 2, 2, 145) - 0.5f) * 0.02f, V, 12, 2, 146);
-		const float Crack = (1.f - FMath::SmoothStep(0.f, 0.0018f, Cracks.Edge)) * (1.f - Cracks.Across) * FMath::SmoothStep(0.55f, 0.7f, TileFbm(U, V, 3, 3, 2, 147));
-		FBarkSample Out;
-		Out.Height = 0.5f + 0.14f * Streaks + 0.3f * Lenticel - 0.3f * Crack + 0.06f * Mottle;
-		FLinearColor Color = FMath::Lerp(FLinearColor(0.075f, 0.068f, 0.058f), FLinearColor(0.21f, 0.195f, 0.17f), FMath::Clamp(0.5f * Mottle + 0.5f * Streaks + 0.25f * (TileFbm(U, V, 2, 2, 2, 148) - 0.5f), 0.f, 1.f));
-		Color = FMath::Lerp(Color, FLinearColor(0.34f, 0.3f, 0.24f), Lenticel * 0.85f);
-		Color = FMath::Lerp(Color, FLinearColor(0.06f, 0.05f, 0.042f), Crack * 0.8f);
-		Out.Color = Color;
-		Out.Roughness = 0.7f + 0.1f * Streaks + 0.15f * Crack;
-		return Out;
 	}
 
 	FBarkSample DeadWood(float U, float V)
@@ -1001,165 +852,6 @@ namespace IronveilMapPlantTexturesDetail
 	// middle leaves in front and light, its rim behind and dark), the upper tufts lighter than the lower. A conifer's
 	// card is a bough: the twig, its side twigs either side shortening to the tip, all set with needles.
 
-	/** How a broadleaf's cluster is painted. Lengths are shares of the cell. */
-	struct FClusterStyle
-	{
-		/** From deep in the cluster (painted first) to its sunlit top. */
-		TArray<FLinearColor> Palette;
-		/** A second colour for a share of the leaves: a flush of young growth or a few turning leaves. */
-		TArray<FLinearColor> Accent;
-		float AccentShare = 0.f;
-		FLeafStyle Leaf;
-		FVector2f LeafLength = FVector2f(0.075f, 0.095f);
-		/** A leaf's width as a share of its length. */
-		float LeafWidth = 0.5f;
-		int32 Leaves = 330;
-		/** The tufts its leaves gather in. */
-		int32 Tufts = 11;
-		/** The cluster's half width and half height. */
-		FVector2f Radii = FVector2f(0.4f, 0.4f);
-		/** Lobes round its outline. */
-		float Lumps = 0.14f;
-		/** 0: each tuft's leaves held out all round it; toward 1: hanging. */
-		float Hang = 0.f;
-		FLinearColor Wood = FLinearColor(0.07f, 0.055f, 0.04f);
-	};
-
-	void PaintCluster(const FPainter& Painter, int32 Seed, const FClusterStyle& Style)
-	{
-		FRandomStream Random(Seed);
-		const FVector2f Center(0.f, 0.49f);
-		const float Phase = Random.FRandRange(0.f, 2.f * PI);
-		auto Rim = [&](float Angle) { return 1.f + Style.Lumps * (0.6f * FMath::Sin(3.f * Angle + Phase) + 0.4f * FMath::Sin(5.f * Angle + Phase * 1.9f)); };
-		const float StemLength = Style.Radii.Y * 1.5f;
-		const TArray<FVector2f> Stem = Curve(FVector2f(0.f, 0.03f), 0.5f * PI + Random.FRandRange(-0.15f, 0.15f), StemLength, Random.FRandRange(-0.3f, 0.3f), 6);
-		Twig(Painter, Stem, 0.02f, 0.006f, Style.Wood);
-
-		struct FTuft
-		{
-			FVector2f At = FVector2f::ZeroVector;
-			float Radius = 0.1f;
-			float Light = 0.5f;
-		};
-		TArray<FTuft> Tufts;
-		for (int32 Index = 0; Index < Style.Tufts; ++Index)
-		{
-			const float Share = FMath::Sqrt((Index + 0.5f) / Style.Tufts) * 0.78f;
-			const float Angle = Index * 2.39996f + Phase;
-			FTuft& Tuft = Tufts.AddDefaulted_GetRef();
-			Tuft.At = Center + FVector2f(FMath::Cos(Angle) * Style.Radii.X, FMath::Sin(Angle) * Style.Radii.Y) * (Share * Rim(Angle))
-				+ FVector2f(Random.FRandRange(-0.02f, 0.02f), Random.FRandRange(-0.02f, 0.02f));
-			Tuft.Radius = FMath::Min(Style.Radii.X, Style.Radii.Y) * Random.FRandRange(0.34f, 0.46f);
-			// Lit from above: the upper tufts lighter, each a little its own.
-			Tuft.Light = FMath::Clamp(0.5f + 0.4f * (Tuft.At.Y - Center.Y) / Style.Radii.Y + Random.FRandRange(-0.2f, 0.2f), 0.f, 1.f);
-			float Heading = 0.f;
-			const FVector2f From = PointOn(Stem, FMath::Clamp((Tuft.At.Y - 0.03f) / StemLength - 0.15f, 0.05f, 0.95f), Heading);
-			Painter.Line(From, Tuft.At, 0.008f, 0.004f, Style.Wood);
-		}
-
-		FJobs Jobs;
-		Jobs.Random = &Random;
-		for (int32 Index = 0; Index < Style.Leaves; ++Index)
-		{
-			const FTuft& Tuft = Tufts[Index % Tufts.Num()];
-			const float Share = FMath::Sqrt(Random.FRand());
-			const float Around = Random.FRandRange(0.f, 2.f * PI);
-			const FVector2f At = Tuft.At + Dir2(Around) * (Tuft.Radius * Share);
-			const FVector2f Offset = (At - Center) / Style.Radii;
-			if (Offset.Size() > Rim(FMath::Atan2(Offset.Y, Offset.X)))
-			{
-				continue;
-			}
-			const FVector2f Heading = Dir2(Around + Random.FRandRange(-0.5f, 0.5f)) * (1.f - Style.Hang) + FVector2f(Random.FRandRange(-0.35f, 0.35f), -1.f) * Style.Hang;
-			// The middle of a tuft is nearest the eye: painted last and lightest.
-			const float Front = 1.f - Share;
-			const float Depth = FMath::Clamp(0.12f + 0.5f * Tuft.Light + 0.32f * Front + Random.FRandRange(-0.12f, 0.12f), 0.f, 1.f);
-			const bool bAccent = Style.Accent.Num() > 0 && Random.FRand() < Style.AccentShare;
-			const float Length = Random.FRandRange(Style.LeafLength.X, Style.LeafLength.Y) * (0.85f + 0.15f * Front);
-			Jobs.Add(At, FMath::Atan2(Heading.Y, Heading.X), Length, Length * Style.LeafWidth * Random.FRandRange(0.85f, 1.1f), Depth, Pick(bAccent ? Style.Accent : Style.Palette, Depth, Random));
-		}
-		PaintJobs(Painter, Jobs.List, { Style.Leaf });
-	}
-
-	/** How a conifer's bough is painted. Lengths are shares of the cell. */
-	struct FBoughStyle
-	{
-		TArray<FLinearColor> Palette;
-		FLinearColor Wood = FLinearColor(0.075f, 0.05f, 0.035f);
-		float NeedleLength = 0.045f;
-		/** Needles this far apart along every twig, either side of it. */
-		float Spacing = 0.0075f;
-		int32 SideTwigs = 24;
-		/** The longest side twigs' length. */
-		float Width = 0.36f;
-	};
-
-	/**
-	 * A conifer's bough growing from its anchor: the twig, side twigs either side of it (longest a quarter of the way
-	 * out, shortening to the tip, the longer ones forked again), every twig set with needles either side, the shaded
-	 * twigs painted first and the lit ones over them.
-	 */
-	void PaintBough(const FPainter& Painter, int32 Seed, const FBoughStyle& Style)
-	{
-		FRandomStream Random(Seed);
-		struct FTwig
-		{
-			TArray<FVector2f> Points;
-			float Length = 0.f;
-			float Light = 0.5f;
-		};
-		TArray<FTwig> Twigs;
-		const TArray<FVector2f> Main = Curve(FVector2f::ZeroVector, 0.5f * PI + Random.FRandRange(-0.06f, 0.06f), 0.9f, Random.FRandRange(-0.18f, 0.18f), 10);
-		for (int32 Index = 0; Index < Style.SideTwigs; ++Index)
-		{
-			const float T = 0.06f + 0.88f * (Index + Random.FRandRange(0.2f, 0.8f)) / Style.SideTwigs;
-			float Heading = 0.f;
-			const FVector2f At = PointOn(Main, T, Heading);
-			const float Side = Index % 2 ? 1.f : -1.f;
-			const float Profile = T < 0.25f ? FMath::Lerp(0.55f, 1.f, T / 0.25f) : FMath::Lerp(1.f, 0.12f, (T - 0.25f) / 0.75f);
-			FTwig& Twig0 = Twigs.AddDefaulted_GetRef();
-			Twig0.Length = Style.Width * Profile * Random.FRandRange(0.85f, 1.1f);
-			Twig0.Points = Curve(At, Heading + Side * Random.FRandRange(0.85f, 1.05f), Twig0.Length, -Side * Random.FRandRange(0.15f, 0.4f), 4);
-			Twig0.Light = FMath::Clamp(Random.FRandRange(0.2f, 0.7f) + 0.25f * T, 0.f, 1.f);
-			Twig(Painter, Twig0.Points, 0.008f * Profile + 0.003f, 0.003f, Style.Wood);
-			if (Twig0.Length > 0.16f)
-			{
-				const TArray<FVector2f> Parent = Twig0.Points;
-				const float ParentLength = Twig0.Length;
-				const float ParentLight = Twig0.Light;
-				for (int32 Fork = 0; Fork < 2; ++Fork)
-				{
-					float ForkHeading = 0.f;
-					const FVector2f ForkAt = PointOn(Parent, 0.35f + 0.28f * Fork + Random.FRandRange(-0.05f, 0.05f), ForkHeading);
-					FTwig& Sub = Twigs.AddDefaulted_GetRef();
-					Sub.Length = ParentLength * Random.FRandRange(0.3f, 0.42f);
-					Sub.Points = Curve(ForkAt, ForkHeading + (Fork % 2 ? 1.f : -1.f) * Side * Random.FRandRange(0.55f, 0.8f), Sub.Length, 0.f, 2);
-					Sub.Light = FMath::Clamp(ParentLight + Random.FRandRange(-0.15f, 0.15f), 0.f, 1.f);
-				}
-			}
-		}
-		Twig(Painter, Main, 0.016f, 0.005f, Style.Wood);
-		FTwig& Leader = Twigs.AddDefaulted_GetRef();
-		Leader.Points = Main;
-		Leader.Length = 0.9f;
-		Leader.Light = 0.8f;
-		Twigs.StableSort([](const FTwig& A, const FTwig& B) { return A.Light < B.Light; });
-		for (const FTwig& Each : Twigs)
-		{
-			const int32 Count = FMath::Max(2, FMath::RoundToInt(Each.Length / Style.Spacing));
-			for (int32 Index = 0; Index < Count; ++Index)
-			{
-				for (const float Side : { -1.f, 1.f })
-				{
-					float Heading = 0.f;
-					const FVector2f At = PointOn(Each.Points, (Index + Random.FRand()) / Count, Heading);
-					const float Angle = Heading + Side * Random.FRandRange(0.5f, 1.f);
-					const float Depth = FMath::Clamp(Each.Light + Random.FRandRange(-0.3f, 0.3f), 0.f, 1.f);
-					Painter.Line(At, At + Dir2(Angle) * (Style.NeedleLength * Random.FRandRange(0.75f, 1.15f)), 0.0055f, 0.002f, Pick(Style.Palette, Depth, Random));
-				}
-			}
-		}
-	}
 	/**
 	 * Bamboo (card about 70 cm): a thin twig with two or three branchlets, each ending in a fan of long, narrow leaves
 	 * drawn out to a fine point, parallel-veined; one cell yellower, as on older culms, and a few leaves dry.
@@ -1583,6 +1275,120 @@ namespace IronveilMapPlantTexturesDetail
 		return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
 	}
 
+	/** The folder Tools/BuildScannedPlants.py writes; not in the repository, the assets made from it are. */
+	FString ScanFolder() { return FPaths::ProjectDir() / TEXT("Local/Sources/Plants"); }
+
+	/** A scanned sheet's cells in its pixels (2048 square); they must match the tool's CELLS_QUARTERS and CELLS_FIR. */
+	TArray<FPixelRect> ScanCells(ESheet Sheet)
+	{
+		if (Sheet == ESheet::Fir)
+		{
+			return { { 0, 0, 683, 1280 }, { 683, 0, 1366, 1280 }, { 1366, 0, 2048, 1280 }, { 0, 1280, 683, 2048 }, { 683, 1280, 1366, 2048 }, { 1366, 1280, 2048, 2048 } };
+		}
+		return { { 0, 0, 1024, 1024 }, { 1024, 0, 2048, 1024 }, { 0, 1024, 1024, 2048 }, { 1024, 1024, 2048, 2048 } };
+	}
+
+	/** An image of ScanFolder's, or the texture made from it before where the folder is not on this machine. */
+	bool LoadScan(const FString& File, const FString& SavedName, FImage& Out, UTexture2D*& Saved)
+	{
+		Saved = nullptr;
+		const FString Path = ScanFolder() / File;
+		if (FPaths::FileExists(Path))
+		{
+			return FImageUtils::LoadImage(*Path, Out);
+		}
+		Saved = LoadObject<UTexture2D>(nullptr, *FString::Printf(TEXT("%s.%s"), *(IronveilMapArt::ArtRoot / SavedName), *SavedName));
+		return Saved && Saved->Source.IsValid() && Saved->Source.GetMipImage(Out, 0);
+	}
+
+	/** A cut-out sheet's normals: linear, clamped as its colours are. */
+	UTexture2D* SaveSheetNormals(const FString& Name, const FImage& Image)
+	{
+		UPackage* Package = IronveilEditorAssets::MakeFreshPackage(IronveilMapArt::ArtRoot / Name, FPackageName::GetAssetPackageExtension());
+		if (!Package)
+		{
+			return nullptr;
+		}
+		FImage Bytes;
+		Image.CopyTo(Bytes, ERawImageFormat::BGRA8, EGammaSpace::Linear);
+		UTexture2D* Texture = NewObject<UTexture2D>(Package, *Name, RF_Public | RF_Standalone);
+		Texture->PreEditChange(nullptr);
+		Texture->Source.Init(Bytes.SizeX, Bytes.SizeY, 1, 1, TSF_BGRA8, Bytes.RawData.GetData());
+		Texture->SRGB = false;
+		Texture->CompressionSettings = TC_Normalmap;
+		Texture->LODGroup = TEXTUREGROUP_WorldNormalMap;
+		Texture->AddressX = TA_Clamp;
+		Texture->AddressY = TA_Clamp;
+		Texture->PostEditChange();
+		return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
+	}
+
+	/** A sheet of branchlets laid together from photo scans, each cell's card cut to its own outline. */
+	bool ScannedSheet(ESheet Sheet, FSheet& Out)
+	{
+		constexpr int32 ScanMargin = 8;
+		const FString Name = IronveilMapPlantTextures::SheetName(Sheet);
+		const FString TextureName = TEXT("T_BD_Leaves_") + Name;
+		FImage Image;
+		FImage Normals;
+		UTexture2D* Saved = nullptr;
+		UTexture2D* SavedNormal = nullptr;
+		if (!LoadScan(Name + TEXT(".png"), TextureName, Image, Saved) || !LoadScan(Name + TEXT("_N.png"), TextureName + TEXT("_N"), Normals, SavedNormal))
+		{
+			return false;
+		}
+		FImage Linear;
+		Image.CopyTo(Linear, ERawImageFormat::RGBA32F, EGammaSpace::Linear);
+		FPaintCanvas Canvas(Linear.SizeX, Linear.SizeY);
+		const TArrayView64<const FLinearColor> Pixels = Linear.AsRGBA32F();
+		FMemory::Memcpy(Canvas.Pixels.GetData(), Pixels.GetData(), Pixels.Num() * sizeof(FLinearColor));
+		for (const FPixelRect& Cell : ScanCells(Sheet))
+		{
+			FPainter Painter;
+			Painter.Canvas = &Canvas;
+			Painter.Clip = { Cell.MinX + ScanMargin, Cell.MinY + ScanMargin, Cell.MaxX - ScanMargin, Cell.MaxY - ScanMargin };
+			Painter.Scale = static_cast<float>(Cell.MaxY - Cell.MinY - 2 * ScanMargin);
+			Painter.Anchor = FVector2f((Cell.MinX + Cell.MaxX) * 0.5f, static_cast<float>(Cell.MaxY - ScanMargin));
+			Painter.YSign = -1.f;
+			Out.Sprays.Add(CardShapeOf(Canvas, Painter));
+		}
+		Out.Texture = Saved ? Saved : SaveSheetTexture(TextureName, Canvas, Sheet == ESheet::Pine || Sheet == ESheet::Fir);
+		Out.Normal = SavedNormal ? SavedNormal : SaveSheetNormals(TextureName + TEXT("_N"), Normals);
+		return Out.Texture && Out.Normal;
+	}
+
+	/** The barks from photo scans, their roughness in the colour's alpha. */
+	bool ScannedBarks(IronveilMapPlantTextures::FBark (&Out)[static_cast<int32>(EBark::Count)])
+	{
+		// The tile's size and its average colour (linear), which every species' bark tint is set against. As dark as real
+		// bark (2026-12-23: twice as light, the pines' trunks stood white in the sun).
+		struct FScan
+		{
+			EBark Bark;
+			float TileCm;
+			FLinearColor Mean;
+		};
+		const FScan Scans[] = {
+			{ EBark::Furrowed, 90.f, FLinearColor(0.17f, 0.135f, 0.105f) },
+			{ EBark::Oak, 80.f, FLinearColor(0.17f, 0.135f, 0.105f) },
+			{ EBark::Pine, 75.f, FLinearColor(0.15f, 0.105f, 0.078f) },
+			{ EBark::Smooth, 60.f, FLinearColor(0.2f, 0.175f, 0.14f) },
+			{ EBark::Fir, 80.f, FLinearColor(0.125f, 0.1f, 0.08f) } };
+		bool bOk = true;
+		for (const FScan& Scan : Scans)
+		{
+			const FString Name = IronveilMapPlantTextures::BarkName(Scan.Bark);
+			const FString File = ScanFolder() / TEXT("Bark_") + Name;
+			const FString SavedName = TEXT("T_BD_Photo_Bark_") + Name;
+			IronveilMapPlantTextures::FBark& Bark = Out[static_cast<int32>(Scan.Bark)];
+			Bark.Albedo = IronveilMapPhotos::ImportFile(File + TEXT(".png"), *SavedName, 1024, IronveilMapPhotos::EUse::Color, &Scan.Mean);
+			Bark.Normal = IronveilMapPhotos::ImportFile(File + TEXT("_N.png"), *(SavedName + TEXT("_N")), 1024, IronveilMapPhotos::EUse::Normal);
+			Bark.TileCm = Scan.TileCm;
+			bOk &= Bark.Albedo && Bark.Normal;
+		}
+		return bOk;
+	}
+
 	/** A sheet of four sprays or clumps, painted cell by cell; Paint returns the cell's leaf scale (FCardShape::LeafScale). */
 	FSheet SpraySheet(ESheet Sheet, bool bHanging, TFunctionRef<float(const FPainter&, int32)> Paint)
 	{
@@ -1644,6 +1450,7 @@ const TCHAR* IronveilMapPlantTextures::BarkName(EBark Bark)
 	case EBark::Banana: return TEXT("Banana");
 	case EBark::CutWood: return TEXT("CutWood");
 	case EBark::DeadWood: return TEXT("DeadWood");
+	case EBark::Fir: return TEXT("Fir");
 	default: return TEXT("Unknown");
 	}
 }
@@ -1661,6 +1468,7 @@ const TCHAR* IronveilMapPlantTextures::SheetName(ESheet Sheet)
 	case ESheet::Banana: return TEXT("Banana");
 	case ESheet::Palm: return TEXT("Palm");
 	case ESheet::Autumn: return TEXT("Autumn");
+	case ESheet::Fir: return TEXT("Fir");
 	default: return TEXT("Unknown");
 	}
 }
@@ -1677,23 +1485,18 @@ bool IronveilMapPlantTextures::BuildBarks(FBark (&Out)[static_cast<int32>(EBark:
 		float TileCm;
 	};
 	const FDesign Designs[] = {
-		{ EBark::Oak, 1024, 9.f, &OakBark, 90.f },
-		{ EBark::Furrowed, 1024, 11.f, &FurrowedBark, 115.f },
 		{ EBark::Birch, 512, 5.f, &BirchBark, 64.f },
-		{ EBark::Pine, 512, 8.f, &PineBark, 70.f },
-		{ EBark::Smooth, 512, 5.f, &SmoothBark, 70.f },
 		{ EBark::Palm, 1024, 8.f, &PalmBark, 108.f },
 		{ EBark::Bamboo, 512, 6.f, &BambooCulm, 30.f },
 		{ EBark::Banana, 512, 5.f, &BananaStem, 70.f },
 		{ EBark::CutWood, 512, 6.f, &CutWood, 50.f },
 		{ EBark::DeadWood, 512, 6.f, &DeadWood, 60.f } };
-	static_assert(UE_ARRAY_COUNT(Designs) == static_cast<int32>(EBark::Count), "One design per bark.");
-	bool bOk = true;
+	bool bOk = ScannedBarks(Out);
 	for (const FDesign& Design : Designs)
 	{
-		const FBarkPixels Pixels = DrawBark(Design.Size, Design.Depth, Design.Sample);
 		const FString Name = FString::Printf(TEXT("T_BD_Bark_%s"), BarkName(Design.Bark));
 		FBark& Bark = Out[static_cast<int32>(Design.Bark)];
+		const FBarkPixels Pixels = DrawBark(Design.Size, Design.Depth, Design.Sample);
 		Bark.Albedo = IronveilMapArt::SaveTexture(Name, Design.Size, Pixels.Albedo, true, false, true);
 		Bark.Normal = IronveilMapArt::SaveTexture(Name + TEXT("_N"), Design.Size, Pixels.Normal, false, true, true);
 		Bark.TileCm = Design.TileCm;
@@ -1714,121 +1517,15 @@ bool IronveilMapPlantTextures::BuildSheets(FSheet (&Out)[static_cast<int32>(EShe
 {
 	using namespace IronveilMapPlantTexturesDetail;
 	auto At = [&Out](ESheet Sheet) -> FSheet& { return Out[static_cast<int32>(Sheet)]; };
-	// Each broadleaf sheet: four leaf clusters, no two alike, so a crown never shows one painting copied.
-	FLeafStyle Ovate;
-	Ovate.WidestAt = 0.45f;
-	Ovate.BaseShape = 0.7f;
-	Ovate.TipShape = 0.8f;
-	Ovate.Wave = 0.07f;
-	Ovate.WaveCount = 4.f;
-	Ovate.Fold = 0.3f;
-	Ovate.Rib = 0.25f;
-	Ovate.Veins = 0.25f;
-	Ovate.Gloss = 0.25f;
-	FLeafStyle Pointed;
-	Pointed.WidestAt = 0.35f;
-	Pointed.BaseShape = 0.5f;
-	Pointed.TipShape = 1.2f;
-	Pointed.Teeth = 0.22f;
-	Pointed.TeethCount = 9.f;
-	Pointed.Fold = 0.35f;
-	Pointed.Rib = 0.25f;
-	Pointed.Veins = 0.2f;
-	Pointed.Gloss = 0.15f;
-	FLeafStyle Small;
-	Small.WidestAt = 0.3f;
-	Small.BaseShape = 0.45f;
-	Small.TipShape = 1.1f;
-	Small.Teeth = 0.18f;
-	Small.TeethCount = 12.f;
-	Small.Fold = 0.3f;
-	Small.Rib = 0.2f;
-	Small.Petiole = 0.12f;
-	FLeafStyle Glossy;
-	Glossy.WidestAt = 0.45f;
-	Glossy.BaseShape = 0.8f;
-	Glossy.TipShape = 0.9f;
-	Glossy.Fold = 0.35f;
-	Glossy.Rib = 0.3f;
-	Glossy.Gloss = 0.5f;
-
-	// The great spreading tree: broad wavy-edged leaves, a deep late-summer green going olive in the light, the one
-	// broadleaf still green in the autumn woods (2026-12-21, the owner's gameplay reference): its turning shows only as
-	// warmer and cooler limbs (the species' leaf jitter). Single gold leaves dotted through every cluster read as fruit.
-	FClusterStyle Canopy;
-	Canopy.Palette = { { 0.016f, 0.036f, 0.01f }, { 0.03f, 0.06f, 0.016f }, { 0.052f, 0.088f, 0.022f }, { 0.085f, 0.12f, 0.03f }, { 0.13f, 0.16f, 0.042f } };
-	Canopy.Leaf = Ovate;
-	Canopy.LeafLength = FVector2f(0.075f, 0.095f);
-	Canopy.LeafWidth = 0.55f;
-	// The upright tree: pointed, toothed leaves in full autumn orange, deep rust inside the cluster to bright amber in the
-	// light, a few still yellow-green.
-	FClusterStyle Shade;
-	Shade.Palette = { { 0.07f, 0.02f, 0.005f }, { 0.15f, 0.04f, 0.008f }, { 0.28f, 0.085f, 0.012f }, { 0.46f, 0.16f, 0.02f }, { 0.66f, 0.28f, 0.04f } };
-	Shade.Accent = { { 0.2f, 0.16f, 0.02f }, { 0.34f, 0.28f, 0.035f }, { 0.48f, 0.4f, 0.06f } };
-	Shade.AccentShare = 0.1f;
-	Shade.Leaf = Pointed;
-	Shade.LeafLength = FVector2f(0.08f, 0.1f);
-	Shade.LeafWidth = 0.6f;
-	Shade.Leaves = 300;
-	// The slim pale tree: small leaves hanging on fine twigs, light and airy, turned autumn gold with a few still green.
-	FClusterStyle Birch;
-	Birch.Palette = { { 0.08f, 0.05f, 0.006f }, { 0.17f, 0.105f, 0.01f }, { 0.31f, 0.2f, 0.016f }, { 0.5f, 0.34f, 0.03f }, { 0.7f, 0.52f, 0.07f } };
-	Birch.Accent = { { 0.06f, 0.1f, 0.016f }, { 0.12f, 0.18f, 0.025f }, { 0.2f, 0.27f, 0.04f } };
-	Birch.AccentShare = 0.08f;
-	Birch.Leaf = Small;
-	Birch.LeafLength = FVector2f(0.052f, 0.068f);
-	Birch.LeafWidth = 0.7f;
-	Birch.Leaves = 300;
-	Birch.Tufts = 13;
-	Birch.Radii = FVector2f(0.37f, 0.41f);
-	Birch.Lumps = 0.22f;
-	Birch.Hang = 0.55f;
-	Birch.Wood = FLinearColor(0.05f, 0.04f, 0.035f);
-	// The shrubs and the small bushy tree: small glossy leaves, a deep green, pale new growth on two of the cells.
-	FClusterStyle Shrub;
-	Shrub.Palette = { { 0.012f, 0.035f, 0.01f }, { 0.022f, 0.06f, 0.014f }, { 0.04f, 0.1f, 0.02f }, { 0.065f, 0.15f, 0.028f }, { 0.1f, 0.21f, 0.04f } };
-	Shrub.Accent = { { 0.1f, 0.2f, 0.04f }, { 0.16f, 0.3f, 0.06f }, { 0.22f, 0.38f, 0.08f } };
-	Shrub.Leaf = Glossy;
-	Shrub.LeafLength = FVector2f(0.06f, 0.08f);
-	Shrub.LeafWidth = 0.5f;
-	Shrub.Leaves = 400;
-	Shrub.Tufts = 13;
-	// The young upright tree: the same pointed leaves in autumn red, deep crimson to scarlet, a few gone orange.
-	FClusterStyle Autumn = Shade;
-	Autumn.Palette = { { 0.06f, 0.008f, 0.006f }, { 0.13f, 0.016f, 0.01f }, { 0.25f, 0.032f, 0.016f }, { 0.42f, 0.06f, 0.024f }, { 0.6f, 0.1f, 0.035f } };
-	Autumn.Accent = { { 0.3f, 0.09f, 0.012f }, { 0.48f, 0.17f, 0.02f }, { 0.62f, 0.27f, 0.035f } };
-	Autumn.AccentShare = 0.14f;
-	const TPair<ESheet, FClusterStyle*> Clusters[] = { { ESheet::Canopy, &Canopy }, { ESheet::Shade, &Shade }, { ESheet::Birch, &Birch }, { ESheet::Shrub, &Shrub },
-		{ ESheet::Autumn, &Autumn } };
-	for (const TPair<ESheet, FClusterStyle*>& Each : Clusters)
+	// The scanned sheets.
+	for (const ESheet Sheet : { ESheet::Canopy, ESheet::Shade, ESheet::Birch, ESheet::Shrub, ESheet::Autumn, ESheet::Pine, ESheet::Fir })
 	{
-		const ESheet Sheet = Each.Key;
-		const FClusterStyle& Base = *Each.Value;
-		At(Sheet) = SpraySheet(Sheet, false, [&](const FPainter& Painter, int32 Cell)
+		if (!ScannedSheet(Sheet, At(Sheet)))
 		{
-			FClusterStyle Style = Base;
-			Style.Tufts += Cell % 2 ? 2 : 0;
-			Style.Radii.X *= Cell == 1 ? 0.92f : 1.f;
-			Style.Radii.Y *= Cell == 2 ? 0.92f : 1.f;
-			if (Sheet == ESheet::Shrub)
-			{
-				Style.AccentShare = Cell >= 2 ? 0.14f : 0.f;
-			}
-			PaintCluster(Painter, 1201 + static_cast<int32>(Sheet) * 20 + Cell, Style);
-			return 1.f;
-		});
+			UE_LOG(LogIronveilContent, Error, TEXT("Bengal Delta plants: the scanned leaf sheet %s is missing (run Tools/BuildScannedPlants.py)."), SheetName(Sheet));
+			return false;
+		}
 	}
-	// The pine: four boughs of dark blue-green needles, paler at the lit twigs.
-	FBoughStyle Bough;
-	Bough.Palette = { { 0.008f, 0.026f, 0.014f }, { 0.014f, 0.042f, 0.02f }, { 0.024f, 0.066f, 0.027f }, { 0.038f, 0.095f, 0.034f }, { 0.062f, 0.14f, 0.044f } };
-	At(ESheet::Pine) = SpraySheet(ESheet::Pine, false, [&](const FPainter& Painter, int32 Cell)
-	{
-		FBoughStyle Style = Bough;
-		Style.SideTwigs = Cell % 2 ? 22 : 26;
-		Style.Width = Cell >= 2 ? 0.32f : 0.37f;
-		PaintBough(Painter, 1301 + Cell, Style);
-		return 1.f;
-	});
 	const FLinearColor BambooWood(0.12f, 0.14f, 0.05f);
 	At(ESheet::Bamboo) = SpraySheet(ESheet::Bamboo, false, [&](const FPainter& Painter, int32 Cell)
 	{

@@ -1,4 +1,5 @@
 #include "IronveilMapHouses.h"
+#include "IronveilMapRooms.h"
 #include "IronveilMapShowcase.h"
 
 #include "IronveilMapGeography.h"
@@ -250,6 +251,14 @@ namespace
 		Spec.bCurtains = true;
 		Spec.CurtainLook = EMapSurface::CanvasRed;
 		Spec.DoorAt = 0.4f;
+		// The finished kit where the house is drawn as one mesh; laid piece by piece it would cost an instance a bracket.
+		Spec.bGlazed = Kit.IsMerging();
+		Spec.bFittings = Kit.IsMerging();
+		if (Kit.IsMerging())
+		{
+			Spec.Furnish = IronveilMapRooms::Cottage;
+			Spec.Interior = EMapSurface::PlasterCream;
+		}
 		Spec.MapColor = TileMark;
 		// A brick path from the steps through the garden gate.
 		if (GGardenWanted)

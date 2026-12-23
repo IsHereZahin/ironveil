@@ -31,6 +31,8 @@ namespace IronveilMapPhotos
 		Normal,
 		/** A sky panorama (sRGB, its alpha kept, wrapping round the horizon but not over the zenith or under the horizon). */
 		Sky,
+		/** A full-screen picture (sRGB, one size: drawn at about its own size, so no mips and never streamed in late). */
+		Screen,
 	};
 
 	/**

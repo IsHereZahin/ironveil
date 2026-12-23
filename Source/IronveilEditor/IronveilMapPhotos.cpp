@@ -44,6 +44,14 @@ namespace
 		Texture->LODGroup = bNormalMap ? TEXTUREGROUP_WorldNormalMap : (Use == IronveilMapPhotos::EUse::Sky ? TEXTUREGROUP_Skybox : TEXTUREGROUP_World);
 		Texture->AddressX = TA_Wrap;
 		Texture->AddressY = Use == IronveilMapPhotos::EUse::Sky ? TA_Clamp : TA_Wrap;
+		if (Use == IronveilMapPhotos::EUse::Screen)
+		{
+			Texture->LODGroup = TEXTUREGROUP_UI;
+			Texture->MipGenSettings = TMGS_NoMipmaps;
+			Texture->NeverStream = true;
+			Texture->AddressX = TA_Clamp;
+			Texture->AddressY = TA_Clamp;
+		}
 		Texture->PostEditChange();
 		return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
 	}
@@ -139,6 +147,12 @@ UTexture2D* IronveilMapPhotos::ImportFile(const FString& File, const TCHAR* Save
 			UE_LOG(LogIronveilContent, Warning, TEXT("Photo %s: neither %s nor a saved copy is available; a generated texture stands in."), SavedName, *File);
 		}
 		return Saved;
+	}
+	if (Use == EUse::Normal)
+	{
+		// A picture file loads as sRGB, but a normal map's bytes are the slopes themselves: converted, a flat surface
+		// would lean over to one side.
+		Image.GammaSpace = EGammaSpace::Linear;
 	}
 	if (MatchMean && Use != EUse::Normal)
 	{

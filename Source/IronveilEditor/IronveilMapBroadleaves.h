@@ -1,0 +1,79 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "IronveilMapPlantTextures.h"
+
+class FIronveilMeshBuilder;
+struct FIronveilMeshCollisionShapes;
+
+/**
+ * The broadleaved trees and shrubs of the temperate set (2026-12-23), each species with a habit of its own: a spreading
+ * oak, an upright maple, a slender birch, a small thorn, a half-bare old ash, and three shrubs. IronveilMapTrees saves
+ * them with the barks and leaf sheets of IronveilMapPlantTextures.
+ *
+ * How one is made:
+ * - The crown is laid out as separate leaf masses (FMass) with room between them, leaning a little one way. A limb is
+ *   grown from the trunk, or from a limb before it, into every mass; twigs then grow through each mass toward the light
+ *   that is left in it, each stopping where another has been (space colonization), so they fork, bend and thin out as
+ *   real ones do and never cross.
+ * - Every stem's girth comes from what it carries (the pipe model): long tapers, thin twigs, a trunk that swells into its
+ *   limbs. The trunk flares into roots that run out over the ground, is fluted above them and carries burrs and the
+ *   stubs of lost branches.
+ * - On the twigs hang whole leafy branchlets (the sheets' cells), bent like shallow umbrellas, no two rolled alike.
+ * - How much sky each leaf sees is measured through the crown itself. It darkens the inside and the undersides, and
+ *   turns the colour: green in the shade, gold and rust where the light has been.
+ */
+namespace IronveilMapBroadleaves
+{
+	enum class EDesign : uint8
+	{
+		OakA,
+		OakB,
+		/** The oak at its broadest: the island's one great tree. */
+		OakGreat,
+		MapleA,
+		MapleB,
+		/** A maple gone deep red. */
+		MapleRed,
+		BirchA,
+		BirchB,
+		ThornA,
+		ThornB,
+		/** An old ash, its top gone, half its limbs bare. */
+		AshA,
+		AshB,
+		/** Shrubs: a low spreading mound (0.7 m), an upright vase of many stems (1.9 m), a rounded thorn bush (1.2 m); in olive, then in rust. */
+		Mound,
+		Vase,
+		Bramble,
+		MoundRust,
+		VaseRust,
+		BrambleRust,
+		Count
+	};
+
+	/** How deep a planted tree is set into the ground (IronveilMapSlice's PlantTree), so its roots run over it. */
+	constexpr float SetDown = 15.f;
+
+	struct FBroadleafPlan;
+
+	/** One plant planned once and drawn at every LOD from the same plan. */
+	class FPlant
+	{
+	public:
+		FPlant(EDesign Design, const IronveilMapPlantTextures::FSheet& Sheet, float BarkTile);
+		~FPlant();
+
+		/** Bark into section 0, leaves into section 1. */
+		void Build(FIronveilMeshBuilder& Mesh, int32 LOD) const;
+		/** The trunk as upright capsules; none on a shrub. */
+		FIronveilMeshCollisionShapes Collision() const;
+
+		static IronveilMapPlantTextures::EBark Bark(EDesign Design);
+		static IronveilMapPlantTextures::ESheet Sheet(EDesign Design);
+		static const TCHAR* AssetName(EDesign Design);
+
+	private:
+		TUniquePtr<FBroadleafPlan> Plan;
+	};
+}

@@ -21,6 +21,8 @@ public:
 		FLinearColor Color = FLinearColor::White;
 		/** The direction the texture's U runs along the surface, for normal maps; zero picks any direction. */
 		FVector3f Tangent = FVector3f::ZeroVector;
+		/** Which way the texture's V runs from there: -1 along the tangent crossed with the normal, 1 the other way. */
+		float BinormalSign = -1.f;
 		/** Values a material reads from the second UV channel (a merged building's weathering); see SetData. */
 		FVector2f Data = FVector2f::ZeroVector;
 	};
@@ -29,7 +31,7 @@ public:
 
 	int32 AddVertex(const FVector3f& Position, const FVector3f& Normal, const FLinearColor& Color = FLinearColor::White, const FVector2f& UV = FVector2f::ZeroVector);
 	/** Sets a vertex's tangent (see FVertex::Tangent). */
-	void SetTangent(int32 Vertex, const FVector3f& Tangent);
+	void SetTangent(int32 Vertex, const FVector3f& Tangent, float BinormalSign = -1.f);
 	/** Sets a vertex's data (see FVertex::Data); a mesh with any written gets a second UV channel. */
 	void SetData(int32 Vertex, const FVector2f& Data);
 	/** A triangle seen from the side Facing points to (its winding is chosen to match). */
@@ -112,9 +114,11 @@ namespace IronveilMeshAssets
 	/**
 	 * Saves the builders as one static mesh asset (LODs[0] is the full detail), each section with its material, each
 	 * LOD shown from its screen size down. With Exact collision, only the first CollisionSections sections collide
-	 * (all of them when negative). bFullPrecisionUVs keeps long UV runs exact (a road's markings). Returns null on failure.
+	 * (all of them when negative). bFullPrecisionUVs keeps long UV runs exact (a road's markings). The first ShadowLODs LODs
+	 * cast shadows (all of them when negative): a small plant's or prop's is lost to sight long before the thing is, and costs
+	 * a draw call in every cascade. Returns null on failure.
 	 */
 	UStaticMesh* SaveStaticMesh(const FString& PackageName, const TArray<const FIronveilMeshBuilder*>& LODs, const TArray<float>& ScreenSizes,
 		const TArray<UMaterialInterface*>& SectionMaterials, EIronveilMeshCollision Collision, const FIronveilMeshCollisionShapes& Shapes = FIronveilMeshCollisionShapes(),
-		int32 CollisionSections = -1, bool bFullPrecisionUVs = false);
+		int32 CollisionSections = -1, bool bFullPrecisionUVs = false, int32 ShadowLODs = -1);
 }

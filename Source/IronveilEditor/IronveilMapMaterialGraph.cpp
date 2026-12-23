@@ -37,6 +37,8 @@
 #include "Materials/MaterialExpressionStep.h"
 #include "Materials/MaterialExpressionSubtract.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTextureObject.h"
+#include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialExpressionTime.h"
@@ -286,6 +288,39 @@ FIronveilMaterialPin FIronveilMaterialGraph::Custom(const TCHAR* Code, std::init
 		Added.InputName = Input.Key;
 		Added.Input.Connect(Input.Value.Output, Input.Value.Expression);
 	}
+	return { Node };
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components,
+	std::initializer_list<TPair<FName, int32>> Extra)
+{
+	const FPin Pin = Custom(Code, Inputs, Components);
+	auto* const Node = CastChecked<UMaterialExpressionCustom>(Pin.Expression);
+	const ECustomMaterialOutputType Types[] = { CMOT_Float1, CMOT_Float2, CMOT_Float3, CMOT_Float4 };
+	for (const TPair<FName, int32>& Output : Extra)
+	{
+		FCustomOutput& Added = Node->AdditionalOutputs.AddDefaulted_GetRef();
+		Added.OutputName = Output.Key;
+		Added.OutputType = Types[FMath::Clamp(Output.Value, 1, 4) - 1];
+	}
+	Node->RebuildOutputs();
+	return Pin;
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::TextureObject(UTexture* InTexture, FName Parameter)
+{
+	const EMaterialSamplerType Sampler = InTexture && !InTexture->SRGB ? SAMPLERTYPE_LinearColor : SAMPLERTYPE_Color;
+	if (Parameter.IsNone())
+	{
+		auto* Node = New<UMaterialExpressionTextureObject>();
+		Node->Texture = InTexture;
+		Node->SamplerType = Sampler;
+		return { Node };
+	}
+	auto* Node = New<UMaterialExpressionTextureObjectParameter>();
+	Node->ParameterName = Parameter;
+	Node->Texture = InTexture;
+	Node->SamplerType = Sampler;
 	return { Node };
 }
 
