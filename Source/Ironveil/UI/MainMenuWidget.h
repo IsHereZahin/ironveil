@@ -47,39 +47,17 @@ struct FLobbyMatchView
 	float LoadProgress = 0.f;
 };
 
-/** The parts of the full game that are not built yet; picking one shows a "Coming Soon" note instead of a screen. */
-enum class ELobbyFeature : uint8
-{
-	Profile,
-	Armory,
-	Operators,
-	Store,
-	Currency,
-	VeilPass,
-	Events,
-	Missions,
-	Inbox,
-	Friends,
-	Squad,
-	Ranked,
-	IronRounds,
-	Training,
-	/** Not a feature: the map and mode are locked while a match search runs. */
-	SearchLocked
-};
-
 /**
  * The lobby: the battle-royale home screen laid round the hero standing on the stage (ALobbyHero, from AFrontendHUD).
  *
- * - Top: the player's card (callsign, rank, level), the main sections (Play, Armory, Operators, Store, Veil Pass), the
- *   currencies and the inbox, friends, settings and quit buttons.
- * - Left: live content: the event carousel, the daily operations, the season pass, the field manual.
- * - Right: the match: map and mode (switched on the card, or in the Select Mode panel), and Start at the bottom. Start
- *   counts down on the button itself while AFrontendHUD loads the map behind it; tapping it again cancels.
- * - Bottom left: the squad's slots. The open floor in the middle turns the hero (drag) or opens the emotes (tap them).
+ * - Top left: the wordmark, the player's name and level. Top right: the field manual, settings and, on a computer, quit.
+ * - Bottom left: the daily operations and how far along they are.
+ * - Bottom right: the map (opens the Map and Mode panel), the three modes, and Start under them. Start counts down on
+ *   the button itself while AFrontendHUD loads the map behind it; tapping it again cancels.
+ * - The open floor in the middle turns the hero (drag) or opens the emotes (tap them).
  *
- * Sections not built yet answer with a short "Coming Soon" note. Presentation only: AFrontendHUD owns the scene, the
- * search and the travel.
+ * Only what works is shown; a feature gets its place here when it is built. Presentation only: AFrontendHUD owns the
+ * scene, the search and the travel.
  */
 UCLASS()
 class IRONVEIL_API UMainMenuWidget : public UUserWidget
@@ -117,20 +95,18 @@ private:
 	// Building.
 	void BuildLayout();
 	UWidget* BuildIdentity();
-	UWidget* BuildSections();
-	UWidget* BuildWallet();
-	UWidget* BuildEventCarousel();
+	UWidget* BuildTools();
 	UWidget* BuildDailyOperations();
-	UWidget* BuildSeasonPass();
-	UWidget* BuildManualLink();
-	UWidget* BuildSquad();
 	UWidget* BuildMatchCard();
 	UWidget* BuildStart();
 	UWidget* BuildHint();
-	UWidget* BuildToast();
+	UWidget* BuildNote();
 	UWidget* BuildModeSelect();
 	UWidget* BuildManual();
 	UWidget* BuildQuitConfirm();
+	/** The panel every dialog sits in, and its title row with the cross that closes it. */
+	UBorder* MakeDialog(UWidget* Content);
+	UWidget* MakeDialogHeader(const FText& Title);
 
 	/** A button that runs Action when clicked, kept alive by this widget. */
 	void OnClick(UButton* Button, TFunction<void()> Action);
@@ -139,11 +115,11 @@ private:
 
 	// State shown.
 	void ShowSelection();
-	void ShowEvent(int32 Index);
 	void ShowModeSelectChoice();
 	void UpdateClocks();
 	void UpdateStart(float DeltaSeconds);
-	void ShowComingSoon(ELobbyFeature Feature);
+	/** A short line at the top of the screen for a moment, when a touch cannot do what it asked. */
+	void ShowNote(const FText& Text);
 	void ShowPanel(UWidget* Panel);
 	void HidePanels();
 	bool IsPanelOpen() const;
@@ -190,31 +166,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> PlayerNameText;
 
-	// The event carousel.
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> EventContent;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UImage> EventPicture;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> EventEmblem;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> EventTagText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> EventTitleText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> EventLineText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> EventTimerText;
-
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UWidget>> EventPips;
-
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> OperationsResetText;
 
@@ -223,7 +174,7 @@ private:
 	TObjectPtr<UImage> MapPicture;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> MapPlaceholder;
+	TObjectPtr<UTextBlock> MapMark;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> MapNameText;
@@ -232,23 +183,18 @@ private:
 	TObjectPtr<UTextBlock> MapFactsText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ModeDescriptionText;
-
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UButton>> ModeChips;
-
-	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTextBlock>> ModeChipLabels;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> ModeChipMarks;
 
+	/** The row of them, which steps back while a match is being joined and the mode can no longer change. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> ModeStrip;
+
 	// Start.
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> StartButton;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> StartFrame;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> StartIdleContent;
@@ -258,9 +204,6 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> StartDeployContent;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> StartDetailText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CountdownText;
@@ -274,24 +217,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> StartProgress;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> StatusText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> StatusDot;
-
-	// Hint and toast.
+	// Hint and note.
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Hint;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> Toast;
+	TObjectPtr<UWidget> Note;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ToastTitleText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ToastLineText;
+	TObjectPtr<UTextBlock> NoteText;
 
 	// Panels.
 	UPROPERTY(Transient)
@@ -309,11 +243,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USettingsPanelWidget> SettingsPanel;
 
-	/** The settings panel in the corner brackets the other lobby dialogs wear; this is what opens and closes. */
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> SettingsFrame;
-
-	/** The Select Mode panel's map cards and mode rows, with the rows' radio marks and player counts. */
+	/** The Map and Mode panel's map cards and mode rows, with the rows' player counts. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UButton>> MapCards;
 
@@ -321,39 +251,28 @@ private:
 	TArray<TObjectPtr<UButton>> ModeRows;
 
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UWidget>> ModeRowMarks;
-
-	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTextBlock>> ModeRowPlayers;
 
 	FButtonStyle StartIdleStyle;
 	FButtonStyle StartBusyStyle;
-	FButtonStyle ChipOpenStyle;
-	FButtonStyle ChipChosenStyle;
 	FButtonStyle CardOpenStyle;
 	FButtonStyle CardChosenStyle;
 
 	int32 SelectedMap = INDEX_NONE;
 	EIronveilTeamMode SelectedMode = EIronveilTeamMode::FreeForAll;
-	/** The Select Mode panel's choice until Confirm. */
+	/** The Map and Mode panel's choice until Confirm. */
 	int32 PendingMap = INDEX_NONE;
 	EIronveilTeamMode PendingMode = EIronveilTeamMode::FreeForAll;
 	TOptional<FIronveilControlSettings> PendingSettings;
 
 	FLobbyMatchView MatchView;
-	/** Whether Start wears its dark searching style rather than the amber ready one. */
+	/** Whether Start wears its dark searching style rather than the mint ready one. */
 	bool bStartShowsBusy = false;
 	int32 ShownCountdown = INDEX_NONE;
 	float CountdownPop = 0.f;
 	double ScreenSeconds = 0.0;
 
-	int32 EventIndex = 0;
-	float EventSeconds = 0.f;
-	/** 1 to 0 as an event slide fades out, then back up as the next one fades in. */
-	float EventFade = 1.f;
-	int32 PendingEvent = INDEX_NONE;
-
-	float ToastSeconds = 0.f;
+	float NoteSeconds = 0.f;
 	float HintOpacity = 1.f;
 	bool bHintDismissed = false;
 	float ClockSeconds = 0.f;

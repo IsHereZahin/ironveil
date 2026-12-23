@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Components/Widget.h"
 #include "MapWidgets.generated.h"
 
 class AIronveilMapInfo;
@@ -27,6 +28,30 @@ struct FMapView
 };
 
 /**
+ * The compass: fine ticks and headings sliding under a fixed notch, fading out at both ends, with the bearing in the
+ * middle. One leaf widget that paints itself in three batches, because a widget for every mark cost a canvas layout
+ * each time the player turned.
+ */
+UCLASS()
+class IRONVEIL_API UCompassWidget : public UWidget
+{
+	GENERATED_BODY()
+
+public:
+	/** Degrees; 0 is north, 90 east. */
+	void SetHeading(float Degrees);
+
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
+
+protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+
+private:
+	TSharedPtr<class SIronveilCompass> Strip;
+	float Heading = 0.f;
+};
+
+/**
  * The HUD's map layer, drawn only on maps with an AIronveilMapInfo: a square minimap in the top right corner, north
  * up, about 320 m across, with the player's arrow in the middle, teammates as blue dots and the place name under it;
  * and a compass along the top with the heading. It takes no input: on touch, a tap on the minimap reaches the touch
@@ -40,9 +65,6 @@ class IRONVEIL_API UMapHUDWidget : public UUserWidget
 public:
 	void SetMap(const AIronveilMapInfo* Info);
 	void Refresh(const FMapView& View);
-	/** Phones keep the top centre free for the compass; on PC it sits under the match timer. */
-	void SetTouchLayout(bool bTouch);
-
 	/** The minimap's square in layout units, and its offset from the top right corner (for the touch layer's button). */
 	static constexpr float MinimapSize = 250.f;
 	static const FVector2D MinimapOffset;
@@ -69,20 +91,10 @@ private:
 	TArray<TObjectPtr<UWidget>> TeammateDots;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UCanvasPanel> CompassStrip;
+	TObjectPtr<UCompassWidget> Compass;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> HeadingText;
-
-	struct FCompassMark
-	{
-		float Angle;
-		TWeakObjectPtr<UWidget> Widget;
-		TWeakObjectPtr<UCanvasPanelSlot> Slot;
-	};
-	TArray<FCompassMark> CompassMarks;
-
-	UCanvasPanelSlot* CompassSlot = nullptr;
+	/** Where the map picture's window was last centred, so it is set again only once the player has moved. */
+	FVector2f ShownCenter = FVector2f(-1.f);
 	FVector2D WorldMin = FVector2D::ZeroVector;
 	float WorldSize = 1.f;
 };
@@ -134,6 +146,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> WhereText;
+
+	/** How far one square of the grid is on the ground. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ScaleText;
 
 	/** The legend's teammate entry, shown only while there are teammates to mark. */
 	UPROPERTY(Transient)

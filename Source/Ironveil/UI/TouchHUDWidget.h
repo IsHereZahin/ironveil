@@ -3,23 +3,40 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Input/IronveilStickProcessor.h"
+#include "UI/InterfaceSettings.h"
+#include "UI/IronveilHUDWidget.h"
 #include "TouchHUDWidget.generated.h"
 
 class AIronveilPlayerController;
-class UBorder;
 class UButton;
+class UCanvasPanel;
 class UImage;
 class UProgressBar;
 class UTextBlock;
 class UWidget;
+class UWidgetTree;
 enum class EIronveilTouchAction : uint8;
-struct FIronveilHUDViewData;
-struct FIronveilWeaponSlotView;
 
 namespace IronveilTouchControls
 {
 	/** Always on phones and tablets; on PC only with -faketouches, so desktop play is unaffected. */
 	IRONVEIL_API bool ShouldShow();
+
+	/** Where a control stands and how large it is until the player moves or resizes it (EIronveilTouchSpot). */
+	struct FSpot
+	{
+		/** Its centre, as a fraction of the safe area. */
+		FVector2D Anchor = FVector2D(0.5f);
+		/** In layout units: pixels on a 1080-tall screen. */
+		float Diameter = 100.f;
+		/** 0 for the stick, which has no pictogram. */
+		TCHAR Icon = 0;
+	};
+	FSpot GetSpot(EIronveilTouchSpot Spot);
+	/** The spot's place in Settings: where the player put it, or its own. */
+	FVector2D GetSpotAnchor(const FIronveilInterfaceChoices& Settings, EIronveilTouchSpot Spot);
+	/** Outlines of what cannot be moved (minimap and system buttons, health, weapons), for the layout editor. */
+	void AddFixedOutlines(UWidgetTree* Tree, UCanvasPanel* Canvas);
 }
 
 /**
@@ -36,6 +53,8 @@ public:
 	/** Lets go as if the finger had lifted (a menu opening, death). */
 	void Release();
 	bool IsHeld() const { return Finger.IsSet(); }
+	/** The player's own size for the control, as a factor on the one it was built with. */
+	virtual void SetSizeFactor(float Factor) {}
 
 protected:
 	virtual bool AcceptsTouchAt(const FVector2D& LocalPosition, const FVector2D& LocalSize) const { return true; }
@@ -73,8 +92,13 @@ public:
 	void SetIcon(TCHAR Icon);
 	/** Hidden buttons take no touches; hiding one that is held releases it. */
 	void SetShown(bool bShown);
-	/** The screen's main action (fire): a warm accent rim, so it stands out from every other control. */
+	/** The screen's main action (fire): its line is the accent's, so it stands out from every other control. */
 	void SetPrimary(bool bInPrimary);
+	/** A plain icon with no disc round it, for the small system buttons beside the minimap; the touch area stays the same. */
+	void SetBare();
+	/** The layout editor's mark on a control that stands in another's way. */
+	void SetWarning(bool bInWarning);
+	virtual void SetSizeFactor(float Factor) override;
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
 	/** Buttons that also aim (the fire buttons) report the finger's movement while held. */
@@ -90,8 +114,10 @@ protected:
 private:
 	void ApplyLook();
 
+	bool IsLarge() const;
+
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> DiscStack;
+	TObjectPtr<class USizeBox> DiscStack;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> Disc;
@@ -114,12 +140,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> BadgeText;
 
+	/** As built, and with the player's size factor on it. */
+	float BaseDiameter = 100.f;
 	float Diameter = 100.f;
 	float PressScale = 1.f;
 	int32 ShownBadge = INDEX_NONE;
 	TCHAR ShownIcon = 0;
 	bool bToggled = false;
 	bool bPrimary = false;
+	bool bBare = false;
+	bool bWarning = false;
 };
 
 /**
@@ -141,6 +171,7 @@ public:
 	TFunction<void(const FIronveilStickSample& /*Sample*/)> OnInputChanged;
 	/** A locked run: the thumb parks at the top and the lock lights; a touch anywhere on the stick takes it back. */
 	void SetSprintLocked(bool bLocked);
+	virtual void SetSizeFactor(float Factor) override;
 	/** Where the base's centre sits in the widget, as a fraction of its size (for anchoring it on the screen). */
 	FVector2D GetBaseCentreAlignment() const;
 	/** Where a thumb at Deflection (base radii, X right, Y forward) would be, in Slate's absolute screen space. */
@@ -160,6 +191,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> Thumb;
+
+	/** The base's line: faint until a thumb is on it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> Base;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> LockMarker;
@@ -181,9 +216,8 @@ private:
 };
 
 /**
- * One carried weapon, drawn by UWeaponCardWidget (ammo, silhouette, calibre and fire mode, the magazine's rounds, the
- * attachments). The weapon in hand has a bright edge. Tapping it draws that weapon, or puts it away when it is already
- * in hand.
+ * One carried weapon, drawn by UWeaponCardWidget: the one in hand large with its ammunition, the other smaller. Tapping
+ * it draws that weapon, or puts it away when it is already in hand.
  */
 UCLASS()
 class IRONVEIL_API UTouchWeaponCardWidget : public UTouchControlWidget
@@ -215,10 +249,11 @@ class IRONVEIL_API UTouchThrowSlotWidget : public UTouchControlWidget
 	GENERATED_BODY()
 
 public:
-	void Setup(const FVector2D& SlotSize);
+	void Setup(float Diameter);
 	void SetCount(int32 Count);
 	/** The pictogram of the throwable the next throw uses. */
 	void SetThrowable(TCHAR Glyph);
+	virtual void SetSizeFactor(float Factor) override;
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
 	TFunction<void(const FVector2D& /*ScreenDelta*/)> OnDragged;
@@ -233,7 +268,7 @@ private:
 	void ApplyLook();
 
 	UPROPERTY(Transient)
-	TObjectPtr<UBorder> Card;
+	TObjectPtr<UImage> Disc;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CountText;
@@ -244,15 +279,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Content;
 
+	float BaseDiameter = 100.f;
 	int32 ShownCount = INDEX_NONE;
 	TCHAR ShownGlyph = 0;
 };
 
 /**
- * The touch screen's controls, laid out after the user's reference (Local/Design/Reference_Controls_and_Gun_UI.png):
- * the move stick on the left with the backpack below it; a large fire button (drag it to aim while shooting) with
- * sprint, scope and jump in a column at the right edge and crouch and prone along the bottom; reload beside the fire
- * button; the weapon cards and the grenade slot at the bottom centre over the health bar; and buttons that appear only
+ * The touch screen's controls: the move stick on the left with the backpack below it; a large fire button (drag it to aim while shooting) with
+ * sprint, scope and jump in a column at the right edge and crouch and prone along the bottom; the medkit, grenade and
+ * reload beside the fire button; health and the weapon cards along the bottom, either side of the player's own figure; and buttons that appear only
  * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Everything goes
  * through AIronveilPlayerController's touch API.
  */
@@ -283,9 +318,12 @@ protected:
 
 private:
 	void BuildLayout();
-	void BuildWeaponBar(class UCanvasPanel* Canvas);
+	void BuildWeaponBar(UCanvasPanel* Canvas);
 	void UpdateVitals(const FIronveilHUDViewData& Data);
-	UTouchButtonWidget* AddButton(class UCanvasPanel* Canvas, TCHAR Icon, const FVector2D& Anchor, float Diameter, bool bWithCaption = false);
+	UTouchButtonWidget* AddButton(UCanvasPanel* Canvas, TCHAR Icon, const FVector2D& Anchor, float Diameter, bool bWithCaption = false);
+	UTouchButtonWidget* AddButton(UCanvasPanel* Canvas, EIronveilTouchSpot Spot, bool bWithCaption = false);
+	/** Lays the controls out as the player set them (UIronveilInterfaceSettings): place, size, opacity. */
+	void ApplyInterfaceSettings();
 	/** A button that sends one touch action; the fire buttons also aim while held. */
 	void BindAction(UTouchButtonWidget* Button, EIronveilTouchAction Action, bool bAimsWhileHeld = false);
 	AIronveilPlayerController* GetIronveilController() const;
@@ -386,8 +424,18 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HealthNumber;
 
+	/** Red while health is low; the number stays readable ink. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> HealthIcon;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> HealthBar;
+
+	/** Under HealthBar: what the last hits took, draining a moment later. */
+	UPROPERTY(Transient)
+	TObjectPtr<UProgressBar> HealthGhostBar;
+
+	FHealthGhost HealthGhost;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> HealingBar;
@@ -395,6 +443,8 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTouchControlWidget>> AllControls;
 
+	/** The settings' revision the controls were laid out by. */
+	int32 ShownInterfaceRevision = INDEX_NONE;
 	FText ShownZoomLabel;
 	FText ShownInteractCaption;
 };

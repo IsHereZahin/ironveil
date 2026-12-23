@@ -8,22 +8,28 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "GameFramework/Controller.h"
+#include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "Items/AmmoDefinition.h"
 #include "Items/ArmorDefinition.h"
 #include "Items/BackpackDefinition.h"
 #include "Items/HealingDefinition.h"
 #include "Items/ItemDefinition.h"
-#include "Items/ItemPickup.h"
 #include "Items/ThrowableDefinition.h"
 #include "UI/IronveilUIResources.h"
-#include "UI/ItemPresentation.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/ItemPresentation.h"
+#include "UI/LobbyWidgets.h"
+#include "UObject/UObjectIterator.h"
+#include "Weapons/EquipmentComponent.h"
+#include "Weapons/IronveilWeapon.h"
 #include "Weapons/WeaponDefinition.h"
 
 #define LOCTEXT_NAMESPACE "IronveilLootBox"
@@ -31,15 +37,30 @@
 // A named namespace: the module builds in unity mode, where other files keep helpers of the same names.
 namespace IronveilLootBoxDetail
 {
-	constexpr float PanelWidth = 600.f;
+	constexpr float PanelWidth = 760.f;
 	// A Take button's height (IronveilUIStyle::ButtonMinHeight) with a little room above and below, so the button is
 	// never squeezed under a thumb's size.
 	constexpr float RowHeight = 80.f;
-	constexpr float TileSize = 54.f;
+	/** Weapons' pictures are twice as wide as high. */
+	constexpr float TileSize = 108.f;
+	const FVector2D LootPictureBox(108.f, 58.f);
+	constexpr float LootGlyphSize = 34.f;
+	constexpr float LootWeaponGlyphSize = 58.f;
+	/** The empty part of a weapon's square glyph above and below the silhouette, taken out of the row. */
+	constexpr float LootWeaponGlyphOverhang = -26.f;
+	/** Longer than an answer from the server takes. */
+	constexpr double TakeAllPause = 1.0;
 	/** The list scrolls beyond this, so a full box never runs off the screen. */
 	constexpr float MaxListHeight = 560.f;
-	const FLinearColor TileColor(0.f, 0.f, 0.f, 0.45f);
-	const FLinearColor UpgradeColor = FLinearColor::FromSRGBColor(FColor(112, 214, 122));
+	/** Where the panel's top edge stays, as a share of the height: centred, every button would slide under the thumb as rows leave. */
+	constexpr float PanelTop = 0.2f;
+
+	enum EStanding : uint8
+	{
+		Full = 1 << 0,
+		Swaps = 1 << 1,
+		Useless = 1 << 2
+	};
 
 	USizeBox* Sized(UWidgetTree* Tree, UWidget* Child, float Width, float Height)
 	{
@@ -56,6 +77,25 @@ namespace IronveilLootBoxDetail
 		return Box;
 	}
 }
+
+#if !UE_BUILD_SHIPPING
+namespace IronveilLootBoxDetail
+{
+	FAutoConsoleCommandWithWorld CmdTakeAll(
+		TEXT("ironveil.TakeAll"),
+		TEXT("Presses Take all in the open loot box, for unattended test runs."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			for (TObjectIterator<ULootBoxWidget> It; It; ++It)
+			{
+				if (It->GetWorld() == World && It->IsVisible())
+				{
+					It->HandleTakeAll();
+				}
+			}
+		}));
+}
+#endif
 
 void ULootRowHandler::HandleClicked()
 {
@@ -94,15 +134,14 @@ void ULootBoxWidget::BuildLayout()
 	UCanvasPanel* Safe = AddSafeCanvas(WidgetTree, Root);
 
 	UBorder* Panel = MakePanel(WidgetTree, EPanelStyle::Card);
-	Panel->SetPadding(FMargin(22.f, 18.f, 22.f, 20.f));
+	// Nearly solid: rows of small words are read here, and trees showed through them.
+	Panel->SetBrush(MakeRoundedBrush(PanelColor.CopyWithNewOpacity(0.92f), CornerRadius, Lighten(PanelColor, 0.1f), 1.f));
+	Panel->SetPadding(FMargin(28.f, 20.f, 28.f, 20.f));
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Panel->SetContent(Column);
 
-	// The header: an accent bar, the title over how many items, and Close on the right.
+	// The header: the title over how many items, and the cross on the right.
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UHorizontalBoxSlot* BarSlot = Header->AddChildToHorizontalBox(Sized(WidgetTree, MakeFill(WidgetTree, AccentColor), 4.f, 44.f));
-	BarSlot->SetVerticalAlignment(VAlign_Center);
-	BarSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
 	UVerticalBox* TitleColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Title = MakeText(WidgetTree, LOCTEXT("Supplies", "Supplies"), ETextStyle::Heading);
 	TitleColumn->AddChildToVerticalBox(Title);
@@ -112,11 +151,19 @@ void ULootBoxWidget::BuildLayout()
 	UHorizontalBoxSlot* TitleSlot = Header->AddChildToHorizontalBox(TitleColumn);
 	TitleSlot->SetVerticalAlignment(VAlign_Center);
 	TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	UButton* Close = MakeButton(WidgetTree, LOCTEXT("Close", "Close"), EButtonStyle::Secondary, 0, 120.f);
+	TakeAllButton = MakeButton(WidgetTree, LOCTEXT("TakeAll", "Take all"), EButtonStyle::Primary, 0, 110.f);
+	TakeAllButton->OnClicked.AddDynamic(this, &ThisClass::HandleTakeAll);
+	UHorizontalBoxSlot* TakeAllSlot = Header->AddChildToHorizontalBox(TakeAllButton);
+	TakeAllSlot->SetVerticalAlignment(VAlign_Center);
+	TakeAllSlot->SetPadding(FMargin(12.f, 0.f, 12.f, 0.f));
+	UButton* Close = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close);
 	Close->OnClicked.AddDynamic(this, &ThisClass::HandleClose);
-	Header->AddChildToHorizontalBox(Close)->SetVerticalAlignment(VAlign_Center);
+	UHorizontalBoxSlot* CloseSlot = Header->AddChildToHorizontalBox(Close);
+	CloseSlot->SetVerticalAlignment(VAlign_Center);
+	// The cross lines up with the rows' edge; its hit area reaches past it.
+	CloseSlot->SetPadding(FMargin(0.f, -8.f, -20.f, -8.f));
 	Column->AddChildToVerticalBox(Header);
-	UVerticalBoxSlot* RuleSlot = Column->AddChildToVerticalBox(Sized(WidgetTree, MakeFill(WidgetTree, Lighten(PanelColor, 0.2f)), 0.f, 1.f));
+	UVerticalBoxSlot* RuleSlot = Column->AddChildToVerticalBox(Sized(WidgetTree, MakeFill(WidgetTree, RuleColor), 0.f, 1.f));
 	RuleSlot->SetPadding(FMargin(0.f, 14.f, 0.f, 8.f));
 
 	Rows = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -127,7 +174,7 @@ void ULootBoxWidget::BuildLayout()
 	ListBox->SetMaxDesiredHeight(MaxListHeight);
 	ListBox->SetContent(RowScroll);
 	Column->AddChildToVerticalBox(ListBox);
-	AddToCanvas(Safe, Sized(WidgetTree, Panel, PanelWidth, 0.f), FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	AddToCanvas(Safe, Sized(WidgetTree, Panel, PanelWidth, 0.f), FAnchors(0.5f, PanelTop), FVector2D(0.5f, 0.f), FVector2D::ZeroVector);
 }
 
 void ULootBoxWidget::Refresh(const FString& FallenName, const TArray<FItemGrant>& Contents, const AIronveilCharacter* InViewer)
@@ -137,21 +184,34 @@ void ULootBoxWidget::Refresh(const FString& FallenName, const TArray<FItemGrant>
 	if (Title)
 	{
 		Title->SetText(FallenName.IsEmpty() ? LOCTEXT("Supplies", "Supplies")
-			: FText::Format(LOCTEXT("SuppliesOf", "Supplies: {0}"), FText::FromString(FallenName)));
+			: FText::Format(LOCTEXT("SuppliesOf", "{0}'s Supplies"), FText::FromString(FallenName)));
 	}
-	bool bSame = bShownOnce && Shown.Num() == Contents.Num();
+	TArray<uint8> Standing;
+	Standing.Reserve(Contents.Num());
+	for (const FItemGrant& Entry : Contents)
+	{
+		Standing.Add(GetStanding(Entry));
+	}
+	bool bSame = bShownOnce && Shown.Num() == Contents.Num() && ShownStanding == Standing;
 	for (int32 Index = 0; bSame && Index < Contents.Num(); ++Index)
 	{
 		bSame = Shown[Index].Item == Contents[Index].Item && Shown[Index].Count == Contents[Index].Count;
 	}
 	if (bSame || !Rows)
 	{
+		for (const FRowArt& Art : RowArt)
+		{
+			SetItemArt(Art.Picture.Get(), Art.Glyph.Get(), GetDefault<UItemDefinition>(Art.Item), IronveilLootBoxDetail::LootPictureBox);
+		}
+		UpdateTakeAll();
 		return;
 	}
 	bShownOnce = true;
 	Shown = Contents;
+	ShownStanding = Standing;
 	Rows->ClearChildren();
 	Handlers.Reset();
+	RowArt.Reset();
 	int32 ItemCount = 0;
 	for (int32 Index = 0; Index < Contents.Num(); ++Index)
 	{
@@ -162,36 +222,88 @@ void ULootBoxWidget::Refresh(const FString& FallenName, const TArray<FItemGrant>
 			continue;
 		}
 		++ItemCount;
-		Rows->AddChildToVerticalBox(BuildRow(Index, Entry, *Item))->SetPadding(FMargin(0.f, 3.f));
+		Rows->AddChildToVerticalBox(BuildRow(Index, Entry, *Item, Standing[Index]))->SetPadding(FMargin(0.f));
 	}
 	if (CountText)
 	{
 		CountText->SetText(ItemCount == 1 ? LOCTEXT("OneItem", "1 item") : FText::Format(LOCTEXT("Items", "{0} items"), ItemCount));
 	}
+	if (bTakeRest)
+	{
+		// The backpack is on: now what it has room for.
+		bTakeRest = false;
+		TakeWanted();
+	}
+	UpdateTakeAll();
 }
 
-UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UItemDefinition& Item)
+int32 ULootBoxWidget::GetFullAt(const FItemGrant& Entry) const
+{
+	// Only what is carried has a limit: weapons, armour and backpacks are worn.
+	const UItemDefinition* Item = Entry.Item ? GetDefault<UItemDefinition>(Entry.Item) : nullptr;
+	const AIronveilCharacter* Looker = Viewer.Get();
+	const AController* Controller = Looker ? Looker->GetController() : nullptr;
+	const UInventoryComponent* Inventory = Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
+	if (!Item || !Inventory || Item->IsA<UWeaponDefinition>() || Item->IsA<UBackpackDefinition>() || Item->IsA<UArmorDefinition>())
+	{
+		return 0;
+	}
+	const int32 Limit = Inventory->GetCarryLimit(Entry.Item);
+	return Limit > 0 && Inventory->GetItemCount(Entry.Item) >= Limit ? Limit : 0;
+}
+
+uint8 ULootBoxWidget::GetStanding(const FItemGrant& Entry) const
+{
+	using namespace IronveilLootBoxDetail;
+	const AIronveilCharacter* Looker = Viewer.Get();
+	if (!Looker || !Entry.Item)
+	{
+		return 0;
+	}
+	uint8 Standing = GetFullAt(Entry) > 0 ? EStanding::Full : 0;
+	const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(GetDefault<UItemDefinition>(Entry.Item));
+	const UEquipmentComponent* Equipment = Looker->GetEquipment();
+	if (Weapon && Equipment && Equipment->GetWeaponInSlot(Weapon->Slot))
+	{
+		Standing |= EStanding::Swaps;
+	}
+	if (!IronveilItemPresentation::IsUseful(Entry, *Looker))
+	{
+		Standing |= EStanding::Useless;
+	}
+	return Standing;
+}
+
+UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UItemDefinition& Item, uint8 Standing)
 {
 	using namespace IronveilUIStyle;
 	using namespace IronveilLootBoxDetail;
 
 	const FLinearColor Tier = IronveilItemPresentation::GetTierColor(Item);
 	UBorder* Strip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Strip->SetBrush(MakeRoundedBrush(FLinearColor(PanelRaisedColor.R, PanelRaisedColor.G, PanelRaisedColor.B, 0.7f), SmallCornerRadius));
-	Strip->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+	Strip->SetBrush(FSlateNoResource());
+	Strip->SetPadding(FMargin(0.f));
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Strip->SetContent(Sized(WidgetTree, Row, 0.f, RowHeight));
-	Row->AddChildToHorizontalBox(Sized(WidgetTree, MakeFill(WidgetTree, Tier), 3.f, 0.f))->SetVerticalAlignment(VAlign_Fill);
 
-	// The item's tile: its pictogram on a dark square edged in its tier's colour, as in the Nearby list.
-	UBorder* Tile = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Tile->SetBrush(MakeRoundedBrush(TileColor, SmallCornerRadius, Tier.CopyWithNewOpacity(0.5f), 1.f));
-	Tile->SetHorizontalAlignment(HAlign_Center);
-	Tile->SetVerticalAlignment(VAlign_Center);
-	Tile->SetContent(MakeIcon(WidgetTree, IronveilItemPresentation::GetGlyph(Item), 34.f, Tier));
-	UHorizontalBoxSlot* TileSlot = Row->AddChildToHorizontalBox(Sized(WidgetTree, Tile, TileSize, TileSize));
+	// The item's picture over a short line in its tier's colour, as in the Nearby list.
+	UVerticalBox* Tile = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	UImage* Picture = MakeItemPicture(WidgetTree);
+	Tile->AddChildToVerticalBox(Picture)->SetHorizontalAlignment(HAlign_Center);
+	const TCHAR Glyph = IronveilItemPresentation::GetGlyph(Item);
+	const bool bWeaponGlyph = IronveilIcons::IsWeapon(Glyph);
+	UTextBlock* Icon = MakeIcon(WidgetTree, Glyph, bWeaponGlyph ? LootWeaponGlyphSize : LootGlyphSize, IronveilItemPresentation::GetAccent(Item));
+	UVerticalBoxSlot* GlyphSlot = Tile->AddChildToVerticalBox(Icon);
+	GlyphSlot->SetHorizontalAlignment(HAlign_Center);
+	GlyphSlot->SetPadding(FMargin(0.f, bWeaponGlyph ? LootWeaponGlyphOverhang : 0.f));
+	UVerticalBoxSlot* EdgeSlot = Tile->AddChildToVerticalBox(Sized(WidgetTree, MakeFill(WidgetTree, Tier), 28.f, 2.f));
+	EdgeSlot->SetHorizontalAlignment(HAlign_Center);
+	EdgeSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+	SetItemArt(Picture, Icon, &Item, LootPictureBox);
+	RowArt.Add({ Entry.Item, Picture, Icon });
+	UHorizontalBoxSlot* TileSlot = Row->AddChildToHorizontalBox(Sized(WidgetTree, Tile, TileSize, 0.f));
 	TileSlot->SetVerticalAlignment(VAlign_Center);
-	TileSlot->SetPadding(FMargin(8.f, 0.f, 12.f, 0.f));
+	TileSlot->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
 
 	// The name and count over what is left of it (armour) or what it is for.
 	UVerticalBox* Texts = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -199,18 +311,21 @@ UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UI
 	NameLine->AddChildToHorizontalBox(MakeText(WidgetTree, Item.DisplayName, ETextStyle::Label, TextColor))->SetVerticalAlignment(VAlign_Bottom);
 	if (Entry.Count > 1)
 	{
-		UHorizontalBoxSlot* CountSlot = NameLine->AddChildToHorizontalBox(MakeText(WidgetTree, FText::Format(LOCTEXT("Count", "x{0}"), FText::AsNumber(Entry.Count)),
+		UHorizontalBoxSlot* CountSlot = NameLine->AddChildToHorizontalBox(MakeText(WidgetTree, FText::Format(LOCTEXT("Count", "×{0}"), FText::AsNumber(Entry.Count)),
 			ETextStyle::Label, MutedTextColor));
 		CountSlot->SetVerticalAlignment(VAlign_Bottom);
 		CountSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
 	}
 	Texts->AddChildToVerticalBox(NameLine);
-	const FText Detail = IronveilItemPresentation::GetDetail(Entry, Viewer.Get());
+	// Why it cannot be taken comes before what it is for.
+	const bool bFull = (Standing & EStanding::Full) != 0;
+	const FText Detail = bFull ? FText::Format(LOCTEXT("BagFull", "Bag full, holds {0}"), FText::AsNumber(GetFullAt(Entry)))
+		: IronveilItemPresentation::GetDetail(Entry, Viewer.Get());
 	if (!Detail.IsEmpty())
 	{
-		Texts->AddChildToVerticalBox(MakeText(WidgetTree, Detail, ETextStyle::Caption, MutedTextColor))->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
+		Texts->AddChildToVerticalBox(MakeText(WidgetTree, Detail, ETextStyle::Caption, bFull ? CriticalColor : MutedTextColor))->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
 	}
-	// Long names and details stop short of the chip and the button, never under them.
+	// Long names and details stop short of the arrow and the button, never under them.
 	Texts->SetClipping(EWidgetClipping::ClipToBounds);
 	UHorizontalBoxSlot* TextSlot = Row->AddChildToHorizontalBox(Texts);
 	TextSlot->SetVerticalAlignment(VAlign_Center);
@@ -219,16 +334,13 @@ UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UI
 	const AIronveilCharacter* Looker = Viewer.Get();
 	if (IronveilItemPresentation::IsUpgrade(Entry, Looker))
 	{
-		UBorder* UpgradeChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		UpgradeChip->SetBrush(MakeRoundedBrush(UpgradeColor.CopyWithNewOpacity(0.16f), SmallCornerRadius, UpgradeColor.CopyWithNewOpacity(0.7f), 1.f));
-		UpgradeChip->SetPadding(FMargin(8.f, 2.f));
-		UpgradeChip->SetContent(MakeText(WidgetTree, LOCTEXT("Better", "Better"), ETextStyle::Caption, UpgradeColor));
-		UHorizontalBoxSlot* UpgradeSlot = Row->AddChildToHorizontalBox(UpgradeChip);
+		UHorizontalBoxSlot* UpgradeSlot = Row->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::ArrowUp, 20.f, AccentColor));
 		UpgradeSlot->SetVerticalAlignment(VAlign_Center);
 		UpgradeSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
 	}
 
-	UButton* Take = MakeButton(WidgetTree, LOCTEXT("Take", "Take"), EButtonStyle::Primary, 0, 100.f);
+	UButton* Take = MakeButton(WidgetTree, (Standing & EStanding::Swaps) ? LOCTEXT("Swap", "Swap") : LOCTEXT("Take", "Take"), EButtonStyle::Secondary, 0, 100.f);
+	Take->SetIsEnabled(!bFull);
 	ULootRowHandler* Handler = NewObject<ULootRowHandler>(this);
 	Handler->Index = Index;
 	Handler->Owner = this;
@@ -237,10 +349,10 @@ UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UI
 	UHorizontalBoxSlot* TakeSlot = Row->AddChildToHorizontalBox(Take);
 	TakeSlot->SetVerticalAlignment(VAlign_Center);
 	TakeSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
-	// Nothing carried can use it: still takeable, drawn dimmer.
-	if (Looker && !AIronveilItemPickup::IsUsable(*Looker, Entry))
+	// Nothing carried can use it: still takeable, drawn dimmer. The words that say the bag is full stay bright.
+	if ((Standing & EStanding::Useless) && !bFull)
 	{
-		Strip->SetRenderOpacity(0.55f);
+		Strip->SetRenderOpacity(0.7f);
 	}
 	return Strip;
 }
@@ -248,6 +360,87 @@ UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UI
 void ULootBoxWidget::HandleTake(int32 Index)
 {
 	OnTake.Broadcast(Index);
+}
+
+TArray<int32> ULootBoxWidget::FindWanted() const
+{
+	TArray<int32> Wanted;
+	const AIronveilCharacter* Looker = Viewer.Get();
+	if (!Looker)
+	{
+		return Wanted;
+	}
+	const UEquipmentComponent* Equipment = Looker->GetEquipment();
+	TSet<EWeaponSlot> SlotsFilled;
+	for (int32 Index = Shown.Num() - 1; Index >= 0; --Index)
+	{
+		const FItemGrant& Entry = Shown[Index];
+		const UItemDefinition* Item = Entry.Item ? GetDefault<UItemDefinition>(Entry.Item) : nullptr;
+		if (!Item || !IronveilItemPresentation::IsUseful(Entry, *Looker))
+		{
+			continue;
+		}
+		if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Item))
+		{
+			// Only into an empty slot, and one for each: giving up a carried weapon stays the player's own choice.
+			if (!Equipment || Equipment->GetWeaponInSlot(Weapon->Slot) || SlotsFilled.Contains(Weapon->Slot))
+			{
+				continue;
+			}
+			SlotsFilled.Add(Weapon->Slot);
+		}
+		else if (!Item->IsA<UBackpackDefinition>() && !Item->IsA<UArmorDefinition>())
+		{
+			// Carried rather than worn: only while there is room for more of it.
+			if (GetFullAt(Entry) > 0)
+			{
+				continue;
+			}
+		}
+		Wanted.Add(Index);
+	}
+	return Wanted;
+}
+
+void ULootBoxWidget::UpdateTakeAll()
+{
+	IronveilUIStyle::SetPrimaryButtonEnabled(TakeAllButton, FPlatformTime::Seconds() >= TakeAllReadyAt && FindWanted().Num() > 0);
+}
+
+void ULootBoxWidget::SetVisibility(ESlateVisibility InVisibility)
+{
+	bTakeRest = false;
+	Super::SetVisibility(InVisibility);
+}
+
+void ULootBoxWidget::TakeWanted()
+{
+	for (const int32 Index : FindWanted())
+	{
+		OnTake.Broadcast(Index);
+	}
+}
+
+void ULootBoxWidget::HandleTakeAll()
+{
+	// The rows go to the server by their place in the box: a second tap before its answer would name other items.
+	const double Now = FPlatformTime::Seconds();
+	if (Now < TakeAllReadyAt)
+	{
+		return;
+	}
+	TakeAllReadyAt = Now + IronveilLootBoxDetail::TakeAllPause;
+	// A better backpack goes on first and alone: the rest is taken once the box has changed, when it has room for it.
+	for (const int32 Index : FindWanted())
+	{
+		if (Shown[Index].Item->IsChildOf(UBackpackDefinition::StaticClass()))
+		{
+			bTakeRest = true;
+			OnTake.Broadcast(Index);
+			return;
+		}
+	}
+	TakeWanted();
 }
 
 void ULootBoxWidget::HandleClose()

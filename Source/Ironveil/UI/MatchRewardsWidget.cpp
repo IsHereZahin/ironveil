@@ -20,26 +20,21 @@
 // A named namespace: the module builds in unity mode, where other files keep helpers of the same names.
 namespace IronveilMatchRewardsDetail
 {
-	constexpr float PanelPaddingX = 22.f;
-	constexpr float PanelPaddingY = 18.f;
-	constexpr float EarnedWidth = 470.f;
-	constexpr float ColumnGap = 24.f;
-	constexpr float LineHeight = 30.f;
-	constexpr float XPValueWidth = 72.f;
+	const FMargin PanelInset(24.f, 18.f, 24.f, 18.f);
+	constexpr float LineHeight = 44.f;
 	constexpr float BadgeSide = 56.f;
-	constexpr float LevelBarHeight = 10.f;
+	constexpr float LevelBarHeight = 6.f;
 	// The reveal, after the results' own entrance: the lines one by one, the total counting up, then the level bar.
-	constexpr float LinesStart = 0.55f;
+	constexpr float LinesStart = 0.25f;
 	constexpr float LineStep = 0.07f;
 	constexpr float LineFadeTime = 0.2f;
 	constexpr float LineSlide = 12.f;
-	constexpr float TotalStart = 0.9f;
-	constexpr float TotalTime = 0.8f;
-	constexpr float BarStart = 1.3f;
-	constexpr float BarTime = 1.4f;
+	constexpr float TotalStart = 0.5f;
+	constexpr float TotalTime = 0.6f;
+	constexpr float BarStart = 0.9f;
+	constexpr float BarTime = 1.2f;
 	constexpr float LevelUpPopTime = 0.3f;
 	constexpr float RevealEnd = BarStart + BarTime + LevelUpPopTime;
-	const FLinearColor RuleColor(1.f, 1.f, 1.f, 0.08f);
 
 	USizeBox* MakeBox(UWidgetTree* Tree, UWidget* Child, const FVector2D& BoxSize)
 	{
@@ -64,13 +59,6 @@ namespace IronveilMatchRewardsDetail
 		return ChildSlot;
 	}
 
-	void AddRule(UWidgetTree* Tree, UVerticalBox* Column, const FMargin& RulePadding)
-	{
-		UVerticalBoxSlot* RuleSlot = Column->AddChildToVerticalBox(MakeBox(Tree, IronveilUIStyle::MakeFill(Tree, RuleColor), FVector2D(0.f, 1.f)));
-		RuleSlot->SetPadding(RulePadding);
-		RuleSlot->SetHorizontalAlignment(HAlign_Fill);
-	}
-
 	FText Signed(int32 Value)
 	{
 		return FText::Format(LOCTEXT("Signed", "+{0}"), FText::AsNumber(Value));
@@ -83,26 +71,33 @@ namespace IronveilMatchRewardsDetail
 	}
 }
 
-void UMatchRewardsWidget::Setup(const FVector2D& PanelSize)
+void UMatchRewardsWidget::Setup(const FVector2D& PanelSize, float PanelGap)
 {
 	using namespace IronveilMatchRewardsDetail;
 	using namespace IronveilUIStyle;
 
-	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
-	Card->SetPadding(FMargin(PanelPaddingX, PanelPaddingY));
-	UHorizontalBox* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	Card->SetContent(Columns);
-	UHorizontalBoxSlot* EarnedSlot = Columns->AddChildToHorizontalBox(MakeBox(WidgetTree, BuildEarnedColumn(), FVector2D(EarnedWidth, 0.f)));
-	EarnedSlot->SetVerticalAlignment(VAlign_Top);
-	UHorizontalBoxSlot* RuleSlot = Columns->AddChildToHorizontalBox(MakeBox(WidgetTree, MakeFill(WidgetTree, RuleColor), FVector2D(1.f, 0.f)));
-	RuleSlot->SetPadding(FMargin(ColumnGap, 0.f));
-	RuleSlot->SetVerticalAlignment(VAlign_Fill);
-	const float ProgressWidth = PanelSize.X - 2.f * PanelPaddingX - EarnedWidth - 2.f * ColumnGap - 1.f;
-	UHorizontalBoxSlot* ProgressSlot = Columns->AddChildToHorizontalBox(BuildProgressColumn(ProgressWidth));
-	ProgressSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	ProgressSlot->SetVerticalAlignment(VAlign_Top);
+	// Two grounds of one height, side by side: what the match earned, and where that leaves the player.
+	const float PanelWidth = (PanelSize.X - PanelGap) * 0.5f;
+	UHorizontalBox* Page = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	const auto AddPanel = [this, Page, PanelWidth](UWidget* Content, float Gap)
+	{
+		UBorder* Ground = MakePanel(WidgetTree, EPanelStyle::Card);
+		Ground->SetPadding(PanelInset);
+		Ground->SetVerticalAlignment(VAlign_Top);
+		Ground->SetContent(Content);
+		UHorizontalBoxSlot* GroundSlot = Page->AddChildToHorizontalBox(MakeBox(WidgetTree, Ground, FVector2D(PanelWidth, 0.f)));
+		GroundSlot->SetVerticalAlignment(VAlign_Fill);
+		GroundSlot->SetPadding(FMargin(Gap, 0.f, 0.f, 0.f));
+	};
+	AddPanel(BuildEarnedColumn(), 0.f);
+	AddPanel(BuildProgressColumn(PanelWidth - PanelInset.GetTotalSpaceAlong<Orient_Horizontal>()), PanelGap);
 
-	WidgetTree->RootWidget = MakeBox(WidgetTree, Card, PanelSize);
+	// A least height, not a fixed one: a day's operations finished in one match add lines.
+	USizeBox* PageBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	PageBox->SetWidthOverride(PanelSize.X);
+	PageBox->SetMinDesiredHeight(PanelSize.Y);
+	PageBox->AddChild(Page);
+	WidgetTree->RootWidget = PageBox;
 	SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 
@@ -112,14 +107,11 @@ UWidget* UMatchRewardsWidget::BuildEarnedColumn()
 	using namespace IronveilUIStyle;
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	// The headline number of the screen: the match's experience, large and amber.
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	AddToRow(Header, MakeText(WidgetTree, LOCTEXT("Experience", "Experience"), ETextStyle::Caption, MutedTextColor))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	TotalText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number, AccentColor);
+	AddToRow(Header, MakeText(WidgetTree, LOCTEXT("Experience", "Experience"), ETextStyle::Heading))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	TotalText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
 	AddToRow(Header, TotalText);
-	AddToRow(Header, MakeText(WidgetTree, LOCTEXT("XP", "XP"), ETextStyle::Caption, AccentColor), FMargin(6.f, 10.f, 0.f, 0.f));
-	Column->AddChildToVerticalBox(Header);
-	AddRule(WidgetTree, Column, FMargin(0.f, 6.f, 0.f, 4.f));
+	Column->AddChildToVerticalBox(MakeBox(WidgetTree, Header, FVector2D(0.f, BadgeSide)))->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 	LineList = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Column->AddChildToVerticalBox(LineList);
 	return Column;
@@ -130,15 +122,12 @@ UWidget* UMatchRewardsWidget::BuildLine(const FIronveilRewardLine& Line)
 	using namespace IronveilMatchRewardsDetail;
 	using namespace IronveilUIStyle;
 
-	// A source that earned nothing keeps its line, muted, so the panel has the same shape every match.
-	const FLinearColor LineColor = Line.XP > 0 ? TextColor : MutedTextColor;
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	AddToRow(Row, MakeText(WidgetTree, Line.Label, ETextStyle::Label, LineColor));
+	AddToRow(Row, MakeText(WidgetTree, Line.Label, ETextStyle::Label));
 	AddToRow(Row, MakeText(WidgetTree, Line.Detail, ETextStyle::Caption, MutedTextColor), FMargin(12.f, 0.f, 0.f, 0.f))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	UTextBlock* Value = MakeText(WidgetTree, Signed(Line.XP), ETextStyle::NumberSmall, LineColor);
+	UTextBlock* Value = MakeText(WidgetTree, Signed(Line.XP), ETextStyle::NumberSmall);
 	Value->SetJustification(ETextJustify::Right);
-	AddToRow(Row, MakeBox(WidgetTree, Value, FVector2D(XPValueWidth, 0.f)));
-	AddToRow(Row, MakeText(WidgetTree, LOCTEXT("XP", "XP"), ETextStyle::Caption, MutedTextColor), FMargin(6.f, 0.f, 0.f, 0.f));
+	AddToRow(Row, Value);
 	return MakeBox(WidgetTree, Row, FVector2D(0.f, LineHeight));
 }
 
@@ -149,21 +138,21 @@ UWidget* UMatchRewardsWidget::BuildProgressColumn(float Width)
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-	// The level in an amber badge, as the lobby shows it beside the callsign, and the experience into it.
+	// The level in its box, as the lobby shows it beside the name, and the experience into it.
 	UHorizontalBox* LevelRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UOverlay* Badge = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	Badge->AddChildToOverlay(MakeBox(WidgetTree, MakeFill(WidgetTree, AccentColor), FVector2D(BadgeSide)));
-	LevelText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, OnAccentColor);
-	LevelText->SetShadowColorAndOpacity(FLinearColor::Transparent);
-	UOverlaySlot* LevelSlot = Badge->AddChildToOverlay(LevelText);
-	LevelSlot->SetHorizontalAlignment(HAlign_Center);
-	LevelSlot->SetVerticalAlignment(VAlign_Center);
+	UBorder* Badge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Badge->SetBrush(MakeFrameBrush(TextColor));
+	Badge->SetPadding(FMargin(0.f));
+	Badge->SetHorizontalAlignment(HAlign_Center);
+	Badge->SetVerticalAlignment(VAlign_Center);
+	LevelText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	Badge->SetContent(LevelText);
 	Badge->SetRenderTransformPivot(FVector2D(0.5f));
 	LevelBadge = Badge;
-	AddToRow(LevelRow, Badge);
+	AddToRow(LevelRow, MakeBox(WidgetTree, Badge, FVector2D(BadgeSide)));
 	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	UHorizontalBox* TitleRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	AddToRow(TitleRow, MakeText(WidgetTree, LOCTEXT("Level", "Level"), ETextStyle::Caption, MutedTextColor));
+	AddToRow(TitleRow, MakeText(WidgetTree, LOCTEXT("Level", "Level"), ETextStyle::Heading));
 	UBorder* Chip = MakeFill(WidgetTree, AccentColor);
 	Chip->SetPadding(FMargin(8.f, 2.f));
 	UTextBlock* ChipText = MakeText(WidgetTree, LOCTEXT("LevelUp", "Level up"), ETextStyle::Caption, OnAccentColor);
@@ -173,51 +162,26 @@ UWidget* UMatchRewardsWidget::BuildProgressColumn(float Width)
 	AddToRow(TitleRow, Chip, FMargin(10.f, 0.f, 0.f, 0.f));
 	LevelUpChip = Chip;
 	Words->AddChildToVerticalBox(TitleRow);
-	UHorizontalBox* XPRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	LevelXPText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
-	AddToRow(XPRow, LevelXPText);
-	LevelGoalText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-	AddToRow(XPRow, LevelGoalText, FMargin(6.f, 4.f, 0.f, 0.f));
-	Words->AddChildToVerticalBox(XPRow);
+	LevelXPText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
+	Words->AddChildToVerticalBox(LevelXPText);
 	AddToRow(LevelRow, Words, FMargin(14.f, 0.f, 0.f, 0.f));
 	Column->AddChildToVerticalBox(LevelRow);
 
 	LevelBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(LevelBar);
 	LevelBar->SetFillColorAndOpacity(AccentColor);
-	Column->AddChildToVerticalBox(MakeBox(WidgetTree, LevelBar, FVector2D(Width, LevelBarHeight)))->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
-	ToNextText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-	Column->AddChildToVerticalBox(ToNextText)->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
-	AddRule(WidgetTree, Column, FMargin(0.f, 16.f, 0.f, 14.f));
+	Column->AddChildToVerticalBox(MakeBox(WidgetTree, LevelBar, FVector2D(Width, LevelBarHeight)))->SetPadding(FMargin(0.f, 16.f, 0.f, 0.f));
+	ToNextText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
+	Column->AddChildToVerticalBox(ToNextText)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 
-	// Iron and the Veil Pass side by side: what was earned, and what it adds up to.
-	UHorizontalBox* Wallet = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	auto AddHolding = [this, Wallet](TCHAR Glyph, const FLinearColor& GlyphColor, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutNote)
-	{
-		using namespace IronveilMatchRewardsDetail;
-		using namespace IronveilUIStyle;
-		UHorizontalBox* Holding = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		AddToRow(Holding, MakeIcon(WidgetTree, Glyph, 30.f, GlyphColor), FMargin(0.f, 0.f, 10.f, 0.f));
-		UVerticalBox* HoldingWords = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		HoldingWords->AddChildToVerticalBox(MakeText(WidgetTree, Caption, ETextStyle::Caption, MutedTextColor));
-		OutValue = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
-		HoldingWords->AddChildToVerticalBox(OutValue);
-		OutNote = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, MutedTextColor);
-		HoldingWords->AddChildToVerticalBox(OutNote);
-		AddToRow(Holding, HoldingWords);
-		AddToRow(Wallet, Holding)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	};
-	UTextBlock* NewIron = nullptr;
-	UTextBlock* NewIronBalance = nullptr;
-	UTextBlock* NewPassTier = nullptr;
-	UTextBlock* NewPassNote = nullptr;
-	AddHolding(IronveilIcons::Iron, TextColor, LOCTEXT("Iron", "Iron"), NewIron, NewIronBalance);
-	AddHolding(IronveilIcons::VeilPass, AccentColor, LOCTEXT("VeilPass", "Veil Pass"), NewPassTier, NewPassNote);
-	IronText = NewIron;
-	IronBalanceText = NewIronBalance;
-	PassTierText = NewPassTier;
-	PassNoteText = NewPassNote;
-	Column->AddChildToVerticalBox(Wallet);
+	UHorizontalBox* IronRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AddToRow(IronRow, MakeIcon(WidgetTree, IronveilIcons::Iron, 26.f), FMargin(0.f, 0.f, 12.f, 0.f));
+	IronText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	AddToRow(IronRow, IronText);
+	AddToRow(IronRow, MakeText(WidgetTree, LOCTEXT("Iron", "Iron"), ETextStyle::Label), FMargin(8.f, 0.f, 0.f, 0.f))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	IronBalanceText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
+	AddToRow(IronRow, IronBalanceText);
+	Column->AddChildToVerticalBox(IronRow)->SetPadding(FMargin(0.f, 30.f, 0.f, 0.f));
 	return Column;
 }
 
@@ -234,6 +198,11 @@ void UMatchRewardsWidget::SetView(const FMatchRewardsView& View)
 		LineRows.Reset();
 		for (const FIronveilRewardLine& Line : View.Lines)
 		{
+			// Only what earned something: a list of "+0" tells a player off for what they did not do.
+			if (Line.XP <= 0)
+			{
+				continue;
+			}
 			UWidget* Row = BuildLine(Line);
 			Row->SetRenderOpacity(0.f);
 			LineList->AddChildToVerticalBox(Row);
@@ -303,18 +272,9 @@ void UMatchRewardsWidget::ShowExperience(int32 ShownXP)
 	}
 	ShownLevel = Level.Level;
 	LevelText->SetText(FText::AsNumber(Level.Level));
-	LevelXPText->SetText(FText::AsNumber(Level.XPInto));
-	LevelGoalText->SetText(FText::Format(LOCTEXT("LevelGoal", "/ {0} XP"), FText::AsNumber(Level.XPToNext)));
+	LevelXPText->SetText(FText::Format(LOCTEXT("LevelXP", "{0} / {1} XP"), FText::AsNumber(Level.XPInto), FText::AsNumber(Level.XPToNext)));
 	LevelBar->SetPercent(Level.XPToNext > 0 ? static_cast<float>(Level.XPInto) / Level.XPToNext : 1.f);
 	ToNextText->SetText(FText::Format(LOCTEXT("ToNextLevel", "{0} XP to level {1}"), FText::AsNumber(Level.XPToNext - Level.XPInto), FText::AsNumber(Level.Level + 1)));
-
-	const int32 Tier = IronveilRewards::GetPassTier(ShownXP);
-	const int32 TiersGained = Tier - IronveilRewards::GetPassTier(Shown.XPBefore);
-	const int32 ToNextTier = IronveilRewards::GetXPToNextPassTier(ShownXP);
-	PassTierText->SetText(FText::Format(LOCTEXT("PassTier", "Tier {0}"), FText::AsNumber(Tier)));
-	PassNoteText->SetText(TiersGained > 0 ? FText::Format(LOCTEXT("PassUp", "Up {0} {0}|plural(one=tier,other=tiers)"), TiersGained)
-		: (ToNextTier > 0 ? FText::Format(LOCTEXT("PassNext", "Next in {0} XP"), FText::AsNumber(ToNextTier)) : LOCTEXT("PassTop", "Top tier")));
-	PassNoteText->SetColorAndOpacity(FSlateColor(TiersGained > 0 ? AccentColor : MutedTextColor));
 }
 
 #undef LOCTEXT_NAMESPACE

@@ -99,6 +99,10 @@ struct IRONVEIL_API FIronveilPlayableMap
 	UPROPERTY(config, EditAnywhere, Category = "Map", meta = (AllowedClasses = "/Script/Engine.Texture2D"))
 	FSoftObjectPath Picture;
 
+	/** A wide view of the place for the loading screen (empty: the top-down picture instead). */
+	UPROPERTY(config, EditAnywhere, Category = "Map", meta = (AllowedClasses = "/Script/Engine.Texture2D"))
+	FSoftObjectPath LoadingPicture;
+
 	UPROPERTY(config, EditAnywhere, Category = "Map")
 	FString Description;
 

@@ -14,10 +14,12 @@
 #include "Core/IronveilTestCommands.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "Engine/Font.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameMode.h"
 #include "GameModes/IronveilGameState.h"
+#include "GlobalRenderResources.h"
 #include "Inventory/InventoryComponent.h"
 #include "Items/AmmoDefinition.h"
 #include "Items/AttachmentDefinition.h"
@@ -31,6 +33,7 @@
 #include "Player/IronveilProfile.h"
 #include "Player/IronveilRewards.h"
 #include "UI/BagScreenWidget.h"
+#include "UI/InterfaceSettings.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/ItemPresentation.h"
 #include "UI/LootBoxWidget.h"
@@ -56,17 +59,24 @@ namespace
 	constexpr float MarkerHalfWidth = 11.f;
 	constexpr float MarkerHeight = 14.f;
 	constexpr float MarkerNameGap = 6.f;
-	constexpr float MarkerNameScale = 1.4f;
+	constexpr float MarkerNameSize = 18.f;
+	constexpr float MarkerReviveSize = 24.f;
+	/** Font sizes are points: a point is this many pixels, and a line of text a little taller than its size. */
+	constexpr float PixelsPerPoint = 96.f / 72.f;
+	constexpr float LineHeightPerSize = 1.2f;
 	constexpr float MarkerAboveHead = 30.f;
+
+	/** How long after a shot the Nearby list stays out of the way. */
+	constexpr float ShotQuietSeconds = 1.f;
 
 	/** The bag screen's Drop leaves a magazine's worth of ammo at a time (Drop all leaves the rest). */
 	constexpr int32 BagAmmoDropStep = 30;
 
-	// The grenade arc: a red line along the predicted flight, and a ring the blast's size where it goes off.
+	// The grenade arc: a light line along the predicted flight, and a ring the blast's size where it goes off.
 	constexpr float ThrowArcThickness = 3.f;
-	const FLinearColor ThrowArcColor(0.92f, 0.16f, 0.12f, 0.95f);
+	const FLinearColor ThrowArcColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.92f);
 	constexpr int32 ThrowRingSegments = 40;
-	const FLinearColor ThrowRingColor(1.f, 0.36f, 0.25f, 0.9f);
+	const FLinearColor ThrowRingColor = IronveilUIStyle::DangerColor.CopyWithNewOpacity(0.9f);
 
 	FText GetModeDisplayName(EIronveilTeamMode Mode)
 	{
@@ -102,7 +112,7 @@ namespace
 		{
 			return LOCTEXT("TestRangeMap", "Test Range");
 		}
-		// The lobby's name for the map ("Bengal Delta"), never the asset's file name ("L_BengalDelta").
+		// The lobby's name for the map ("Brackenford"), never the asset's file name ("L_Brackenford").
 		const FIronveilPlayableMap* Playable = FindPlayableMap(World);
 		if (Playable && !Playable->Name.IsEmpty())
 		{
@@ -154,8 +164,8 @@ namespace
 		{
 			return LOCTEXT("CauseExplosion", "Explosion");
 		}
-		// Falls, and falling out of the world: World damage with no causer.
-		return IsFallReport(Report) ? LOCTEXT("CauseFall", "Fall") : LOCTEXT("CauseUnknown", "Unknown");
+		// Falls, and falling out of the world: World damage with no causer. Anything else has no name worth showing.
+		return IsFallReport(Report) ? LOCTEXT("CauseFall", "Fall") : FText::GetEmpty();
 	}
 
 	FIronveilDeathCardView MakeDeathCard(const FEliminationReport& Report, int32 SurvivedSeconds)
@@ -165,7 +175,6 @@ namespace
 		Card.Headline = Card.bHasEliminator ? FText::FromString(Report.Eliminator->GetPlayerName())
 			: (IsFallReport(Report) ? LOCTEXT("FallDamage", "Fall Damage") : LOCTEXT("YouAreOut", "You're Out"));
 		Card.bHeadshot = Report.bHeadshot;
-		Card.bWeapon = Report.Weapon != nullptr;
 		Card.CauseGlyph = GetKillCauseGlyph(Report);
 		Card.CauseName = GetKillCauseName(Report);
 		Card.DistanceMetres = Card.bHasEliminator ? Report.DistanceMetres : -1;
@@ -176,15 +185,32 @@ namespace
 	/** The spectate panel's first line: "Killed by Kestrel09  ·  Assault Rifle  ·  42 m", or "Eliminated  ·  Fall". */
 	FText MakeKilledByLine(const FIronveilDeathCardView& Card)
 	{
-		if (!Card.bHasEliminator)
+		// Each part only when it is known, so no dot is left hanging.
+		TArray<FText> Parts;
+		Parts.Add(Card.bHasEliminator ? FText::Format(LOCTEXT("KilledByName", "Killed by {0}"), Card.Headline) : LOCTEXT("KilledByNobody", "Eliminated"));
+		if (!Card.CauseName.IsEmpty())
 		{
-			return FText::Format(LOCTEXT("KilledByCause", "Eliminated  ·  {0}"), Card.CauseName);
+			Parts.Add(Card.CauseName);
 		}
-		if (Card.DistanceMetres < 0)
+		if (Card.bHasEliminator && Card.DistanceMetres >= 0)
 		{
-			return FText::Format(LOCTEXT("KilledByNear", "Killed by {0}  ·  {1}"), Card.Headline, Card.CauseName);
+			Parts.Add(FText::Format(LOCTEXT("KilledByMetres", "{0} m"), FText::AsNumber(Card.DistanceMetres)));
 		}
-		return FText::Format(LOCTEXT("KilledBy", "Killed by {0}  ·  {1}  ·  {2} m"), Card.Headline, Card.CauseName, FText::AsNumber(Card.DistanceMetres));
+		return FText::Join(LOCTEXT("KilledBySeparator", "  ·  "), Parts);
+	}
+
+	/** "+60 XP": what one elimination adds, asked of the rewards' own rules; empty where nothing is earned. */
+	FText MakeKillReward(const UWorld* World)
+	{
+		const FIronveilPlayableMap* Playable = FindPlayableMap(World);
+		if (Playable && Playable->bFreeRoam)
+		{
+			return FText::GetEmpty();
+		}
+		FIronveilMatchRecord Match;
+		const int32 Without = IronveilRewards::Compute(Match, FIronveilDailyProgress()).TotalXP;
+		Match.Kills = 1;
+		return FText::Format(LOCTEXT("KillReward", "+{0} XP"), IronveilRewards::Compute(Match, FIronveilDailyProgress()).TotalXP - Without);
 	}
 
 	FText MakeModeAndMap(EIronveilTeamMode Mode, const UWorld* World)
@@ -280,6 +306,8 @@ void AIronveilHUD::BeginPlay()
 	{
 		return;
 	}
+	// Again for a match opened without the lobby, and for this world's sound.
+	UIronveilInterfaceSettings::Apply(GetWorld());
 
 	HUDWidget = CreateWidget<UIronveilHUDWidget>(PlayerController, HUDWidgetClass);
 	if (HUDWidget)
@@ -362,11 +390,6 @@ void AIronveilHUD::ShowMapLayer(APlayerController* PlayerController)
 	}
 	MapWidget->AddToViewport(1);
 	MapWidget->SetMap(MapInfo.Get());
-	MapWidget->SetTouchLayout(TouchWidget != nullptr);
-	if (HUDWidget)
-	{
-		HUDWidget->SetMinimapShown(true);
-	}
 	if (TouchWidget)
 	{
 		TouchWidget->SetMinimapShown(true);
@@ -447,7 +470,7 @@ void AIronveilHUD::DrawThrowArc()
 		return true;
 	};
 
-	// A red line along the path, a dark edge under it so it reads over sky and sand alike.
+	// A light line along the path, a dark edge under it so it reads over sky and sand alike.
 	const float Scale = Canvas->ClipY / 1080.f;
 	FVector2D Previous;
 	bool bHasPrevious = false;
@@ -519,6 +542,11 @@ void AIronveilHUD::DrawTeammateMarkers()
 	const FVector ViewDirection = ViewRotation.Vector();
 	const AActor* Watched = Viewer->GetViewTarget();
 	const float Scale = Canvas->ClipY / 1080.f;
+	if (!CanvasFont)
+	{
+		CanvasFont = NewObject<UFont>(this);
+		CanvasFont->FontCacheType = EFontCacheType::Runtime;
+	}
 	const FLinearColor Color = GetTeamDisplayColor(GameState->GetTeamMode(), ViewerState->GetTeamId());
 
 	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
@@ -536,32 +564,91 @@ void AIronveilHUD::DrawTeammateMarkers()
 		}
 		const FVector Screen = Canvas->Project(Above);
 
-		// A small downward-pointing triangle with its tip over the head.
-		FCanvasTriangleItem Marker(
-			FVector2D(Screen.X - MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
-			FVector2D(Screen.X + MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
-			FVector2D(Screen.X, Screen.Y), GWhiteTexture);
-		// A knocked-down teammate is marked in red, so it is plain who needs a revive.
-		Marker.SetColor(Mate->IsKnockedDown() ? IronveilUIStyle::DangerColor : Color);
-		Marker.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Marker);
+		const auto DrawAbove = [this, &Screen, Scale](const FText& Words, FSlateFontInfo Font, float Size, float Rise, const FLinearColor& InkColor)
+		{
+			Font.Size = Size * Scale;
+			FCanvasTextItem Item(FVector2D(Screen.X, Screen.Y - Rise * Scale), Words, Font, InkColor);
+			Item.Font = CanvasFont;
+			Item.bCentreX = true;
+			Item.bOutlined = true;
+			Item.OutlineColor = IronveilUIStyle::ShadowColor;
+			Canvas->DrawItem(Item);
+		};
+		float NameRise = MarkerHeight + MarkerNameGap;
+		if (Mate->IsKnockedDown())
+		{
+			// Someone on the ground is marked with what they need, in amber: red is the enemy's.
+			const FLinearColor NeedColor = Mate->FindReviver() ? IronveilUIStyle::AccentColor : IronveilUIStyle::CriticalColor;
+			DrawAbove(UIronveilUIResources::GetIconText(IronveilIcons::Revive), UIronveilUIResources::GetFont(EIronveilFont::Icon, MarkerReviveSize), MarkerReviveSize,
+				MarkerReviveSize * PixelsPerPoint, NeedColor);
+			NameRise = MarkerReviveSize * PixelsPerPoint + MarkerNameGap * 0.5f;
+		}
+		else
+		{
+			// A small downward-pointing triangle with its tip over the head.
+			FCanvasTriangleItem Marker(
+				FVector2D(Screen.X - MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
+				FVector2D(Screen.X + MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
+				FVector2D(Screen.X, Screen.Y), GWhiteTexture);
+			Marker.SetColor(Color);
+			Marker.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Marker);
+		}
 
 		if (FVector::Dist(ViewLocation, Above) < TeammateNameRange)
 		{
-			// Centred over the marker, its bottom a small gap above the triangle.
-			const FString NameText = MateState->GetPlayerName();
-			UFont* Font = GEngine->GetMediumFont();
-			const float TextScale = MarkerNameScale * Scale;
-			float TextWidth = 0.f;
-			float TextHeight = 0.f;
-			Canvas->TextSize(Font, NameText, TextWidth, TextHeight, TextScale, TextScale);
-			FCanvasTextItem Name(FVector2D(Screen.X - TextWidth * 0.5f, Screen.Y - (MarkerHeight + MarkerNameGap) * Scale - TextHeight),
-				FText::FromString(NameText), Font, IronveilUIStyle::TextColor);
-			Name.Scale = FVector2D(TextScale);
-			Name.EnableShadow(IronveilUIStyle::ShadowColor);
-			Canvas->DrawItem(Name);
+			// Centred over the marker, its bottom a small gap above it.
+			DrawAbove(FText::FromString(MateState->GetPlayerName()), IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Label), MarkerNameSize,
+				NameRise + MarkerNameSize * PixelsPerPoint * LineHeightPerSize, IronveilUIStyle::TextColor);
 		}
 	}
+}
+
+void AIronveilHUD::GatherMates(TArray<FIronveilMateView>& OutMates) const
+{
+	const AIronveilGameState* GameState = GetWorld()->GetGameState<AIronveilGameState>();
+	const APlayerController* Viewer = GetOwningPlayerController();
+	const AIronveilPlayerState* ViewerState = Viewer ? Viewer->GetPlayerState<AIronveilPlayerState>() : nullptr;
+	if (!GameState || !ViewerState || GameState->GetTeamMode() == EIronveilTeamMode::FreeForAll || ViewerState->GetTeamId() == INDEX_NONE)
+	{
+		return;
+	}
+	for (const APlayerState* Member : GameState->PlayerArray)
+	{
+		const AIronveilPlayerState* Mate = Cast<AIronveilPlayerState>(Member);
+		if (!Mate || Mate == ViewerState || Mate->GetTeamId() != ViewerState->GetTeamId() || Mate->GetStatus() == EParticipantStatus::Waiting)
+		{
+			continue;
+		}
+		FIronveilMateView& View = OutMates.AddDefaulted_GetRef();
+		View.Name = Mate->GetPlayerName();
+		// A body too far off is not sent to this machine: the public record still knows who is out.
+		const AIronveilCharacter* Body = Cast<AIronveilCharacter>(Mate->GetPawn());
+		const UHealthComponent* Health = Body ? Body->GetHealth() : nullptr;
+		if (Mate->GetStatus() == EParticipantStatus::Eliminated)
+		{
+			View.State = EIronveilMateState::Out;
+		}
+		else if (Health && Health->IsKnockedDown())
+		{
+			const AIronveilCharacter* Reviver = Body->FindReviver();
+			View.State = Reviver ? EIronveilMateState::BeingRevived : EIronveilMateState::Down;
+			View.Share = Reviver ? Reviver->GetReviveProgress() : Health->GetKnockHealthNormalized();
+		}
+		else if (Health)
+		{
+			View.Share = Health->GetHealthNormalized();
+		}
+	}
+	const auto Rank = [](const FIronveilMateView& View)
+	{
+		return View.State == EIronveilMateState::Down ? 0 : View.State == EIronveilMateState::BeingRevived ? 1 : View.State == EIronveilMateState::Up ? 2 : 3;
+	};
+	// By name within a rank, so the lines never change places while nothing happens.
+	OutMates.Sort([&Rank](const FIronveilMateView& A, const FIronveilMateView& B)
+	{
+		return Rank(A) != Rank(B) ? Rank(A) < Rank(B) : A.Name < B.Name;
+	});
 }
 
 void AIronveilHUD::Tick(float DeltaSeconds)
@@ -569,7 +656,14 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	BindToGameState();
-	const FIronveilHUDViewData Data = GatherViewData();
+	FIronveilHUDViewData Data = GatherViewData();
+	Data.bScoreboardShown = IsScoreboardShown();
+	Data.bLootOpen = IsLootOpen();
+	Data.bViewCovered = IsBagOpen() || IsFullMapOpen();
+	GatherMates(Data.Mates);
+	// A magazine that has just lost rounds is a shot (or a switch to a smaller one, which may quieten the list too).
+	ShotQuietLeft = Data.bHasWeapon && Data.MagazineAmmo < LastMagazineAmmo ? ShotQuietSeconds : FMath::Max(ShotQuietLeft - DeltaSeconds, 0.f);
+	LastMagazineAmmo = Data.MagazineAmmo;
 	if (HUDWidget)
 	{
 		HUDWidget->Refresh(Data, DeltaSeconds);
@@ -602,7 +696,11 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	UpdateLootBox(Data);
 	if (LootLayer)
 	{
-		LootLayer->Refresh(GatherLootView(), DeltaSeconds);
+		FLootHUDView LootView = Data.bScoreboardShown ? FLootHUDView() : GatherLootView();
+		LootView.bTouch = TouchWidget != nullptr;
+		LootView.bQuiet = Data.bAiming || ShotQuietLeft > 0.f;
+		LootView.bCovered = Data.bViewCovered;
+		LootLayer->Refresh(LootView, DeltaSeconds);
 		UpdatePickupToasts();
 		if (HUDWidget)
 		{
@@ -773,6 +871,11 @@ AIronveilHUD::EInteraction AIronveilHUD::FindInteraction(const AIronveilCharacte
 		return EInteraction::Revive;
 	}
 	const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character.GetActorLocation(), Character.GetInteractRange());
+	if (Pickup && !IronveilItemPresentation::IsUseful(Pickup->GetContents(), Character))
+	{
+		// No button for what would do nothing for the player, as in the Nearby list; a row there still takes it.
+		Pickup = nullptr;
+	}
 	if (Pickup && Pickup->NeedsSwapFor(&Character))
 	{
 		OutCaption = FText::Format(LOCTEXT("SwapCaption", "Swap for {0}"), GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName);
@@ -795,7 +898,6 @@ AIronveilHUD::EInteraction AIronveilHUD::FindInteraction(const AIronveilCharacte
 FLootHUDView AIronveilHUD::GatherLootView() const
 {
 	FLootHUDView View;
-	View.bTouch = TouchWidget != nullptr;
 	APlayerController* PlayerController = GetOwningPlayerController();
 	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
 	const bool bOverlay = OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
@@ -811,6 +913,7 @@ FLootHUDView AIronveilHUD::GatherLootView() const
 	{
 		AIronveilItemPickup* Pickup;
 		float Distance;
+		bool bUseless;
 	};
 	TArray<FCandidate> Candidates;
 	for (TActorIterator<AIronveilItemPickup> It(GetWorld()); It; ++It)
@@ -818,13 +921,18 @@ FLootHUDView AIronveilHUD::GatherLootView() const
 		const float Distance = FVector::Dist(It->GetActorLocation(), Feet);
 		if (It->IsAvailable() && It->GetContents().Item && Distance <= ListRange)
 		{
-			Candidates.Add({ *It, Distance });
+			Candidates.Add({ *It, Distance, !IronveilItemPresentation::IsUseful(It->GetContents(), *Character) });
 		}
 	}
-	// Nearest first, but what Interact takes heads the list whatever the tie, so "E  Take" is always on its row.
+	// What the player has no use for comes last, whatever its distance. Then nearest first, with what Interact takes at the
+	// head whatever the tie; its row is the one that carries the "E  Take" prompt.
 	const AIronveilItemPickup* InteractTarget = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Feet, Character->GetInteractRange());
 	Candidates.Sort([InteractTarget](const FCandidate& A, const FCandidate& B)
 	{
+		if (A.bUseless != B.bUseless)
+		{
+			return B.bUseless;
+		}
 		if ((A.Pickup == InteractTarget) != (B.Pickup == InteractTarget))
 		{
 			return A.Pickup == InteractTarget;
@@ -832,23 +940,33 @@ FLootHUDView AIronveilHUD::GatherLootView() const
 		return A.Distance < B.Distance;
 	});
 
-	View.NearbyTotal = Candidates.Num();
 	for (const FCandidate& Candidate : Candidates)
 	{
-		if (View.Nearby.Num() >= ULootHUDWidget::MaxRows)
+		if (View.Nearby.Num() >= ULootHUDWidget::MaxListed)
 		{
 			break;
 		}
 		const FItemGrant& Contents = Candidate.Pickup->GetContents();
 		const UItemDefinition* Item = GetDefault<UItemDefinition>(Contents.Item);
+		if (Candidate.bUseless)
+		{
+			// Two of what the player has no use for are one line, not two.
+			if (FLootRowView* Same = View.Nearby.FindByPredicate([Item](const FLootRowView& Row) { return Row.bUseless && Row.Item == Item; }))
+			{
+				Same->Count += Contents.Count;
+				continue;
+			}
+		}
 		FLootRowView& Row = View.Nearby.AddDefaulted_GetRef();
 		Row.Pickup = Candidate.Pickup;
 		Row.Name = Item->DisplayName;
 		Row.Count = Contents.Count;
 		Row.Detail = IronveilItemPresentation::GetDetail(Contents, Character);
+		Row.Item = Item;
 		Row.Glyph = IronveilItemPresentation::GetGlyph(*Item);
 		Row.Tier = IronveilItemPresentation::GetTierColor(*Item);
-		Row.bUseless = !AIronveilItemPickup::IsUsable(*Character, Contents);
+		Row.bUseless = Candidate.bUseless;
+		Row.bInteract = Candidate.Pickup == InteractTarget && !Candidate.bUseless;
 		Row.bUpgrade = IronveilItemPresentation::IsUpgrade(Contents, Character);
 		Row.bSwap = Candidate.Pickup->NeedsSwapFor(Character);
 	}
@@ -1104,6 +1222,7 @@ FBagView AIronveilHUD::GatherBagView() const
 			if (const UArmorDefinition* Definition = Piece.GetDefinition())
 			{
 				PieceInBag.Level = Definition->Level;
+				PieceInBag.Item = Definition;
 				PieceInBag.Name = Definition->DisplayName;
 				PieceInBag.Durability = Piece.Durability;
 				PieceInBag.MaxDurability = Definition->MaxDurability;
@@ -1114,6 +1233,7 @@ FBagView AIronveilHUD::GatherBagView() const
 		View.Vest = PieceView(Armor->GetPiece(EArmorSlot::Vest));
 	}
 	View.BagLevel = Inventory->GetBagLevel();
+	View.Bag = Inventory->GetBag() ? GetDefault<UItemDefinition>(Inventory->GetBag()) : nullptr;
 	View.CapacityMultiplier = Inventory->GetBag() ? GetDefault<UBackpackDefinition>(Inventory->GetBag())->CapacityMultiplier : 1.f;
 
 	// Everything else carried, in a steady order: medkits, grenades, then ammo.
@@ -1121,6 +1241,13 @@ FBagView AIronveilHUD::GatherBagView() const
 	{
 		if (!Entry.Item || Entry.Count <= 0 || Entry.Item->IsChildOf(UWeaponDefinition::StaticClass()))
 		{
+			continue;
+		}
+		// An item past its stack size takes more than one stack: the bag shows it once, with all that is carried.
+		const TSubclassOf<UItemDefinition> ItemClass(Entry.Item.Get());
+		if (FBagItemView* Listed = View.Items.FindByPredicate([ItemClass](const FBagItemView& Other) { return Other.Item == ItemClass; }))
+		{
+			Listed->Count += Entry.Count;
 			continue;
 		}
 		const UItemDefinition* Definition = GetDefault<UItemDefinition>(Entry.Item);
@@ -1131,12 +1258,13 @@ FBagView AIronveilHUD::GatherBagView() const
 		Item.Limit = Inventory->GetCarryLimit(Entry.Item);
 		Item.Icon = IronveilItemPresentation::GetGlyph(*Definition);
 		Item.Accent = IronveilItemPresentation::GetAccent(*Definition);
+		Item.Tier = IronveilItemPresentation::GetTierColor(*Definition);
 		const IronveilItemPresentation::ECategory Category = IronveilItemPresentation::GetCategory(*Definition);
 		// Healing first, then throwables, ammunition and attachments.
 		switch (Category)
 		{
 		case IronveilItemPresentation::ECategory::Healing: Item.Category = 0; Item.bUsable = true; break;
-		case IronveilItemPresentation::ECategory::Throwable: Item.Category = 1; Item.bUsable = true; break;
+		case IronveilItemPresentation::ECategory::Throwable: Item.Category = 1; Item.bUsable = true; Item.bThrowable = true; break;
 		case IronveilItemPresentation::ECategory::Ammo: Item.Category = 2; Item.DropStep = BagAmmoDropStep; break;
 		case IronveilItemPresentation::ECategory::Attachment: Item.Category = 3; break;
 		default: Item.Category = 4; break;
@@ -1155,7 +1283,7 @@ FBagView AIronveilHUD::GatherBagView() const
 				}
 			}
 		}
-		else if (Category == IronveilItemPresentation::ECategory::Healing)
+		else if (Category == IronveilItemPresentation::ECategory::Healing || Category == IronveilItemPresentation::ECategory::Throwable)
 		{
 			FItemGrant One;
 			One.Item = Entry.Item;
@@ -1166,6 +1294,12 @@ FBagView AIronveilHUD::GatherBagView() const
 	return View;
 }
 
+bool AIronveilHUD::IsScoreboardShown() const
+{
+	// In the match only: the lobby and the results show their own lists.
+	return (bScoreboardHeld || bScoreboardToggled) && OverlayWidget && OverlayWidget->GetMode() == EMatchOverlayMode::Hidden;
+}
+
 void AIronveilHUD::UpdateScoreboard(float DeltaSeconds)
 {
 	if (!HUDWidget)
@@ -1173,8 +1307,7 @@ void AIronveilHUD::UpdateScoreboard(float DeltaSeconds)
 		return;
 	}
 
-	// In the match only: the lobby and the results show their own lists.
-	const bool bShown = (bScoreboardHeld || bScoreboardToggled) && OverlayWidget && OverlayWidget->GetMode() == EMatchOverlayMode::Hidden;
+	const bool bShown = IsScoreboardShown();
 	HUDWidget->SetScoreboardVisible(bShown);
 	ScoreboardRefreshTimeLeft -= DeltaSeconds;
 	if (bShown && ScoreboardRefreshTimeLeft <= 0.f)
@@ -1414,7 +1547,8 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character->GetActorLocation(), Character->GetInteractRange());
 			Data.SwapPickupName = Pickup ? GetDefault<UItemDefinition>(Pickup->GetContents().Item)->DisplayName : FText::GetEmpty();
 		}
-		if (Interaction != EInteraction::None)
+		// An item on the ground has its key on its row in the Nearby list; saying it twice would only cover the view.
+		if (Interaction != EInteraction::None && Interaction != EInteraction::TakePickup && Interaction != EInteraction::SwapPickup)
 		{
 			Data.PickupPrompt = FText::Format(LOCTEXT("InteractPrompt", "E: {0}"), Data.InteractCaption);
 		}
@@ -1631,7 +1765,9 @@ void AIronveilHUD::UpdateOverlay()
 	}
 	if (MapWidget)
 	{
-		MapWidget->SetVisibility(OverlayWidget->GetMode() == EMatchOverlayMode::Hidden ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		// The bag and the full map are dark but not solid: the minimap would stand behind them as a grey square.
+		const bool bMapShown = OverlayWidget->GetMode() == EMatchOverlayMode::Hidden && !IsBagOpen() && !IsFullMapOpen();
+		MapWidget->SetVisibility(bMapShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	const bool bInteractive = OverlayWidget->IsInteractive() || IsBagOpen() || IsFullMapOpen() || IsLootOpen();
@@ -1664,11 +1800,23 @@ void AIronveilHUD::ShowResults()
 	Results.ParticipantCount = bTeams ? 2 : (GameState ? GameState->CountParticipants() : 0);
 	Results.Eliminations = Participant ? Participant->GetKills() : 0;
 	Results.bEliminated = Participant && Participant->GetStatus() == EParticipantStatus::Eliminated;
+	Results.Damage = FMath::RoundToInt(DamageDealt);
+	Results.Headshots = HeadshotHits;
+	// Only when somebody did it: a fall or an unknown cause has no name to put there.
+	if (OwnDeath.IsSet() && OwnDeath->bHasEliminator)
+	{
+		Results.EliminatedBy = OwnDeath->Headline;
+		Results.EliminatedByGlyph = OwnDeath->CauseGlyph;
+		Results.EliminatedByDetail = OwnDeath->DistanceMetres >= 0
+			? FText::Format(LOCTEXT("ResultsKilledBy", "{0}  ·  {1} m"), OwnDeath->CauseName, FText::AsNumber(OwnDeath->DistanceMetres))
+			: OwnDeath->CauseName;
+	}
 	Results.SurvivedSeconds = OwnDeath.IsSet() ? OwnDeath->SurvivedSeconds : (GameState ? GameState->ElapsedTime : 0);
 	// A free-roam walk (the asset showcase) is not a match. Only a finished match pays: this screen also shows while a
 	// restart travels (LeavingMap) or a match aborts, before anyone has won. Rewards already paid stay through the travel.
 	const FIronveilPlayableMap* Playable = FindPlayableMap(GetWorld());
 	const bool bMatchFinished = GameState && GameState->GetMatchState() == MatchState::WaitingPostMatch;
+	Results.View = Playable ? Playable->LoadingPicture : FSoftObjectPath();
 	Results.bEarnsRewards = Results.bParticipant && !(Playable && Playable->bFreeRoam) && (bMatchFinished || GrantedRewards.IsSet());
 	if (OverlayWidget->GetMode() != EMatchOverlayMode::Results)
 	{
@@ -1679,10 +1827,10 @@ void AIronveilHUD::ShowResults()
 
 	// The winner (GameState) and placement and kills (PlayerState) can replicate after the match state, so this runs
 	// every tick of the results phase and rebuilds the screen only when something it shows has changed.
-	const FString Signature = FString::Printf(TEXT("%d%d%d%d%d%d%d%d%d|%d|%d|%d|%d"), Results.bParticipant ? 1 : 0, Results.bVictory ? 1 : 0,
+	const FString Signature = FString::Printf(TEXT("%d%d%d%d%d%d%d%d%d|%d|%d|%d|%d|%d|%d|%d"), Results.bParticipant ? 1 : 0, Results.bVictory ? 1 : 0,
 		Results.bDraw ? 1 : 0, Results.bFreeForAll ? 1 : 0, Results.bCanRestart ? 1 : 0, Results.bWaitingForHost ? 1 : 0,
 		Results.bEliminated ? 1 : 0, Results.bEarnsRewards ? 1 : 0, Results.Rewards.IsSet() ? 1 : 0, Results.Placement, Results.ParticipantCount,
-		Results.Eliminations, Results.SurvivedSeconds);
+		Results.Eliminations, Results.SurvivedSeconds, Results.Damage, Results.Headshots, OwnDeath.IsSet() ? 1 : 0);
 	if (OverlayWidget->GetMode() != EMatchOverlayMode::Results || Signature != ShownResultsSignature)
 	{
 		ShownResultsSignature = Signature;
@@ -1836,6 +1984,8 @@ bool AIronveilHUD::IsAimOnEnemy(const APlayerController& PlayerController, const
 
 void AIronveilHUD::HandleHitConfirmed(const FCombatFeedback& Feedback)
 {
+	DamageDealt += Feedback.Amount;
+	HeadshotHits += Feedback.bHeadshot ? 1 : 0;
 	if (!HUDWidget)
 	{
 		return;
@@ -1877,26 +2027,23 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 
 	const FText VictimName = Report.Victim ? FText::FromString(Report.Victim->GetPlayerName()) : LOCTEXT("Unknown", "Someone");
 	const FText EliminatorName = Report.Eliminator ? FText::FromString(Report.Eliminator->GetPlayerName()) : FText::GetEmpty();
-	const bool bInvolvesOwner = OwnState && (Report.Victim == OwnState || Report.Eliminator == OwnState);
 
 	FIronveilFeedEntry Entry;
 	Entry.Eliminator = EliminatorName;
 	Entry.Victim = Report.bKnockdown ? FText::Format(LOCTEXT("KnockedFeed", "{0} (knocked down)"), VictimName) : VictimName;
 	Entry.bHeadshot = Report.bHeadshot;
-	Entry.bHighlight = bInvolvesOwner;
+	Entry.bKnockdown = Report.bKnockdown;
+	Entry.bEliminatorIsYou = OwnState && Report.Eliminator == OwnState;
+	Entry.bVictimIsYou = OwnState && Report.Victim == OwnState;
 	Entry.CauseGlyph = GetKillCauseGlyph(Report);
 	HUDWidget->AddFeedEntry(Entry);
 
 	if (Report.bKnockdown)
 	{
-		if (OwnState && Report.Victim == OwnState)
+		// The player's own knockdown needs no callout: the title and bar in the middle say it for as long as it lasts.
+		if (OwnState && Report.Eliminator == OwnState && Report.Victim != OwnState)
 		{
-			HUDWidget->ShowCenterMessage(IronveilIcons::Health, LOCTEXT("YouAreDownEyebrow", "You're down"),
-				LOCTEXT("YouAreDown", "Crawl to cover"), IronveilUIStyle::DangerColor);
-		}
-		else if (OwnState && Report.Eliminator == OwnState)
-		{
-			HUDWidget->ShowCenterMessage(IronveilIcons::Headshot, LOCTEXT("YouKnockedEyebrow", "Knocked down"), VictimName, IronveilUIStyle::AccentColor);
+			HUDWidget->ShowCenterMessage(IronveilIcons::Revive, LOCTEXT("YouKnockedEyebrow", "Knocked down"), VictimName, IronveilUIStyle::AccentColor);
 		}
 		return;
 	}
@@ -1909,7 +2056,7 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 	{
 		HUDWidget->ShowCenterMessage(IronveilIcons::Kill,
 			Report.bHeadshot ? LOCTEXT("YouEliminatedHeadshot", "Headshot elimination") : LOCTEXT("YouEliminatedEyebrow", "Eliminated"),
-			VictimName, IronveilUIStyle::AccentColor);
+			VictimName, IronveilUIStyle::AccentColor, MakeKillReward(GetWorld()));
 	}
 }
 

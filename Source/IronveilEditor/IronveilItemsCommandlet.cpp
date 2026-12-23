@@ -1,5 +1,6 @@
 #include "IronveilItemsCommandlet.h"
 
+#include "Templates/SubclassOf.h"
 #include "Definitions/IronveilStarterDefinitions.h"
 #include "Engine/StaticMesh.h"
 #include "IronveilEditorAssets.h"
@@ -155,18 +156,22 @@ namespace
 	{
 		Box(B, FVector3f(0.f, 0.f, 4.5f), FVector3f(24.f, 16.f, 9.f), White);
 		Box(B, FVector3f(0.f, 0.f, 6.f), FVector3f(24.4f, 16.4f, 0.8f), Grey);
-		Box(B, FVector3f(0.f, 0.f, 9.1f), FVector3f(8.f, 2.6f, 0.3f), Red);
-		Box(B, FVector3f(0.f, 0.f, 9.1f), FVector3f(2.6f, 8.f, 0.3f), Red);
+		// The first aid sign's green: a red cross on white is the Red Cross's own emblem, and protected.
+		const FLinearColor Green(0.02f, 0.26f, 0.11f, 0.f);
+		Box(B, FVector3f(0.f, 0.f, 9.1f), FVector3f(8.f, 2.6f, 0.3f), Green);
+		Box(B, FVector3f(0.f, 0.f, 9.1f), FVector3f(2.6f, 8.f, 0.3f), Green);
 		Box(B, FVector3f(0.f, -8.6f, 6.f), FVector3f(8.f, 1.2f, 1.4f), Grey);
 	}
 
 	void BuildMedkit(FBuilder& B)
 	{
-		// A soft red bag: zip round the middle, carry handles, a white cross.
+		// A soft red bag: zip round the middle, carry handles, two pale straps over the lid.
 		Box(B, FVector3f(0.f, 0.f, 7.5f), FVector3f(34.f, 20.f, 15.f), Red);
 		Box(B, FVector3f(0.f, 0.f, 11.f), FVector3f(34.4f, 20.4f, 1.f), Black);
-		Box(B, FVector3f(0.f, 0.f, 15.1f), FVector3f(10.f, 3.2f, 0.3f), White);
-		Box(B, FVector3f(0.f, 0.f, 15.1f), FVector3f(3.2f, 10.f, 0.3f), White);
+		for (const float Along : { -11.f, 11.f })
+		{
+			Box(B, FVector3f(Along, 0.f, 7.6f), FVector3f(2.6f, 20.5f, 15.4f), White);
+		}
 		for (const float Side : { -1.f, 1.f })
 		{
 			Box(B, FVector3f(0.f, Side * 6.f, 16.f), FVector3f(14.f, 1.4f, 1.6f), Black);

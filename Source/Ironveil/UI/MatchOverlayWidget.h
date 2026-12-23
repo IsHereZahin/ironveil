@@ -6,11 +6,13 @@
 #include "UI/MatchRewardsWidget.h"
 #include "UI/ScoreboardWidget.h"
 #include "UI/SettingsPanelWidget.h"
+#include "UObject/SoftObjectPath.h"
 #include "MatchOverlayWidget.generated.h"
 
 class UBorder;
 class UButton;
 class UImage;
+class UScaleBox;
 class UTextBlock;
 class UWidget;
 
@@ -42,8 +44,17 @@ struct FMatchResultsView
 	int32 Placement = 0;
 	int32 ParticipantCount = 0;
 	int32 Eliminations = 0;
+	/** What this player's hits took off others, and how many of those hits were to the head, as this machine was told of them. */
+	int32 Damage = 0;
+	int32 Headshots = 0;
+	/** Who or what put the player out, with the weapon's pictogram and "Assault Rifle · 42 m"; empty for one still standing. */
+	FText EliminatedBy;
+	FText EliminatedByDetail;
+	TCHAR EliminatedByGlyph = 0;
 	/** From the match's start to the player's elimination, or to the end for someone still standing. */
 	int32 SurvivedSeconds = 0;
+	/** The map's photograph, to stand behind the results; empty keeps the dimmed match. */
+	FSoftObjectPath View;
 	/** The match pays XP and Iron (a participant's, off the free-roam maps): the Experience panel keeps its place. */
 	bool bEarnsRewards = false;
 	/** Unset until the profile has been given this match; the Experience panel shows once it is set. */
@@ -117,12 +128,14 @@ private:
 	void BuildDefaultLayout();
 	/** Shrinks the sheet, never enlarges it, so a column taller than the screen (16 results rows) still fits whole. */
 	void FitSheetToScreen();
-	UWidget* BuildStatCard(TCHAR Icon, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutDetail);
-	/** Placement, eliminations and time survived in a column of cards, beside the Experience panel. */
+	/** Placement, result, eliminations and time survived across the top, the Experience panel under them. */
 	UWidget* BuildResultsSummary();
 	/** The results' actions in one row, the main one last (nearest the right thumb). */
 	UWidget* BuildResultsButtons();
-	void SetTitle(const FText& Title, const FLinearColor& Color, bool bLarge);
+	void SetTitle(const FText& Title);
+	/** Asks for the photograph once, in the background: the results never wait for it. */
+	void LoadResultsView(const FSoftObjectPath& Path);
+	void UpdateBackdrop();
 	/** Shows the parts each screen uses and plays the entrance when the screen changes. */
 	void ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMode);
 	void UpdateResultsCountUp();
@@ -155,11 +168,24 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Backdrop;
 
-	/** The band across the screen behind the menu, settings and results. */
+	/** The map's photograph behind the results, filling the screen whatever its shape; hidden until it has loaded. */
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> SheetBand;
+	TObjectPtr<UScaleBox> ResultsView;
 
-	/** The band and the column together; scaled down when the column is taller than the screen (a full results table). */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> ResultsViewImage;
+
+	bool bResultsViewAsked = false;
+	bool bResultsViewReady = false;
+
+	/** The match menu: its shade from the left edge, and its column. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> MenuShade;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> MenuColumn;
+
+	/** The centred column of every other screen; scaled down when it is taller than the screen (a full results table). */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Sheet;
 
@@ -204,7 +230,7 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<USettingsPanelWidget> SettingsPanel;
 
-	/** On the results screen: swaps the summary cards for the scoreboard, and back. */
+	/** On the results screen: swaps the summary for the scoreboard, and back. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> ScoreboardButton;
 
@@ -223,12 +249,9 @@ private:
 	TObjectPtr<UWidget> ContentColumn;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UImage> TitleGlow;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UImage> Spinner;
 
-	/** The results' summary: the stat cards beside the Experience panel. */
+	/** The results' summary: how it went, over the Experience panel. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> SummaryBody;
 
@@ -240,25 +263,44 @@ private:
 	TObjectPtr<UWidget> ResultsButtons;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ResultsTitleText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ResultsDetailText;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> SurvivedValue;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> PlacementValue;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> PlacementDetail;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> EliminationsValue;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> EliminationsDetail;
+	TObjectPtr<UTextBlock> DamageValue;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> HeadshotsValue;
+
+	/** Who put the player out, at the right of the headline; away for a survivor. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> EliminatedByBlock;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> EliminatedByName;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> EliminatedByIcon;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> EliminatedByText;
 
 	EMatchOverlayMode Mode = EMatchOverlayMode::Hidden;
 	EScreen Screen = EScreen::None;
-	FUITween EntranceTween = FUITween(0.35f);
+	FUITween EntranceTween = FUITween(0.2f);
 	FUITween CountdownPop = FUITween(0.45f);
-	FUITween CountUpTween = FUITween(0.9f, 0.35f);
+	FUITween CountUpTween = FUITween(0.6f, 0.2f);
 	int32 ShownCountdown = INDEX_NONE;
 	int32 ShownNextMatchSeconds = INDEX_NONE;
 	FMatchResultsView ShownResults;

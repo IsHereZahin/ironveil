@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/SoftObjectPath.h"
 
 class AIronveilCharacter;
 class UItemDefinition;
@@ -9,8 +10,7 @@ struct FItemGrant;
 
 /**
  * How every item reads on screen, the same in the world labels, the nearby list, the pickup toasts, the bag and the
- * loot box: a glyph and an accent colour per category (weapons amber, ammunition its calibre's colour, armour blue,
- * healing green, throwables orange, attachments violet, backpacks tan), and a short detail line.
+ * loot box: a glyph, a colour (ink; ammunition its calibre's own, levels theirs) and a short detail line.
  */
 namespace IronveilItemPresentation
 {
@@ -36,7 +36,7 @@ namespace IronveilItemPresentation
 	 * other attachments 2, healing by how much it does (bandage 1, first aid and drink 2, med kit 3).
 	 */
 	int32 GetTier(const UItemDefinition& Item);
-	/** The colour a grade is drawn in everywhere (1 grey, 2 blue, 3 violet; anything else muted). */
+	/** The colour a grade is drawn in everywhere (1 ink, 2 blue, 3 violet; anything else muted). */
 	FLinearColor GetLevelColor(int32 Level);
 	/** The colour of the item's tier, or its category's accent when it has none. */
 	FLinearColor GetTierColor(const UItemDefinition& Item);
@@ -44,13 +44,22 @@ namespace IronveilItemPresentation
 	/** Taking it would improve on what is worn: better armour for its slot, a bigger backpack. Character may be null. */
 	bool IsUpgrade(const FItemGrant& Grant, const AIronveilCharacter* Character);
 
+	/** There is any point in taking it: something carried uses it, or it is better than what is worn. */
+	bool IsUseful(const FItemGrant& Grant, const AIronveilCharacter& Character);
+
+	/**
+	 * Its picture, photographed from the model it has in the world by the IronveilItemPictures commandlet. Empty without a
+	 * model; the picture itself may not have been made yet, so a pictogram always stands by.
+	 */
+	IRONVEIL_API FSoftObjectPath GetPicturePath(const UItemDefinition& Item);
+
 	/** A throwable's one-word name for the grenade slot: "Frag", "Smoke", "Flash", "Fire". */
 	FText GetShortName(const UItemDefinition& Item);
 
 	/** How a weapon fires, for the HUD: "Auto", "Burst" or "Single". */
 	FText GetFireModeName(const UWeaponDefinition& Weapon);
 
-	/** "Assault Rifle", "5.56 mm x30", "Vest Lv2". */
+	/** "Assault Rifle", "5.56 mm ×30", "Vest Lv2". */
 	FText GetName(const FItemGrant& Grant);
 
 	/**

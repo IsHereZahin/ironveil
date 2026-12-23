@@ -9,10 +9,16 @@
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/ScaleBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/Texture2D.h"
+#include "Misc/PackageName.h"
+#include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
 
 #define LOCTEXT_NAMESPACE "IronveilMatchOverlay"
@@ -20,39 +26,38 @@
 namespace
 {
 	constexpr float SpinnerDegreesPerSecond = 300.f;
-	/** The band behind the menu and results: wider than any screen, so only its faded ends show at the sides. */
-	constexpr float SheetBandWidth = 3200.f;
 	constexpr float SheetPadding = 44.f;
-	constexpr float SheetHairline = 2.f;
+	constexpr float OverlaySlide = 24.f;
 
-	// The results' grid: three stat cards stacked beside the Experience panel, the actions in a row under them.
-	const FVector2D ResultsCardSize(300.f, 104.f);
-	constexpr float ResultsGap = 16.f;
-	constexpr float ResultsPanelWidth = 916.f;
-	constexpr float ResultsButtonWidth = 250.f;
-	constexpr float ResultsPrimaryButtonWidth = 300.f;
+	// The match menu: a column down the left edge.
+	constexpr float MenuInset = 96.f;
+	constexpr float MenuButtonWidth = 380.f;
 
-	/** A strip that is solid in the middle and fades out towards both ends. */
-	UHorizontalBox* MakeFadedStrip(UWidgetTree* Tree, const FLinearColor& Color)
+	// The results: how it went across the top, the match in four figures, what it earned, and the actions in a row below.
+	// As wide as the screen gives room for between these two: the layout is 1080 tall, so a wide phone has the most.
+	constexpr float ResultsMinWidth = 1160.f;
+	constexpr float ResultsMaxWidth = 1480.f;
+	constexpr float ResultsSideRoom = 120.f;
+	constexpr float ResultsRewardsHeight = 224.f;
+	constexpr float ResultsPanelGap = 12.f;
+	constexpr float ResultsFigureHeight = 126.f;
+	constexpr float ResultsWeaponGlyphSize = 58.f;
+	constexpr float ResultsCauseGlyphSize = 26.f;
+	/** The empty part of a weapon's square glyph above and below its silhouette, taken out of the row. */
+	constexpr float ResultsWeaponGlyphOverhang = -26.f;
+	constexpr float ResultsButtonGap = 12.f;
+	constexpr float ResultsButtonWidth = 210.f;
+	constexpr float ResultsPrimaryButtonWidth = 256.f;
+
+	float GetResultsWidth()
 	{
-		using namespace IronveilUIStyle;
-
-		UHorizontalBox* Strip = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		for (int32 Part = 0; Part < 3; ++Part)
+		FVector2D Screen = FVector2D::ZeroVector;
+		if (GEngine && GEngine->GameViewport)
 		{
-			UWidget* Piece = Part == 1 ? static_cast<UWidget*>(MakeFill(Tree, Color))
-				: static_cast<UWidget*>(MakeImage(Tree, EIronveilUITexture::HorizontalFade, FVector2D(256.f, 4.f), Color));
-			if (Part == 0)
-			{
-				// The fade runs solid to clear from left to right; mirrored, the left end fades out instead.
-				Piece->SetRenderTransformPivot(FVector2D(0.5f));
-				Piece->SetRenderScale(FVector2D(-1.f, 1.f));
-			}
-			UHorizontalBoxSlot* PieceSlot = Strip->AddChildToHorizontalBox(Piece);
-			PieceSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-			PieceSlot->SetVerticalAlignment(VAlign_Fill);
+			GEngine->GameViewport->GetViewportSize(Screen);
 		}
-		return Strip;
+		const float LayoutWidth = Screen.Y > 0.0 ? static_cast<float>(1080.0 * Screen.X / Screen.Y) : 0.f;
+		return FMath::Clamp(LayoutWidth - ResultsSideRoom * 2.f, ResultsMinWidth, ResultsMaxWidth);
 	}
 
 	void SetShown(UWidget* Widget, bool bShown)
@@ -138,35 +143,22 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
 	WidgetTree->RootWidget = Root;
 
+	ResultsView = WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass());
+	ResultsView->SetStretch(EStretch::ScaleToFill);
+	ResultsView->SetClipping(EWidgetClipping::ClipToBounds);
+	ResultsViewImage = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+	ResultsView->AddChild(ResultsViewImage);
+	ResultsView->SetVisibility(ESlateVisibility::Collapsed);
+	AddFullScreen(Root, ResultsView);
 	Backdrop = MakeFill(WidgetTree, BackdropColor);
 	AddFullScreen(Root, Backdrop);
-	AddFullScreen(Root, MakeImage(WidgetTree, EIronveilUITexture::RadialVignette, FVector2D(256.f), FLinearColor(0.f, 0.f, 0.f, 0.6f)));
+	// Behind the menu only: solid at the left edge, clear by the middle, so the match stays in view beside it.
+	MenuShade = MakeImage(WidgetTree, EIronveilUITexture::HorizontalFade, FVector2D(256.f, 4.f), BackdropColor);
+	AddFullScreen(Root, MenuShade);
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	// The menu and results sit on a dark band across the screen, edged with an accent hairline above and a faint one
-	// below: a frame for the moment, where the bare column floated on the dimmed arena.
 	UOverlay* SheetOverlay = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	USizeBox* BandBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	BandBox->SetWidthOverride(SheetBandWidth);
-	UVerticalBox* Band = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	BandBox->SetContent(Band);
-	auto AddHairline = [this, Band](const FLinearColor& Color)
-	{
-		USizeBox* Line = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		Line->SetHeightOverride(SheetHairline);
-		Line->SetContent(MakeFadedStrip(WidgetTree, Color));
-		Band->AddChildToVerticalBox(Line)->SetHorizontalAlignment(HAlign_Fill);
-	};
-	AddHairline(FLinearColor(AccentColor.R, AccentColor.G, AccentColor.B, 0.7f));
-	UVerticalBoxSlot* BodySlot = Band->AddChildToVerticalBox(MakeFadedStrip(WidgetTree, FLinearColor(BackdropColor.R, BackdropColor.G, BackdropColor.B, 0.84f)));
-	BodySlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	BodySlot->SetHorizontalAlignment(HAlign_Fill);
-	AddHairline(FLinearColor(1.f, 1.f, 1.f, 0.12f));
-	UOverlaySlot* BandSlot = SheetOverlay->AddChildToOverlay(BandBox);
-	BandSlot->SetHorizontalAlignment(HAlign_Center);
-	BandSlot->SetVerticalAlignment(VAlign_Fill);
-	SheetBand = BandBox;
 	UOverlaySlot* ColumnSlot = SheetOverlay->AddChildToOverlay(Column);
 	ColumnSlot->SetHorizontalAlignment(HAlign_Center);
 	ColumnSlot->SetVerticalAlignment(VAlign_Center);
@@ -183,23 +175,11 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 		ChildSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
 	};
 
-	// The title sits on a soft glow, coloured for victory or defeat.
-	UOverlay* TitleStack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	// Sized to the title so it does not push the layout apart; the render scale spreads the glow beyond it.
-	TitleGlow = MakeImage(WidgetTree, EIronveilUITexture::Glow, FVector2D(460.f, 110.f), FLinearColor(1.f, 1.f, 1.f, 0.f));
-	TitleGlow->SetRenderScale(FVector2D(1.8f, 2.2f));
-	UOverlaySlot* GlowSlot = TitleStack->AddChildToOverlay(TitleGlow);
-	GlowSlot->SetHorizontalAlignment(HAlign_Center);
-	GlowSlot->SetVerticalAlignment(VAlign_Center);
 	TitleText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Title);
 	TitleText->SetJustification(ETextJustify::Center);
-	TitleText->SetRenderTransformPivot(FVector2D(0.5f));
-	UOverlaySlot* TitleSlot = TitleStack->AddChildToOverlay(TitleText);
-	TitleSlot->SetHorizontalAlignment(HAlign_Center);
-	TitleSlot->SetVerticalAlignment(VAlign_Center);
-	AddCentered(TitleStack, 0.f);
+	AddCentered(TitleText, 0.f);
 
-	Spinner = MakeImage(WidgetTree, EIronveilUITexture::SpinnerArc, FVector2D(72.f), AccentColor);
+	Spinner = MakeImage(WidgetTree, EIronveilUITexture::SpinnerArc, FVector2D(72.f), TextColor);
 	AddCentered(Spinner, 18.f);
 
 	SubtitleText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Hero);
@@ -212,13 +192,13 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	AddCentered(DetailText, 8.f);
 
 	SummaryBody = BuildResultsSummary();
-	AddCentered(SummaryBody, 28.f);
+	AddCentered(SummaryBody, 0.f);
 
 	// The lobby roster, and the results table behind the Scoreboard button.
 	Roster = WidgetTree->ConstructWidget<UScoreboardWidget>(UScoreboardWidget::StaticClass(), TEXT("Roster"));
 	AddCentered(Roster, 22.f);
 
-	StatusText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, AccentColor);
+	StatusText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
 	StatusText->SetJustification(ETextJustify::Center);
 	AddCentered(StatusText, 22.f);
 
@@ -228,115 +208,147 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	SettingsPanel = WidgetTree->ConstructWidget<USettingsPanelWidget>(USettingsPanelWidget::StaticClass(), TEXT("SettingsPanel"));
 	AddCentered(SettingsPanel, 24.f);
 
-	constexpr float ButtonWidth = 340.f;
-	ResumeButton = MakeButton(WidgetTree, LOCTEXT("Resume", "Resume"), EButtonStyle::Primary, IronveilIcons::Play, ButtonWidth);
-	AddCentered(ResumeButton, 32.f);
-	SettingsButton = MakeButton(WidgetTree, LOCTEXT("SettingsButton", "Settings"), EButtonStyle::Secondary, IronveilIcons::Settings, ButtonWidth);
-	AddCentered(SettingsButton, 12.f);
-	RestartButton = MakeButton(WidgetTree, LOCTEXT("Restart", "Restart match"), EButtonStyle::Secondary, IronveilIcons::Replay, ButtonWidth);
-	AddCentered(RestartButton, 12.f);
-	MainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home, ButtonWidth);
-	AddCentered(MainMenuButton, 12.f);
-	QuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, IronveilIcons::Power, ButtonWidth);
-	AddCentered(QuitButton, 12.f);
+	// The match menu: the wordmark, then one column of actions within the left thumb's reach.
+	UVerticalBox* Menu = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	auto AddToMenu = [Menu](UWidget* Child, float TopPadding)
+	{
+		UVerticalBoxSlot* ChildSlot = Menu->AddChildToVerticalBox(Child);
+		ChildSlot->SetHorizontalAlignment(HAlign_Left);
+		ChildSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
+	};
+	AddToMenu(MakeWordmark(WidgetTree, 34.f), 0.f);
+	AddToMenu(MakeText(WidgetTree, LOCTEXT("MenuDetail", "The match keeps running while this menu is open."), ETextStyle::Label, MutedTextColor), 14.f);
+	ResumeButton = MakeButton(WidgetTree, LOCTEXT("Resume", "Resume"), EButtonStyle::Primary, IronveilIcons::Play, MenuButtonWidth);
+	AddToMenu(ResumeButton, 40.f);
+	SettingsButton = MakeButton(WidgetTree, LOCTEXT("SettingsButton", "Settings"), EButtonStyle::Secondary, IronveilIcons::Settings, MenuButtonWidth);
+	AddToMenu(SettingsButton, 12.f);
+	RestartButton = MakeButton(WidgetTree, LOCTEXT("Restart", "Restart match"), EButtonStyle::Secondary, IronveilIcons::Replay, MenuButtonWidth);
+	AddToMenu(RestartButton, 12.f);
+	MainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home, MenuButtonWidth);
+	AddToMenu(MainMenuButton, 12.f);
+	QuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, IronveilIcons::Power, MenuButtonWidth);
+	AddToMenu(QuitButton, 12.f);
+	AddToCanvas(Content, Menu, FAnchors(0.f, 0.5f), FVector2D(0.f, 0.5f), FVector2D(MenuInset, 0.f));
+	MenuColumn = Menu;
 }
 
 UWidget* UMatchOverlayWidget::BuildResultsSummary()
 {
-	// What the player did, in a column of cards, beside what it earned (the Experience panel): one block the eye
-	// reads left to right. The scoreboard takes its place when asked for.
-	UHorizontalBox* Body = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UVerticalBox* Cards = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	auto AddCard = [this, Cards](TCHAR Icon, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutDetail)
+	using namespace IronveilUIStyle;
+
+	const float ResultsWidth = GetResultsWidth();
+	UVerticalBox* Body = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+
+	// The place is the headline, larger than anything else on the screen; how it ended beside it, who did it at the right.
+	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	auto AddToHeader = [Header](UWidget* Child, const FMargin& ChildPadding, bool bFill)
 	{
-		const float TopGap = Cards->GetChildrenCount() > 0 ? ResultsGap : 0.f;
-		USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		Box->SetWidthOverride(ResultsCardSize.X);
-		Box->SetHeightOverride(ResultsCardSize.Y);
-		Box->SetContent(BuildStatCard(Icon, Caption, OutValue, OutDetail));
-		Cards->AddChildToVerticalBox(Box)->SetPadding(FMargin(0.f, TopGap, 0.f, 0.f));
+		UHorizontalBoxSlot* HeaderSlot = Header->AddChildToHorizontalBox(Child);
+		HeaderSlot->SetVerticalAlignment(VAlign_Center);
+		HeaderSlot->SetPadding(ChildPadding);
+		HeaderSlot->SetSize(FSlateChildSize(bFill ? ESlateSizeRule::Fill : ESlateSizeRule::Automatic));
 	};
-	UTextBlock* PlacementValueText = nullptr;
-	UTextBlock* PlacementDetailText = nullptr;
-	UTextBlock* EliminationsValueText = nullptr;
-	UTextBlock* EliminationsDetailText = nullptr;
-	UTextBlock* SurvivedValueText = nullptr;
-	UTextBlock* SurvivedDetailText = nullptr;
-	AddCard(IronveilIcons::Trophy, LOCTEXT("Placement", "Placement"), PlacementValueText, PlacementDetailText);
-	AddCard(IronveilIcons::Medal, LOCTEXT("Eliminations", "Eliminations"), EliminationsValueText, EliminationsDetailText);
-	AddCard(IronveilIcons::Timer, LOCTEXT("Survived", "Survived"), SurvivedValueText, SurvivedDetailText);
-	PlacementValue = PlacementValueText;
-	PlacementDetail = PlacementDetailText;
-	EliminationsValue = EliminationsValueText;
-	EliminationsDetail = EliminationsDetailText;
-	SurvivedValue = SurvivedValueText;
-	Body->AddChildToHorizontalBox(Cards)->SetVerticalAlignment(VAlign_Top);
+	PlacementValue = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Hero);
+	AddToHeader(PlacementValue, FMargin(0.f, 0.f, 36.f, 0.f), false);
+	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	ResultsTitleText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Display);
+	Words->AddChildToVerticalBox(ResultsTitleText);
+	ResultsDetailText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Body, MutedTextColor);
+	Words->AddChildToVerticalBox(ResultsDetailText);
+	AddToHeader(Words, FMargin(0.f), true);
+	UVerticalBox* By = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	const auto AddToBy = [By](UWidget* Child, float TopPadding)
+	{
+		UVerticalBoxSlot* BySlot = By->AddChildToVerticalBox(Child);
+		BySlot->SetHorizontalAlignment(HAlign_Right);
+		BySlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
+	};
+	AddToBy(MakeText(WidgetTree, LOCTEXT("EliminatedBy", "Eliminated by"), ETextStyle::Label, DangerColor), 0.f);
+	EliminatedByName = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
+	AddToBy(EliminatedByName, 0.f);
+	UHorizontalBox* ByRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	EliminatedByIcon = MakeIcon(WidgetTree, IronveilIcons::Kill, ResultsCauseGlyphSize, TextColor);
+	UHorizontalBoxSlot* ByIconSlot = ByRow->AddChildToHorizontalBox(EliminatedByIcon);
+	ByIconSlot->SetVerticalAlignment(VAlign_Center);
+	EliminatedByText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
+	UHorizontalBoxSlot* ByTextSlot = ByRow->AddChildToHorizontalBox(EliminatedByText);
+	ByTextSlot->SetVerticalAlignment(VAlign_Center);
+	ByTextSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
+	AddToBy(ByRow, 6.f);
+	EliminatedByBlock = By;
+	AddToHeader(By, FMargin(36.f, 0.f, 0.f, 0.f), false);
+	Body->AddChildToVerticalBox(Header);
+
+	// The match in four figures, each on its own ground, edge to edge with what is under them.
+	UHorizontalBox* Figures = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	const auto AddFigure = [this, Figures](TCHAR Icon, const FText& Caption) -> UTextBlock*
+	{
+		UBorder* Ground = MakePanel(WidgetTree, EPanelStyle::Card);
+		Ground->SetPadding(FMargin(22.f, 8.f, 18.f, 12.f));
+		Ground->SetVerticalAlignment(VAlign_Center);
+		UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		UVerticalBox* Figure = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		UTextBlock* Value = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
+		// Its digits' own widths: these stand still, and a narrow 1 in a fixed cell sits in from the caption's edge.
+		Value->SetFont(UIronveilUIResources::GetFont(EIronveilFont::NarrowSemiBold, Value->GetFont().Size));
+		Figure->AddChildToVerticalBox(Value)->SetPadding(FMargin(0.f, -6.f, 0.f, -4.f));
+		Figure->AddChildToVerticalBox(MakeText(WidgetTree, Caption, ETextStyle::Label, MutedTextColor));
+		UHorizontalBoxSlot* FigureSlot = Line->AddChildToHorizontalBox(Figure);
+		FigureSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		FigureSlot->SetVerticalAlignment(VAlign_Center);
+		Line->AddChildToHorizontalBox(MakeIcon(WidgetTree, Icon, 30.f, FaintTextColor))->SetVerticalAlignment(VAlign_Center);
+		Ground->SetContent(Line);
+		USizeBox* GroundBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		GroundBox->SetHeightOverride(ResultsFigureHeight);
+		GroundBox->SetContent(Ground);
+		UHorizontalBoxSlot* GroundSlot = Figures->AddChildToHorizontalBox(GroundBox);
+		GroundSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		GroundSlot->SetPadding(FMargin(Figures->GetChildrenCount() > 1 ? ResultsPanelGap : 0.f, 0.f, 0.f, 0.f));
+		return Value;
+	};
+	EliminationsValue = AddFigure(IronveilIcons::Kill, LOCTEXT("Eliminations", "Eliminations"));
+	DamageValue = AddFigure(IronveilIcons::Bolt, LOCTEXT("Damage", "Damage"));
+	HeadshotsValue = AddFigure(IronveilIcons::Headshot, LOCTEXT("Headshots", "Headshots"));
+	SurvivedValue = AddFigure(IronveilIcons::Timer, LOCTEXT("Survived", "Survived"));
+	Body->AddChildToVerticalBox(Figures)->SetPadding(FMargin(0.f, 24.f, 0.f, 0.f));
 
 	RewardsPanel = WidgetTree->ConstructWidget<UMatchRewardsWidget>(UMatchRewardsWidget::StaticClass());
-	RewardsPanel->Setup(FVector2D(ResultsPanelWidth, ResultsCardSize.Y * 3.f + ResultsGap * 2.f));
-	UHorizontalBoxSlot* PanelSlot = Body->AddChildToHorizontalBox(RewardsPanel);
-	PanelSlot->SetPadding(FMargin(ResultsGap, 0.f, 0.f, 0.f));
-	PanelSlot->SetVerticalAlignment(VAlign_Top);
-	return Body;
+	RewardsPanel->Setup(FVector2D(ResultsWidth, ResultsRewardsHeight), ResultsPanelGap);
+	Body->AddChildToVerticalBox(RewardsPanel)->SetPadding(FMargin(0.f, ResultsPanelGap, 0.f, 0.f));
+
+	USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Box->SetWidthOverride(ResultsWidth);
+	Box->SetContent(Body);
+	return Box;
 }
 
 UWidget* UMatchOverlayWidget::BuildResultsButtons()
 {
 	using namespace IronveilUIStyle;
 
-	// Equal padding on both sides keeps the row centred when a button is hidden (Quit on phones, Play again for a
-	// client of a server).
+	// Equal padding on both sides keeps the row centred when a button is hidden (Quit on phones, Play again for a client
+	// of a server). Only the main action wears an icon and the colour.
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	ResultsQuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, IronveilIcons::Power, ResultsButtonWidth);
-	ResultsMainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home, ResultsButtonWidth);
-	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, IronveilIcons::Leaderboard, ResultsButtonWidth);
-	SummaryButton = MakeButton(WidgetTree, LOCTEXT("SummaryButton", "Summary"), EButtonStyle::Secondary, IronveilIcons::Trophy, ResultsButtonWidth);
+	ResultsQuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
+	ResultsMainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
+	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
+	SummaryButton = MakeButton(WidgetTree, LOCTEXT("SummaryButton", "Summary"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
 	PlayAgainButton = MakeButton(WidgetTree, LOCTEXT("PlayAgain", "Play again"), EButtonStyle::Primary, IronveilIcons::Replay, ResultsPrimaryButtonWidth);
+	CentreButtonContent(PlayAgainButton);
 	for (UButton* Button : { ResultsQuitButton.Get(), ResultsMainMenuButton.Get(), ScoreboardButton.Get(), SummaryButton.Get(), PlayAgainButton.Get() })
 	{
 		UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button);
 		ButtonSlot->SetVerticalAlignment(VAlign_Center);
-		ButtonSlot->SetPadding(FMargin(ResultsGap * 0.5f, 0.f));
+		ButtonSlot->SetPadding(FMargin(ResultsButtonGap * 0.5f, 0.f));
 	}
 	return Row;
 }
 
-UWidget* UMatchOverlayWidget::BuildStatCard(TCHAR Icon, const FText& Caption, UTextBlock*& OutValue, UTextBlock*& OutDetail)
-{
-	using namespace IronveilUIStyle;
-
-	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
-	Card->SetPadding(FMargin(26.f, 14.f, 30.f, 16.f));
-	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	Card->SetContent(Row);
-
-	UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(MakeIcon(WidgetTree, Icon, 34.f, AccentColor));
-	IconSlot->SetVerticalAlignment(VAlign_Center);
-	IconSlot->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
-
-	UVerticalBox* Text = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Text->AddChildToVerticalBox(MakeText(WidgetTree, Caption, ETextStyle::Caption, MutedTextColor));
-	UHorizontalBox* ValueRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	OutValue = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
-	ValueRow->AddChildToHorizontalBox(OutValue)->SetVerticalAlignment(VAlign_Bottom);
-	OutDetail = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, MutedTextColor);
-	UHorizontalBoxSlot* DetailSlot = ValueRow->AddChildToHorizontalBox(OutDetail);
-	DetailSlot->SetVerticalAlignment(VAlign_Bottom);
-	DetailSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 8.f));
-	Text->AddChildToVerticalBox(ValueRow);
-	UHorizontalBoxSlot* TextSlot = Row->AddChildToHorizontalBox(Text);
-	TextSlot->SetVerticalAlignment(VAlign_Center);
-	return Card;
-}
-
-void UMatchOverlayWidget::SetTitle(const FText& Title, const FLinearColor& Color, bool bLarge)
+void UMatchOverlayWidget::SetTitle(const FText& Title)
 {
 	if (TitleText)
 	{
 		TitleText->SetText(Title);
-		TitleText->SetColorAndOpacity(FSlateColor(Color));
-		FSlateFontInfo Font = IronveilUIStyle::GetFont(bLarge ? IronveilUIStyle::ETextStyle::Display : IronveilUIStyle::ETextStyle::Title);
-		TitleText->SetFont(Font);
 	}
 }
 
@@ -345,14 +357,14 @@ void UMatchOverlayWidget::ShowPreMatch(int32 SecondsRemaining)
 	const bool bScreenChanged = Screen != EScreen::Countdown;
 	if (bScreenChanged)
 	{
-		SetTitle(LOCTEXT("PreMatchTitle", "Match Starting"), IronveilUIStyle::TextColor, false);
+		SetTitle(LOCTEXT("PreMatchTitle", "Match Starting"));
 		if (DetailText)
 		{
 			DetailText->SetText(LOCTEXT("PreMatchDetail", "Eliminate every hostile. You have one life."));
 		}
 		if (SubtitleText)
 		{
-			SubtitleText->SetColorAndOpacity(FSlateColor(IronveilUIStyle::AccentColor));
+			SubtitleText->SetColorAndOpacity(FSlateColor(IronveilUIStyle::TextColor));
 			SubtitleText->SetFont(IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Hero));
 		}
 		ApplyScreen(EScreen::Countdown, EMatchOverlayMode::PreMatch);
@@ -372,7 +384,7 @@ void UMatchOverlayWidget::ShowLobby(const FLobbyView& View)
 	const bool bScreenChanged = Screen != EScreen::Lobby;
 	if (bScreenChanged)
 	{
-		SetTitle(LOCTEXT("LobbyTitle", "Lobby"), IronveilUIStyle::TextColor, false);
+		SetTitle(LOCTEXT("LobbyTitle", "Waiting for Players"));
 		if (SubtitleText)
 		{
 			SubtitleText->SetColorAndOpacity(FSlateColor(IronveilUIStyle::TextColor));
@@ -407,11 +419,6 @@ void UMatchOverlayWidget::ShowMenu(bool bCanRestart)
 		return;
 	}
 	bMenuCanRestart = bCanRestart;
-	SetTitle(LOCTEXT("MenuTitle", "Match Menu"), IronveilUIStyle::TextColor, false);
-	if (DetailText)
-	{
-		DetailText->SetText(LOCTEXT("MenuDetail", "The match keeps running while this menu is open."));
-	}
 	ApplyScreen(EScreen::Menu, EMatchOverlayMode::Menu);
 }
 
@@ -432,7 +439,6 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 
 	FText Title;
 	FText Detail;
-	FLinearColor Color = TextColor;
 	if (!Results.bParticipant)
 	{
 		Title = LOCTEXT("MatchOver", "Match Over");
@@ -442,7 +448,6 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 	{
 		Title = LOCTEXT("Victory", "Victory");
 		Detail = Results.bFreeForAll ? LOCTEXT("VictoryFreeForAll", "Last one standing.") : LOCTEXT("VictoryTeam", "Your team won the match.");
-		Color = AccentColor;
 	}
 	else if (Results.bFreeForAll)
 	{
@@ -451,43 +456,54 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 		{
 			Title = LOCTEXT("Eliminated", "Eliminated");
 			Detail = LOCTEXT("EliminatedDetail", "Drop in again and outlast them.");
-			Color = DangerColor;
 		}
 		else
 		{
 			Title = LOCTEXT("TimeUp", "Time's Up");
 			Detail = LOCTEXT("TimeUpDetail", "You were still standing when the clock ran out.");
-			Color = InfoColor;
 		}
 	}
 	else if (Results.bDraw)
 	{
 		Title = LOCTEXT("Draw", "Draw");
 		Detail = LOCTEXT("DrawDetail", "No side came out ahead.");
-		Color = InfoColor;
 	}
 	else
 	{
 		Title = LOCTEXT("Defeat", "Defeat");
 		Detail = LOCTEXT("DefeatDetail", "Regroup and try again.");
-		Color = DangerColor;
 	}
 
-	SetTitle(Title, Color, true);
-	if (TitleGlow)
+	SetTitle(Title);
+	if (ResultsTitleText)
 	{
-		TitleGlow->SetColorAndOpacity(FLinearColor(Color.R, Color.G, Color.B, 0.35f));
+		// Only a win is coloured: it is yours. Everything else stays in ink and lets the place speak.
+		ResultsTitleText->SetText(Title);
+		ResultsTitleText->SetColorAndOpacity(FSlateColor(Results.bParticipant && Results.bVictory ? AccentColor : TextColor));
 	}
-	if (DetailText)
+	if (ResultsDetailText)
 	{
-		DetailText->SetText(Detail);
+		ResultsDetailText->SetText(Results.Placement > 0 && Results.ParticipantCount > 0
+			? FText::Format(LOCTEXT("PlacementDetail", "Placed {0} of {1}. {2}"), Results.Placement, Results.ParticipantCount, Detail)
+			: Detail);
 	}
 	ShownResults = Results;
-	if (PlacementDetail)
+	LoadResultsView(Results.View);
+	if (EliminatedByBlock)
 	{
-		PlacementDetail->SetText(Results.ParticipantCount > 0
-			? FText::Format(LOCTEXT("PlacementOf", "of {0}"), Results.ParticipantCount)
-			: FText::GetEmpty());
+		SetShown(EliminatedByBlock, !Results.EliminatedBy.IsEmpty());
+		EliminatedByName->SetText(Results.EliminatedBy);
+		EliminatedByText->SetText(Results.EliminatedByDetail);
+		const TCHAR Glyph = Results.EliminatedByGlyph ? Results.EliminatedByGlyph : IronveilIcons::Kill;
+		const bool bWeapon = IronveilIcons::IsWeapon(Glyph);
+		EliminatedByIcon->SetText(UIronveilUIResources::GetIconText(Glyph));
+		FSlateFontInfo GlyphFont = EliminatedByIcon->GetFont();
+		GlyphFont.Size = bWeapon ? ResultsWeaponGlyphSize : ResultsCauseGlyphSize;
+		EliminatedByIcon->SetFont(GlyphFont);
+		if (UHorizontalBoxSlot* GlyphSlot = Cast<UHorizontalBoxSlot>(EliminatedByIcon->Slot))
+		{
+			GlyphSlot->SetPadding(FMargin(0.f, bWeapon ? ResultsWeaponGlyphOverhang : 0.f));
+		}
 	}
 	if (RewardsPanel)
 	{
@@ -547,6 +563,47 @@ void UMatchOverlayWidget::Hide()
 	ApplyScreen(EScreen::None, EMatchOverlayMode::Hidden);
 }
 
+void UMatchOverlayWidget::LoadResultsView(const FSoftObjectPath& Path)
+{
+	if (bResultsViewAsked || !ResultsView || Path.IsNull())
+	{
+		return;
+	}
+	bResultsViewAsked = true;
+	// A map may name its photograph before it has been taken.
+	if (!FPackageName::DoesPackageExist(Path.GetLongPackageName()))
+	{
+		return;
+	}
+	Path.LoadAsync(FLoadSoftObjectPathAsyncDelegate::CreateWeakLambda(this, [this](const FSoftObjectPath&, UObject* Loaded)
+	{
+		UTexture2D* Photo = Cast<UTexture2D>(Loaded);
+		if (!Photo)
+		{
+			return;
+		}
+		// Its own shape, which the box scales to cover the screen. Not GetSizeX: a texture still being built says 32.
+		const FIntPoint Imported = Photo->GetImportedSize();
+		ResultsViewImage->SetBrushFromTexture(Photo);
+		ResultsViewImage->SetDesiredSizeOverride(Imported.X > 0 && Imported.Y > 0 ? FVector2D(Imported) : FVector2D(2400.f, 1080.f));
+		bResultsViewReady = true;
+		UpdateBackdrop();
+	}));
+}
+
+void UMatchOverlayWidget::UpdateBackdrop()
+{
+	const bool bPhoto = Screen == EScreen::Results && bResultsViewReady;
+	SetShown(ResultsView, bPhoto);
+	if (Backdrop)
+	{
+		// The pre-match screens hide the arena. The results and settings dim it for reading; the menu barely does. The
+		// photograph was chosen for this, so it is let through a little more than whatever the camera last faced.
+		const float Opacity = Mode == EMatchOverlayMode::PreMatch ? 0.9f : Screen == EScreen::Menu ? 0.35f : bPhoto ? 0.72f : 0.8f;
+		Backdrop->SetBrushColor(FLinearColor(IronveilUIStyle::BackdropColor.R, IronveilUIStyle::BackdropColor.G, IronveilUIStyle::BackdropColor.B, Opacity));
+	}
+}
+
 void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMode)
 {
 	const bool bChanged = NewScreen != Screen;
@@ -560,26 +617,25 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 	}
 	SetVisibility(IsInteractive() ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
 
-	if (Backdrop)
-	{
-		// The pre-match screens hide the arena; the menu and results let it show through around their band.
-		const float Opacity = Mode == EMatchOverlayMode::PreMatch ? 0.9f : 0.5f;
-		Backdrop->SetBrushColor(FLinearColor(IronveilUIStyle::BackdropColor.R, IronveilUIStyle::BackdropColor.G, IronveilUIStyle::BackdropColor.B, Opacity));
-	}
+	UpdateBackdrop();
 
 	const bool bResults = Screen == EScreen::Results;
 	SetShown(Spinner, Screen == EScreen::Lobby && bLobbyWaiting);
 	SetShown(SubtitleText, Screen == EScreen::Lobby || Screen == EScreen::Countdown);
-	// The results table is tall, so it replaces the sentence and the summary cards rather than adding to them.
-	SetShown(TitleText, Screen != EScreen::Settings);
-	SetShown(DetailText, Screen != EScreen::Settings && !(bResults && bResultsShowScoreboard));
+	// The results have their own headline; the results table is tall, so there the short title stands in for it.
+	SetShown(TitleText, Screen == EScreen::Lobby || Screen == EScreen::Countdown || (bResults && bResultsShowScoreboard));
+	SetShown(DetailText, Screen == EScreen::Lobby || Screen == EScreen::Countdown);
 	SetShown(SummaryBody, bResults && !bResultsShowScoreboard);
 	SetShown(ResultsButtons, bResults);
 	SetShown(Roster, Screen == EScreen::Lobby || (bResults && bResultsShowScoreboard));
 	SetShown(StatusText, bResults && StatusText && !StatusText->GetText().IsEmpty());
-	SetShown(TitleGlow, bResults);
+	if (SettingsPanel && Screen != EScreen::Settings)
+	{
+		SettingsPanel->Leave();
+	}
 	SetShown(SettingsPanel, Screen == EScreen::Settings);
-	SetShown(SheetBand, Screen == EScreen::Menu || Screen == EScreen::Settings || Screen == EScreen::Results);
+	SetShown(MenuShade, Screen == EScreen::Menu);
+	SetShown(MenuColumn, Screen == EScreen::Menu);
 	SetButtonShown(ResumeButton, Screen == EScreen::Menu);
 	SetButtonShown(SettingsButton, Screen == EScreen::Menu);
 	SetButtonShown(RestartButton, Screen == EScreen::Menu && bMenuCanRestart);
@@ -605,13 +661,21 @@ void UMatchOverlayWidget::UpdateResultsCountUp()
 	const float Alpha = IronveilUIMotion::EaseOutCubic(CountUpTween.Alpha());
 	if (PlacementValue)
 	{
-		PlacementValue->SetText(ShownResults.Placement > 0
-			? FText::Format(LOCTEXT("PlacementValue", "#{0}"), ShownResults.Placement)
-			: FText::FromString(TEXT("-")));
+		// Not known until it replicates, and never for someone who only watched: the words close up without it.
+		PlacementValue->SetText(FText::Format(LOCTEXT("PlacementValue", "#{0}"), ShownResults.Placement));
+		SetShown(PlacementValue, ShownResults.Placement > 0);
 	}
 	if (EliminationsValue)
 	{
 		EliminationsValue->SetText(FText::AsNumber(FMath::RoundToInt(ShownResults.Eliminations * Alpha)));
+	}
+	if (DamageValue)
+	{
+		DamageValue->SetText(FText::AsNumber(FMath::RoundToInt(ShownResults.Damage * Alpha)));
+	}
+	if (HeadshotsValue)
+	{
+		HeadshotsValue->SetText(FText::AsNumber(FMath::RoundToInt(ShownResults.Headshots * Alpha)));
 	}
 	if (SurvivedValue)
 	{
@@ -650,15 +714,17 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	if (!EntranceTween.IsFinished())
 	{
 		EntranceTween.Advance(InDeltaTime);
+		// The menu comes in from its edge, everything else rises into place.
+		const float Shown = IronveilUIMotion::EaseOutCubic(EntranceTween.Alpha());
 		if (ContentColumn)
 		{
-			const float Alpha = EntranceTween.Alpha();
-			ContentColumn->SetRenderOpacity(IronveilUIMotion::EaseOutCubic(Alpha));
-			ContentColumn->SetRenderScale(FVector2D(FMath::Lerp(0.94f, 1.f, IronveilUIMotion::EaseOutBack(Alpha))));
+			ContentColumn->SetRenderOpacity(Shown);
+			ContentColumn->SetRenderTranslation(FVector2D(0.f, OverlaySlide * (1.f - Shown)));
 		}
-		if (TitleText && Screen == EScreen::Results)
+		if (MenuColumn)
 		{
-			TitleText->SetRenderScale(FVector2D(FMath::Lerp(1.25f, 1.f, IronveilUIMotion::EaseOutCubic(EntranceTween.Alpha()))));
+			MenuColumn->SetRenderOpacity(Shown);
+			MenuColumn->SetRenderTranslation(FVector2D(-OverlaySlide * (1.f - Shown), 0.f));
 		}
 	}
 
@@ -666,7 +732,7 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	{
 		CountdownPop.Advance(InDeltaTime);
 		const float Alpha = CountdownPop.Alpha();
-		SubtitleText->SetRenderScale(FVector2D(FMath::Lerp(1.45f, 1.f, IronveilUIMotion::EaseOutBack(Alpha))));
+		SubtitleText->SetRenderScale(FVector2D(FMath::Lerp(1.25f, 1.f, IronveilUIMotion::EaseOutCubic(Alpha))));
 		SubtitleText->SetRenderOpacity(FMath::Clamp(Alpha * 3.f, 0.f, 1.f));
 	}
 	else if (Screen != EScreen::Countdown && SubtitleText)

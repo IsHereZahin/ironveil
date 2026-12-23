@@ -37,6 +37,25 @@ struct FIronveilWeaponSlotView
 	TArray<TCHAR, TInlineAllocator<5>> AttachmentGlyphs;
 };
 
+/** How a teammate stands, for the squad panel. */
+enum class EIronveilMateState : uint8
+{
+	Up,
+	Down,
+	/** On the ground with a teammate's hands on them. */
+	BeingRevived,
+	Out
+};
+
+/** One line of the squad panel. */
+struct FIronveilMateView
+{
+	FString Name;
+	EIronveilMateState State = EIronveilMateState::Up;
+	/** Health, or while down what is left of the knock health, or how far the revive is: 0 to 1. Below 0 when it is not known (too far off to be sent). */
+	float Share = -1.f;
+};
+
 /** Everything the in-match HUD displays. Gathered from gameplay by AIronveilHUD; the widget only renders it. */
 struct FIronveilHUDViewData
 {
@@ -120,6 +139,9 @@ struct FIronveilHUDViewData
 	/** Once the local player is out: "Killed by <name> · <weapon> · N m", the spectate panel's first line. */
 	FText KilledByLine;
 
+	/** The rest of the team in a team mode, in the panel's order; empty in a free-for-all. */
+	TArray<FIronveilMateView> Mates;
+
 	/** The throwable the next throw uses: how many of it are carried, its glyph and its name; and whether one is being aimed (the arc is drawn on the HUD canvas). */
 	int32 Throwables = 0;
 	TCHAR ThrowGlyph = 0;
@@ -128,6 +150,13 @@ struct FIronveilHUDViewData
 
 	/** The backpack worn, 0 without one. */
 	int32 BagLevel = 0;
+
+	/** The scoreboard is over the middle of the screen, so what it would lie on steps aside. */
+	bool bScoreboardShown = false;
+	/** A fallen player's supplies are open over the middle of the view: the crosshair would stand on their list. */
+	bool bLootOpen = false;
+	/** The bag or the full map covers the view: the match line would show through behind its title. */
+	bool bViewCovered = false;
 
 	/** Negative when the match has no time limit. */
 	float MatchSecondsRemaining = -1.f;
@@ -162,6 +191,18 @@ struct FIronveilHUDViewData
 	int32 SpectatedBagLevel = 0;
 };
 
+/** What a hit took from the health bar: it stays a moment, then drains down to the real value. Healing moves it up at once. */
+struct FHealthGhost
+{
+	/** The share to show under the bar for health at this share, DeltaSeconds after the last call. */
+	float Advance(float Health, float DeltaSeconds);
+
+private:
+	float Shown = 1.f;
+	float LastHealth = 1.f;
+	float HoldLeft = 0.f;
+};
+
 /** One kill-feed line. */
 struct FIronveilFeedEntry
 {
@@ -169,8 +210,11 @@ struct FIronveilFeedEntry
 	FText Eliminator;
 	FText Victim;
 	bool bHeadshot = false;
-	/** The local player is involved: drawn in the accent colour. */
-	bool bHighlight = false;
+	/** Down, not out: Victim says so. */
+	bool bKnockdown = false;
+	/** The local player's own name is drawn in the accent colour. */
+	bool bEliminatorIsYou = false;
+	bool bVictimIsYou = false;
 	/** The weapon's or throwable's silhouette between the names, or the cause's pictogram (a fall, fire); 0 draws the skull. */
 	TCHAR CauseGlyph = 0;
 };
@@ -190,12 +234,12 @@ public:
 	void Refresh(const FIronveilHUDViewData& Data, float DeltaSeconds);
 
 	void ShowHitMarker(bool bKilled, bool bHeadshot);
-	/** One shot's damage, floating up from where it hit: red for the head, yellow for the body. */
+	/** One shot's damage, floating up from where it hit: ink for the body, warmer for the head, red for the last hit. */
 	void ShowDamageNumber(const FVector& WorldLocation, float Amount, bool bHeadshot, bool bKilled);
 	void ShowDamageTaken();
 	void AddFeedEntry(const FIronveilFeedEntry& Entry);
-	/** The big centre callout for the player's own kills, knock-downs and death: an icon badge, an eyebrow and a headline. */
-	void ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, const FText& Headline, const FLinearColor& Color);
+	/** The centre callout for the player's own kills and knock-downs: an icon, what happened, a headline and what it earned (or nothing). */
+	void ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, const FText& Headline, const FLinearColor& Color, const FText& Reward = FText::GetEmpty());
 	/** The death summary under the compass; it takes the place of the centre callout for the player's own death. */
 	void ShowDeathCard(const FIronveilDeathCardView& View);
 	/**
@@ -209,13 +253,13 @@ public:
 	void UpdateScoreboard(const FScoreboardView& View);
 
 	/**
-	 * The touch layout: health and armour at the bottom centre (under the touch weapon cards, which carry the ammo),
-	 * the kill feed at the top left, and no text prompts for the touch buttons. Applies to the default layout only; a
-	 * designer layout places its own widgets.
+	 * The touch layout: the touch controls show health, armour, the weapons and the pick-up button, so this layer keeps
+	 * only the match line, the kill feed and what happens in the middle.
 	 */
 	void SetTouchLayout(bool bTouch);
-	/** A minimap in the top right corner (UMapHUDWidget): on PC the kill feed moves down under it. */
-	void SetMinimapShown(bool bShown);
+
+	/** Health's bar for both layouts: a ghost that trails a hit, the light fill, and three fine gaps that quarter it. */
+	static UWidget* MakeSegmentedHealthBar(UWidgetTree* Tree, UProgressBar*& OutGhost, UProgressBar*& OutBar);
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -236,6 +280,8 @@ private:
 	void UpdateItems(const FIronveilHUDViewData& Data);
 	void UpdateMatchTimer(float SecondsRemaining);
 	void UpdateSpectating(const FIronveilHUDViewData& Data);
+	UWidget* BuildSquadPanel();
+	void UpdateSquad(const FIronveilHUDViewData& Data);
 	void UpdateAmmo(const FIronveilHUDViewData& Data);
 	void UpdateStatus(const FIronveilHUDViewData& Data);
 	void UpdateCrosshair(float SpreadDegrees, bool bVisible, bool bOnEnemy);
@@ -293,20 +339,21 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ThrowCountText;
 
+	/** Who is left, the player's kills and the clock, in one line at the top left. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> MatchLine;
+
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> AliveText;
 
-	/** The local player's eliminations, in their own pill beside the alive count on touch screens. */
+	/** The local player's eliminations, beside the alive count. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> KillsText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> KillsCaption;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> KillsPill;
-
-	/** Time left in the match, beside the alive count; hidden when the match has no limit. */
+	/** Time left in the match, beside the kills; shown for the last minute only. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> MatchTimerText;
 
@@ -337,6 +384,23 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UVerticalBox> EliminationFeed;
 
+	/** The team under the match line: a state, a name and a health bar each. */
+	struct FSquadRow
+	{
+		TWeakObjectPtr<UWidget> Row;
+		TWeakObjectPtr<UTextBlock> Icon;
+		TWeakObjectPtr<UTextBlock> Name;
+		TWeakObjectPtr<UProgressBar> Bar;
+	};
+	TArray<FSquadRow> SquadRows;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> SquadPanel;
+
+	/** "+3 more", under the rows of a big team. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> SquadMoreText;
+
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> DamageVignette;
 
@@ -353,6 +417,9 @@ private:
 	/** Sized to the screen's height each time it changes, so the lens stays round and fills the view top to bottom. */
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> ScopeLensBox;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> RedDotSight;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> RedDot;
@@ -404,24 +471,18 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> CenterStripe;
 
+	/** "+60 XP" under the line. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CenterReward;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CenterEyebrow;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CenterIcon;
 
-	/** The callout badge's diamond, tinted with the event's colour. */
-	UPROPERTY(Transient)
-	TObjectPtr<UBorder> CenterBadge;
-
-	UPROPERTY(Transient)
-	TObjectPtr<USizeBox> CenterBadgeBox;
-
 	UPROPERTY(Transient)
 	TObjectPtr<UDeathCardWidget> DeathCard;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UCanvasPanelSlot> DeathCardSlot;
 
 	/** The spectate panel's first line, how the player was eliminated; collapsed until they have been. */
 	UPROPERTY(Transient)
@@ -439,7 +500,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> HealthCard;
 
-	/** The timer's icon and divider, hidden with the timer. */
+	/** The timer and its icon. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> MatchTimerGroup;
 
@@ -464,22 +525,7 @@ private:
 	};
 	TArray<FFeedLine> FeedLines;
 
-	// Slots of the default layout that SetTouchLayout moves.
-	UPROPERTY(Transient)
-	TObjectPtr<UCanvasPanelSlot> HealthSlot;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UCanvasPanelSlot> AmmoSlot;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UCanvasPanelSlot> FeedSlot;
-
-	/** The alive count (with the timer) and, on touch screens, the kills. */
-	UPROPERTY(Transient)
-	TObjectPtr<UCanvasPanelSlot> MatchStatsSlot;
-
-	float DisplayedGhostHealth = 1.f;
-	float GhostHoldTimeLeft = 0.f;
+	FHealthGhost HealthGhost;
 	float HitMarkerTimeLeft = 0.f;
 	float HitMarkerDuration = 0.f;
 	float HitMarkerPeakScale = 1.f;
@@ -495,14 +541,17 @@ private:
 	float DisplayedScopeZoom = 0.f;
 	double PulseClock = 0.0;
 	bool bTouchLayout = false;
-	bool bMinimapShown = false;
 
-	/** The knock-down and revive panel, low in the middle of the screen. */
+	/** The knock-down and revive lines, low in the middle of the screen. */
 	UPROPERTY(Transient)
-	TObjectPtr<UBorder> StatusPanel;
+	TObjectPtr<UWidget> StatusPanel;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StatusTitle;
+
+	/** The knock health left, running down beside the title. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> StatusNumber;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> StatusBar;
@@ -513,9 +562,6 @@ private:
 	// The inspection panel (spectating): who, where in the list, their state and what may be shown of them.
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> InspectTag;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UBorder> InspectTagBack;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> InspectCounter;

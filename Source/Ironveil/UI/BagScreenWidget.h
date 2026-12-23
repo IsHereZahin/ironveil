@@ -6,13 +6,14 @@
 
 class UBorder;
 class UButton;
+class UImage;
 class UItemDefinition;
 class UProgressBar;
 class UTextBlock;
 class UVerticalBox;
 class UWrapBox;
 
-/** One stack in the bag. */
+/** One kind of item in the bag, however many stacks it fills. */
 struct FBagItemView
 {
 	TSubclassOf<UItemDefinition> Item;
@@ -25,9 +26,13 @@ struct FBagItemView
 	int32 DropStep = 1;
 	/** Use applies it now (a medkit). */
 	bool bUsable = false;
+	/** For a throwable, that means making it the one in hand. */
+	bool bThrowable = false;
 	/** Its category's colour and place in the bag (IronveilItemPresentation), and a short line about it. */
 	FLinearColor Accent = FLinearColor::White;
 	uint8 Category = 0;
+	/** Its level's colour, or its category's when it has none: the line under its picture. */
+	FLinearColor Tier = FLinearColor::White;
 	FText Detail;
 };
 
@@ -58,6 +63,7 @@ struct FBagArmorView
 {
 	/** 0 when none is worn. */
 	int32 Level = 0;
+	const UItemDefinition* Item = nullptr;
 	FText Name;
 	float Durability = 0.f;
 	float MaxDurability = 0.f;
@@ -72,6 +78,7 @@ struct FBagView
 	FBagArmorView Helmet;
 	FBagArmorView Vest;
 	int32 BagLevel = 0;
+	const UItemDefinition* Bag = nullptr;
 	float CapacityMultiplier = 1.f;
 	TArray<FBagItemView> Items;
 };
@@ -128,9 +135,6 @@ private:
 	void HandleTileClicked();
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> LevelText;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CapacityText;
 
 	UPROPERTY(Transient)
@@ -138,7 +142,7 @@ private:
 
 	struct FWeaponRowWidgets
 	{
-		TWeakObjectPtr<UWidget> Row;
+		TWeakObjectPtr<UImage> Picture;
 		TWeakObjectPtr<UTextBlock> Icon;
 		TWeakObjectPtr<UTextBlock> Name;
 		TWeakObjectPtr<UTextBlock> Ammo;
@@ -147,17 +151,17 @@ private:
 		TWeakObjectPtr<UWidget> EmptyText;
 		TWeakObjectPtr<UButton> DropButton;
 		TWeakObjectPtr<UWidget> SlotRow;
-		TArray<TWeakObjectPtr<UBorder>> SlotTiles;
 		TArray<TWeakObjectPtr<UTextBlock>> SlotIcons;
 	};
 	FWeaponRowWidgets WeaponRows[2];
 
 	/**
-	 * A tile each for the helmet, the vest and the backpack: the piece's name in its tier's colour, what is left of
-	 * it (or what it carries), and for armour a bar.
+	 * A tile each for the helmet, the vest and the backpack: the piece's name, what is left of it (or what it
+	 * carries), and for armour a bar in its tier's colour.
 	 */
 	struct FGearTileWidgets
 	{
+		TWeakObjectPtr<UImage> Picture;
 		TWeakObjectPtr<UTextBlock> Icon;
 		TWeakObjectPtr<UTextBlock> Name;
 		TWeakObjectPtr<UTextBlock> Value;
@@ -166,10 +170,7 @@ private:
 	enum EGearTile { HelmetTile, VestTile, BagTile, GearTileCount };
 	FGearTileWidgets GearTiles[GearTileCount];
 	UWidget* BuildGearTile(FGearTileWidgets& Tile, TCHAR Glyph);
-	void UpdateGearTile(FGearTileWidgets& Tile, int32 Level, const FText& Name, const FText& Value, float Left) const;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ItemsCountText;
+	void UpdateGearTile(FGearTileWidgets& Tile, const UItemDefinition* Item, int32 Level, const FText& Name, const FText& Value, float Left) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWrapBox> TileBox;
@@ -202,6 +203,8 @@ private:
 		TWeakObjectPtr<UButton> Button;
 		TWeakObjectPtr<UBorder> Frame;
 		TWeakObjectPtr<UTextBlock> Count;
+		TWeakObjectPtr<UImage> Picture;
+		TWeakObjectPtr<UTextBlock> Icon;
 	};
 	TArray<FTileWidgets> Tiles;
 

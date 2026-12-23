@@ -99,6 +99,18 @@ namespace IronveilItemPresentation
 		}
 	}
 
+	FSoftObjectPath GetPicturePath(const UItemDefinition& Item)
+	{
+		const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(&Item);
+		FString Name = (Weapon ? Weapon->Presentation.WorldMesh : Item.WorldModel).GetAssetName();
+		if (Name.IsEmpty())
+		{
+			return FSoftObjectPath();
+		}
+		Name.RemoveFromStart(TEXT("SM_"));
+		return FSoftObjectPath(FString::Printf(TEXT("%s/T_%s.T_%s"), UIronveilUIResources::ItemPictureFolder, *Name, *Name));
+	}
+
 	int32 GetTier(const UItemDefinition& Item)
 	{
 		switch (GetCategory(Item))
@@ -132,9 +144,9 @@ namespace IronveilItemPresentation
 	{
 		switch (Level)
 		{
-		case 1: return FLinearColor::FromSRGBColor(FColor(206, 210, 202));
-		case 2: return FLinearColor::FromSRGBColor(FColor(88, 164, 240));
-		case 3: return FLinearColor::FromSRGBColor(FColor(182, 124, 244));
+		case 1: return IronveilUIStyle::TextColor;
+		case 2: return IronveilUIStyle::Level2Color;
+		case 3: return IronveilUIStyle::Level3Color;
 		default: return IronveilUIStyle::MutedTextColor;
 		}
 	}
@@ -166,6 +178,15 @@ namespace IronveilItemPresentation
 		return false;
 	}
 
+	bool IsUseful(const FItemGrant& Grant, const AIronveilCharacter& Character)
+	{
+		if (Grant.Item && Grant.Item->IsChildOf(UBackpackDefinition::StaticClass()))
+		{
+			return IsUpgrade(Grant, &Character);
+		}
+		return AIronveilItemPickup::IsUsable(Character, Grant);
+	}
+
 	FText GetShortName(const UItemDefinition& Item)
 	{
 		if (const UThrowableDefinition* Throwable = Cast<UThrowableDefinition>(&Item))
@@ -193,17 +214,9 @@ namespace IronveilItemPresentation
 
 	FLinearColor GetAccent(const UItemDefinition& Item)
 	{
-		switch (GetCategory(Item))
-		{
-		case ECategory::Weapon: return IronveilUIStyle::AccentColor;
-		case ECategory::Ammo: return Cast<UAmmoDefinition>(&Item)->Color;
-		case ECategory::Armor: return FLinearColor::FromSRGBColor(FColor(110, 168, 236));
-		case ECategory::Healing: return FLinearColor::FromSRGBColor(FColor(112, 206, 128));
-		case ECategory::Throwable: return FLinearColor::FromSRGBColor(FColor(228, 132, 64));
-		case ECategory::Attachment: return FLinearColor::FromSRGBColor(FColor(178, 146, 236));
-		case ECategory::Backpack: return FLinearColor::FromSRGBColor(FColor(200, 164, 112));
-		default: return IronveilUIStyle::TextColor;
-		}
+		// An item's shape says what it is; colour is kept for levels, and for ammunition, whose boxes have it in the world too.
+		const UAmmoDefinition* Ammo = Cast<UAmmoDefinition>(&Item);
+		return Ammo ? Ammo->Color : IronveilUIStyle::TextColor;
 	}
 
 	FText GetName(const FItemGrant& Grant)
@@ -213,7 +226,7 @@ namespace IronveilItemPresentation
 		{
 			return FText::GetEmpty();
 		}
-		return Grant.Count > 1 ? FText::Format(LOCTEXT("NameCount", "{0} x{1}"), Item->DisplayName, Grant.Count) : Item->DisplayName;
+		return Grant.Count > 1 ? FText::Format(LOCTEXT("NameCount", "{0} ×{1}"), Item->DisplayName, Grant.Count) : Item->DisplayName;
 	}
 
 	FText GetDetail(const FItemGrant& Grant, const AIronveilCharacter* Character)
@@ -226,7 +239,7 @@ namespace IronveilItemPresentation
 		if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Item))
 		{
 			const UItemDefinition* Ammo = Weapon->AmmoType ? GetDefault<UItemDefinition>(Weapon->AmmoType) : nullptr;
-			return Ammo ? FText::Format(LOCTEXT("WeaponDetail", "Takes {0}"), Ammo->DisplayName) : FText::GetEmpty();
+			return Ammo ? FText::Format(LOCTEXT("WeaponDetail", "Uses {0}"), Ammo->DisplayName) : FText::GetEmpty();
 		}
 		if (Item->IsA<UAmmoDefinition>())
 		{
@@ -246,14 +259,14 @@ namespace IronveilItemPresentation
 		if (const UArmorDefinition* ArmorItem = Cast<UArmorDefinition>(Item))
 		{
 			const float Left = Grant.Durability > 0.f ? Grant.Durability : ArmorItem->MaxDurability;
-			const FText State = FText::Format(LOCTEXT("ArmorState", "{0}/{1}  ·  stops {2}%"), FMath::RoundToInt(Left), FMath::RoundToInt(ArmorItem->MaxDurability),
-				FMath::RoundToInt(ArmorItem->DamageReduction * 100.f));
 			const UArmorComponent* Armor = Character ? Character->GetArmor() : nullptr;
 			if (Armor && !Armor->IsBetter(TSubclassOf<UArmorDefinition>(Grant.Item.Get()), Grant.Durability))
 			{
-				return FText::Format(LOCTEXT("ArmorWorse", "{0}  ·  yours is better"), State);
+				// Its figures no longer matter then, and the line stays short enough for a list's row.
+				return LOCTEXT("ArmorWorse", "Yours is better");
 			}
-			return State;
+			return FText::Format(LOCTEXT("ArmorState", "{0}/{1}  ·  stops {2}%"), FMath::RoundToInt(Left), FMath::RoundToInt(ArmorItem->MaxDurability),
+				FMath::RoundToInt(ArmorItem->DamageReduction * 100.f));
 		}
 		if (const UHealingDefinition* Healing = Cast<UHealingDefinition>(Item))
 		{
@@ -279,16 +292,15 @@ namespace IronveilItemPresentation
 		{
 			const AController* Controller = Character ? Character->GetController() : nullptr;
 			const UInventoryComponent* Inventory = Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
-			const FText Carries = FText::Format(LOCTEXT("BagDetail", "Carries {0}x"), FText::AsNumber(Bag->CapacityMultiplier));
 			if (Inventory && Inventory->GetBagLevel() > Bag->Level)
 			{
-				return FText::Format(LOCTEXT("BagSmaller", "{0}  ·  yours is bigger"), Carries);
+				return LOCTEXT("BagSmaller", "Yours is bigger");
 			}
 			if (Inventory && Inventory->GetBagLevel() == Bag->Level)
 			{
-				return FText::Format(LOCTEXT("BagSame", "{0}  ·  same as yours"), Carries);
+				return LOCTEXT("BagSame", "Same as yours");
 			}
-			return Carries;
+			return FText::Format(LOCTEXT("BagDetail", "Carries ×{0}"), FText::AsNumber(Bag->CapacityMultiplier));
 		}
 		return FText::GetEmpty();
 	}

@@ -6,6 +6,8 @@
 #include "LootBoxWidget.generated.h"
 
 class AIronveilCharacter;
+class UButton;
+class UImage;
 class UItemDefinition;
 class UTextBlock;
 class UVerticalBox;
@@ -30,10 +32,10 @@ public:
 
 /**
  * A fallen player's loot box, opened with Interact: what is in it, one row per item in the style of the HUD's
- * Nearby list (a tile edged in the item's tier colour, the name and count, what it is good for, "Better" when it
+ * Nearby list (its pictogram over a line in its tier's colour, the name and count, what it is good for, an arrow when it
  * beats what is worn) with a Take button; the list scrolls when the box holds more than fits. The HUD keeps it in
  * step with the box and sends each Take to the server (AIronveilCharacter::TakeLoot); the box closes when it is
- * empty, out of reach, or on Close.
+ * empty, out of reach, or on Close. Take all takes what helps the looker and leaves the rest.
  */
 UCLASS()
 class IRONVEIL_API ULootBoxWidget : public UUserWidget
@@ -46,6 +48,12 @@ public:
 
 	void HandleTake(int32 Index);
 
+	UFUNCTION()
+	void HandleTakeAll();
+
+	/** Hiding it ends a Take all that was still waiting for the backpack. */
+	virtual void SetVisibility(ESlateVisibility InVisibility) override;
+
 	FLootTakeEvent OnTake;
 	FLootClosedEvent OnClosed;
 
@@ -56,7 +64,15 @@ protected:
 
 private:
 	void BuildLayout();
-	UWidget* BuildRow(int32 Index, const FItemGrant& Entry, const UItemDefinition& Item);
+	UWidget* BuildRow(int32 Index, const FItemGrant& Entry, const UItemDefinition& Item, uint8 Standing);
+	/** What the looker's own gear makes of an entry (EStanding's bits): no room for more of it, a swap, of no use. */
+	uint8 GetStanding(const FItemGrant& Entry) const;
+	/** The most the looker can carry of it, once they carry that many; 0 while there is room. */
+	int32 GetFullAt(const FItemGrant& Entry) const;
+	/** The entries Take all would take, last first: taking one never moves those still to come. */
+	TArray<int32> FindWanted() const;
+	void UpdateTakeAll();
+	void TakeWanted();
 
 	UFUNCTION()
 	void HandleClose();
@@ -74,7 +90,26 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ULootRowHandler>> Handlers;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> TakeAllButton;
+
+	struct FRowArt
+	{
+		TSubclassOf<UItemDefinition> Item;
+		TWeakObjectPtr<UImage> Picture;
+		TWeakObjectPtr<UTextBlock> Glyph;
+	};
+	/** The rows' pictures, which may still be loading when the rows are made. */
+	TArray<FRowArt> RowArt;
+
+	/** Take all has put the better backpack on first and still has the rest to take, now that it fits. */
+	bool bTakeRest = false;
+	/** When Take all may be pressed again. */
+	double TakeAllReadyAt = 0.0;
+
 	TArray<FItemGrant> Shown;
+	/** The rows' standing as built: what the looker carries can change while the box does not. */
+	TArray<uint8> ShownStanding;
 	bool bShownOnce = false;
 
 	/** Who is looking, for what fits them. */

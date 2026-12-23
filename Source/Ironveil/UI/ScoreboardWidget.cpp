@@ -15,9 +15,11 @@
 namespace
 {
 	constexpr float ScoreboardWidth = 720.f;
-	constexpr float EliminationsColumnWidth = 110.f;
+	constexpr float EliminationsColumnWidth = 124.f;
 	constexpr float StatusColumnWidth = 130.f;
 	constexpr float PingColumnWidth = 90.f;
+	/** A row's own room inside its band; the headings keep the same, so they stand over their columns. */
+	const FMargin ScoreboardRowInset(6.f, 4.f, 10.f, 4.f);
 	constexpr float TeamStripWidth = 5.f;
 	constexpr float TeamStripHeight = 20.f;
 	/** Ping is compared in steps this size, so normal jitter does not rebuild the rows every refresh. */
@@ -86,6 +88,9 @@ void UScoreboardWidget::BuildDefaultLayout()
 	WidgetTree->RootWidget = Root;
 
 	UBorder* Card = MakePanel(WidgetTree, EPanelStyle::Card);
+	// Read in a glance over a running match: nearly solid, where a menu's panel lets the scene through.
+	const FLinearColor BoardColor = PanelColor.CopyWithNewOpacity(0.92f);
+	Card->SetBrush(MakeRoundedBrush(BoardColor, CornerRadius, Lighten(BoardColor, 0.1f), 1.f));
 	Card->SetPadding(FMargin(24.f, 18.f, 24.f, 20.f));
 	Root->AddChild(Card);
 
@@ -93,7 +98,7 @@ void UScoreboardWidget::BuildDefaultLayout()
 	Card->SetContent(Column);
 
 	UHorizontalBox* TitleRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UHorizontalBoxSlot* IconSlot = TitleRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Leaderboard, 26.f, AccentColor));
+	UHorizontalBoxSlot* IconSlot = TitleRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Leaderboard, 24.f));
 	IconSlot->SetVerticalAlignment(VAlign_Center);
 	IconSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
 	TitleText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
@@ -140,7 +145,12 @@ void UScoreboardWidget::SetView(const FScoreboardView& View)
 void UScoreboardWidget::RebuildRows(const FScoreboardView& View)
 {
 	RowList->ClearChildren();
-	RowList->AddChildToVerticalBox(BuildColumnHeadings(View.bLobby))->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+	// Against bots alone nobody has a ping to compare: the column goes, not a row of dashes.
+	bPingShown = View.Sections.ContainsByPredicate([](const FScoreboardSection& Section)
+	{
+		return Section.Rows.ContainsByPredicate([](const FScoreboardRow& Row) { return Row.PingMs >= 0 && !Row.bLocalPlayer; });
+	});
+	RowList->AddChildToVerticalBox(BuildColumnHeadings(View.bLobby))->SetPadding(FMargin(ScoreboardRowInset.Left, 0.f, ScoreboardRowInset.Right, 4.f));
 
 	for (const FScoreboardSection& Section : View.Sections)
 	{
@@ -151,7 +161,8 @@ void UScoreboardWidget::RebuildRows(const FScoreboardView& View)
 		bool bShaded = false;
 		for (const FScoreboardRow& Row : Section.Rows)
 		{
-			RowList->AddChildToVerticalBox(BuildRow(Row, Section.Color, View.bLobby, bShaded));
+			// Without teams a strip in one colour down the whole list would say nothing.
+			RowList->AddChildToVerticalBox(BuildRow(Row, Section.Heading.IsEmpty() ? FLinearColor::Transparent : Section.Color, View.bLobby, bShaded));
 			bShaded = !bShaded;
 		}
 	}
@@ -174,7 +185,7 @@ UWidget* UScoreboardWidget::BuildColumnHeadings(bool bLobby)
 		// The name column takes the free width; the strip and its gap come first in every row.
 		UHorizontalBoxSlot* NameSlot = Line->AddChildToHorizontalBox(Heading);
 		NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		NameSlot->SetPadding(FMargin(TeamStripWidth + 18.f, 0.f, 0.f, 0.f));
+		NameSlot->SetPadding(FMargin(TeamStripWidth + 12.f, 0.f, 0.f, 0.f));
 	};
 
 	AddHeading(LOCTEXT("PlayerColumn", "Player"), 0.f);
@@ -183,7 +194,10 @@ UWidget* UScoreboardWidget::BuildColumnHeadings(bool bLobby)
 		AddHeading(LOCTEXT("EliminationsColumn", "Eliminations"), EliminationsColumnWidth);
 		AddHeading(LOCTEXT("StatusColumn", "Status"), StatusColumnWidth);
 	}
-	AddHeading(LOCTEXT("PingColumn", "Ping"), PingColumnWidth);
+	if (bPingShown)
+	{
+		AddHeading(LOCTEXT("PingColumn", "Ping"), PingColumnWidth);
+	}
 	return Line;
 }
 
@@ -206,17 +220,17 @@ UWidget* UScoreboardWidget::BuildRow(const FScoreboardRow& Row, const FLinearCol
 {
 	using namespace IronveilUIStyle;
 
-	// The local player's row is outlined in the accent colour; the others alternate a faint band for readability.
+	// The local player's row stands on a brighter band with their name in the accent; the others alternate a faint one.
 	UBorder* Band = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	Band->SetBrush(Row.bLocalPlayer
-		? MakeRoundedBrush(PanelRaisedColor, SmallCornerRadius, AccentColor, 1.5f)
+		? MakeRoundedBrush(FLinearColor(1.f, 1.f, 1.f, 0.12f), SmallCornerRadius)
 		: MakeRoundedBrush(FLinearColor(1.f, 1.f, 1.f, bShaded ? 0.04f : 0.f), SmallCornerRadius));
-	Band->SetPadding(FMargin(6.f, 4.f, 10.f, 4.f));
+	Band->SetPadding(ScoreboardRowInset);
 	UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	Band->SetContent(Line);
 
 	const float StripOpacity = Row.bEliminated ? 0.35f : 1.f;
-	USizeBox* Strip = MakeScoreboardCell(WidgetTree, MakeFill(WidgetTree, FLinearColor(TeamColor.R, TeamColor.G, TeamColor.B, StripOpacity)), TeamStripWidth);
+	USizeBox* Strip = MakeScoreboardCell(WidgetTree, MakeFill(WidgetTree, TeamColor.CopyWithNewOpacity(TeamColor.A * StripOpacity)), TeamStripWidth);
 	Strip->SetHeightOverride(TeamStripHeight);
 	UHorizontalBoxSlot* StripSlot = Line->AddChildToHorizontalBox(Strip);
 	StripSlot->SetVerticalAlignment(VAlign_Center);
@@ -236,10 +250,13 @@ UWidget* UScoreboardWidget::BuildRow(const FScoreboardRow& Row, const FLinearCol
 	if (!bLobby)
 	{
 		AddValue(FText::AsNumber(Row.Eliminations), Row.bEliminated ? MutedTextColor : TextColor, EliminationsColumnWidth);
-		const FLinearColor StatusColor = Row.Placement == 1 ? AccentColor : (Row.bAlive ? HealthColor : MutedTextColor);
+		const FLinearColor StatusColor = Row.bAlive || Row.Placement == 1 ? TextColor : MutedTextColor;
 		AddValue(GetScoreboardStatus(Row), StatusColor, StatusColumnWidth);
 	}
-	AddValue(GetScoreboardPing(Row), MutedTextColor, PingColumnWidth);
+	if (bPingShown)
+	{
+		AddValue(GetScoreboardPing(Row), MutedTextColor, PingColumnWidth);
+	}
 	return Band;
 }
 

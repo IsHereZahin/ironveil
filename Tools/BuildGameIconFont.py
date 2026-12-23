@@ -1,678 +1,843 @@
-"""Builds Content/UI/Fonts/GameIcons.ttf: the game's own action and weapon icons, drawn here in code.
+"""Builds Content/UI/Fonts/GameIcons.ttf: every icon in the game's UI and the letters of its wordmark, drawn here in code.
 
-One pictogram style for every icon, like the big mobile shooters' HUDs: solid white shapes, people drawn with thick
-rounded limbs, weapons as side-on silhouettes. Each icon is built from simple shapes (circles, rings, thick rounded
-lines, polygons, rounded boxes, cut-out holes) on a 512 x 512 canvas, y pointing down, then stored as a TrueType glyph
-at a private-use codepoint from U+F300 up, a range Material Icons leaves free. The UI's icon font family
-(UIronveilUIResources) draws that range from this font and everything else from Material Icons, so a game icon is
-used like any other glyph (IronveilIcons).
+One line-icon family: a stroke of 2 on a 24-unit grid with round ends and joins, so a button, a list row and a menu
+all speak the same way. Weapons are the exception: solid side-on silhouettes with their parts cut in, because a kill
+feed row is read by the gun's outline. Shapes are added to and cut from a mask in order, the mask's edge is traced and
+stored as a TrueType glyph at a private-use codepoint from U+F300 up (IronveilIcons in IronveilUIResources.h).
 
-Run from the project folder after changing an icon:  python -P Tools/BuildGameIconFont.py
-Needs fontTools (pip install --user fonttools). Writes a preview list to GameIcons.codepoints.
+Run from the project folder after changing an icon:  python -P Tools/BuildGameIconFont.py [output folder]
+Needs fontTools, numpy and Pillow. Writes a list of names to GameIcons.codepoints.
 """
 import math
 import pathlib
+import sys
 
+import numpy as np
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from PIL import Image, ImageDraw
 
 PROJECT = pathlib.Path(__file__).resolve().parent.parent
-OUTPUT = PROJECT / "Content" / "UI" / "Fonts" / "GameIcons.ttf"
-CODEPOINTS = PROJECT / "Content" / "UI" / "Fonts" / "GameIcons.codepoints"
+OUTPUT_FOLDER = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else PROJECT / "Content" / "UI" / "Fonts"
 FIRST_CODEPOINT = 0xF300
 
-# Material Icons' layout: a 512-unit em sitting on the baseline. The canvas is drawn into the same box.
-UNITS_PER_EM = 512
-STEPS_PER_CIRCLE = 72
+# The em square is the icon's 24-unit box, sitting on the baseline.
+UNITS_PER_EM = 1024
+GRID = 24.0
+STROKE = 2.0
+# The mask is drawn this many times finer than the grid it is traced on, so the traced edge is smooth.
+MASK = 1024
+OVERSAMPLE = 3
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Shapes. Each returns closed contours (lists of (x, y) on the canvas). Filled shapes and holes are given opposite
-# windings when the glyph is assembled; a hole only cuts where exactly one filled shape lies under it.
+# Points along curves.
 
-def circle(cx, cy, r):
-    return [[(cx + r * math.cos(a), cy + r * math.sin(a)) for a in angles(0, 360)]]
-
-
-def angles(start, end, steps=None):
-    span = end - start
-    count = steps or max(8, int(STEPS_PER_CIRCLE * abs(span) / 360))
-    return [math.radians(start + span * i / count) for i in range(count + 1)][:-1] if abs(span) >= 360 else \
-        [math.radians(start + span * i / count) for i in range(count + 1)]
+def arc_points(cx, cy, rx, start, end, ry=None):
+    """Points on an arc from start to end degrees, clockwise on screen, 0 to the right."""
+    ry = rx if ry is None else ry
+    count = max(8, int(abs(end - start) / 4))
+    return [(cx + rx * math.cos(math.radians(start + (end - start) * i / count)),
+             cy + ry * math.sin(math.radians(start + (end - start) * i / count))) for i in range(count + 1)]
 
 
-def line(x1, y1, x2, y2, width):
-    """A thick line with round ends (a capsule)."""
-    r = width / 2
-    heading = math.degrees(math.atan2(y2 - y1, x2 - x1))
-    points = [(x2 + r * math.cos(a), y2 + r * math.sin(a)) for a in angles(heading - 90, heading + 90, 16)]
-    points += [(x1 + r * math.cos(a), y1 + r * math.sin(a)) for a in angles(heading + 90, heading + 270, 16)]
-    return [points]
+def bezier(*control, steps=24):
+    """Points on a Bezier curve of any order."""
+    points = []
+    for i in range(steps + 1):
+        t = i / steps
+        work = list(control)
+        while len(work) > 1:
+            work = [((1 - t) * x1 + t * x2, (1 - t) * y1 + t * y2) for (x1, y1), (x2, y2) in zip(work, work[1:])]
+        points.append(work[0])
+    return points
 
 
-def path(points, width):
-    """A thick polyline with round joints and ends: one capsule per segment, overlapping into one shape."""
-    contours = []
-    for (x1, y1), (x2, y2) in zip(points, points[1:]):
-        contours += line(x1, y1, x2, y2, width)
-    return contours
-
-
-def poly(*points):
-    return [list(points)]
-
-
-def box(x1, y1, x2, y2, r=0):
-    """A box, its corners rounded by r."""
-    if r <= 0:
-        return [[(x1, y1), (x2, y1), (x2, y2), (x1, y2)]]
+def rounded(x1, y1, x2, y2, r):
     points = []
     for cx, cy, start in ((x2 - r, y1 + r, -90), (x2 - r, y2 - r, 0), (x1 + r, y2 - r, 90), (x1 + r, y1 + r, 180)):
-        points += [(cx + r * math.cos(a), cy + r * math.sin(a)) for a in angles(start, start + 90, 10)]
-    return [points]
+        points += arc_points(cx, cy, r, start, start + 90) if r > 0 else [(cx, cy)]
+    return points
 
 
-def arc(cx, cy, r, start, end, width):
-    """A thick arc with round ends, from start to end degrees (clockwise on screen)."""
-    outer = [(cx + (r + width / 2) * math.cos(a), cy + (r + width / 2) * math.sin(a)) for a in angles(start, end)]
-    inner = [(cx + (r - width / 2) * math.cos(a), cy + (r - width / 2) * math.sin(a)) for a in angles(end, start)]
-    contours = [outer + inner]
-    for a in (start, end):
-        contours += circle(cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)), width / 2)
-    return contours
-
-
-def turned(contours, degrees, cx=256, cy=256):
-    """Contours turned about (cx, cy), clockwise on screen."""
-    a = math.radians(degrees)
-    c, s = math.cos(a), math.sin(a)
-    return [[(cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c) for x, y in contour] for contour in contours]
-
-
-def icon(filled, holes=()):
-    return (filled, list(holes))
+def star_points(cx, cy, outer, inner, tips=5):
+    return [(cx + (outer if i % 2 == 0 else inner) * math.cos(math.radians(-90 + i * 180 / tips)),
+             cy + (outer if i % 2 == 0 else inner) * math.sin(math.radians(-90 + i * 180 / tips))) for i in range(tips * 2)]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# The icons. People face right; weapons point right.
+# The drawing: shapes added to and cut from one mask, in order.
 
-LIMB = 58
-TORSO = 84
+class Drawing:
+    def __init__(self, width=GRID, height=GRID):
+        # Bigger grids (a weapon's 96 x 48) are fitted to the em's width and centred on its height.
+        self.width = width
+        self.height = height
+        self.ops = []
+        self.turn = (0.0, 12.0, 12.0)
+        self.scale = (1.0, 12.0, 12.0)
+
+    def turned(self, degrees, cx=12.0, cy=12.0):
+        """Shapes added after this are turned about (cx, cy), clockwise on screen."""
+        self.turn = (degrees, cx, cy)
+        return self
+
+    def scaled(self, factor, cx=12.0, cy=12.0):
+        """Shapes added after this are scaled about (cx, cy); strokes keep their width."""
+        self.scale = (factor, cx, cy)
+        return self
+
+    def placed(self, points):
+        factor, sx, sy = self.scale
+        degrees, cx, cy = self.turn
+        c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        out = []
+        for x, y in points:
+            x, y = sx + (x - sx) * factor, sy + (y - sy) * factor
+            out.append((cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c))
+        return out
+
+    # Solid shapes.
+    def fill(self, *points, cut=False):
+        self.ops.append(("fill", self.placed(points), 0, cut))
+        return self
+
+    def box(self, x1, y1, x2, y2, r=0.0, cut=False):
+        return self.fill(*rounded(x1, y1, x2, y2, r), cut=cut)
+
+    def disc(self, cx, cy, r, cut=False):
+        return self.fill(*arc_points(cx, cy, r, 0, 360), cut=cut)
+
+    # Lines.
+    def line(self, *points, w=STROKE, cut=False, closed=False):
+        points = list(points) + ([points[0]] if closed else [])
+        self.ops.append(("line", self.placed(points), w, cut))
+        return self
+
+    def ring(self, cx, cy, r, w=STROKE, cut=False):
+        return self.line(*arc_points(cx, cy, r, 0, 360), w=w, cut=cut)
+
+    def arc(self, cx, cy, r, start, end, w=STROKE, ry=None, cut=False):
+        return self.line(*arc_points(cx, cy, r, start, end, ry), w=w, cut=cut)
+
+    def frame(self, x1, y1, x2, y2, r=0.0, w=STROKE, cut=False):
+        return self.line(*rounded(x1, y1, x2, y2, r), w=w, closed=True, cut=cut)
+
+    def arrowhead(self, x, y, degrees, size=3.6, w=STROKE):
+        """An open arrowhead with its tip at (x, y), pointing along degrees."""
+        for side in (-1, 1):
+            a = math.radians(degrees + 180 + side * 42)
+            self.line((x, y), (x + size * math.cos(a), y + size * math.sin(a)), w=w)
+        return self
+
+    def mask(self):
+        """The drawing as coverage (0..255) on a MASK-wide square."""
+        size = MASK * OVERSAMPLE
+        k = size / self.width
+        lift = (size - self.height * k) / 2
+        image = Image.new("L", (size, size), 0)
+        draw = ImageDraw.Draw(image)
+        for kind, points, width, cut in self.ops:
+            ink = 0 if cut else 255
+            pixels = [(x * k, y * k + lift) for x, y in points]
+            if kind == "fill":
+                draw.polygon(pixels, fill=ink)
+                continue
+            r = width * k / 2
+            for (x1, y1), (x2, y2) in zip(pixels, pixels[1:]):
+                length = math.hypot(x2 - x1, y2 - y1)
+                if length < 1e-6:
+                    continue
+                nx, ny = -(y2 - y1) / length * r, (x2 - x1) / length * r
+                draw.polygon([(x1 + nx, y1 + ny), (x2 + nx, y2 + ny), (x2 - nx, y2 - ny), (x1 - nx, y1 - ny)], fill=ink)
+            for x, y in pixels:
+                draw.ellipse((x - r, y - r, x + r, y + r), fill=ink)
+        return np.asarray(image.resize((MASK, MASK), Image.BOX), dtype=np.float32)
 
 
-def bullet():
-    """One cartridge, point up: the fire button."""
-    tip = [(256 + 48 * math.cos(a), 168 + 112 * math.sin(a)) for a in angles(180, 360, 24)]
-    shapes = [tip + [(304, 176), (208, 176)]]
-    shapes += box(208, 196, 304, 404)
-    shapes += box(194, 412, 318, 446, 6)
-    return shapes
+# ---------------------------------------------------------------------------------------------------------------------
+# Figures. People face right; weapons point right.
+
+HEAD = 2.25
 
 
 def fire():
-    return icon(turned(bullet(), 40))
+    # One round, point up and tilted: the fire button.
+    d = Drawing().turned(40)
+    d.line(*bezier((8.4, 10.5), (8.4, 6.2), (10.4, 3.6), (12, 2)), *bezier((12, 2), (13.6, 3.6), (15.6, 6.2), (15.6, 10.5)), (15.6, 18.2), (8.4, 18.2), closed=True)
+    d.line((8.4, 10.5), (15.6, 10.5)).line((7.6, 21.6), (16.4, 21.6))
+    return d
 
 
 def scope():
-    ring = circle(256, 256, 186)
-    shapes = ring + line(256, 36, 256, 186, 34) + line(256, 326, 256, 476, 34)
-    shapes += line(36, 256, 186, 256, 34) + line(326, 256, 476, 256, 34) + circle(256, 256, 30)
-    return icon(shapes, circle(256, 256, 150))
-
-
-def helmeted_head(cx, cy):
-    """A soldier's head in a helmet, facing right: the helmet's dome and brim over the face."""
-    shapes = circle(cx, cy + 10, 44)
-    shapes += [[(cx - 4 + 58 * math.cos(a), cy + 2 + 50 * math.sin(a)) for a in angles(180, 360, 24)]]
-    shapes += line(cx - 58, cy + 4, cx + 62, cy + 4, 18)
-    return shapes
-
-
-def held_rifle(x1, y1, x2, y2):
-    """A rifle shouldered from (x1, y1) at the stock to (x2, y2) at the muzzle, magazine hanging below."""
-    shapes = line(x1, y1, x2, y2, 26)
-    length = math.hypot(x2 - x1, y2 - y1)
-    ux, uy = (x2 - x1) / length, (y2 - y1) / length
-    mx, my = x1 + ux * length * 0.42, y1 + uy * length * 0.42
-    shapes += poly((mx - ux * 14, my - uy * 14), (mx + ux * 22, my + uy * 22), (mx + ux * 30 - uy * 70, my + uy * 30 + ux * 70),
-                   (mx - ux * 4 - uy * 66, my - uy * 4 + ux * 66))
-    return shapes
+    d = Drawing().ring(12, 12, 7.4)
+    for x, y in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        d.line((12 + x * 4.4, 12 + y * 4.4), (12 + x * 10.4, 12 + y * 10.4))
+    return d.disc(12, 12, 1.25)
 
 
 def crouch():
-    # A soldier down on one knee, rifle shouldered: helmet, leaning back, front shin upright, back knee on the ground.
-    shapes = helmeted_head(300, 108)
-    shapes += line(284, 190, 226, 304, TORSO)
-    shapes += path([(226, 310), (336, 318), (330, 448)], LIMB)
-    shapes += path([(214, 316), (190, 446), (90, 450)], LIMB)
-    shapes += box(316, 448 - 26, 392, 474, 12)
-    shapes += held_rifle(236, 214, 490, 184)
-    shapes += path([(282, 198), (334, 238), (392, 210)], 42)
-    return icon(shapes)
+    # Down on one knee: the back knee on the ground, the front shin upright, both hands forward.
+    d = Drawing().ring(13.4, 4.4, HEAD)
+    d.line((12.2, 8.8), (9.4, 14.2)).line((9.4, 14.2), (15.4, 14.8), (15.2, 20.6), (17.6, 20.6))
+    d.line((9.4, 14.2), (8.6, 20.6), (3.6, 20.6)).line((12.0, 9.4), (15.4, 11.4), (19.4, 9.6))
+    return d
 
 
 def jump():
-    # A leap forward over the ground: leading leg reaching ahead, trailing leg kicked back, arms swinging.
-    shapes = circle(318, 88, 50)
-    shapes += line(300, 164, 248, 272, TORSO)
-    shapes += path([(252, 278), (340, 300), (412, 368)], LIMB)
-    shapes += path([(238, 282), (176, 348), (96, 318)], LIMB)
-    shapes += path([(296, 180), (366, 168), (420, 112)], 44)
-    shapes += path([(284, 186), (214, 210), (166, 168)], 44)
-    shapes += box(70, 456, 442, 478, 10)
-    return icon(shapes)
+    # A leap over the ground: one leg reaching ahead, one kicked back, both arms swinging up.
+    d = Drawing().ring(14.4, 3.6, HEAD)
+    d.line((13.2, 7.8), (11.2, 12.6)).line((11.2, 12.6), (15.8, 13.4), (18.6, 17.2)).line((11.2, 12.6), (8.0, 16.4), (3.6, 15.2))
+    d.line((13.0, 8.2), (17.0, 9.4), (20.2, 6.4)).line((13.0, 8.2), (8.8, 8.8), (6.2, 6.4)).line((7.4, 21.4), (16.6, 21.4))
+    return d
 
 
 def reload():
-    # A curved magazine, rounds showing, inside an arrow going round it: change the magazine.
-    shapes = poly((214, 160), (290, 160), (318, 370), (246, 386))
-    shapes += [[(252 + 34 * math.cos(a), 142 + 48 * math.sin(a)) for a in angles(180, 360, 16)] + [(286, 146), (218, 146)]]
-    shapes += arc(256, 256, 192, -60, 210, 42)
-    end = math.radians(210)
-    ex, ey = 256 + 192 * math.cos(end), 256 + 192 * math.sin(end)
-    tx, ty = -math.sin(end), math.cos(end)
-    nx, ny = math.cos(end), math.sin(end)
-    shapes += poly((ex + tx * 64, ey + ty * 64), (ex + nx * 50 - tx * 10, ey + ny * 50 - ty * 10), (ex - nx * 50 - tx * 10, ey - ny * 50 - ty * 10))
-    holes = box(230, 204, 288, 218, 6) + box(238, 258, 296, 272, 6)
-    return icon(shapes, holes)
+    # A magazine inside an arrow going round it.
+    d = Drawing().arc(12, 12, 9.4, -52, 226).arrowhead(12 + 9.4 * math.cos(math.radians(-52)), 12 + 9.4 * math.sin(math.radians(-52)), -140, 4.2)
+    return d.line((9.6, 7.4), (13.8, 7.4), (15.0, 15.6), (10.9, 16.4), closed=True, w=1.8).line((10.3, 11.4), (14.0, 11.0), w=1.6)
 
 
 def medkit():
-    shapes = box(76, 160, 436, 432, 46) + arc(256, 168, 64, 180, 360, 34)
-    cross = poly((226, 222), (286, 222), (286, 274), (338, 274), (338, 334), (286, 334), (286, 386), (226, 386),
-                 (226, 334), (174, 334), (174, 274), (226, 274))
-    return icon(shapes, cross)
+    d = Drawing().frame(2.8, 7.4, 21.2, 20.6, 2.6).line((8.2, 7.2), (8.2, 4.6), (9.2, 3.6), (14.8, 3.6), (15.8, 4.6), (15.8, 7.2))
+    return d.line((12, 10.8), (12, 17.2)).line((8.8, 14), (15.2, 14))
+
+
+def hand(d):
+    """An open hand's outline: every finger's fat shape, less its thin one."""
+    fingers = ((7.2, 6.4, 7.2, 14), (10.6, 3.4, 10.6, 14), (14.0, 3.8, 14.0, 14), (17.4, 6.8, 17.4, 14))
+    for fat in (True, False):
+        for x1, y1, x2, y2 in fingers:
+            d.line((x1, y1), (x2, y2), w=3.4 + (2 if fat else -2), cut=not fat)
+        d.line((7.4, 16.6), (3.6, 12.6), w=3.4 + (2 if fat else -2), cut=not fat)
+        grow = 1 if fat else -1
+        d.box(5.5 - grow, 12.6 - grow, 19.1 + grow, 20.6 + grow, 5.0 + grow, cut=not fat)
+    for x in (8.9, 12.3, 15.7):
+        d.line((x, 6.8), (x, 12.0))
+    return d
 
 
 def pick_up():
-    # An open hand reaching down to take something.
-    shapes = box(160, 236, 372, 420, 70)
-    for x, top in ((190, 120), (238, 86), (286, 92), (334, 128)):
-        shapes += line(x, 280, x, top, 46)
-    shapes += line(176, 344, 98, 262, 50)
-    shapes += poly((226, 448), (306, 448), (266, 494))
-    return icon(shapes)
+    return hand(Drawing())
 
 
 def swap():
-    shapes = arc(256, 256, 160, 200, 330, 40) + poly((426, 200), (470, 300), (366, 296))
-    shapes += arc(256, 256, 160, 20, 150, 40) + poly((86, 312), (42, 212), (146, 216))
-    return icon(shapes)
+    d = Drawing().line((4, 8), (19.6, 8)).arrowhead(20, 8, 0, 4.6).line((20, 16), (4.4, 16)).arrowhead(4, 16, 180, 4.6)
+    return d
 
 
 def health():
-    shapes = circle(180, 196, 104) + circle(332, 196, 104)
-    shapes += poly((84, 236), (256, 452), (428, 236), (256, 150))
-    return icon(shapes)
+    left = bezier((12, 20.6), (4.6, 15.6), (2.6, 12.2), (2.6, 8.8)) + bezier((2.6, 8.8), (2.6, 3.0), (9.6, 2.2), (12, 6.6))
+    return Drawing().line(*left, *[(24 - x, y) for x, y in reversed(left)], closed=True)
 
 
 def armor():
-    vest = poly((148, 92), (214, 92), (256, 156), (298, 92), (364, 92), (388, 176), (410, 420), (256, 456), (102, 420), (124, 176))
-    holes = box(166, 236, 346, 262, 10) + box(160, 312, 352, 338, 10)
-    return icon(vest, holes)
+    # A plate carrier: shoulder straps, the open neck, the plate pocket and the pouches under it.
+    d = Drawing().line((6.6, 2.8), (9.2, 2.8), *bezier((9.2, 2.8), (9.6, 6.6), (14.4, 6.6), (14.8, 2.8)), (17.4, 2.8), (17.4, 7.2),
+                       (20, 9.8), (20, 20.8), (4, 20.8), (4, 9.8), (6.6, 7.2), closed=True)
+    return d.line((4, 14.6), (20, 14.6)).line((9.4, 14.6), (9.4, 20.6)).line((14.6, 14.6), (14.6, 20.6)).line((9.6, 10.4), (14.4, 10.4))
 
 
 def sprint():
-    shapes = circle(352, 92, 50)
-    shapes += line(330, 168, 250, 286, TORSO)
-    shapes += path([(256, 292), (342, 352), (300, 450)], LIMB)
-    shapes += path([(244, 296), (176, 392), (82, 380)], LIMB)
-    shapes += path([(320, 184), (412, 222), (452, 176)], 46)
-    shapes += path([(312, 190), (226, 196), (178, 262)], 46)
-    return icon(shapes)
+    d = Drawing().ring(15.2, 3.6, HEAD)
+    d.line((13.6, 7.8), (10.6, 13.6)).line((10.6, 13.6), (15.0, 16.0), (13.4, 21.4)).line((10.6, 13.6), (7.6, 18.0), (2.8, 17.6))
+    d.line((13.4, 8.2), (17.2, 11.0), (20.8, 9.0)).line((13.4, 8.2), (8.8, 7.8), (6.4, 11.2))
+    return d
+
+
+def trigger_guard(d, x, y, width=6.0, drop=4.4):
+    d.line((x, y), (x, y + drop * 0.7), (x + 1.2, y + drop), (x + width - 1.4, y + drop), (x + width, y + drop * 0.6), (x + width, y), w=1.3)
+    return d.line((x + width * 0.5, y), (x + width * 0.42, y + drop * 0.55), w=1.2)
+
+
+def weapon():
+    return Drawing(96, 48)
+
+
+def rail(d, x1, x2, y, height=1.8):
+    d.box(x1, y - height, x2, y)
+    x = x1 + 2.2
+    while x < x2 - 1.4:
+        d.box(x, y - height, x + 0.9, y - height + 0.9, cut=True)
+        x += 2.4
+    return d
 
 
 def rifle():
-    shapes = poly((26, 206), (112, 200), (128, 214), (128, 262), (64, 280), (26, 286))   # stock
-    shapes += box(118, 216, 168, 240)                                                    # buffer tube
-    shapes += box(160, 196, 318, 252, 6)                                                 # receiver
-    shapes += box(170, 182, 312, 198, 3)                                                 # top rail
-    shapes += box(196, 146, 284, 186, 16)                                                # optic
-    shapes += box(310, 204, 424, 248, 8)                                                 # handguard
-    shapes += box(418, 218, 466, 232)                                                    # barrel
-    shapes += box(460, 210, 490, 240, 5)                                                 # muzzle brake
-    shapes += box(408, 178, 418, 206)                                                    # front sight
-    shapes += poly((194, 248), (232, 248), (220, 334), (180, 330))                      # grip
-    shapes += poly((258, 248), (304, 248), (322, 334), (276, 348))                      # curved magazine
-    holes = box(330, 218, 352, 234, 6) + box(362, 218, 384, 234, 6) + box(394, 218, 412, 234, 6)  # vents
-    return icon(shapes, holes)
+    d = weapon()
+    d.fill((3, 13.6), (12, 12.8), (18, 14.4), (20, 16.4), (20, 23.6), (14.4, 24.6), (10.4, 31.6), (4, 32.4)).fill((7.2, 18.4), (14.6, 18.4), (11.6, 24.0), (7.6, 25.6), cut=True)
+    d.box(18, 16.4, 28, 21.4).fill((26, 13.6), (52, 13.6), (52, 24.2), (47.6, 27.4), (28.6, 27.4), (26, 24.2))
+    d.box(37.4, 16.4, 45.0, 19.0, 0.6, cut=True).line((29.4, 22.4), (34.4, 22.4), w=1.0, cut=True).disc(48.4, 22.8, 0.8, cut=True)
+    rail(d, 27.4, 73, 13.8)
+    d.box(51.8, 14.6, 73, 23.4, 1.0)
+    for x in (54.8, 61.0, 67.2):
+        d.line((x, 19.6), (x + 3.2, 19.6), w=1.5, cut=True)
+    d.box(51.2, 14.0, 51.9, 24.0, cut=True)
+    d.box(72, 17.2, 88, 19.9).box(74.4, 14.6, 77.4, 21.0, 0.5).box(85.4, 15.9, 93, 21.2, 0.8)
+    d.box(87.2, 16.8, 88.0, 20.2, cut=True).box(89.4, 16.8, 90.2, 20.2, cut=True)
+    d.fill((30.6, 12.2), (32.0, 7.6), (34.6, 7.6), (35.4, 12.2)).fill((70.4, 12.4), (71.2, 7.4), (72.8, 7.4), (73.4, 12.4))
+    d.fill((30.0, 26.8), (36.8, 26.8), (35.0, 38.6), (32.8, 40.4), (27.4, 39.4)).line((30.6, 32.0), (33.6, 32.4), w=0.9, cut=True).line((30.0, 35.4), (33.0, 35.8), w=0.9, cut=True)
+    trigger_guard(d, 37.2, 27.2, 6.4, 4.4)
+    d.fill((44.2, 26.8), (51.6, 26.8), *bezier((52.2, 31.6), (53.4, 36.6), (56.2, 41.6)), (49.2, 44.4), *bezier((49.2, 44.4), (45.8, 38.4), (44.8, 33.0)))
+    d.line((47.0, 33.4), (50.4, 32.8), w=1.0, cut=True).line((48.6, 38.6), (52.0, 37.2), w=1.0, cut=True)
+    return d
 
 
 def pistol():
-    shapes = box(102, 168, 418, 236, 10)                                       # slide
-    shapes += box(408, 186, 432, 220, 6)                                       # muzzle
-    shapes += box(120, 230, 360, 256)                                          # frame
-    shapes += poly((122, 248), (218, 248), (196, 404), (106, 404))             # grip
-    shapes += arc(250, 266, 34, 0, 180, 18)                                    # trigger guard
-    shapes += box(118, 154, 146, 170) + box(380, 154, 400, 170)                # sights
-    return icon(shapes)
+    d = weapon()
+    d.fill((23, 10.4), (74, 10.4), (76, 12.4), (76, 20.6), (23, 20.6)).box(24.6, 20.2, 71, 24.6)
+    d.box(75.6, 13.0, 78.6, 18.0)
+    for x in (26.6, 29.4, 32.2, 35.0):
+        d.line((x + 0.8, 12.8), (x, 18.2), w=1.0, cut=True)
+    d.box(45.4, 11.8, 54.8, 15.0, 0.5, cut=True).box(23, 20.1, 75, 20.7, cut=True)
+    d.box(25.0, 8.2, 28.6, 10.8).box(71.0, 8.6, 73.0, 10.8).fill((20.4, 11.8), (23.4, 11.0), (23.4, 16.6), (21.8, 16.6))
+    d.fill((24.4, 24.0), (41.2, 24.0), (37.4, 42.6), (35.6, 44.4), (21.6, 44.0), (20.8, 41.6))
+    for y in (29.6, 33.4, 37.2):
+        d.line((27.8 - (y - 29.6) * 0.18, y), (34.8 - (y - 29.6) * 0.18, y), w=1.1, cut=True)
+    trigger_guard(d, 40.8, 24.4, 11.0, 8.4)
+    return d
 
 
 def smg():
-    shapes = path([(156, 214), (64, 214), (64, 268)], 22)                      # folded stock
-    shapes += box(146, 196, 336, 258, 8)                                       # receiver
-    shapes += box(330, 210, 420, 244, 6) + box(414, 218, 470, 236)             # handguard and barrel
-    shapes += box(184, 180, 300, 198)                                          # top rail
-    shapes += poly((172, 254), (210, 254), (198, 330), (160, 330))             # grip
-    shapes += box(240, 254, 278, 380, 6)                                       # straight magazine
-    return icon(shapes)
+    d = weapon()
+    d.line((24, 13.4), (6.4, 13.4), (4.6, 26.4), w=2.2).line((24, 19.8), (6.0, 20.6), w=1.9)
+    d.box(22.6, 11.4, 56, 23.8, 1.4).box(35.6, 14.4, 43.6, 17.4, 0.6, cut=True).line((25.6, 19.8), (31.6, 19.8), w=1.0, cut=True)
+    rail(d, 24.6, 66, 11.6)
+    d.box(56.2, 12.6, 68, 22.4, 1.2)
+    for x in (59.0, 63.4):
+        d.line((x, 15.4), (x, 19.6), w=1.4, cut=True)
+    d.box(55.5, 12.0, 56.2, 23.0, cut=True)
+    d.box(67.6, 15.6, 78, 18.8).box(76.8, 14.6, 82.4, 19.8, 0.7).fill((27.4, 10.0), (28.4, 6.4), (31.0, 6.4), (31.6, 10.0)).box(63.0, 6.6, 64.8, 10.2)
+    d.fill((26.4, 23.4), (33.8, 23.4), (31.8, 35.8), (29.8, 37.6), (24.2, 36.8)).line((27.4, 29.4), (30.6, 29.8), w=0.9, cut=True).line((26.8, 32.8), (30.0, 33.2), w=0.9, cut=True)
+    trigger_guard(d, 34.2, 23.8, 6.2, 4.4)
+    d.fill((41.4, 23.4), (48.2, 23.4), (50.6, 43.4), (43.8, 44.0))
+    for y in (29.0, 34.0, 39.0):
+        d.line((43.6 + (y - 29) * 0.12, y), (47.4 + (y - 29) * 0.12, y - 0.4), w=1.0, cut=True)
+    return d
 
 
 def headshot():
-    shapes = circle(256, 256, 186) + circle(256, 256, 64)
-    shapes += line(256, 26, 256, 110, 30) + line(256, 402, 256, 486, 30)
-    shapes += line(26, 256, 110, 256, 30) + line(402, 256, 486, 256, 30)
-    return icon(shapes, circle(256, 256, 154))
+    # A helmeted head in a sight's ring.
+    d = Drawing()
+    for start in (20, 110, 200, 290):
+        d.arc(12, 12, 9.4, start, start + 50)
+    d.fill(*arc_points(12, 10.8, 5.0, 180, 360, 5.0), (17.4, 12.4), (6.6, 12.4)).fill(*bezier((7.8, 13.4), (7.8, 17.6), (10.2, 18.6), (12, 18.6)), *bezier((12, 18.6), (13.8, 18.6), (16.2, 17.6), (16.2, 13.4)))
+    return d
 
 
 def kill():
-    # A skull: the kill feed's mark between the eliminator and the eliminated.
-    shapes = circle(256, 222, 168) + box(168, 300, 344, 452, 34)
-    holes = circle(190, 236, 48) + circle(322, 236, 48) + poly((256, 258), (232, 296), (280, 296))
-    holes += box(206, 392, 226, 452) + box(246, 392, 266, 452) + box(286, 392, 306, 452)
-    return icon(shapes, holes)
+    # A skull: the mark between the eliminator and the eliminated.
+    side = bezier((12, 2.4), (6.2, 2.4), (2.8, 6.0), (2.8, 10.8)) + bezier((2.8, 10.8), (2.8, 13.8), (4.4, 15.6), (6.8, 16.4)) + [(6.8, 19.6), (8.2, 21.2), (12, 21.2)]
+    d = Drawing().line(*side, *[(24 - x, y) for x, y in reversed(side)])
+    d.disc(8.4, 10.8, 2.1).disc(15.6, 10.8, 2.1).line((10.2, 18.0), (10.2, 20.6), w=1.7).line((13.8, 18.0), (13.8, 20.6), w=1.7)
+    return d.fill((12, 13.0), (10.8, 15.4), (13.2, 15.4))
 
 
 def prone():
-    # A soldier lying flat behind a rifle: helmet up front, body and legs stretched back along the ground.
-    shapes = helmeted_head(352, 292)
-    shapes += line(304, 342, 168, 360, 74)
-    shapes += path([(170, 360), (96, 366), (30, 380)], 50)
-    shapes += path([(170, 374), (110, 396), (40, 414)], 46)
-    shapes += held_rifle(318, 332, 494, 318)
-    shapes += path([(300, 340), (370, 370), (424, 344)], 38)
-    shapes += box(20, 438, 492, 456, 9)
-    return icon(shapes)
+    d = Drawing().ring(17.4, 9.8, HEAD)
+    d.line((14.8, 13.4), (8.6, 14.8), (2.6, 15.2)).line((14.8, 13.4), (17.0, 15.8), (21.4, 15.2)).line((2.6, 19.8), (21.4, 19.8))
+    return d
 
 
 def grenade():
-    # A frag grenade: ribbed body, fuze on top, the lever down its side and the pull ring.
-    body = [[(236 + 132 * math.cos(a), 318 + 150 * math.sin(a)) for a in angles(0, 360)]]
-    shapes = body + box(190, 132, 282, 182, 12)
-    shapes += path([(276, 140), (346, 156), (372, 290)], 32)
-    shapes += circle(156, 136, 46)
-    holes = circle(156, 136, 26)
-    holes += box(124, 254, 348, 272, 9) + box(110, 326, 362, 344, 9) + box(124, 398, 348, 416, 9)
-    return icon(shapes, holes)
+    d = Drawing().arc(10.6, 14.8, 6.6, 0, 360, ry=6.8).frame(7.8, 4.6, 13.4, 7.8, 0.4)
+    d.line((13.4, 5.0), (16.8, 5.6), (19.4, 8.6), (19.4, 12.6)).ring(5.0, 5.6, 1.9, w=1.7)
+    return d.line((4.6, 12.8), (16.6, 12.8), w=1.7).line((4.8, 17.0), (16.4, 17.0), w=1.7)
 
 
 def backpack():
-    # A backpack seen from the front: carry handle, rounded body, a front pocket and the flap's seam.
-    shapes = box(124, 150, 388, 456, 64) + arc(256, 150, 48, 180, 360, 28)
-    shapes += box(186, 306, 326, 404, 22)
-    holes = box(166, 286, 346, 424, 32) + box(150, 222, 362, 238, 8)
-    return icon(shapes, holes)
+    # A pack from the front: the grab handle, the lid with its two straps, the front pocket and the side pouches.
+    d = Drawing().frame(5.6, 5.4, 18.4, 21.2, 3.2).line((9.6, 5.2), (9.6, 2.8), (14.4, 2.8), (14.4, 5.2), w=1.8)
+    d.line((5.8, 11.4), (18.2, 11.4)).line((9.4, 9.0), (9.4, 13.8), w=1.8).line((14.6, 9.0), (14.6, 13.8), w=1.8)
+    return d.line((8.8, 17.4), (15.2, 17.4), w=1.8).line((2.4, 13.4), (2.4, 18.8)).line((21.6, 13.4), (21.6, 18.8))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# The lobby's icons: currencies, the menus, the social buttons and the emotes.
-
-def regular_polygon(cx, cy, r, sides, start=-90):
-    return [[(cx + r * math.cos(math.radians(start + 360 * i / sides)), cy + r * math.sin(math.radians(start + 360 * i / sides)))
-             for i in range(sides)]]
-
+# The lobby: currencies, sections, the social buttons and the emotes.
 
 def iron():
-    # The everyday currency: a hex nut, flat on top, its bore through the middle.
-    return icon(regular_polygon(256, 256, 214, 6, 0), circle(256, 256, 92))
+    # The everyday currency: a hex nut.
+    return Drawing().line(*[(12 + 9.6 * math.cos(math.radians(60 * i)), 12 + 9.6 * math.sin(math.radians(60 * i))) for i in range(6)], closed=True).ring(12, 12, 3.6)
 
 
 def veil():
-    # The premium currency: a cut shard, table on top, facets meeting at the point.
-    shapes = poly((150, 96), (362, 96), (452, 206), (256, 452), (60, 206))
-    holes = poly((172, 128), (232, 128), (200, 190), (104, 190)) + poly((280, 128), (340, 128), (408, 190), (312, 190))
-    holes += poly((236, 140), (276, 140), (300, 190), (212, 190)) + poly((126, 222), (220, 222), (248, 380))
-    holes += poly((292, 222), (386, 222), (264, 380))
-    return icon(shapes, holes)
+    # The premium currency: a cut shard.
+    d = Drawing().line((7, 3.8), (17, 3.8), (21.6, 9.4), (12, 20.8), (2.4, 9.4), closed=True)
+    return d.line((2.6, 9.4), (21.4, 9.4), w=1.7).line((8.2, 9.4), (12, 20.4), (15.8, 9.4), w=1.6)
 
 
 def mail():
-    shapes = box(52, 112, 460, 400, 22)
-    holes = poly((92, 146), (420, 146), (256, 272)) + poly((84, 184), (226, 292), (84, 366)) + poly((428, 184), (428, 366), (286, 292))
-    holes += poly((116, 368), (246, 300), (256, 308), (266, 300), (396, 368))
-    return icon(shapes, holes)
-
-
-def bust(cx, cy, scale=1.0):
-    """A person from the chest up, facing the viewer: head and rounded shoulders."""
-    head = circle(cx, cy - 92 * scale, 70 * scale)
-    body = [[(cx + 132 * scale * math.cos(a), cy + 110 * scale + 120 * scale * math.sin(a)) for a in angles(180, 360, 28)]
-            + [(cx + 132 * scale, cy + 140 * scale), (cx - 132 * scale, cy + 140 * scale)]]
-    return head + body
+    return Drawing().frame(2.6, 4.8, 21.4, 19.2, 1.8).line((3.2, 6.2), (12, 13.2), (20.8, 6.2))
 
 
 def friends():
-    # Two people side by side, the second a step behind and higher, a clear gap between them.
-    return icon(bust(188, 282, 0.86) + bust(374, 210, 0.66))
+    d = Drawing().ring(9, 7.8, 3.7).arc(9, 20.6, 6.6, 180, 360, ry=5.8)
+    return d.arc(16.0, 7.8, 3.7, -70, 90).arc(16.4, 20.6, 5.4, -66, 0, ry=5.6)
 
 
 def store():
-    # A shopping bag: the body widening down, two handles, a fold along the top.
-    shapes = poly((110, 170), (402, 170), (436, 452), (76, 452))
-    shapes += arc(206, 172, 56, 180, 360, 30) + arc(306, 172, 56, 180, 360, 30)
-    holes = box(132, 196, 380, 214, 6)
-    return icon(shapes, holes)
+    d = Drawing().line((4.6, 7.4), (19.4, 7.4), (20.8, 21), (3.2, 21), closed=True)
+    return d.line((8.2, 10.6), (8.2, 6.4), *arc_points(12, 6.4, 3.8, 180, 360), (15.8, 10.6))
 
 
 def armory():
-    # A rifle racked over an ammunition case: the loadout.
-    shapes = box(70, 300, 442, 468, 16) + box(196, 270, 316, 304, 10)
-    holes = box(100, 354, 412, 372, 8) + box(236, 396, 276, 440, 6)
-    gun = turned(rifle()[0], -12, 256, 220)
-    return icon(gun + shapes, holes)
+    # Rounds standing in an open case.
+    d = Drawing().frame(2.8, 13, 21.2, 20.8, 1.4).line((9.4, 16.8), (14.6, 16.8))
+    for x in (6.8, 12, 17.2):
+        d.line((x - 1.5, 12.6), (x - 1.5, 7), *bezier((x - 1.5, 7), (x - 1.3, 4.6), (x, 3.2)), *bezier((x, 3.2), (x + 1.3, 4.6), (x + 1.5, 7)), (x + 1.5, 12.6), w=1.7)
+    return d
 
 
 def operator():
-    # A soldier's bust, facing the viewer: helmet with its brim and strap, shoulders with a collar.
-    shapes = [[(256 + 118 * math.cos(a), 176 + 112 * math.sin(a)) for a in angles(180, 360, 32)] + [(374, 186), (138, 186)]]
-    shapes += box(118, 176, 394, 206, 14)
-    shapes += circle(256, 236, 74)
-    shapes += [[(256 + 196 * math.cos(a), 470 + 150 * math.sin(a)) for a in angles(180, 360, 32)] + [(452, 490), (60, 490)]]
-    holes = poly((222, 336), (290, 336), (256, 398))
-    return icon(shapes, holes)
+    # A helmeted head and shoulders, facing the viewer.
+    d = Drawing().line((5.8, 9.2), *arc_points(12, 9.0, 5.8, 180, 360, 6.0), (18.2, 9.2)).line((4.8, 9.4), (19.2, 9.4))
+    d.line(*bezier((8, 9.8), (8, 13.6), (10, 14.8), (12, 14.8)), *bezier((12, 14.8), (14, 14.8), (16, 13.6), (16, 9.8)))
+    return d.line(*bezier((3, 21.4), (3.4, 18.0), (6.4, 17.2), (8.6, 16.8))).line(*bezier((21, 21.4), (20.6, 18.0), (17.6, 17.2), (15.4, 16.8))).line((8.6, 16.8), (12, 20.4), (15.4, 16.8))
 
 
 def veil_pass():
-    # The season pass: a pennant hanging from a bar, two chevrons cut through it.
-    shapes = box(96, 64, 416, 104, 12) + poly((128, 96), (384, 96), (384, 448), (256, 372), (128, 448))
-    holes = poly((172, 168), (256, 222), (340, 168), (340, 210), (256, 264), (172, 210))
-    holes += poly((172, 258), (256, 312), (340, 258), (340, 300), (256, 354), (172, 300))
-    return icon(shapes, holes)
+    d = Drawing().line((6, 3.4), (18, 3.4), (18, 20.8), (12, 16.8), (6, 20.8), closed=True).line((3.6, 3.4), (20.4, 3.4))
+    return d.line((9, 8.6), (12, 11), (15, 8.6))
 
 
 def missions():
-    # A clipboard of orders, the first two ticked.
-    shapes = box(96, 92, 416, 468, 26) + box(186, 52, 326, 128, 18)
-    holes = box(130, 150, 382, 436, 10)
-    shapes += path([(156, 214), (184, 244), (230, 188)], 26) + box(256, 202, 356, 226, 10)
-    shapes += path([(156, 308), (184, 338), (230, 282)], 26) + box(256, 296, 356, 320, 10)
-    shapes += box(160, 386, 230, 410, 10) + box(256, 386, 356, 410, 10)
-    return icon(shapes, holes)
+    d = Drawing().frame(4.4, 4.4, 19.6, 21.2, 2).line((9, 4.4), (9, 2.8), (15, 2.8), (15, 4.4))
+    d.line((7.8, 10.2), (9.2, 11.6), (11.6, 8.8), w=1.8).line((14, 10.2), (16.4, 10.2), w=1.8)
+    return d.line((7.8, 16), (9.2, 17.4), (11.6, 14.6), w=1.8).line((14, 16), (16.4, 16), w=1.8)
 
 
 def event():
-    # A calendar page with a star: a limited-time event.
-    shapes = box(60, 100, 452, 456, 26) + box(132, 52, 172, 140, 14) + box(340, 52, 380, 140, 14)
-    holes = box(96, 188, 416, 420, 8)
-    star = []
-    for i in range(10):
-        r = 104 if i % 2 == 0 else 44
-        a = math.radians(-90 + i * 36)
-        star.append((256 + r * math.cos(a), 314 + r * math.sin(a)))
-    return icon(shapes + [star], holes)
+    d = Drawing().frame(3, 5, 21, 20.8, 2).line((8, 2.8), (8, 7)).line((16, 2.8), (16, 7)).line((3, 10), (21, 10), w=1.8)
+    return d.fill(*star_points(12, 15.4, 3.8, 1.7))
 
 
 def rank():
-    # Three stacked chevrons: the player's rank insignia.
-    shapes = []
-    for top in (96, 210, 324):
-        shapes += poly((76, top), (256, top + 92), (436, top), (436, top + 74), (256, top + 166), (76, top + 74))
-    return icon(shapes)
+    d = Drawing()
+    for y in (5, 10.4, 15.8):
+        d.line((4, y), (12, y + 4.4), (20, y))
+    return d
 
 
 def clan():
-    # A shield bearing a star: the player's clan.
-    shapes = poly((256, 40), (436, 104), (424, 268), (256, 474), (88, 268), (76, 104))
-    star = []
-    for i in range(10):
-        r = 110 if i % 2 == 0 else 46
-        a = math.radians(-90 + i * 36)
-        star.append((256 + r * math.cos(a), 242 + r * math.sin(a)))
-    return icon(shapes, [star])
+    d = Drawing().line((12, 2.4), (20.4, 5.2), *bezier((20.4, 11.4), (20.4, 16.6), (16.6, 19.8), (12, 21.8)), *bezier((12, 21.8), (7.4, 19.8), (3.6, 16.6), (3.6, 11.4)), (3.6, 5.2), closed=True)
+    return d.line((8, 9.6), (12, 12.4), (16, 9.6)).line((8, 13.8), (12, 16.6), (16, 13.8), w=1.8)
 
 
 def turntable():
-    # Turn the hero round: a flattened arrow circling a standing figure.
-    shapes = circle(256, 96, 44) + line(256, 156, 256, 300, 66) + path([(232, 296), (220, 420)], 44) + path([(280, 296), (292, 420)], 44)
-    shapes += line(222, 172, 182, 274, 36) + line(290, 172, 330, 274, 36)
-    rx, ry, cy = 220, 60, 410
-    ring = [(256 + rx * math.cos(a), cy + ry * math.sin(a)) for a in angles(200, 500, 64)]
-    shapes += path(ring, 30)
-    # The arrowhead at the ring's end, pointing on round the ellipse.
-    end = math.radians(500)
-    ex, ey = 256 + rx * math.cos(end), cy + ry * math.sin(end)
-    tx, ty = -rx * math.sin(end), ry * math.cos(end)
-    length = math.hypot(tx, ty)
-    tx, ty = tx / length, ty / length
-    nx, ny = -ty, tx
-    shapes += poly((ex + tx * 62, ey + ty * 62), (ex + nx * 40, ey + ny * 40), (ex - nx * 40, ey - ny * 40))
-    return icon(shapes)
+    # Turn the operator round: an arrow circling a standing figure.
+    d = Drawing().ring(12, 5.0, 2.7).line(*bezier((7.0, 14.2), (7.2, 10.6), (9.6, 10.2), (12, 10.2)), *bezier((12, 10.2), (14.4, 10.2), (16.8, 10.6), (17.0, 14.2)))
+    ring = arc_points(12, 16.4, 10.0, -14, 194, 4.6)
+    d.line(*ring)
+    return d.arrowhead(ring[0][0], ring[0][1], -78, 4.0).arrowhead(ring[-1][0], ring[-1][1], -102, 4.0)
 
 
 def wave():
-    # An open hand raised in greeting, fingers spread, tilted as it waves.
-    shapes = box(150, 236, 356, 450, 84)
-    for x, top, lean in ((176, 104, -22), (230, 64, -8), (284, 70, 6), (334, 116, 18)):
-        shapes += line(x, 300, x + lean, top, 48)
-    shapes += line(170, 352, 74, 258, 52)
-    return icon(turned(shapes, -14))
+    return hand(Drawing().scaled(0.86, 12, 13).turned(-16)).turned(0).scaled(1).arc(12, 12, 10.6, -28, 8, w=1.8).arc(12, 12, 10.6, 172, 200, w=1.8)
 
 
 def salute():
-    # A soldier at attention, side on, saluting: the hand at the helmet's brim, elbow out.
-    shapes = helmeted_head(222, 120)
-    shapes += line(222, 200, 222, 330, TORSO) + path([(212, 330), (206, 470)], LIMB) + path([(236, 330), (246, 470)], LIMB)
-    shapes += path([(232, 212), (352, 196), (286, 104)], 44)
-    shapes += line(206, 214, 196, 338, 40)
-    return icon(shapes)
+    d = Drawing().ring(10.4, 8.0, 3.9).line(*bezier((3, 20.8), (3.2, 15.8), (7.4, 15.0), (10.4, 15.0)), *bezier((10.4, 15.0), (13.6, 15.0), (17.6, 15.4), (18.8, 17.6)))
+    return d.line((18.8, 17.6), (21, 11.6), (14.4, 5.4))
 
 
 def cheer():
-    # Arms thrown up in a V: a win, a cheer.
-    shapes = circle(256, 172, 54) + line(256, 248, 256, 356, TORSO)
-    shapes += path([(232, 254), (168, 168), (130, 64)], 46) + path([(280, 254), (344, 168), (382, 64)], 46)
-    shapes += circle(124, 56, 34) + circle(388, 56, 34)
-    shapes += path([(240, 356), (218, 480)], LIMB) + path([(272, 356), (294, 480)], LIMB)
-    return icon(shapes)
+    d = Drawing().ring(12, 6.6, HEAD).line((12, 11), (12, 15.6)).line((12, 11.2), (7.2, 9.4), (5.4, 3.6)).line((12, 11.2), (16.8, 9.4), (18.6, 3.6))
+    return d.line((12, 15.6), (8.8, 21.4)).line((12, 15.6), (15.2, 21.4))
 
 
 def spar():
-    # A clenched fist, knuckles forward, thumb across: a fighting stance.
-    shapes = box(108, 150, 404, 392, 70) + box(160, 360, 352, 470, 26)
-    holes = box(196, 186, 212, 262, 8) + box(268, 186, 284, 262, 8) + box(340, 194, 356, 262, 8)
-    holes += box(140, 286, 330, 304, 9)
-    return icon(shapes, holes)
+    d = Drawing().frame(4.2, 5.4, 19.8, 16.6, 3.8)
+    for x in (8.2, 12, 15.8):
+        d.line((x, 5.6), (x, 9.6), w=1.8)
+    return d.line((4.6, 12.4), (13.4, 12.4), w=1.8).line((8, 16.8), (8, 21.4)).line((16, 16.8), (16, 21.4))
 
 
 def invite():
-    # A person with a plus: add to the squad.
-    shapes = bust(214, 270, 0.92)
-    shapes += box(352, 196, 392, 356, 10) + box(292, 256, 452, 296, 10)
-    return icon(shapes)
+    return Drawing().ring(9.6, 7.8, 3.9).arc(9.6, 20.8, 7, 180, 360, ry=6).line((18.8, 7.4), (18.8, 13.8)).line((15.6, 10.6), (22, 10.6))
 
 
 def chat():
-    # A speech bubble with three dots.
-    shapes = box(52, 84, 460, 376, 54) + poly((132, 360), (220, 360), (112, 460))
-    holes = circle(166, 230, 30) + circle(256, 230, 30) + circle(346, 230, 30)
-    return icon(shapes, holes)
+    d = Drawing().line(*rounded(2.8, 3.8, 21.2, 16.8, 3)[:-1], closed=True).fill((6.4, 16), (12, 16), (6.4, 21.6))
+    for x in (7.6, 12, 16.4):
+        d.disc(x, 10.3, 1.25)
+    return d
 
 
 def manual():
-    # A field manual: a closed book with a strap and a cross on the cover.
-    shapes = box(108, 52, 412, 460, 22)
-    holes = box(132, 76, 160, 436)
-    holes += poly((242, 186), (290, 186), (290, 234), (338, 234), (338, 282), (290, 282), (290, 330), (242, 330),
-                  (242, 282), (194, 282), (194, 234), (242, 234))
-    shapes += box(400, 220, 440, 292, 8)
-    return icon(shapes, holes)
+    # An open book.
+    left = [(12, 6.2)] + bezier((12, 6.2), (9.6, 3.8), (5.6, 3.8), (2.6, 4.6)) + [(2.6, 18.6)] + bezier((2.6, 18.6), (5.6, 17.8), (9.6, 17.8), (12, 20.2))
+    return Drawing().line(*left).line(*[(24 - x, y) for x, y in left]).line((12, 6.2), (12, 20.2))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Gear: the helmet, the other weapons, each throwable and healing item, ammunition and the attachments, so every item
-# shows what it is in the HUD, the loot list and the bag. Weapons point right, side on.
+# Gear.
 
 def helmet():
-    # A combat helmet side on, facing right: the dome, the brim band flaring at the back, the mount at the front, the
-    # chin strap hanging under it.
-    shapes = [[(250 + 190 * math.cos(a), 304 + 178 * math.sin(a)) for a in angles(180, 360, 48)]]
-    shapes += box(56, 292, 448, 334, 14)
-    shapes += poly((60, 300), (34, 356), (112, 356), (126, 322))
-    shapes += box(394, 196, 448, 252, 10)
-    shapes += path([(146, 330), (190, 424), (300, 424), (350, 330)], 22)
-    holes = box(104, 236, 210, 252, 7)
-    return icon(shapes, holes)
+    # A combat helmet from the side: the dome, the brim, the rail along it and the chin strap.
+    d = Drawing().line((3, 14.8), *arc_points(12, 13.0, 9.0, 180, 350, 9.4), (21.4, 14.8), closed=True)
+    d.line((2.2, 17.2), (3, 14.8)).line((7.2, 15.2), (9.2, 20.6), (14.4, 20.6), (17.2, 15.2), w=1.8)
+    return d.line((7.6, 10.4), (13.4, 10.4)).line((17.6, 7.8), (20.0, 7.8))
 
 
 def shotgun():
-    shapes = poly((22, 204), (124, 196), (150, 210), (150, 254), (88, 288), (22, 294))   # stock
-    shapes += box(144, 196, 268, 252, 8)                                                 # receiver
-    shapes += box(262, 200, 490, 222, 4)                                                 # barrel
-    shapes += box(262, 226, 432, 244, 4)                                                 # magazine tube
-    shapes += box(312, 216, 408, 262, 12)                                                # pump
-    shapes += poly((168, 248), (206, 248), (196, 326), (156, 322))                      # grip
-    shapes += arc(218, 256, 24, 0, 180, 14)                                              # trigger guard
-    shapes += box(474, 190, 486, 202)                                                    # bead
-    holes = box(326, 232, 394, 240, 4) + box(326, 244, 394, 252, 4)                      # pump grooves
-    return icon(shapes, holes)
+    d = weapon()
+    d.fill((3, 15.4), (9, 14.4), (26, 15.4), (31, 16.8), (31, 24.0), (25.4, 24.6), (12, 31.8), (4, 32.8)).line((6.8, 18.8), (6.2, 28.8), w=1.0, cut=True)
+    d.fill((29.6, 13.6), (52, 13.6), (52, 24.0), (47.4, 26.4), (34, 26.4), (29.6, 24.0)).box(38.6, 16.2, 47.4, 19.6, 0.7, cut=True)
+    d.box(51.6, 13.8, 93, 17.2).box(51.6, 18.8, 82, 22.6, 0.8).box(79.4, 13.4, 82.0, 23.2, 0.4)
+    d.box(56.4, 17.8, 75.4, 25.2, 1.6)
+    for x in (60.2, 63.6, 67.0, 70.4):
+        d.line((x, 20.0), (x, 23.0), w=1.1, cut=True)
+    d.box(89.8, 11.8, 91.4, 14.0).fill((31.4, 24.4), (37.6, 26.0), (33.6, 34.6), (31.6, 36.0), (27.0, 34.0))
+    return trigger_guard(d, 37.4, 26.0, 7.0, 4.6)
 
 
 def dmr():
-    shapes = poly((22, 200), (118, 196), (134, 210), (134, 262), (70, 282), (22, 288))   # stock
-    shapes += box(124, 214, 166, 238)                                                    # buffer tube
-    shapes += box(160, 198, 312, 252, 6)                                                 # receiver
-    shapes += box(306, 208, 422, 244, 8)                                                 # handguard
-    shapes += box(416, 220, 494, 232)                                                    # long barrel
-    shapes += box(188, 138, 302, 170, 14)                                                # scope tube
-    shapes += box(170, 130, 200, 178, 8) + box(290, 128, 326, 180, 8)                    # scope bells
-    shapes += box(214, 168, 228, 200) + box(266, 168, 280, 200)                          # rings
-    shapes += poly((192, 248), (228, 248), (218, 330), (180, 326))                      # grip
-    shapes += box(252, 248, 298, 320, 4)                                                 # box magazine
-    return icon(shapes)
+    d = weapon()
+    d.fill((3, 14.2), (17, 13.2), (20, 15.6), (20, 24.0), (13.6, 25.2), (10, 31.6), (4, 32.2)).fill((7, 18.6), (14.8, 18.0), (12.0, 23.8), (7.4, 25.2), cut=True).line((7.0, 11.4), (16.0, 11.0), w=2.0)
+    d.box(18, 16.4, 28, 21.4).fill((26, 13.6), (50, 13.6), (50, 24.2), (46.6, 27.2), (28.6, 27.2), (26, 24.2)).box(36.6, 16.4, 44.0, 19.0, 0.6, cut=True)
+    rail(d, 27.4, 74, 13.8)
+    d.box(50.4, 14.6, 74, 23.2, 1.0)
+    for x in (53.6, 59.4, 65.2):
+        d.line((x, 19.4), (x + 3.0, 19.4), w=1.5, cut=True)
+    d.box(49.8, 14.0, 50.5, 24.0, cut=True)
+    d.box(73, 17.4, 90, 19.8).box(88.6, 16.4, 94, 20.8, 0.7).box(76.0, 15.0, 78.4, 20.8, 0.4)
+    d.box(33.4, 5.0, 55, 9.4, 1.6).box(29.2, 3.9, 36.0, 10.5, 1.2).box(52.4, 3.2, 60.6, 11.2, 1.2).box(42.6, 3.0, 46.4, 5.4).box(36.8, 9.0, 39.0, 12.6).box(49.0, 9.0, 51.2, 12.6)
+    d.fill((30.0, 26.6), (36.8, 26.6), (35.0, 38.0), (32.8, 39.8), (27.4, 38.8))
+    trigger_guard(d, 37.2, 27.0, 6.2, 4.4)
+    return d.fill((43.6, 26.6), (51.2, 26.6), (52.2, 36.4), (44.8, 37.2)).line((45.8, 31.6), (50.0, 31.2), w=1.0, cut=True)
 
 
 def sniper():
-    shapes = poly((20, 214), (60, 196), (152, 200), (180, 226), (180, 252), (130, 252), (96, 292), (28, 294))  # stock
-    shapes += box(172, 210, 322, 248, 6)                                                 # action
-    shapes += box(316, 218, 484, 232)                                                    # barrel
-    shapes += box(478, 212, 500, 238, 4)                                                 # muzzle brake
-    shapes += box(178, 150, 318, 180, 14)                                                # scope tube
-    shapes += box(160, 140, 196, 190, 8) + box(302, 134, 346, 196, 8)                    # bells, the objective bigger
-    shapes += box(214, 178, 228, 212) + box(270, 178, 284, 212)                          # rings
-    shapes += path([(226, 238), (208, 270)], 14) + circle(204, 276, 13)                  # bolt handle
-    shapes += poly((196, 244), (232, 244), (220, 312), (186, 308))                      # grip
-    shapes += path([(412, 232), (444, 300)], 12) + path([(422, 232), (386, 300)], 12)    # bipod
-    return icon(shapes)
+    d = weapon()
+    d.fill((2.4, 16.0), (8, 14.6), (22, 14.6), (28, 17.4), (31, 18.0), (31, 25.4), (24.6, 25.4), (21.6, 33.8), (15.8, 33.8), (15.4, 29.6), (9.4, 33.2), (3, 33.6))
+    d.fill((13.8, 21.6), (22.2, 21.6), (19.6, 27.4), (15.0, 27.4), cut=True).line((5.8, 18.6), (5.8, 30.4), w=1.0, cut=True).line((9.0, 12.2), (20.0, 12.2), w=2.2)
+    d.box(29.6, 15.8, 57, 23.6, 1.0).box(36.4, 17.6, 44.4, 19.8, 0.5, cut=True).box(56.4, 16.4, 68, 22.4, 1.0).line((59.0, 20.0), (64.8, 20.0), w=1.3, cut=True)
+    d.box(67.4, 17.6, 90, 20.2).box(88.4, 16.2, 95, 21.6, 0.8).box(90.4, 17.2, 91.2, 20.6, cut=True).box(92.4, 17.2, 93.2, 20.6, cut=True)
+    d.box(34.6, 6.0, 56, 10.8, 1.6).box(29.0, 4.8, 37.4, 12.0, 1.3).box(53.0, 3.6, 63.4, 13.0, 1.4).box(43.2, 3.6, 47.6, 6.4, 0.4).box(37.8, 10.4, 40.2, 16.2).box(50.0, 10.4, 52.4, 16.2)
+    d.line((41.6, 20.6), (38.2, 26.4), w=1.7).disc(37.8, 27.2, 1.7).fill((44.4, 23.2), (51.4, 23.2), (51.8, 30.6), (45.0, 31.0))
+    trigger_guard(d, 31.0, 24.4, 6.0, 4.0)
+    return d.line((66.0, 22.0), (75.6, 36.6), w=1.7).line((67.4, 22.0), (61.0, 36.6), w=1.7)
+
+
+def canister(d, holes=False):
+    """A throwable's body with its fuze, lever and ring."""
+    d.frame(4.2, 9.4, 13.2, 21.4, 1.8).line((6.4, 9.2), (6.4, 6.2), (11, 6.2), (11, 9.2)).line((11, 6.4), (14.4, 7.4), (16.2, 10.4), (16.2, 14.2))
+    if holes:
+        for y in (13.4, 17.4):
+            d.disc(7.2, y, 1.05).disc(10.2, y, 1.05)
+    else:
+        d.line((4.2, 13.4), (13.2, 13.4), w=1.7)
+    return d
 
 
 def smoke():
-    # A smoke canister: the cylinder banded, its fuze, lever and ring, the smoke billowing from the top.
-    shapes = box(150, 214, 300, 456, 22)
-    shapes += box(180, 172, 270, 218, 8)
-    shapes += path([(262, 180), (324, 198), (332, 300)], 26)
-    shapes += circle(140, 168, 34)
-    shapes += circle(340, 124, 54) + circle(410, 88, 44) + circle(404, 158, 40) + circle(462, 124, 34)
-    holes = circle(140, 168, 18) + box(170, 300, 280, 318, 8) + box(170, 362, 280, 380, 8)
-    return icon(shapes, holes)
+    d = canister(Drawing())
+    return d.line(*arc_points(16.0, 5.0, 2.0, 100, 270), *arc_points(18.6, 3.6, 2.2, 200, 330), *arc_points(20.4, 6.0, 1.9, -70, 110), closed=False, w=1.7)
 
 
 def flash():
-    # A stun grenade: a vented cylinder with its fuze and lever, rays bursting over it.
-    shapes = box(178, 216, 300, 444, 18)
-    shapes += box(200, 178, 278, 218, 8)
-    shapes += path([(270, 186), (322, 206), (328, 298)], 24)
-    for degrees in range(-150, 31, 30):
+    d = canister(Drawing(), holes=True)
+    for degrees in (-80, -40, 0, 40):
         a = math.radians(degrees)
-        shapes += line(240 + 126 * math.cos(a), 164 + 126 * math.sin(a), 240 + 206 * math.cos(a), 164 + 206 * math.sin(a), 22)
-    holes = []
-    for y in (272, 332, 392):
-        holes += circle(214, y, 12) + circle(264, y, 12)
-    return icon(shapes, holes)
+        d.line((17.6 + 1.9 * math.cos(a), 4.8 + 1.9 * math.sin(a)), (17.6 + 4.0 * math.cos(a), 4.8 + 4.0 * math.sin(a)), w=1.7)
+    return d
 
 
 def incendiary():
-    # A fire bottle: the bottle with its label, the neck, a rag stuffed in it and the flame on the rag.
-    shapes = box(170, 232, 330, 458, 42) + box(222, 152, 278, 238, 10)
-    shapes += poly((224, 152), (276, 152), (292, 104), (238, 92))
-    shapes += poly((262, 18), (316, 70), (322, 112), (296, 142), (264, 134), (238, 102), (246, 64))
-    holes = box(202, 302, 298, 398, 14)
-    return icon(shapes, holes)
+    # A fire bottle with a flame at its neck.
+    d = Drawing().turned(28).line((9.8, 8.6), (9.8, 11.4), *bezier((9.8, 11.4), (7.4, 13.0), (7.4, 15.2)), (7.4, 21.6), (8.6, 22.6), (15.4, 22.6), (16.6, 21.6), (16.6, 15.2),
+                                  *bezier((16.6, 15.2), (16.6, 13.0), (14.2, 11.4)), (14.2, 8.6), closed=True)
+    d.line((7.6, 17.6), (16.4, 17.6), w=1.7).turned(0)
+    return d.fill(*bezier((15.6, 8.6), (11.6, 6.6), (14.8, 3.8), (16.2, 0.8)), *bezier((16.2, 0.8), (17.4, 3.4), (21.6, 6.2), (17.6, 9.4)))
 
 
 def bandage():
-    # A roll of bandage, its wound layers showing on the end, the loose end unrolling to the right.
-    shapes = circle(200, 232, 144)
-    shapes += poly((200, 340), (474, 352), (470, 404), (196, 376))
-    # The layer line as one band without round ends: overlapping holes would fill each other back in.
-    layer = [(200 + 104 * math.cos(a), 232 + 104 * math.sin(a)) for a in angles(200, 470)]
-    layer += [(200 + 88 * math.cos(a), 232 + 88 * math.sin(a)) for a in angles(470, 200)]
-    holes = circle(200, 232, 46) + [layer]
-    return icon(shapes, holes)
+    # A dressing: the strip with its pad, laid on the diagonal.
+    d = Drawing().turned(-45).frame(1.6, 8.0, 22.4, 16.0, 3.9).line((8.2, 8.2), (8.2, 15.8), w=1.8).line((15.8, 8.2), (15.8, 15.8), w=1.8)
+    for x, y in ((10.7, 10.7), (13.3, 10.7), (10.7, 13.3), (13.3, 13.3)):
+        d.disc(x, y, 0.85)
+    return d
 
 
 def first_aid():
-    # A first aid pouch: soft and rounded, a carry loop, the flap's seam and the cross.
-    shapes = box(96, 150, 416, 432, 70) + box(190, 112, 322, 160, 16)
-    holes = box(134, 204, 378, 218, 7)
-    holes += poly((232, 240), (280, 240), (280, 280), (320, 280), (320, 328), (280, 328), (280, 368), (232, 368), (232, 328),
-                  (192, 328), (192, 280), (232, 280))
-    return icon(shapes, holes)
+    # A soft pouch with its flap and a cross.
+    d = Drawing().frame(3.2, 5.6, 20.8, 20.8, 4.2).line((9.2, 5.4), (9.2, 3.0), (14.8, 3.0), (14.8, 5.4))
+    d.line((3.4, 9.8), (20.6, 9.8), w=1.7)
+    return d.line((12, 12.2), (12, 18.2)).line((9, 15.2), (15, 15.2))
 
 
 def energy_drink():
-    # A can with a lightning bolt on it.
-    shapes = box(160, 112, 352, 460, 30) + box(178, 82, 334, 118, 12)
-    bolt = poly((284, 150), (204, 302), (256, 302), (226, 424), (312, 252), (260, 252), (292, 150))
-    return icon(shapes, bolt)
+    d = Drawing().line((8.4, 2.8), (15.6, 2.8), (17.4, 5.4), (17.4, 18.8), (15.6, 21.2), (8.4, 21.2), (6.6, 18.8), (6.6, 5.4), closed=True).line((6.8, 5.8), (17.2, 5.8), w=1.6)
+    return d.fill((12.9, 8.0), (9.2, 14.2), (11.8, 14.2), (11.1, 18.8), (14.8, 12.4), (12.2, 12.4))
 
 
 def ammo():
-    # Three cartridges standing side by side: a box of rounds.
-    shapes = []
-    for cx in (144, 256, 368):
-        tip = [(cx + 40 * math.cos(a), 176 + 92 * math.sin(a)) for a in angles(180, 360, 20)]
-        shapes += [tip + [(cx + 40, 182), (cx - 40, 182)]]
-        shapes += box(cx - 40, 196, cx + 40, 410)
-        shapes += box(cx - 48, 416, cx + 48, 448, 6)
-    return icon(shapes)
+    d = Drawing()
+    for x in (4.8, 12, 19.2):
+        d.line((x - 1.9, 18), (x - 1.9, 8.6), *bezier((x - 1.9, 8.6), (x - 1.8, 5.2), (x, 3.2)), *bezier((x, 3.2), (x + 1.8, 5.2), (x + 1.9, 8.6)), (x + 1.9, 18), closed=True, w=1.7)
+        d.line((x - 1.9, 9.6), (x + 1.9, 9.6), w=1.5).line((x - 2.1, 21), (x + 2.1, 21), w=1.8)
+    return d
 
 
 def red_dot():
-    # A reflex sight: the housing with its window and the dot in it, on its mount.
-    shapes = poly((96, 382), (96, 222), (152, 152), (378, 152), (420, 202), (420, 382))
-    shapes += box(70, 382, 446, 422, 10)
-    holes = box(140, 198, 384, 344, 30)
-    shapes += circle(262, 270, 28)
-    return icon(shapes, holes)
+    d = Drawing().line((4.8, 16.6), (4.8, 9.4), (8, 5), (16, 5), (19.2, 9.4), (19.2, 16.6), closed=True).line((3, 20.4), (21, 20.4)).line((7, 17), (7, 20)).line((17, 17), (17, 20))
+    return d.disc(12, 11.2, 1.5)
 
 
 def scope_sight():
-    # A telescopic sight side on: the tube, the eyepiece and the larger objective, a turret, the rings and the mount.
-    shapes = box(110, 222, 400, 270, 20)
-    shapes += box(56, 208, 130, 284, 14) + box(380, 196, 466, 296, 16)
-    shapes += box(230, 176, 278, 226, 8)
-    shapes += box(170, 268, 196, 332) + box(318, 268, 344, 332)
-    shapes += box(140, 328, 380, 352, 6)
-    return icon(shapes)
+    d = Drawing().frame(1.8, 7.8, 6.0, 15.0, 1).frame(17.6, 6.4, 22.2, 16.4, 1).line((6.2, 9.4), (17.4, 9.4)).line((6.2, 13.4), (17.4, 13.4))
+    return d.line((10, 9.2), (10, 6), (14, 6), (14, 9.2)).line((8.6, 13.6), (8.6, 18.6)).line((15.2, 13.6), (15.2, 18.6)).line((6, 18.8), (17.8, 18.8))
 
 
 def suppressor():
-    # A suppressor: a long fluted can and the thread that screws onto the muzzle.
-    shapes = box(110, 200, 470, 312, 40) + box(48, 230, 120, 282, 8)
-    holes = box(180, 236, 420, 250, 7) + box(180, 262, 420, 276, 7)
-    return icon(shapes, holes)
+    d = Drawing().frame(6.6, 8, 22, 16, 2).frame(2, 10, 6.6, 14, 0.4)
+    for x in (10.8, 14.4, 18):
+        d.line((x, 10.8), (x, 13.2), w=1.8)
+    return d
 
 
 def grip():
-    # A vertical foregrip under a length of rail, finger grooves cut in it.
-    shapes = box(90, 150, 422, 198, 10) + box(196, 192, 302, 452, 40)
-    holes = box(218, 252, 280, 264, 6) + box(218, 304, 280, 316, 6) + box(218, 356, 280, 368, 6)
-    return icon(shapes, holes)
+    d = Drawing().frame(2.8, 3.4, 21.2, 7.6, 1).line((8.4, 7.8), (8.4, 18.4), *arc_points(12, 18, 3.6, 180, 0), (15.6, 7.8))
+    for y in (11.6, 14.8, 18):
+        d.line((11, y), (13, y), w=1.6)
+    return d
 
 
 def magazine():
-    # A long curved magazine with a round showing at its lips.
-    shapes = poly((180, 140), (300, 140), (344, 440), (240, 462))
-    shapes += [[(240 + 46 * math.cos(a), 128 + 40 * math.sin(a)) for a in angles(180, 360, 16)] + [(286, 132), (194, 132)]]
-    holes = box(214, 218, 296, 234, 8) + box(222, 288, 310, 304, 8) + box(232, 358, 322, 374, 8)
-    return icon(shapes, holes)
+    d = Drawing().line((7.4, 5.4), (14.4, 5.4), *bezier((14.4, 5.4), (14.8, 11.8), (17.8, 18.6)), (10.8, 21.4), *bezier((10.8, 21.4), (7.8, 14.6), (7.4, 5.4)), closed=True)
+    return d.line((9.2, 5.0), (9.8, 2.6), (12.4, 2.6), (13, 5.0), w=1.7).line((8.6, 10.6), (14.2, 10.0), w=1.6).line((9.8, 15.4), (15.4, 14.2), w=1.6)
 
 
 def stock():
-    # A rifle's buttstock with its cut-out, on the buffer tube.
-    shapes = poly((56, 176), (300, 194), (332, 214), (332, 272), (252, 302), (56, 352)) + box(322, 218, 474, 254, 6)
-    holes = poly((124, 236), (240, 238), (222, 286), (124, 300))
-    return icon(shapes, holes)
+    d = Drawing().line((2.8, 8), (13.6, 8.8), (16, 10.4), (16, 13.6), (11.6, 15), (7.4, 18.4), (2.8, 18.8), closed=True).line((16.2, 10.4), (21.6, 10.4), (21.6, 13.4), (16.2, 13.4))
+    return d.line((6, 11.6), (6, 15.4), w=1.7)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Menus and system marks.
+
+def pause():
+    return Drawing().line((8.4, 5), (8.4, 19), w=2.6).line((15.6, 5), (15.6, 19), w=2.6)
+
+
+def play():
+    return Drawing().line((7.2, 4), (19.4, 12), (7.2, 20), closed=True)
+
+
+def replay():
+    d = Drawing().arc(12, 12.6, 8.4, -140, 170)
+    x, y = 12 + 8.4 * math.cos(math.radians(-140)), 12.6 + 8.4 * math.sin(math.radians(-140))
+    return d.line((x - 0.4, y - 4.6), (x - 0.2, y + 0.2), (x + 4.6, y + 0.2))
+
+
+def home():
+    return Drawing().line((2.8, 11.4), (12, 3.4), (21.2, 11.4)).line((5.4, 9.6), (5.4, 20.6), (18.6, 20.6), (18.6, 9.6)).line((9.8, 20.4), (9.8, 14.4), (14.2, 14.4), (14.2, 20.4))
+
+
+def power():
+    return Drawing().line((12, 2.8), (12, 11.4)).arc(12, 13, 8.2, -56, 236)
+
+
+def group():
+    d = Drawing().ring(12, 7.6, 3.5).arc(12, 20.6, 6, 180, 360, ry=6)
+    d.arc(4.6, 9.0, 2.5, 60, 330, w=1.8).arc(19.4, 9.0, 2.5, -150, 120, w=1.8)
+    return d.line(*bezier((1.6, 18.2), (1.8, 15.8), (3.2, 14.8), (4.6, 14.6)), w=1.8).line(*bezier((22.4, 18.2), (22.2, 15.8), (20.8, 14.8), (19.4, 14.6)), w=1.8)
+
+
+def person():
+    return Drawing().ring(12, 7.6, 4.2).arc(12, 21, 7.6, 180, 360, ry=6.4)
+
+
+def trophy():
+    d = Drawing().line((7, 3.4), (17, 3.4), (17, 8.6), *arc_points(12, 8.6, 5, 0, 180), closed=True).line((12, 13.8), (12, 18.6)).line((7.6, 20.6), (16.4, 20.6)).line((9.4, 18.8), (14.6, 18.8), w=1.6)
+    d.line((6.8, 5.4), (3.2, 5.4), *bezier((3.2, 5.4), (3.2, 9.4), (5.2, 10.6), (7.2, 10.6)))
+    return d.line((17.2, 5.4), (20.8, 5.4), *bezier((20.8, 5.4), (20.8, 9.4), (18.8, 10.6), (16.8, 10.6)))
+
+
+def medal():
+    return Drawing().ring(12, 15, 5.8).line((8.6, 9.8), (5.4, 2.8), (10, 2.8), (12, 7)).line((15.4, 9.8), (18.6, 2.8), (14, 2.8), (12, 7)).fill(*star_points(12, 15.1, 3.3, 1.45))
+
+
+def hourglass():
+    d = Drawing().line((5, 2.8), (19, 2.8)).line((5, 21.2), (19, 21.2)).line((6.8, 3), (6.8, 6.8), (17.2, 17.2), (17.2, 21)).line((17.2, 3), (17.2, 6.8), (6.8, 17.2), (6.8, 21))
+    return d.fill((9.2, 19.8), (14.8, 19.8), (12, 16.4))
+
+
+def touch():
+    # A fingertip and the ripple of its tap.
+    d = Drawing().arc(10, 8.2, 5.8, 140, 400, w=1.8)
+    d.line((9.0, 15.2), (7.2, 13.4), (5.2, 15.2), (9.6, 21.2), (17.4, 21.2), (19.2, 14.6), (18.0, 13.4), (12.2, 12.0), (12.2, 8.4), *arc_points(10.6, 8.2, 1.6, 0, -180), (9.0, 15.2))
+    return d
+
+
+def mouse():
+    return Drawing().frame(6.4, 2.8, 17.6, 21.2, 5.6).line((12, 6.6), (12, 10.4))
+
+
+def keyboard():
+    d = Drawing().frame(2, 5.4, 22, 18.6, 2)
+    for x in (6, 10, 14, 18):
+        d.disc(x, 9.6, 1.1)
+    return d.line((7.4, 14.4), (16.6, 14.4))
+
+
+def leaderboard():
+    return Drawing().line((3, 20.4), (21, 20.4)).frame(9, 4.4, 15, 20.2, 0.8).line((9, 11), (4, 11), (4, 20.2)).line((15, 13.8), (20, 13.8), (20, 20.2))
+
+
+def spectate():
+    top = bezier((1.8, 12), (6.4, 3.4), (17.6, 3.4), (22.2, 12))
+    return Drawing().line(*top, *[(x, 24 - y) for x, y in reversed(top)], closed=True).ring(12, 12, 3.4)
+
+
+def timer():
+    return Drawing().ring(12, 13.4, 8).line((12, 9), (12, 13.6), (15, 15.6)).line((9.4, 2.4), (14.6, 2.4))
+
+
+def previous():
+    return Drawing().line((15, 5), (8, 12), (15, 19), w=2.2)
+
+
+def following():
+    return Drawing().line((9, 5), (16, 12), (9, 19), w=2.2)
+
+
+def flag():
+    return Drawing().line((5.4, 2.8), (5.4, 21.4)).line((5.4, 4.2), (19.4, 4.2), (16, 9), (19.4, 13.8), (5.4, 13.8))
+
+
+def zoom_in():
+    return Drawing().ring(10.6, 10.6, 7.4).line((16.2, 16.2), (21.4, 21.4)).line((10.6, 7.6), (10.6, 13.6)).line((7.6, 10.6), (13.6, 10.6))
+
+
+def settings():
+    # Two sliders: what the screen behind it is made of.
+    d = Drawing()
+    for y, knob in ((6, 15.4), (12, 8.2), (18, 14)):
+        d.line((3, y), (21, y)).disc(knob, y, 3.4, cut=True).ring(knob, y, 2.3)
+    return d
+
+
+def lock():
+    return Drawing().frame(4.6, 10.4, 19.4, 21, 2).line((7.8, 10.2), (7.8, 7), *arc_points(12, 7, 4.2, 180, 360), (16.2, 10.2)).line((12, 14.4), (12, 17))
+
+
+def pointer(degrees):
+    return lambda: Drawing().turned(degrees).fill((12, 6.6), (18.4, 16.4), (5.6, 16.4))
+
+
+def add():
+    return Drawing().line((12, 4.4), (12, 19.6)).line((4.4, 12), (19.6, 12))
+
+
+def close():
+    return Drawing().line((5.6, 5.6), (18.4, 18.4), w=2.2).line((18.4, 5.6), (5.6, 18.4), w=2.2)
+
+
+def check():
+    return Drawing().line((4.4, 12.6), (9.6, 17.8), (19.8, 6.8), w=2.2)
+
+
+def leave():
+    return Drawing().line((14, 3.4), (4.4, 3.4), (4.4, 20.6), (14, 20.6)).line((9.6, 12), (20.6, 12)).arrowhead(21, 12, 0, 4.8)
+
+
+def distance():
+    # A ruler.
+    d = Drawing().frame(1.8, 7.6, 22.2, 16.4, 1.2)
+    for x, y in ((6, 11), (10, 12.4), (14, 11), (18, 12.4)):
+        d.line((x, 7.8), (x, y), w=1.7)
+    return d
+
+
+def world():
+    # A mountain: the world itself, for a fall.
+    return Drawing().line((1.8, 19.6), (9.2, 6), (16.6, 19.6), closed=True).line((13.4, 13.4), (16.2, 9.4), (22.2, 19.6), (16.8, 19.6))
+
+
+def map_sheet():
+    d = Drawing().line((2.6, 5.6), (8.8, 3.2), (15.2, 5.6), (21.4, 3.2), (21.4, 18.4), (15.2, 20.8), (8.8, 18.4), (2.6, 20.8), closed=True)
+    return d.line((8.8, 3.6), (8.8, 18.2), w=1.8).line((15.2, 5.8), (15.2, 20.4), w=1.8)
+
+
+def heading():
+    # You on the map: a blade pointing the way you face. Solid, so it reads at any size.
+    return Drawing().fill((12, 1.8), (20, 21.4), (12, 17.2), (4, 21.4))
+
+
+def pin():
+    d = Drawing().line(*bezier((12, 21.6), (7.2, 16.4), (4.6, 13.2), (4.6, 9.6)), *arc_points(12, 9.6, 7.4, 180, 360), *bezier((19.4, 9.6), (19.4, 13.2), (16.8, 16.4), (12, 21.6)), closed=True)
+    return d.ring(12, 9.6, 2.6)
+
+
+def down():
+    # Knocked down: a figure fallen back on one hand.
+    d = Drawing().ring(6.6, 8.6, HEAD).line((8.6, 12.4), (13.4, 16.6), (17.2, 13.2), (20.8, 19.4)).line((8.4, 12.6), (4.6, 19.4)).line((2.6, 21.4), (21.4, 21.4), w=1.6)
+    return d
+
+
+def bolt():
+    return Drawing().fill((13.8, 2), (5, 13.4), (11, 13.4), (9.6, 22), (19, 10), (12.8, 10))
+
+
+def revive():
+    # The health heart with a plus in it: what a teammate on the ground needs.
+    return health().line((12, 10.2), (12, 16)).line((9.1, 13.1), (14.9, 13.1))
+
+
+def sound():
+    d = Drawing().line((3, 9), (7, 9), (12, 4.6), (12, 19.4), (7, 15), (3, 15), closed=True)
+    return d.arc(12.4, 12, 4.2, -48, 48).arc(12.4, 12, 8.2, -48, 48)
+
+
+def display():
+    return Drawing().frame(2.6, 4, 21.4, 16.8, 1.4).line((12, 16.8), (12, 20.6)).line((7.6, 20.8), (16.4, 20.8))
+
+
+def layout():
+    # A control inside the screen's corners: where each button stands.
+    d = Drawing().line((2.8, 8), (2.8, 3.8), (7, 3.8)).line((17, 3.8), (21.2, 3.8), (21.2, 8))
+    return d.line((21.2, 16), (21.2, 20.2), (17, 20.2)).line((7, 20.2), (2.8, 20.2), (2.8, 16)).ring(12, 12, 3.6)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The wordmark's letters: one weight, every corner cut at 45 degrees like the octagons of the controls, and a slash of
+# daylight through the O and the V: the veil. Drawn on a 24-tall grid; the width is each letter's own.
+
+LETTER_STEM = 4.4
+LETTER_CUT = 5.0
+
+
+def letter_i():
+    return Drawing().fill((0, 2), (4.4, 2), (4.4, 22), (0, 22)), 4.4
+
+
+def letter_r():
+    d = Drawing().fill((0, 2), (12.0, 2), (16.6, 6.6), (16.6, 10.4), (12.6, 14.4), (17.4, 22), (12.2, 22), (7.8, 14.8), (4.4, 14.8), (4.4, 22), (0, 22))
+    return d.fill((4.4, 6.0), (10.4, 6.0), (12.2, 7.8), (12.2, 9.2), (10.4, 10.9), (4.4, 10.9), cut=True), 17.4
+
+
+def letter_o():
+    d = Drawing().fill((5.8, 2), (14.2, 2), (20, 7.8), (20, 16.2), (14.2, 22), (5.8, 22), (0, 16.2), (0, 7.8))
+    d.fill((7.6, 6.2), (12.4, 6.2), (15.6, 9.4), (15.6, 14.6), (12.4, 17.8), (7.6, 17.8), (4.4, 14.6), (4.4, 9.4), cut=True)
+    return d.line((-1, 19.6), (21, 4.4), w=1.7, cut=True), 20.0
+
+
+def letter_n():
+    return Drawing().fill((0, 2), (4.8, 2), (13.0, 14.4), (13.0, 2), (17.4, 2), (17.4, 22), (12.6, 22), (4.4, 9.6), (4.4, 22), (0, 22)), 17.4
+
+
+def letter_v():
+    d = Drawing().fill((0, 2), (4.8, 2), (10.0, 16.2), (15.2, 2), (20, 2), (12.4, 22), (7.6, 22))
+    return d, 20.0
+
+
+def letter_e():
+    return Drawing().fill((0, 2), (15.0, 2), (15.0, 6.2), (4.4, 6.2), (4.4, 9.9), (12.6, 9.9), (12.6, 14.0), (4.4, 14.0), (4.4, 17.8), (15.0, 17.8), (15.0, 22), (0, 22)), 15.0
+
+
+def letter_l():
+    return Drawing().fill((0, 2), (4.4, 2), (4.4, 17.8), (14.4, 17.8), (14.4, 22), (0, 22)), 14.4
 
 
 # Codepoints follow this order from U+F300; append new icons at the end so existing codepoints never move.
@@ -689,57 +854,155 @@ ICONS = [
     ("incendiary", incendiary), ("bandage", bandage), ("first_aid", first_aid), ("energy_drink", energy_drink),
     ("ammo", ammo), ("red_dot", red_dot), ("scope_sight", scope_sight), ("suppressor", suppressor), ("grip", grip),
     ("magazine", magazine), ("stock", stock),
+    ("pause", pause), ("play", play), ("replay", replay), ("home", home), ("power", power), ("group", group),
+    ("person", person), ("trophy", trophy), ("medal", medal), ("hourglass", hourglass), ("touch", touch),
+    ("mouse", mouse), ("keyboard", keyboard), ("leaderboard", leaderboard), ("spectate", spectate), ("timer", timer),
+    ("previous", previous), ("next", following), ("flag", flag), ("zoom_in", zoom_in), ("settings", settings),
+    ("lock", lock), ("arrow_up", pointer(0)), ("arrow_down", pointer(180)), ("arrow_left", pointer(-90)),
+    ("arrow_right", pointer(90)), ("add", add), ("close", close), ("check", check), ("leave", leave),
+    ("distance", distance), ("world", world), ("map", map_sheet), ("heading", heading), ("pin", pin), ("down", down),
+    ("bolt", bolt), ("revive", revive), ("sound", sound), ("display", display), ("layout", layout),
 ]
+
+# The wordmark's letters have codepoints of their own, clear of the icons, and their own widths.
+FIRST_LETTER_CODEPOINT = 0xF3E0
+LETTER_GAP = 4.6
+LETTERS = [("letter_i", letter_i), ("letter_r", letter_r), ("letter_o", letter_o), ("letter_n", letter_n), ("letter_v", letter_v),
+           ("letter_e", letter_e), ("letter_l", letter_l)]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Glyphs.
+# Tracing: the mask's edge as closed contours, by marching squares.
+
+LEVEL = 127.5
+# In mask pixels: points closer to the line between their neighbours than this are dropped.
+SIMPLIFY = 0.22
+
+
+def trace(mask):
+    """Closed contours of the area above LEVEL, the filled side on the right of the direction of travel."""
+    grid = np.pad(mask, 1)
+    inside = grid > LEVEL
+    code = inside[:-1, :-1] * 1 + inside[:-1, 1:] * 2 + inside[1:, 1:] * 4 + inside[1:, :-1] * 8
+    rows, columns = np.nonzero((code > 0) & (code < 15))
+
+    def crossing(ax, ay, bx, by):
+        a, b = grid[ay, ax], grid[by, bx]
+        t = float((LEVEL - a) / (b - a))
+        return (ax + (bx - ax) * t, ay + (by - ay) * t)
+
+    # Edges of a cell: 0 top, 1 right, 2 bottom, 3 left. Each case lists (from, to) with the inside on the right.
+    cases = {1: [(0, 3)], 2: [(1, 0)], 3: [(1, 3)], 4: [(2, 1)], 5: [(0, 3), (2, 1)], 6: [(2, 0)], 7: [(2, 3)], 8: [(3, 2)], 9: [(0, 2)],
+             10: [(1, 0), (3, 2)], 11: [(1, 2)], 12: [(3, 1)], 13: [(0, 1)], 14: [(3, 0)]}
+    following_edge = {}
+    points = {}
+    for y, x in zip(rows.tolist(), columns.tolist()):
+        # A cell's edge is named by the grid line it lies on, so two neighbours share the name.
+        names = {0: (x, y, 0), 1: (x + 1, y, 1), 2: (x, y + 1, 0), 3: (x, y, 1)}
+        ends = {0: (x, y, x + 1, y), 1: (x + 1, y, x + 1, y + 1), 2: (x, y + 1, x + 1, y + 1), 3: (x, y, x, y + 1)}
+        for start, end in cases[int(code[y, x])]:
+            following_edge[names[start]] = names[end]
+            for edge in (start, end):
+                if names[edge] not in points:
+                    points[names[edge]] = crossing(*ends[edge])
+    contours = []
+    while following_edge:
+        first = next(iter(following_edge))
+        contour, name = [], first
+        while name in following_edge:
+            contour.append(points[name])
+            name = following_edge.pop(name)
+        contours.append([(x - 1, y - 1) for x, y in contour])
+    return contours
+
+
+def simplify(points, tolerance):
+    """Douglas-Peucker on a closed contour, split at its two farthest points."""
+    def reduce(part):
+        keep = [False] * len(part)
+        keep[0] = keep[-1] = True
+        stack = [(0, len(part) - 1)]
+        array = np.asarray(part)
+        while stack:
+            low, high = stack.pop()
+            if high - low < 2:
+                continue
+            a, b = array[low], array[high]
+            direction = b - a
+            length = math.hypot(direction[0], direction[1])
+            between = array[low + 1:high] - a
+            if length < 1e-9:
+                away = np.hypot(between[:, 0], between[:, 1])
+            else:
+                away = np.abs(between[:, 0] * direction[1] - between[:, 1] * direction[0]) / length
+            index = int(np.argmax(away))
+            if away[index] > tolerance:
+                middle = low + 1 + index
+                keep[middle] = True
+                stack += [(low, middle), (middle, high)]
+        return [point for point, kept in zip(part, keep) if kept]
+
+    array = np.asarray(points)
+    far = int(np.argmax(np.hypot(array[:, 0] - array[0, 0], array[:, 1] - array[0, 1])))
+    return reduce(points[:far + 1])[:-1] + reduce(points[far:] + points[:1])[:-1]
+
 
 def signed_area(contour):
     return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(contour, contour[1:] + contour[:1])) / 2
 
 
-def to_font(x, y):
-    return (round(x * UNITS_PER_EM / 512), round(UNITS_PER_EM - y * UNITS_PER_EM / 512))
-
-
-def glyph_from(filled, holes):
+def glyph_from(drawing):
     pen = TTGlyphPen(None)
-    # TrueType fills by winding: every filled shape one way round, every hole the other.
-    for contours, want_positive in ((filled, False), (holes, True)):
-        for contour in contours:
-            points = [to_font(x, y) for x, y in contour]
-            if (signed_area(points) > 0) != want_positive:
-                points.reverse()
-            pen.moveTo(points[0])
-            for point in points[1:]:
-                pen.lineTo(point)
-            pen.closePath()
+    scale = UNITS_PER_EM / MASK
+    for contour in trace(drawing.mask()):
+        if abs(signed_area(contour)) < 6:
+            continue
+        points = []
+        for x, y in simplify(contour, SIMPLIFY):
+            # The mask samples pixel centres; the font's y points up from the baseline.
+            point = (round((x + 0.5) * scale), round(UNITS_PER_EM - (y + 0.5) * scale))
+            if not points or point != points[-1]:
+                points.append(point)
+        if len(points) < 3:
+            continue
+        pen.moveTo(points[0])
+        for point in points[1:]:
+            pen.lineTo(point)
+        pen.closePath()
     return pen.glyph()
 
 
 def main():
-    names = [".notdef"] + [name for name, _ in ICONS]
+    names = [".notdef"]
     glyphs = {".notdef": TTGlyphPen(None).glyph()}
+    widths = {".notdef": UNITS_PER_EM}
     cmap = {}
     for index, (name, draw) in enumerate(ICONS):
-        glyphs[name] = glyph_from(*draw())
+        names.append(name)
+        glyphs[name] = glyph_from(draw())
+        widths[name] = UNITS_PER_EM
         cmap[FIRST_CODEPOINT + index] = name
+    for index, (name, draw) in enumerate(LETTERS):
+        drawing, width = draw()
+        names.append(name)
+        glyphs[name] = glyph_from(drawing)
+        widths[name] = round((width + LETTER_GAP) * UNITS_PER_EM / GRID)
+        cmap[FIRST_LETTER_CODEPOINT + index] = name
 
     font = FontBuilder(UNITS_PER_EM, isTTF=True)
     font.setupGlyphOrder(names)
     font.setupCharacterMap(cmap)
     font.setupGlyf(glyphs)
     glyf = font.font["glyf"]
-    font.setupHorizontalMetrics({name: (UNITS_PER_EM, getattr(glyf[name], "xMin", 0)) for name in names})
+    font.setupHorizontalMetrics({name: (widths[name], getattr(glyf[name], "xMin", 0)) for name in names})
     font.setupHorizontalHeader(ascent=UNITS_PER_EM, descent=0)
     font.setupNameTable({"familyName": "Ironveil Game Icons", "styleName": "Regular"})
     font.setupOS2(sTypoAscender=UNITS_PER_EM, sTypoDescender=0, sTypoLineGap=0, usWinAscent=UNITS_PER_EM, usWinDescent=0)
     font.setupPost()
-    font.save(str(OUTPUT))
-
-    CODEPOINTS.write_text("".join("%s %x\n" % (name, cp) for cp, name in sorted(cmap.items())), encoding="utf-8")
-    print("wrote %s (%d icons) and %s" % (OUTPUT, len(ICONS), CODEPOINTS.name))
+    OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
+    font.save(str(OUTPUT_FOLDER / "GameIcons.ttf"))
+    (OUTPUT_FOLDER / "GameIcons.codepoints").write_text("".join("%s %x\n" % (name, cp) for cp, name in sorted(cmap.items())), encoding="utf-8")
+    print("wrote %s (%d icons, %d letters)" % (OUTPUT_FOLDER / "GameIcons.ttf", len(ICONS), len(LETTERS)))
 
 
 if __name__ == "__main__":

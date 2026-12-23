@@ -1,7 +1,11 @@
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Containers/Ticker.h"
 #include "Core/IronveilLog.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
 #include "Layout/ArrangedChildren.h"
 #include "Slate/SObjectWidget.h"
@@ -9,6 +13,7 @@
 #include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/TouchHUDWidget.h"
+#include "Widgets/SViewport.h"
 #include "Widgets/SWidget.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -181,7 +186,58 @@ namespace IronveilUIAuditDetail
 
 	FAutoConsoleCommandWithWorldAndArgs CmdAuditUI(
 		TEXT("ironveil.UIAudit"),
-		TEXT("Development builds only. 'ironveil.UIAudit [screen name]': logs every visible text under 13 pt and every visible control under 66 units in either axis."),
+		TEXT("Development builds only. 'ironveil.UIAudit [screen name]': logs every visible text under the smallest allowed size and every visible control too small for a finger."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AuditUI));
+
+	/** No real finger or mouse uses this one, so a test never fights the person at the machine. */
+	constexpr int32 TestFinger = 7;
+	constexpr float TapSeconds = 0.1f;
+
+	/**
+	 * 'ironveil.Finger X Y [ToX ToY] [seconds]': a finger on the screen, in fractions of its width and height, sent
+	 * the way the phone sends one, so it presses, drags and is refused exactly like a real one.
+	 */
+	void PutFinger(const TArray<FString>& Args)
+	{
+		const TSharedPtr<SViewport> Viewport = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetGameViewportWidget() : nullptr;
+		if (Args.Num() < 2 || !Viewport.IsValid() || !FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+		const FGeometry& Screen = Viewport->GetTickSpaceGeometry();
+		const auto Place = [&Screen, &Args](int32 First)
+		{
+			return FVector2D(Screen.LocalToAbsolute(FVector2D(FCString::Atod(*Args[First]), FCString::Atod(*Args[First + 1])) * Screen.GetLocalSize()));
+		};
+		const FVector2D From = Place(0);
+		const FVector2D To = Args.Num() >= 4 ? Place(2) : From;
+		const float Seconds = Args.Num() % 2 == 1 ? FCString::Atof(*Args.Last()) : TapSeconds;
+
+		// The only player's; a phone's touches come from the same two.
+		const FPlatformUserId User = FPlatformUserId::CreateFromInternalId(0);
+		const FInputDeviceId Device = FInputDeviceId::CreateFromInternalId(0);
+		FSlateApplication::Get().OnTouchStarted(nullptr, From, 1.f, TestFinger, User, Device);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([From, To, Seconds, User, Device, Age = 0.f](float DeltaSeconds) mutable
+		{
+			Age += DeltaSeconds;
+			FSlateApplication& Slate = FSlateApplication::Get();
+			const FVector2D At = FMath::Lerp(From, To, static_cast<double>(FMath::Clamp(Age / FMath::Max(Seconds, 0.01f), 0.f, 1.f)));
+			if (From != To)
+			{
+				Slate.OnTouchMoved(At, 1.f, TestFinger, User, Device);
+			}
+			if (Age < Seconds)
+			{
+				return true;
+			}
+			Slate.OnTouchEnded(At, TestFinger, User, Device);
+			return false;
+		}));
+	}
+
+	FAutoConsoleCommand CmdFinger(
+		TEXT("ironveil.Finger"),
+		TEXT("Development builds only. 'ironveil.Finger X Y [ToX ToY] [seconds]': taps, holds or drags a finger; places in fractions of the screen."),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&PutFinger));
 }
 #endif

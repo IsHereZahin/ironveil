@@ -15,21 +15,18 @@ class UWidget;
 class UWidgetTree;
 
 /**
- * Builders for the lobby's look, on top of IronveilUIStyle's tokens: flat near-square panels with hairline edges,
- * corner brackets round what is chosen or primary (a sight's frame), and flat buttons holding any content.
+ * Builders for the menus' look, on top of IronveilUIStyle's tokens: flat near-square panels with hairline edges and
+ * flat buttons holding any content.
  */
 namespace IronveilLobbyStyle
 {
 	/** A flat panel in the theme's colours with a hairline edge. */
 	UBorder* MakePanel(UWidgetTree* Tree, const FLinearColor& Fill, float EdgeLightness = 0.14f);
 
-	/** Content framed by four L-shaped corner ticks just outside it. */
-	UWidget* MakeBrackets(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Color, float Arm = 14.f, float Thickness = 2.f, float Gap = 5.f);
-
 	/** A button showing Content, flat Fill with a hairline edge (none when EdgeLightness is 0), brighter when hovered. */
 	UButton* MakeFlatButton(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Fill, float EdgeLightness = 0.14f, const FMargin& Padding = FMargin(0.f));
 
-	/** A square glass button with one icon, a button's height (IronveilUIStyle::ButtonMinHeight) on each side. */
+	/** A bare icon that answers with a faint wash when touched; its hit area is a button's height (IronveilUIStyle::ButtonMinHeight) on each side. */
 	UButton* MakeIconButton(UWidgetTree* Tree, TCHAR Icon, float Size = 72.f, float IconSize = 30.f);
 
 	/** A rectangle of Size, for rules, bars and ticks. */

@@ -24,10 +24,10 @@ struct FMatchRewardsView
 };
 
 /**
- * The results' Experience panel, one card in two columns:
- *  - left, what the match earned: the total large in amber over one line a source, muted where it earned nothing;
- *  - right, where it leaves the player: the level badge, the bar running from the old experience to the new (a Level Up
- *    chip pops on each level passed), what the next level needs, the Iron earned and the Veil Pass tier.
+ * The results' Experience panel, in two columns:
+ *  - left, what the match earned: the total large over one line a source, muted where it earned nothing;
+ *  - right, where it leaves the player: the level in its box, the bar running from the old experience to the new (a
+ *    Level Up chip pops on each level passed), what the next level needs, and the Iron earned.
  * The lines come in one by one, the total counts up, then the bar fills. The results screen advances it every frame.
  */
 UCLASS()
@@ -37,7 +37,7 @@ class IRONVEIL_API UMatchRewardsWidget : public UUserWidget
 
 public:
 	/** Builds the panel at PanelSize (layout units); call once, before it is added. */
-	void Setup(const FVector2D& PanelSize);
+	void Setup(const FVector2D& PanelSize, float PanelGap);
 	/** Fills the panel and restarts its reveal. */
 	void SetView(const FMatchRewardsView& View);
 	void Advance(float DeltaSeconds);
@@ -71,9 +71,6 @@ private:
 	TObjectPtr<UTextBlock> LevelXPText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> LevelGoalText;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> LevelBar;
 
 	UPROPERTY(Transient)
@@ -84,12 +81,6 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> IronBalanceText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> PassTierText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> PassNoteText;
 
 	FMatchRewardsView Shown;
 	/** Seconds since SetView; every step of the reveal is read off it. */

@@ -24,7 +24,7 @@ namespace
 	constexpr double StageFlingWindowSeconds = 0.08;
 
 	constexpr float WheelChipSize = 112.f;
-	constexpr float WheelRadius = 250.f;
+	constexpr float WheelRadius = 285.f;
 	/**
 	 * The fan's spread beside the hero, in screen degrees (0 to the right, y down, so -90 is straight up): from above the
 	 * shoulder round to the hip, clear of the body. Mirrored when it opens on the left.
@@ -78,31 +78,6 @@ UBorder* IronveilLobbyStyle::MakeRule(UWidgetTree* Tree, const FVector2D& Size, 
 	return Rule;
 }
 
-UWidget* IronveilLobbyStyle::MakeBrackets(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Color, float Arm, float Thickness, float Gap)
-{
-	UOverlay* Frame = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	Frame->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	if (UOverlaySlot* ContentSlot = Frame->AddChildToOverlay(Content))
-	{
-		ContentSlot->SetPadding(FMargin(Gap));
-		ContentSlot->SetHorizontalAlignment(HAlign_Fill);
-		ContentSlot->SetVerticalAlignment(VAlign_Fill);
-	}
-	for (const EHorizontalAlignment Horizontal : { HAlign_Left, HAlign_Right })
-	{
-		for (const EVerticalAlignment Vertical : { VAlign_Top, VAlign_Bottom })
-		{
-			for (const bool bAcross : { true, false })
-			{
-				UOverlaySlot* TickSlot = Frame->AddChildToOverlay(MakeRule(Tree, bAcross ? FVector2D(Arm, Thickness) : FVector2D(Thickness, Arm), Color));
-				TickSlot->SetHorizontalAlignment(Horizontal);
-				TickSlot->SetVerticalAlignment(Vertical);
-			}
-		}
-	}
-	return Frame;
-}
-
 UButton* IronveilLobbyStyle::MakeFlatButton(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Fill, float EdgeLightness, const FMargin& Padding)
 {
 	using namespace IronveilUIStyle;
@@ -139,13 +114,14 @@ UButton* IronveilLobbyStyle::MakeFlatButton(UWidgetTree* Tree, UWidget* Content,
 UButton* IronveilLobbyStyle::MakeIconButton(UWidgetTree* Tree, TCHAR Icon, float Size, float IconSize)
 {
 	using namespace IronveilUIStyle;
-	UTextBlock* Glyph = MakeIcon(Tree, Icon, IconSize, TextColor);
+	// They stand on the open sky of the lobby's scene.
+	UTextBlock* Glyph = MakeHudIcon(Tree, Icon, IconSize, TextColor);
 	Glyph->SetVisibility(ESlateVisibility::HitTestInvisible);
 	UOverlay* Center = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	UOverlaySlot* GlyphSlot = Center->AddChildToOverlay(Glyph);
 	GlyphSlot->SetHorizontalAlignment(HAlign_Center);
 	GlyphSlot->SetVerticalAlignment(VAlign_Center);
-	return MakeFlatButton(Tree, Sized(Tree, Center, FVector2D(Size)), PanelColor);
+	return MakeFlatButton(Tree, Sized(Tree, Center, FVector2D(Size)), FLinearColor::Transparent, 0.f);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -291,13 +267,13 @@ void ULobbyEmoteWheel::NativeOnInitialized()
 		const ELobbyEmote Emote = static_cast<ELobbyEmote>(Index);
 		UVerticalBox* Face = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		Face->SetVisibility(ESlateVisibility::HitTestInvisible);
-		UVerticalBoxSlot* IconSlot = Face->AddChildToVerticalBox(MakeIcon(WidgetTree, LobbyEmotes::GetIcon(Emote), 46.f, TextColor));
+		UVerticalBoxSlot* IconSlot = Face->AddChildToVerticalBox(MakeIcon(WidgetTree, LobbyEmotes::GetIcon(Emote), 42.f, TextColor));
 		IconSlot->SetHorizontalAlignment(HAlign_Center);
-		IconSlot->SetPadding(FMargin(0.f, 16.f, 0.f, 0.f));
+		IconSlot->SetPadding(FMargin(0.f, 13.f, 0.f, 0.f));
 		UTextBlock* Name = MakeText(WidgetTree, LobbyEmotes::GetName(Emote), ETextStyle::Caption, MutedTextColor);
 		UVerticalBoxSlot* NameSlot = Face->AddChildToVerticalBox(Name);
 		NameSlot->SetHorizontalAlignment(HAlign_Center);
-		NameSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
+		NameSlot->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
 
 		UButton* Chip = IronveilLobbyStyle::MakeFlatButton(WidgetTree, IronveilLobbyStyle::Sized(WidgetTree, Face, FVector2D(WheelChipSize)), PanelColor, 0.2f);
 		// AddDynamic binds by the function's written name, so each chip names its handler.

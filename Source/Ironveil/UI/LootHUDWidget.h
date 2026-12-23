@@ -9,6 +9,8 @@ class UBorder;
 class UButton;
 class UCanvasPanel;
 class UCanvasPanelSlot;
+class UImage;
+class UItemDefinition;
 class UTextBlock;
 class UVerticalBox;
 
@@ -19,10 +21,14 @@ struct FLootRowView
 	FText Name;
 	int32 Count = 1;
 	FText Detail;
+	/** Its picture, or this pictogram while there is none. */
+	const UItemDefinition* Item = nullptr;
 	TCHAR Glyph = 0;
 	FLinearColor Tier = FLinearColor::White;
 	bool bUseless = false;
 	bool bUpgrade = false;
+	/** What Interact takes on PC. Never something useless: the prompt would talk the player into it. */
+	bool bInteract = false;
 	/** Taking it means dropping a carried weapon for it: the row says Swap, as the Interact prompt does. */
 	bool bSwap = false;
 };
@@ -31,10 +37,12 @@ struct FLootRowView
 struct FLootHUDView
 {
 	TArray<FLootRowView> Nearby;
-	/** Everything within reach, when there is more than the list shows. */
-	int32 NearbyTotal = 0;
-	/** On a phone the list's rows are tapped; on PC Interact takes the first. */
+	/** The bag or the map is over the game: the pickup notices wait out of sight. */
+	bool bCovered = false;
+	/** On a phone the list's rows are tapped; on PC Interact takes the marked one. */
 	bool bTouch = false;
+	/** The player is aiming or shooting: the list steps back so the fight shows through it. */
+	bool bQuiet = false;
 };
 
 /** A pickup notice: what was taken and how many ("+30"), or that it was put on. */
@@ -44,7 +52,7 @@ struct FLootToast
 	FText Name;
 	/** "+30", or empty when Tag says it all. */
 	FText Amount;
-	/** "Equipped", "Ready": a small word in a chip, or empty. */
+	/** "Equipped", "Ready": a small word after the name, or empty. */
 	FText Tag;
 	FLinearColor Tier = FLinearColor::White;
 };
@@ -52,10 +60,11 @@ struct FLootToast
 DECLARE_MULTICAST_DELEGATE_OneParam(FNearbyTakeEvent, AIronveilItemPickup* /*Pickup*/);
 
 /**
- * The loot layer over the HUD, in one style with the bag and the weapon cards. Items on the ground carry no floating
- * names, as in the mobile battle royales: they lie there as themselves, and walking up to them brings
- *  - the list of what is within reach to take by hand: a tile with the item's pictogram, its name and count, a line
- *    on what it is good for, "Better" when it is an upgrade, and Take (tap the row; on PC Interact takes the first);
+ * The loot layer over the HUD, straight on the scene. Items on the ground carry no floating names, as in the mobile
+ * battle royales: they lie there as themselves, and walking up to them brings
+ *  - the list of what is within reach to take by hand: the item's pictogram, its name and count, a line on what it is
+ *    good for and an arrow when it is an upgrade (tap the row; on PC Interact takes the marked one). Three at a time,
+ *    the rest on a phone behind "+4 more", which opens the list a screenful at a time: taking one brings up the next;
  *  - pickup notices that slide in at the side and fade.
  * Code-built; it only draws the view it is given and reports which row was tapped.
  */
@@ -74,7 +83,15 @@ public:
 
 	FNearbyTakeEvent OnTake;
 
-	static constexpr int32 MaxRows = 5;
+	/** "+4 more" was tapped: the next rows of the list, or from its end back to the first few. */
+	UFUNCTION()
+	void HandleMore();
+
+	/** Rows while the player moves about, and once "+4 more" is tapped: as many as stand clear of the buttons below. */
+	static constexpr int32 ClosedRows = 3;
+	static constexpr int32 MaxRows = 6;
+	/** The most the list ever holds, nearest first: three screenfuls, and picking up brings the rest nearer. */
+	static constexpr int32 MaxListed = MaxRows * 3;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -95,6 +112,8 @@ private:
 	void HandleRow3();
 	UFUNCTION()
 	void HandleRow4();
+	UFUNCTION()
+	void HandleRow5();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanel> Root;
@@ -102,8 +121,10 @@ private:
 	struct FRowWidgets
 	{
 		TWeakObjectPtr<UButton> Button;
-		TWeakObjectPtr<UBorder> Bar;
-		TWeakObjectPtr<UBorder> Tile;
+		/** Everything on the row's ground, which fades alone for an item of no use. */
+		TWeakObjectPtr<UWidget> Content;
+		TWeakObjectPtr<UBorder> Edge;
+		TWeakObjectPtr<UImage> Picture;
 		TWeakObjectPtr<UTextBlock> Glyph;
 		TWeakObjectPtr<UTextBlock> Name;
 		TWeakObjectPtr<UTextBlock> Count;
@@ -117,8 +138,21 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UVerticalBox> RowBox;
 
+	/** "+4 more" under the rows, "Show fewer" once the list is open; on a phone the whole line is a button. */
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> RowHeader;
+	TObjectPtr<UTextBlock> MoreText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> MoreArrow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> MoreButton;
+
+	/** The player opened the list. It closes by itself when they walk away or little is left. */
+	bool bListOpen = false;
+	/** Which screenful of the open list is up, and whether another follows it. */
+	int32 ListPage = 0;
+	bool bMoreFollow = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanelSlot> RowBoxSlot;
@@ -138,4 +172,5 @@ private:
 
 	bool bTouchLayout = false;
 	bool bLayoutChosen = false;
+	float ListOpacity = 1.f;
 };

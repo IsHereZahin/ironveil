@@ -1,17 +1,18 @@
 #include "UI/IronveilLoadingScreen.h"
 
 #include "Brushes/SlateColorBrush.h"
-#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Texture2D.h"
 #include "MoviePlayer.h"
 #include "Rendering/DrawElements.h"
 #include "UI/IronveilUIMotion.h"
+#include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SSafeZone.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/SLeafWidget.h"
@@ -22,8 +23,15 @@
 
 namespace
 {
-	constexpr float LoadingMargin = 96.f;
-	constexpr float LoadingPictureSize = 520.f;
+	constexpr float LoadingMargin = 72.f;
+	/** A band across the middle of the square map picture fills the screen's height from the right edge; its left part fades into the dark. */
+	constexpr float LoadingPictureWidth = 1620.f;
+	constexpr float LoadingPictureHeight = 1080.f;
+	constexpr float LoadingFadeWidth = 1240.f;
+	constexpr float LoadingTextWidth = 860.f;
+	/** Over a view of the place only its foot is darkened, for the words that stand there: the view is what the screen shows. */
+	constexpr float LoadingShadeHeight = 640.f;
+	constexpr float LoadingShadeOpacity = 0.88f;
 
 	/**
 	 * A hairline track with a bright segment sweeping along it: the load is under way, with no promise of when it ends
@@ -52,7 +60,7 @@ namespace
 			using namespace IronveilUIStyle;
 			const FVector2f Size = FVector2f(Geometry.GetLocalSize());
 			FSlateDrawElement::MakeBox(OutDrawElements, LayerId, Geometry.ToPaintGeometry(), &White, ESlateDrawEffect::None,
-				FLinearColor(1.f, 1.f, 1.f, 0.1f));
+				RuleColor);
 
 			// A segment a quarter of the track long crosses it every 1.4 s, easing in and out.
 			const float Phase = static_cast<float>(FMath::Fmod((FPlatformTime::Seconds() - StartSeconds) / 1.4, 1.0));
@@ -85,13 +93,31 @@ namespace
 		{
 			using namespace IronveilUIStyle;
 
-			Picture.Reset(Content.Picture);
-			if (Content.Picture)
+			View.Reset(Content.View);
+			Picture.Reset(Content.View ? nullptr : Content.Picture);
+			if (Content.View)
+			{
+				ViewBrush.SetResourceObject(Content.View);
+				// The size it was made at: in the editor a texture still being built says 32 by 32, and would come out square.
+				ViewBrush.ImageSize = FVector2D(Content.View->GetImportedSize());
+				ShadeBrush.SetResourceObject(UIronveilUIResources::GetTexture(EIronveilUITexture::VerticalFade));
+				ShadeBrush.ImageSize = FVector2D(4.f, LoadingShadeHeight);
+				ShadeBrush.TintColor = FSlateColor(BackdropColor.CopyWithNewOpacity(LoadingShadeOpacity));
+			}
+			else if (Content.Picture)
 			{
 				PictureBrush.SetResourceObject(Content.Picture);
-				PictureBrush.ImageSize = FVector2D(LoadingPictureSize);
+				PictureBrush.ImageSize = FVector2D(LoadingPictureWidth, LoadingPictureHeight);
+				const float Cut = 0.5f - 0.5f * LoadingPictureHeight / LoadingPictureWidth;
+				PictureBrush.SetUVRegion(FBox2f(FVector2f(0.f, Cut), FVector2f(1.f, 1.f - Cut)));
+				// Drawn dark: it sets the place, the words over it are what is read.
+				PictureBrush.TintColor = FSlateColor(FLinearColor(0.3f, 0.28f, 0.29f, 1.f));
+				FadeBrush.SetResourceObject(UIronveilUIResources::GetTexture(EIronveilUITexture::HorizontalFade));
+				FadeBrush.ImageSize = FVector2D(LoadingFadeWidth, 4.f);
+				FadeBrush.TintColor = FSlateColor(BackdropColor);
 			}
-			StartSeconds = FPlatformTime::Seconds();
+			const EVisibility ViewVisibility = View ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+			const EVisibility PictureVisibility = Picture ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
 
 			// One of the field tips, chosen once.
 			const FText Tips[] = {
@@ -103,13 +129,14 @@ namespace
 			};
 			const FText Tip = Tips[FMath::RandHelper(UE_ARRAY_COUNT(Tips))];
 
-			const FSlateFontInfo CaptionFont = GetFont(ETextStyle::Caption);
-			// The display size, not the wordmark's: a long place name has to fit beside the picture on a phone, whose
-			// safe zone pushes the text in from the edge.
+			// A long place name has to fit beside the picture on a phone, whose safe zone pushes the text in from the edge.
 			FSlateFontInfo NameFont = GetFont(ETextStyle::Display);
 			NameFont.Size = 72.f;
-			const FSlateFontInfo DetailFont = GetFont(ETextStyle::Label);
+			const FSlateFontInfo DetailFont = GetFont(ETextStyle::Heading);
 			const FSlateFontInfo BodyFont = GetFont(ETextStyle::Body);
+			const FSlateFontInfo MarkFont = UIronveilUIResources::GetFont(EIronveilFont::Icon, 34.f);
+			// The mark stands on open sky, the words on whatever the view has at its foot.
+			const FVector2D TextShadow(0.f, 2.f);
 
 			ChildSlot
 			[
@@ -119,60 +146,87 @@ namespace
 					SNew(SBorder)
 					.BorderImage(&Backdrop)
 				]
+				// Covers a screen of any shape: what does not fit is cut off, never squeezed or framed in black.
+				+ SOverlay::Slot()
+				[
+					SNew(SScaleBox)
+					.Stretch(EStretch::ScaleToFill)
+					.Visibility(ViewVisibility)
+					[
+						SNew(SImage)
+						.Image(&ViewBrush)
+					]
+				]
+				+ SOverlay::Slot()
+				.VAlign(VAlign_Bottom)
+				[
+					SNew(SBox)
+					.HeightOverride(LoadingShadeHeight)
+					.Visibility(ViewVisibility)
+					[
+						SNew(SImage)
+						.Image(&ShadeBrush)
+					]
+				]
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Right)
+				[
+					SNew(SBox)
+					.WidthOverride(LoadingPictureWidth)
+					.Visibility(PictureVisibility)
+					[
+						SNew(SImage)
+						.Image(&PictureBrush)
+					]
+				]
+				+ SOverlay::Slot()
+				.HAlign(HAlign_Right)
+				.Padding(FMargin(0.f, 0.f, LoadingPictureWidth - LoadingFadeWidth, 0.f))
+				[
+					SNew(SBox)
+					.WidthOverride(LoadingFadeWidth)
+					.Visibility(PictureVisibility)
+					[
+						SNew(SImage)
+						.Image(&FadeBrush)
+					]
+				]
 				+ SOverlay::Slot()
 				[
 					SNew(SSafeZone)
-					.Padding(FMargin(LoadingMargin, 72.f, LoadingMargin, 64.f))
+					.Padding(FMargin(LoadingMargin, LoadingMargin, LoadingMargin, 64.f))
 					[
 						SNew(SOverlay)
-						// The map, framed, on the right.
 						+ SOverlay::Slot()
-						.HAlign(HAlign_Right)
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(0.f, 0.f, 0.f, 40.f))
+						.HAlign(HAlign_Left)
+						.VAlign(VAlign_Top)
 						[
-							SNew(SBorder)
-							.BorderImage(&Frame)
-							.Padding(FMargin(6.f))
-							.Visibility(Content.Picture ? EVisibility::HitTestInvisible : EVisibility::Collapsed)
-							[
-								SNew(SBox)
-								.WidthOverride(LoadingPictureSize)
-								.HeightOverride(LoadingPictureSize)
-								[
-									SNew(SImage)
-									.Image(&PictureBrush)
-								]
-							]
+							SNew(STextBlock)
+							.Text(FText::AsCultureInvariant(FString(IronveilIcons::Wordmark)))
+							.Font(MarkFont)
+							.ColorAndOpacity(TextColor)
+							.ShadowOffset(TextShadow)
+							.ShadowColorAndOpacity(ShadowColor)
 						]
-						// The deployment: where to, how, and a tip; lower left.
+						// Where to, how, and a tip; lower left.
 						+ SOverlay::Slot()
 						.HAlign(HAlign_Left)
 						.VAlign(VAlign_Bottom)
-						.Padding(FMargin(0.f, 0.f, 0.f, 72.f))
+						.Padding(FMargin(0.f, 0.f, 0.f, 36.f))
 						[
 							SNew(SBox)
-							.MaxDesiredWidth(1100.f)
+							.MaxDesiredWidth(LoadingTextWidth)
 							[
 								SNew(SVerticalBox)
 								+ SVerticalBox::Slot()
 								.AutoHeight()
 								[
 									SNew(STextBlock)
-									.Text(LOCTEXT("DeployingTo", "Deploying to"))
-									.Font(CaptionFont)
-									.ColorAndOpacity(AccentColor)
-									.TransformPolicy(ETextTransformPolicy::ToUpper)
-								]
-								+ SVerticalBox::Slot()
-								.AutoHeight()
-								.Padding(FMargin(0.f, 6.f, 0.f, 0.f))
-								[
-									SNew(STextBlock)
 									.Text(Content.MapName)
 									.Font(NameFont)
 									.ColorAndOpacity(TextColor)
-									.TransformPolicy(ETextTransformPolicy::ToUpper)
+									.ShadowOffset(TextShadow)
+									.ShadowColorAndOpacity(ShadowColor)
 								]
 								+ SVerticalBox::Slot()
 								.AutoHeight()
@@ -181,59 +235,31 @@ namespace
 									SNew(STextBlock)
 									.Text(Content.Details)
 									.Font(DetailFont)
-									.ColorAndOpacity(MutedTextColor)
+									.ColorAndOpacity(TextColor)
+									.ShadowOffset(TextShadow)
+									.ShadowColorAndOpacity(ShadowColor)
 								]
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								.Padding(FMargin(2.f, 44.f, 0.f, 0.f))
+								.Padding(FMargin(2.f, 24.f, 0.f, 0.f))
 								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Top)
-									.Padding(FMargin(0.f, 2.f, 16.f, 0.f))
-									[
-										SNew(STextBlock)
-										.Text(LOCTEXT("TipLabel", "Tip"))
-										.Font(CaptionFont)
-										.ColorAndOpacity(AccentColor)
-										.TransformPolicy(ETextTransformPolicy::ToUpper)
-									]
-									+ SHorizontalBox::Slot()
-									.FillWidth(1.f)
-									[
-										SNew(STextBlock)
-										.Text(Tip)
-										.Font(BodyFont)
-										.ColorAndOpacity(TextColor)
-										.AutoWrapText(true)
-									]
+									SNew(STextBlock)
+									.Text(Tip)
+									.Font(BodyFont)
+									.ColorAndOpacity(View ? TextColor : MutedTextColor)
+									.ShadowOffset(TextShadow)
+									.ShadowColorAndOpacity(ShadowColor)
+									.AutoWrapText(true)
 								]
 							]
 						]
-						// The bar along the bottom, the status over its right end.
 						+ SOverlay::Slot()
 						.VAlign(VAlign_Bottom)
 						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							.HAlign(HAlign_Right)
-							.Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+							SNew(SBox)
+							.HeightOverride(3.f)
 							[
-								SNew(STextBlock)
-								.Text(this, &SIronveilLoadingScreen::GetStatusText)
-								.Font(CaptionFont)
-								.ColorAndOpacity(MutedTextColor)
-							]
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							[
-								SNew(SBox)
-								.HeightOverride(3.f)
-								[
-									SNew(SLoadingSweep)
-								]
+								SNew(SLoadingSweep)
 							]
 						]
 					]
@@ -242,25 +268,13 @@ namespace
 		}
 
 	private:
-		/** "LOADING", "LOADING .", ... a dot a third of a second. */
-		FText GetStatusText() const
-		{
-			static const FText Frames[] = {
-				LOCTEXT("Loading0", "LOADING"),
-				LOCTEXT("Loading1", "LOADING ."),
-				LOCTEXT("Loading2", "LOADING . ."),
-				LOCTEXT("Loading3", "LOADING . . ."),
-			};
-			const int32 Step = static_cast<int32>((FPlatformTime::Seconds() - StartSeconds) * 3.0) % UE_ARRAY_COUNT(Frames);
-			return Frames[Step];
-		}
-
+		TStrongObjectPtr<UTexture2D> View;
 		TStrongObjectPtr<UTexture2D> Picture;
+		FSlateBrush ViewBrush;
+		FSlateBrush ShadeBrush;
 		FSlateBrush PictureBrush;
+		FSlateBrush FadeBrush;
 		FSlateColorBrush Backdrop = FSlateColorBrush(IronveilUIStyle::BackdropColor);
-		FSlateRoundedBoxBrush Frame = FSlateRoundedBoxBrush(IronveilUIStyle::PanelColor, IronveilUIStyle::SmallCornerRadius,
-			IronveilUIStyle::Lighten(IronveilUIStyle::PanelRaisedColor, 0.22f), 1.f);
-		double StartSeconds = 0.0;
 	};
 }
 

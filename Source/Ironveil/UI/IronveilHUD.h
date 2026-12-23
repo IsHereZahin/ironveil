@@ -14,6 +14,7 @@ class AIronveilPlayerController;
 class AIronveilMapInfo;
 class AIronveilLootBox;
 class UBagScreenWidget;
+class UFont;
 class ULootBoxWidget;
 class ULootHUDWidget;
 class AIronveilItemPickup;
@@ -96,6 +97,7 @@ private:
 	FLobbyView GatherLobbyView() const;
 	/** Standalone players and listen-server hosts run the match; the clients of a server do not. */
 	bool CanRequestRestart() const;
+	bool IsScoreboardShown() const;
 	void UpdateScoreboard(float DeltaSeconds);
 	void UpdateOverlay();
 	void ShowResults();
@@ -137,6 +139,8 @@ private:
 	 * any range. Free-for-all has no teammates. Drawn on the canvas, under the widgets.
 	 */
 	void DrawTeammateMarkers();
+	/** The rest of the viewer's team for the squad panel: those who need help first, then the ones up, then the fallen. */
+	void GatherMates(TArray<FIronveilMateView>& OutMates) const;
 	/** While the local player aims a grenade: the path it would fly, and a ring the size of its blast where it lands. */
 	void DrawThrowArc();
 
@@ -191,8 +195,14 @@ private:
 	/** The local player's own elimination this match: the death card, the spectate line and the results' time survived. */
 	TOptional<FIronveilDeathCardView> OwnDeath;
 	FText OwnDeathLine;
+	/** Canvas text draws nothing without a font object, even when the font it draws with is given as a Slate font. */
+	UPROPERTY(Transient)
+	TObjectPtr<UFont> CanvasFont;
 	/** This match's rewards, added to the saved profile once (one HUD a match: a restart travels to a new one). */
 	TOptional<FMatchRewardsView> GrantedRewards;
+	/** This match's hits, for the results: a HUD lives as long as its match (a restart travels). */
+	float DamageDealt = 0.f;
+	int32 HeadshotHits = 0;
 	/** When the results opened (real seconds), so the grant waits a moment, never long, for a late placement. */
 	double ResultsOpenedAt = 0.0;
 	/** For the damage-direction arc. */
@@ -205,4 +215,7 @@ private:
 	bool bScoreboardHeld = false;
 	bool bScoreboardToggled = false;
 	float ScoreboardRefreshTimeLeft = 0.f;
+	/** The Nearby list steps back for this much longer after a shot. */
+	float ShotQuietLeft = 0.f;
+	int32 LastMagazineAmmo = 0;
 };

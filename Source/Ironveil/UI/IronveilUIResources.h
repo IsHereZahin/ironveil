@@ -5,16 +5,24 @@
 #include "Subsystems/EngineSubsystem.h"
 #include "IronveilUIResources.generated.h"
 
+class UItemDefinition;
 class UTexture2D;
 struct FCompositeFont;
 
 enum class EIronveilFont : uint8
 {
-	DisplaySemiBold,
-	DisplayBold,
+	/** Barlow: names, titles, buttons and sentences. */
 	Body,
 	BodyMedium,
 	BodySemiBold,
+	/** Barlow Semi Condensed: captions and labels in narrow places. */
+	NarrowMedium,
+	NarrowSemiBold,
+	/** Ironveil Figures: numbers, every digit the same width so a counter does not jitter; words fall to Barlow Semi Condensed. */
+	FiguresMedium,
+	FiguresSemiBold,
+	FiguresBold,
+	/** GameIcons: the line icons and the wordmark's letters. */
 	Icon
 };
 
@@ -24,37 +32,45 @@ enum class EIronveilUITexture : uint8
 	SoftDisc,
 	Ring,
 	Glow,
+	/** A round shade with a full middle and a soft rim, under an icon that has no outline of its own. */
+	SoftShade,
 	RadialVignette,
 	HorizontalFade,
 	VerticalFade,
 	SpinnerArc,
 	DamageArc,
-	/** Touch button: a translucent dark disc with a thin bright rim. */
+	/** Touch button: an octagon drawn as one fine line over a breath of shade, so the scene shows through it. */
 	TouchDisc,
-	/** The same, held down: brighter fill and rim. */
+	/** The same, held down: filled white and its line at full strength. */
 	TouchDiscPressed,
+	/** The fire button's size of TouchDisc: the line stays as fine on a button twice as wide. */
+	TouchDiscLarge,
+	/** The toggle's or the fire button's coloured line, laid over TouchDisc or TouchDiscLarge. */
+	RingLarge,
 	TouchStickBase,
 	TouchStickThumb,
 	/** A scope seen from behind: clear lens with a duplex reticle, black all around it. */
 	ScopeLens,
 	/** A red-dot sight's glowing dot. */
 	RedDot,
-	// Nine-slice panels and buttons (drawn as boxes, corners kept): a top-lit gradient, a bright top edge, a fine
-	// outline and two cut corners (top left, bottom right), the octagon controls' tactical language.
-	PanelGlass,
-	PanelGlassRaised,
-	ButtonPrimary,
-	ButtonPrimaryPressed,
-	ButtonSecondary,
-	ButtonSecondaryPressed,
+	/** The red-dot sight itself from behind, on the weapon's rail (IronveilSightArt says how large it is drawn). */
+	RedDotSight,
+	/** A nine-slice frame: a hairline with softened corners round a much fainter fill, one tint for both (MakeFrameBrush). */
+	Frame,
 	Count
 };
 
+/** EIronveilUITexture::RedDotSight in layout units: its size, and how far under its top edge the dot stands. */
+namespace IronveilSightArt
+{
+	constexpr float Width = 440.f;
+	constexpr float Height = 770.f;
+	constexpr float DotFromTop = 220.f;
+}
+
 /**
- * Icon glyphs, drawn with EIronveilFont::Icon. Two fonts share it:
- * - game actions and weapons (U+F300 up) are game-icons.net drawings built into Content/UI/Fonts/GameIcons.ttf by
- *   Tools/BuildGameIconFont.py; their codepoints are listed in GameIcons.codepoints;
- * - everything else (menus, system buttons) is Material Icons; codepoints in MaterialIcons-Regular.codepoints.
+ * Icon glyphs, drawn with EIronveilFont::Icon: one line-icon family and the weapons' silhouettes, all drawn by
+ * Tools/BuildGameIconFont.py into Content/UI/Fonts/GameIcons.ttf (its codepoints are listed in GameIcons.codepoints).
  */
 namespace IronveilIcons
 {
@@ -98,37 +114,60 @@ namespace IronveilIcons
 	inline constexpr TCHAR Magazine = 0xF336;    // a curved magazine
 	inline constexpr TCHAR Stock = 0xF337;       // a buttstock
 
+	/** Weapons are wide silhouettes that fill only a band of their square glyph: they are drawn larger than a pictogram. */
+	constexpr bool IsWeapon(TCHAR Glyph)
+	{
+		return Glyph == Rifle || Glyph == Pistol || Glyph == SMG || Glyph == Shotgun || Glyph == DMR || Glyph == Sniper;
+	}
+
 	/** A weapon's silhouette for the HUD (FWeaponPresentation::HudIcon); the rifle for one it does not know. */
 	TCHAR ForWeapon(FName HudIcon);
 
-	// Menus and system buttons (Material Icons).
-	inline constexpr TCHAR Aim = 0xE3B4;         // center_focus_strong
-	inline constexpr TCHAR Pause = 0xE034;       // pause
-	inline constexpr TCHAR Play = 0xE037;        // play_arrow
-	inline constexpr TCHAR Replay = 0xE042;      // replay
-	inline constexpr TCHAR Home = 0xE88A;        // home
-	inline constexpr TCHAR Power = 0xE8AC;       // power_settings_new
-	inline constexpr TCHAR Group = 0xE7EF;       // group
-	inline constexpr TCHAR Person = 0xE7FD;      // person
-	inline constexpr TCHAR Trophy = 0xEA23;      // emoji_events
-	inline constexpr TCHAR Medal = 0xEA3F;       // military_tech
-	inline constexpr TCHAR Hourglass = 0xEA5B;   // hourglass_top
-	inline constexpr TCHAR Touch = 0xE913;       // touch_app
-	inline constexpr TCHAR Mouse = 0xE323;       // mouse
-	inline constexpr TCHAR Keyboard = 0xE312;    // keyboard
-	inline constexpr TCHAR Leaderboard = 0xF20C; // leaderboard
-	inline constexpr TCHAR Spectate = 0xE8F4;    // visibility
-	inline constexpr TCHAR Timer = 0xE425;       // timer
-	inline constexpr TCHAR Previous = 0xE5CB;    // chevron_left
-	inline constexpr TCHAR Next = 0xE5CC;        // chevron_right
-	inline constexpr TCHAR Flag = 0xE153;        // flag
-	inline constexpr TCHAR ZoomIn = 0xE8FF;      // zoom_in
-	inline constexpr TCHAR Settings = 0xE8B8;    // settings
-	inline constexpr TCHAR SprintLock = 0xE897;  // lock
-	inline constexpr TCHAR ArrowUp = 0xE5C7;     // arrow_drop_up
-	inline constexpr TCHAR ArrowDown = 0xE5C5;   // arrow_drop_down
-	inline constexpr TCHAR ArrowLeft = 0xE5DE;   // arrow_left
-	inline constexpr TCHAR ArrowRight = 0xE5DF;  // arrow_right
+	// Menus and system buttons.
+	inline constexpr TCHAR Pause = 0xF338;       // two bars
+	inline constexpr TCHAR Play = 0xF339;        // a triangle
+	inline constexpr TCHAR Replay = 0xF33A;      // an arrow turning back
+	inline constexpr TCHAR Home = 0xF33B;        // a house
+	inline constexpr TCHAR Power = 0xF33C;       // the power mark
+	inline constexpr TCHAR Group = 0xF33D;       // three people
+	inline constexpr TCHAR Person = 0xF33E;      // one person
+	inline constexpr TCHAR Trophy = 0xF33F;      // a cup
+	inline constexpr TCHAR Medal = 0xF340;       // a medal on its ribbon
+	inline constexpr TCHAR Hourglass = 0xF341;   // an hourglass
+	inline constexpr TCHAR Touch = 0xF342;       // a fingertip tapping
+	inline constexpr TCHAR Mouse = 0xF343;       // a mouse
+	inline constexpr TCHAR Keyboard = 0xF344;    // a keyboard
+	inline constexpr TCHAR Leaderboard = 0xF345; // three steps
+	inline constexpr TCHAR Spectate = 0xF346;    // an eye
+	inline constexpr TCHAR Timer = 0xF347;       // a stopwatch
+	inline constexpr TCHAR Previous = 0xF348;    // a chevron, left
+	inline constexpr TCHAR Next = 0xF349;        // a chevron, right
+	inline constexpr TCHAR Flag = 0xF34A;        // a flag
+	inline constexpr TCHAR ZoomIn = 0xF34B;      // a magnifier with a plus
+	inline constexpr TCHAR Settings = 0xF34C;    // three sliders
+	inline constexpr TCHAR SprintLock = 0xF34D;  // a padlock
+	inline constexpr TCHAR ArrowUp = 0xF34E;     // solid pointers
+	inline constexpr TCHAR ArrowDown = 0xF34F;
+	inline constexpr TCHAR ArrowLeft = 0xF350;
+	inline constexpr TCHAR ArrowRight = 0xF351;
+	inline constexpr TCHAR Add = 0xF352;         // a plus
+	inline constexpr TCHAR Close = 0xF353;       // a cross
+	inline constexpr TCHAR Check = 0xF354;       // a tick
+	inline constexpr TCHAR Leave = 0xF355;       // a door and an arrow out of it
+	inline constexpr TCHAR Distance = 0xF356;    // a ruler
+	inline constexpr TCHAR World = 0xF357;       // a mountain: the world itself, for falls
+	inline constexpr TCHAR Map = 0xF358;         // a folded map
+	inline constexpr TCHAR Heading = 0xF359;     // a blade pointing the way you face, for the maps
+	inline constexpr TCHAR Pin = 0xF35A;         // a place
+	inline constexpr TCHAR KnockedDown = 0xF35B; // a figure on the ground, leaning on one hand
+	inline constexpr TCHAR Bolt = 0xF35C;        // a lightning bolt
+	inline constexpr TCHAR Revive = 0xF35D;      // the health heart with a plus: a teammate on the ground needs you
+	inline constexpr TCHAR Sound = 0xF35E;       // a speaker
+	inline constexpr TCHAR Display = 0xF35F;     // a screen
+	inline constexpr TCHAR Layout = 0xF360;      // a control between the screen's corners
+
+	/** The wordmark: IRONVEIL in the font's own letters. */
+	inline const TCHAR Wordmark[] = { 0xF3E0, 0xF3E1, 0xF3E2, 0xF3E3, 0xF3E4, 0xF3E5, 0xF3E0, 0xF3E6, 0 };
 }
 
 /**
@@ -152,6 +191,14 @@ public:
 	/** Null only where the subsystem does not exist (dedicated servers, commandlets). */
 	static UTexture2D* GetTexture(EIronveilUITexture Texture);
 
+	/** Where the item pictures are (IronveilItemPresentation::GetPicturePath). */
+	static constexpr const TCHAR* ItemPictureFolder = TEXT("/Game/Items/Pictures");
+	/**
+	 * An item's picture. Asking for one the first time starts loading it in the background, so a list never waits for the
+	 * disk in the middle of a match: null until it is in, and always when the item has none. Draw the pictogram then.
+	 */
+	static UTexture2D* GetItemPicture(const UItemDefinition& Item);
+
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void Deinitialize() override;
 
@@ -164,8 +211,13 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTexture2D>> Textures;
 
-	TSharedPtr<const FCompositeFont> DisplayFamily;
+	/** By item; an entry is null until its picture has loaded, and stays so when there is none. */
+	UPROPERTY(Transient)
+	TMap<TObjectPtr<UClass>, TObjectPtr<UTexture2D>> ItemPictures;
+
 	TSharedPtr<const FCompositeFont> BodyFamily;
+	TSharedPtr<const FCompositeFont> NarrowFamily;
+	TSharedPtr<const FCompositeFont> FiguresFamily;
 	TSharedPtr<const FCompositeFont> IconFamily;
 	bool bFontsLoaded = false;
 };
@@ -193,12 +245,4 @@ namespace IronveilIcons
 	inline constexpr TCHAR Invite = 0xF324;      // a person with a plus
 	inline constexpr TCHAR Chat = 0xF325;        // a speech bubble
 	inline constexpr TCHAR Manual = 0xF326;      // a field manual
-
-	// Menus (Material Icons).
-	inline constexpr TCHAR Add = 0xE145;         // add
-	inline constexpr TCHAR Close = 0xE5CD;       // close
-	inline constexpr TCHAR Check = 0xE5CA;       // check
-	inline constexpr TCHAR Leave = 0xE879;       // exit_to_app
-	inline constexpr TCHAR Distance = 0xE41C;    // straighten (a ruler)
-	inline constexpr TCHAR World = 0xE564;       // terrain (a mountain): the world itself, for falls
 }

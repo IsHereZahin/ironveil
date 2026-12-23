@@ -15,8 +15,6 @@ struct FIronveilDeathCardView
 	/** The eliminator's name, or what ended the player when nobody did ("Fall Damage", "You're Out"). */
 	FText Headline;
 	bool bHeadshot = false;
-	/** CauseName names a weapon or a throwable (the cell reads "Weapon"), not a cause such as a fall ("Cause"). */
-	bool bWeapon = false;
 	/** The weapon's or throwable's silhouette, or the cause's pictogram (the world for a fall); 0 draws the skull. */
 	TCHAR CauseGlyph = 0;
 	FText CauseName;
@@ -26,8 +24,8 @@ struct FIronveilDeathCardView
 };
 
 /**
- * The death summary under the compass: "Eliminated by" and the placement, the eliminator's name with a Headshot chip,
- * then three cells (the weapon or cause, the distance and the time survived). It drops in, holds and fades by itself.
+ * The death summary under the compass, straight on the scene: "Eliminated by" and the eliminator's name, what did it
+ * and from how far, and where the player finished after how long. It drops in, holds and fades by itself.
  * The HUD widget advances it every frame and passes the placement, which can replicate after the death report.
  */
 UCLASS()
@@ -39,13 +37,16 @@ public:
 	/** Builds the card, collapsed; call once, before it is added. */
 	void Setup();
 	void Show(const FIronveilDeathCardView& View);
+	bool IsShowing() const { return bShowing; }
 	/** Placement 0 hides the placement (teams are placed when the match ends). */
 	void Advance(float DeltaSeconds, int32 Placement, int32 PlacementOf);
 
 private:
-	/** A caption (with an optional leading icon, 0 for none) over Value. */
-	UWidget* BuildCell(TCHAR CaptionIcon, const FText& Caption, UWidget* Value, UTextBlock** OutCaption = nullptr);
 	void ShowPlacement(int32 Placement, int32 PlacementOf);
+
+	/** Nobody to name: the place takes the headline once it is known, and this stands there until then. */
+	bool bPlacementLeads = false;
+	FText HeadlineWithoutPlace;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Body;
@@ -54,38 +55,24 @@ private:
 	TObjectPtr<UTextBlock> HeaderText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> PlacementGroup;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> PlacementText;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> PlacementOfText;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> NameText;
 
+	/** What did it; hidden when nothing is known. */
 	UPROPERTY(Transient)
-	TObjectPtr<UWidget> HeadshotChip;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> CauseCaption;
+	TObjectPtr<UWidget> CauseRow;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CauseIcon;
 
+	/** "M4 · 84 m · Headshot". */
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CauseText;
 
+	/** "Placed #7 of 16 · Survived 3:12". */
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> DistanceText;
+	TObjectPtr<UTextBlock> FinishText;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> DistanceUnit;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> SurvivedText;
-
+	int32 SurvivedSeconds = 0;
 	float Elapsed = 0.f;
 	int32 ShownPlacement = INDEX_NONE;
 	int32 ShownPlacementOf = INDEX_NONE;

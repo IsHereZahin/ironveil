@@ -38,63 +38,60 @@
 
 namespace
 {
-	// The layout, after the user's reference (Local/Design/Reference_Controls_and_Gun_UI.png). Anchors are fractions of
-	// the safe area; sizes are layout units, which are pixels on a 1080-tall screen and are scaled to any other by the
+	// The layout: every control where a shooter's thumbs already look for it. Anchors are fractions of the safe area; sizes are layout units, which are pixels on a 1080-tall screen and are scaled to any other by the
 	// UI's DPI rule. Checked for overlaps on a 20:9 phone screen (2400 x 1080).
 	struct FTouchSpot
 	{
 		FVector2D Anchor;
 		float Diameter;
 	};
-	const FTouchSpot TouchFireSpot{ FVector2D(0.86f, 0.655f), 230.f };
-	const FTouchSpot TouchLeftFireSpot{ FVector2D(0.085f, 0.40f), 150.f };
-	// The right-hand column: sprint, scope, jump. Crouch and prone along the bottom.
-	const FTouchSpot TouchSprintSpot{ FVector2D(0.962f, 0.365f), 96.f };
-	const FTouchSpot TouchScopeSpot{ FVector2D(0.948f, 0.53f), 120.f };
-	const FTouchSpot TouchJumpSpot{ FVector2D(0.952f, 0.70f), 116.f };
-	const FTouchSpot TouchCrouchSpot{ FVector2D(0.848f, 0.885f), 116.f };
-	const FTouchSpot TouchProneSpot{ FVector2D(0.94f, 0.885f), 116.f };
-	const FTouchSpot TouchZoomSpot{ FVector2D(0.86f, 0.40f), 96.f };
-	const FTouchSpot TouchReloadSpot{ FVector2D(0.762f, 0.86f), 100.f };
-	const FTouchSpot TouchHealSpot{ FVector2D(0.765f, 0.63f), 100.f };
-	const FTouchSpot TouchPickUpSpot{ FVector2D(0.66f, 0.60f), 112.f };
-	const FTouchSpot TouchBackpackSpot{ FVector2D(0.048f, 0.87f), 100.f };
 	const FTouchSpot TouchSettingsSpot{ FVector2D(0.885f, 0.075f), 76.f };
 	const FTouchSpot TouchScoreboardSpot{ FVector2D(0.927f, 0.075f), 76.f };
 	const FTouchSpot TouchMenuSpot{ FVector2D(0.969f, 0.075f), 76.f };
-	// With a minimap in the corner (the reference layout) the same three stand in a column beside it.
-	const FVector2D TouchSettingsBesideMap(0.835f, 0.06f);
-	const FVector2D TouchScoreboardBesideMap(0.835f, 0.135f);
-	const FVector2D TouchMenuBesideMap(0.835f, 0.21f);
-	const FVector2D TouchStickAnchor(0.14f, 0.73f);
-	constexpr float TouchStickBaseDiameter = 290.f;
+	/** With a minimap in the corner the same three stand in a column beside it, spread over its height. */
+	constexpr float TouchBesideMapGap = 12.f;
 	/** Leave Match, in the bottom-left corner the stick and the bag leave free once the player is out. */
 	constexpr float TouchLeaveButtonWidth = 240.f;
 	const FVector2D TouchLeaveButtonInset(40.f, -40.f);
 
-	// The weapon bar at the bottom centre: two weapon cards and the grenade slot in a row, the health strip under them.
-	const FVector2D TouchWeaponBarAnchor(0.5f, 0.855f);
-	const FVector2D TouchCardSize(330.f, 96.f);
-	const FVector2D TouchGrenadeSlotSize(104.f, 96.f);
-	constexpr float TouchWeaponBarGap = 10.f;
-	const FVector2D TouchVitalsAnchor(0.5f, 0.935f);
-	constexpr float TouchVitalsBarWidth = 470.f;
-	/** Health is the most-read number in a fight: a solid bar and a large figure, not a hairline. */
-	constexpr float TouchHealthBarHeight = 12.f;
-	constexpr float TouchHealthNumberWidth = 58.f;
-	constexpr float TouchGearChipHeight = 34.f;
-	/** Health this low turns the strip's number and bar red. */
+	// Along the bottom, on one line: health to the left of the player's own figure and the weapons to the right of it.
+	// The camera stands behind the right shoulder, so the figure is left of the middle and nothing is drawn over it.
+	constexpr float TouchBottomInset = 46.f;
+	/** Where each block starts, from the middle of the screen. */
+	constexpr float TouchVitalsRight = -286.f;
+	constexpr float TouchWeaponBarLeft = -46.f;
+	const FVector2D TouchCardSize(280.f, 96.f);
+	constexpr float TouchWeaponBarGap = 26.f;
+	constexpr float TouchHealthBarWidth = 330.f;
+	constexpr float TouchHealthBarHeight = 6.f;
+	constexpr float TouchHealingBarHeight = 3.f;
+	/** Room for "100", so the bar never shifts as the number shrinks. */
+	constexpr float TouchHealthNumberWidth = 54.f;
+	constexpr float TouchGearChipHeight = 36.f;
+	/** Health this low turns the strip's heart and bar red. */
 	constexpr float TouchLowHealthFraction = 0.3f;
 	/** An empty slot's icon and frame, dimmed. */
-	constexpr float TouchEmptySlotOpacity = 0.4f;
+	constexpr float TouchEmptySlotOpacity = 0.35f;
 
 	/** Icons fill this much of a button; font sizes are points, three quarters of a layout unit. */
 	constexpr float TouchIconFraction = 0.5f;
+	/** The fire buttons are mostly empty disc: what they are is plain from their size. */
+	constexpr float TouchLargeIconFraction = 0.36f;
+	/** From this size a button's line comes from the larger art, so it stays as fine as on the others. */
+	constexpr float TouchLargeDiameter = 140.f;
 	constexpr float TouchPointsPerUnit = 0.75f;
-	constexpr float TouchPressedScale = 0.9f;
-	constexpr float TouchPressSpeed = 30.f;
+	/** Down, or back up, in about 80 ms. The press itself is sent the moment the finger lands. */
+	constexpr float TouchPressedScale = 0.94f;
+	constexpr float TouchPressSpeed = 38.f;
 	/** A finger landing just outside the drawn disc still counts. */
 	constexpr float TouchHitSlop = 1.12f;
+	/** Under the settings, scoreboard and menu icons, which have no outline. */
+	const FLinearColor BareShadeColor(0.f, 0.f, 0.f, 0.5f);
+	constexpr float TouchBadgeSize = 18.f;
+	/** The stick's line at rest, against full strength under a thumb. */
+	constexpr float TouchStickRestOpacity = 0.8f;
+	/** The spectator's arrows, from the middle of the screen: close beside the 560-wide panel whatever the screen's shape. */
+	constexpr float TouchInspectFromMiddle = 346.f;
 	/** How far above the base (in base radii) the finger must go to arm the sprint lock. */
 	constexpr float TouchLockArmDistance = 0.45f;
 	/** The lock marker appears once the stick is pushed this far forward. */
@@ -130,6 +127,61 @@ namespace
 bool IronveilTouchControls::ShouldShow()
 {
 	return SVirtualJoystick::ShouldDisplayTouchInterface();
+}
+
+IronveilTouchControls::FSpot IronveilTouchControls::GetSpot(EIronveilTouchSpot Spot)
+{
+	switch (Spot)
+	{
+	case EIronveilTouchSpot::Stick: return { FVector2D(0.14f, 0.73f), 290.f, 0 };
+	case EIronveilTouchSpot::Fire: return { FVector2D(0.86f, 0.655f), 230.f, IronveilIcons::Fire };
+	case EIronveilTouchSpot::LeftFire: return { FVector2D(0.085f, 0.40f), 150.f, IronveilIcons::Fire };
+	// The right-hand column: sprint, scope, jump. Crouch and prone along the bottom.
+	case EIronveilTouchSpot::Sprint: return { FVector2D(0.962f, 0.365f), 96.f, IronveilIcons::Sprint };
+	case EIronveilTouchSpot::Scope: return { FVector2D(0.948f, 0.53f), 120.f, IronveilIcons::Scope };
+	case EIronveilTouchSpot::Jump: return { FVector2D(0.952f, 0.70f), 116.f, IronveilIcons::Jump };
+	case EIronveilTouchSpot::Crouch: return { FVector2D(0.848f, 0.885f), 116.f, IronveilIcons::Crouch };
+	case EIronveilTouchSpot::Prone: return { FVector2D(0.94f, 0.885f), 116.f, IronveilIcons::Prone };
+	case EIronveilTouchSpot::Zoom: return { FVector2D(0.86f, 0.40f), 96.f, IronveilIcons::ZoomIn };
+	// The medkit, the grenade and reload stand together, the ones used between shots.
+	case EIronveilTouchSpot::Reload: return { FVector2D(0.762f, 0.86f), 100.f, IronveilIcons::Reload };
+	case EIronveilTouchSpot::Heal: return { FVector2D(0.765f, 0.63f), 100.f, IronveilIcons::Medkit };
+	case EIronveilTouchSpot::Grenade: return { FVector2D(0.7635f, 0.745f), 100.f, IronveilIcons::Grenade };
+	case EIronveilTouchSpot::PickUp: return { FVector2D(0.66f, 0.60f), 112.f, IronveilIcons::PickUp };
+	case EIronveilTouchSpot::Backpack: return { FVector2D(0.048f, 0.87f), 100.f, IronveilIcons::Backpack };
+	default: return FSpot();
+	}
+}
+
+FVector2D IronveilTouchControls::GetSpotAnchor(const FIronveilInterfaceChoices& Settings, EIronveilTouchSpot Spot)
+{
+	const FVector2D* Moved = Settings.ControlSpots.Find(static_cast<uint8>(Spot));
+	return Moved ? *Moved : GetSpot(Spot).Anchor;
+}
+
+void IronveilTouchControls::AddFixedOutlines(UWidgetTree* Tree, UCanvasPanel* Canvas)
+{
+	using namespace IronveilUIStyle;
+
+	const auto AddOutline = [Tree, Canvas](const FText& Name, const FVector2D& Size, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
+	{
+		UOverlay* Outline = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+		UBorder* Frame = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Frame->SetBrush(MakeFrameBrush(FaintTextColor));
+		UOverlaySlot* FrameSlot = Outline->AddChildToOverlay(Frame);
+		FrameSlot->SetHorizontalAlignment(HAlign_Fill);
+		FrameSlot->SetVerticalAlignment(VAlign_Fill);
+		AddCentredToOverlay(Outline, MakeText(Tree, Name, ETextStyle::Label, MutedTextColor));
+		Outline->SetVisibility(ESlateVisibility::HitTestInvisible);
+		AddToCanvas(Canvas, MakeTouchSized(Tree, Outline, Size), Anchors, Alignment, Position);
+	};
+	// The minimap with the three system buttons beside it.
+	AddOutline(LOCTEXT("OutlineMap", "Minimap"), FVector2D(UMapHUDWidget::MinimapSize + TouchBesideMapGap + TouchSettingsSpot.Diameter, UMapHUDWidget::MinimapSize),
+		FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-UMapHUDWidget::MinimapOffset.X, UMapHUDWidget::MinimapOffset.Y));
+	AddOutline(LOCTEXT("OutlineHealth", "Health"), FVector2D(TouchHealthBarWidth, TouchGearChipHeight + TouchHealthBarHeight * 2.f + 8.f),
+		FAnchors(0.5f, 1.f), FVector2D(1.f, 1.f), FVector2D(TouchVitalsRight, -TouchBottomInset));
+	AddOutline(LOCTEXT("OutlineWeapons", "Weapons"), FVector2D(TouchCardSize.X * (1.f + UWeaponCardWidget::CarriedWidthShare) + TouchWeaponBarGap, TouchCardSize.Y),
+		FAnchors(0.5f, 1.f), FVector2D(0.f, 1.f), FVector2D(TouchWeaponBarLeft, -TouchBottomInset));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -203,41 +255,41 @@ void UTouchButtonWidget::Setup(TCHAR Icon, float InDiameter, bool bWithCaption)
 {
 	using namespace IronveilUIStyle;
 
+	BaseDiameter = InDiameter;
 	Diameter = InDiameter;
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	WidgetTree->RootWidget = Column;
 
 	UOverlay* Stack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	Disc = MakeImage(WidgetTree, EIronveilUITexture::TouchDisc, FVector2D(Diameter));
+	const bool bLarge = IsLarge();
+	Disc = MakeImage(WidgetTree, bLarge ? EIronveilUITexture::TouchDiscLarge : EIronveilUITexture::TouchDisc, FVector2D(Diameter));
 	AddCentredToOverlay(Stack, Disc);
-	ToggleRing = MakeImage(WidgetTree, EIronveilUITexture::Ring, FVector2D(Diameter), AccentColor);
+	ToggleRing = MakeImage(WidgetTree, bLarge ? EIronveilUITexture::RingLarge : EIronveilUITexture::Ring, FVector2D(Diameter), AccentColor);
 	AddCentredToOverlay(Stack, ToggleRing);
 	ToggleRing->SetVisibility(ESlateVisibility::Collapsed);
 	if (Icon != 0)
 	{
-		IconText = MakeIcon(WidgetTree, Icon, Diameter * TouchIconFraction * TouchPointsPerUnit, TextColor);
-		// A soft shadow under the white pictogram keeps it crisp over bright sky and sand.
-		IconText->SetShadowOffset(FVector2D(0.f, 2.f));
-		IconText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.55f));
+		IconText = MakeHudIcon(WidgetTree, Icon, Diameter * (bLarge ? TouchLargeIconFraction : TouchIconFraction) * TouchPointsPerUnit);
 		AddCentredToOverlay(Stack, IconText);
 	}
 	else
 	{
-		LabelText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading, TextColor);
+		LabelText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
 		AddCentredToOverlay(Stack, LabelText);
 	}
 
-	// A count in an accent pill at the top right (medkits carried).
-	UBorder* BadgePill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	BadgePill->SetBrush(MakeRoundedBrush(AccentColor, 0.f));
-	BadgePill->SetPadding(FMargin(8.f, 0.f, 8.f, 0.f));
-	BadgeText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, OnAccentColor);
-	BadgePill->SetContent(BadgeText);
-	UOverlaySlot* BadgeSlot = Stack->AddChildToOverlay(BadgePill);
+	// A count at the lower right (healing items carried), standing on the disc's edge.
+	BadgeText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	FSlateFontInfo BadgeFont = GetFont(ETextStyle::NumberSmall);
+	BadgeFont.Size = TouchBadgeSize;
+	BadgeText->SetFont(BadgeFont);
+	ApplyHudEdge(BadgeText);
+	UOverlaySlot* BadgeSlot = Stack->AddChildToOverlay(BadgeText);
 	BadgeSlot->SetHorizontalAlignment(HAlign_Right);
-	BadgeSlot->SetVerticalAlignment(VAlign_Top);
-	Badge = BadgePill;
-	BadgePill->SetVisibility(ESlateVisibility::Collapsed);
+	BadgeSlot->SetVerticalAlignment(VAlign_Bottom);
+	BadgeSlot->SetPadding(FMargin(0.f, 0.f, Diameter * 0.12f, Diameter * 0.02f));
+	Badge = BadgeText;
+	BadgeText->SetVisibility(ESlateVisibility::Collapsed);
 
 	USizeBox* SizedStack = MakeTouchSized(WidgetTree, Stack, FVector2D(Diameter));
 	SizedStack->SetRenderTransformPivot(FVector2D(0.5f));
@@ -246,9 +298,7 @@ void UTouchButtonWidget::Setup(TCHAR Icon, float InDiameter, bool bWithCaption)
 
 	if (bWithCaption)
 	{
-		CaptionText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, TextColor);
-		CaptionText->SetShadowOffset(FVector2D(1.f));
-		CaptionText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.8f));
+		CaptionText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
 		UVerticalBoxSlot* CaptionSlot = Column->AddChildToVerticalBox(CaptionText);
 		CaptionSlot->SetHorizontalAlignment(HAlign_Center);
 		CaptionSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
@@ -257,6 +307,31 @@ void UTouchButtonWidget::Setup(TCHAR Icon, float InDiameter, bool bWithCaption)
 	// The widget itself takes the touches; nothing inside it does.
 	Column->SetVisibility(ESlateVisibility::HitTestInvisible);
 	SetVisibility(ESlateVisibility::Visible);
+}
+
+bool UTouchButtonWidget::IsLarge() const
+{
+	return BaseDiameter >= TouchLargeDiameter;
+}
+
+void UTouchButtonWidget::SetSizeFactor(float Factor)
+{
+	// Rebuilt at its new size rather than scaled as a picture, so the lines and the icon stay sharp.
+	Diameter = BaseDiameter * Factor;
+	Disc->SetDesiredSizeOverride(FVector2D(Diameter));
+	ToggleRing->SetDesiredSizeOverride(FVector2D(Diameter));
+	DiscStack->SetWidthOverride(Diameter);
+	DiscStack->SetHeightOverride(Diameter);
+	if (IconText)
+	{
+		FSlateFontInfo IconFont = IconText->GetFont();
+		IconFont.Size = Diameter * (IsLarge() ? TouchLargeIconFraction : TouchIconFraction) * TouchPointsPerUnit;
+		IconText->SetFont(IconFont);
+	}
+	if (UOverlaySlot* BadgeSlot = Badge ? Cast<UOverlaySlot>(Badge->Slot) : nullptr)
+	{
+		BadgeSlot->SetPadding(FMargin(0.f, 0.f, Diameter * 0.12f, Diameter * 0.02f));
+	}
 }
 
 void UTouchButtonWidget::SetLabel(const FText& Label)
@@ -367,6 +442,21 @@ void UTouchButtonWidget::SetPrimary(bool bInPrimary)
 	ApplyLook();
 }
 
+void UTouchButtonWidget::SetBare()
+{
+	bBare = true;
+	ApplyLook();
+}
+
+void UTouchButtonWidget::SetWarning(bool bInWarning)
+{
+	if (bInWarning != bWarning)
+	{
+		bWarning = bInWarning;
+		ApplyLook();
+	}
+}
+
 void UTouchButtonWidget::ApplyLook()
 {
 	using namespace IronveilUIStyle;
@@ -374,12 +464,22 @@ void UTouchButtonWidget::ApplyLook()
 	if (Disc)
 	{
 		// The brush keeps its size; only the art changes.
-		Disc->SetBrushFromTexture(UIronveilUIResources::GetTexture(IsHeld() ? EIronveilUITexture::TouchDiscPressed : EIronveilUITexture::TouchDisc));
-		// The white rim takes the accent's warmth and the dark face a hint of it.
-		Disc->SetColorAndOpacity(bPrimary ? FLinearColor(1.f, 0.72f, 0.32f, 1.f) : FLinearColor::White);
+		const EIronveilUITexture Rest = IsLarge() ? EIronveilUITexture::TouchDiscLarge : EIronveilUITexture::TouchDisc;
+		Disc->SetBrushFromTexture(UIronveilUIResources::GetTexture(IsHeld() ? EIronveilUITexture::TouchDiscPressed : Rest));
+		// A bare button has no outline, only a soft shade that lifts its icon off branches and cloud, until it is pressed.
+		if (bBare)
+		{
+			const bool bRests = !IsHeld();
+			if (bRests)
+			{
+				Disc->SetBrushFromTexture(UIronveilUIResources::GetTexture(EIronveilUITexture::SoftShade));
+			}
+			Disc->SetColorAndOpacity(bRests ? BareShadeColor : FLinearColor::White);
+		}
 	}
-	SetWidgetShown(ToggleRing, bToggled);
-	const FSlateColor ContentColor(bToggled ? AccentColor : TextColor);
+	SetWidgetShown(ToggleRing, bWarning || bPrimary || (bToggled && !bBare));
+	ToggleRing->SetColorAndOpacity(bWarning ? CriticalColor : AccentColor);
+	const FSlateColor ContentColor(bWarning ? CriticalColor : bToggled ? AccentColor : TextColor);
 	if (IconText)
 	{
 		IconText->SetColorAndOpacity(ContentColor);
@@ -406,22 +506,8 @@ void UTouchStickWidget::Setup(float BaseDiameter)
 	WidgetTree->RootWidget = MakeTouchSized(WidgetTree, Canvas, Size);
 	const FVector2D Centre = GetBaseCentre();
 
-	AddToCanvas(Canvas, MakeImage(WidgetTree, EIronveilUITexture::TouchStickBase, FVector2D(BaseDiameter)), FAnchors(0.f), FVector2D(0.5f), Centre);
-	// Four small arrow ticks inside the rim, as in the reference.
-	struct FArrowTick
-	{
-		TCHAR Glyph;
-		FVector2D Direction;
-	};
-	const FArrowTick Ticks[] = {
-		{ IronveilIcons::ArrowUp, FVector2D(0.f, -1.f) }, { IronveilIcons::ArrowDown, FVector2D(0.f, 1.f) },
-		{ IronveilIcons::ArrowLeft, FVector2D(-1.f, 0.f) }, { IronveilIcons::ArrowRight, FVector2D(1.f, 0.f) },
-	};
-	for (const FArrowTick& Tick : Ticks)
-	{
-		UTextBlock* Arrow = MakeIcon(WidgetTree, Tick.Glyph, BaseDiameter * 0.11f, FLinearColor(1.f, 1.f, 1.f, 0.55f));
-		AddToCanvas(Canvas, Arrow, FAnchors(0.f), FVector2D(0.5f), Centre + Tick.Direction * Radius * 0.8f);
-	}
+	Base = MakeImage(WidgetTree, EIronveilUITexture::TouchStickBase, FVector2D(BaseDiameter));
+	AddToCanvas(Canvas, Base, FAnchors(0.f), FVector2D(0.5f), Centre);
 	Thumb = MakeImage(WidgetTree, EIronveilUITexture::TouchStickThumb, FVector2D(BaseDiameter * 0.42f));
 	AddToCanvas(Canvas, Thumb, FAnchors(0.f), FVector2D(0.5f), Centre);
 
@@ -429,7 +515,7 @@ void UTouchStickWidget::Setup(float BaseDiameter)
 	UOverlay* Marker = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	LockDisc = MakeImage(WidgetTree, EIronveilUITexture::TouchDisc, FVector2D(76.f));
 	AddCentredToOverlay(Marker, LockDisc);
-	LockIcon = MakeIcon(WidgetTree, IronveilIcons::SprintLock, 76.f * TouchIconFraction * TouchPointsPerUnit, TextColor);
+	LockIcon = MakeHudIcon(WidgetTree, IronveilIcons::SprintLock, 76.f * TouchIconFraction * TouchPointsPerUnit);
 	AddCentredToOverlay(Marker, LockIcon);
 	LockMarker = Marker;
 	AddToCanvas(Canvas, Marker, FAnchors(0.f), FVector2D(0.5f), FVector2D(Width * 0.5f, LockZoneHeight * 0.45f));
@@ -460,6 +546,13 @@ FIronveilStickSample UTouchStickWidget::GetSample() const
 		Sample.bLockArmed = bLockArmed;
 	}
 	return Sample;
+}
+
+void UTouchStickWidget::SetSizeFactor(float Factor)
+{
+	// Round its base, which is what the canvas places; the finger's position comes back in the stick's own units.
+	SetRenderTransformPivot(GetBaseCentreAlignment());
+	SetRenderScale(FVector2D(Factor));
 }
 
 void UTouchStickWidget::SetSprintLocked(bool bLocked)
@@ -527,12 +620,15 @@ void UTouchStickWidget::ApplyLook()
 		// A locked run parks the thumb at the top, where the finger let go.
 		const FVector2D Resting = bShownLocked ? FVector2D(0.f, -Radius) : FVector2D::ZeroVector;
 		Thumb->SetRenderTranslation(IsHeld() ? ThumbOffset : Resting);
+		const float Strength = IsHeld() || bShownLocked ? 1.f : TouchStickRestOpacity;
+		Thumb->SetRenderOpacity(Strength);
+		Base->SetRenderOpacity(Strength);
 	}
 	const bool bLit = bLockArmed || bShownLocked;
 	SetWidgetShown(LockMarker, bLit || (IsHeld() && ThumbOffset.Y < -Radius * TouchLockHintFraction));
 	if (LockDisc)
 	{
-		// Armed or locked shows as a solid accent disc, readable over any background.
+		// Armed or locked shows as a solid accent mark, readable over any background.
 		LockDisc->SetBrushFromTexture(UIronveilUIResources::GetTexture(bLit ? EIronveilUITexture::SoftDisc : EIronveilUITexture::TouchDisc));
 		LockDisc->SetColorAndOpacity(bLit ? AccentColor : FLinearColor::White);
 	}
@@ -564,7 +660,7 @@ void UTouchWeaponCardWidget::SetView(const FIronveilWeaponSlotView& View, bool b
 
 void UTouchWeaponCardWidget::OnFingerDown(const FVector2D& LocalPosition, const FVector2D& LocalSize)
 {
-	SetRenderScale(FVector2D(0.95f));
+	SetRenderScale(FVector2D(TouchPressedScale));
 	if (OnTapped)
 	{
 		OnTapped();
@@ -579,37 +675,46 @@ void UTouchWeaponCardWidget::OnFingerUp()
 // ---------------------------------------------------------------------------------------------------------------------
 // UTouchThrowSlotWidget
 
-void UTouchThrowSlotWidget::Setup(const FVector2D& SlotSize)
+void UTouchThrowSlotWidget::Setup(float Diameter)
 {
 	using namespace IronveilUIStyle;
 
-	// The card with the throwable chosen (its pictogram, the count at the corner), and the chevron above it: T, or the
-	// bag, chooses another. The pictogram alone names it; a word under 13 pt would not read on a phone.
+	BaseDiameter = Diameter;
+	// The throwable chosen and how many, on the same face as the buttons beside it. The pictogram alone names it: a word
+	// small enough to fit would not read on a phone.
 	UOverlay* Stack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Card->SetPadding(FMargin(7.f, 4.f, 7.f, 5.f));
-	UOverlay* CardContent = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	Card->SetContent(CardContent);
-	IconText = MakeIcon(WidgetTree, IronveilIcons::Grenade, 54.f, TextColor);
-	IconText->SetShadowOffset(FVector2D(0.f, 2.f));
-	IconText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.5f));
-	AddCentredToOverlay(CardContent, IconText);
-	CountText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, TextColor);
-	UOverlaySlot* CountSlot = CardContent->AddChildToOverlay(CountText);
+	Disc = MakeImage(WidgetTree, EIronveilUITexture::TouchDisc, FVector2D(Diameter));
+	AddCentredToOverlay(Stack, Disc);
+	IconText = MakeHudIcon(WidgetTree, IronveilIcons::Grenade, Diameter * TouchIconFraction * TouchPointsPerUnit);
+	AddCentredToOverlay(Stack, IconText);
+	CountText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	FSlateFontInfo CountFont = GetFont(ETextStyle::NumberSmall);
+	CountFont.Size = TouchBadgeSize;
+	CountText->SetFont(CountFont);
+	ApplyHudEdge(CountText);
+	UOverlaySlot* CountSlot = Stack->AddChildToOverlay(CountText);
 	CountSlot->SetHorizontalAlignment(HAlign_Right);
 	CountSlot->SetVerticalAlignment(VAlign_Bottom);
-	UOverlaySlot* CardSlot = Stack->AddChildToOverlay(MakeTouchSized(WidgetTree, Card, SlotSize));
-	CardSlot->SetVerticalAlignment(VAlign_Bottom);
-	UOverlaySlot* ChevronSlot = Stack->AddChildToOverlay(MakeIcon(WidgetTree, IronveilIcons::ArrowUp, 30.f, TextColor));
-	ChevronSlot->SetHorizontalAlignment(HAlign_Center);
-	ChevronSlot->SetVerticalAlignment(VAlign_Top);
-	ChevronSlot->SetPadding(FMargin(0.f, -34.f, 0.f, 0.f));
+	CountSlot->SetPadding(FMargin(0.f, 0.f, Diameter * 0.12f, Diameter * 0.02f));
 	Content = Stack;
 	Stack->SetRenderTransformPivot(FVector2D(0.5f));
 	Stack->SetVisibility(ESlateVisibility::HitTestInvisible);
 	WidgetTree->RootWidget = Stack;
 	SetVisibility(ESlateVisibility::Visible);
 	ApplyLook();
+}
+
+void UTouchThrowSlotWidget::SetSizeFactor(float Factor)
+{
+	const float Diameter = BaseDiameter * Factor;
+	Disc->SetDesiredSizeOverride(FVector2D(Diameter));
+	FSlateFontInfo IconFont = IconText->GetFont();
+	IconFont.Size = Diameter * TouchIconFraction * TouchPointsPerUnit;
+	IconText->SetFont(IconFont);
+	if (UOverlaySlot* CountSlot = Cast<UOverlaySlot>(CountText->Slot))
+	{
+		CountSlot->SetPadding(FMargin(0.f, 0.f, Diameter * 0.12f, Diameter * 0.02f));
+	}
 }
 
 void UTouchThrowSlotWidget::SetThrowable(TCHAR Glyph)
@@ -671,13 +776,12 @@ void UTouchThrowSlotWidget::ApplyLook()
 {
 	using namespace IronveilUIStyle;
 
-	// Held: the bright edge of a weapon in hand. None carried: greyed out like a placeholder.
+	// Held: the accent. None carried: faint, like a placeholder.
 	const bool bHeld = IsHeld();
-	Card->SetBrush(bHeld
-		? MakeRoundedBrush(FLinearColor(PanelRaisedColor.R, PanelRaisedColor.G, PanelRaisedColor.B, 0.8f), SmallCornerRadius, AccentColor, 2.f)
-		: MakeRoundedBrush(FLinearColor(PanelColor.R, PanelColor.G, PanelColor.B, 0.55f), SmallCornerRadius, Lighten(PanelColor, 0.25f), 1.f));
+	Disc->SetBrushFromTexture(UIronveilUIResources::GetTexture(bHeld ? EIronveilUITexture::TouchDiscPressed : EIronveilUITexture::TouchDisc));
+	SetColorIfNew(IconText, bHeld ? AccentColor : TextColor);
 	Content->SetRenderOpacity(ShownCount > 0 ? 1.f : TouchEmptySlotOpacity);
-	Content->SetRenderScale(FVector2D(bHeld ? 0.95f : 1.f));
+	Content->SetRenderScale(FVector2D(bHeld ? TouchPressedScale : 1.f));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -705,18 +809,60 @@ UTouchButtonWidget* UTouchHUDWidget::AddButton(UCanvasPanel* Canvas, TCHAR Icon,
 	return Button;
 }
 
+UTouchButtonWidget* UTouchHUDWidget::AddButton(UCanvasPanel* Canvas, EIronveilTouchSpot Spot, bool bWithCaption)
+{
+	const IronveilTouchControls::FSpot Info = IronveilTouchControls::GetSpot(Spot);
+	return AddButton(Canvas, Info.Icon, Info.Anchor, Info.Diameter, bWithCaption);
+}
+
+void UTouchHUDWidget::ApplyInterfaceSettings()
+{
+	const FIronveilInterfaceChoices& Settings = UIronveilInterfaceSettings::Get();
+	ShownInterfaceRevision = UIronveilInterfaceSettings::GetRevision();
+	struct FMovable
+	{
+		EIronveilTouchSpot Spot;
+		UTouchControlWidget* Control;
+	};
+	const FMovable Movable[] = {
+		{ EIronveilTouchSpot::Stick, Stick.Get() }, { EIronveilTouchSpot::Fire, FireButton.Get() }, { EIronveilTouchSpot::LeftFire, LeftFireButton.Get() },
+		{ EIronveilTouchSpot::Sprint, SprintButton.Get() }, { EIronveilTouchSpot::Scope, ScopeButton.Get() }, { EIronveilTouchSpot::Jump, JumpButton.Get() },
+		{ EIronveilTouchSpot::Jump, VaultButton.Get() }, { EIronveilTouchSpot::Crouch, CrouchButton.Get() }, { EIronveilTouchSpot::Prone, ProneButton.Get() },
+		{ EIronveilTouchSpot::Zoom, ZoomButton.Get() }, { EIronveilTouchSpot::Reload, ReloadButton.Get() }, { EIronveilTouchSpot::Heal, HealButton.Get() },
+		{ EIronveilTouchSpot::Grenade, GrenadeSlot.Get() }, { EIronveilTouchSpot::PickUp, PickUpButton.Get() }, { EIronveilTouchSpot::Backpack, BackpackButton.Get() },
+	};
+	for (const FMovable& Entry : Movable)
+	{
+		UTouchControlWidget* Control = Entry.Control;
+		if (UCanvasPanelSlot* ControlSlot = Control ? Cast<UCanvasPanelSlot>(Control->Slot) : nullptr)
+		{
+			const FVector2D Anchor = IronveilTouchControls::GetSpotAnchor(Settings, Entry.Spot);
+			ControlSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
+			Control->SetSizeFactor(Settings.ControlSize);
+			Control->SetRenderOpacity(Settings.ControlOpacity);
+		}
+	}
+}
+
 void UTouchHUDWidget::SetMinimapShown(bool bShown)
 {
-	auto MoveTo = [](UWidget* Widget, const FVector2D& Anchor)
+	int32 Row = 0;
+	auto PlaceButton = [bShown, &Row](UWidget* Widget, const FTouchSpot& AloneSpot)
 	{
 		if (UCanvasPanelSlot* CanvasSlot = Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr)
 		{
-			CanvasSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
+			const float Radius = AloneSpot.Diameter * 0.5f;
+			const float RowStep = (UMapHUDWidget::MinimapSize - AloneSpot.Diameter) * 0.5f;
+			CanvasSlot->SetAnchors(bShown ? FAnchors(1.f, 0.f) : FAnchors(AloneSpot.Anchor.X, AloneSpot.Anchor.Y));
+			CanvasSlot->SetPosition(bShown
+				? FVector2D(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + TouchBesideMapGap + Radius), UMapHUDWidget::MinimapOffset.Y + Radius + Row * RowStep)
+				: FVector2D::ZeroVector);
 		}
+		++Row;
 	};
-	MoveTo(SettingsButton, bShown ? TouchSettingsBesideMap : TouchSettingsSpot.Anchor);
-	MoveTo(ScoreboardButton, bShown ? TouchScoreboardBesideMap : TouchScoreboardSpot.Anchor);
-	MoveTo(MenuButton, bShown ? TouchMenuBesideMap : TouchMenuSpot.Anchor);
+	PlaceButton(SettingsButton, TouchSettingsSpot);
+	PlaceButton(ScoreboardButton, TouchScoreboardSpot);
+	PlaceButton(MenuButton, TouchMenuSpot);
 	if (MapTapArea && MapTapArea->GetParent())
 	{
 		MapTapArea->GetParent()->SetVisibility(bShown ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
@@ -764,8 +910,9 @@ void UTouchHUDWidget::BuildLayout()
 	Canvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
 	Stick = WidgetTree->ConstructWidget<UTouchStickWidget>(UTouchStickWidget::StaticClass());
-	Stick->Setup(TouchStickBaseDiameter);
-	AddToCanvas(Canvas, Stick, FAnchors(TouchStickAnchor.X, TouchStickAnchor.Y), Stick->GetBaseCentreAlignment(), FVector2D::ZeroVector);
+	const IronveilTouchControls::FSpot StickSpot = IronveilTouchControls::GetSpot(EIronveilTouchSpot::Stick);
+	Stick->Setup(StickSpot.Diameter);
+	AddToCanvas(Canvas, Stick, FAnchors(StickSpot.Anchor.X, StickSpot.Anchor.Y), Stick->GetBaseCentreAlignment(), FVector2D::ZeroVector);
 	AllControls.Add(Stick);
 	// Every touch event goes straight to the controller, which moves the character by it before this frame's movement
 	// (the HUD's own tick comes after movement, a frame too late).
@@ -778,16 +925,15 @@ void UTouchHUDWidget::BuildLayout()
 		}
 	};
 
-	FireButton = AddButton(Canvas, IronveilIcons::Fire, TouchFireSpot.Anchor, TouchFireSpot.Diameter);
+	FireButton = AddButton(Canvas, EIronveilTouchSpot::Fire);
 	BindAction(FireButton, EIronveilTouchAction::Fire, /*bAimsWhileHeld*/ true);
-	LeftFireButton = AddButton(Canvas, IronveilIcons::Fire, TouchLeftFireSpot.Anchor, TouchLeftFireSpot.Diameter);
+	LeftFireButton = AddButton(Canvas, EIronveilTouchSpot::LeftFire);
 	BindAction(LeftFireButton, EIronveilTouchAction::Fire, /*bAimsWhileHeld*/ true);
 	FireButton->SetPrimary(true);
-	LeftFireButton->SetPrimary(true);
 
-	ScopeButton = AddButton(Canvas, IronveilIcons::Scope, TouchScopeSpot.Anchor, TouchScopeSpot.Diameter);
+	ScopeButton = AddButton(Canvas, EIronveilTouchSpot::Scope);
 	BindAction(ScopeButton, EIronveilTouchAction::Scope);
-	SprintButton = AddButton(Canvas, IronveilIcons::Sprint, TouchSprintSpot.Anchor, TouchSprintSpot.Diameter);
+	SprintButton = AddButton(Canvas, EIronveilTouchSpot::Sprint);
 	SprintButton->OnPressChanged = [this](bool bPressed)
 	{
 		AIronveilPlayerController* Controller = GetIronveilController();
@@ -797,30 +943,41 @@ void UTouchHUDWidget::BuildLayout()
 			ShowTouchSprint(*Controller);
 		}
 	};
-	ZoomButton = AddButton(Canvas, 0, TouchZoomSpot.Anchor, TouchZoomSpot.Diameter);
+	// It shows its magnification instead of a pictogram.
+	const IronveilTouchControls::FSpot ZoomSpot = IronveilTouchControls::GetSpot(EIronveilTouchSpot::Zoom);
+	ZoomButton = AddButton(Canvas, 0, ZoomSpot.Anchor, ZoomSpot.Diameter);
 	BindAction(ZoomButton, EIronveilTouchAction::Zoom);
-	JumpButton = AddButton(Canvas, IronveilIcons::Jump, TouchJumpSpot.Anchor, TouchJumpSpot.Diameter);
+	JumpButton = AddButton(Canvas, EIronveilTouchSpot::Jump);
 	BindAction(JumpButton, EIronveilTouchAction::Jump);
 	// Either side of the inspection panel (bottom middle) while spectating.
-	InspectPreviousButton = AddButton(Canvas, IronveilIcons::Previous, FVector2D(0.335f, 0.86f), 104.f);
+	const auto PlaceBesidePanel = [](UWidget* Button, float FromMiddle)
+	{
+		if (UCanvasPanelSlot* ButtonSlot = Cast<UCanvasPanelSlot>(Button->Slot))
+		{
+			ButtonSlot->SetPosition(FVector2D(FromMiddle, 0.f));
+		}
+	};
+	InspectPreviousButton = AddButton(Canvas, IronveilIcons::Previous, FVector2D(0.5f, 0.86f), 104.f);
+	PlaceBesidePanel(InspectPreviousButton, -TouchInspectFromMiddle);
 	BindAction(InspectPreviousButton, EIronveilTouchAction::InspectPrevious);
-	InspectNextButton = AddButton(Canvas, IronveilIcons::Next, FVector2D(0.665f, 0.86f), 104.f);
+	InspectNextButton = AddButton(Canvas, IronveilIcons::Next, FVector2D(0.5f, 0.86f), 104.f);
+	PlaceBesidePanel(InspectNextButton, TouchInspectFromMiddle);
 	BindAction(InspectNextButton, EIronveilTouchAction::InspectNext);
-	VaultButton = AddButton(Canvas, IronveilIcons::Jump, TouchJumpSpot.Anchor, TouchJumpSpot.Diameter, /*bWithCaption*/ true);
+	VaultButton = AddButton(Canvas, EIronveilTouchSpot::Jump, /*bWithCaption*/ true);
 	BindAction(VaultButton, EIronveilTouchAction::Jump);
 	VaultButton->SetCaption(LOCTEXT("VaultCaption", "Vault"));
 	VaultButton->SetToggled(true);
-	CrouchButton = AddButton(Canvas, IronveilIcons::Crouch, TouchCrouchSpot.Anchor, TouchCrouchSpot.Diameter);
+	CrouchButton = AddButton(Canvas, EIronveilTouchSpot::Crouch);
 	BindAction(CrouchButton, EIronveilTouchAction::Crouch);
-	ProneButton = AddButton(Canvas, IronveilIcons::Prone, TouchProneSpot.Anchor, TouchProneSpot.Diameter);
+	ProneButton = AddButton(Canvas, EIronveilTouchSpot::Prone);
 	BindAction(ProneButton, EIronveilTouchAction::Prone);
-	BackpackButton = AddButton(Canvas, IronveilIcons::Backpack, TouchBackpackSpot.Anchor, TouchBackpackSpot.Diameter);
+	BackpackButton = AddButton(Canvas, EIronveilTouchSpot::Backpack);
 	BindAction(BackpackButton, EIronveilTouchAction::Bag);
-	ReloadButton = AddButton(Canvas, IronveilIcons::Reload, TouchReloadSpot.Anchor, TouchReloadSpot.Diameter);
+	ReloadButton = AddButton(Canvas, EIronveilTouchSpot::Reload);
 	BindAction(ReloadButton, EIronveilTouchAction::Reload);
-	HealButton = AddButton(Canvas, IronveilIcons::Medkit, TouchHealSpot.Anchor, TouchHealSpot.Diameter);
+	HealButton = AddButton(Canvas, EIronveilTouchSpot::Heal);
 	BindAction(HealButton, EIronveilTouchAction::Heal);
-	PickUpButton = AddButton(Canvas, IronveilIcons::PickUp, TouchPickUpSpot.Anchor, TouchPickUpSpot.Diameter, /*bWithCaption*/ true);
+	PickUpButton = AddButton(Canvas, EIronveilTouchSpot::PickUp, /*bWithCaption*/ true);
 	BindAction(PickUpButton, EIronveilTouchAction::PickUp);
 
 	SettingsButton = AddButton(Canvas, IronveilIcons::Settings, TouchSettingsSpot.Anchor, TouchSettingsSpot.Diameter);
@@ -835,6 +992,9 @@ void UTouchHUDWidget::BuildLayout()
 	BindAction(ScoreboardButton, EIronveilTouchAction::Scoreboard);
 	MenuButton = AddButton(Canvas, IronveilIcons::Pause, TouchMenuSpot.Anchor, TouchMenuSpot.Diameter);
 	BindAction(MenuButton, EIronveilTouchAction::Menu);
+	SettingsButton->SetBare();
+	ScoreboardButton->SetBare();
+	MenuButton->SetBare();
 
 	MapTapArea = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
 	FButtonStyle Invisible;
@@ -852,7 +1012,7 @@ void UTouchHUDWidget::BuildLayout()
 	IronveilUIStyle::AddToCanvas(Canvas, MapTapBox, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-UMapHUDWidget::MinimapOffset.X, UMapHUDWidget::MinimapOffset.Y));
 	MapTapBox->SetVisibility(ESlateVisibility::Collapsed);
 
-	LeaveButton = MakeButton(WidgetTree, LOCTEXT("LeaveMatch", "Leave Match"), EButtonStyle::Secondary, IronveilIcons::Leave, TouchLeaveButtonWidth);
+	LeaveButton = MakeButton(WidgetTree, LOCTEXT("LeaveMatch", "Leave match"), EButtonStyle::Secondary, IronveilIcons::Leave, TouchLeaveButtonWidth);
 	// A tap, not a press: a thumb sliding across the corner must not take the player out of the match.
 	LeaveButton->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 	LeaveButton->OnClicked.AddDynamic(this, &ThisClass::HandleLeaveClicked);
@@ -860,6 +1020,7 @@ void UTouchHUDWidget::BuildLayout()
 	LeaveButton->SetVisibility(ESlateVisibility::Collapsed);
 
 	BuildWeaponBar(Canvas);
+	ApplyInterfaceSettings();
 }
 
 void UTouchHUDWidget::HandleLeaveClicked()
@@ -874,13 +1035,13 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 {
 	using namespace IronveilUIStyle;
 
-	// The two weapon cards and the grenade slot, centred as one row.
+	// The two weapons in a row, the one in hand wider.
 	UHorizontalBox* Bar = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
 		UTouchWeaponCardWidget* WeaponCard = WidgetTree->ConstructWidget<UTouchWeaponCardWidget>(UTouchWeaponCardWidget::StaticClass());
 		WeaponCard->Setup(TouchCardSize);
-		Bar->AddChildToHorizontalBox(WeaponCard)->SetPadding(FMargin(0.f, 0.f, TouchWeaponBarGap, 0.f));
+		Bar->AddChildToHorizontalBox(WeaponCard)->SetPadding(FMargin(0.f, 0.f, Index == 0 ? TouchWeaponBarGap : 0.f, 0.f));
 		const EIronveilTouchAction Equip = Index == 0 ? EIronveilTouchAction::EquipPrimary : EIronveilTouchAction::EquipSidearm;
 		WeaponCard->OnTapped = [this, Equip]()
 		{
@@ -895,7 +1056,8 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 
 	// The grenade slot: hold to aim, release to throw.
 	GrenadeSlot = WidgetTree->ConstructWidget<UTouchThrowSlotWidget>(UTouchThrowSlotWidget::StaticClass());
-	GrenadeSlot->Setup(TouchGrenadeSlotSize);
+	const IronveilTouchControls::FSpot GrenadeSpot = IronveilTouchControls::GetSpot(EIronveilTouchSpot::Grenade);
+	GrenadeSlot->Setup(GrenadeSpot.Diameter);
 	GrenadeSlot->OnPressChanged = [this](bool bPressed)
 	{
 		if (AIronveilPlayerController* Controller = GetIronveilController())
@@ -911,67 +1073,49 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 		}
 	};
 	AllControls.Add(GrenadeSlot);
-	Bar->AddChildToHorizontalBox(GrenadeSlot)->SetVerticalAlignment(VAlign_Bottom);
+	AddToCanvas(Canvas, GrenadeSlot, FAnchors(GrenadeSpot.Anchor.X, GrenadeSpot.Anchor.Y), FVector2D(0.5f), FVector2D::ZeroVector);
 	Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	AddToCanvas(Canvas, Bar, FAnchors(TouchWeaponBarAnchor.X, TouchWeaponBarAnchor.Y), FVector2D(0.5f), FVector2D::ZeroVector);
+	AddToCanvas(Canvas, Bar, FAnchors(0.5f, 1.f), FVector2D(0.f, 1.f), FVector2D(TouchWeaponBarLeft, -TouchBottomInset));
 
-	// Under the row: the helmet and vest worn (level and what is left), the health number and a long thin bar, then a
-	// heal in use while it runs.
+	// The health number, and at the other end the helmet and vest worn (level and what is left); under them the bar, and
+	// a heal in use while it runs.
 	UVerticalBox* Vitals = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	UHorizontalBox* HealthRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	HealthIcon = MakeHudIcon(WidgetTree, IronveilIcons::Health, 20.f);
+	UHorizontalBoxSlot* HeartSlot = HealthRow->AddChildToHorizontalBox(HealthIcon);
+	HeartSlot->SetVerticalAlignment(VAlign_Center);
+	HeartSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+	HealthNumber = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	UHorizontalBoxSlot* NumberSlot = HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthNumber, FVector2D(TouchHealthNumberWidth, TouchGearChipHeight)));
+	NumberSlot->SetVerticalAlignment(VAlign_Center);
+	UProgressBar* NewGhostBar = nullptr;
+	UProgressBar* NewHealthBar = nullptr;
+	UWidget* Bars = UIronveilHUDWidget::MakeSegmentedHealthBar(WidgetTree, NewGhostBar, NewHealthBar);
+	HealthGhostBar = NewGhostBar;
+	HealthBar = NewHealthBar;
 	GearStatus = WidgetTree->ConstructWidget<UGearStatusWidget>(UGearStatusWidget::StaticClass());
 	GearStatus->Setup(TouchGearChipHeight, /*bWithBag*/ false);
 	UHorizontalBoxSlot* GearSlot = HealthRow->AddChildToHorizontalBox(GearStatus);
+	GearSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	GearSlot->SetHorizontalAlignment(HAlign_Right);
 	GearSlot->SetVerticalAlignment(VAlign_Center);
-	GearSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
-	UHorizontalBoxSlot* HeartSlot = HealthRow->AddChildToHorizontalBox(MakeIcon(WidgetTree, IronveilIcons::Health, 18.f, TextColor));
-	HeartSlot->SetVerticalAlignment(VAlign_Center);
-	HeartSlot->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
-	HealthNumber = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall, TextColor);
-	HealthNumber->SetShadowOffset(FVector2D(1.f));
-	HealthNumber->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.7f));
-	UHorizontalBoxSlot* NumberSlot = HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthNumber, FVector2D(TouchHealthNumberWidth, TouchHealthBarHeight * 2.6f)));
-	NumberSlot->SetVerticalAlignment(VAlign_Center);
-	HealthBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
-	// A dark track under the fill, so the bar reads over bright ground and sky alike.
-	StyleProgressBar(HealthBar, FLinearColor(0.f, 0.f, 0.f, 0.62f));
-	HealthBar->SetFillColorAndOpacity(TextColor);
-	// Cut into four segments, as a soldier's HUD reads health at a glance.
-	UOverlay* HealthTrack = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	UOverlaySlot* TrackBarSlot = HealthTrack->AddChildToOverlay(HealthBar);
-	TrackBarSlot->SetHorizontalAlignment(HAlign_Fill);
-	TrackBarSlot->SetVerticalAlignment(VAlign_Fill);
-	UHorizontalBox* Segments = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	constexpr int32 HealthSegments = 4;
-	for (int32 Segment = 0; Segment < HealthSegments; ++Segment)
-	{
-		UBorder* Gap = MakeFill(WidgetTree, FLinearColor::Transparent);
-		Segments->AddChildToHorizontalBox(Gap)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		if (Segment + 1 < HealthSegments)
-		{
-			Segments->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, MakeFill(WidgetTree, FLinearColor(0.f, 0.f, 0.f, 0.8f)), FVector2D(3.f, TouchHealthBarHeight)));
-		}
-	}
-	UOverlaySlot* SegmentsSlot = HealthTrack->AddChildToOverlay(Segments);
-	SegmentsSlot->SetHorizontalAlignment(HAlign_Fill);
-	SegmentsSlot->SetVerticalAlignment(VAlign_Fill);
-	HealthRow->AddChildToHorizontalBox(MakeTouchSized(WidgetTree, HealthTrack, FVector2D(TouchVitalsBarWidth, TouchHealthBarHeight)))->SetVerticalAlignment(VAlign_Center);
 	Vitals->AddChildToVerticalBox(HealthRow);
-	auto AddThinBar = [this, Vitals](const FLinearColor& Color) -> UProgressBar*
-	{
-		UProgressBar* Thin = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
-		StyleProgressBar(Thin);
-		Thin->SetFillColorAndOpacity(Color);
-		UVerticalBoxSlot* ThinSlot = Vitals->AddChildToVerticalBox(MakeTouchSized(WidgetTree, Thin, FVector2D(TouchVitalsBarWidth, 4.f)));
-		ThinSlot->SetHorizontalAlignment(HAlign_Right);
-		ThinSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
-		Thin->SetVisibility(ESlateVisibility::Collapsed);
-		return Thin;
-	};
-	HealingBar = AddThinBar(HealthColor);
+	Vitals->AddChildToVerticalBox(MakeTouchSized(WidgetTree, Bars, FVector2D(TouchHealthBarWidth, TouchHealthBarHeight)))->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+
+	HealingBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
+	StyleProgressBar(HealingBar, BarTrackColor);
+	HealingBar->SetFillColorAndOpacity(AccentColor);
+	// Its room is kept while there is no heal, so the block above it never moves.
+	UOverlay* HealingRoom = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UHorizontalBox* KeptRoom = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AddCentredToOverlay(HealingRoom, MakeTouchSized(WidgetTree, KeptRoom, FVector2D(TouchHealthBarWidth, TouchHealingBarHeight)));
+	AddCentredToOverlay(HealingRoom, MakeTouchSized(WidgetTree, HealingBar, FVector2D(TouchHealthBarWidth, TouchHealingBarHeight)));
+	Vitals->AddChildToVerticalBox(HealingRoom)->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
+	HealingBar->SetVisibility(ESlateVisibility::Collapsed);
 	Vitals->SetVisibility(ESlateVisibility::HitTestInvisible);
 	VitalsStrip = Vitals;
-	AddToCanvas(Canvas, Vitals, FAnchors(TouchVitalsAnchor.X, TouchVitalsAnchor.Y), FVector2D(0.5f, 0.f), FVector2D::ZeroVector);
+	// The health bar, not the heal's room under it, stands on the line of the weapon in hand.
+	AddToCanvas(Canvas, Vitals, FAnchors(0.5f, 1.f), FVector2D(1.f, 1.f), FVector2D(TouchVitalsRight, -TouchBottomInset + 3.f + TouchHealingBarHeight));
 }
 
 AIronveilPlayerController* UTouchHUDWidget::GetIronveilController() const
@@ -981,12 +1125,20 @@ AIronveilPlayerController* UTouchHUDWidget::GetIronveilController() const
 
 void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 {
+	if (ShownInterfaceRevision != UIronveilInterfaceSettings::GetRevision())
+	{
+		ApplyInterfaceSettings();
+	}
 	AIronveilPlayerController* Controller = GetIronveilController();
 	const bool bAlive = Data.bAlive;
 	const bool bScoped = bAlive && Data.bScoped;
-	// Through the scope only the stick, fire, scope and zoom stay, so the view is clear.
+	// Through the scope only the stick, fire, scope, zoom, reload and the weapon in hand with its rounds stay: the view is
+	// clear, and a magazine never runs out unseen.
 	// Knocked down, only the stick is left: no weapon, no stance, nothing to pick up.
-	const bool bFullSet = bAlive && !bScoped && !Data.bKnockedDown;
+	const bool bArmed = bAlive && !Data.bKnockedDown;
+	const bool bFullSet = bArmed && !bScoped;
+	// The scoreboard covers the middle: what stands there waits until it closes.
+	const bool bMiddleFree = !Data.bScoreboardShown;
 
 	if (!bAlive && Stick)
 	{
@@ -1001,10 +1153,10 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	IronveilUIStyle::UpdatePressFeedback(LeaveButton, GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
 
 	// Dead, the arrows beside the spectator panel pick who to watch: a fire button on a death screen reads as a bug.
-	FireButton->SetShown(bAlive);
-	ScopeButton->SetShown(bAlive);
+	FireButton->SetShown(bArmed);
+	ScopeButton->SetShown(bArmed);
 	ScopeButton->SetToggled(bAlive && Data.bAiming);
-	LeftFireButton->SetShown(bAlive && (!Controller || Controller->GetControlSettings().bLeftFireButton));
+	LeftFireButton->SetShown(bArmed && (!Controller || Controller->GetControlSettings().bLeftFireButton));
 
 	ZoomButton->SetShown(bScoped && Data.bScopeCanZoom);
 	const FText ZoomLabel = FText::Format(LOCTEXT("ZoomLabel", "{0}×"), FText::AsNumber(FMath::RoundToInt(Data.ScopeZoom)));
@@ -1032,7 +1184,7 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	BackpackButton->SetBadge(Data.BagLevel);
 	CrouchButton->SetToggled(Data.bCrouched);
 	ProneButton->SetToggled(Data.bProne);
-	ReloadButton->SetShown(bFullSet);
+	ReloadButton->SetShown(bArmed);
 	ReloadButton->SetToggled(Data.bReloading);
 
 	HealButton->SetShown(bFullSet && (Data.HealingItems > 0 || Data.bHealing));
@@ -1044,7 +1196,7 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	}
 
 	// The one context button: revive a teammate, stop reviving, open a loot box, swap for a weapon.
-	PickUpButton->SetShown((bFullSet || Data.bReviving) && !Data.InteractCaption.IsEmpty());
+	PickUpButton->SetShown(bMiddleFree && (bFullSet || Data.bReviving) && !Data.InteractCaption.IsEmpty());
 	if (!Data.InteractCaption.EqualTo(ShownInteractCaption))
 	{
 		ShownInteractCaption = Data.InteractCaption;
@@ -1054,7 +1206,7 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	for (int32 Index = 0; Index < WeaponCards.Num(); ++Index)
 	{
 		const FIronveilWeaponSlotView& SlotView = Data.WeaponSlots[Index];
-		const bool bShown = bFullSet && SlotView.bCarried;
+		const bool bShown = bMiddleFree && SlotView.bCarried && (bFullSet || (bArmed && SlotView.bActive));
 		if (!bShown && WeaponCards[Index]->IsHeld())
 		{
 			WeaponCards[Index]->Release();
@@ -1065,6 +1217,7 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 			WeaponCards[Index]->SetView(SlotView, Data.bReloading, Data.ReloadProgress);
 		}
 	}
+	// It stands with reload and the heal at the right, clear of the scoreboard.
 	SetWidgetShown(GrenadeSlot, bFullSet, ESlateVisibility::Visible);
 	if (!bFullSet && GrenadeSlot->IsHeld())
 	{
@@ -1106,15 +1259,17 @@ void UTouchHUDWidget::UpdateVitals(const FIronveilHUDViewData& Data)
 {
 	using namespace IronveilUIStyle;
 
-	SetWidgetShown(VitalsStrip, Data.bAlive);
+	// Knocked down, the bar in the middle shows the knock health: an empty one here would say the player is dead.
+	SetWidgetShown(VitalsStrip, Data.bAlive && !Data.bKnockedDown && !Data.bScoreboardShown);
 	if (!Data.bAlive)
 	{
 		return;
 	}
 	const bool bLow = Data.HealthNormalized <= TouchLowHealthFraction;
-	HealthNumber->SetText(FText::AsNumber(FMath::CeilToInt(Data.Health)));
-	HealthNumber->SetColorAndOpacity(FSlateColor(bLow ? DangerColor : TextColor));
+	SetTextIfNew(HealthNumber, FText::AsNumber(FMath::CeilToInt(Data.Health)));
+	SetColorIfNew(HealthIcon, bLow ? DangerColor : TextColor);
 	HealthBar->SetPercent(Data.HealthNormalized);
+	HealthGhostBar->SetPercent(HealthGhost.Advance(Data.HealthNormalized, GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f));
 	HealthBar->SetFillColorAndOpacity(bLow ? DangerColor : TextColor);
 	GearStatus->SetView(Data.HelmetLevel, Data.HelmetLeft, Data.VestLevel, Data.VestLeft, Data.BagLevel);
 	SetWidgetShown(HealingBar, Data.bHealing);
@@ -1166,6 +1321,8 @@ void UTouchHUDWidget::LogLayout() const
 	LogControl(TEXT("reload"), ReloadButton);
 	LogControl(TEXT("bar"), WeaponCards.IsEmpty() ? nullptr : WeaponCards[0]->GetParent());
 	LogControl(TEXT("vitals"), VitalsStrip);
+	LogControl(TEXT("grenade"), GrenadeSlot);
+	LogControl(TEXT("heal"), HealButton);
 	LogControl(TEXT("leave"), LeaveButton);
 	LogControl(TEXT("previous"), InspectPreviousButton);
 	LogControl(TEXT("next"), InspectNextButton);

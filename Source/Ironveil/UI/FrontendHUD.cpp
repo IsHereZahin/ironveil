@@ -18,6 +18,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "UI/InterfaceSettings.h"
 #include "UI/IronveilLoadingScreen.h"
 #include "World/LobbyBackdrop.h"
 
@@ -30,7 +31,7 @@ namespace
 
 	/**
 	 * The hero's framing: their 180 cm take FrontendHeroShare of the screen's height, feet FrontendFootRoom up from
-	 * the bottom (clear of the squad row and Start). The camera sits low and looks a little up, a portrait's heroic
+	 * the bottom (clear of the hint under them). The camera sits low and looks a little up, a portrait's heroic
 	 * angle: the horizon drops to the hero's hips and their upper body stands against the sky.
 	 */
 	constexpr float FrontendHeroHeight = 180.f;
@@ -45,6 +46,12 @@ namespace
 	constexpr float FrontendLeavePush = 0.14f;
 	/** The match search fills its player count over this share of the countdown. */
 	constexpr float FrontendFillShare = 0.75f;
+
+	/** Everyone in the match: a co-op match is the player and its bots, the others fill up to the map's size. */
+	int32 GetFrontendMatchSize(const FIronveilPlayableMap* Map, EIronveilTeamMode Mode)
+	{
+		return Map ? (Mode == EIronveilTeamMode::Coop ? 1 + Map->CoopBots : Map->MatchSize) : 16;
+	}
 }
 
 AFrontendHUD::AFrontendHUD()
@@ -62,6 +69,8 @@ void AFrontendHUD::BeginPlay()
 	{
 		return;
 	}
+	// The player's picture and sound choices, from the first screen on.
+	UIronveilInterfaceSettings::Apply(GetWorld());
 
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.ObjectFlags |= RF_Transient;
@@ -127,6 +136,12 @@ bool AFrontendHUD::SetUpLobbyScene()
 		return false;
 	}
 	HeroSpot = HeroPoint->GetActorLocation();
+	// The spot is marked on the bare land; what lies over it there (a road's tarmac, a floor) is what the hero stands on.
+	FHitResult Floor;
+	if (GetWorld()->LineTraceSingleByChannel(Floor, HeroSpot + FVector(0.f, 0.f, 150.f), HeroSpot - FVector(0.f, 0.f, 150.f), ECC_WorldStatic))
+	{
+		HeroSpot = Floor.ImpactPoint;
+	}
 	// The camera looks at the hero from the side the stage's own camera spot is on, level.
 	CameraDirection = (CameraPoint->GetActorLocation() - HeroSpot).GetSafeNormal2D();
 	CameraDirection = CameraDirection.IsNearlyZero() ? FVector::ForwardVector : CameraDirection;
@@ -141,7 +156,7 @@ bool AFrontendHUD::SetUpLobbyScene()
 		LobbyHero->Destroy();
 		LobbyHero = nullptr;
 	}
-	// The staging post round the stage, its lights and haze.
+	// The light on them and the lens they are seen through.
 	if (ALobbyBackdrop* Backdrop = GetWorld()->SpawnActor<ALobbyBackdrop>(ALobbyBackdrop::StaticClass(), FTransform(HeroSpot), SpawnParameters))
 	{
 		Backdrop->SetUp(HeroSpot, CameraDirection);
@@ -232,7 +247,7 @@ void AFrontendHUD::HandleStartMatch()
 	Search.State = ELobbyMatchState::Countdown;
 	Search.CountdownSeconds = CountdownSeconds;
 	Search.SecondsLeft = CountdownSeconds;
-	Search.MatchSize = Map ? (Mode == EIronveilTeamMode::Coop ? 1 + Map->CoopBots : Map->MatchSize) : 16;
+	Search.MatchSize = GetFrontendMatchSize(Map, Mode);
 	SearchSeconds = 0.f;
 	LeavingSeconds = 0.f;
 	bMatchOpened = false;
@@ -331,9 +346,10 @@ IronveilLoadingScreen::FContent AFrontendHUD::MakeDeployScreen() const
 	const EIronveilTeamMode Mode = MainMenuWidget ? MainMenuWidget->GetSelectedMode() : EIronveilTeamMode::FreeForAll;
 	IronveilLoadingScreen::FContent Deploy;
 	Deploy.MapName = Map ? FText::FromString(Map->Name) : LOCTEXT("DefaultMap", "Arena");
+	Deploy.View = Map ? Cast<UTexture2D>(Map->LoadingPicture.TryLoad()) : nullptr;
 	Deploy.Picture = Map ? Cast<UTexture2D>(Map->Picture.TryLoad()) : nullptr;
 	const FText ModeName = Mode == EIronveilTeamMode::Coop ? LOCTEXT("Coop", "Co-op") : Mode == EIronveilTeamMode::Teams ? LOCTEXT("Teams", "Teams") : LOCTEXT("Solo", "Solo");
-	Deploy.Details = FText::Format(LOCTEXT("DeployDetails", "Battle royale  ·  {0}  ·  {1} players"), ModeName, Search.MatchSize);
+	Deploy.Details = FText::Format(LOCTEXT("DeployDetails", "{0}, {1} players"), ModeName, GetFrontendMatchSize(Map, Mode));
 	return Deploy;
 }
 

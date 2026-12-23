@@ -4,21 +4,18 @@
 #include "Blueprint/UserWidget.h"
 #include "GearWidgets.generated.h"
 
-class UBorder;
-class UHorizontalBox;
 class UProgressBar;
 class USizeBox;
 class UTextBlock;
 struct FIronveilWeaponSlotView;
 
 /**
- * One carried weapon as the HUD shows it, the same on PC and on a phone:
- *  - the magazine's count large, the reserve beside it, the weapon's silhouette at the right;
- *  - under them its calibre and fire mode ("5.56 MM · AUTO") and the attachments mounted;
- *  - along the bottom the magazine itself, a pip a round: spent rounds dim, the rest white, amber in the last quarter
- *    and red for the last few; a reload fills the strip amber as it goes;
- *  - an empty magazine says so ("RELOAD", or "NO AMMO" with nothing left to load).
- * The weapon in hand is framed bright; the other is quieter and smaller in its text.
+ * One carried weapon as the HUD shows it, the same on PC and on a phone, straight on the scene with no plate:
+ *  - in hand: the magazine's count as the HUD's largest number, beside it the reserve over the fire mode, the weapon's
+ *    silhouette and the attachments mounted at the right, and one line along the bottom that is the magazine itself. The
+ *    line empties as it is fired, turns amber in the last quarter and red for the last few rounds, and fills again as a
+ *    reload goes; an empty magazine says so ("Reload", or "No ammo" with nothing left to load);
+ *  - carried: a smaller silhouette with what is loaded beside it, in a narrower card.
  */
 UCLASS()
 class IRONVEIL_API UWeaponCardWidget : public UUserWidget
@@ -26,16 +23,26 @@ class IRONVEIL_API UWeaponCardWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	/** A holstered weapon's card, as a share of the width it has in hand. */
+	static constexpr float CarriedWidthShare = 0.6f;
+
 	/** Builds the card at CardSize (layout units); call once, before it is shown. */
 	void Setup(const FVector2D& CardSize);
 	void SetView(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress);
 
 private:
-	void RebuildPips(int32 MagazineSize);
-	void UpdatePips(int32 Loaded, bool bReloading, float ReloadProgress);
+	UWidget* BuildInHand(const FVector2D& CardSize);
+	UWidget* BuildCarried(const FVector2D& CardSize);
+	void UpdateInHand(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress);
 
 	UPROPERTY(Transient)
-	TObjectPtr<UBorder> Frame;
+	TObjectPtr<USizeBox> Sized;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> InHandPanel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> CarriedPanel;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> MagazineText;
@@ -44,33 +51,33 @@ private:
 	TObjectPtr<UTextBlock> ReserveText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> WeaponIcon;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> TagText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UHorizontalBox> AttachmentRow;
+	TObjectPtr<UTextBlock> WeaponIcon;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTextBlock>> AttachmentIcons;
 
+	/** The magazine's line. */
 	UPROPERTY(Transient)
-	TObjectPtr<UHorizontalBox> PipRow;
+	TObjectPtr<UProgressBar> MagazineBar;
 
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UBorder>> Pips;
+	TObjectPtr<UTextBlock> CarriedCount;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> CarriedIcon;
 
 	FVector2D Size = FVector2D::ZeroVector;
-	/** Rounds each pip stands for (one, unless the magazine is very large). */
-	int32 RoundsPerPip = 1;
-	int32 BuiltMagazineSize = -1;
 	TOptional<bool> ShownActive;
+	TCHAR ShownIcon = 0;
+	TArray<TCHAR, TInlineAllocator<5>> ShownAttachments;
 };
 
 /**
- * The gear worn, as three chips: the helmet and the vest, each its icon, its level in its tier's colour (1 grey, 2 blue,
- * 3 violet) and what is left of it as a thin bar, and the backpack's level. A missing piece shows as an outline.
+ * The gear worn: the helmet and the vest, each its icon with its level beside it in its tier's colour and what is left of
+ * it as a thin line under it, and the backpack's level. A missing piece shows as its icon alone, faint.
  */
 UCLASS()
 class IRONVEIL_API UGearStatusWidget : public UUserWidget
@@ -85,7 +92,6 @@ public:
 private:
 	struct FChip
 	{
-		TWeakObjectPtr<UBorder> Frame;
 		TWeakObjectPtr<UTextBlock> Icon;
 		TWeakObjectPtr<UTextBlock> Level;
 		TWeakObjectPtr<UProgressBar> Bar;

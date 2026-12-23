@@ -82,4 +82,6 @@ private:
 	TObjectPtr<UTextBlock> FooterText;
 
 	FString ShownSignature;
+	/** Whether anyone but this player has a ping worth a column. */
+	bool bPingShown = false;
 };

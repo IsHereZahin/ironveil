@@ -4,8 +4,11 @@
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "Fonts/CompositeFont.h"
+#include "Items/ItemDefinition.h"
+#include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
+#include "UI/ItemPresentation.h"
 
 namespace
 {
@@ -36,33 +39,44 @@ namespace
 		return Family;
 	}
 
-	/**
-	 * The game-action and weapon icons (GameIcons.ttf) draw their own codepoint range (U+F300 up, which Material Icons
-	 * leaves free); the rest of the icon family stays Material Icons.
-	 */
-	void AddGameIcons(TSharedPtr<const FCompositeFont>& IconFamily)
+	/** Digits and the signs that stand beside them come from Ironveil Figures; every other character from the family itself. */
+	TSharedPtr<const FCompositeFont> WithFigures(const TSharedPtr<const FCompositeFont>& Words, std::initializer_list<FFontFile> Files)
 	{
-		const FString Path = FPaths::ProjectContentDir() / TEXT("UI/Fonts/GameIcons.ttf");
-		if (!IconFamily || !FPaths::FileExists(Path))
+		if (!Words)
 		{
-			UE_LOG(LogIronveil, Warning, TEXT("Game icon font %s is missing; game icons will be blank."), *Path);
-			return;
+			return Words;
 		}
-		TSharedRef<FCompositeFont> Family = MakeShared<FCompositeFont>(*IconFamily);
-		FCompositeSubFont& GameIcons = Family->SubTypefaces.AddDefaulted_GetRef();
-		GameIcons.CharacterRanges.Add(FInt32Range(FInt32Range::BoundsType::Inclusive(0xF300), FInt32Range::BoundsType::Inclusive(0xF3FF)));
-		GameIcons.Typeface.AppendFont(TEXT("Regular"), Path, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
-		IconFamily = Family;
+		TSharedRef<FCompositeFont> Family = MakeShared<FCompositeFont>(*Words);
+		FCompositeSubFont& Figures = Family->SubTypefaces.AddDefaulted_GetRef();
+		// '#', '%', then '+' to ':' (the signs and the digits lie together there), and the multiplication sign.
+		for (const FIntPoint& Range : { FIntPoint(0x23, 0x23), FIntPoint(0x25, 0x25), FIntPoint(0x2B, 0x3A), FIntPoint(0xD7, 0xD7) })
+		{
+			Figures.CharacterRanges.Add(FInt32Range(FInt32Range::BoundsType::Inclusive(Range.X), FInt32Range::BoundsType::Inclusive(Range.Y)));
+		}
+		for (const FFontFile& Font : Files)
+		{
+			const FString Path = FPaths::ProjectContentDir() / TEXT("UI/Fonts") / Font.File;
+			if (!FPaths::FileExists(Path))
+			{
+				UE_LOG(LogIronveil, Warning, TEXT("UI font %s is missing; numbers use the narrow font instead."), *Path);
+				return Words;
+			}
+			Figures.Typeface.AppendFont(Font.Typeface, Path, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+		}
+		return Family;
 	}
 
 	FName GetTypefaceName(EIronveilFont Font)
 	{
 		switch (Font)
 		{
-		case EIronveilFont::DisplayBold: return TEXT("Bold");
-		case EIronveilFont::BodyMedium: return TEXT("Medium");
-		case EIronveilFont::DisplaySemiBold:
-		case EIronveilFont::BodySemiBold: return TEXT("SemiBold");
+		case EIronveilFont::FiguresBold: return TEXT("Bold");
+		case EIronveilFont::BodyMedium:
+		case EIronveilFont::NarrowMedium:
+		case EIronveilFont::FiguresMedium: return TEXT("Medium");
+		case EIronveilFont::BodySemiBold:
+		case EIronveilFont::NarrowSemiBold:
+		case EIronveilFont::FiguresSemiBold: return TEXT("SemiBold");
 		default: return TEXT("Regular");
 		}
 	}
@@ -129,100 +143,107 @@ namespace
 		return Texel;
 	}
 
-	/** The nine-slice panels' and buttons' texture size; the outer quarter on each side is the unstretched border. */
-	constexpr int32 GlassTextureSize = 64;
+	constexpr int32 FrameTextureSize = 64;
 
-	struct FGlassSpec
+	/** A touch control's outline sits at this octagon radius; the rest of its square is room for the line's shade. */
+	constexpr float TouchEdge = 0.92f;
+
+	/**
+	 * A touch button's face: a fine light line with a soft dark edge on both sides of it, so the line reads on sky and
+	 * dry grass alike without a plate behind the icon. HalfLine is half the line's width in centred coordinates.
+	 */
+	FTexel EvaluateTouchFace(float Octagon, float HalfLine, float LineAlpha, const FTexel& Fill, float Edge)
 	{
-		FVector3f Top;
-		FVector3f Bottom;
-		float Alpha = 1.f;
-		/** The cut on the top-left and bottom-right corners, in texels: big enough to read as the kit's shape on a phone
-		 *  (a few texels looked like a chipped corner), and under the 16-texel nine-slice border so it never stretches. */
-		float Chamfer = 8.f;
-		FVector3f Outline = FVector3f(1.f);
-		float OutlineAlpha = 0.f;
-		/** The bright line just under the top edge, as if lit from above. */
-		float HighlightAlpha = 0.f;
-		/** A darker line just over the bottom edge, giving the face some thickness. */
-		float ShadeAlpha = 0.f;
-	};
-
-	FTexel EvaluateGlass(const FGlassSpec& Spec, float U, float V)
-	{
-		const float Size = static_cast<float>(GlassTextureSize);
-		const float PX = U * Size;
-		const float PY = V * Size;
-		// Signed distance in texels to the shape's edge, negative inside: the square less its two cut corners.
-		const float Square = FMath::Max(FMath::Max(0.5f - PX, PX - (Size - 0.5f)), FMath::Max(0.5f - PY, PY - (Size - 0.5f)));
-		const float CutTopLeft = (Spec.Chamfer - (PX + PY)) * UE_INV_SQRT_2;
-		const float CutBottomRight = (Spec.Chamfer - ((Size - PX) + (Size - PY))) * UE_INV_SQRT_2;
-		const float Distance = FMath::Max3(Square, CutTopLeft, CutBottomRight);
-		const float Inside = Coverage(Distance, 1.f);
-
-		FTexel Face = Tinted(FMath::Lerp(Spec.Top, Spec.Bottom, FMath::SmoothStep(0.f, 1.f, V)), Spec.Alpha * Inside);
-		const float Highlight = Spec.HighlightAlpha * Coverage(FMath::Abs(PY - 2.f) - 0.5f, 1.f) * Coverage(Distance + 1.5f, 1.f);
-		Face = Over(White(Highlight), Face);
-		const float Shade = Spec.ShadeAlpha * Coverage(FMath::Abs(PY - (Size - 2.f)) - 0.5f, 1.f) * Coverage(Distance + 1.5f, 1.f);
-		Face = Over(Tinted(FVector3f(0.f), Shade), Face);
-		const float Outline = Spec.OutlineAlpha * Coverage(FMath::Abs(Distance + 0.75f) - 0.5f, 1.f);
-		FTexel Result = Over(Tinted(Spec.Outline, Outline), Face);
-		if (Result.Alpha <= KINDA_SMALL_NUMBER)
-		{
-			// Bilinear filtering blends in the clear texels' colour: keep it the rim's, or the edge picks up a fringe.
-			Result.Color = Spec.OutlineAlpha > 0.f ? Spec.Outline : Spec.Bottom;
-		}
-		return Result;
+		const float Off = FMath::Abs(Octagon - TouchEdge);
+		const FTexel Shade = Tinted(FVector3f(0.04f, 0.047f, 0.047f), 0.5f * (1.f - FMath::SmoothStep(HalfLine, HalfLine + 0.07f, Off)));
+		return Over(White(LineAlpha * RingCoverage(Octagon, TouchEdge, HalfLine, Edge)), Over(Shade, Fill));
 	}
 
-	FVector3f Srgb(uint8 R, uint8 G, uint8 B)
+	/** Signed distance to a box with its corners cut off at 45 degrees, the shape the whole interface is built from. */
+	float CutBoxDistance(float X, float Y, float HalfWidth, float HalfHeight, float Cut)
 	{
-		return FVector3f(R / 255.f, G / 255.f, B / 255.f);
+		const float AbsX = FMath::Abs(X);
+		const float AbsY = FMath::Abs(Y);
+		return FMath::Max3(AbsX - HalfWidth, AbsY - HalfHeight, (AbsX + AbsY - (HalfWidth + HalfHeight - Cut)) * UE_INV_SQRT_2);
 	}
 
-	FGlassSpec GetGlassSpec(EIronveilUITexture Texture)
+	/**
+	 * The red-dot sight as the shooter sees it: almost clear glass in a thin hood, so the target is never covered, on a
+	 * base with its screws and knob, and the weapon's rail running back to the eye. In layout units from the dot.
+	 */
+	FTexel EvaluateSight(float U, float V)
 	{
-		FGlassSpec Spec;
-		switch (Texture)
+		const float X = (U - 0.5f) * IronveilSightArt::Width;
+		const float Y = V * IronveilSightArt::Height - IronveilSightArt::DotFromTop;
+		// A hair cooler than grey, as dark metal is under a sky.
+		const auto Metal = [](float Tone) { return FVector3f(0.95f, 1.f, 1.04f) * FMath::Max(Tone, 0.f); };
+		const FVector3f Pit(0.02f, 0.022f, 0.022f);
+		FTexel Out;
+
+		// The glass: a faint tint, darker at its rim, and one soft reflection across its upper half.
+		const float Glass = CutBoxDistance(X, Y + 8.f, 190.f, 182.f, 64.f);
+		const float InGlass = Coverage(Glass, 2.f);
+		Out = Tinted(FVector3f(0.36f, 0.5f, 0.52f), InGlass * (0.045f + 0.1f * FMath::SmoothStep(-46.f, 0.f, Glass)));
+		Out = Over(Tinted(FVector3f(0.8f, 0.92f, 0.95f), 0.07f * InGlass * FMath::Exp(-FMath::Square((X * 0.62f + Y + 118.f) / 34.f))), Out);
+
+		// The hood: thin at the sides, lit along its outer top edge, a dark lip against the glass.
+		const float Hood = CutBoxDistance(X, Y + 8.f, 204.f, 196.f, 70.f);
+		const float Lit = FMath::Clamp((-Y - 8.f) / 190.f, 0.f, 1.f);
+		Out = Over(Tinted(Metal(0.075f + 0.05f * Lit), 0.98f * Coverage(Hood, 2.f) * (1.f - InGlass)), Out);
+		Out = Over(Tinted(FVector3f(0.46f, 0.5f, 0.52f), (0.15f + 0.6f * Lit) * (1.f - InGlass) * Coverage(FMath::Abs(Hood + 1.6f) - 0.9f, 1.6f)), Out);
+		Out = Over(Tinted(Pit, 0.85f * Coverage(FMath::Abs(Glass - 1.2f) - 1.2f, 1.6f)), Out);
+
+		// The rail, wider and softer toward the eye, with its cross slots.
+		constexpr float RailTop = 240.f;
+		if (Y > RailTop - 6.f)
 		{
-		case EIronveilUITexture::PanelGlassRaised:
-			Spec = { Srgb(54, 58, 58), Srgb(32, 35, 35), 0.93f, 10.f, FVector3f(1.f), 0.11f, 0.14f, 0.f };
-			break;
-		case EIronveilUITexture::ButtonPrimary:
-			Spec = { Srgb(250, 200, 98), Srgb(220, 152, 46), 1.f, 12.f, Srgb(150, 98, 24), 0.9f, 0.55f, 0.2f };
-			break;
-		case EIronveilUITexture::ButtonPrimaryPressed:
-			Spec = { Srgb(208, 148, 50), Srgb(184, 124, 36), 1.f, 12.f, Srgb(130, 84, 20), 0.9f, 0.12f, 0.f };
-			break;
-		case EIronveilUITexture::ButtonSecondary:
-			Spec = { Srgb(48, 52, 52), Srgb(22, 24, 25), 0.94f, 12.f, FVector3f(1.f), 0.2f, 0.16f, 0.15f };
-			break;
-		case EIronveilUITexture::ButtonSecondaryPressed:
-			Spec = { Srgb(18, 20, 20), Srgb(14, 15, 16), 0.96f, 12.f, FVector3f(1.f), 0.34f, 0.f, 0.f };
-			break;
-		case EIronveilUITexture::PanelGlass:
-		default:
-			Spec = { Srgb(30, 33, 34), Srgb(9, 10, 11), 0.88f, 14.f, FVector3f(1.f), 0.09f, 0.13f, 0.f };
-			break;
+			const float Near = FMath::Clamp((Y - RailTop) / 310.f, 0.f, 1.f);
+			const float HalfRail = 92.f + 0.17f * FMath::Max(Y - RailTop, 0.f);
+			const float Side = FMath::Abs(X) / HalfRail;
+			const float Rail = FMath::Max(FMath::Abs(X) - HalfRail, RailTop - Y);
+			const bool bSlot = Side < 0.74f && FMath::Frac(FMath::Loge(1.f + 1.9f * Near) * 7.2f) < 0.42f;
+			const float Tone = 0.085f + 0.035f * (1.f - Side * Side) - (bSlot ? 0.045f : 0.f) - 0.04f * FMath::SmoothStep(0.8f, 0.86f, Side);
+			Out = Over(Tinted(Metal(Tone), 0.985f * Coverage(Rail, 2.5f + 4.f * Near)), Out);
+			// The base's shadow on it.
+			Out = Over(Tinted(FVector3f(0.f), 0.55f * Coverage(Rail, 3.f) * FMath::Clamp(1.f - (Y - 244.f) / 26.f, 0.f, 1.f)), Out);
 		}
-		return Spec;
+
+		// The windage knob, then the base in front of it with two screws and one short mark in the game's green.
+		const auto TopLight = [Y](float Top) { return 0.07f * FMath::Clamp(1.f - (Y - Top) / 10.f, 0.f, 1.f); };
+		Out = Over(Tinted(Metal(0.095f + TopLight(193.f)), 0.985f * Coverage(CutBoxDistance(X - 166.f, Y - 212.f, 18.f, 19.f, 7.f), 2.2f)), Out);
+		for (const float Groove : { -8.f, 0.f, 8.f })
+		{
+			Out = Over(Tinted(Pit, 0.8f * Coverage(FMath::Max(FMath::Abs(Y - 212.f - Groove) - 1.2f, FMath::Abs(X - 172.f) - 11.f), 1.5f)), Out);
+		}
+		Out = Over(Tinted(Metal(0.085f + TopLight(180.f)), 0.985f * Coverage(CutBoxDistance(X, Y - 214.f, 150.f - 0.1f * (Y - 214.f), 34.f, 14.f), 2.2f)), Out);
+		for (const float Screw : { -96.f, 96.f })
+		{
+			const float FromScrew = FMath::Sqrt(FMath::Square(X - Screw) + FMath::Square(Y - 216.f));
+			Out = Over(Tinted(Metal(0.18f), Coverage(FromScrew - 10.f, 2.f)), Out);
+			Out = Over(Tinted(Pit, Coverage(FromScrew - 7.5f, 2.f)), Out);
+			Out = Over(Tinted(Metal(0.14f), Coverage(FMath::Max(FMath::Abs((X - Screw) * 0.8f + (Y - 216.f) * 0.6f) - 1.6f, FromScrew - 7.f), 1.5f)), Out);
+		}
+		return Over(Tinted(FVector3f(0.3f, 0.62f, 0.52f), 0.75f * Coverage(CutBoxDistance(X, Y - 216.f, 26.f, 2.f, 1.f), 1.5f)), Out);
 	}
 
 	FTexel EvaluateTexel(EIronveilUITexture Texture, float X, float Y, float U, float V, float Edge)
 	{
 		const float Distance = FMath::Sqrt(X * X + Y * Y);
 		const float Octagon = OctagonDistance(X, Y);
-		const FVector3f PanelColor(0.055f, 0.086f, 0.125f);
+		const FVector3f Ink(0.04f, 0.047f, 0.047f);
 
 		switch (Texture)
 		{
 		case EIronveilUITexture::SoftDisc:
 			return White(Coverage(Distance - 0.96f, Edge));
 		case EIronveilUITexture::Ring:
-			// The toggle mark round a touch button, octagonal like the button.
-			return White(RingCoverage(Octagon, 0.86f, 0.045f, Edge));
+			return White(RingCoverage(Octagon, TouchEdge, 0.022f, Edge));
+		case EIronveilUITexture::RingLarge:
+			return White(RingCoverage(Octagon, TouchEdge, 0.0125f, Edge));
 		case EIronveilUITexture::Glow:
 			return White(FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.2f));
+		case EIronveilUITexture::SoftShade:
+			return White(1.f - FMath::SmoothStep(0.35f, 1.f, Distance));
 		case EIronveilUITexture::RadialVignette:
 			return White(FMath::Pow(FMath::SmoothStep(0.62f, 1.38f, Distance), 1.6f));
 		case EIronveilUITexture::HorizontalFade:
@@ -242,36 +263,18 @@ namespace
 			return White(RingCoverage(Distance, 0.86f, 0.03f, Edge) * (1.f - FMath::SmoothStep(6.f, 20.f, Degrees)));
 		}
 		case EIronveilUITexture::TouchDisc:
+			return EvaluateTouchFace(Octagon, 0.017f, 0.85f, Tinted(Ink, 0.16f * Coverage(Octagon - TouchEdge, Edge)), Edge);
+		case EIronveilUITexture::TouchDiscLarge:
+			return EvaluateTouchFace(Octagon, 0.009f, 0.85f, Tinted(Ink, 0.14f * Coverage(Octagon - TouchEdge, Edge)), Edge);
 		case EIronveilUITexture::TouchDiscPressed:
-		{
-			// A flat, dark octagon with a thin light edge and a fainter inner line, over a soft shadow so it reads on
-			// bright ground and sky alike. Pressed, it fills lighter and its edge goes full white.
-			const bool bPressed = Texture == EIronveilUITexture::TouchDiscPressed;
-			const float Inside = Coverage(Octagon - 0.86f, Edge);
-			const float FillAlpha = bPressed ? 0.7f : 0.42f;
-			const FVector3f FillColor = bPressed ? FVector3f(0.24f, 0.25f, 0.24f) : FVector3f(0.03f, 0.035f, 0.035f);
-			const FTexel Shadow = Tinted(FVector3f(0.f), 0.28f * (1.f - FMath::SmoothStep(0.86f, 0.97f, Octagon)) * (1.f - Inside));
-			const FTexel Fill = Over(Tinted(FillColor, FillAlpha * Inside), Shadow);
-			const FTexel Inner = Over(White(0.12f * RingCoverage(Octagon, 0.76f, 0.008f, Edge)), Fill);
-			return Over(White((bPressed ? 1.f : 0.72f) * RingCoverage(Octagon, 0.86f, 0.016f, Edge)), Inner);
-		}
+			return EvaluateTouchFace(Octagon, 0.02f, 1.f, White(0.3f * Coverage(Octagon - TouchEdge, Edge)), Edge);
 		case EIronveilUITexture::TouchStickBase:
 		{
-			// The buttons' flat dark octagon, an inner line halfway out marking a walk from a run, and ticks on the
-			// four directions.
-			const FTexel Fill = Tinted(FVector3f(0.03f, 0.035f, 0.035f), 0.32f * Coverage(Octagon - 0.93f, Edge));
-			const FTexel Inner = Over(White(0.14f * RingCoverage(Octagon, 0.55f, 0.008f, Edge)), Fill);
-			const bool bOnAxis = FMath::Abs(X) < 0.012f || FMath::Abs(Y) < 0.012f;
-			const float Tick = bOnAxis && Octagon > 0.82f && Octagon < 0.93f ? 0.6f : 0.f;
-			return Over(White(FMath::Max(0.62f * RingCoverage(Octagon, 0.93f, 0.014f, Edge), Tick)), Inner);
+			// The same fine line as the buttons, all the way round: a frame for the thumb, not a plate.
+			return EvaluateTouchFace(Octagon, 0.0075f, 0.8f, Tinted(Ink, 0.08f * Coverage(Octagon - TouchEdge, Edge)), Edge);
 		}
 		case EIronveilUITexture::TouchStickThumb:
-		{
-			// A dark octagon with a bright edge and a centre mark, not a glossy white ball.
-			const FTexel Fill = Tinted(FVector3f(0.06f, 0.065f, 0.065f), 0.6f * Coverage(Octagon - 0.86f, Edge));
-			const FTexel Centre = Over(White(0.55f * Coverage(Octagon - 0.12f, Edge)), Fill);
-			return Over(White(0.92f * RingCoverage(Octagon, 0.86f, 0.035f, Edge)), Centre);
-		}
+			return EvaluateTouchFace(Octagon, 0.02f, 0.95f, White(0.2f * Coverage(Octagon - TouchEdge, Edge)), Edge);
 		case EIronveilUITexture::ScopeLens:
 		{
 			const FVector3f Black(0.f);
@@ -289,17 +292,26 @@ namespace
 		}
 		case EIronveilUITexture::RedDot:
 		{
-			const FVector3f Red(1.f, 0.18f, 0.14f);
-			const float Glow = 0.5f * FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.f);
-			return Over(Tinted(Red, Coverage(Distance - 0.3f, Edge)), Tinted(Red, Glow));
+			// A hot centre, the dot, a thin dark ring that parts it from red leaves and brick, and its glow.
+			const FVector3f Red(1.f, 0.19f, 0.15f);
+			const FTexel Glow = Tinted(Red, 0.75f * FMath::Square(FMath::Clamp(1.f - Distance, 0.f, 1.f)));
+			const FTexel Ring = Tinted(Ink, 0.6f * Coverage(Distance - 0.42f, Edge * 1.5f));
+			const FTexel Dot = Tinted(Red, Coverage(Distance - 0.3f, Edge));
+			return Over(Tinted(FVector3f(1.f, 0.62f, 0.52f), 0.8f * Coverage(Distance - 0.1f, 0.2f)), Over(Dot, Over(Ring, Glow)));
 		}
-		case EIronveilUITexture::PanelGlass:
-		case EIronveilUITexture::PanelGlassRaised:
-		case EIronveilUITexture::ButtonPrimary:
-		case EIronveilUITexture::ButtonPrimaryPressed:
-		case EIronveilUITexture::ButtonSecondary:
-		case EIronveilUITexture::ButtonSecondaryPressed:
-			return EvaluateGlass(GetGlassSpec(Texture), U, V);
+		case EIronveilUITexture::RedDotSight:
+			return EvaluateSight(U, V);
+		case EIronveilUITexture::Frame:
+		{
+			// Distances in texels, so the line is a line and a half wide however far the middle is stretched.
+			constexpr float Radius = 4.f;
+			const float HalfSize = 0.5f * FrameTextureSize - 0.5f;
+			const float CornerX = FMath::Abs(X) * 0.5f * FrameTextureSize - HalfSize + Radius;
+			const float CornerY = FMath::Abs(Y) * 0.5f * FrameTextureSize - HalfSize + Radius;
+			const float Outside = FMath::Sqrt(FMath::Square(FMath::Max(CornerX, 0.f)) + FMath::Square(FMath::Max(CornerY, 0.f)))
+				+ FMath::Min(FMath::Max(CornerX, CornerY), 0.f) - Radius;
+			return White(FMath::Max(Coverage(FMath::Abs(Outside + 0.9f) - 0.75f, 1.f), 0.3f * Coverage(Outside, 1.f)));
+		}
 		default:
 			return White(1.f);
 		}
@@ -314,13 +326,14 @@ namespace
 		// Drawn the full height of the screen, so its reticle lines need the extra resolution.
 		case EIronveilUITexture::ScopeLens: return FIntPoint(1024, 1024);
 		case EIronveilUITexture::RedDot: return FIntPoint(64, 64);
-		case EIronveilUITexture::PanelGlass:
-		case EIronveilUITexture::PanelGlassRaised:
-		case EIronveilUITexture::ButtonPrimary:
-		case EIronveilUITexture::ButtonPrimaryPressed:
-		case EIronveilUITexture::ButtonSecondary:
-		case EIronveilUITexture::ButtonSecondaryPressed:
-			return FIntPoint(GlassTextureSize, GlassTextureSize);
+		case EIronveilUITexture::RedDotSight: return FIntPoint(384, 672);
+		case EIronveilUITexture::Frame: return FIntPoint(FrameTextureSize, FrameTextureSize);
+		// Drawn near their own size, so a fine line is not thinned out by the filter.
+		case EIronveilUITexture::Ring:
+		case EIronveilUITexture::TouchDisc:
+		case EIronveilUITexture::TouchDiscPressed:
+		case EIronveilUITexture::TouchStickThumb:
+			return FIntPoint(128, 128);
 		default: return FIntPoint(256, 256);
 		}
 	}
@@ -356,11 +369,37 @@ TCHAR IronveilIcons::ForWeapon(FName HudIcon)
 	return Rifle;
 }
 
+UTexture2D* UIronveilUIResources::GetItemPicture(const UItemDefinition& Item)
+{
+	UIronveilUIResources* Resources = Get();
+	if (!Resources)
+	{
+		return nullptr;
+	}
+	UClass* ItemClass = Item.GetClass();
+	if (const TObjectPtr<UTexture2D>* Known = Resources->ItemPictures.Find(ItemClass))
+	{
+		return Known->Get();
+	}
+	Resources->ItemPictures.Add(ItemClass, nullptr);
+	const FSoftObjectPath Path = IronveilItemPresentation::GetPicturePath(Item);
+	if (!Path.IsNull() && FPackageName::DoesPackageExist(Path.GetLongPackageName()))
+	{
+		Path.LoadAsync(FLoadSoftObjectPathAsyncDelegate::CreateWeakLambda(Resources, [Resources, ItemClass](const FSoftObjectPath&, UObject* Loaded)
+		{
+			Resources->ItemPictures.Add(ItemClass, Cast<UTexture2D>(Loaded));
+		}));
+	}
+	return nullptr;
+}
+
 void UIronveilUIResources::Deinitialize()
 {
 	Textures.Reset();
-	DisplayFamily.Reset();
+	ItemPictures.Reset();
 	BodyFamily.Reset();
+	NarrowFamily.Reset();
+	FiguresFamily.Reset();
 	IconFamily.Reset();
 	Super::Deinitialize();
 }
@@ -375,17 +414,23 @@ const TSharedPtr<const FCompositeFont>& UIronveilUIResources::GetFamily(EIronvei
 	if (!bFontsLoaded)
 	{
 		bFontsLoaded = true;
-		DisplayFamily = MakeFamily({ { TEXT("SemiBold"), TEXT("Rajdhani-SemiBold.ttf") }, { TEXT("Bold"), TEXT("Rajdhani-Bold.ttf") } }, true);
 		BodyFamily = MakeFamily({ { TEXT("Regular"), TEXT("Barlow-Regular.ttf") }, { TEXT("Medium"), TEXT("Barlow-Medium.ttf") }, { TEXT("SemiBold"), TEXT("Barlow-SemiBold.ttf") } }, true);
-		IconFamily = MakeFamily({ { TEXT("Regular"), TEXT("MaterialIcons-Regular.ttf") } }, false);
-		AddGameIcons(IconFamily);
+		NarrowFamily = MakeFamily({ { TEXT("Medium"), TEXT("BarlowSemiCondensed-Medium.ttf") }, { TEXT("SemiBold"), TEXT("BarlowSemiCondensed-SemiBold.ttf") },
+			{ TEXT("Bold"), TEXT("BarlowSemiCondensed-Bold.ttf") } }, true);
+		FiguresFamily = WithFigures(NarrowFamily, { { TEXT("Medium"), TEXT("IronveilFigures-Medium.ttf") }, { TEXT("SemiBold"), TEXT("IronveilFigures-SemiBold.ttf") },
+			{ TEXT("Bold"), TEXT("IronveilFigures-Bold.ttf") } });
+		IconFamily = MakeFamily({ { TEXT("Regular"), TEXT("GameIcons.ttf") } }, false);
 	}
 
 	switch (Font)
 	{
-	case EIronveilFont::DisplaySemiBold:
-	case EIronveilFont::DisplayBold:
-		return DisplayFamily;
+	case EIronveilFont::NarrowMedium:
+	case EIronveilFont::NarrowSemiBold:
+		return NarrowFamily;
+	case EIronveilFont::FiguresMedium:
+	case EIronveilFont::FiguresSemiBold:
+	case EIronveilFont::FiguresBold:
+		return FiguresFamily;
 	case EIronveilFont::Icon:
 		return IconFamily;
 	default:
@@ -399,8 +444,8 @@ FSlateFontInfo UIronveilUIResources::GetFont(EIronveilFont Font, float Size)
 	const TSharedPtr<const FCompositeFont>* Family = Resources ? &Resources->GetFamily(Font) : nullptr;
 	if (!Family || !Family->IsValid())
 	{
-		const bool bBold = Font == EIronveilFont::DisplayBold || Font == EIronveilFont::DisplaySemiBold || Font == EIronveilFont::BodySemiBold;
-		return FCoreStyle::GetDefaultFontStyle(bBold ? TEXT("Bold") : TEXT("Regular"), Size);
+		const FName Typeface = GetTypefaceName(Font);
+		return FCoreStyle::GetDefaultFontStyle(Typeface == TEXT("SemiBold") || Typeface == TEXT("Bold") ? TEXT("Bold") : TEXT("Regular"), Size);
 	}
 	return FSlateFontInfo(*Family, Size, GetTypefaceName(Font));
 }

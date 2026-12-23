@@ -1,6 +1,7 @@
 #include "UI/IronveilUIStyle.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -10,32 +11,24 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/SafeZone.h"
 #include "Components/SizeBox.h"
+#include "Components/SizeBoxSlot.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
 #include "Styling/SlateTypes.h"
 
 namespace
 {
-	/** A nine-slice brush from one of the generated glass textures: corners stay crisp, the middle stretches. */
-	FSlateBrush MakeGlassBrush(EIronveilUITexture Texture)
-	{
-		FSlateBrush Brush;
-		Brush.SetResourceObject(UIronveilUIResources::GetTexture(Texture));
-		Brush.ImageSize = FVector2D(64.f);
-		Brush.DrawAs = ESlateBrushDrawType::Box;
-		Brush.Margin = FMargin(0.25f);
-		return Brush;
-	}
-
 	struct FTextStyleSpec
 	{
 		EIronveilFont Font;
 		float Size;
+		/** In thousandths of an em. */
 		int32 LetterSpacing;
-		bool bUpperCase;
 	};
 
 	FTextStyleSpec GetSpec(IronveilUIStyle::ETextStyle Style)
@@ -43,19 +36,25 @@ namespace
 		using IronveilUIStyle::ETextStyle;
 		switch (Style)
 		{
-		case ETextStyle::Hero: return { EIronveilFont::DisplayBold, 96.f, 260, true };
-		case ETextStyle::Display: return { EIronveilFont::DisplayBold, 66.f, 120, true };
-		case ETextStyle::Title: return { EIronveilFont::DisplayBold, 40.f, 80, true };
-		case ETextStyle::Heading: return { EIronveilFont::DisplaySemiBold, 26.f, 60, true };
-		case ETextStyle::Number: return { EIronveilFont::DisplayBold, 46.f, 0, false };
-		case ETextStyle::NumberSmall: return { EIronveilFont::DisplaySemiBold, 24.f, 0, false };
-		case ETextStyle::Button: return { EIronveilFont::DisplayBold, 22.f, 100, true };
-		case ETextStyle::Label: return { EIronveilFont::BodyMedium, 16.f, 0, false };
-		case ETextStyle::Caption: return { EIronveilFont::BodySemiBold, IronveilUIStyle::MinTextSize, 140, true };
+		case ETextStyle::Hero: return { EIronveilFont::FiguresSemiBold, 112.f, 0 };
+		case ETextStyle::Display: return { EIronveilFont::BodySemiBold, 54.f, -10 };
+		case ETextStyle::Title: return { EIronveilFont::BodySemiBold, 32.f, 0 };
+		case ETextStyle::Heading: return { EIronveilFont::BodySemiBold, 22.f, 0 };
+		case ETextStyle::Number: return { EIronveilFont::FiguresSemiBold, 46.f, 0 };
+		case ETextStyle::NumberSmall: return { EIronveilFont::FiguresSemiBold, 23.f, 0 };
+		case ETextStyle::Button: return { EIronveilFont::BodySemiBold, 19.f, 0 };
+		case ETextStyle::Label: return { EIronveilFont::BodyMedium, 19.f, 0 };
+		case ETextStyle::Caption: return { EIronveilFont::NarrowMedium, 18.f, 10 };
 		case ETextStyle::Body:
-		default: return { EIronveilFont::Body, 18.f, 0, false };
+		default: return { EIronveilFont::Body, 19.f, 0 };
 		}
 	}
+
+	/** Fine enough to vanish on dark ground, and all that separates a white stroke from a white wall. */
+	const FLinearColor HudEdgeColor(0.003f, 0.0036f, 0.0036f, 0.55f);
+
+	/** A press is fully down, or back up, in about 80 ms. */
+	constexpr float PressSpeed = 38.f;
 
 	/** Room between a button's face and its label; MakeButton subtracts the vertical part to reach ButtonMinHeight. */
 	const FMargin ButtonPadding(30.f, 14.f);
@@ -66,13 +65,14 @@ namespace
 
 		const bool bPrimary = Style == EButtonStyle::Primary;
 
-		// Lit glass faces with cut corners; a touch screen has no hover, so hovered keeps the normal face.
+		// Flat faces; a touch screen has no hover, so hovered keeps the normal face and only a press answers.
 		FButtonStyle ButtonStyle;
-		const FSlateBrush Face = MakeGlassBrush(bPrimary ? EIronveilUITexture::ButtonPrimary : EIronveilUITexture::ButtonSecondary);
+		const FSlateBrush Face = bPrimary ? MakeRoundedBrush(AccentColor, CornerRadius) : MakeFrameBrush(FLinearColor(1.f, 1.f, 1.f, 0.34f));
 		ButtonStyle.SetNormal(Face);
 		ButtonStyle.SetHovered(Face);
-		ButtonStyle.SetPressed(MakeGlassBrush(bPrimary ? EIronveilUITexture::ButtonPrimaryPressed : EIronveilUITexture::ButtonSecondaryPressed));
-		ButtonStyle.SetDisabled(MakeRoundedBrush(PanelColor, SmallCornerRadius, Lighten(PanelColor, 0.1f), 1.f));
+		ButtonStyle.SetPressed(bPrimary ? MakeRoundedBrush(AccentPressedColor, CornerRadius)
+			: MakeFrameBrush(FLinearColor(1.f, 1.f, 1.f, 0.9f)));
+		ButtonStyle.SetDisabled(MakeFrameBrush(FLinearColor(1.f, 1.f, 1.f, bPrimary ? 0.34f : 0.12f)));
 		ButtonStyle.SetNormalPadding(ButtonPadding);
 		// Pressed, the label drops by one unit; the total padding stays the same, so the button keeps its size.
 		ButtonStyle.SetPressedPadding(FMargin(ButtonPadding.Left, ButtonPadding.Top + 1.f, ButtonPadding.Right, ButtonPadding.Bottom - 1.f));
@@ -82,11 +82,22 @@ namespace
 
 FSlateBrush IronveilUIStyle::MakeRoundedBrush(const FLinearColor& Fill, float Radius, const FLinearColor& Outline, float OutlineWidth)
 {
-	// The tactical look has no pills or soft cards, so every layout gets square corners from here.
+	// No pills or soft cards: every layout gets nearly square corners from here.
 	const float Corner = Radius > 0.f ? FMath::Min(Radius, CornerRadius) : SmallCornerRadius;
 	FSlateBrush Brush = FSlateRoundedBoxBrush(Fill, Corner, Outline, OutlineWidth);
 	// Otherwise the outline keeps its own opacity and stays visible while the widget fades out.
 	Brush.OutlineSettings.bUseBrushTransparency = true;
+	return Brush;
+}
+
+FSlateBrush IronveilUIStyle::MakeFrameBrush(const FLinearColor& Tint)
+{
+	FSlateBrush Brush;
+	Brush.SetResourceObject(UIronveilUIResources::GetTexture(EIronveilUITexture::Frame));
+	Brush.ImageSize = FVector2D(64.f);
+	Brush.DrawAs = ESlateBrushDrawType::Box;
+	Brush.Margin = FMargin(0.25f);
+	Brush.TintColor = FSlateColor(Tint);
 	return Brush;
 }
 
@@ -109,14 +120,7 @@ UTextBlock* IronveilUIStyle::MakeText(UWidgetTree* Tree, const FText& Text, ETex
 	TextBlock->SetText(Text);
 	TextBlock->SetFont(GetFont(Style));
 	TextBlock->SetColorAndOpacity(FSlateColor(Color));
-	if (GetSpec(Style).bUpperCase)
-	{
-		TextBlock->SetTextTransformPolicy(ETextTransformPolicy::ToUpper);
-	}
-
-	// A soft drop shadow keeps text readable over the 3D scene.
-	const bool bLarge = Style == ETextStyle::Hero || Style == ETextStyle::Display || Style == ETextStyle::Title || Style == ETextStyle::Number;
-	TextBlock->SetShadowOffset(bLarge ? FVector2D(0.f, 3.f) : FVector2D(0.f, 1.5f));
+	TextBlock->SetShadowOffset(FVector2D(0.f, 1.5f));
 	TextBlock->SetShadowColorAndOpacity(ShadowColor);
 	return TextBlock;
 }
@@ -133,11 +137,75 @@ UTextBlock* IronveilUIStyle::MakeIcon(UWidgetTree* Tree, TCHAR Glyph, float Size
 	return Icon;
 }
 
+void IronveilUIStyle::ApplyHudEdge(UTextBlock* Text)
+{
+	FSlateFontInfo Font = Text->GetFont();
+	Font.OutlineSettings.OutlineSize = 1;
+	Font.OutlineSettings.OutlineColor = HudEdgeColor;
+	Text->SetFont(Font);
+	Text->SetShadowOffset(FVector2D(0.f, 2.f));
+	Text->SetShadowColorAndOpacity(ShadowColor);
+}
+
+UTextBlock* IronveilUIStyle::MakeHudText(UWidgetTree* Tree, const FText& Text, ETextStyle Style, const FLinearColor& Color)
+{
+	UTextBlock* TextBlock = MakeText(Tree, Text, Style, Color);
+	ApplyHudEdge(TextBlock);
+	return TextBlock;
+}
+
+UTextBlock* IronveilUIStyle::MakeHudIcon(UWidgetTree* Tree, TCHAR Glyph, float Size, const FLinearColor& Color)
+{
+	UTextBlock* Icon = MakeIcon(Tree, Glyph, Size, Color);
+	ApplyHudEdge(Icon);
+	return Icon;
+}
+
+void IronveilUIStyle::SetTextIfNew(UTextBlock* Block, const FText& Text)
+{
+	if (Block && !Block->GetText().ToString().Equals(Text.ToString(), ESearchCase::CaseSensitive))
+	{
+		Block->SetText(Text);
+	}
+}
+
+void IronveilUIStyle::SetColorIfNew(UTextBlock* Block, const FLinearColor& Color)
+{
+	if (Block && Block->GetColorAndOpacity().GetSpecifiedColor() != Color)
+	{
+		Block->SetColorAndOpacity(FSlateColor(Color));
+	}
+}
+
+UTextBlock* IronveilUIStyle::MakeWordmark(UWidgetTree* Tree, float Size, const FLinearColor& Color)
+{
+	UTextBlock* Mark = MakeIcon(Tree, 0, Size, Color);
+	Mark->SetText(FText::AsCultureInvariant(FString(IronveilIcons::Wordmark)));
+	return Mark;
+}
+
+UOverlay* IronveilUIStyle::MakeShaded(UWidgetTree* Tree, UWidget* Content, const FVector2D& Reach, float Opacity)
+{
+	UOverlay* Layers = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	// The shade reaches past the words on every side without taking part in their size.
+	UImage* Shade = MakeImage(Tree, EIronveilUITexture::Glow, FVector2D(1.f), FLinearColor(0.f, 0.f, 0.f, Opacity));
+	// It lies under words, never in a finger's way.
+	Shade->SetVisibility(ESlateVisibility::HitTestInvisible);
+	UOverlaySlot* ShadeSlot = Layers->AddChildToOverlay(Shade);
+	ShadeSlot->SetHorizontalAlignment(HAlign_Fill);
+	ShadeSlot->SetVerticalAlignment(VAlign_Fill);
+	ShadeSlot->SetPadding(FMargin(-Reach.X, -Reach.Y));
+	UOverlaySlot* ContentSlot = Layers->AddChildToOverlay(Content);
+	ContentSlot->SetHorizontalAlignment(HAlign_Center);
+	ContentSlot->SetVerticalAlignment(VAlign_Center);
+	return Layers;
+}
+
 UBorder* IronveilUIStyle::MakePanel(UWidgetTree* Tree, EPanelStyle Style)
 {
 	UBorder* Panel = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	// Top-lit glass with cut corners rather than flat fills: the depth a premium HUD has, from one texture.
-	Panel->SetBrush(MakeGlassBrush(Style == EPanelStyle::Raised ? EIronveilUITexture::PanelGlassRaised : EIronveilUITexture::PanelGlass));
+	const FLinearColor Fill = Style == EPanelStyle::Raised ? PanelRaisedColor : PanelColor;
+	Panel->SetBrush(MakeRoundedBrush(Fill, CornerRadius, Lighten(Fill, 0.1f), 1.f));
 	Panel->SetPadding(FMargin(0.f));
 	return Panel;
 }
@@ -176,6 +244,8 @@ UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EBut
 	{
 		LabelText->SetShadowColorAndOpacity(FLinearColor::Transparent);
 	}
+	// A label alone sits in the middle; beside an icon it starts at the icon, so a stack of buttons lines up.
+	LabelText->SetJustification(Icon != 0 ? ETextJustify::Left : ETextJustify::Center);
 	UHorizontalBoxSlot* LabelSlot = Row->AddChildToHorizontalBox(LabelText);
 	LabelSlot->SetVerticalAlignment(VAlign_Center);
 	LabelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -202,6 +272,52 @@ void IronveilUIStyle::SetButtonIcon(UButton* Button, TCHAR Icon)
 	}
 }
 
+void IronveilUIStyle::SetButtonLabel(UButton* Button, const FText& Label)
+{
+	const USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr;
+	const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr;
+	// The label is the last part, with or without an icon before it.
+	if (UTextBlock* LabelText = Row && Row->GetChildrenCount() > 0 ? Cast<UTextBlock>(Row->GetChildAt(Row->GetChildrenCount() - 1)) : nullptr)
+	{
+		SetTextIfNew(LabelText, Label);
+	}
+}
+
+void IronveilUIStyle::CentreButtonContent(UButton* Button)
+{
+	const USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr;
+	const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr;
+	if (!Row || Row->GetChildrenCount() == 0)
+	{
+		return;
+	}
+	if (USizeBoxSlot* RowSlot = Cast<USizeBoxSlot>(Row->Slot))
+	{
+		RowSlot->SetHorizontalAlignment(HAlign_Center);
+	}
+	if (UHorizontalBoxSlot* LabelSlot = Cast<UHorizontalBoxSlot>(Row->GetChildAt(Row->GetChildrenCount() - 1)->Slot))
+	{
+		LabelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+	}
+}
+
+void IronveilUIStyle::SetPrimaryButtonEnabled(UButton* Button, bool bEnabled)
+{
+	if (!Button || Button->GetIsEnabled() == bEnabled)
+	{
+		return;
+	}
+	Button->SetIsEnabled(bEnabled);
+	const USizeBox* Size = Cast<USizeBox>(Button->GetContent());
+	if (const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr)
+	{
+		for (UWidget* Part : Row->GetAllChildren())
+		{
+			SetColorIfNew(Cast<UTextBlock>(Part), bEnabled ? OnAccentColor : TextColor);
+		}
+	}
+}
+
 UImage* IronveilUIStyle::MakeImage(UWidgetTree* Tree, EIronveilUITexture Texture, const FVector2D& Size, const FLinearColor& Tint)
 {
 	UImage* Image = Tree->ConstructWidget<UImage>(UImage::StaticClass());
@@ -214,6 +330,37 @@ UImage* IronveilUIStyle::MakeImage(UWidgetTree* Tree, EIronveilUITexture Texture
 	return Image;
 }
 
+UImage* IronveilUIStyle::MakeItemPicture(UWidgetTree* Tree)
+{
+	UImage* Picture = Tree->ConstructWidget<UImage>(UImage::StaticClass());
+	Picture->SetVisibility(ESlateVisibility::Collapsed);
+	return Picture;
+}
+
+void IronveilUIStyle::SetItemArt(UImage* Picture, UTextBlock* Glyph, const UItemDefinition* Item, const FVector2D& Box)
+{
+	UTexture2D* Texture = Item ? UIronveilUIResources::GetItemPicture(*Item) : nullptr;
+	if (Picture)
+	{
+		// Lists call this every frame: the brush is only made when another picture comes.
+		if (Texture && Picture->GetBrush().GetResourceObject() != Texture)
+		{
+			// The size it was made at: in the editor a texture still being built says 32 by 32.
+			const FIntPoint Made = Texture->GetImportedSize();
+			const FVector2D Size(FMath::Max(Made.X, 1), FMath::Max(Made.Y, 1));
+			FSlateBrush Brush;
+			Brush.SetResourceObject(Texture);
+			Brush.ImageSize = Size * FMath::Min(Box.X / Size.X, Box.Y / Size.Y);
+			Picture->SetBrush(Brush);
+		}
+		Picture->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (Glyph)
+	{
+		Glyph->SetVisibility(Texture ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+}
+
 void IronveilUIStyle::StyleProgressBar(UProgressBar* Bar, const FLinearColor& TrackColor)
 {
 	if (!Bar)
@@ -222,10 +369,11 @@ void IronveilUIStyle::StyleProgressBar(UProgressBar* Bar, const FLinearColor& Tr
 	}
 
 	FProgressBarStyle BarStyle;
-	BarStyle.SetBackgroundImage(MakeRoundedBrush(TrackColor, 4.f, Lighten(TrackColor, 0.1f), TrackColor.A > 0.f ? 1.f : 0.f));
+	// Plain fills: a bar this thin has no room for corners, and a plain fill is the cheapest thing to draw.
+	BarStyle.SetBackgroundImage(FSlateColorBrush(TrackColor));
 	// White fill, tinted by the bar's fill colour.
-	BarStyle.SetFillImage(MakeRoundedBrush(FLinearColor::White, 4.f));
-	BarStyle.SetMarqueeImage(MakeRoundedBrush(FLinearColor::White, 4.f));
+	BarStyle.SetFillImage(FSlateColorBrush(FLinearColor::White));
+	BarStyle.SetMarqueeImage(FSlateColorBrush(FLinearColor::White));
 	Bar->SetWidgetStyle(BarStyle);
 }
 
@@ -235,11 +383,11 @@ void IronveilUIStyle::UpdatePressFeedback(UButton* Button, float DeltaSeconds)
 	{
 		return;
 	}
-	const float Target = Button->IsPressed() ? 0.95f : 1.f;
+	const float Target = Button->IsPressed() ? 0.94f : 1.f;
 	const float Current = Button->GetRenderTransform().Scale.X;
 	if (!FMath::IsNearlyEqual(Current, Target, 0.001f))
 	{
-		Button->SetRenderScale(FVector2D(FMath::FInterpTo(Current, Target, DeltaSeconds, 30.f)));
+		Button->SetRenderScale(FVector2D(FMath::FInterpTo(Current, Target, DeltaSeconds, PressSpeed)));
 	}
 }
 
