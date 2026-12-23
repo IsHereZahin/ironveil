@@ -6,6 +6,7 @@
 
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UStaticMesh;
 
 /** One kind of ground cover (a grass, flower or grain clump) and where it grows: one channel of the cover map. */
@@ -16,6 +17,10 @@ struct FIronveilGroundCoverKind
 
 	UPROPERTY(EditAnywhere, Category = "Ground Cover")
 	TObjectPtr<UStaticMesh> Mesh;
+
+	/** The material it wears here instead of its mesh's own (a map's grass reading that map's ground textures); none for the mesh's. */
+	UPROPERTY(EditAnywhere, Category = "Ground Cover")
+	TObjectPtr<UMaterialInterface> Look;
 
 	/** Clumps per square metre where its channel is full. */
 	UPROPERTY(EditAnywhere, Category = "Ground Cover")
@@ -45,6 +50,10 @@ struct FIronveilGroundCoverKind
 	 */
 	UPROPERTY(EditAnywhere, Category = "Ground Cover")
 	float Clumping = 0.f;
+
+	/** Laid along the ground's slope, for a patch wide enough that one edge would float and the other sink; else upright. */
+	UPROPERTY(EditAnywhere, Category = "Ground Cover")
+	bool bOnSlope = false;
 };
 
 /**

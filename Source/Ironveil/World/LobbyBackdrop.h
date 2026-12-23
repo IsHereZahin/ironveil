@@ -8,12 +8,11 @@ class UCameraComponent;
 class USpotLightComponent;
 
 /**
- * The lobby's light and lens, added at runtime over the generated beach stage (L_Lobby), shot the way a character
- * portrait is: a low camera (AFrontendHUD) with the hero against the sky, the scene behind them soft.
+ * The lobby's light and lens, added at runtime over the lobby's level (L_BrackenfordLobby), shot the way a character
+ * portrait is: a low camera (AFrontendHUD), the place behind the hero soft.
  *
- * - The beach's holiday props are hidden, leaving palms, rocks, the sea, and the stage's crates and sandbags.
  * - Two rim lights behind the hero, cool from one side and warm from the other, to lift their outline off the
- *   background; a thicker haze from a little way out, so the distance falls away.
+ *   background.
  * - The lens (ApplyLens): the hero sharp and the rest soft (cinematic depth of field on PC, high-quality gaussian on
  *   phones), cooler shadows and warmer highlights, a vignette.
  */
@@ -33,9 +32,6 @@ public:
 
 private:
 	static USpotLightComponent* MakeRim(AActor* Owner, const TCHAR* Name, const FLinearColor& Color, float Candelas);
-	/** The beach's holiday props (umbrellas, loungers, a pleasure boat) don't belong at a staging post; they are hidden. */
-	void HideResortProps();
-	void ThickenHaze();
 
 	UPROPERTY(VisibleAnywhere, Category = "Lobby")
 	TObjectPtr<USpotLightComponent> CoolRim;

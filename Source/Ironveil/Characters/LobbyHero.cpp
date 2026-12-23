@@ -2,6 +2,7 @@
 
 #include "AnimationRuntime.h"
 #include "Animation/AnimSequence.h"
+#include "Characters/UniformPaint.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilLog.h"
@@ -22,10 +23,6 @@ namespace
 		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"),
 		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03"),
 	};
-
-	/** The match's friendly colour on the mannequin's panels, as AIronveilCharacter paints a teammate. */
-	const FName LobbyPaintParameter(TEXT("Paint Tint"));
-	const FLinearColor LobbyFriendlyPaint = FLinearColor(0.10f, 0.35f, 0.90f) * 0.45f;
 
 	/** The mannequin faces its own +Y: turned a quarter, it faces the way the actor points. */
 	constexpr float LobbyBodyYawOffset = -90.f;
@@ -70,6 +67,9 @@ bool ALobbyHero::SetUp()
 		return false;
 	}
 	Body->SetSkeletalMesh(Mesh);
+	// Seen close on the stage, so always in full detail, also where phones draw the match's players coarser
+	// (r.SkeletalMeshLODBias in Config/Android/AndroidScalability.ini). The first LOD is 1 here.
+	Body->SetForcedLOD(1);
 	Body->SetAnimInstanceClass(ULobbyHeroAnimInstance::StaticClass());
 	TArray<UAnimSequence*> Spar;
 	for (const TCHAR* Path : LobbySparPaths)
@@ -86,11 +86,11 @@ bool ALobbyHero::SetUp()
 	{
 		FLinearColor Current;
 		const UMaterialInterface* Source = Body->GetMaterial(Index);
-		if (Source && Source->GetVectorParameterValue(FMaterialParameterInfo(LobbyPaintParameter), Current))
+		if (Source && Source->GetVectorParameterValue(FMaterialParameterInfo(UniformPaint::Tint), Current))
 		{
 			if (UMaterialInstanceDynamic* Paint = Body->CreateDynamicMaterialInstance(Index))
 			{
-				Paint->SetVectorParameterValue(LobbyPaintParameter, LobbyFriendlyPaint);
+				UniformPaint::Apply(*Paint, UniformPaint::Friendly);
 			}
 		}
 	}

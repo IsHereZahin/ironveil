@@ -5,6 +5,7 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
+#include "Characters/UniformPaint.h"
 #include "Combat/ArmorComponent.h"
 #include "Combat/DamagePipeline.h"
 #include "Combat/HealthComponent.h"
@@ -51,11 +52,6 @@ namespace
 	const TCHAR* BodyAnimClassPath = TEXT("/Game/Characters/Animations/ABP_IronveilBody.ABP_IronveilBody_C");
 	const TCHAR* DeathForwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01");
 	const TCHAR* DeathBackwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Back_01.MM_Death_Back_01");
-
-	/** The mannequin materials' colour for their painted panels. */
-	const FName TeamTintParameter = TEXT("Paint Tint");
-	/** The panels cover most of the body, so the team colour is darkened to read as a uniform, not a glow. */
-	constexpr float TeamPaintBrightness = 0.45f;
 
 	constexpr float CapsuleRadius = 34.f;
 	constexpr float StandingHalfHeight = 88.f;
@@ -126,18 +122,16 @@ namespace
 
 	FLinearColor GetTeamColor(int32 TeamId, bool bFreeForAll)
 	{
-		const FLinearColor Friendly(0.10f, 0.35f, 0.90f);
-		const FLinearColor Hostile(0.85f, 0.15f, 0.10f);
 		if (TeamId == INDEX_NONE)
 		{
-			return FLinearColor(0.50f, 0.50f, 0.50f);
+			return UniformPaint::Neutral;
 		}
 		// In free-for-all everyone is an opponent, so every participant wears the hostile colour.
 		if (bFreeForAll)
 		{
-			return Hostile;
+			return UniformPaint::Hostile;
 		}
-		return TeamId == 0 ? Friendly : (TeamId == 1 ? Hostile : FLinearColor(0.50f, 0.50f, 0.50f));
+		return TeamId == 0 ? UniformPaint::Friendly : (TeamId == 1 ? UniformPaint::Hostile : UniformPaint::Neutral);
 	}
 
 	void ConfigureHitbox(UPrimitiveComponent* Hitbox, const FGameplayTag& Zone)
@@ -1084,7 +1078,7 @@ void AIronveilCharacter::ApplyAppearance()
 			// Only materials with the team colour get their own instance; any others stay shared.
 			const UMaterialInterface* Source = Body->GetMaterial(Index);
 			FLinearColor CurrentTint;
-			if (!Source || !Source->GetVectorParameterValue(FMaterialParameterInfo(TeamTintParameter), CurrentTint))
+			if (!Source || !Source->GetVectorParameterValue(FMaterialParameterInfo(UniformPaint::Tint), CurrentTint))
 			{
 				continue;
 			}
@@ -1100,7 +1094,7 @@ void AIronveilCharacter::ApplyAppearance()
 	const FLinearColor TeamColor = GetTeamColor(IronveilPlayerState ? IronveilPlayerState->GetTeamId() : INDEX_NONE, bFreeForAll);
 	for (UMaterialInstanceDynamic* Material : BodyMaterials)
 	{
-		Material->SetVectorParameterValue(TeamTintParameter, TeamColor * TeamPaintBrightness);
+		UniformPaint::Apply(*Material, TeamColor);
 	}
 }
 

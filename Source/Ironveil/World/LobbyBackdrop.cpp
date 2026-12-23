@@ -1,19 +1,10 @@
 #include "World/LobbyBackdrop.h"
 
 #include "Camera/CameraComponent.h"
-#include "Components/ExponentialHeightFogComponent.h"
-#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
-#include "Engine/ExponentialHeightFog.h"
-#include "Engine/StaticMesh.h"
-#include "EngineUtils.h"
 
 namespace
 {
-	/** The haze thickens by this much, starting this far out, so the hero stays clear and the distance goes soft. */
-	constexpr float BackdropHazeScale = 1.35f;
-	constexpr float BackdropHazeStart = 900.f;
-
 	/** Where the rims stand: behind the hero (away from the camera), to either side, above the head (cm). */
 	constexpr float BackdropRimBehind = 360.f;
 	constexpr float BackdropRimSide = 190.f;
@@ -24,9 +15,6 @@ namespace
 	constexpr float LobbyFstop = 4.f;
 	constexpr float LobbySharpBehind = 450.f;
 	constexpr float LobbyBlurRamp = 900.f;
-
-	/** Dark planks this high over the sand are the pleasure boat's deck (the stage's own step lies on the ground). */
-	constexpr float BackdropDeckHeight = 60.f;
 }
 
 USpotLightComponent* ALobbyBackdrop::MakeRim(AActor* Owner, const TCHAR* Name, const FLinearColor& Color, float Candelas)
@@ -66,54 +54,6 @@ void ALobbyBackdrop::SetUp(const FVector& HeroSpot, const FVector& CameraDirecti
 		const FVector Spot = HeroSpot + Back * BackdropRimBehind + Right * (BackdropRimSide * Rim.Value) + FVector(0.f, 0.f, BackdropRimHeight);
 		Rim.Key->SetWorldLocationAndRotation(Spot, (Shoulders - Spot).Rotation());
 	}
-	HideResortProps();
-	ThickenHaze();
-}
-
-void ALobbyBackdrop::HideResortProps()
-{
-	// The generated beach (IronveilMap) groups its pieces by mesh and material, so the holiday props are whole groups:
-	// the umbrellas, the white loungers and the blue boat; only the boat's deck shares its group with the stage step.
-	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
-	{
-		TInlineComponentArray<UStaticMeshComponent*> Meshes(*It);
-		for (UStaticMeshComponent* Mesh : Meshes)
-		{
-			const FString MeshName = GetNameSafe(Mesh->GetStaticMesh());
-			const FString MaterialName = GetNameSafe(Mesh->GetMaterial(0));
-			if (MeshName.Contains(TEXT("Umbrella")) || MaterialName.Contains(TEXT("PaintWhite")) || MaterialName.Contains(TEXT("CanvasBlue")))
-			{
-				Mesh->SetVisibility(false);
-				continue;
-			}
-			UInstancedStaticMeshComponent* Instances = Cast<UInstancedStaticMeshComponent>(Mesh);
-			if (!Instances || !MaterialName.Contains(TEXT("WoodDark")))
-			{
-				continue;
-			}
-			for (int32 Index = 0; Index < Instances->GetInstanceCount(); ++Index)
-			{
-				FTransform Piece;
-				if (Instances->GetInstanceTransform(Index, Piece, /*bWorldSpace*/ true) && Piece.GetLocation().Z > BackdropDeckHeight)
-				{
-					Piece.SetScale3D(FVector::ZeroVector);
-					Instances->UpdateInstanceTransform(Index, Piece, /*bWorldSpace*/ true, /*bMarkRenderStateDirty*/ true);
-				}
-			}
-		}
-	}
-}
-
-void ALobbyBackdrop::ThickenHaze()
-{
-	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
-	{
-		if (UExponentialHeightFogComponent* Fog = It->GetComponent())
-		{
-			Fog->SetFogDensity(Fog->FogDensity * BackdropHazeScale);
-			Fog->SetStartDistance(BackdropHazeStart);
-		}
-	}
 }
 
 void ALobbyBackdrop::ApplyLens(UCameraComponent& Camera, float FocusDistance)
@@ -122,7 +62,7 @@ void ALobbyBackdrop::ApplyLens(UCameraComponent& Camera, float FocusDistance)
 	FPostProcessSettings& Lens = Camera.PostProcessSettings;
 
 	// Depth of field that blurs only the background: everything from the camera to a few metres behind the hero (the
-	// stage, the floor round the feet, the hero mid-emote) stays sharp, and the beach beyond goes soft. No near blur
+	// road round their feet, the hero mid-emote) stays sharp, and the place beyond goes soft. No near blur
 	// at all. On PC a moderate aperture does it; on phones the gaussian blur uses the same sharp band.
 	Lens.bOverride_DepthOfFieldFocalDistance = true;
 	Lens.DepthOfFieldFocalDistance = FocusDistance;
@@ -161,7 +101,7 @@ void ALobbyBackdrop::ApplyLens(UCameraComponent& Camera, float FocusDistance)
 	Lens.bOverride_ColorGainHighlights = true;
 	Lens.ColorGainHighlights = FVector4(1.05f, 1.f, 0.93f, 1.f);
 	Lens.bOverride_VignetteIntensity = true;
-	Lens.VignetteIntensity = 0.55f;
+	Lens.VignetteIntensity = 0.4f;
 	// Low bloom: on phones a strong one turned the rim lights into a white halo round the hero.
 	Lens.bOverride_BloomIntensity = true;
 	Lens.BloomIntensity = 0.15f;

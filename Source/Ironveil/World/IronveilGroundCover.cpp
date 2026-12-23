@@ -151,7 +151,7 @@ void AIronveilGroundCover::BeginPlay()
 	States.SetNum(Kinds.Num());
 	for (int32 Index = 0; Index < Kinds.Num(); ++Index)
 	{
-		UMaterialInterface* Parent = Kinds[Index].Mesh ? Kinds[Index].Mesh->GetMaterial(0) : nullptr;
+		UMaterialInterface* Parent = Kinds[Index].Look ? Kinds[Index].Look.Get() : (Kinds[Index].Mesh ? Kinds[Index].Mesh->GetMaterial(0) : nullptr);
 		Materials.Add(Parent ? UMaterialInstanceDynamic::Create(Parent, this) : nullptr);
 		// A spare component per kind made now, so its shaders are ready (precached when it registers) before the
 		// first tile needs them.
@@ -384,7 +384,14 @@ void AIronveilGroundCover::ScatterTile(int32 KindIndex, const FIntPoint& Tile, f
 			}
 			// Thinner cover is shorter as well as sparser, so patches fade out at their edges.
 			const float Scale = FMath::Lerp(Kind.MinScale, Kind.MaxScale, Size) * (0.7f + 0.3f * Amount);
-			const FRotator Rotation((Pitch - 0.5f) * 2.f * MaxLean, Yaw * 360.f, (Roll - 0.5f) * 2.f * MaxLean);
+			FQuat Rotation = FRotator((Pitch - 0.5f) * 2.f * MaxLean, Yaw * 360.f, (Roll - 0.5f) * 2.f * MaxLean).Quaternion();
+			if (Kind.bOnSlope)
+			{
+				const float Reach = 60.f;
+				const FVector Slope(HeightAt(Point - FVector2D(Reach, 0.f)) - HeightAt(Point + FVector2D(Reach, 0.f)), HeightAt(Point - FVector2D(0.f, Reach)) - HeightAt(Point + FVector2D(0.f, Reach)),
+					2.f * Reach);
+				Rotation = FQuat::FindBetweenNormals(FVector::UpVector, Slope.GetSafeNormal()) * FRotator(0.f, Yaw * 360.f, 0.f).Quaternion();
+			}
 			Out.Emplace(Rotation, FVector(Point.X, Point.Y, HeightAt(Point) - GroundSink), FVector(Scale));
 		}
 	}

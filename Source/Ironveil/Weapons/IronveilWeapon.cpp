@@ -320,6 +320,7 @@ void AIronveilWeapon::ApplyAttachmentModels()
 		// The attachment models are built lying along X; on the weapon they run along its barrel (+Y).
 		Mesh->SetRelativeLocationAndRotation(Spot, FRotator(0.f, 90.f, 0.f));
 		Mesh->SetVisibility(WeaponMesh->IsVisible());
+		Mesh->SetOwnerNoSee(WeaponMesh->bOwnerNoSee);
 		Mesh->RegisterComponent();
 		AttachmentMeshes.Add(Mesh);
 	}
@@ -485,11 +486,26 @@ void AIronveilWeapon::SetModelShown(bool bShown)
 	// The component's visibility, not the actor's hidden flag: that one replicates, and each machine times the
 	// switches it draws itself.
 	WeaponMesh->SetVisibility(bShown);
+	for (UStaticMeshComponent* Mesh : AttachmentMeshes)
+	{
+		if (Mesh)
+		{
+			Mesh->SetVisibility(bShown);
+		}
+	}
 }
 
 void AIronveilWeapon::ApplyViewpoint(bool bFirstPerson)
 {
 	WeaponMesh->SetOwnerNoSee(bFirstPerson);
+	// What is mounted on the weapon goes with it: left in view, a sight and a suppressor hang in the air.
+	for (UStaticMeshComponent* Mesh : AttachmentMeshes)
+	{
+		if (Mesh)
+		{
+			Mesh->SetOwnerNoSee(bFirstPerson);
+		}
+	}
 	MuzzleFlashTop->SetOwnerNoSee(bFirstPerson);
 	MuzzleFlashSide->SetOwnerNoSee(bFirstPerson);
 }
