@@ -188,6 +188,8 @@ private:
 	TObjectPtr<UFullMapWidget> FullMapWidget;
 
 	TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
+	/** The spot the local player marked on the full map (world X and Y); theirs alone, and gone with the match. */
+	TOptional<FVector2D> MapMarker;
 
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;

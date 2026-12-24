@@ -33,7 +33,7 @@ struct IRONVEIL_API FIronveilInterfaceChoices
 	static constexpr float MinControlSize = 0.8f;
 	static constexpr float MaxControlSize = 1.2f;
 	/** Never invisible: a control that cannot be seen cannot be found again. */
-	static constexpr float MinControlOpacity = 0.7f;
+	static constexpr float MinControlOpacity = 0.85f;
 	/** Not picked yet: the device keeps what it was given for its speed. */
 	static constexpr int32 DeviceDefault = -1;
 

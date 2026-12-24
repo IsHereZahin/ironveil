@@ -2,7 +2,6 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
-#include "Components/Button.h"
 #include "Components/ButtonSlot.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -11,6 +10,8 @@
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/Spacer.h"
 #include "Components/TextBlock.h"
@@ -33,6 +34,8 @@ namespace IronveilLootHUDDetail
 	constexpr float NearbyRowWidth = 372.f;
 	constexpr float NearbyRowHeight = 68.f;
 	constexpr float NearbyRowGap = 8.f;
+	/** Beside the rows, for the bar of a list that scrolls; always there, so the rows never shift. */
+	constexpr float NearbyBarGutter = 12.f;
 	/** Weapons' pictures are twice as wide as high. */
 	constexpr float NearbyTileWidth = 84.f;
 	constexpr float NearbyTileHeight = 60.f;
@@ -52,7 +55,7 @@ namespace IronveilLootHUDDetail
 	// the view. Both layers anchor in the safe area, so a screen notch moves the list and the column together.
 	const FAnchors TouchListAnchor(1.f, 0.f);
 	const FVector2D TouchListAlignment(1.f, 0.f);
-	const FVector2D TouchListOffset(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + 12.f + 76.f + 16.f), 84.f);
+	const FVector2D TouchListOffset(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + 12.f + 76.f + 16.f - NearbyBarGutter), 84.f);
 	const FAnchors DesktopListAnchor(0.64f, 0.42f);
 	const FAnchors TouchToastAnchor(0.17f, 0.3f);
 	const FAnchors DesktopToastAnchor(0.03f, 0.36f);
@@ -83,7 +86,7 @@ namespace IronveilLootHUDDetail
 {
 	FAutoConsoleCommandWithWorld CmdNearbyMore(
 		TEXT("ironveil.NearbyMore"),
-		TEXT("Taps the \"+N more\" row under the Nearby list, for unattended test runs."),
+		TEXT("Taps \"+N more\" or \"Show fewer\" under the Nearby list, for unattended test runs."),
 		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
 		{
 			for (TObjectIterator<ULootHUDWidget> It; It; ++It)
@@ -115,92 +118,10 @@ void ULootHUDWidget::BuildLayout()
 
 	// What is within reach, to take by hand.
 	RowBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	for (int32 Index = 0; Index < MaxRows; ++Index)
-	{
-		FRowWidgets& Row = Rows.AddDefaulted_GetRef();
-		UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		FButtonStyle Style;
-		// The whole row stands on shade, words and all: white letters alone are lost on dry grass.
-		Style.Normal = MakeRoundedBrush(ScrimColor, SmallCornerRadius);
-		Style.Hovered = Style.Normal;
-		Style.Disabled = Style.Normal;
-		Style.Pressed = MakeRoundedBrush(PanelRaisedColor, SmallCornerRadius, TextColor.CopyWithNewOpacity(0.6f), 1.5f);
-		Style.NormalPadding = FMargin(0.f);
-		Style.PressedPadding = FMargin(0.f);
-		Button->SetStyle(Style);
-		UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		// The item's tile: its picture standing on a line in its level's colour.
-		UOverlay* Tile = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-		UTextBlock* Glyph = MakeHudIcon(WidgetTree, IronveilIcons::PickUp, NearbyGlyphSize);
-		UOverlaySlot* GlyphSlot = Tile->AddChildToOverlay(Glyph);
-		GlyphSlot->SetHorizontalAlignment(HAlign_Center);
-		GlyphSlot->SetVerticalAlignment(VAlign_Center);
-		UImage* Picture = MakeItemPicture(WidgetTree);
-		UOverlaySlot* PictureSlot = Tile->AddChildToOverlay(Picture);
-		PictureSlot->SetHorizontalAlignment(HAlign_Center);
-		PictureSlot->SetVerticalAlignment(VAlign_Center);
-		UBorder* Edge = MakeFill(WidgetTree, TextColor);
-		UOverlaySlot* EdgeSlot = Tile->AddChildToOverlay(Sized(WidgetTree, Edge, 0.f, NearbyEdgeHeight));
-		EdgeSlot->SetHorizontalAlignment(HAlign_Fill);
-		EdgeSlot->SetVerticalAlignment(VAlign_Bottom);
-		UHorizontalBoxSlot* TileSlot = Line->AddChildToHorizontalBox(Sized(WidgetTree, Tile, NearbyTileWidth, NearbyTileHeight));
-		TileSlot->SetVerticalAlignment(VAlign_Center);
-		TileSlot->SetPadding(FMargin(4.f, 0.f, 12.f, 0.f));
-		UVerticalBox* Texts = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		UHorizontalBox* NameLine = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		UTextBlock* Name = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-		NameLine->AddChildToHorizontalBox(Name)->SetVerticalAlignment(VAlign_Bottom);
-		UTextBlock* Count = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-		UHorizontalBoxSlot* CountSlot = NameLine->AddChildToHorizontalBox(Count);
-		CountSlot->SetVerticalAlignment(VAlign_Bottom);
-		CountSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
-		Texts->AddChildToVerticalBox(NameLine);
-		UTextBlock* UpgradeMark = MakeHudIcon(WidgetTree, IronveilIcons::ArrowUp, 18.f, AccentColor);
-		UHorizontalBoxSlot* UpgradeSlot = NameLine->AddChildToHorizontalBox(UpgradeMark);
-		UpgradeSlot->SetVerticalAlignment(VAlign_Center);
-		UpgradeSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
-		UTextBlock* Detail = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
-		Texts->AddChildToVerticalBox(Detail)->SetPadding(FMargin(0.f, 1.f, 0.f, 0.f));
-		// Long names and details stop short of the action, never under it.
-		Texts->SetClipping(EWidgetClipping::ClipToBounds);
-		UHorizontalBoxSlot* TextSlot = Line->AddChildToHorizontalBox(Texts);
-		TextSlot->SetVerticalAlignment(VAlign_Center);
-		TextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		TextSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
-		// On the name's line, at its end, so the detail under it has the row's full width.
-		UHorizontalBoxSlot* GapSlot = NameLine->AddChildToHorizontalBox(WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass()));
-		GapSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		UTextBlock* Action = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, AccentColor);
-		UHorizontalBoxSlot* ActionSlot = NameLine->AddChildToHorizontalBox(Action);
-		ActionSlot->SetVerticalAlignment(VAlign_Bottom);
-		ActionSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
-		// No slot padding: the row is exactly its size, so the list keeps clear of the middle of the view.
-		if (UButtonSlot* RowSlot = Cast<UButtonSlot>(Button->AddChild(Sized(WidgetTree, Line, NearbyRowWidth, NearbyRowHeight))))
-		{
-			RowSlot->SetPadding(FMargin(0.f));
-		}
-		switch (Index)
-		{
-		case 0: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow0); break;
-		case 1: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow1); break;
-		case 2: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow2); break;
-		case 3: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow3); break;
-		case 4: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow4); break;
-		default: Button->OnClicked.AddDynamic(this, &ThisClass::HandleRow5); break;
-		}
-		Button->SetVisibility(ESlateVisibility::Collapsed);
-		RowBox->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.f, 0.f, 0.f, NearbyRowGap));
-		Row.Button = Button;
-		Row.Content = Line;
-		Row.Edge = Edge;
-		Row.Picture = Picture;
-		Row.Glyph = Glyph;
-		Row.Name = Name;
-		Row.Count = Count;
-		Row.Detail = Detail;
-		Row.Upgrade = UpgradeMark;
-		Row.Action = Action;
-	}
+	RowScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
+	StyleScrollBox(RowScroll);
+	RowWindow = Sized(WidgetTree, RowScroll, NearbyRowWidth + NearbyBarGutter, 0.f);
+	RowBox->AddChildToVerticalBox(RowWindow);
 	MoreText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
 	MoreButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
 	// On the rows' own ground, with an arrow: bare words over grass did not look like something to tap.
@@ -225,8 +146,7 @@ void ULootHUDWidget::BuildLayout()
 		MoreSlot->SetPadding(FMargin(0.f));
 	}
 	MoreButton->OnClicked.AddDynamic(this, &ThisClass::HandleMore);
-	RowBox->AddChildToVerticalBox(MoreButton);
-	RowPickups.SetNum(MaxRows);
+	RowBox->AddChildToVerticalBox(MoreButton)->SetHorizontalAlignment(HAlign_Left);
 	RowBox->SetVisibility(ESlateVisibility::Collapsed);
 	RowBoxSlot = Safe->AddChildToCanvas(RowBox);
 	RowBoxSlot->SetAutoSize(true);
@@ -239,6 +159,96 @@ void ULootHUDWidget::BuildLayout()
 	ToastSlot->SetAutoSize(true);
 	ToastSlot->SetAnchors(DesktopToastAnchor);
 	ToastSlot->SetAlignment(FVector2D(0.f, 0.f));
+}
+
+void ULootHUDWidget::AddRow()
+{
+	using namespace IronveilUIStyle;
+	using namespace IronveilLootHUDDetail;
+	FRowWidgets& Row = Rows.AddDefaulted_GetRef();
+	UNearbyRowButton* Button = WidgetTree->ConstructWidget<UNearbyRowButton>(UNearbyRowButton::StaticClass());
+	FButtonStyle Style;
+	// The whole row stands on shade, words and all: white letters alone are lost on dry grass.
+	Style.Normal = MakeRoundedBrush(ScrimColor, SmallCornerRadius);
+	Style.Hovered = Style.Normal;
+	Style.Disabled = Style.Normal;
+	Style.Pressed = MakeRoundedBrush(PanelRaisedColor, SmallCornerRadius, TextColor.CopyWithNewOpacity(0.6f), 1.5f);
+	Style.NormalPadding = FMargin(0.f);
+	Style.PressedPadding = FMargin(0.f);
+	Button->SetStyle(Style);
+	UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	// The item's tile: its picture standing on a line in its level's colour.
+	UOverlay* Tile = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UTextBlock* Glyph = MakeHudIcon(WidgetTree, IronveilIcons::PickUp, NearbyGlyphSize);
+	UOverlaySlot* GlyphSlot = Tile->AddChildToOverlay(Glyph);
+	GlyphSlot->SetHorizontalAlignment(HAlign_Center);
+	GlyphSlot->SetVerticalAlignment(VAlign_Center);
+	UImage* Picture = MakeItemPicture(WidgetTree);
+	UOverlaySlot* PictureSlot = Tile->AddChildToOverlay(Picture);
+	PictureSlot->SetHorizontalAlignment(HAlign_Center);
+	PictureSlot->SetVerticalAlignment(VAlign_Center);
+	UBorder* Edge = MakeFill(WidgetTree, TextColor);
+	UOverlaySlot* EdgeSlot = Tile->AddChildToOverlay(Sized(WidgetTree, Edge, 0.f, NearbyEdgeHeight));
+	EdgeSlot->SetHorizontalAlignment(HAlign_Fill);
+	EdgeSlot->SetVerticalAlignment(VAlign_Bottom);
+	UHorizontalBoxSlot* TileSlot = Line->AddChildToHorizontalBox(Sized(WidgetTree, Tile, NearbyTileWidth, NearbyTileHeight));
+	TileSlot->SetVerticalAlignment(VAlign_Center);
+	TileSlot->SetPadding(FMargin(4.f, 0.f, 12.f, 0.f));
+	UVerticalBox* Texts = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	UHorizontalBox* NameLine = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UTextBlock* Name = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
+	NameLine->AddChildToHorizontalBox(Name)->SetVerticalAlignment(VAlign_Bottom);
+	UTextBlock* Count = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
+	UHorizontalBoxSlot* CountSlot = NameLine->AddChildToHorizontalBox(Count);
+	CountSlot->SetVerticalAlignment(VAlign_Bottom);
+	CountSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
+	Texts->AddChildToVerticalBox(NameLine);
+	UTextBlock* UpgradeMark = MakeHudIcon(WidgetTree, IronveilIcons::ArrowUp, 18.f, AccentColor);
+	UHorizontalBoxSlot* UpgradeSlot = NameLine->AddChildToHorizontalBox(UpgradeMark);
+	UpgradeSlot->SetVerticalAlignment(VAlign_Center);
+	UpgradeSlot->SetPadding(FMargin(6.f, 0.f, 0.f, 0.f));
+	UTextBlock* Detail = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
+	Texts->AddChildToVerticalBox(Detail)->SetPadding(FMargin(0.f, 1.f, 0.f, 0.f));
+	// Long names and details stop short of the action, never under it.
+	Texts->SetClipping(EWidgetClipping::ClipToBounds);
+	UHorizontalBoxSlot* TextSlot = Line->AddChildToHorizontalBox(Texts);
+	TextSlot->SetVerticalAlignment(VAlign_Center);
+	TextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	TextSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+	// On the name's line, at its end, so the detail under it has the row's full width.
+	UHorizontalBoxSlot* GapSlot = NameLine->AddChildToHorizontalBox(WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass()));
+	GapSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	UTextBlock* Action = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, AccentColor);
+	UHorizontalBoxSlot* ActionSlot = NameLine->AddChildToHorizontalBox(Action);
+	ActionSlot->SetVerticalAlignment(VAlign_Bottom);
+	ActionSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
+	// No slot padding: the row is exactly its size, so the list keeps clear of the middle of the view.
+	if (UButtonSlot* RowSlot = Cast<UButtonSlot>(Button->AddChild(Sized(WidgetTree, Line, NearbyRowWidth, NearbyRowHeight))))
+	{
+		RowSlot->SetPadding(FMargin(0.f));
+	}
+	// The finger may be setting out to drag the list: a row is taken only by a tap that stays on it.
+	Button->SetTouchMethod(EButtonTouchMethod::PreciseTap);
+	Button->Index = Rows.Num() - 1;
+	Button->OnTapped.BindUObject(this, &ThisClass::TakeRow);
+	Button->OnClicked.AddDynamic(Button, &UNearbyRowButton::HandleClicked);
+	Button->SetVisibility(ESlateVisibility::Collapsed);
+	if (UScrollBoxSlot* ButtonSlot = Cast<UScrollBoxSlot>(RowScroll->AddChild(Button)))
+	{
+		ButtonSlot->SetHorizontalAlignment(HAlign_Left);
+		ButtonSlot->SetPadding(FMargin(0.f, 0.f, 0.f, NearbyRowGap));
+	}
+	Row.Button = Button;
+	Row.Content = Line;
+	Row.Edge = Edge;
+	Row.Picture = Picture;
+	Row.Glyph = Glyph;
+	Row.Name = Name;
+	Row.Count = Count;
+	Row.Detail = Detail;
+	Row.Upgrade = UpgradeMark;
+	Row.Action = Action;
+	RowPickups.SetNum(Rows.Num());
 }
 
 void ULootHUDWidget::Refresh(const FLootHUDView& View, float DeltaSeconds)
@@ -276,32 +286,38 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 	using namespace IronveilUIStyle;
 	using namespace IronveilLootHUDDetail;
 	bListOpen = bListOpen && View.bTouch && View.Nearby.Num() > ClosedRows;
-	uint32 Listed = View.bHurt ? 1 : 0;
+	bool bNewcomer = View.bHurt != bListedHurt;
 	for (const FLootRowView& Row : View.Nearby)
 	{
-		Listed += GetTypeHash(Row.Pickup);
+		bNewcomer |= !ListedItems.Contains(Row.Pickup);
 	}
-	if (Listed != ListedItems)
+	if (bNewcomer)
 	{
-		ListedItems = Listed;
-		ListPage = 0;
+		RowScroll->ScrollToStart();
 	}
-	// A long list turns over a screenful at a time; one that has grown shorter falls back to its last.
-	ListPage = bListOpen ? FMath::Clamp(ListPage, 0, (View.Nearby.Num() - 1) / MaxRows) : 0;
-	const int32 First = ListPage * MaxRows;
-	const int32 Shown = FMath::Min(View.Nearby.Num() - First, bListOpen ? MaxRows : ClosedRows);
+	bListedHurt = View.bHurt;
+	ListedItems.Reset();
+	for (const FLootRowView& Row : View.Nearby)
+	{
+		ListedItems.Add(Row.Pickup);
+	}
+	// On PC there is no finger to scroll with: the first few, nearest and most wanted, are the list.
+	const int32 Shown = View.bTouch ? View.Nearby.Num() : FMath::Min(View.Nearby.Num(), ClosedRows);
+	while (Rows.Num() < Shown)
+	{
+		AddRow();
+	}
 	RowBox->SetVisibility(Shown > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	if (Shown > 0)
+	RowWindow->SetMaxDesiredHeight((bListOpen ? OpenRows : ClosedRows) * (NearbyRowHeight + NearbyRowGap));
+	// Out of sight while aiming, so out of a thumb's way as well.
+	const ESlateVisibility Touchable = View.bTouch && !View.bAiming ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible;
+	RowScroll->SetVisibility(Touchable);
+	if (Shown > ClosedRows)
 	{
-		const int32 Following = View.Nearby.Num() - First - Shown;
-		bMoreFollow = Following > 0;
-		SetTextIfNew(MoreText, bMoreFollow ? FText::Format(LOCTEXT("NearbyMore", "+{0} more"), Following) : LOCTEXT("NearbyFewer", "Show fewer"));
-		SetTextIfNew(MoreArrow, UIronveilUIResources::GetIconText(bMoreFollow ? IronveilIcons::ArrowDown : IronveilIcons::ArrowUp));
-		// A keyboard has nothing to open the list with, so there the line would only be a tease.
-		MoreButton->SetVisibility(View.bTouch && (bListOpen || bMoreFollow)
-			? (View.bAiming ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Visible)
-			: ESlateVisibility::Collapsed);
+		SetTextIfNew(MoreText, bListOpen ? LOCTEXT("NearbyFewer", "Show fewer") : FText::Format(LOCTEXT("NearbyMore", "+{0} more"), Shown - ClosedRows));
+		SetTextIfNew(MoreArrow, UIronveilUIResources::GetIconText(bListOpen ? IronveilIcons::ArrowUp : IronveilIcons::ArrowDown));
 	}
+	MoreButton->SetVisibility(Shown > ClosedRows ? Touchable : ESlateVisibility::Collapsed);
 	for (int32 Index = 0; Index < Rows.Num(); ++Index)
 	{
 		FRowWidgets& Row = Rows[Index];
@@ -316,7 +332,7 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 			RowPickups[Index] = nullptr;
 			continue;
 		}
-		const FLootRowView& Source = View.Nearby[First + Index];
+		const FLootRowView& Source = View.Nearby[Index];
 		RowPickups[Index] = Source.Pickup;
 		SetTextIfNew(Row.Name.Get(), Source.Name);
 		SetTextIfNew(Row.Count.Get(), CountText(Source.Count));
@@ -332,8 +348,7 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 		const FText Verb = Source.bSwap ? LOCTEXT("Swap", "Swap") : LOCTEXT("Take", "Take");
 		SetTextIfNew(Row.Action.Get(), View.bTouch ? (Source.bSwap ? Verb : FText::GetEmpty()) : (Source.bInteract ? FText::Format(LOCTEXT("ActionKey", "E  {0}"), Verb) : FText::GetEmpty()));
 		Row.Content->SetRenderOpacity(Source.bUseless ? NearbyUselessOpacity : 1.f);
-		// Out of sight while aiming, so out of a thumb's way as well.
-		Button->SetVisibility(View.bTouch && !View.bAiming ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
+		Button->SetVisibility(Touchable);
 	}
 }
 
@@ -411,22 +426,13 @@ void ULootHUDWidget::TakeRow(int32 Index)
 	}
 }
 
-void ULootHUDWidget::HandleRow0() { TakeRow(0); }
-void ULootHUDWidget::HandleRow1() { TakeRow(1); }
-void ULootHUDWidget::HandleRow2() { TakeRow(2); }
-void ULootHUDWidget::HandleRow3() { TakeRow(3); }
-void ULootHUDWidget::HandleRow4() { TakeRow(4); }
-void ULootHUDWidget::HandleRow5() { TakeRow(5); }
-
 void ULootHUDWidget::HandleMore()
 {
-	if (bListOpen && bMoreFollow)
-	{
-		++ListPage;
-		return;
-	}
 	bListOpen = !bListOpen;
-	ListPage = 0;
+	if (!bListOpen)
+	{
+		RowScroll->ScrollToStart();
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

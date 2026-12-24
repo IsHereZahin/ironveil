@@ -15,6 +15,7 @@
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/SafeZone.h"
+#include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/SizeBoxSlot.h"
 #include "Components/TextBlock.h"
@@ -335,6 +336,20 @@ UImage* IronveilUIStyle::MakeItemPicture(UWidgetTree* Tree)
 	UImage* Picture = Tree->ConstructWidget<UImage>(UImage::StaticClass());
 	Picture->SetVisibility(ESlateVisibility::Collapsed);
 	return Picture;
+}
+
+void IronveilUIStyle::StyleScrollBox(UScrollBox* Box)
+{
+	const FSlateBrush Thumb = MakeRoundedBrush(FaintTextColor, SmallCornerRadius);
+	const FSlateNoResource None;
+	FScrollBarStyle BarStyle;
+	BarStyle.SetNormalThumbImage(Thumb).SetHoveredThumbImage(Thumb).SetDraggedThumbImage(MakeRoundedBrush(TextColor, SmallCornerRadius))
+		.SetVerticalBackgroundImage(None).SetVerticalTopSlotImage(None).SetVerticalBottomSlotImage(None)
+		.SetHorizontalBackgroundImage(None).SetHorizontalTopSlotImage(None).SetHorizontalBottomSlotImage(None);
+	Box->SetWidgetBarStyle(BarStyle);
+	Box->SetScrollbarThickness(FVector2D(4.f, 4.f));
+	Box->SetScrollbarPadding(FMargin(8.f, 0.f, 0.f, 0.f));
+	Box->SetAlwaysShowScrollbar(false);
 }
 
 void IronveilUIStyle::SetItemArt(UImage* Picture, UTextBlock* Glyph, const UItemDefinition* Item, const FVector2D& Box)

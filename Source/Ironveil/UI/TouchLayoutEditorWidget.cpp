@@ -26,6 +26,8 @@ namespace IronveilLayoutEditorDetail
 	/** Two controls may touch; further in than this and a finger hits the wrong one. */
 	constexpr float OverlapSlack = 6.f;
 	constexpr float ActionWidth = 170.f;
+	/** How long Reset waits for its second tap. */
+	constexpr float ResetConfirmSeconds = 3.f;
 }
 
 UTouchLayoutEditorWidget* UTouchLayoutEditorWidget::Open(APlayerController* Player, bool bWithLeftFire)
@@ -59,7 +61,8 @@ void UTouchLayoutEditorWidget::BuildLayout()
 
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Root;
-	UBorder* Ground = MakeFill(WidgetTree, BackdropColor.CopyWithNewOpacity(0.94f));
+	// Nothing shows through: the lobby's own words and buttons behind the controls read as part of the layout.
+	UBorder* Ground = MakeFill(WidgetTree, BackdropColor.CopyWithNewOpacity(1.f));
 	AddFullScreen(Root, Ground);
 	Ground->SetVisibility(ESlateVisibility::Visible);
 	Area = AddSafeCanvas(WidgetTree, Root);
@@ -209,6 +212,10 @@ void UTouchLayoutEditorWidget::NativeTick(const FGeometry& MyGeometry, float InD
 
 	IronveilUIStyle::UpdatePressFeedback(ResetButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(DoneButton, InDeltaTime);
+	if (ResetConfirmLeft > 0.f && (ResetConfirmLeft -= InDeltaTime) <= 0.f)
+	{
+		ForgetResetConfirm();
+	}
 	// The area's size, which the check needs, is only known once the screen has been laid out.
 	ShowOverlaps();
 }
@@ -233,8 +240,22 @@ FReply UTouchLayoutEditorWidget::NativeOnMouseButtonDown(const FGeometry& InGeom
 	return FReply::Handled();
 }
 
+void UTouchLayoutEditorWidget::ForgetResetConfirm()
+{
+	ResetConfirmLeft = 0.f;
+	IronveilUIStyle::SetButtonLabel(ResetButton, LOCTEXT("LayoutReset", "Reset"));
+}
+
 void UTouchLayoutEditorWidget::HandleResetClicked()
 {
+	// A whole layout is gone with it, so it is asked for twice, as in the settings.
+	if (ResetConfirmLeft <= 0.f)
+	{
+		ResetConfirmLeft = IronveilLayoutEditorDetail::ResetConfirmSeconds;
+		IronveilUIStyle::SetButtonLabel(ResetButton, LOCTEXT("LayoutResetConfirm", "Confirm reset"));
+		return;
+	}
+	ForgetResetConfirm();
 	FIronveilInterfaceChoices Settings = UIronveilInterfaceSettings::Get();
 	Settings.ControlSpots.Reset();
 	UIronveilInterfaceSettings::Set(Settings, GetWorld());

@@ -418,6 +418,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> VitalsStrip;
 
+	/** The two weapon cards, moved clear of the weapon while aiming over it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> WeaponBar;
+
 	UPROPERTY(Transient)
 	TObjectPtr<class UGearStatusWidget> GearStatus;
 

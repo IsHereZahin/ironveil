@@ -25,6 +25,7 @@ public:
 
 	/** Writes the layout to the device and goes. */
 	void Close();
+	void ForgetResetConfirm();
 	FSimpleDelegate OnClosed;
 
 protected:
@@ -65,6 +66,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ResetButton;
+
+	/** Seconds left for Reset's second tap; nothing asked at 0. */
+	float ResetConfirmLeft = 0.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> DoneButton;

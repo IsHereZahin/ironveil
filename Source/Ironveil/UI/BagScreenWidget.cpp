@@ -33,7 +33,7 @@ namespace
 	// Sizes in layout units (pixels on a 1080-tall screen).
 	const FVector2D BagPanelSize(1640.f, 860.f);
 	constexpr float EquipmentColumnWidth = 600.f;
-	const FVector2D TileSize(231.f, 188.f);
+	const FVector2D TileSize(231.f, 206.f);
 	constexpr float TileGap = 14.f;
 	/** The silhouette's glyph, in points, and the box it is shown in: wide and short in a square glyph, as on the weapon cards. */
 	constexpr float WeaponIconSize = 164.f;
@@ -43,8 +43,8 @@ namespace
 	const FVector2D GearPictureBox(76.f, 76.f);
 	constexpr float BagUnitsPerPoint = 96.f / 72.f;
 	// Leaves room under it for a name on two lines ("Extended Magazine") above the count.
-	constexpr float TileIconSize = 54.f;
-	const FVector2D TilePictureBox(152.f, 76.f);
+	constexpr float TileIconSize = 64.f;
+	const FVector2D TilePictureBox(192.f, 96.f);
 	constexpr float ActionBarHeight = 104.f;
 
 	USizeBox* Sized(UWidgetTree* Tree, UWidget* Child, const FVector2D& Size)
@@ -169,17 +169,7 @@ void UBagScreenWidget::BuildLayout()
 	UOverlay* TileArea = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	// The tiles scroll when there are more kinds of item than fit.
 	UScrollBox* TileScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
-	// A slim bar shows there is more below, only when there is.
-	FScrollBarStyle BarStyle;
-	const FSlateBrush Thumb = MakeRoundedBrush(FaintTextColor, SmallCornerRadius);
-	BarStyle.SetNormalThumbImage(Thumb).SetHoveredThumbImage(Thumb).SetDraggedThumbImage(MakeRoundedBrush(TextColor, SmallCornerRadius))
-		.SetVerticalBackgroundImage(FSlateNoResource())
-		.SetHorizontalBackgroundImage(FSlateNoResource()).SetVerticalTopSlotImage(FSlateNoResource()).SetVerticalBottomSlotImage(FSlateNoResource())
-		.SetHorizontalTopSlotImage(FSlateNoResource()).SetHorizontalBottomSlotImage(FSlateNoResource());
-	TileScroll->SetWidgetBarStyle(BarStyle);
-	TileScroll->SetScrollbarThickness(FVector2D(4.f, 4.f));
-	TileScroll->SetScrollbarPadding(FMargin(8.f, 0.f, 0.f, 0.f));
-	TileScroll->SetAlwaysShowScrollbar(false);
+	StyleScrollBox(TileScroll);
 	TileBox = WidgetTree->ConstructWidget<UWrapBox>(UWrapBox::StaticClass());
 	TileBox->SetInnerSlotPadding(FVector2D(TileGap));
 	TileScroll->AddChild(TileBox);
@@ -527,7 +517,7 @@ void UBagScreenWidget::RebuildTiles(const FBagView& View)
 		Button->OnPressed.AddDynamic(this, &ThisClass::HandleTileClicked);
 
 		UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		Frame->SetPadding(FMargin(12.f, 14.f));
+		Frame->SetPadding(FMargin(12.f, 12.f));
 		UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		Frame->SetContent(Content);
 		// The item's picture over a short line in its level's colour, as in the Nearby list and the loot box.
@@ -602,8 +592,9 @@ void UBagScreenWidget::UpdateActionBar()
 	SelectedNameText->SetText(Item ? Item->Name : LOCTEXT("NothingSelected", "Tap an item"));
 	SelectedDetailText->SetText(Item ? Item->Detail : FText::GetEmpty());
 	SelectedDetailText->SetVisibility(Item && !Item->Detail.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	DropLabel->SetText(Item ? FText::Format(LOCTEXT("DropStep", "Drops {0} at a time"), FMath::Min(Item->DropStep, Item->Count))
-		: FText::GetEmpty());
+	// With no more than one drop's worth left, Drop and Drop all are the same thing: one button says it.
+	const bool bSeveralDrops = Item && Item->Count > Item->DropStep;
+	DropLabel->SetText(bSeveralDrops ? FText::Format(LOCTEXT("DropStep", "Drops {0} at a time"), Item->DropStep) : FText::GetEmpty());
 	UseButton->SetVisibility(Item && Item->bUsable ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (Item && Item->bUsable && Item->Icon != 0)
 	{
@@ -614,7 +605,7 @@ void UBagScreenWidget::UpdateActionBar()
 	}
 	const ESlateVisibility DropVisibility = Item ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
 	DropButton->SetVisibility(DropVisibility);
-	DropAllButton->SetVisibility(DropVisibility);
+	DropAllButton->SetVisibility(bSeveralDrops ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 }
 
 void UBagScreenWidget::HandleTileClicked()

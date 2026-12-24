@@ -788,6 +788,11 @@ void AIronveilHUD::ToggleFullMap()
 	{
 		FullMapWidget = CreateWidget<UFullMapWidget>(PlayerController, UFullMapWidget::StaticClass());
 		FullMapWidget->OnClosed = [this]() { CloseFullMap(); };
+		FullMapWidget->OnMarkerChanged = [this](const TOptional<FVector2D>& Marker)
+		{
+			MapMarker = Marker;
+			FullMapWidget->Refresh(GatherMapView());
+		};
 		// With the bag: over the HUD and the touch controls, under the match menu.
 		FullMapWidget->AddToViewport(8);
 		FullMapWidget->SetMap(MapInfo.Get());
@@ -826,6 +831,7 @@ FMapView AIronveilHUD::GatherMapView() const
 	FRotator ViewRotation;
 	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
 	View.ViewYaw = ViewRotation.Yaw;
+	View.Marker = MapMarker;
 	if (const AIronveilMapInfo* Info = MapInfo.Get())
 	{
 		View.MapName = Info->MapName;

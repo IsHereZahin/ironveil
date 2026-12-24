@@ -14,6 +14,7 @@ class UImage;
 class UItemDefinition;
 class UOverlay;
 class UProgressBar;
+class UScrollBox;
 class UTextBlock;
 class UWidget;
 class UWidgetTree;
@@ -159,6 +160,9 @@ namespace IronveilUIStyle
 	 * picture. SetItemArt shows the right one of the two.
 	 */
 	UImage* MakeItemPicture(UWidgetTree* Tree);
+
+	/** A slim bar beside a scrolling list, there only when the list holds more than it shows. */
+	void StyleScrollBox(UScrollBox* Box);
 	void SetItemArt(UImage* Picture, UTextBlock* Glyph, const UItemDefinition* Item, const FVector2D& Box);
 
 	/** A square-ended track and fill. The fill colour is set separately with SetFillColorAndOpacity. */

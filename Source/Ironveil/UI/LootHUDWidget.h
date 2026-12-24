@@ -2,15 +2,17 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Components/Button.h"
 #include "LootHUDWidget.generated.h"
 
 class AIronveilItemPickup;
 class UBorder;
-class UButton;
 class UCanvasPanel;
 class UCanvasPanelSlot;
 class UImage;
 class UItemDefinition;
+class UScrollBox;
+class USizeBox;
 class UTextBlock;
 class UVerticalBox;
 
@@ -62,13 +64,28 @@ struct FLootToast
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FNearbyTakeEvent, AIronveilItemPickup* /*Pickup*/);
+DECLARE_DELEGATE_OneParam(FNearbyRowTapped, int32 /*Index*/);
+
+/** One row of the Nearby list: a button that knows which row it is. */
+UCLASS()
+class UNearbyRowButton : public UButton
+{
+	GENERATED_BODY()
+
+public:
+	int32 Index = INDEX_NONE;
+	FNearbyRowTapped OnTapped;
+
+	UFUNCTION()
+	void HandleClicked() { OnTapped.ExecuteIfBound(Index); }
+};
 
 /**
  * The loot layer over the HUD, straight on the scene. Items on the ground carry no floating names, as in the mobile
  * battle royales: they lie there as themselves, and walking up to them brings
  *  - the list of what is within reach to take by hand: the item's pictogram, its name and count, a line on what it is
- *    good for and an arrow when it is an upgrade (tap the row; on PC Interact takes the marked one). Three at a time,
- *    the rest on a phone behind "+4 more", which opens the list a screenful at a time: taking one brings up the next;
+ *    good for and an arrow when it is an upgrade (tap the row; on PC Interact takes the marked one). Three show at a
+ *    time; on a phone a drag scrolls to the rest, and "+4 more" makes the list taller;
  *  - pickup notices that slide in at the side and fade.
  * Code-built; it only draws the view it is given and reports which row was tapped.
  */
@@ -87,37 +104,25 @@ public:
 
 	FNearbyTakeEvent OnTake;
 
-	/** "+4 more" was tapped: the next rows of the list, or from its end back to the first few. */
+	/** "+4 more" was tapped, or "Show fewer". */
 	UFUNCTION()
 	void HandleMore();
 
-	/** Rows while the player moves about, and once "+4 more" is tapped: as many as stand clear of the buttons below. */
+	/** Rows in sight while the player moves about, and once "+4 more" is tapped: as many as stand clear of the buttons below. */
 	static constexpr int32 ClosedRows = 3;
-	static constexpr int32 MaxRows = 5;
-	/** The most the list ever holds, nearest first: four screenfuls, and picking up brings the rest nearer. */
-	static constexpr int32 MaxListed = MaxRows * 4;
+	static constexpr int32 OpenRows = 5;
+	/** The most the list ever holds, nearest first; picking up brings the rest nearer. */
+	static constexpr int32 MaxListed = 20;
 
 protected:
 	virtual void NativeOnInitialized() override;
 
 private:
 	void BuildLayout();
+	void AddRow();
 	void UpdateRows(const FLootHUDView& View);
 	void UpdateToasts(float DeltaSeconds);
 	void TakeRow(int32 Index);
-
-	UFUNCTION()
-	void HandleRow0();
-	UFUNCTION()
-	void HandleRow1();
-	UFUNCTION()
-	void HandleRow2();
-	UFUNCTION()
-	void HandleRow3();
-	UFUNCTION()
-	void HandleRow4();
-	UFUNCTION()
-	void HandleRow5();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanel> Root;
@@ -136,11 +141,19 @@ private:
 		TWeakObjectPtr<UWidget> Upgrade;
 		TWeakObjectPtr<UTextBlock> Action;
 	};
+	/** As many as the list has held so far. */
 	TArray<FRowWidgets> Rows;
 	TArray<TWeakObjectPtr<AIronveilItemPickup>> RowPickups;
 
+	/** The whole list: the rows in their window, then "+4 more". */
 	UPROPERTY(Transient)
 	TObjectPtr<UVerticalBox> RowBox;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> RowWindow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScrollBox> RowScroll;
 
 	/** "+4 more" under the rows, "Show fewer" once the list is open; on a phone the whole line is a button. */
 	UPROPERTY(Transient)
@@ -154,11 +167,9 @@ private:
 
 	/** The player opened the list. It closes by itself when they walk away or little is left. */
 	bool bListOpen = false;
-	/** Which screenful of the open list is up, and whether another follows it. */
-	int32 ListPage = 0;
-	bool bMoreFollow = false;
-	/** What the list held last time, whatever its order: another screenful of a changed list would hide its best. */
-	uint32 ListedItems = 0;
+	/** What the list held last time: anything new goes back to its head, where the best is, but taking a row leaves it be. */
+	TArray<TWeakObjectPtr<AIronveilItemPickup>> ListedItems;
+	bool bListedHurt = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanelSlot> RowBoxSlot;

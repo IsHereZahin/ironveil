@@ -60,6 +60,8 @@ namespace
 	/** Where each block starts, from the middle of the screen. */
 	constexpr float TouchVitalsRight = -286.f;
 	constexpr float TouchWeaponBarLeft = -46.f;
+	/** While aiming the weapon itself fills the middle: its rounds stand clear of it, to the right. */
+	constexpr float TouchWeaponBarLeftAiming = 250.f;
 	const FVector2D TouchCardSize(280.f, 96.f);
 	constexpr float TouchWeaponBarGap = 26.f;
 	constexpr float TouchHealthBarWidth = 330.f;
@@ -70,6 +72,8 @@ namespace
 	constexpr float TouchGearChipHeight = 36.f;
 	/** Health this low turns the strip's heart and bar red. */
 	constexpr float TouchLowHealthFraction = 0.3f;
+	/** The parts that never move, in the layout editor. */
+	constexpr float TouchFixedPartOpacity = 0.4f;
 	/** An empty slot's icon and frame, dimmed. */
 	constexpr float TouchEmptySlotOpacity = 0.35f;
 
@@ -163,25 +167,61 @@ void IronveilTouchControls::AddFixedOutlines(UWidgetTree* Tree, UCanvasPanel* Ca
 {
 	using namespace IronveilUIStyle;
 
-	const auto AddOutline = [Tree, Canvas](const FText& Name, const FVector2D& Size, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
+	// What never moves, drawn as the match draws it but faint: the thumbs' controls are laid out round the real thing.
+	const auto AddFixed = [Canvas](UWidget* Part, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
 	{
-		UOverlay* Outline = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-		UBorder* Frame = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		Frame->SetBrush(MakeFrameBrush(FaintTextColor));
-		UOverlaySlot* FrameSlot = Outline->AddChildToOverlay(Frame);
-		FrameSlot->SetHorizontalAlignment(HAlign_Fill);
-		FrameSlot->SetVerticalAlignment(VAlign_Fill);
-		AddCentredToOverlay(Outline, MakeText(Tree, Name, ETextStyle::Label, MutedTextColor));
-		Outline->SetVisibility(ESlateVisibility::HitTestInvisible);
-		AddToCanvas(Canvas, MakeTouchSized(Tree, Outline, Size), Anchors, Alignment, Position);
+		Part->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Part->SetRenderOpacity(TouchFixedPartOpacity);
+		AddToCanvas(Canvas, Part, Anchors, Alignment, Position);
 	};
-	// The minimap with the three system buttons beside it.
-	AddOutline(LOCTEXT("OutlineMap", "Minimap"), FVector2D(UMapHUDWidget::MinimapSize + TouchBesideMapGap + TouchSettingsSpot.Diameter, UMapHUDWidget::MinimapSize),
-		FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-UMapHUDWidget::MinimapOffset.X, UMapHUDWidget::MinimapOffset.Y));
-	AddOutline(LOCTEXT("OutlineHealth", "Health"), FVector2D(TouchHealthBarWidth, TouchGearChipHeight + TouchHealthBarHeight * 2.f + 8.f),
-		FAnchors(0.5f, 1.f), FVector2D(1.f, 1.f), FVector2D(TouchVitalsRight, -TouchBottomInset));
-	AddOutline(LOCTEXT("OutlineWeapons", "Weapons"), FVector2D(TouchCardSize.X * (1.f + UWeaponCardWidget::CarriedWidthShare) + TouchWeaponBarGap, TouchCardSize.Y),
-		FAnchors(0.5f, 1.f), FVector2D(0.f, 1.f), FVector2D(TouchWeaponBarLeft, -TouchBottomInset));
+	const auto AddMiddle = [](UHorizontalBox* Row, UWidget* Child, float Gap)
+	{
+		UHorizontalBoxSlot* ChildSlot = Row->AddChildToHorizontalBox(Child);
+		ChildSlot->SetVerticalAlignment(VAlign_Center);
+		ChildSlot->SetPadding(FMargin(Gap, 0.f, 0.f, 0.f));
+	};
+
+	// The minimap, with the player in its middle, and the three system buttons beside it.
+	UOverlay* Map = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UBorder* MapFrame = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	MapFrame->SetBrush(MakeFrameBrush(TextColor));
+	UOverlaySlot* FrameSlot = Map->AddChildToOverlay(MapFrame);
+	FrameSlot->SetHorizontalAlignment(HAlign_Fill);
+	FrameSlot->SetVerticalAlignment(VAlign_Fill);
+	AddCentredToOverlay(Map, MakeIcon(Tree, IronveilIcons::Heading, 30.f, TextColor));
+	AddFixed(MakeTouchSized(Tree, Map, FVector2D(UMapHUDWidget::MinimapSize)), FAnchors(1.f, 0.f), FVector2D(1.f, 0.f),
+		FVector2D(-UMapHUDWidget::MinimapOffset.X, UMapHUDWidget::MinimapOffset.Y));
+	const TCHAR SystemIcons[] = { IronveilIcons::Settings, IronveilIcons::Leaderboard, IronveilIcons::Pause };
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(SystemIcons); ++Index)
+	{
+		const float Radius = TouchSettingsSpot.Diameter * 0.5f;
+		AddFixed(MakeIcon(Tree, SystemIcons[Index], 30.f, TextColor), FAnchors(1.f, 0.f), FVector2D(0.5f),
+			FVector2D(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + TouchBesideMapGap + Radius),
+				UMapHUDWidget::MinimapOffset.Y + Radius + Index * (UMapHUDWidget::MinimapSize - TouchSettingsSpot.Diameter) * 0.5f));
+	}
+
+	// Health: the heart, a full number and its bar.
+	UVerticalBox* Vitals = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	UHorizontalBox* HealthRow = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AddMiddle(HealthRow, MakeIcon(Tree, IronveilIcons::Health, 20.f, TextColor), 0.f);
+	AddMiddle(HealthRow, MakeText(Tree, FText::AsNumber(100), ETextStyle::NumberSmall), 8.f);
+	Vitals->AddChildToVerticalBox(HealthRow);
+	Vitals->AddChildToVerticalBox(MakeTouchSized(Tree, MakeFill(Tree, TextColor), FVector2D(TouchHealthBarWidth, TouchHealthBarHeight)))->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+	AddFixed(Vitals, FAnchors(0.5f, 1.f), FVector2D(1.f, 1.f), FVector2D(TouchVitalsRight, -TouchBottomInset));
+
+	// The two weapons on their lines, the one in hand wider.
+	UHorizontalBox* Weapons = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	const TCHAR WeaponIcons[] = { IronveilIcons::Rifle, IronveilIcons::Pistol };
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(WeaponIcons); ++Index)
+	{
+		const FVector2D Size(TouchCardSize.X * (Index == 0 ? 1.f : UWeaponCardWidget::CarriedWidthShare), TouchCardSize.Y);
+		UOverlay* Card = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+		AddCentredToOverlay(Card, MakeIcon(Tree, WeaponIcons[Index], TouchCardSize.Y, TextColor));
+		UOverlaySlot* LineSlot = Card->AddChildToOverlay(MakeTouchSized(Tree, MakeFill(Tree, TextColor), FVector2D(Size.X, 2.f)));
+		LineSlot->SetVerticalAlignment(VAlign_Bottom);
+		AddMiddle(Weapons, MakeTouchSized(Tree, Card, Size), Index == 0 ? 0.f : TouchWeaponBarGap);
+	}
+	AddFixed(Weapons, FAnchors(0.5f, 1.f), FVector2D(0.f, 1.f), FVector2D(TouchWeaponBarLeft, -TouchBottomInset));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1076,6 +1116,7 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 	AddToCanvas(Canvas, GrenadeSlot, FAnchors(GrenadeSpot.Anchor.X, GrenadeSpot.Anchor.Y), FVector2D(0.5f), FVector2D::ZeroVector);
 	Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	AddToCanvas(Canvas, Bar, FAnchors(0.5f, 1.f), FVector2D(0.f, 1.f), FVector2D(TouchWeaponBarLeft, -TouchBottomInset));
+	WeaponBar = Bar;
 
 	// The health number, and at the other end the helmet and vest worn (level and what is left); under them the bar, and
 	// a heal in use while it runs.
@@ -1153,6 +1194,10 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	IronveilUIStyle::UpdatePressFeedback(LeaveButton, GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f);
 
 	// Dead, the arrows beside the spectator panel pick who to watch: a fire button on a death screen reads as a bug.
+	if (UCanvasPanelSlot* BarSlot = WeaponBar ? Cast<UCanvasPanelSlot>(WeaponBar->Slot) : nullptr)
+	{
+		BarSlot->SetPosition(FVector2D(bScoped ? TouchWeaponBarLeftAiming : TouchWeaponBarLeft, -TouchBottomInset));
+	}
 	FireButton->SetShown(bArmed);
 	ScopeButton->SetShown(bArmed);
 	ScopeButton->SetToggled(bAlive && Data.bAiming);

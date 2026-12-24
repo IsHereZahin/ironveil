@@ -192,6 +192,8 @@ namespace IronveilUIAuditDetail
 	/** No real finger or mouse uses this one, so a test never fights the person at the machine. */
 	constexpr int32 TestFinger = 7;
 	constexpr float TapSeconds = 0.1f;
+	/** The furthest it goes in one frame: after a hitch (a picture being saved) a drag would otherwise be over in one jump. */
+	constexpr float MaxFingerStep = 1.f / 30.f;
 
 	/**
 	 * 'ironveil.Finger X Y [ToX ToY] [seconds]': a finger on the screen, in fractions of its width and height, sent
@@ -219,7 +221,7 @@ namespace IronveilUIAuditDetail
 		FSlateApplication::Get().OnTouchStarted(nullptr, From, 1.f, TestFinger, User, Device);
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([From, To, Seconds, User, Device, Age = 0.f](float DeltaSeconds) mutable
 		{
-			Age += DeltaSeconds;
+			Age += FMath::Min(DeltaSeconds, MaxFingerStep);
 			FSlateApplication& Slate = FSlateApplication::Get();
 			const FVector2D At = FMath::Lerp(From, To, static_cast<double>(FMath::Clamp(Age / FMath::Max(Seconds, 0.01f), 0.f, 1.f)));
 			if (From != To)

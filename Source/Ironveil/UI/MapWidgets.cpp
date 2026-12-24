@@ -45,6 +45,16 @@ namespace
 	constexpr float LegendMarkWidth = 40.f;
 	const FLinearColor GridLineColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.14f);
 	constexpr int32 MaxTeammateDots = 8;
+	/** The player's own marker: amber, apart from the arrow's green and the team's blue. */
+	const FLinearColor MarkerColor = IronveilUIStyle::CriticalColor;
+	constexpr float MinimapPinSize = 26.f;
+	/** The N at the top of the minimap: a marker held at that edge stands under it. */
+	constexpr float MinimapNorthHeight = 42.f;
+	constexpr float FullMapPinSize = 40.f;
+	/** The pin's tip is its foot; the glyph's square has this share of room under it. */
+	constexpr float PinFoot = 0.94f;
+	/** A press this near the pin takes it away rather than moving it. */
+	constexpr float PinPressRadius = 34.f;
 
 	USizeBox* MapSized(UWidgetTree* Tree, UWidget* Child, const FVector2D& Size)
 	{
@@ -123,12 +133,38 @@ namespace
 		}
 	}
 
+	FText CompassWords(float Degrees)
+	{
+		return CompassLabel(FMath::RoundToInt(FRotator::ClampAxis(Degrees) / 45.f) % 8 * 45);
+	}
+
+	UTextBlock* MakeMapPin(UWidgetTree* Tree, UCanvasPanel* Canvas, float Size)
+	{
+		UTextBlock* Pin = IronveilUIStyle::MakeHudIcon(Tree, IronveilIcons::Pin, Size, MarkerColor);
+		UCanvasPanelSlot* PinSlot = Canvas->AddChildToCanvas(Pin);
+		PinSlot->SetAutoSize(true);
+		PinSlot->SetAlignment(FVector2D(0.5f, PinFoot));
+		Pin->SetVisibility(ESlateVisibility::Collapsed);
+		return Pin;
+	}
+
 	UWidget* MakeMapDot(UWidgetTree* Tree, float Size, const FLinearColor& Color)
 	{
 		UImage* Dot = IronveilUIStyle::MakeImage(Tree, EIronveilUITexture::SoftDisc, FVector2D(Size), Color);
 		Dot->SetVisibility(ESlateVisibility::Collapsed);
 		return Dot;
 	}
+}
+
+float FMapView::GetMarkerBearing() const
+{
+	const FVector2D Way = Marker.GetValue() - FVector2D(PlayerLocation);
+	return FRotator::ClampAxis(FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X)));
+}
+
+int32 FMapView::GetMarkerMetres() const
+{
+	return FMath::RoundToInt(FVector2D::Distance(Marker.GetValue(), FVector2D(PlayerLocation)) / 100.f);
 }
 
 /** UCompassWidget's drawing. */
@@ -143,6 +179,8 @@ public:
 		using namespace IronveilUIStyle;
 		MarkFont = WithEdge(GetFont(ETextStyle::Label), MarkFontSize);
 		BearingFont = WithEdge(GetFont(ETextStyle::NumberSmall), BearingFontSize);
+		PinFont = WithEdge(UIronveilUIResources::GetFont(EIronveilFont::Icon, PinFontSize), PinFontSize);
+		PinWords = UIronveilUIResources::GetIconText(IronveilIcons::Pin).ToString();
 		const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 		for (int32 Angle = 0; Angle < 360; Angle += LabelStep)
 		{
@@ -150,7 +188,24 @@ public:
 			Mark.Words = CompassLabel(Angle).ToString();
 			Mark.Size = Measure->Measure(Mark.Words, MarkFont);
 		}
+		PinSize = Measure->Measure(PinWords, PinFont);
 		SetHeading(0.f);
+	}
+
+	/** No marker with a negative distance. */
+	void SetMarker(float BearingDegrees, int32 Metres)
+	{
+		MarkerBearing = BearingDegrees;
+		if (Metres != MarkerMetres)
+		{
+			MarkerMetres = Metres;
+			if (Metres >= 0)
+			{
+				MarkerWords = FText::Format(LOCTEXT("MarkerMetres", "{0} m"), Metres).ToString();
+				MarkerSize = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(MarkerWords, MarkFont);
+			}
+		}
+		Invalidate(EInvalidateWidgetReason::Paint);
 	}
 
 	void SetHeading(float Degrees)
@@ -206,6 +261,17 @@ public:
 		PaintBox(OutDrawElements, LayerId, AllottedGeometry, Width * 0.5f - 2.5f, 0.f, 5.f, NotchHeight + 1.f, Tint * FLinearColor(0.f, 0.f, 0.f, 0.45f));
 		PaintBox(OutDrawElements, LayerId + 1, AllottedGeometry, Width * 0.5f - 1.5f, 0.f, 3.f, NotchHeight, Tint * IronveilUIStyle::AccentColor);
 		PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, BearingWords, BearingFont, BearingSize, Width * 0.5f, BearingTop, Tint * IronveilUIStyle::TextColor);
+		if (MarkerMetres >= 0)
+		{
+			// The marker hangs under the strip; one that is behind or far to a side waits, paler, at that end.
+			const float Delta = FMath::FindDeltaAngleDegrees(Heading, MarkerBearing);
+			const float Reach = DegreesShown * 0.5f - 6.f;
+			const float X = Width * 0.5f + FMath::Clamp(Delta, -Reach, Reach) * PixelsPerDegree;
+			const FLinearColor Ink = Tint * MarkerColor.CopyWithNewOpacity(FMath::Abs(Delta) > Reach ? 0.6f : 1.f);
+			const float Across = PinSize.X + MarkerSize.X;
+			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, PinWords, PinFont, PinSize, X - Across * 0.5f + PinSize.X * 0.5f, MarkerTop - 1.f, Ink);
+			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, MarkerWords, MarkFont, MarkerSize, X + Across * 0.5f - MarkerSize.X * 0.5f, MarkerTop, Ink);
+		}
 		return LayerId + 2;
 	}
 
@@ -221,6 +287,8 @@ private:
 	static constexpr float BearingTop = 9.f;
 	static constexpr float MarkFontSize = 18.f;
 	static constexpr float BearingFontSize = 23.f;
+	static constexpr float PinFontSize = 20.f;
+	static constexpr float MarkerTop = 42.f;
 
 	struct FMark
 	{
@@ -255,6 +323,13 @@ private:
 	TArray<FMark> Marks;
 	FString BearingWords;
 	FVector2D BearingSize = FVector2D::ZeroVector;
+	FSlateFontInfo PinFont;
+	FString PinWords;
+	FVector2D PinSize = FVector2D::ZeroVector;
+	FString MarkerWords;
+	FVector2D MarkerSize = FVector2D::ZeroVector;
+	float MarkerBearing = 0.f;
+	int32 MarkerMetres = INDEX_NONE;
 	float Heading = 0.f;
 	int32 Bearing = INDEX_NONE;
 };
@@ -263,6 +338,7 @@ TSharedRef<SWidget> UCompassWidget::RebuildWidget()
 {
 	Strip = SNew(SIronveilCompass);
 	Strip->SetHeading(Heading);
+	Strip->SetMarker(MarkerBearing, MarkerMetres);
 	return Strip.ToSharedRef();
 }
 
@@ -282,6 +358,24 @@ void UCompassWidget::SetHeading(float Degrees)
 			Strip->SetHeading(Degrees);
 		}
 	}
+}
+
+void UCompassWidget::SetMarker(float BearingDegrees, int32 Metres)
+{
+	if (Metres != MarkerMetres || !FMath::IsNearlyEqual(BearingDegrees, MarkerBearing, 0.05f))
+	{
+		MarkerBearing = BearingDegrees;
+		MarkerMetres = Metres;
+		if (Strip)
+		{
+			Strip->SetMarker(BearingDegrees, Metres);
+		}
+	}
+}
+
+void UCompassWidget::ClearMarker()
+{
+	SetMarker(0.f, INDEX_NONE);
 }
 
 // -------------------------------------------------------------------------------------------------------------------
@@ -325,6 +419,7 @@ void UMapHUDWidget::BuildLayout()
 		DotSlot->SetAlignment(FVector2D(0.5f));
 		TeammateDots.Add(Dot);
 	}
+	MarkerPin = MakeMapPin(WidgetTree, Markers, MinimapPinSize);
 	PlayerArrow = MakeHudIcon(WidgetTree, IronveilIcons::Heading, 24.f, AccentColor);
 	UOverlaySlot* ArrowSlot = Window->AddChildToOverlay(PlayerArrow);
 	ArrowSlot->SetHorizontalAlignment(HAlign_Center);
@@ -386,6 +481,25 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 
 	const float PixelsPerCm = Inner / (2.f * Half * WorldSize);
 	const FVector2D PlayerSpot = FVector2D(Inner * 0.5f) + FromMiddle;
+	// East is right, north up; what lies beyond the edge sits on it.
+	const auto ToWindow = [&](const FVector2D& Offset, double Side, double Top)
+	{
+		return FVector2D(FMath::Clamp(PlayerSpot.X + Offset.Y * PixelsPerCm, Side, Inner - Side),
+			FMath::Clamp(PlayerSpot.Y - Offset.X * PixelsPerCm, Top, Inner - 8.0));
+	};
+	MarkerPin->SetVisibility(View.Marker.IsSet() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (View.Marker.IsSet())
+	{
+		if (UCanvasPanelSlot* PinSlot = Cast<UCanvasPanelSlot>(MarkerPin->Slot))
+		{
+			PinSlot->SetPosition(ToWindow(View.Marker.GetValue() - FVector2D(View.PlayerLocation), MinimapPinSize * 0.5, MinimapNorthHeight + MinimapPinSize));
+		}
+		Compass->SetMarker(View.GetMarkerBearing(), View.GetMarkerMetres());
+	}
+	else
+	{
+		Compass->ClearMarker();
+	}
 	for (int32 Index = 0; Index < TeammateDots.Num(); ++Index)
 	{
 		UWidget* Dot = TeammateDots[Index];
@@ -394,13 +508,9 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 			Dot->SetVisibility(ESlateVisibility::Collapsed);
 			continue;
 		}
-		const FVector Offset = View.Teammates[Index] - View.PlayerLocation;
-		// East is right, north up; a teammate beyond the edge sits on it.
-		const FVector2D Position(FMath::Clamp(PlayerSpot.X + Offset.Y * PixelsPerCm, 8.0, Inner - 8.0),
-			FMath::Clamp(PlayerSpot.Y - Offset.X * PixelsPerCm, 8.0, Inner - 8.0));
 		if (UCanvasPanelSlot* DotSlot = Cast<UCanvasPanelSlot>(Dot->Slot))
 		{
-			DotSlot->SetPosition(Position);
+			DotSlot->SetPosition(ToWindow(FVector2D(View.Teammates[Index] - View.PlayerLocation), 8.0, 8.0));
 		}
 		Dot->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
@@ -424,6 +534,38 @@ void UFullMapWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(CloseButton, InDeltaTime);
+	IronveilUIStyle::UpdatePressFeedback(RemoveMarkerButton, InDeltaTime);
+}
+
+FReply UFullMapWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	PressMap(InMouseEvent.GetScreenSpacePosition());
+	return FReply::Handled();
+}
+
+FReply UFullMapWidget::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	PressMap(InGestureEvent.GetScreenSpacePosition());
+	return FReply::Handled();
+}
+
+void UFullMapWidget::PressMap(const FVector2D& ScreenPosition)
+{
+	const FGeometry& Geometry = Labels->GetCachedGeometry();
+	const FVector2D Size = Geometry.GetLocalSize();
+	const FVector2D Spot = Geometry.AbsoluteToLocal(ScreenPosition);
+	if (!OnMarkerChanged || Size.X <= 0.0 || Spot.X < 0.0 || Spot.Y < 0.0 || Spot.X > Size.X || Spot.Y > Size.Y)
+	{
+		return;
+	}
+	// The pin stands over its spot, so its middle is what a finger aims at.
+	if (ShownMarker.IsSet() && FVector2D::Distance(Spot, ToMap(FVector(ShownMarker.GetValue(), 0.0)) - FVector2D(0.0, FullMapPinSize * 0.5)) < PinPressRadius)
+	{
+		OnMarkerChanged(TOptional<FVector2D>());
+		return;
+	}
+	const FVector2D UV = Spot / Size;
+	OnMarkerChanged(FVector2D(WorldMin.X + (1.0 - UV.Y) * WorldSize, WorldMin.Y + UV.X * WorldSize));
 }
 
 void UFullMapWidget::BuildLayout()
@@ -432,7 +574,9 @@ void UFullMapWidget::BuildLayout()
 
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
 	WidgetTree->RootWidget = Root;
-	AddFullScreen(Root, MakeFill(WidgetTree, FLinearColor(BackdropColor.R, BackdropColor.G, BackdropColor.B, 0.94f)));
+	UBorder* Ground = MakeFill(WidgetTree, FLinearColor(BackdropColor.R, BackdropColor.G, BackdropColor.B, 0.94f));
+	Ground->SetVisibility(ESlateVisibility::Visible);
+	AddFullScreen(Root, Ground);
 	UCanvasPanel* Safe = AddSafeCanvas(WidgetTree, Root);
 
 	// The map square, framed, with the grid, names and markers over the picture.
@@ -459,6 +603,7 @@ void UFullMapWidget::BuildLayout()
 		DotSlot->SetAlignment(FVector2D(0.5f));
 		TeammateDots.Add(Dot);
 	}
+	MarkerPin = MakeMapPin(WidgetTree, Markers, FullMapPinSize);
 	PlayerArrow = MakeHudIcon(WidgetTree, IronveilIcons::Heading, 32.f, AccentColor);
 	UCanvasPanelSlot* ArrowSlot = Markers->AddChildToCanvas(PlayerArrow);
 	ArrowSlot->SetAutoSize(true);
@@ -494,6 +639,7 @@ void UFullMapWidget::BuildLayout()
 	TeamDot->AddChildToOverlay(MakeImage(WidgetTree, EIronveilUITexture::SoftDisc, FVector2D(16.f), InfoColor))->SetHorizontalAlignment(HAlign_Center);
 	TeamLegend = AddLegend(TeamDot, LOCTEXT("LegendTeam", "Teammates"))->GetParent();
 	TeamLegend->SetVisibility(ESlateVisibility::Collapsed);
+	MarkerText = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Pin, 26.f, MarkerColor), FText::GetEmpty());
 	// A square of the map's grid: the number beside it is one square's side.
 	UBorder* GridSquare = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	FSlateBrush GridBrush = MakeRoundedBrush(FLinearColor::Transparent, 0.f, TextColor, 1.5f);
@@ -508,6 +654,10 @@ void UFullMapWidget::BuildLayout()
 	CloseButton = MakeButton(WidgetTree, LOCTEXT("Close", "Close"), EButtonStyle::Secondary, IronveilIcons::Close, 120.f);
 	CloseButton->OnClicked.AddDynamic(this, &ThisClass::HandleCloseClicked);
 	AddToCanvas(Safe, CloseButton, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-48.f, 62.f));
+	RemoveMarkerButton = MakeButton(WidgetTree, LOCTEXT("RemoveMarker", "Remove marker"), EButtonStyle::Secondary, IronveilIcons::Pin, 120.f);
+	RemoveMarkerButton->OnClicked.AddDynamic(this, &ThisClass::HandleRemoveMarkerClicked);
+	AddToCanvas(Safe, RemoveMarkerButton, FAnchors(1.f, 1.f), FVector2D(1.f), FVector2D(-48.f, -62.f));
+	RemoveMarkerButton->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 FVector2D UFullMapWidget::ToMap(const FVector& World) const
@@ -660,10 +810,39 @@ void UFullMapWidget::Refresh(const FMapView& View)
 	{
 		TeamLegend->SetVisibility(View.Teammates.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	}
+	ShowMarker(View);
 	const FText Grid = GridName(ToMap(View.PlayerLocation) / FullMapSize);
 	IronveilUIStyle::SetTextIfNew(WhereText, View.PlaceName.IsEmpty()
 		? FText::Format(LOCTEXT("WhereGrid", "Grid {0}"), Grid)
 		: FText::Format(LOCTEXT("WherePlace", "{0}, grid {1}"), View.PlaceName, Grid));
+}
+
+void UFullMapWidget::ShowMarker(const FMapView& View)
+{
+	ShownMarker = View.Marker;
+	const bool bSet = ShownMarker.IsSet();
+	MarkerPin->SetVisibility(bSet ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	RemoveMarkerButton->SetVisibility(bSet ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	if (!bSet)
+	{
+		IronveilUIStyle::SetTextIfNew(MarkerText, LOCTEXT("MarkerHint", "Tap the map to set your marker"));
+		return;
+	}
+	const FVector2D Spot = ToMap(FVector(ShownMarker.GetValue(), 0.0));
+	if (UCanvasPanelSlot* PinSlot = Cast<UCanvasPanelSlot>(MarkerPin->Slot))
+	{
+		PinSlot->SetPosition(Spot);
+	}
+	IronveilUIStyle::SetTextIfNew(MarkerText, FText::Format(LOCTEXT("MarkerWhere", "Your marker, {0}, {1} m {2}"),
+		GridName(Spot / FullMapSize), View.GetMarkerMetres(), CompassWords(View.GetMarkerBearing())));
+}
+
+void UFullMapWidget::HandleRemoveMarkerClicked()
+{
+	if (OnMarkerChanged)
+	{
+		OnMarkerChanged(TOptional<FVector2D>());
+	}
 }
 
 void UFullMapWidget::HandleCloseClicked()
