@@ -25,29 +25,35 @@ AWeaponTracer::AWeaponTracer()
 
 	Beam = CreateCosmeticPart(this, TEXT("Beam"), IronveilPlaceholderArt::Cylinder());
 	Beam->SetupAttachment(GetRootComponent());
+	Beam->SetVisibility(false);
 }
 
-void AWeaponTracer::Initialize(const FVector& Start, const FVector& End)
+void AWeaponTracer::Show(const FVector& Start, const FVector& End)
 {
+	Rest();
 	const FVector Delta = End - Start;
 	const double Length = Delta.Size();
-	if (Length > 1.0)
+	if (Length <= 1.0)
 	{
-		// The cylinder's axis is Z, so align Z with the shot and stretch it to the shot length.
-		Beam->SetWorldLocationAndRotation(Start + Delta * 0.5f, FRotationMatrix::MakeFromZ(Delta / Length).Rotator());
-		Beam->SetWorldScale3D(FVector(0.015f, 0.015f, Length / IronveilPlaceholderArt::BasicShapeSize));
-		IronveilPlaceholderArt::Tint(Beam, FLinearColor(1.f, 0.8f, 0.3f));
+		return;
 	}
-	else
-	{
-		Beam->SetVisibility(false);
-	}
-
-	GetWorldTimerManager().SetTimer(BeamTimer, this, &ThisClass::HideBeam, FMath::Max(BeamDuration, 0.01f), false);
-	SetLifeSpan(BeamDuration + 0.05f);
+	// The cylinder's axis is Z, so align Z with the shot and stretch it to the shot length.
+	Beam->SetWorldTransform(FTransform(FRotationMatrix::MakeFromZ(Delta / Length).Rotator(), Start + Delta * 0.5f,
+		FVector(0.015f, 0.015f, Length / IronveilPlaceholderArt::BasicShapeSize)));
+	IronveilPlaceholderArt::Tint(Beam, FLinearColor(1.f, 0.8f, 0.3f));
+	Beam->SetVisibility(true);
+	GetWorldTimerManager().SetTimer(RestTimer, this, &ThisClass::Rest, FMath::Max(BeamDuration, 0.01f), false);
 }
 
-void AWeaponTracer::HideBeam()
+bool AWeaponTracer::IsShowing() const
 {
+	return GetWorldTimerManager().IsTimerActive(RestTimer);
+}
+
+void AWeaponTracer::Rest()
+{
+	GetWorldTimerManager().ClearTimer(RestTimer);
+	// Forgets where it was, or the next shot's beam would blur across the picture from here.
+	Beam->ResetSceneVelocity();
 	Beam->SetVisibility(false);
 }

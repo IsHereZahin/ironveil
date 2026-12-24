@@ -3,6 +3,7 @@
 #include "Animation/AnimMontage.h"
 #include "Characters/IronveilCharacter.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Core/IronveilLog.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/ThrowComponent.h"
@@ -105,10 +106,12 @@ void UIronveilAnimInstance::UpdateWeaponHold(const AIronveilCharacter& Character
 		bThrowing ? LeftHandIKInterpSpeed * 2.f : LeftHandIKInterpSpeed);
 	LeftArmWeaponWeight = FMath::FInterpTo(LeftArmWeaponWeight, bChangingWeapon ? 0.f : 1.f, DeltaSeconds, LeftHandIKInterpSpeed);
 	LeftArmLayerWeight = LeftArmWeaponWeight * UpperBodyWeight;
-	if (HoldStyleLeftHandGrips.IsValidIndex(HoldStyleIndex))
+	const USkeletalMeshComponent* Body = GetSkelMeshComponent();
+	// With no weapon in hand the last grip stays, so the hand leaves it from where it was.
+	if (Held && Body && HoldStyleLeftHandGrips.IsValidIndex(HoldStyleIndex))
 	{
 		// Off the grip, the hand can take the new weapon's grip at once; on it, it slides there.
-		const FVector& Grip = HoldStyleLeftHandGrips[HoldStyleIndex];
+		const FVector Grip = HoldStyleLeftHandGrips[HoldStyleIndex] + Held->GetLeftHandShift(*Body);
 		LeftHandGrip = bWasOnGrip ? FMath::VInterpTo(LeftHandGrip, Grip, DeltaSeconds, LeftHandIKInterpSpeed) : Grip;
 	}
 

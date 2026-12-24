@@ -68,6 +68,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Attachment")
 	bool bSuppressor = false;
 
+	/** How much lower than on the bare guard the left hand holds a grip mounted under it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Attachment", meta = (ClampMin = "0.0", Units = "cm", EditCondition = "Slot == EAttachmentSlot::Grip"))
+	float HandDrop = 0.f;
+
 	/** The model shown on the weapon, beside the one a pickup lies as (WorldModel). */
 	UPROPERTY(EditDefaultsOnly, Category = "Attachment")
 	TSoftObjectPtr<UStaticMesh> MountedModel;

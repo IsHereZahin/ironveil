@@ -86,6 +86,9 @@ namespace
 		Texture->SRGB = true;
 		Texture->CompressionSettings = TC_Default;
 		Texture->LODGroup = TEXTUREGROUP_Effects;
+		// An effect is over before streaming has brought its full picture: the first burst of a match was drawn as blurred
+		// rectangles, from the sheet's smallest copies.
+		Texture->NeverStream = true;
 		Texture->AddressX = TA_Clamp;
 		Texture->AddressY = TA_Clamp;
 		Texture->PostEditChange();
@@ -189,6 +192,9 @@ namespace
 		float Rough = 0.55f;
 		float Fineness = 2.3f;
 		float Hardness = 9.f;
+		/** How much its heat gathers in the middle, and how much hotter the creases are than the lumps (dark patches in a fire). */
+		float CoreHeat = 2.6f;
+		float CreaseHeat = 2.2f;
 	};
 
 	/**
@@ -219,7 +225,7 @@ namespace
 					// Nothing reaches the picture's border, where its neighbour on the sheet begins.
 					const float Border = FMath::Clamp((1.f - FMath::Max(FMath::Abs(Spot.X), FMath::Abs(Spot.Y))) * 9.f, 0.f, 1.f);
 					Density[Slot(X, Y, Z)] = Inside * Border;
-					Heat[Slot(X, Y, Z)] = FMath::Clamp((Billow.Radius * 1.02f - Out) * 2.6f + (0.3f - Lump) * 2.2f, 0.f, 1.f);
+					Heat[Slot(X, Y, Z)] = FMath::Clamp((Billow.Radius * 1.02f - Out) * Billow.CoreHeat + (0.3f - Lump) * Billow.CreaseHeat, 0.f, 1.f);
 				}
 			}
 		});
@@ -375,8 +381,9 @@ namespace
 		DrawBillow({ 2.f, 0.64f, 0.7f }, Pictures[1]);
 		DrawBillow({ 3.f, 0.66f, 0.6f, 2.8f }, Pictures[2]);
 		DrawBillow({ 4.f, 0.6f, 0.8f, 1.9f, 3.f }, Pictures[3]);
-		DrawBillow({ 5.f, 0.68f, 0.62f, 2.6f }, Pictures[4]);
-		DrawBillow({ 6.f, 0.64f, 0.75f, 2.4f }, Pictures[5]);
+		// Fire is soft at the edge and glows through its lumps, so that three of them melt into one ball.
+		DrawBillow({ 5.f, 0.66f, 0.6f, 2.6f, 3.2f, 1.5f, 0.9f }, Pictures[4]);
+		DrawBillow({ 6.f, 0.62f, 0.7f, 2.4f, 3.2f, 1.5f, 0.9f }, Pictures[5]);
 		DrawEarth(1, Pictures[6]);
 		DrawEarth(2, Pictures[7]);
 		return MakeTexture(TEXT("T_Blast"), [&Pictures](float, float, int32 X, int32 Y)

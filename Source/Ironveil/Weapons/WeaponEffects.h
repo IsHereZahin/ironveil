@@ -53,8 +53,8 @@ enum class EWeaponImpactKind : uint8
 
 /**
  * One shot's impact: a puff (dust off a surface, blood off a body), a spark off a surface, and a bullet hole that fades
- * after a while. Cosmetic and local to each machine; past a limit the oldest impacts are removed, so sustained fire
- * never piles up decals on a phone.
+ * after a while. Cosmetic and local to each machine. Kept and shown again by UShotEffectsSubsystem, so everything about
+ * the last impact is set anew by Show.
  */
 UCLASS(NotPlaceable)
 class IRONVEIL_API AWeaponImpact : public AActor
@@ -64,11 +64,15 @@ class IRONVEIL_API AWeaponImpact : public AActor
 public:
 	AWeaponImpact();
 
-	void Initialize(const FHitResult& Hit, EWeaponImpactKind Kind);
+	void Show(const FHitResult& Hit, EWeaponImpactKind Kind);
+	/** Still to be seen, its hole included; otherwise free for the next shot. */
+	bool IsShowing() const;
 
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	void Rest();
+
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UMaterialBillboardComponent> Puff;
 
@@ -78,6 +82,7 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UDecalComponent> Hole;
 
+	/** The puff's colour and strength, made once. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> PuffLook;
 
@@ -86,6 +91,8 @@ private:
 	float PuffStartSize = 0.f;
 	float PuffEndSize = 0.f;
 	float SparkLifetime = 0.f;
+
+	FTimerHandle RestTimer;
 };
 
 /** One spent case leaving the weapon (AWeaponShellCasing::Launch). */
@@ -93,6 +100,10 @@ struct FCaseThrow
 {
 	/** The weapon's case (FWeaponPresentation::CaseMesh), standing on its Z axis with its middle at its pivot. */
 	UStaticMesh* Model = nullptr;
+	/** Whom it flies past without touching. */
+	const AActor* Shooter = nullptr;
+	/** The ejection port. */
+	FVector From = FVector::ZeroVector;
 	float Scale = 1.f;
 	FVector Velocity = FVector::ZeroVector;
 	FVector SpinAxis = FVector::UpVector;
@@ -106,7 +117,8 @@ struct FCaseThrow
 
 /**
  * A spent case thrown from the ejection port, spinning, bouncing once or twice off the ground, then gone.
- * Cosmetic and local; it moves itself (no physics body) and past a limit the oldest are removed.
+ * Cosmetic and local; it moves itself (no physics body). Kept and thrown again by UShotEffectsSubsystem, so everything
+ * about the last case is set anew by Launch.
  */
 UCLASS(NotPlaceable)
 class IRONVEIL_API AWeaponShellCasing : public AActor
@@ -117,10 +129,13 @@ public:
 	AWeaponShellCasing();
 
 	void Launch(const FCaseThrow& Throw);
+	/** Still flying or lying there; otherwise free for the next shot. */
+	bool IsShowing() const;
 
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	void Rest();
 	/** Beside the eye it is drawn only so large (FCaseThrow::bBesideTheEye); further off it has its own size. */
 	void FitToView();
 
@@ -136,6 +151,9 @@ private:
 	FVector SpinAxis = FVector::UpVector;
 	float SpinSpeed = 0.f;
 	int32 Bounces = 0;
+	TWeakObjectPtr<const AActor> Shooter;
+
+	FTimerHandle RestTimer;
 };
 
 /** One flat picture of a burst, turned to the viewer: where it goes and how it swells and thins (cm and seconds). */

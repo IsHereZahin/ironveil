@@ -139,6 +139,11 @@ public:
 	/** The model shown or hidden where it is (hidden on death). */
 	void SetModelShown(bool bShown);
 	FName GetHandSocket() const { return HandSocket; }
+	/**
+	 * How far the left hand goes from where the hold style's clip puts it, on to this weapon's guard or the grip mounted
+	 * under it (FWeaponPresentation::LeftHandShift), in the right hand's space. Only the drawn left arm follows it.
+	 */
+	FVector GetLeftHandShift(const USkeletalMeshComponent& Body) const;
 	/** Cosmetic: the hand taking the weapon from where it is carried, or putting it back. */
 	void PlayDrawSound() const;
 	void PlayHolsterSound() const;

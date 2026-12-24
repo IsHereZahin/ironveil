@@ -188,6 +188,7 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Presentation.WorldMesh = GunModel(TEXT("Rifle"));
 	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
+	Presentation.LeftHandShift = FVector(-3.5f, -1.0f, 11.6f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	// Iron sights; a sight attachment brings more.
@@ -272,6 +273,8 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Presentation.WorldMesh = GunModel(TEXT("SMG"));
 	Presentation.CaseMesh = CaseModel(TEXT("Pistol"));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
+	// Behind the hand stop of its short guard.
+	Presentation.LeftHandShift = FVector(-3.5f, -8.5f, 12.4f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_SMG_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.HudIcon = TEXT("SMG");
@@ -320,6 +323,8 @@ UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 	Presentation.CaseMesh = CaseModel(TEXT("Shotgun"));
 	Presentation.HudIcon = TEXT("Shotgun");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
+	// Round the pump.
+	Presentation.LeftHandShift = FVector(-3.3f, -3.0f, 11.8f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.15f };
@@ -363,6 +368,7 @@ UWeaponDef_DMR::UWeaponDef_DMR()
 	Presentation.CaseScale = 1.15f;
 	Presentation.HudIcon = TEXT("DMR");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
+	Presentation.LeftHandShift = FVector(-3.6f, 0.0f, 12.8f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.5f };
@@ -409,6 +415,8 @@ UWeaponDef_Sniper::UWeaponDef_Sniper()
 	Presentation.CaseScale = 1.5f;
 	Presentation.HudIcon = TEXT("Sniper");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
+	// Behind the bipod.
+	Presentation.LeftHandShift = FVector(-3.5f, -4.0f, 11.8f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.5f };
@@ -588,19 +596,19 @@ UAttachmentDef_Holo::UAttachmentDef_Holo()
 
 UAttachmentDef_Scope2x::UAttachmentDef_Scope2x()
 {
-	DisplayName = LOCTEXT("Scope2x", "2x Scope");
+	DisplayName = LOCTEXT("Scope2x", "2× Scope");
 	MakeSight(*this, { 2.f }, 0.85f, TEXT("Scope2x"));
 }
 
 UAttachmentDef_Scope4x::UAttachmentDef_Scope4x()
 {
-	DisplayName = LOCTEXT("Scope4x", "4x Scope");
+	DisplayName = LOCTEXT("Scope4x", "4× Scope");
 	MakeSight(*this, { 4.f }, 0.8f, TEXT("Scope4x"));
 }
 
 UAttachmentDef_Scope8x::UAttachmentDef_Scope8x()
 {
-	DisplayName = LOCTEXT("Scope8x", "8x Scope");
+	DisplayName = LOCTEXT("Scope8x", "8× Scope");
 	// Adjustable: opens at 4x, Zoom steps up to 8x.
 	MakeSight(*this, { 4.f, 8.f }, 0.75f, TEXT("Scope8x"));
 }
@@ -630,6 +638,7 @@ UAttachmentDef_VerticalGrip::UAttachmentDef_VerticalGrip()
 	Slot = EAttachmentSlot::Grip;
 	RecoilPitchMultiplier = 0.75f;
 	WorldModel = ItemModel(TEXT("VerticalGrip"));
+	HandDrop = 8.f;
 	MountedModel = WorldModel;
 }
 
@@ -640,6 +649,7 @@ UAttachmentDef_AngledGrip::UAttachmentDef_AngledGrip()
 	RecoilYawMultiplier = 0.6f;
 	AimSpreadMultiplier = 0.9f;
 	WorldModel = ItemModel(TEXT("AngledGrip"));
+	HandDrop = 5.f;
 	MountedModel = WorldModel;
 }
 

@@ -12,6 +12,7 @@
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Core/IronveilSettings.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "Engine/SkinnedAsset.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSocket.h"
@@ -28,9 +29,9 @@
 #include "TimerManager.h"
 #include "Items/AttachmentDefinition.h"
 #include "Weapons/EquipmentComponent.h"
+#include "Weapons/ShotEffectsSubsystem.h"
 #include "Weapons/WeaponDefinition.h"
 #include "Weapons/WeaponEffects.h"
-#include "Weapons/WeaponTracer.h"
 
 namespace
 {
@@ -526,6 +527,23 @@ void AIronveilWeapon::SetModelShown(bool bShown)
 	}
 }
 
+FVector AIronveilWeapon::GetLeftHandShift(const USkeletalMeshComponent& Body) const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	const USkeletalMeshSocket* Socket = Body.GetSocketByName(HandSocket);
+	if (!Definition || !Socket)
+	{
+		return FVector::ZeroVector;
+	}
+	FVector Shift = Definition->Presentation.LeftHandShift;
+	if (const UAttachmentDefinition* Grip = GetAttachment(EAttachmentSlot::Grip))
+	{
+		Shift.Z -= Grip->HandDrop;
+	}
+	// The model lies in the socket just as it was made (PlaceInHand), so the socket's own turn is all there is between them.
+	return Socket->RelativeRotation.RotateVector(Shift);
+}
+
 bool AIronveilWeapon::GetSightOnBody(const USkeletalMeshComponent& Body, FTransform& OutSight) const
 {
 	if (WeaponMesh->GetAttachParent() != &Body || WeaponMesh->GetAttachSocketName() != HandSocket)
@@ -809,11 +827,7 @@ void AIronveilWeapon::EjectCase() const
 	{
 		return;
 	}
-	FActorSpawnParameters Parameters;
-	Parameters.Owner = Character;
-	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AWeaponShellCasing* Case = GetWorld()->SpawnActor<AWeaponShellCasing>(AWeaponShellCasing::StaticClass(), Port, FRotator::ZeroRotator, Parameters);
-	if (Case)
+	if (UShotEffectsSubsystem* Effects = GetWorld()->GetSubsystem<UShotEffectsSubsystem>())
 	{
 		// Out to the shooter's right and up, a little back, never twice the same. For the player aiming, whose eye is
 		// right behind it, faster aside, forward and lower: out of the picture without crossing the target.
@@ -823,12 +837,14 @@ void AIronveilWeapon::EjectCase() const
 			+ Character->GetActorForwardVector() * (bAiming ? FMath::FRandRange(60.f, 110.f) : FMath::FRandRange(-40.f, 0.f));
 		FCaseThrow Spent;
 		Spent.Model = CaseModel;
+		Spent.Shooter = Character;
+		Spent.From = Port;
 		Spent.Scale = GetDefinition() ? GetDefinition()->Presentation.CaseScale : 1.f;
 		Spent.Velocity = Character->GetVelocity() + Throw;
 		Spent.SpinAxis = FMath::VRand();
 		Spent.SpinDegreesPerSecond = FMath::FRandRange(900.f, 1600.f);
 		Spent.bBesideTheEye = bAiming;
-		Case->Launch(Spent);
+		Effects->ThrowCase(Spent);
 	}
 }
 
@@ -1286,23 +1302,16 @@ void AIronveilWeapon::SettleRecoil(const UWeaponDefinition& Definition, float De
 
 void AIronveilWeapon::PlayShotCosmetics(const FVector& Start, const FVector& End, const FHitResult* Hit) const
 {
-	if (!ShouldPlayCosmetics())
+	UShotEffectsSubsystem* Effects = ShouldPlayCosmetics() ? GetWorld()->GetSubsystem<UShotEffectsSubsystem>() : nullptr;
+	if (!Effects)
 	{
 		return;
 	}
-
-	if (AWeaponTracer* Tracer = GetWorld()->SpawnActor<AWeaponTracer>(AWeaponTracer::StaticClass(), FTransform(Start)))
-	{
-		Tracer->Initialize(Start, End);
-	}
+	Effects->ShowTracer(Start, End);
 	if (Hit)
 	{
 		// A character is only ever hit on its hitboxes, so the hit actor tells a body from a surface.
-		const EWeaponImpactKind Kind = Cast<AIronveilCharacter>(Hit->GetActor()) ? EWeaponImpactKind::Body : EWeaponImpactKind::Surface;
-		if (AWeaponImpact* Impact = GetWorld()->SpawnActor<AWeaponImpact>(AWeaponImpact::StaticClass(), FTransform(Hit->ImpactPoint)))
-		{
-			Impact->Initialize(*Hit, Kind);
-		}
+		Effects->ShowImpact(*Hit, Cast<AIronveilCharacter>(Hit->GetActor()) ? EWeaponImpactKind::Body : EWeaponImpactKind::Surface);
 	}
 }
 

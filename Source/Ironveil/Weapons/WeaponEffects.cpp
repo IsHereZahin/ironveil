@@ -14,6 +14,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Sound/SoundBase.h"
+#include "TimerManager.h"
 
 namespace
 {
@@ -47,27 +48,20 @@ namespace
 	/** A case landing is a small sound under the gunfire. */
 	constexpr float CaseVolume = 0.35f;
 
-	/** Keeps Newest in Recent and removes the oldest beyond Limit. Each machine's own effects, so sustained fire stays cheap. */
-	template <typename ActorT>
-	void TrackWithLimit(TArray<TWeakObjectPtr<ActorT>>& Recent, ActorT* Newest, int32 Limit)
+	/** Shows one square picture Size cm across on Billboard, in place of what it showed before; nothing without a look. */
+	void ShowPicture(UMaterialBillboardComponent& Billboard, UMaterialInterface* Look, float Size, const FVector& Offset)
 	{
-		Recent.RemoveAll([](const TWeakObjectPtr<ActorT>& Entry) { return !Entry.IsValid(); });
-		Recent.Add(Newest);
-		while (Recent.Num() > Limit)
+		Billboard.SetVisibility(Look != nullptr);
+		if (Look)
 		{
-			if (ActorT* Oldest = Recent[0].Get())
-			{
-				Oldest->Destroy();
-			}
-			Recent.RemoveAt(0);
+			FMaterialSpriteElement Picture;
+			Picture.Material = Look;
+			Picture.BaseSizeX = Size;
+			Picture.BaseSizeY = Size;
+			Billboard.SetElements({ Picture });
+			Billboard.SetRelativeLocation(Offset);
 		}
 	}
-
-	// Every world's effects share these lists; only the editor runs more than one world at once.
-	TArray<TWeakObjectPtr<AWeaponImpact>> RecentImpacts;
-	TArray<TWeakObjectPtr<AWeaponShellCasing>> RecentCasings;
-	constexpr int32 MaxImpacts = 40;
-	constexpr int32 MaxCasings = 24;
 
 	// Impacts.
 	constexpr float SurfacePuffLifetime = 0.55f;
@@ -228,49 +222,62 @@ AWeaponImpact::AWeaponImpact()
 	Hole->FadeScreenSize = 0.f;
 }
 
-void AWeaponImpact::Initialize(const FHitResult& Hit, EWeaponImpactKind Kind)
+void AWeaponImpact::Show(const FHitResult& Hit, EWeaponImpactKind Kind)
 {
 	const FVector Normal = Hit.ImpactNormal.GetSafeNormal();
 	const bool bBody = Kind == EWeaponImpactKind::Body;
 	SetActorLocation(Hit.ImpactPoint);
+	Age = 0.f;
 
 	// Dust off a surface, a smaller and darker puff of blood off a body.
 	PuffLifetime = bBody ? BodyPuffLifetime : SurfacePuffLifetime;
 	PuffStartSize = bBody ? 10.f : 8.f;
 	PuffEndSize = bBody ? 30.f : 45.f;
-	if (UMaterialInterface* PuffBase = IronveilWeaponEffects::PuffMaterial())
+	if (UMaterialInterface* PuffBase = PuffLook ? nullptr : IronveilWeaponEffects::PuffMaterial())
 	{
 		PuffLook = UMaterialInstanceDynamic::Create(PuffBase, this);
-		PuffLook->SetVectorParameterValue(TEXT("Color"), bBody ? FLinearColor(0.32f, 0.02f, 0.02f) : FLinearColor(0.55f, 0.52f, 0.47f));
-		Puff->AddElement(PuffLook, nullptr, /*bSizeIsInScreenSpace*/ false, PuffStartSize, PuffStartSize, nullptr);
-		Puff->SetRelativeLocation(Normal * 3.f);
 	}
+	if (PuffLook)
+	{
+		PuffLook->SetVectorParameterValue(TEXT("Color"), bBody ? FLinearColor(0.32f, 0.02f, 0.02f) : FLinearColor(0.55f, 0.52f, 0.47f));
+		PuffLook->SetScalarParameterValue(TEXT("Opacity"), 1.f);
+	}
+	ShowPicture(*Puff, PuffLook, PuffStartSize, Normal * 3.f);
 
 	// A surface throws a brief spark and keeps a bullet hole; a body does neither.
 	UMaterialInterface* SparkLook = bBody ? nullptr : IronveilWeaponEffects::MuzzleFlashMaterial();
 	SparkLifetime = SparkLook ? SparkSeconds : 0.f;
-	if (SparkLook)
-	{
-		Spark->AddElement(SparkLook, nullptr, false, SparkSize, SparkSize, nullptr);
-		Spark->SetRelativeLocation(Normal * 1.f);
-	}
+	ShowPicture(*Spark, SparkLook, SparkSize, Normal * 1.f);
 	UMaterialInterface* HoleLook = bBody ? nullptr : IronveilWeaponEffects::BulletHoleMaterial();
+	Hole->SetVisibility(HoleLook != nullptr);
 	if (HoleLook)
 	{
 		FRotator Facing = (-Normal).Rotation();
 		Facing.Roll = FMath::FRandRange(0.f, 360.f);
 		Hole->SetDecalMaterial(HoleLook);
 		Hole->SetWorldRotation(Facing);
-		Hole->SetFadeOut(HoleSeconds, HoleFadeSeconds, /*DestroyOwnerAfterFade*/ true);
-	}
-	else
-	{
-		Hole->SetHiddenInGame(true);
+		Hole->SetFadeOut(HoleSeconds, HoleFadeSeconds, /*DestroyOwnerAfterFade*/ false);
+		// SetFadeOut also gives the decal a life span, at whose end the component destroys itself, whatever its last
+		// argument says. This one is needed for a later shot: no life span, and Rest hides it once it has faded.
+		Hole->SetLifeSpan(0.f);
 	}
 
 	IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::ImpactSound(bBody), Hit.ImpactPoint);
-	SetLifeSpan(HoleLook ? HoleSeconds + HoleFadeSeconds + 0.5f : FMath::Max(PuffLifetime, SparkLifetime) + 0.1f);
-	TrackWithLimit(RecentImpacts, this, MaxImpacts);
+	SetActorTickEnabled(true);
+	GetWorldTimerManager().SetTimer(RestTimer, this, &ThisClass::Rest, HoleLook ? HoleSeconds + HoleFadeSeconds : FMath::Max(PuffLifetime, SparkLifetime) + 0.1f, false);
+}
+
+bool AWeaponImpact::IsShowing() const
+{
+	return GetWorldTimerManager().IsTimerActive(RestTimer);
+}
+
+void AWeaponImpact::Rest()
+{
+	Puff->SetVisibility(false);
+	Spark->SetVisibility(false);
+	Hole->SetVisibility(false);
+	SetActorTickEnabled(false);
 }
 
 void AWeaponImpact::Tick(float DeltaSeconds)
@@ -316,22 +323,39 @@ AWeaponShellCasing::AWeaponShellCasing()
 
 void AWeaponShellCasing::Launch(const FCaseThrow& Throw)
 {
+	Rest();
+	Shooter = Throw.Shooter;
+	Bounces = 0;
 	Velocity = Throw.Velocity;
 	SpinAxis = Throw.SpinAxis.GetSafeNormal();
 	SpinSpeed = Throw.SpinDegreesPerSecond;
 	FullScale = Throw.Scale;
 	bBesideTheEye = Throw.bBesideTheEye;
+	Mesh->SetStaticMesh(Throw.Model);
 	if (Throw.Model)
 	{
 		const FVector Extent = Throw.Model->GetBoundingBox().GetExtent();
 		Length = Extent.Z * 2.f;
 		HalfWidth = Extent.X;
-		Mesh->SetStaticMesh(Throw.Model);
 	}
-	SetActorScale3D(FVector(FullScale));
+	SetActorTransform(FTransform(FQuat::Identity, Throw.From, FVector(FullScale)));
 	FitToView();
-	SetLifeSpan(CaseLifetime);
-	TrackWithLimit(RecentCasings, this, MaxCasings);
+	Mesh->SetVisibility(true);
+	SetActorTickEnabled(true);
+	GetWorldTimerManager().SetTimer(RestTimer, this, &ThisClass::Rest, CaseLifetime, false);
+}
+
+bool AWeaponShellCasing::IsShowing() const
+{
+	return GetWorldTimerManager().IsTimerActive(RestTimer);
+}
+
+void AWeaponShellCasing::Rest()
+{
+	// Forgets where it was, or the next case would blur across the picture from here.
+	Mesh->ResetSceneVelocity();
+	Mesh->SetVisibility(false);
+	SetActorTickEnabled(false);
 }
 
 void AWeaponShellCasing::FitToView()
@@ -356,7 +380,7 @@ void AWeaponShellCasing::Tick(float DeltaSeconds)
 	const FVector End = Start + Velocity * DeltaSeconds;
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilShellCasing), /*bTraceComplex*/ false, this);
-	Params.AddIgnoredActor(GetOwner());
+	Params.AddIgnoredActor(Shooter.Get());
 	FHitResult Hit;
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
 	{
@@ -460,15 +484,16 @@ void AIronveilExplosionEffect::ComposeBurst(const FVector& Middle, const FVector
 	const FLinearColor Soot(0.17f, 0.15f, 0.14f);
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
-		const FVector2D Aside = FMath::RandPointInCircle(1.f) * 55.f;
+		// Close together: they are seen as one ball, not three.
+		const FVector2D Aside = FMath::RandPointInCircle(1.f) * 30.f;
 		FBlastPuff Fire;
-		Fire.From = Heart + FVector(Aside.X, Aside.Y, Index * 35.f - 20.f);
-		Fire.Travel = FVector(Aside.X, Aside.Y, 70.f + Index * 45.f);
+		Fire.From = Heart + FVector(Aside.X, Aside.Y, Index * 22.f - 10.f);
+		Fire.Travel = FVector(Aside.X, Aside.Y, 55.f + Index * 30.f);
 		Fire.Life = Vary(0.5f, 0.12f);
-		Fire.StartWidth = 170.f;
-		Fire.EndWidth = Vary(400.f, 0.12f);
+		Fire.StartWidth = 220.f;
+		Fire.EndWidth = Vary(410.f, 0.1f);
 		Fire.Color = Soot;
-		Fire.Heat = Vary(1.8f, 0.1f);
+		Fire.Heat = Vary(1.9f, 0.1f);
 		Fire.Picture = FirstFirePicture + Index % 2;
 		Fire.Roll = FMath::FRandRange(-180.f, 180.f);
 		AddPuff(Fire, Sheet, 120.f);
@@ -519,11 +544,11 @@ void AIronveilExplosionEffect::ComposeBurst(const FVector& Middle, const FVector
 		const FVector Out = Along.RotateAngleAxis(Turn + (Index + FMath::FRandRange(-0.25f, 0.25f)) * 360.f / DustPuffs, Normal);
 		FBlastPuff Puff;
 		Puff.From = Foot + Normal * 45.f + Out * 60.f;
-		Puff.Travel = Out * Vary(320.f, 0.12f) + FVector(0.f, 0.f, 45.f);
-		Puff.Life = Vary(1.7f, 0.15f);
-		// Low and wide, so that side by side they close into a ring.
-		Puff.StartWidth = 130.f;
-		Puff.EndWidth = Vary(400.f, 0.12f);
+		Puff.Travel = Out * Vary(235.f, 0.12f) + FVector(0.f, 0.f, 45.f);
+		Puff.Life = Vary(1.5f, 0.15f);
+		// Low and wide, each half over the next from the first moment to the last, so that they close into a ring.
+		Puff.StartWidth = 180.f;
+		Puff.EndWidth = Vary(420.f, 0.12f);
 		Puff.Tallness = 0.62f;
 		Puff.Color = Dust * FMath::FRandRange(0.9f, 1.08f);
 		Puff.Opacity = 0.9f;

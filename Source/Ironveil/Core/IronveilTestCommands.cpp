@@ -22,6 +22,7 @@
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
+#include "Weapons/ShotEffectsSubsystem.h"
 #include "Weapons/WeaponEffects.h"
 
 #if !UE_BUILD_SHIPPING
@@ -205,6 +206,20 @@ namespace
 		TEXT("ironveil.Blast"),
 		TEXT("Development builds only. 'ironveil.Blast <cm ahead> [cm right]': plays a grenade's burst on the ground there, without damage."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Blast));
+
+	/** 'ironveil.ShotEffects': logs what the shots since the last call showed, and how many actors that spawned. */
+	void ReportShotEffects(const TArray<FString>& Args, UWorld* World)
+	{
+		if (UShotEffectsSubsystem* Effects = World ? World->GetSubsystem<UShotEffectsSubsystem>() : nullptr)
+		{
+			Effects->ReportCounts();
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdShotEffects(
+		TEXT("ironveil.ShotEffects"),
+		TEXT("Development builds only. 'ironveil.ShotEffects': logs the tracers, impacts and cases shown since the last call, and the actors spawned for them."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ReportShotEffects));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdDropItem(
 		TEXT("ironveil.DropItem"),

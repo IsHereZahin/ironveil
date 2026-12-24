@@ -23,6 +23,15 @@ SIDE = np.array([1.0, 0.0, 0.0])
 AHEAD = np.array([0.0, 1.0, 0.0])
 UP = np.array([0.0, 0.0, 1.0])
 
+# Dark parts held to the eye under an open sky mirror it and turn blue: the guns' own neutrals are lighter and a little warm.
+POLYMER = POLYMER.but(color=(0.215, 0.209, 0.198))
+RUBBER = RUBBER.but(color=(0.172, 0.167, 0.158))
+BLACKENED = BLACKENED.but(color=(0.214, 0.210, 0.204))
+GUNMETAL = GUNMETAL.but(color=(0.284, 0.281, 0.276))
+ALLOY = ALLOY.but(color=(0.240, 0.237, 0.232))
+#: What the cheek lies on: dark grey, its edges rubbed pale.
+REST = Stuff('polymer', (0.262, 0.255, 0.242), 1.9)
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # What the guns have in common.
@@ -115,30 +124,43 @@ def barrel(m, start, end, z, r, stuff=GUNMETAL, sides=16, tip=None):
     m.lathe((0, start, z), AHEAD, [(0.0, r), (end - start, tip or r)], sides, stuff)
 
 
-def rear_sight(m, y, foot, line_, stuff=BLACKENED, wide=1.02):
-    """A notch between two ears on a low clamp: looked through from behind, so its rear face is what is drawn finest."""
-    rise = line_ - foot
+#: What a gun's sights are marked with, by its own maker's habit.
+WHITE, GREEN, AMBER = (0.86, 0.87, 0.82), (0.46, 0.84, 0.40), (0.96, 0.62, 0.16)
+
+
+def rear_sight(m, y, foot, line_, stuff=BLACKENED, wide=1.02, marks='dots', tint=WHITE):
+    """
+    A notch between two ears on a low clamp: looked through from behind, so its rear face is what is drawn finest. Its
+    marks are 'dots' or 'bars' by the notch's sides, a 'post' or a 'dot' under it.
+    """
     m.box((-1.18, y - 0.95, foot - 0.62), (1.18, y + 0.95, foot + 0.34), stuff, 0.09, axis='y', corner=0.12, scale=2.0)
     notch = [(-wide, foot + 0.2), (wide, foot + 0.2), (wide, line_ + 0.12), (wide - 0.16, line_ + 0.30), (0.52, line_ + 0.30), (0.40, line_ + 0.24)]
     notch += [(0.17, line_ - 0.02)] + [(0.17 * np.cos(t), line_ - 0.24 + 0.17 * np.sin(t)) for t in np.radians((-20, -60, -120, -160))] + [(-0.17, line_ - 0.02)]
     notch += [(-0.40, line_ + 0.24), (-0.52, line_ + 0.30), (-wide + 0.16, line_ + 0.30), (-wide, line_ + 0.12)]
     faces = m.extrude(notch, y - 0.42, y + 0.10, stuff, 0.05, axis='y', scale=2.6, shared=False)
-    # The rear face is ribbed against glare, with a white dot by each side of the notch.
-    faces.low.ribs(rect(-wide + 0.1, foot + 0.2, wide - 0.1, line_ - 0.42), 0.13, 0.02, 90)
-    for x in (-0.52, 0.52):
-        faces.low.cut(disc(x, line_ - 0.10, 0.115), 0.03, 0.02).ink(disc(x, line_ - 0.10, 0.095), (0.86, 0.87, 0.82), 1.0, 0.1)
+    # The rear face is ribbed against glare below its marks.
+    under = marks in ('post', 'dot')
+    faces.low.ribs(rect(-wide + 0.1, foot + 0.2, wide - 0.1, line_ - (0.98 if under else 0.62)), 0.13, 0.02, 90)
+    signs = {
+        'dots': [disc(x, line_ - 0.10, 0.105) for x in (-0.52, 0.52)],
+        'bars': [rect(x - 0.05, line_ - 0.44, x + 0.05, line_ + 0.12, 0.05) for x in (-0.42, 0.42)],
+        'post': [rect(-0.06, line_ - 0.92, 0.06, line_ - 0.50, 0.03)],
+        'dot': [disc(0.0, line_ - 0.68, 0.13)],
+    }[marks]
+    for sign in signs:
+        faces.low.ink(sign, tint, 1.0, 0.1)
     m.extrude(rounded([(y + 0.02, foot + 0.25), (y + 0.85, foot + 0.25), (y + 0.75, foot + 0.55), (y + 0.02, line_ - 0.15)], 0.08, 1), -wide + 0.05, wide - 0.05, stuff, 0.06, scale=1.5)
     cap_screw(m, -1.16, y + 0.45, foot - 0.14, 0.30)
     m.sockets['Sight'] = (0.0, y - 0.42, line_)
 
 
-def front_sight(m, y, foot, line_, stuff=BLACKENED):
+def front_sight(m, y, foot, line_, stuff=BLACKENED, tint=(0.90, 0.91, 0.88)):
     """A post between two curved ears; its tip lies on the line of aim."""
     m.box((-1.16, y - 0.8, foot - 0.62), (1.16, y + 0.8, foot + 0.32), stuff, 0.09, axis='y', corner=0.12, scale=1.4)
     m.lathe((0, y, foot + 0.3), UP, [(0.0, 0.34), (0.25, 0.34), (0.32, 0.24), (0.32, 0.0)], 8, stuff, scale=1.5)
-    # Wide enough to be seen in the notch from behind, with a pale dot to find it by.
+    # Wide enough to be seen in the notch from behind, with a bright dot to find it by.
     post = m.box((-0.28, y - 0.15, foot + 0.4), (0.28, y + 0.15, line_), stuff, 0.03, axis='y', scale=1.8)
-    post.low.ink(disc(0.0, line_ - 0.24, 0.15), (0.90, 0.91, 0.88), 1.0, 0.0)
+    post.low.ink(disc(0.0, line_ - 0.24, 0.15), tint, 1.0, 0.0)
     ear = rounded([(0.98, foot + 0.2), (0.98, line_ - 0.1), (0.78, line_ + 0.42), (0.56, line_ + 0.50), (0.60, line_ + 0.2), (0.66, foot + 0.2)], [0, 0.4, 0.1, 0.05, 0.3, 0], 3)
     first = m.mark()
     m.extrude(ear, y - 0.42, y + 0.42, stuff, 0.06, axis='y', scale=1.5)
@@ -146,9 +168,9 @@ def front_sight(m, y, foot, line_, stuff=BLACKENED):
     cap_screw(m, -1.14, y, foot - 0.14, 0.28)
 
 
-def bead(m, y, line_):
-    """The pale dot on the shooter's side of a blade, just under its tip."""
-    m.lathe((0, y, line_ - 0.27), (0, -1, 0), [(0.0, 0.17), (0.20, 0.15), (0.20, 0.0)], 8, WHITE_PLASTIC, scale=2.0)
+def bead(m, y, line_, stuff=WHITE_PLASTIC):
+    """The bright dot on the shooter's side of a blade, just under its tip."""
+    m.lathe((0, y, line_ - 0.27), (0, -1, 0), [(0.0, 0.17), (0.20, 0.15), (0.20, 0.0)], 8, stuff, scale=2.0)
 
 
 def lever(m, y, z, x, side, length, degrees, stuff=BLACKENED):
@@ -179,11 +201,13 @@ def pad(m, outline, half, stuff=RUBBER):
 
 
 def cheek_top(faces):
-    """A cheek rest's top, which fills the lower screen when aiming: a pebbled pad inside a groove, two screws."""
+    """
+    A cheek rest's top: a smooth pad inside a groove, two screws. Its pebbling is the fine grain every sheet wears: one
+    painted here is a few pixels a lump, and goes soft a hand's breadth from the eye.
+    """
     top = faces.wall(0, 1)
     low, high = top.low + [1.3, 0.35], top.high - [1.3, 0.35]
-    pebbled = rect(*low, *high, 0.4)
-    top.cut(rect(*(low - 0.14), *(high + 0.14), 0.5), 0.06, 0.05).lift(pebbled, 0.05, 0.05).stipple(pebbled, 0.26, 0.045)
+    top.cut(rect(*(low - 0.14), *(high + 0.14), 0.5), 0.06, 0.05).lift(rect(*low, *high, 0.4), 0.05, 0.05)
     for a in (low[0] - 0.62, high[0] + 0.62):
         top.screw(a, 0.0, 0.20, 'cross')
 
@@ -306,18 +330,19 @@ def smg():
     m.lathe((0, 28.9, axis_z), AHEAD, [(0.0, 1.55), (0.35, 1.55), (0.55, 1.3), (0.55, 0.7)], 16, BLACKENED)
     bore(m, 30.5, axis_z, 1.18, 0.52, 3.55, BLACKENED, slots=2)
 
-    rear_sight(m, -4.6, 13.15, 14.75)
-    front_sight(m, 26.9, 13.15, 14.75)
+    rear_sight(m, -4.6, 13.15, 14.60, tint=GREEN)
+    front_sight(m, 26.9, 13.15, 14.60, tint=GREEN)
 
-    # The folding stock: a hinge, two steel bars and a butt with a rubber pad.
-    m.box((-1.45, -9.2, 7.0), (1.45, -7.5, 11.6), BLACKENED, 0.16, axis='x', corner=0.35)
-    m.lathe((1.15, -8.6, 6.75), UP, [(0.0, 0.62), (0.12, 0.70), (4.95, 0.70), (5.07, 0.62), (5.07, 0.0)], 12, BLACKENED)
-    m.bar([(0, -9.0, 10.7), (0, -21.9, 11.1)], 0.52, 10, GUNMETAL)
-    m.bar([(0, -9.0, 8.0), (0, -12.0, 7.8), (0, -21.9, 5.7)], 0.52, 10, GUNMETAL)
-    butt = rounded([(-21.4, 11.9), (-23.4, 12.1), (-23.5, 1.9), (-22.3, 1.7), (-21.7, 4.4), (-21.2, 6.6), (-21.2, 9.6)], [0.5, 0.3, 0.3, 0.4, 0, 0.6, 0.6], 3)
+    # The folding stock: a hinge, two steel bars and a butt with a rubber pad. The butt's top stays under what an aiming
+    # eye sees of it (25 cm behind the sights, a phone's screen reaches 0.37 cm down for each cm ahead).
+    m.box((-1.45, -9.2, 6.6), (1.45, -7.5, 10.9), BLACKENED, 0.16, axis='x', corner=0.35)
+    m.lathe((1.15, -8.6, 6.35), UP, [(0.0, 0.62), (0.12, 0.70), (4.65, 0.70), (4.77, 0.62), (4.77, 0.0)], 12, BLACKENED)
+    m.bar([(0, -9.0, 10.1), (0, -21.9, 9.9)], 0.48, 10, GUNMETAL)
+    m.bar([(0, -9.0, 7.6), (0, -12.0, 7.4), (0, -21.9, 5.5)], 0.48, 10, GUNMETAL)
+    butt = rounded([(-21.5, 10.9), (-23.4, 11.7), (-23.5, 1.9), (-22.3, 1.7), (-21.7, 4.4), (-21.2, 6.6), (-21.2, 9.4)], [0.5, 0.3, 0, 0.4, 0, 0.6, 0.6], 3)
     plate = m.extrude(butt, -1.45, 1.45, POLYMER, 0.22)
-    plate.high.cut(line([(-22.4, 3.0), (-22.35, 10.9)], 0.34), 0.10, 0.1)
-    pad(m, rounded([(-23.35, 12.0), (-24.28, 11.7), (-24.28, 2.3), (-23.35, 1.95)], [0.1, 0.5, 0.5, 0.1], 3), 1.52)
+    plate.high.cut(line([(-22.4, 3.0), (-22.35, 10.1)], 0.34), 0.10, 0.1)
+    pad(m, rounded([(-23.35, 11.6), (-24.28, 11.3), (-24.28, 2.3), (-23.35, 1.95)], [0.1, 0.5, 0.5, 0.1], 3), 1.52)
     m.bar([(1.35, -22.3, 8.9), (2.05, -22.3, 8.8), (2.05, -22.3, 7.4), (1.35, -22.3, 7.3)], 0.15, 6, BLACKENED)
 
     m.sockets.update({'Muzzle': (0.0, 34.05, axis_z), 'SightMount': (0.0, 7.0, 13.15), 'Grip': (0.0, 23.0, 6.55)})
@@ -377,15 +402,21 @@ def shotgun():
     m.mirrored(first)
 
     # The stock, one piece of walnut from the receiver through the wrist to a rubber pad, and its grip.
-    spine = [(-5.4, 9.15, 2.95, 1.78), (-6.2, 9.15, 2.90, 1.80), (-8.2, 8.95, 2.45, 1.62), (-10.4, 8.75, 2.35, 1.60), (-13.0, 8.45, 2.75, 1.74), (-17.0, 7.80, 3.75, 1.92), (-22.0, 7.15, 4.70, 2.05), (-27.0, 6.60, 5.45, 2.12), (-28.4, 6.45, 5.60, 2.12)]
+    # The comb dips behind the wrist and stays under what an aiming eye sees. The wrist, right before that eye, has a skin
+    # of its own three times as fine, so its grain is sharp; both are one group, shaded as one surface.
+    spine = [(-5.4, 9.10, 2.95, 1.78), (-6.2, 9.05, 2.80, 1.74), (-8.2, 8.75, 2.35, 1.52), (-10.4, 8.40, 2.05, 1.44), (-13.0, 7.95, 2.20, 1.52), (-17.0, 7.00, 2.95, 1.76), (-22.0, 6.85, 4.35, 2.00), (-27.0, 6.40, 5.25, 2.12), (-28.4, 6.25, 5.40, 2.12)]
     rings = [oval((0, y, z), SIDE, UP, w, h, 2.5, 18) for y, z, h, w in spine]
-    faces = m.loft(rings, WALNUT, crease=60, mirror=True)
+    first = len(m.parts)
+    m.loft(rings[:6], WALNUT, crease=60, mirror=True, caps=(True, False), scale=2.6)
+    faces = m.loft(rings[5:], WALNUT, crease=60, mirror=True, caps=(False, True), scale=0.8)
+    for part in m.parts[first:]:
+        part.group = m.groups
     faces.skin.lay(rect(-1, faces.skin.high[1] - 0.42, 60, faces.skin.high[1] + 1), POLYMER).cut(line([(0, faces.skin.high[1] - 0.42), (60, faces.skin.high[1] - 0.42)], 0.07), 0.04)
     # The receiver's tang let into the top of the wrist, with the safety's slide on it: what the eye looks along when aiming.
-    m.strap([(0, -5.3, 12.02), (0, -6.6, 11.90), (0, -8.2, 11.32), (0, -9.6, 11.05), (0, -10.6, 11.02)], 1.35, 0.20, GUNMETAL, scale=2.0).skin.screw(0.0, 4.75, 0.24, 'slot')
-    slide = m.box((-0.36, -7.75, 11.55), (0.36, -6.65, 12.22), BLACKENED.but(wear=1.6), 0.08, axis='x', corner=0.1, scale=2.0)
+    m.strap([(0, -5.3, 11.98), (0, -6.6, 11.66), (0, -8.2, 11.02), (0, -9.6, 10.60), (0, -10.6, 10.34)], 1.35, 0.20, GUNMETAL, scale=2.0).skin.screw(0.0, 4.75, 0.24, 'slot')
+    slide = m.box((-0.36, -7.75, 11.20), (0.36, -6.65, 11.98), BLACKENED.but(wear=1.6), 0.08, axis='x', corner=0.1, scale=2.0)
     slide.wall(0, 1).ribs(rect(-9, -0.3, 9, 0.3), 0.22, 0.05, 0)
-    pad(m, rounded([(-28.35, 12.0), (-29.7, 11.75), (-30.1, 10.4), (-30.05, 2.2), (-29.6, 1.0), (-28.35, 0.92)], [0.1, 0.5, 1.2, 1.0, 0.4, 0.1], 3), 1.98)
+    pad(m, rounded([(-28.35, 11.6), (-29.7, 11.35), (-30.1, 10.0), (-30.05, 2.2), (-29.6, 1.0), (-28.35, 0.92)], [0.1, 0.5, 1.2, 1.0, 0.4, 0.1], 3), 1.98)
     m.lathe((0, -23.6, 2.95), (0, 0, -1), [(0.0, 0.5), (0.35, 0.5), (0.45, 0.35), (0.45, 0.0)], 10, BLACKENED)
     faces = grip(m, WALNUT, top=(0.0, 6.6), low=(-4.2, -5.6), reach=(2.45, 2.1), wide=(1.50, 1.66), tang=1.6)
     guard(m, [(9.4, 6.0), (9.2, 4.6), (8.3, 3.1), (6.9, 2.55), (4.2, 2.5), (2.9, 2.8), (1.4, 3.8)], BLACKENED)
@@ -402,11 +433,12 @@ def shotgun():
     m.box((2.15, 3.7, 7.7), (3.5, 13.3, 8.9), RUBBER, 0.25, axis='y', corner=0.5)
 
     rail(m, -4.8, 12.6, 13.15)
-    rear_sight(m, -3.2, 13.15, 14.55)
+    line_ = 14.35
+    rear_sight(m, -3.2, 13.15, line_, GUNMETAL, 1.10, 'post')
     # A blade on a ramp at the muzzle, its tip on the line of aim.
     m.extrude(rounded([(46.6, 11.9), (50.9, 11.9), (50.7, 12.9), (49.6, 13.1), (47.8, 12.6)], 0.1, 1), -0.42, 0.42, BLACKENED, 0.08)
-    m.extrude(rounded([(48.5, 12.7), (50.4, 12.8), (50.2, 14.55), (49.7, 14.55)], [0, 0, 0.1, 0.1], 2), -0.28, 0.28, BLACKENED, 0.03, scale=1.5)
-    bead(m, 49.62, 14.55)
+    m.extrude(rounded([(48.5, 12.7), (50.4, 12.8), (50.2, line_), (49.7, line_)], [0, 0, 0.1, 0.1], 2), -0.28, 0.28, BLACKENED, 0.03, scale=1.5)
+    bead(m, 49.62, line_, Stuff('plastic', (0.95, 0.76, 0.36), 0.3))
     m.sockets.update({'Muzzle': (0.0, 51.6, barrel_z), 'SightMount': (0.0, 4.5, 13.15), 'Grip': (0.0, 27.2, 5.9)})
     return m
 
@@ -416,6 +448,7 @@ def shotgun():
 
 SAND = paint((0.500, 0.440, 0.350), under=(0.27, 0.26, 0.25))
 SAND_POLYMER = Stuff('polymer', (0.475, 0.415, 0.330))
+DARK_EARTH = paint((0.300, 0.262, 0.208), under=(0.20, 0.19, 0.18))
 
 
 def dmr():
@@ -488,18 +521,21 @@ def dmr():
         run.lay(lambda a, b: np.full(a.shape, -1.0), HOLE)
 
     # The stock on its tube: an open frame, a raised cheek piece, a rubber pad.
-    m.lathe((0, -7.0, 9.5), (0, -1, 0), [(0.0, 1.9), (0.5, 1.9), (0.7, 1.55), (4.0, 1.55), (4.0, 1.42), (9.0, 1.42)], 16, BLACKENED)
-    frame = rounded([(-9.9, 11.3), (-9.9, 7.6), (-14.6, 7.0), (-18.4, 3.6), (-21.0, -0.2), (-26.3, -0.6), (-26.3, 11.9), (-13.0, 12.0)], [0.6, 0.6, 1.6, 1.2, 1.0, 0.3, 0.3, 0.9], 3)
+    m.lathe((0, -7.0, 9.5), (0, -1, 0), [(0.0, 1.9), (0.5, 1.9), (0.7, 1.45), (3.0, 1.45), (3.0, 1.10), (5.0, 1.10)], 16, BLACKENED)
+    # Its top dips behind the tube, under what an aiming eye sees, and the cheek piece rises again along that same line.
+    frame = rounded([(-9.9, 10.9), (-9.9, 7.6), (-14.6, 7.0), (-18.4, 3.6), (-21.0, -0.2), (-26.3, -0.6), (-26.3, 11.6), (-21.0, 11.3), (-17.4, 9.8), (-13.4, 10.5)], [0.5, 0.6, 1.6, 1.2, 1.0, 0, 0, 1.0, 1.6, 0], 3)
     hole = rounded([(-24.0, 6.9), (-17.0, 6.9), (-20.6, 2.6), (-23.6, 1.8)], [0.5, 0.7, 0.7, 0.5], 3)
     faces = m.extrude(frame, -1.62, 1.62, SAND_POLYMER, 0, holes=[hole], edge=[(0.0, 0.42), (0.14, 0.12), (0.45, 0.0)])
-    faces.high.cut(line([(-25.4, 0.6), (-25.4, 11.0)], 0.22), 0.07, 0.1).cut(line([(-11.3, 8.1), (-23.6, 8.1)], 0.30), 0.08, 0.1).screw(-11.6, 9.6, 0.36)
-    # Low and well back: it lies between the eye and the sights when aiming.
-    cheek = rounded([(-16.4, 11.8), (-16.9, 12.35), (-24.7, 12.45), (-25.3, 11.8)], [0.1, 0.5, 0.5, 0.1], 2)
-    cheek_top(m.extrude(cheek, -1.62, 1.62, POLYMER, 0, edge=[(0.0, 0.65), (0.16, 0.22), (0.6, 0.0)]))
-    m.lathe((-1.62, -19.2, 10.4), (-1, 0, 0), [(0.0, 0.75), (0.35, 0.75), (0.45, 0.62), (0.45, 0.0)], 14, BLACKENED, mirror=False).runs[0].ribs(rect(-9, 0.02, 9, 0.36), 0.24, 0.05, 0)
-    pad(m, rounded([(-26.2, 12.0), (-27.1, 11.8), (-27.38, 11.0), (-27.38, -0.1), (-27.0, -0.75), (-26.2, -0.7)], [0.1, 0.4, 0.8, 0.7, 0.3, 0.1], 3), 1.62)
-    rear_sight(m, -4.4, 13.3, 14.9)
-    front_sight(m, 39.6, 13.3, 14.9)
+    faces.high.cut(line([(-25.4, 0.6), (-25.4, 11.0)], 0.22), 0.07, 0.1).cut(line([(-11.3, 8.1), (-23.6, 8.1)], 0.30), 0.08, 0.1).screw(-11.6, 9.4, 0.36)
+    top = faces.wall(0, 1)
+    ends = sorted((top.along(-16.4, 10.0), top.along(-11.4, 10.7)))
+    top.cut(rect(ends[0], -0.95, ends[1], 0.95, 0.35), 0.06, 0.06).ribs(rect(ends[0] + 0.3, -0.7, ends[1] - 0.3, 0.7, 0.2), 0.62, 0.07, 0, 0.6)
+    cheek = rounded([(-18.2, 9.8), (-18.5, 10.65), (-21.6, 11.85), (-24.8, 12.15), (-25.5, 11.2), (-21.0, 10.9)], [0, 0.3, 0.8, 0.5, 0, 0], 2)
+    cheek_top(m.extrude(cheek, -1.62, 1.62, REST, 0, edge=[(0.0, 0.65), (0.16, 0.22), (0.6, 0.0)]))
+    m.lathe((-1.62, -19.6, 9.4), (-1, 0, 0), [(0.0, 0.75), (0.35, 0.75), (0.45, 0.62), (0.45, 0.0)], 14, BLACKENED, mirror=False).runs[0].ribs(rect(-9, 0.02, 9, 0.36), 0.24, 0.05, 0)
+    pad(m, rounded([(-26.2, 11.7), (-27.1, 11.5), (-27.38, 10.7), (-27.38, -0.1), (-27.0, -0.75), (-26.2, -0.7)], [0.1, 0.4, 0.8, 0.7, 0.3, 0.1], 3), 1.62)
+    rear_sight(m, -4.4, 13.3, 15.15, DARK_EARTH, 0.94, 'bars')
+    front_sight(m, 39.6, 13.3, 15.15, DARK_EARTH)
     m.sockets.update({'Muzzle': (0.0, 61.9, axis_z), 'SightMount': (0.0, 6.0, 13.3), 'Grip': (0.0, 27.5, 7.0)})
     return m
 
@@ -550,9 +586,9 @@ def sniper():
         run.lay(lambda a, b: np.full(a.shape, -1.0), HOLE)
 
     # The stock: one outline from the butt through the thumbhole to the forend.
-    stock = rounded([(-28.0, 10.9), (-28.0, 0.2), (-22.4, 0.5), (-15.4, 2.0), (-11.0, -1.4), (-7.4, -5.0), (-4.4, -5.2), (-1.4, 4.8), (1.8, 5.6), (8.6, 5.6), (9.2, 4.6), (17.6, 4.6), (18.4, 5.6), (35.2, 6.3), (37.4, 7.4), (37.4, 9.6), (-5.2, 9.6), (-8.4, 9.4), (-12.6, 11.2)],
-                    [0.3, 0.3, 2.0, 3.0, 2.0, 0.6, 0.3, 1.0, 0, 0.5, 0.4, 0.4, 0.5, 1.5, 0.8, 0.4, 0.8, 1.6, 1.2], 3)
-    hole = rounded([(-14.2, 8.6), (-5.6, 7.4), (-5.9, 3.4), (-7.9, -1.4), (-11.0, 1.7), (-14.6, 4.8)], [1.2, 1.2, 1.4, 0.8, 1.6, 1.0], 3)
+    stock = rounded([(-28.0, 10.9), (-28.0, 0.2), (-22.4, 0.5), (-15.4, 2.0), (-11.0, -1.4), (-7.4, -5.0), (-4.4, -5.2), (-1.4, 4.8), (1.8, 5.6), (8.6, 5.6), (9.2, 4.6), (17.6, 4.6), (18.4, 5.6), (35.2, 6.3), (37.4, 7.4), (37.4, 9.6), (-5.2, 9.6), (-8.4, 9.1), (-14.0, 9.4), (-18.6, 10.9)],
+                    [0, 0, 2.0, 3.0, 2.0, 0.6, 0.3, 1.0, 0, 0.5, 0.4, 0.4, 0.5, 1.5, 0.8, 0.4, 0.8, 0, 1.6, 1.2], 3)
+    hole = rounded([(-14.2, 7.6), (-5.6, 7.2), (-5.9, 3.4), (-7.9, -1.4), (-11.0, 1.7), (-14.6, 4.4)], [1.2, 1.2, 1.4, 0.8, 1.6, 1.0], 3)
     faces = m.extrude(stock, -2.12, 2.12, OLIVE, 0, holes=[hole], edge=[(0.0, 0.70), (0.20, 0.22), (0.70, 0.0)], shared=False)
     for side in (faces.high, faces.low):
         for k in range(3):
@@ -564,9 +600,8 @@ def sniper():
         side.lift(disc(-21.6, 5.2, 1.0), 0.06, 0.1).lay(disc(-21.6, 5.2, 0.75), BLACKENED).cut(disc(-21.6, 5.2, 0.45), 0.2, 0.08)
     faces.low.text('.338', 13.4, 7.6, 0.8, (0.72, 0.72, 0.62), 0.0, worn=0.6)
     grip(m, OLIVE, top=(-0.6, 5.9), low=(-4.6, -5.6), reach=(2.3, 2.1), wide=(1.55, 1.70))
-    cheek_top(m.extrude(rounded([(-24.8, 11.2), (-24.2, 12.05), (-16.2, 12.05), (-15.4, 11.2)], [0.1, 0.6, 0.6, 0.1], 2), -1.9, 1.9, POLYMER, 0, edge=[(0.0, 0.85), (0.18, 0.28), (0.8, 0.0)]))
-    for y in (-22.0, -15.6):
-        m.lathe((0, y, 10.4), UP, [(0.0, 0.42), (1.4, 0.42)], 8, BARE)
+    # The cheek piece rises toward the butt along the edge of what an aiming eye sees.
+    cheek_top(m.extrude(rounded([(-24.9, 10.6), (-24.3, 12.0), (-19.8, 12.0), (-16.3, 10.75), (-15.7, 9.7)], [0, 0.6, 0.8, 0.4, 0], 2), -1.9, 1.9, REST, 0, edge=[(0.0, 0.85), (0.18, 0.28), (0.8, 0.0)]))
     m.lathe((-2.1, -18.8, 9.4), (-1, 0, 0), [(0.0, 0.70), (0.35, 0.70), (0.45, 0.58), (0.45, 0.0)], 14, BLACKENED, mirror=False)
     m.box((-1.95, -28.35, 0.1), (1.95, -27.95, 11.0), BLACKENED, 0.05, axis='x', corner=0.2)
     m.box((-1.95, -28.75, 0.1), (1.95, -28.40, 11.0), BLACKENED, 0.05, axis='x', corner=0.2)
@@ -585,10 +620,11 @@ def sniper():
     m.lathe((1.72, 56.2, 7.18), (0.0, 1.0, 0.067), [(0.0, 0.5), (0.2, 0.72), (1.5, 0.80), (1.9, 0.62), (1.95, 0.0)], 10, RUBBER)
     m.mirrored(first)
 
-    rear_sight(m, -0.9, 13.25, 14.7)
+    line_ = 14.85
+    rear_sight(m, -0.9, 13.25, line_, BLACKENED, 0.98, 'dot', AMBER)
     m.lathe((0, 59.4, axis_z), AHEAD, [(0.0, 1.2), (0.1, 1.45), (2.2, 1.45), (2.3, 1.2)], 16, BLACKENED)
-    m.extrude(rounded([(59.5, 11.7), (61.6, 11.7), (61.3, 13.0), (60.9, 14.7), (60.5, 14.7), (59.9, 13.0)], [0, 0, 0.3, 0.06, 0.06, 0.3], 2), -0.30, 0.30, BLACKENED, 0.03, scale=1.5)
-    bead(m, 60.46, 14.7)
+    m.extrude(rounded([(59.5, 11.7), (61.6, 11.7), (61.3, 13.0), (60.9, line_), (60.5, line_), (59.9, 13.0)], [0, 0, 0.3, 0.06, 0.06, 0.3], 2), -0.30, 0.30, BLACKENED, 0.03, scale=1.5)
+    bead(m, 60.46, line_, Stuff('plastic', AMBER, 0.3))
     ear = [(1.3 * np.cos(t), 13.35 + 1.75 * np.sin(t)) for t in np.radians(np.arange(-70, 71, 20))] + [(1.08 * np.cos(t), 13.35 + 1.5 * np.sin(t)) for t in np.radians(np.arange(70, -71, -20))]
     first = m.mark()
     m.extrude(ear, 60.0, 61.2, BLACKENED, 0.05, axis='y')
@@ -722,7 +758,7 @@ def rifle():
         a = sorted((bar_.along(y0, 12.0), bar_.along(y1, 12.0)))
         window = rect(a[0], -0.55, a[1], 0.55, 0.42)
         bar_.lift(rect(a[0] - 0.24, -0.79, a[1] + 0.24, 0.79, 0.6), 0.05, 0.05).cut(window, 0.45, 0.06).lay(window, HOLE)
-    rest = m.extrude(rounded([(-25.0, 11.9), (-24.5, 12.55), (-15.2, 12.55), (-14.5, 11.9)], [0.1, 0.5, 0.5, 0.1], 2), -1.5, 1.5, RUBBER, 0, edge=[(0.0, 0.6), (0.15, 0.2), (0.55, 0.0)])
+    rest = m.extrude(rounded([(-25.0, 11.9), (-24.5, 12.55), (-15.2, 12.55), (-14.5, 11.9)], [0.1, 0.5, 0.5, 0.1], 2), -1.5, 1.5, REST, 0, edge=[(0.0, 0.6), (0.15, 0.2), (0.55, 0.0)])
     cheek_top(rest)
     pad(m, rounded([(-26.0, 12.1), (-26.75, 11.9), (-26.96, 11.2), (-26.96, 1.4), (-26.7, 0.75), (-26.0, 0.7)], [0.1, 0.35, 0.6, 0.6, 0.3, 0.1], 3), 1.5)
     m.lathe((-1.42, -22.4, 2.6), (-1, 0, 0), [(0.0, 0.62), (0.2, 0.62), (0.28, 0.5), (0.28, 0.0)], 12, BLACKENED, mirror=False).runs[-1].cut(disc(0, 0, 0.32), 0.15).lay(disc(0, 0, 0.3), HOLE)

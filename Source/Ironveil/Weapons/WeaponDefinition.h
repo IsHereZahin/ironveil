@@ -236,6 +236,13 @@ struct IRONVEIL_API FWeaponPresentation
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	FName HoldStyle = TEXT("Rifle");
 
+	/**
+	 * How far the left hand goes from where the hold style's clip puts it, on to this weapon's guard, along the model's own
+	 * axes (X to the gun's left, Y along the barrel, Z up): the clip holds a gun with a lower and wider grip than ours.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (Units = "cm"))
+	FVector LeftHandShift = FVector::ZeroVector;
+
 	/** Upper-body montages; the reload is stretched to the weapon's reload time. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<UAnimMontage> FireMontage;
