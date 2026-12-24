@@ -19,7 +19,7 @@ class UTexture2D;
  *   either side like a roof, the side view hanging through it, the end view across it. The cards bend along the bough's
  *   own curve, so none is a flat plate, and from any side one of them faces the eye.
  * - A fir carries its boughs in whorls that turn as they climb, the low ones hanging and lifting at their tips, the top
- *   ones reaching up, with smaller boughs between the whorls. A pine carries pads on crooked limbs over a long bare
+ *   ones reaching up, with smaller boughs between the whorls. A pine carries pads on limbs in tiers over a long bare
  *   trunk, grey below and orange above.
  * - Far off (LOD 2 and 3) a tree is pictures of its own near mesh on two crossed cards (IronveilMapTreeCards), at LOD 2
  *   with its largest boughs still standing out of them.
@@ -32,7 +32,7 @@ namespace IronveilMapConifers
 
 	bool IsConifer(EMapMesh Kind);
 
-	/** How far a conifer's crown reaches at scale 1 (metres), for planting; 0 for any other kind. */
+	/** The room a conifer keeps among its neighbours at scale 1 (metres in radius), about its crown's reach, for planting; 0 for any other kind. */
 	double CrownRadius(EMapMesh Kind);
 
 	/**

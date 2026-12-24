@@ -112,11 +112,20 @@ namespace IronveilMapPlantTextures
 	constexpr int32 FirBranchlets = 2;
 	constexpr int32 FirDeadTwigs = FirBoughs + FirBranchlets;
 
+	/** A place on a sheet inside a leaf, opaque all round, and its colour (linear): where thin wood drawn with the leaves is coloured from. */
+	struct FLeafSpot
+	{
+		FVector2f UV = FVector2f::ZeroVector;
+		FLinearColor Color = FLinearColor::White;
+	};
+
 	struct FSheet
 	{
 		UTexture2D* Texture = nullptr;
 		/** The leaves' own normals; none on a painted sheet. */
 		UTexture2D* Normal = nullptr;
+		/** On a scanned sheet. */
+		FLeafSpot Spot;
 		/** Its sprays, one per cell. */
 		TArray<FCardShape> Sprays;
 		/** Its strips (the palm frond, the banana's leaves) as UV boxes: base at Min.X, tip at Max.X, midrib halfway. */

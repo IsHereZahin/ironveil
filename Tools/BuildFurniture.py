@@ -434,11 +434,11 @@ def painted(size, paint, wood=(0.42, 0.33, 0.24), worn=0.1):
     return color, 0.55 + 0.3 * loss[..., 0], relief(grain * 0.15 - loss[..., 0] * 0.6, 1.2)
 
 
-def metal(size, tone, rust=0.05, rough=0.5):
+def metal(size, tone, rust=0.05, rough=0.5, uneven=0.28):
     spots = noise(size, 7, 6, 0.65)
     cut = np.quantile(spots, 1 - rust) if rust else 2.0
     loss = np.clip((spots - cut) / 0.03, 0, 1)[..., None]
-    color = np.asarray(tone) * (0.86 + 0.28 * noise(size, 4, 5, 0.6))[..., None]
+    color = np.asarray(tone) * (1 + uneven * (noise(size, 4, 5, 0.6) - 0.5))[..., None]
     color = color * (1 - loss) + np.array([0.3, 0.17, 0.1]) * (0.6 + 0.8 * noise(size, 18, 3))[..., None] * loss
     return color, rough + 0.35 * loss[..., 0] + 0.12 * (noise(size, 9, 3) - 0.5), relief(noise(size, 24, 3) * 0.25 + loss[..., 0] * 0.3, 1.0)
 
@@ -700,7 +700,7 @@ def swatches(sheet, size=256):
         y, x = k // 4 * each, k % 4 * each
         body = noise(each, 5, 5, 0.6)
         hard = name in GLOSS
-        color[y:y + each, x:x + each] = np.asarray(shade) * ((0.88 + 0.24 * body) if hard else (0.8 + 0.4 * body) * (0.84 + 0.3 * weave(each, 30)))[..., None]
+        color[y:y + each, x:x + each] = np.asarray(shade) * ((0.88 + 0.24 * body) if hard else (0.92 + 0.16 * body) * (0.84 + 0.3 * weave(each, 30)))[..., None]
         rough[y:y + each, x:x + each] = GLOSS.get(name, 0.92) + 0.12 * (body - 0.5)
     sheet.place('swatches', size, color, rough, relief(noise(512, 30, 3) * 0.25, 1.0))
     x, y, _ = sheet.tiles['swatches']
@@ -830,9 +830,9 @@ def stove(sheet, flue=230.0):
     k.rod((18.5, -25, 48), (18.5, -25, 39), 0.9, 'steel', 6)
     k.turned((0, 6, 72), [(8.6, 0), (8.6, 3), (7, 3.4), (7, flue - 72)], 'iron', 12, 80, cap=False)
     k.turned((0, 6, 150), [(8, 0), (8, 3)], 'iron', 12, 80)
-    # A kettle's place on the plate, the poker and its shovel leant by.
-    k.rod((40, 12, 4), (36, 22, 74), 0.7, 'steel', 5)
-    k.rod((45, 12, 4), (42, 22, 70), 0.7, 'steel', 5)
+    # A poker and a shovel leant here, a pale strip across the stove (gate 3, 2026-12-24). What they drew by chance is still
+    # drawn, so every piece after this one stays as it is.
+    RNG.random(4)
     return k
 
 
@@ -1826,7 +1826,8 @@ def make_work(sheet):
     place('pegs', 256, *pegboard(256))
     place('dark', 128, *metal(128, (0.13, 0.125, 0.12), 0.05, 0.6))
     place('steel', 128, *metal(128, (0.52, 0.52, 0.5), 0.05, 0.4))
-    place('greysteel', 128, *metal(128, (0.46, 0.47, 0.45), 0.0, 0.45))
+    # Two metres of a cooler's side on one patch: any cloud in its paint reads as a blurred picture.
+    place('greysteel', 256, *metal(256, (0.46, 0.47, 0.45), 0.0, 0.45, uneven=0.07))
     place('enamel', 128, *metal(128, (0.74, 0.74, 0.71), 0.01, 0.35))
     place('shopblue', 256, *painted(256, (0.2, 0.28, 0.35), worn=0.09))
     place('shopframe', 128, *painted(128, (0.66, 0.63, 0.55), (0.3, 0.28, 0.26), 0.004))

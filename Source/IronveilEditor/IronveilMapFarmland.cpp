@@ -1114,12 +1114,13 @@ namespace IronveilMapFarmlandDetail
 		const FBench Bench{ Kit, FMapFrame(Ground(Kit, Center), Yaw) };
 		constexpr float L = 176.f;
 		constexpr float D = 84.f;
-		constexpr float High = 64.f;
+		// The planks lie on the sleepers; higher, daylight showed between them (gate 3, 2026-12-24).
+		constexpr float High = 55.5f;
 		for (const float X : { -L * 0.5f + 16.f, L * 0.5f - 16.f })
 		{
 			for (const float Z : { 8.f, 32.f })
 			{
-				Bench.Box(EMapSurface::WoodDark, FVector(X, 0.f, Z - 8.f), FVector(24.f, D - 6.f, 24.f), Turned(0.f, Random.FRandRange(-2.f, 2.f), 0.f));
+				Bench.Box(EMapSurface::Wood, FVector(X, 0.f, Z - 8.f), FVector(24.f, D - 6.f, 24.f), Turned(0.f, Random.FRandRange(-2.f, 2.f), 0.f));
 			}
 		}
 		for (int32 Plank = 0; Plank < 4; ++Plank)

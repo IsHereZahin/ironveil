@@ -11,7 +11,7 @@ class UTexture2D;
 
 /**
  * A small map's ground close up (2026-12-23, Local\Design\Mood_Map_Tracks_2026-12-23.md, gaps G5, G6, G12, G15, G16): the
- * photographed layers its terrain is blended from, the card grass that grows on it, the crop and the stubble, and its
+ * photographed layers its terrain is blended from, the card grass that grows on it, and its
  * roads with their kerbs, gravel shoulders and wheel ruts.
  *
  * Its textures are composed from CC0 scans by Tools\BuildGroundTextures.py into Local\Sources\Ground, which is not in the
@@ -23,6 +23,14 @@ namespace IronveilMapGround
 	inline constexpr const TCHAR* TerrainGroundMix = TEXT("TerrainGroundMix");
 	/** What BuildGroundDetail adds to the ground texture's package name for the mix. */
 	inline constexpr const TCHAR* MixSuffix = TEXT("_Mix");
+	/**
+	 * Whether the ground's slow noises, which depend on the place alone, are painted once over the playable square (PaintNoise) and
+	 * read there in one read instead of five (and by the grass in one instead of three). False reads them one by one everywhere, as
+	 * until 2026-12-25: for taking the same pictures both ways.
+	 */
+	inline constexpr bool bPaintedNoise = false;
+	/** The painted noises in the terrain's and the grass's materials. */
+	inline constexpr const TCHAR* TerrainGroundNoise = TEXT("TerrainGroundNoise");
 	/** The terrain's look over a small map, which its roads' shoulders and tracks wear too. */
 	inline constexpr const TCHAR* TerrainLook = TEXT("/Game/Maps/Slice/MI_Brackenford_Terrain");
 
@@ -32,18 +40,16 @@ namespace IronveilMapGround
 	 * It takes the parameters of the island's detail terrain (IronveilMapArt::MakeGroundDetailInstance) and the mix.
 	 */
 	UMaterialInterface* BuildTerrainMaterial(UTexture2D* Macro, UTexture2D* NoDetail);
+	/**
+	 * T_SL_GroundNoise: the macro texture as the ground's code reads it over Area (map metres): R the ground's shade at 64 m, G its
+	 * mottling at 18 and 47 m, B its broken edges at 13 m, A the tiler's regions at 30 m.
+	 */
+	UTexture2D* PaintNoise(const FBox2D& Area);
 
 	/** The ground cover's meshes: two of short grass, tall grass, weeds and fallen leaves, in ECover's order, then the second short grass and the rough grass. */
 	bool BuildCover(TArray<UStaticMesh*>& OutMeshes);
-	/** A clump of long grass gone to straw, 1 to 1.3 m tall. */
-	UStaticMesh* BuildStraw();
-	/** A stool of standing wheat, about a metre tall, with its ears seen from above. */
-	UStaticMesh* BuildWheat();
-	/** A head of greens past their picking, a foot and a half across and a foot high; and a stool of reeds, waist to chest high. */
+	/** A head of greens past their picking, a foot and a half across and a foot high. */
 	UStaticMesh* BuildGreens();
-	UStaticMesh* BuildReeds();
-	/** Six tufts of cut stubble in two short rows along the mesh's X. */
-	UStaticMesh* BuildStubble();
 
 	/** Fills the cover actor for a small map: grids of 0.78 m, and the kinds of BuildCover, thinned by the ground textures at DetailPackage. */
 	void BakeCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover);

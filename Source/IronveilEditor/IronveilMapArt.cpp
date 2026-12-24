@@ -3616,6 +3616,16 @@ UMaterialInterface* IronveilMapArt::MakeGroundDetailInstance(UMaterialInterface*
 	{
 		Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapGround::TerrainGroundMix), Mix);
 	}
+	if (IronveilMapGround::bPaintedNoise && ArtRoot == SliceArtRoot)
+	{
+		// Without it the ground would read the empty default, one flat grey: better no map than that one.
+		UTexture2D* const Noise = IronveilMapGround::PaintNoise(Area);
+		if (!Noise)
+		{
+			return nullptr;
+		}
+		Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapGround::TerrainGroundNoise), Noise);
+	}
 	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginX), static_cast<float>(Origin.X));
 	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginY), static_cast<float>(Origin.Y));
 	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailSize), static_cast<float>(Area.GetSize().GetMax() * 100.0));
@@ -4090,6 +4100,11 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{
 			Dressed.Tint = Look.Tint * *Fix;
 		}
+		if (Look.Look == EMapSurface::Earth && ArtRoot == SliceArtRoot)
+		{
+			// Heaps and trodden patches a player lies down on: as large as the terrain's, the picture blurs there.
+			Dressed.TileSize = 150.f;
+		}
 		if (!bGlass)
 		{
 			UTexture2D* const* Bumps = BumpsOf.Find(Look.Pattern);
@@ -4105,7 +4120,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		Out.Surfaces[static_cast<int32>(Look.Look)] = Instance;
 		if (!bGlass)
 		{
-			PlainLooks.Add({ Look.Look, Look.Name, Look.Pattern, Dressed.Bumps, Dressed.Tint, Look.TileSize, Look.Roughness, Look.Metallic, Dressed.Grime, Instance });
+			PlainLooks.Add({ Look.Look, Look.Name, Look.Pattern, Dressed.Bumps, Dressed.Tint, Dressed.TileSize, Look.Roughness, Look.Metallic, Dressed.Grime, Instance });
 		}
 	}
 	// The finishes the merged buildings, walls and fences wear instead (IronveilMapWallArt).

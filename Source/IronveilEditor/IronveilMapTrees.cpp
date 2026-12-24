@@ -3262,14 +3262,14 @@ namespace IronveilMapTreesDetail
 		// The broadleaves' LODs are cut from one plan and match closely, so they come sooner: at about 30, 77 and 170 m.
 		const TArray<float> BroadleafLODs = { 1.f, 0.5f, 0.2f, 0.09f };
 
-		// The broadleaved trees and the shrubs (IronveilMapBroadleaves), each species in more than one shape: oaks, maples (one
-		// gone deep red), birches, small thorn trees and old ashes; three shrubs, in olive and in rust, a bare bush and a bramble.
+		// The broadleaved trees and the shrubs (IronveilMapBroadleaves): an oak and the great one, a maple and one gone deep
+		// red, a birch, a small thorn tree and an old ash; three shrubs, in olive and in rust, a bare bush and a bramble.
 		{
 			using IronveilMapBroadleaves::EDesign;
-			const TPair<EDesign, EMapMesh> Designs[] = { { EDesign::OakA, EMapMesh::TreeRain }, { EDesign::OakB, EMapMesh::TreeRain2 }, { EDesign::OakGreat, EMapMesh::Banyan },
-				{ EDesign::MapleA, EMapMesh::TreeBroad }, { EDesign::MapleB, EMapMesh::TreeBroad2 }, { EDesign::MapleRed, EMapMesh::TreeBroad4 },
-				{ EDesign::BirchA, EMapMesh::TreeBroad3 }, { EDesign::BirchB, EMapMesh::Birch2 }, { EDesign::ThornA, EMapMesh::TreeColumn2 }, { EDesign::ThornB, EMapMesh::Thorn2 },
-				{ EDesign::AshA, EMapMesh::TreeBroad5 }, { EDesign::AshB, EMapMesh::OldAsh2 }, { EDesign::Mound, EMapMesh::Bush }, { EDesign::Vase, EMapMesh::Bush2 },
+			const TPair<EDesign, EMapMesh> Designs[] = { { EDesign::Oak, EMapMesh::TreeRain }, { EDesign::OakGreat, EMapMesh::Banyan },
+				{ EDesign::Maple, EMapMesh::TreeBroad }, { EDesign::MapleRed, EMapMesh::TreeBroad4 },
+				{ EDesign::Birch, EMapMesh::Birch2 }, { EDesign::Thorn, EMapMesh::Thorn2 },
+				{ EDesign::Ash, EMapMesh::OldAsh2 }, { EDesign::Mound, EMapMesh::Bush }, { EDesign::Vase, EMapMesh::Bush2 },
 				{ EDesign::Bramble, EMapMesh::Bramble }, { EDesign::MoundRust, EMapMesh::MoundRust }, { EDesign::VaseRust, EMapMesh::VaseRust },
 				{ EDesign::BrambleRust, EMapMesh::BrambleRust }, { EDesign::BareBush, EMapMesh::BareBush }, { EDesign::LowBramble, EMapMesh::LowBramble } };
 			static_assert(UE_ARRAY_COUNT(Designs) == static_cast<int32>(EDesign::Count), "a kind for every design");
@@ -3383,7 +3383,10 @@ namespace IronveilMapTreesDetail
 
 		// The kinds the map does not plant share designed meshes (FIronveilMapKit::ApprovedPlant), so nothing that
 		// still names one draws nothing.
-		const TPair<EMapMesh, EMapMesh> Aliases[] = { { EMapMesh::Cherry, EMapMesh::TreeRain }, { EMapMesh::Maple, EMapMesh::TreeBroad } };
+		const TPair<EMapMesh, EMapMesh> Aliases[] = { { EMapMesh::Cherry, EMapMesh::TreeRain }, { EMapMesh::Maple, EMapMesh::TreeBroad },
+			// Each species' weaker shape, retired after the plant review of 2026-12-24; the big map's places still name them.
+			{ EMapMesh::TreeRain2, EMapMesh::TreeRain }, { EMapMesh::TreeBroad2, EMapMesh::TreeBroad }, { EMapMesh::TreeBroad3, EMapMesh::Birch2 },
+			{ EMapMesh::TreeColumn2, EMapMesh::Thorn2 }, { EMapMesh::TreeBroad5, EMapMesh::OldAsh2 } };
 		for (const TPair<EMapMesh, EMapMesh>& Alias : Aliases)
 		{
 			Out.Meshes[static_cast<int32>(Alias.Key)] = Out.Meshes[static_cast<int32>(Alias.Value)];
@@ -3408,21 +3411,21 @@ double IronveilMapFoliage::CrownRadius(EMapMesh Kind)
 	}
 	switch (Kind)
 	{
-	case EMapMesh::TreeBroad: return 4.5;
-	case EMapMesh::Maple: return 3.5;
+	case EMapMesh::TreeBroad:
 	case EMapMesh::TreeBroad2: return 4.5;
+	case EMapMesh::Maple: return 3.5;
 	case EMapMesh::TreeBroad4: return 4.2;
-	case EMapMesh::TreeBroad5: return 4.9;
+	case EMapMesh::TreeBroad5:
 	case EMapMesh::OldAsh2: return 4.9;
-	case EMapMesh::TreeBroad3: return 2.6;
+	case EMapMesh::TreeBroad3:
 	case EMapMesh::Birch2: return 2.8;
-	case EMapMesh::TreeColumn2: return 2.9;
+	case EMapMesh::TreeColumn2:
 	case EMapMesh::Thorn2: return 3.3;
 	case EMapMesh::Mangrove:
 	case EMapMesh::Mangrove2: return 2.6;
-	case EMapMesh::TreeRain: return 5.9;
+	case EMapMesh::TreeRain:
+	case EMapMesh::TreeRain2: return 5.9;
 	case EMapMesh::Cherry: return 4.4;
-	case EMapMesh::TreeRain2: return 5.4;
 	case EMapMesh::Banyan: return 6.9;
 	case EMapMesh::Pine: return 2.5;
 	case EMapMesh::Fir: return 3.4;

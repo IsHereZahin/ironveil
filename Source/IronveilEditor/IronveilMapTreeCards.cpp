@@ -25,6 +25,8 @@ namespace IronveilMapTreeCards
 		constexpr int32 Samples = 3;
 		/** Opacity a leaf is cut out at, as in the leaves' materials. */
 		constexpr uint8 Cut = 107;
+		/** The cover a pixel of the atlas must have to be drawn. */
+		constexpr float Clip = 0.4f;
 		/** Clear pixels kept round a picture, so the small mips of two cells do not mix. */
 		constexpr int32 Padding = 6;
 		/** The share of a card's height at each row of its outline. */
@@ -180,7 +182,7 @@ namespace IronveilMapTreeCards
 							Lit = Tree.Transform.TransformVectorNoScale(Lit).GetSafeNormal();
 							const FLinearColor Tint = Corner[0]->Color * A + Corner[1]->Color * B + Corner[2]->Color * C;
 							Canvas.Depth[Pixel] = Depth;
-							Canvas.Colour[Pixel] = FLinearColor(Texel) * Tint;
+							Canvas.Colour[Pixel] = FLinearColor(Texel) * Tint * Tree.Light;
 							Canvas.Normal[Pixel] = FVector3f(FVector3f::DotProduct(Lit, Right), -Lit.Z, FMath::Max(FVector3f::DotProduct(Lit, Toward), 0.05f));
 						}
 					}
@@ -275,6 +277,120 @@ namespace IronveilMapTreeCards
 					const float Gain = FMath::Clamp(1.f + (bBark ? 0.15f : 0.9f) * Over, 0.5f, 1.7f);
 					Colour = FLinearColor(Colour.R * Gain, Colour.G * Gain, Colour.B * Gain, Colour.A);
 				}
+			}
+		}
+
+		/**
+		 * Breaks up the edges of the needles. A pine's pads come out of the averaging as a few lumps with smooth edges, and from
+		 * 45 m on, where the smaller mips show, as cut paper. Along their edges tufts are added and bitten off by turns, three to
+		 * six pixels wide, as much of the one as of the other, so the crown stays as full; the tufts are lighter and the gaps
+		 * between them darker all over the pads. Being wider than a pixel of the next two mips, they last there and do not
+		 * flicker. Wood is left as it is. Needs the clear pixels coloured (Spread).
+		 */
+		void BreakEdges(FPicture& Picture)
+		{
+			const int32 Count = Picture.Colour.Num();
+			auto Soften = [&Picture](TArray<float>& Values, int32 Radius)
+			{
+				TArray<float> Across;
+				Across.SetNumUninitialized(Values.Num());
+				auto Run = [Radius](const TArray<float>& From, TArray<float>& To, int32 Lines, int32 Length, int32 LineStep, int32 Step)
+				{
+					for (int32 Line = 0; Line < Lines; ++Line)
+					{
+						for (int32 At = 0; At < Length; ++At)
+						{
+							float Sum = 0.f;
+							for (int32 Near = FMath::Max(At - Radius, 0); Near <= FMath::Min(At + Radius, Length - 1); ++Near)
+							{
+								Sum += From[Line * LineStep + Near * Step];
+							}
+							To[Line * LineStep + At * Step] = Sum / (2 * Radius + 1);
+						}
+					}
+				};
+				for (int32 Pass = 0; Pass < 2; ++Pass)
+				{
+					Run(Values, Across, Picture.High, Picture.Wide, Picture.Wide, 1);
+					Run(Across, Values, Picture.Wide, Picture.High, 1, Picture.Wide);
+				}
+			};
+			TArray<float> Needles;
+			TArray<float> Wood;
+			Needles.SetNumUninitialized(Count);
+			Wood.SetNumUninitialized(Count);
+			int32 Covered = 0;
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const FLinearColor& Colour = Picture.Colour[Index];
+				const bool bNeedles = Colour.G >= Colour.R;
+				Needles[Index] = bNeedles ? Colour.A : 0.f;
+				Wood[Index] = bNeedles ? 0.f : Colour.A;
+				Covered += Colour.A > Clip ? 1 : 0;
+			}
+			Soften(Needles, 2);
+			Soften(Wood, 1);
+
+			// Smooth noise in tufts of this many pixels, and half as wide ones on them, about 0 with a spread of 1.
+			constexpr float Tuft = 6.f;
+			const int32 Stride = FMath::CeilToInt(Picture.Wide / (Tuft * 0.5f)) + 2;
+			FRandomStream Random(2297);
+			TArray<float> Lattice[2];
+			for (TArray<float>& Values : Lattice)
+			{
+				Values.SetNumUninitialized(Stride * (FMath::CeilToInt(Picture.High / (Tuft * 0.5f)) + 2));
+				for (float& Value : Values)
+				{
+					Value = Random.FRand();
+				}
+			}
+			auto Noise = [&Lattice, Stride](int32 Octave, float X, float Y)
+			{
+				const int32 Column = FMath::FloorToInt(X);
+				const int32 Row = FMath::FloorToInt(Y);
+				const float Right = FMath::SmoothStep(0.f, 1.f, X - Column);
+				const float Down = FMath::SmoothStep(0.f, 1.f, Y - Row);
+				const float* const Value = &Lattice[Octave][Row * Stride + Column];
+				return FMath::Lerp(FMath::Lerp(Value[0], Value[1], Right), FMath::Lerp(Value[Stride], Value[Stride + 1], Right), Down);
+			};
+			TArray<float> Edge;
+			TArray<float> Broken;
+			Edge.SetNumUninitialized(Count);
+			Broken.SetNumUninitialized(Count);
+			for (int32 Y = 0; Y < Picture.High; ++Y)
+			{
+				for (int32 X = 0; X < Picture.Wide; ++X)
+				{
+					const int32 Index = Y * Picture.Wide + X;
+					const float U = (X + 0.5f) / Tuft;
+					const float V = (Y + 0.5f) / Tuft;
+					const float Tufts = FMath::Clamp((0.7f * Noise(0, U, V) + 0.3f * Noise(1, U * 2.f, V * 2.f) - 0.5f) / 0.163f, -1.6f, 1.6f);
+					Edge[Index] = FMath::Clamp(4.f * Needles[Index] * (1.f - Needles[Index]), 0.f, 1.f) * FMath::Clamp(1.f - 4.f * Wood[Index], 0.f, 1.f);
+					FLinearColor& Colour = Picture.Colour[Index];
+					Broken[Index] = Colour.A + 0.8f * Edge[Index] * Tufts;
+					if (Colour.G >= Colour.R)
+					{
+						const float Light = 1.f + 0.2f * Tufts;
+						Colour = FLinearColor(Colour.R * Light, Colour.G * Light, Colour.B * Light, Colour.A);
+					}
+				}
+			}
+			// As many pixels shown as before.
+			float Low = -1.f;
+			float High = 1.f;
+			for (int32 Pass = 0; Pass < 16; ++Pass)
+			{
+				const float Shift = 0.5f * (Low + High);
+				int32 Shown = 0;
+				for (int32 Index = 0; Index < Count; ++Index)
+				{
+					Shown += Broken[Index] + Shift * Edge[Index] > Clip ? 1 : 0;
+				}
+				(Shown < Covered ? Low : High) = Shift;
+			}
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				Picture.Colour[Index].A = FMath::Clamp(Broken[Index] + High * Edge[Index], 0.f, 1.f);
 			}
 		}
 
@@ -381,7 +497,7 @@ namespace IronveilMapTreeCards
 			if (!bNormals)
 			{
 				Texture->bDoScaleMipsForAlphaCoverage = true;
-				Texture->AlphaCoverageThresholds = FVector4(0.f, 0.f, 0.f, 0.4f);
+				Texture->AlphaCoverageThresholds = FVector4(0.f, 0.f, 0.f, Clip);
 			}
 			Texture->AddressX = TA_Clamp;
 			Texture->AddressY = TA_Clamp;
@@ -456,7 +572,7 @@ namespace IronveilMapTreeCards
 		Normal.Init(FVector3f(0.f, 0.f, 1.f), Size * Size);
 	}
 
-	FCell FAtlas::Draw(TConstArrayView<FTree> Trees, float Yaw, const FIntRect& Box, float Foot)
+	FCell FAtlas::Draw(TConstArrayView<FTree> Trees, float Yaw, const FIntRect& Box, float Foot, bool bTufts)
 	{
 		using namespace Detail;
 		const FVector3f Right(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
@@ -488,8 +604,12 @@ namespace IronveilMapTreeCards
 		Crisp(Picture);
 		const FVector2f Texel(1.f / Size, 1.f / Size);
 		Cell.UV = FBox2f(FVector2f(Box.Min.X + Padding, Box.Min.Y + Padding) * Texel, FVector2f(Box.Max.X - Padding, Box.Max.Y - Padding) * Texel);
-		Outline(Picture, PerCm.X, Cell);
 		const TArray<uint8> Known = Spread(Picture);
+		if (bTufts)
+		{
+			BreakEdges(Picture);
+		}
+		Outline(Picture, PerCm.X, Cell);
 		for (int32 Y = Box.Min.Y; Y < Box.Max.Y; ++Y)
 		{
 			for (int32 X = Box.Min.X; X < Box.Max.X; ++X)
@@ -542,7 +662,7 @@ namespace IronveilMapTreeCards
 		IronveilMapMaterials::UseOnInstances(Material);
 		Material->BlendMode = BLEND_Masked;
 		Material->TwoSided = true;
-		Material->OpacityMaskClipValue = 0.4f;
+		Material->OpacityMaskClipValue = Detail::Clip;
 		Material->SetShadingModel(MSM_TwoSidedFoliage);
 		FIronveilMaterialGraph Graph(*Material);
 		const FPin UV = Graph.TexCoord(0);

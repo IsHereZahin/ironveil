@@ -35,6 +35,8 @@ namespace IronveilMapTreeCards
 		const FIronveilMeshBuilder* Mesh = nullptr;
 		TArray<const FSkin*> Skins;
 		FTransform3f Transform = FTransform3f::Identity;
+		/** How much lighter its picture is than the tree. */
+		float Light = 1.f;
 	};
 
 	/** A picture's place in the atlas and its size in the world (cm). */
@@ -59,9 +61,10 @@ namespace IronveilMapTreeCards
 
 		/**
 		 * Draws the trees into Box (pixels), seen from the side a card at Yaw faces: its right runs along
-		 * (cos Yaw, sin Yaw), it looks along (-sin Yaw, cos Yaw). Foot is the lowest height shown.
+		 * (cos Yaw, sin Yaw), it looks along (-sin Yaw, cos Yaw). Foot is the lowest height shown. bTufts: the needles'
+		 * edges broken up, for a crown of a few large pads.
 		 */
-		FCell Draw(TConstArrayView<FTree> Trees, float Yaw, const FIntRect& Box, float Foot = -20.f);
+		FCell Draw(TConstArrayView<FTree> Trees, float Yaw, const FIntRect& Box, float Foot = -20.f, bool bTufts = false);
 
 		/** Saves the colours (Name) and, at half the size, the normals (Name_N) under ArtRoot. */
 		bool Save(const FString& Name, UTexture2D*& OutColour, UTexture2D*& OutNormal) const;

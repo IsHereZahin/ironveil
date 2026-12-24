@@ -373,22 +373,22 @@ namespace IronveilMapWallArtDetail
 			const float Pore = FMath::SmoothStep(0.45f, 0.75f, Strands(U, V, 10, 110, 2, 557));
 			return FVector2f(1.5f * Strand - 1.4f * Pore, 0.5f + 0.42f * Strand - 0.4f * Pore);
 		});
-		// Scratches every way, dust in them, and dints: 40 cm across.
+		// Dust, dints and faint scratches running down with the sheet, never crossing: 40 cm across. Every way and three
+		// times as strong they lay on the metal like white hairs (gate 3, 2026-12-24).
 		Scuff = MakeFine(TEXT("Scuff"), 1.f, [](float U, float V)
 		{
 			float Scratch = 0.f;
 			for (int32 Way = 0; Way < 5; ++Way)
 			{
-				// Whole steps along each axis, so a scratch meets itself again at the texture's edge.
-				static const FIntPoint Ways[] = { { 1, 3 }, { 3, -1 }, { 2, 1 }, { 1, -2 }, { 0, 1 } };
-				const float Along = U * Ways[Way].X + V * Ways[Way].Y;
-				const float Across = U * -Ways[Way].Y + V * Ways[Way].X;
-				const float Line = Strands(Across, Along, 4, 48, 1, 601 + Way * 71);
+				// Whole times over, so a scratch meets itself again at the texture's edge.
+				static const int32 Times[] = { 1, 1, 2, 2, 3 };
+				const float Drift = 0.012f * Ripples(U, V, 3, 2, 659 + Way);
+				const float Line = Strands(V * Times[Way], U * Times[Way] + Drift, 4, 48, 1, 601 + Way * 71);
 				Scratch = FMath::Max(Scratch, FMath::SmoothStep(0.52f, 0.68f, Line) * FMath::SmoothStep(0.f, 0.25f, Ripples(U, V, 6, 3, 641 + Way)));
 			}
 			const float Dint = Ripples(U, V, 5, 2, 701);
 			const float Dust = Ripples(U, V, 34, 4, 733, 0.65f);
-			return FVector2f(2.6f * Dint + 0.35f * Dust - 0.9f * Scratch, 0.5f + 0.3f * Dust + 0.3f * Scratch);
+			return FVector2f(2.6f * Dint + 0.35f * Dust - 0.3f * Scratch, 0.5f + 0.3f * Dust + 0.1f * Scratch);
 		});
 	}
 
@@ -428,9 +428,10 @@ namespace IronveilMapWallArtDetail
 		FRandomStream Random(1321);
 		for (int32 Index = 0; Index < 74; ++Index)
 		{
-			// Most run a hand's breadth or less, a few longer, each fading at its ends and a little bent.
+			// Most run a hand's breadth or less, a few longer, each fading at its ends and a little bent, all of them down the
+			// wall as rain, ladders and whatever is leant there leave them.
 			const FVector2f From(Random.FRandRange(0.f, Size), Random.FRandRange(0.f, Size));
-			const float Turn = Random.FRandRange(0.f, 2.f * UE_PI);
+			const float Turn = UE_HALF_PI + Random.FRandRange(-0.13f, 0.13f);
 			const float Long = PerCm * (Random.FRand() < 0.2f ? Random.FRandRange(7.f, 13.f) : Random.FRandRange(1.2f, 5.f));
 			const float Wide = Random.FRandRange(0.55f, 1.15f);
 			const float Bend = Random.FRandRange(-0.07f, 0.07f);
@@ -459,7 +460,7 @@ namespace IronveilMapWallArtDetail
 		float Mean = 0.f;
 		for (int32 Index = 0; Index < Size * Size; ++Index)
 		{
-			Heights[Index] -= 1.1f * Cuts[Index];
+			Heights[Index] -= 0.4f * Cuts[Index];
 			Mean += Tones[Index];
 		}
 		Mean /= Size * Size;
@@ -1087,7 +1088,6 @@ return normalize(float3(n - slope, 1.0));
 		// Hairlines, not creases: any deeper and in the low sun the sheet looked like crumpled paper.
 		R.CloseBump = 0.18f;
 		R.CloseTone = 0.85f;
-		R.Scratched = 0.75f;
 		return R;
 	}
 
@@ -1128,7 +1128,6 @@ return normalize(float3(n - slope, 1.0));
 		R.FineTile = FVector2f(34.f, 17.f);
 		R.FineBump = 0.4f;
 		R.FineTone = 0.3f;
-		R.Scratched = 0.35f;
 		R.Stretch = 4.f;
 		return R;
 	}
@@ -1232,6 +1231,8 @@ return normalize(float3(n - slope, 1.0));
 			FRecipe R = Metal(0.55f);
 			R.Patches = 0.09f;
 			R.bSheet = !bSmall;
+			// On the sheets alone: frames, corners and small parts have none.
+			R.Scratched = bSmall ? 0.f : 0.25f;
 			R.Profile = bSmall ? EProfile::Flat : EProfile::Ribs;
 			return R;
 		}

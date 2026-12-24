@@ -97,12 +97,12 @@ namespace IronveilMapCommandletDetail
 	 */
 	constexpr float FogThinning = 0.45f;
 	/**
-	 * Brackenford's haze over the template's (from 40 m out, IronveilMapSlice): thick enough
-	 * that the wood edge 200 m off goes soft and blue (slice review 7, 2026-12-22: the far trees stood as sharp as the
-	 * near ones).
+	 * Brackenford's haze over the template's: from 120 m out, so all the land a fight goes over is clear and from a roof or
+	 * the hill the plots keep their relief (gate 3, 2026-12-25: from 40 m it lay over the map itself like a sheet), and so
+	 * much thicker past it that the hills 700 m off stand as pale and blue as they did.
 	 */
-	constexpr float SliceFogScale = 2.5f;
-	constexpr float SliceFogStart = 4000.f;
+	constexpr float SliceFogScale = 2.85f;
+	constexpr float SliceFogStart = 12000.f;
 	/**
 	 * Brackenford's haze a little paler and bluer than the island's, so its wooded hills 300 m and more off fade toward a
 	 * blue-grey (slice review 11, 2026-12-22: the far ridge stood olive and as sharp as the near fields).
@@ -615,9 +615,9 @@ namespace IronveilMapCommandletDetail
 	{
 		struct FPlant { EMapMesh Kind; const TCHAR* Name; };
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeRain, TEXT("great spreading tree") }, { EMapMesh::TreeRain2, TEXT("spreading tree") }, { EMapMesh::Banyan, TEXT("giant spreading tree") },
-			{ EMapMesh::TreeBroad, TEXT("upright tree") }, { EMapMesh::TreeBroad2, TEXT("young upright tree") }, { EMapMesh::Pine, TEXT("pine") },
-			{ EMapMesh::TreeBroad3, TEXT("slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("small bushy tree") }, { EMapMesh::Mangrove, TEXT("mangrove") },
+			{ EMapMesh::TreeRain, TEXT("great spreading tree") }, { EMapMesh::Banyan, TEXT("giant spreading tree") },
+			{ EMapMesh::TreeBroad, TEXT("upright tree") }, { EMapMesh::Pine, TEXT("pine") },
+			{ EMapMesh::Birch2, TEXT("slim pale tree") }, { EMapMesh::Thorn2, TEXT("small bushy tree") }, { EMapMesh::Mangrove, TEXT("mangrove") },
 			{ EMapMesh::Mangrove2, TEXT("two-stemmed mangrove") }, { EMapMesh::Fir, TEXT("fir") }, { EMapMesh::TallPine, TEXT("tall pine") },
 			{ EMapMesh::Snag, TEXT("dead snag") }, { EMapMesh::Bush, TEXT("low shrub") }, { EMapMesh::Bush2, TEXT("tall shrub") } };
 		constexpr double Gap = 3.0;
@@ -828,14 +828,30 @@ namespace IronveilMapCommandletDetail
 		// crown's edge, thinning there, and kept out of the woods' glades as the floor's own litter is (vegetation review
 		// 11: the leaves under the crowns laid the glades over again; on the lawns it bites the odd ragged piece out of a
 		// tree's ring).
-		auto UnderTrees = [&Kit](const FVector2D& Metres)
+		// And the dark foot of what stands heavily in a building's shade (gate 3, 2026-12-25: the shop's lorry seemed to hover):
+		// soft, reaching half a metre past it, in the ground's own light, so it costs nothing drawn.
+		const FVector SunWay = MapSunRotation.Vector();
+		const TArray<FIronveilMapKit::FStructureFootprint> Heavy = Kit.HeavyInShade(-FVector2D(SunWay.Y, SunWay.X).GetSafeNormal());
+		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: a dark foot under %d things in the buildings' shade."), Heavy.Num());
+		auto UnderTrees = [&Kit, &Heavy](const FVector2D& Metres)
 		{
+			double Foot = 0.0;
+			for (const FIronveilMapKit::FStructureFootprint& Thing : Heavy)
+			{
+				const FVector2D Offset = Metres - Thing.Center;
+				if (Offset.SizeSquared() < FMath::Square(Thing.HalfSize.Size() + 0.5))
+				{
+					const FVector2D Past(FMath::Abs(FVector2D::DotProduct(Offset, Thing.AxisX)) - Thing.HalfSize.X, FMath::Abs(FVector2D::CrossProduct(Thing.AxisX, Offset)) - Thing.HalfSize.Y);
+					const double Outside = FVector2D(FMath::Max(Past.X, 0.0), FMath::Max(Past.Y, 0.0)).Size() + FMath::Min(FMath::Max(Past.X, Past.Y), 0.0);
+					Foot = FMath::Max(Foot, 1.0 - FMath::SmoothStep(-0.2, 0.5, Outside));
+				}
+			}
 			double Crown = 0.0;
 			EMapMesh Kind = EMapMesh::Cube;
 			const double Trunk = Kit.DistanceToTree(Metres, 7.0, &Crown, &Kind);
-			const double Light = 1.0 - 0.35 * (1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Trunk));
+			const double Light = (1.0 - 0.35 * (1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Trunk))) * (1.0 - 0.5 * Foot);
 			// A dead snag has no leaves to drop.
-			const double Fallen = Crown > 0.0 && Kind != EMapMesh::Snag && Kind != EMapMesh::Snag2 && Kind != EMapMesh::Snag3 ? 0.75 * (1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Trunk)) * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres)) : 0.0;
+			const double Fallen = Crown > 0.0 && Kind != EMapMesh::Snag && Kind != EMapMesh::Snag2 ? 0.72 * (1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Trunk)) * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres)) : 0.0;
 			return FVector2D(Light, Fallen);
 		};
 		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Playable, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"), UnderTrees);
@@ -877,12 +893,11 @@ namespace IronveilMapCommandletDetail
 			FActorSpawnParameters Parameters;
 			Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			AIronveilGroundCover* GroundCover = World.SpawnActor<AIronveilGroundCover>(AIronveilGroundCover::StaticClass(), FTransform::Identity, Parameters);
-			IronveilMapFoliage::BakeGroundCover(Kit, Art.GroundCover, *GroundCover, IronveilMapSlice::MeadowShare, IronveilMapSlice::TallShare, IronveilMapSlice::GrainScale,
-				IronveilMapSlice::GrainDensity);
+			IronveilMapFoliage::BakeGroundCover(Kit, Art.GroundCover, *GroundCover, IronveilMapSlice::MeadowShare, IronveilMapSlice::TallShare);
 			GroundCover->SetActorLabel(TEXT("SL_GroundCover"));
 			GroundCover->SetFolderPath(TEXT("Brackenford"));
-			// The slice's look under trial (review 2026-12-22): more haze from 60 m out, so the woods 300 m off fade into a
-			// pale distance, and a firmer grade. It reaches the island once the slice is approved.
+			// The slice's look under trial (review 2026-12-22): more haze past the map's own land (SliceFogStart), so the hills
+			// fade into a pale distance, and a firmer grade. It reaches the island once the slice is approved.
 			PlacePostProcess(World, SliceGrade());
 			PlaceSky(World, Art, SliceAir());
 		};

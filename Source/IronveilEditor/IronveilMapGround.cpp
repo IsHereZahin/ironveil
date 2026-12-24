@@ -51,6 +51,8 @@ namespace IronveilMapGroundDetail
 		/** The arrays' slices, in FLayer's order. */
 		const TCHAR* const LayerFiles[] = { TEXT("dry"), TEXT("green"), TEXT("earth"), TEXT("gravel"), TEXT("leaves"), TEXT("needles"), TEXT("chaff"), TEXT("moss") };
 		constexpr int32 NumLayers = UE_ARRAY_COUNT(LayerFiles);
+		/** The painted slow noises (IronveilMapGround::PaintNoise). */
+		const TCHAR* const NoiseTexture = TEXT("T_SL_GroundNoise");
 
 		FString SourceFile(const FString& Name)
 		{
@@ -241,51 +243,59 @@ struct FTiler
 		ShiftB = frac(sin(float2(127.1, 311.7) * (I + 1.0)) * 437.585);
 		C = 0; R = float4(0.5, 0.5, 0.9, 1.0);
 	}
-	void Read(Texture2DArray Col, SamplerState ColS, Texture2DArray Rel, SamplerState RelS, float Slice, float Tile, out float4 OutC, out float4 OutR)
+	// A layer's colour, and how far region B's tile covers A's. The nearer region's tile is read first and the other only where it
+	// can show at all: a height is at most 1, and under 0.36 the crossing is still nothing.
+	float ReadColour(Texture2DArray Col, SamplerState ColS, float Slice, float Tile, out float4 OutC)
 	{
 		float2 UV = P / Tile; float2 GX = DX / Tile; float2 GY = DY / Tile;
-		float4 A = 0; float4 B = 0;
-		[branch] if (Pick < 0.8) { A = Col.SampleGrad(ColS, float3(UV + ShiftA, Slice), GX, GY); }
-		[branch] if (Pick > 0.2) { B = Col.SampleGrad(ColS, float3(UV + ShiftB, Slice), GX, GY); }
-		float T = smoothstep(0.36, 0.64, Pick + (B.a - A.a) * Pick * (1.0 - Pick));
-		OutC = lerp(A, B, T);
-		OutR = float4(0.5, 0.5, 0.9, 1.0);
+		bool bNearB = Pick > 0.5;
+		float K = bNearB ? 1.0 - Pick : Pick;
+		float Q = K * (1.0 - K);
+		float T = 0.0;
+		OutC = Col.SampleGrad(ColS, float3(UV + (bNearB ? ShiftB : ShiftA), Slice), GX, GY);
+		[branch] if (K + (1.0 - OutC.a) * Q > 0.36)
+		{
+			float4 Other = Col.SampleGrad(ColS, float3(UV + (bNearB ? ShiftA : ShiftB), Slice), GX, GY);
+			T = smoothstep(0.36, 0.64, K + (Other.a - OutC.a) * Q);
+			OutC = lerp(OutC, Other, T);
+		}
+		return bNearB ? 1.0 - T : T;
+	}
+	// The same layer's relief, T as ReadColour gave it.
+	float4 ReadRelief(Texture2DArray Rel, SamplerState RelS, float Slice, float Tile, float T)
+	{
+		float4 RA = float4(0.5, 0.5, 0.9, 1.0); float4 RB = RA;
 		[branch] if (Near > 0.0)
 		{
-			float4 RA = OutR; float4 RB = OutR;
+			float2 UV = P / Tile; float2 GX = DX / Tile; float2 GY = DY / Tile;
 			[branch] if (T < 0.99) { RA = Rel.SampleGrad(RelS, float3(UV + ShiftA, Slice), GX, GY); }
 			[branch] if (T > 0.01) { RB = Rel.SampleGrad(RelS, float3(UV + ShiftB, Slice), GX, GY); }
-			OutR = lerp(RA, RB, T);
 		}
+		return lerp(RA, RB, T);
 	}
+	// A layer laid over what is there. Not read where A would come out at nothing whatever the layer's own height, which is at most 1.
 	void Over(Texture2DArray Col, SamplerState ColS, Texture2DArray Rel, SamplerState RelS, float Weight, float Slice, float Tile, float3 Tint)
 	{
-		[branch] if (Weight > 0.02)
+		[branch] if (Weight > max(0.02, 0.0111 + 0.35 * C.a))
 		{
-			float4 NC; float4 NR;
-			Read(Col, ColS, Rel, RelS, Slice, Tile, NC, NR);
+			float4 NC;
+			float T = ReadColour(Col, ColS, Slice, Tile, NC);
 			NC.rgb *= Tint;
 			float A = saturate((Weight * 2.0 - 1.0 + (NC.a - C.a) * 0.7) * 1.8 + 0.5) * saturate(Weight * 6.0);
-			C = lerp(C, NC, A); R = lerp(R, NR, A);
+			C = lerp(C, NC, A);
+			[branch] if (A > 0.0) { R = lerp(R, ReadRelief(Rel, RelS, Slice, Tile, T), A); }
 		}
 	}
 };
 )");
 
-		const TCHAR* const TerrainCode = TEXT(R"(
+		// The terrain's code, in four parts of which one of the middle two is used (bPaintedNoise). A read whose value may go unused stands
+		// behind a branch, which lets the read run only where it counts, and gives its gradients, which a read in a branch must.
+		const TCHAR* const TerrainMakeup = TEXT(R"(
 float Range = length(Eye);
 float2 P = World.xy;
-float M64 = Macro.Sample(MacroSampler, P / 6400.0).r;
-// Two reads turned against each other: one alone showed its 18 m repeat as rows of green squares from the air.
-float M18 = 0.5 * (Macro.Sample(MacroSampler, P / 1800.0 + 0.53).r + Macro.Sample(MacroSampler, float2(P.x * 0.8 - P.y * 0.6, P.x * 0.6 + P.y * 0.8) / 4700.0 + 0.21).r);
-// Gone from the air, where its 3 m repeat shows as a weave.
-float M3 = lerp(Macro.Sample(MacroSampler, P / 310.0 + 0.19).r, 0.48, saturate((Range - 3000.0) / 5000.0));
-float Fine = Macro.Sample(MacroSampler, P / 1300.0 + 0.29).r;
-float Region = Macro.Sample(MacroSampler, P / 3000.0 + 0.11).r * 14.0;
-FTiler L;
-// Read ever softer with distance, or the tiles' own pattern shows as a weave from the air.
-float Soft = 1.0 + 7.0 * saturate((Range - 3500.0) / 9000.0);
-L.Start(P, ddx(Eye.xy) * Soft, ddy(Eye.xy) * Soft, Region, saturate((4500.0 - Range) / 1500.0));
+float2 PX = ddx(Eye.xy);
+float2 PY = ddy(Eye.xy);
 
 // What the ground is made of: from the textures over the playable square, from the vertices past it.
 float2 Q = (P - Origin) / Size;
@@ -294,36 +304,111 @@ float3 Weights = pow(max(Vertex, 0.0), 2.2);
 float4 Wear = lerp(float4(Weights.r, Field, Weights.b, 1.0), Detail.Sample(DetailSampler, Q), Inside);
 float4 More = lerp(float4(Weights.g, 0.35 + 0.6 * Data.x, 0.8, 0.0), Mix.Sample(MixSampler, Q), Inside);
 
+// The noises that depend on the place alone: the ground's shade at 64 m, its mottling at 18 m (two reads turned against each
+// other: one alone showed its 18 m repeat as rows of green squares from the air), its broken edges at 13 m, the tiler's regions.
+)");
+
+		/** Over the playable square from one texture (IronveilMapGround::PaintNoise, which must follow the reads here), past it one by one. */
+		const TCHAR* const TerrainNoisePainted = TEXT(R"(
+float4 Slow = Painted.Sample(PaintedSampler, Q);
+[branch] if (min(min(Q.x, 1.0 - Q.x), min(Q.y, 1.0 - Q.y)) <= 0.0)
+{
+	Slow.r = Macro.SampleGrad(MacroSampler, P / 6400.0, PX / 6400.0, PY / 6400.0).r;
+	Slow.g = 0.5 * (Macro.SampleGrad(MacroSampler, P / 1800.0 + 0.53, PX / 1800.0, PY / 1800.0).r
+		+ Macro.SampleGrad(MacroSampler, float2(P.x * 0.8 - P.y * 0.6, P.x * 0.6 + P.y * 0.8) / 4700.0 + 0.21,
+			float2(PX.x * 0.8 - PX.y * 0.6, PX.x * 0.6 + PX.y * 0.8) / 4700.0, float2(PY.x * 0.8 - PY.y * 0.6, PY.x * 0.6 + PY.y * 0.8) / 4700.0).r);
+	Slow.b = Macro.SampleGrad(MacroSampler, P / 1300.0 + 0.29, PX / 1300.0, PY / 1300.0).r;
+	Slow.a = Macro.SampleGrad(MacroSampler, P / 3000.0 + 0.11, PX / 3000.0, PY / 3000.0).r;
+}
+)");
+
+		const TCHAR* const TerrainNoiseRead = TEXT(R"(
+float4 Slow = 0.48;
+Slow.r = Macro.Sample(MacroSampler, P / 6400.0).r;
+Slow.g = 0.5 * (Macro.Sample(MacroSampler, P / 1800.0 + 0.53).r + Macro.Sample(MacroSampler, float2(P.x * 0.8 - P.y * 0.6, P.x * 0.6 + P.y * 0.8) / 4700.0 + 0.21).r);
+[branch] if (Range < 9000.0 || max(Wear.r - 0.01, max(Wear.b, Data.y)) > 0.0) { Slow.b = Macro.SampleGrad(MacroSampler, P / 1300.0 + 0.29, PX / 1300.0, PY / 1300.0).r; }
+Slow.a = Macro.Sample(MacroSampler, P / 3000.0 + 0.11).r;
+)");
+
+		const TCHAR* const TerrainLayers = TEXT(R"(
+float M64 = Slow.r;
+float M18 = Slow.g;
+float Fine = Slow.b;
+// Gone from the air, where its 3 m repeat shows as a weave.
+float M3 = 0.48;
+[branch] if (Range < 8000.0) { M3 = lerp(Macro.SampleGrad(MacroSampler, P / 310.0 + 0.19, PX / 310.0, PY / 310.0).r, 0.48, saturate((Range - 3000.0) / 5000.0)); }
+FTiler L;
+// Read ever softer with distance, or the tiles' own pattern shows as a weave from the air.
+float Soft = 1.0 + 7.0 * saturate((Range - 3500.0) / 9000.0);
+L.Start(P, PX * Soft, PY * Soft, Slow.a * 14.0, saturate((4500.0 - Range) / 1500.0));
+
 // Turf: green where it is mown or damp, dry where it stands, mottled at 18 m and 3 m.
-// In a wood's glades, where a little litter lies (Wear.b), it stays green in the shade.
-float Dry = smoothstep(0.25, 0.75, saturate(More.g + (M18 - 0.48) * 2.4 + (M3 - 0.48) * 1.5 - 0.45 * smoothstep(0.02, 0.12, Wear.b)));
-float4 DryC = 0; float4 GreenC = 0; float4 TurfR = 0;
-// Two thirds of the size they were drawn at: their blades were thicker than those of the grass standing on them (2026-12-24).
-[branch] if (Dry > 0.02) { L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 0.0, 132.0, DryC, TurfR); }
-[branch] if (Dry < 0.98) { L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 1.0, 132.0, GreenC, TurfR); }
-// The turf darker than the bare earth, as standing blades shade one another: as scanned the two were equally bright, and no path
-// or worn patch showed past ten metres (2026-12-24).
-L.C = lerp(GreenC * float4(0.88, 0.9, 0.88, 1.0), DryC * float4(0.8, 0.84, 0.8, 1.0), Dry);
-L.R = TurfR;
-// Dry patches bleached by the sun.
-L.C.rgb *= 1.0 + 0.06 * smoothstep(0.75, 1.0, Dry) * smoothstep(0.4, 0.6, M3);
-L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Wear.g, 6.0, 200.0, float3(0.9, 0.93, 0.9));
-// Trodden earth dries pale; under the trees and where the plough or the wet keeps it open it stays dark.
-float3 Earth = lerp(float3(1.17, 1.13, 1.1), float3(0.8, 0.78, 0.76), saturate(max(More.a * 1.6, Wear.b * 2.5)));
-Earth *= 0.88 + 0.2 * smoothstep(0.38, 0.6, 0.5 * M18 + 0.5 * Fine);
-// Where turf gives way to it the two run into each other over a metre or two, in crumbs and in tufts a stride wide: at the wear
-// map's own texel the edge was a line, from the air a drawn one (2026-12-24).
-float Open = lerp(0.5, Wear.r, 0.85) + 4.0 * Wear.r * (1.0 - Wear.r) * (1.7 * (M3 - 0.48) + 1.9 * (Fine - 0.48));
-L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Open, 2.0, 240.0, Earth);
+// In a wood's glades, where a little litter lies (Wear.b), it stays green in the shade. The mottling eases off with distance: seen
+// flat, its small patches drew out into fine parallel lines (2026-12-25).
+float Turn = 2.4 - 1.3 * saturate((Range - 4000.0) / 9000.0);
+// From a few steps off to where the blades run together the turf lies in patches a stride to a few metres wide: dark where it
+// leans over a hollow, bleached where it is laid flat. As one even cover it was a carpet from 10 m to 40 m (2026-12-25).
+float Lies = smoothstep(400.0, 1100.0, Range) * (1.0 - smoothstep(4500.0, 9000.0, Range));
+float Blot = 0.6 * Fine + 0.4 * M18;
+float Under = smoothstep(0.02, 0.12, Wear.b);
+// Half-worn turf still holds, matted, straw and green mixed; only what is worn harder lies open. As bare as it was worn, whole
+// plots read as sand once no tufts stood on them (2026-12-25). Under the trees the litter covers the difference.
+float Bare = Wear.r * lerp(sqrt(Wear.r), 1.0, Under);
+float Matted = 4.0 * Wear.r * (1.0 - Wear.r) * (1.0 - Under) * (0.12 + 1.05 * (M3 - 0.48));
+float Dry = smoothstep(0.25, 0.75, saturate(More.g + (M18 - 0.48) * Turn + (M3 - 0.48) * 1.5 + (Blot - 0.48) * 2.2 * Lies + Matted - 0.45 * Under));
+float Needles = Wear.b * smoothstep(0.2, 0.5, More.b);
+float Leaves = Wear.b * smoothstep(0.2, 0.6, 1.0 - More.b);
+// From this weight up a layer hides what is under it whatever the two heights are, and so do the far woods.
+float Whole = 0.989;
+[branch] if (Data.y < 0.999 && max(More.r, max(Needles, Leaves)) < Whole)
+{
+	float4 DryC = 0; float4 GreenC = 0; float DryT = 0; float GreenT = 0;
+	// Two thirds of the size they were drawn at: their blades were thicker than those of the grass standing on them (2026-12-24).
+	[branch] if (Dry > 0.02) { DryT = L.ReadColour(Colours, ColoursSampler, 0.0, 132.0, DryC); }
+	[branch] if (Dry < 0.98) { GreenT = L.ReadColour(Colours, ColoursSampler, 1.0, 132.0, GreenC); }
+	// The turf darker than the bare earth, as standing blades shade one another: as scanned the two were equally bright, and no
+	// path or worn patch showed past ten metres (2026-12-24).
+	L.C = lerp(GreenC * float4(0.88, 0.9, 0.88, 1.0), DryC * float4(0.8, 0.84, 0.8, 1.0), Dry);
+	L.R = L.ReadRelief(Relief, ReliefSampler, Dry < 0.98 ? 1.0 : 0.0, 132.0, Dry < 0.98 ? GreenT : DryT);
+	// Dry patches bleached by the sun.
+	L.C.rgb *= 1.0 + 0.06 * smoothstep(0.75, 1.0, Dry) * smoothstep(0.4, 0.6, M3);
+	// About as bright on the whole as before: 0.34 is the turf's mean height.
+	L.C.rgb *= 1.0 + Lies * (0.18 * smoothstep(0.5, 0.6, Blot) - 0.32 * (1.0 - smoothstep(0.36, 0.46, Blot)) + 0.5 * (L.C.a - 0.34));
+	L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Wear.g, 6.0, 200.0, float3(0.9, 0.93, 0.9));
+	// The cut fields' stubble: drilled rows a hand's breadth apart and nearly straight, pale over brown, wiped out in places and
+	// under the loose stalks that lie across them, gone by 25 m or where a row is a pixel or two wide. No tufts stand on the
+	// fields, the ground carries them alone; wider, bent and stronger, the rows read as ripples in sand (2026-12-25). Straw
+	// strewn elsewhere never lies as thick, and shows none.
+	float Drill = 0.5 + 0.5 * cos(6.2832 * (P.x / 19.0 + 2.0 * (M18 - 0.48) + 0.4 * (M3 - 0.48)));
+	float Rows = smoothstep(0.76, 0.92, Wear.g) * smoothstep(0.3, 0.56, 0.5 * Fine + 0.5 * M3) * (1.0 - smoothstep(1000.0, 2500.0, Range)) * saturate(1.5 - length(float2(PX.x, PY.x)) / 6.3);
+	L.C.rgb *= lerp(1.0, lerp(float3(0.9, 0.83, 0.75), float3(1.1, 1.1, 1.02), Drill), Rows * (1.0 - 0.7 * smoothstep(0.35, 0.75, L.C.a)));
+	[branch] if (Wear.r > 0.01)
+	{
+		// Trodden earth dries a shade paler; under the trees and where the plough or the wet keeps it open it stays dark. Brown
+		// soil, never sand, and its marks a third smaller than they were scanned, or they lay about like footprints (2026-12-25).
+		float3 Earth = lerp(float3(0.82, 0.79, 0.78), float3(0.68, 0.65, 0.64), saturate(max(More.a * 1.6, Wear.b * 2.5)));
+		Earth *= 0.88 + 0.2 * smoothstep(0.38, 0.6, 0.5 * M18 + 0.5 * Fine);
+		// Where turf gives way to it the two run into each other over a metre or two, in crumbs and in tufts a stride wide: at the
+		// wear map's own texel the edge was a line, from the air a drawn one (2026-12-24).
+		float Open = lerp(0.5, Bare, 0.85) + 4.0 * Bare * (1.0 - Bare) * (1.9 * (M3 - 0.48) + 2.1 * (Fine - 0.48));
+		L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Open, 2.0, 170.0, Earth);
+	}
+}
 L.Over(Colours, ColoursSampler, Relief, ReliefSampler, More.r, 3.0, 150.0, float3(0.93, 0.88, 0.81));
 // The woods' floor: dark, damp soil wherever the litter leaves it bare, needles and leaves over it, and moss over both in
 // patches a metre or three across.
 L.C.rgb *= 1.0 - 0.45 * Wear.b;
-L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Wear.b * smoothstep(0.2, 0.5, More.b), 5.0, 160.0, 1.0);
-L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Wear.b * smoothstep(0.2, 0.6, 1.0 - More.b), 4.0, 160.0, 1.0);
-// Its edge broken by the litter's own height and at a hand's breadth, or it lies on the leaves like a cut-out.
-float Moss = 0.25 * (Macro.Sample(MacroSampler, P / 97.0 + 0.33).r - 0.48) + 0.3 * (M3 - 0.48) + 0.08 * (0.5 - L.C.a) + 0.6 * Macro.Sample(MacroSampler, float2(P.x * 0.7 + P.y * 0.71, P.y * 0.7 - P.x * 0.71) / 1900.0 + 0.61).r + 0.4 * Macro.Sample(MacroSampler, P / 730.0 + 0.47).r;
-L.Over(Colours, ColoursSampler, Relief, ReliefSampler, 0.95 * smoothstep(0.35, 0.7, Wear.b) * smoothstep(0.49, 0.59, Moss), 7.0, 200.0, 1.0);
+L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Leaves < Whole ? Needles : 0.0, 5.0, 160.0, 1.0);
+L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Leaves, 4.0, 160.0, 1.0);
+[branch] if (Wear.b > 0.35)
+{
+	// Its edge broken by the litter's own height and at a hand's breadth, or it lies on the leaves like a cut-out.
+	float Moss = 0.25 * (Macro.SampleGrad(MacroSampler, P / 97.0 + 0.33, PX / 97.0, PY / 97.0).r - 0.48) + 0.3 * (M3 - 0.48) + 0.08 * (0.5 - L.C.a)
+		+ 0.6 * Macro.SampleGrad(MacroSampler, float2(P.x * 0.7 + P.y * 0.71, P.y * 0.7 - P.x * 0.71) / 1900.0 + 0.61,
+			float2(PX.x * 0.7 + PX.y * 0.71, PX.y * 0.7 - PX.x * 0.71) / 1900.0, float2(PY.x * 0.7 + PY.y * 0.71, PY.y * 0.7 - PY.x * 0.71) / 1900.0).r
+		+ 0.4 * Macro.SampleGrad(MacroSampler, P / 730.0 + 0.47, PX / 730.0, PY / 730.0).r;
+	L.Over(Colours, ColoursSampler, Relief, ReliefSampler, 0.95 * smoothstep(0.35, 0.7, Wear.b) * smoothstep(0.49, 0.59, Moss), 7.0, 200.0, 1.0);
+}
 L.C.rgb *= 1.0 + 1.3 * (Fine - 0.48) * Wear.b;
 
 float3 C = L.C.rgb * (0.86 + 0.28 * M64) * (0.92 + 0.16 * M3) * Wear.a;
@@ -332,11 +417,13 @@ C *= lerp(1.0, L.R.w, 0.35 * L.Near);
 float Damp = saturate(More.a * 1.7 - 0.7 * L.C.a);
 C *= lerp(1.0, 0.6, Damp);
 // It shines only where the earth lies open: under standing grass the sheen lay over the blades as a grey film against the sun.
-Damp *= smoothstep(0.25, 0.6, Wear.r);
+Damp *= smoothstep(0.25, 0.6, Bare);
 // The far woods' canopy between their painted trees.
-float Autumn = Macro.Sample(MacroSampler, P / 9000.0 + 0.83).r;
-float3 Canopy = lerp(CanopyTint * (0.75 + 0.5 * Fine), CanopyAutumn, saturate((Autumn - 0.58) * 6.0) * Fine);
-C = lerp(C, Canopy, Data.y);
+[branch] if (Data.y > 0.0)
+{
+	float Autumn = Macro.SampleGrad(MacroSampler, P / 9000.0 + 0.83, PX / 9000.0, PY / 9000.0).r;
+	C = lerp(C, lerp(CanopyTint * (0.75 + 0.5 * Fine), CanopyAutumn, saturate((Autumn - 0.58) * 6.0) * Fine), Data.y);
+}
 
 float2 N = (L.R.xy * 2.0 - 1.0) * L.Near * (1.0 - 0.6 * Damp);
 OutNormal = normalize(float3(VNormal.xy + N * VNormal.z, max(VNormal.z, 0.05)));
@@ -369,13 +456,17 @@ float M4 = Macro.Sample(MacroSampler, P / 420.0 + 0.71).r;
 float Region = Macro.Sample(MacroSampler, P / 2600.0 + 0.11).r * 14.0;
 FTiler L;
 L.Start(P, ddx(Eye.xy), ddy(Eye.xy), Region, Near);
+// Two places on the tile only where the one gives way to the other; here as below a read whose value may go unused stands behind a branch.
 float2 AUV = P / 230.0; float2 GX = L.DX / 230.0; float2 GY = L.DY / 230.0;
 float T = smoothstep(0.3, 0.7, L.Pick);
-float3 C = lerp(Asphalt.SampleGrad(AsphaltSampler, AUV + L.ShiftA, GX, GY).rgb, Asphalt.SampleGrad(AsphaltSampler, AUV + L.ShiftB, GX, GY).rgb, T);
-float2 N = 0;
+float3 C = 0; float2 N = 0;
+[branch] if (T < 1.0) { C = Asphalt.SampleGrad(AsphaltSampler, AUV + L.ShiftA, GX, GY).rgb; }
+[branch] if (T > 0.0) { C = lerp(C, Asphalt.SampleGrad(AsphaltSampler, AUV + L.ShiftB, GX, GY).rgb, T); }
 [branch] if (Near > 0.0)
 {
-	N = lerp(AsphaltRelief.SampleGrad(AsphaltReliefSampler, AUV + L.ShiftA, GX, GY).rg, AsphaltRelief.SampleGrad(AsphaltReliefSampler, AUV + L.ShiftB, GX, GY).rg, T) * 2.0 - 1.0;
+	[branch] if (T < 1.0) { N = AsphaltRelief.SampleGrad(AsphaltReliefSampler, AUV + L.ShiftA, GX, GY).rg; }
+	[branch] if (T > 0.0) { N = lerp(N, AsphaltRelief.SampleGrad(AsphaltReliefSampler, AUV + L.ShiftB, GX, GY).rg, T); }
+	N = N * 2.0 - 1.0;
 }
 
 // Where on the road this is: metres from its middle and along it, in from its edge, and from the mouth it meets.
@@ -385,16 +476,22 @@ float U = Lane.x; float V = Lane.y;
 float Edge = -Verge.x;
 float Half = bMain ? 3.25 : 2.75;
 // Where a track takes over, the tarmac breaks up over its last 3 to 4 m, in tongues with gravel between them.
-Edge = min(Edge, MainKerb.z > 0.003 ? 5.0 * (1.0 - MainKerb.z) - 0.25 - 3.9 * smoothstep(0.38, 0.6, Macro.Sample(MacroSampler, P / 1500.0 + 0.27).r) : 9.0);
+[branch] if (MainKerb.z > 0.003)
+{
+	Edge = min(Edge, 5.0 * (1.0 - MainKerb.z) - 0.25 - 3.9 * smoothstep(0.38, 0.6, Macro.SampleGrad(MacroSampler, P / 1500.0 + 0.27, L.DX / 1500.0, L.DY / 1500.0).r));
+}
+else { Edge = min(Edge, 9.0); }
 
 // Cracks, stains and tyre polish, read at two places along the road so their 13 m repeat never shows.
 float2 WUV = float2(U / (2.0 * Half) + 0.5, V / 13.0);
 float2 WUV2 = float2(1.0 - WUV.x, V / 11.7 + 0.37);
 float Other = smoothstep(0.44, 0.52, Macro.Sample(MacroSampler, float2(V / 61.0, bMain ? 0.31 : 0.67)).r);
-float4 W = lerp(Wear.Sample(WearSampler, WUV), Wear.Sample(WearSampler, WUV2), Other);
+float2 WX = ddx(WUV); float2 WY = ddy(WUV); float2 Turned = float2(-1.0, 13.0 / 11.7);
+float4 W = 0;
+[branch] if (Other < 1.0) { W = Wear.SampleGrad(WearSampler, WUV, WX, WY); }
+[branch] if (Other > 0.0) { W = lerp(W, Wear.SampleGrad(WearSampler, WUV2, WX * Turned, WY * Turned), Other); }
 float Soft = fwidth(U) * 0.75 + 0.004;
 float SoftV = fwidth(V) * 0.75 + 0.004;
-float Grain = Macro.Sample(MacroSampler, P / 61.0 + 0.41).r - 0.48;
 // The stains along the gutters in some lengths only: every few metres on both sides they read as a pattern.
 W.b *= 0.25 + 0.75 * smoothstep(0.48, 0.58, Macro.Sample(MacroSampler, float2(V / 83.0, U > 0.0 ? 0.23 : 0.59)).r);
 
@@ -402,6 +499,7 @@ W.b *= 0.25 + 0.75 * smoothstep(0.48, 0.58, Macro.Sample(MacroSampler, float2(V 
 // tarmac, darker or bleached, in a sealed joint with ragged edges.
 float Repaired = 0.0;
 float Joint = 0.0;
+float Grain = 0.0;
 {
 	float Row = bMain ? 3.0 : 41.0;
 	float4 Lie; float3 Roll; float I;
@@ -418,8 +516,13 @@ float Joint = 0.0;
 	Lie = float4((Roll.y - 0.5) * 4.6, (I + 0.15 + 0.7 * Roll.z) * 31.0, 0.35 + 0.55 * Roll.z, 0.4 + 1.1 * Roll.y);
 	float D3 = Roll.x < 0.42 ? max(abs(U - Lie.x) - Lie.z, abs(V - Lie.y) - Lie.w) : 9.0;
 	float Own = Roll.y > 0.6 ? 0.13 : -0.26;
-	float Rag = Grain * 0.14 + (M4 - 0.48) * 0.1;
 	float Aa = max(Soft, 0.012);
+	// The grain of the ragged edges, felt only close to one: a repair's here, or the road's own where it frays.
+	[branch] if (min(abs(D1), min(abs(D2), abs(D3))) < 0.16 + 2.0 * Aa || (Edge < 1.1 && Kerb < 0.95))
+	{
+		Grain = Macro.SampleGrad(MacroSampler, P / 61.0 + 0.41, L.DX / 61.0, L.DY / 61.0).r - 0.48;
+	}
+	float Rag = Grain * 0.14 + (M4 - 0.48) * 0.1;
 	float3 In = saturate(0.5 - (float3(D1, D2, D3) + Rag) / (2.0 * Aa));
 	Repaired = lerp(Own * In.z, In.x > In.y ? -0.2 : -0.16, max(In.x, In.y));
 	float Near3 = min(min(abs(D1 + Rag), abs(D2 + Rag)), abs(D3 + Rag));
@@ -496,11 +599,12 @@ N *= 1.0 - 0.8 * Metal;
 // Without a kerb the tarmac's edge breaks up into the gravel beside it, and in places a length of it has gone, half a metre deep.
 [branch] if (Edge < 1.1 && Kerb < 0.95)
 {
-	float4 GC; float4 GR;
-	L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 3.0, 100.0, GC, GR);
+	float4 GC;
+	float GT = L.ReadColour(Colours, ColoursSampler, 3.0, 100.0, GC);
+	float4 GR = L.ReadRelief(Relief, ReliefSampler, 3.0, 100.0, GT);
 	// Where a track takes over, as brown with trodden earth as the ground it runs into: clean, its square end showed.
 	GC.rgb *= lerp(1.0, float3(0.7, 0.61, 0.49), smoothstep(0.0, 0.25, MainKerb.z));
-	float Gone = 0.62 * smoothstep(0.56, 0.68, Macro.Sample(MacroSampler, float2(V / 57.0, U > 0.0 ? 0.13 : 0.77)).r);
+	float Gone = 0.62 * smoothstep(0.56, 0.68, Macro.SampleGrad(MacroSampler, float2(V / 57.0, U > 0.0 ? 0.13 : 0.77), float2(WX.y * 13.0 / 57.0, 0.0), float2(WY.y * 13.0 / 57.0, 0.0)).r);
 	float Fray = saturate(1.0 - (Edge - Gone + (M4 - 0.48) * 0.8 + Grain * 0.3) / 0.32) * (1.0 - Kerb);
 	float A = saturate((Fray * 2.0 - 1.0 + (GC.a - 0.5) * 0.9) * 2.0 + 0.5) * saturate(Fray * 6.0);
 	C = lerp(C, GC.rgb, A);
@@ -567,7 +671,7 @@ return lerp(C, float3(0.105, 0.09, 0.062), D * 0.72);
 		 * How far from the camera (cm, at scale 1) the cards of the near level alone have shrunk into their clumps, and how
 		 * far the far level takes over: a little later, so the change of level never shows.
 		 */
-		constexpr float ShortThinAt = 800.f;
+		constexpr float ShortThinAt = 600.f;
 		constexpr float RoughThinAt = 1100.f;
 		constexpr float TallThinAt = 1500.f;
 		constexpr float LevelAfter = 1.12f;
@@ -612,19 +716,31 @@ return lerp(C, float3(0.105, 0.09, 0.062), D * 0.72);
 			const FPin Root = Graph.Add(Graph.ObjectPosition(), Graph.LocalToWorldVector(Graph.Append(Graph.TexCoord(1), Graph.Scalar(0.f))));
 			const FPin Origin = Graph.Append(Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginX, 0.f), Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginY, 0.f));
 			// x whether the clump grows here, y how dry its turf is, z the light on it, w its own random number.
+			// The ground's shade at 64 m (x) and its mottling at 18 m (y), as the terrain's own code has them.
+			const TCHAR* const FromPainting = TEXT(R"(
+float2 Q = (Root.xy - Origin) / Size;
+[branch] if (min(min(Q.x, 1.0 - Q.x), min(Q.y, 1.0 - Q.y)) > 0.0) { return Painted.SampleLevel(PaintedSampler, Q, 0).rg; }
+)");
+			const FString SlowCode = FString(IronveilMapGround::bPaintedNoise ? FromPainting : TEXT("")) + TEXT(R"(
+return float2(Macro.SampleLevel(MacroSampler, Root.xy / 6400.0, 0).r, 0.5 * (Macro.SampleLevel(MacroSampler, Root.xy / 1800.0 + 0.53, 0).r
+	+ Macro.SampleLevel(MacroSampler, float2(Root.x * 0.8 - Root.y * 0.6, Root.x * 0.6 + Root.y * 0.8) / 4700.0 + 0.21, 0).r));
+)");
+			const FPin Slow = Graph.Custom(*SlowCode, { { TEXT("Root"), Root }, { TEXT("Origin"), Origin }, { TEXT("Size"), Graph.ScalarParameter(IronveilMapArt::TerrainDetailSize, 1.f) },
+				{ TEXT("Macro"), TexturePin(Graph, Shared.Macro) },
+				{ TEXT("Painted"), IronveilMapGround::bPaintedNoise ? TexturePin(Graph, Shared.NoMix, IronveilMapGround::TerrainGroundNoise) : TexturePin(Graph, Shared.Macro) } }, 2);
 			const FPin Place = Graph.Custom(TEXT(R"(
 float2 Q = (Root.xy - Origin) / Size;
 float4 Wear = Detail.SampleLevel(DetailSampler, Q, 0);
 float4 More = Mix.SampleLevel(MixSampler, Q, 0);
-float M18 = 0.5 * (Macro.SampleLevel(MacroSampler, Root.xy / 1800.0 + 0.53, 0).r + Macro.SampleLevel(MacroSampler, float2(Root.x * 0.8 - Root.y * 0.6, Root.x * 0.6 + Root.y * 0.8) / 4700.0 + 0.21, 0).r);
+float M18 = Slow.y;
 float M3 = Macro.SampleLevel(MacroSampler, Root.xy / 310.0 + 0.19, 0).r;
 float Rand = frac(Own + Instance * 7.31);
-float Bare = max(max(smoothstep(0.3, 0.6, Wear.r), 0.92 * smoothstep(0.3, 0.6, Wear.g)), max(smoothstep(0.25, 0.5, More.r), 0.85 * Wear.b));
+float Bare = max(max(smoothstep(0.45, 0.72, Wear.r), 0.92 * smoothstep(0.3, 0.6, Wear.g)), max(smoothstep(0.25, 0.5, More.r), 0.85 * Wear.b));
 float Grows = 1.0 - BareKill * step(frac(Rand * 3.7 + 0.13), Bare);
 // As the turf under it, but every clump a little its own way: green ones stand among the straw.
 float Dry = smoothstep(0.25, 0.75, saturate(More.g + (M18 - 0.48) * 2.4 + (M3 - 0.48) * 1.5 - 0.45 * smoothstep(0.02, 0.12, Wear.b) + (frac(Rand * 9.7) - 0.5) * 0.5));
-return float4(Grows, Dry, Wear.a * (0.86 + 0.28 * Macro.SampleLevel(MacroSampler, Root.xy / 6400.0, 0).r), Rand);
-)"), { { TEXT("Root"), Root }, { TEXT("Origin"), Origin }, { TEXT("Size"), Graph.ScalarParameter(IronveilMapArt::TerrainDetailSize, 1.f) },
+return float4(Grows, Dry, Wear.a * (0.86 + 0.28 * Slow.x), Rand);
+)"), { { TEXT("Root"), Root }, { TEXT("Slow"), Slow }, { TEXT("Origin"), Origin }, { TEXT("Size"), Graph.ScalarParameter(IronveilMapArt::TerrainDetailSize, 1.f) },
 				{ TEXT("Own"), FPin{ Vertex.Expression, 1 } }, { TEXT("Instance"), Graph.PerInstanceRandom() }, { TEXT("BareKill"), Graph.ScalarParameter(BareKillName, 0.f) },
 				{ TEXT("Detail"), TexturePin(Graph, Shared.NoDetail, IronveilMapArt::TerrainGroundDetail) }, { TEXT("Mix"), TexturePin(Graph, Shared.NoMix, IronveilMapGround::TerrainGroundMix) },
 				{ TEXT("Macro"), TexturePin(Graph, Shared.Macro) } }, 4);
@@ -717,6 +833,10 @@ return lerp(Blade, Turf * Each, Far * lerp(0.75, 0.3, saturate(Up * 1.4))) * ler
 			{
 				Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapArt::TerrainGroundDetail), Detail);
 				Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapGround::TerrainGroundMix), Mix);
+				if (UTexture2D* const Noise = IronveilMapGround::bPaintedNoise ? LoadSaved<UTexture2D>(NoiseTexture) : nullptr)
+				{
+					Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapGround::TerrainGroundNoise), Noise);
+				}
 			}
 			Instance->PostEditChange();
 			if (!IronveilEditorAssets::SaveAsset(Instance))
@@ -1061,7 +1181,7 @@ UMaterialInterface* IronveilMapGround::BuildTerrainMaterial(UTexture2D* Macro, U
 	FIronveilMaterialGraph Graph(*Material);
 	const FIronveilMaterialPin Vertex = Graph.VertexColor();
 	const FIronveilMaterialPin Origin = Graph.Append(Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginX, 0.f), Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginY, 0.f));
-	const FString Code = FString(TilerCode) + TerrainCode;
+	const FString Code = FString(TilerCode) + TerrainMakeup + (bPaintedNoise ? TerrainNoisePainted : TerrainNoiseRead) + TerrainLayers;
 	const FIronveilMaterialPin Out = Graph.Custom(*Code, {
 		{ TEXT("World"), Graph.WorldPosition() }, { TEXT("Eye"), Graph.CameraRelativePosition() }, { TEXT("VNormal"), Graph.VertexNormal() },
 		{ TEXT("Vertex"), Vertex }, { TEXT("Field"), FIronveilMaterialPin{ Vertex.Expression, 4 } }, { TEXT("Data"), Graph.TexCoord(1) },
@@ -1069,7 +1189,9 @@ UMaterialInterface* IronveilMapGround::BuildTerrainMaterial(UTexture2D* Macro, U
 		// The far woods from the hamlet: conifers in shade, and autumn crowns in patches (linear).
 		{ TEXT("CanopyTint"), Graph.Color(FLinearColor(0.018f, 0.032f, 0.018f)) }, { TEXT("CanopyAutumn"), Graph.Color(FLinearColor(0.16f, 0.055f, 0.012f)) },
 		{ TEXT("Colours"), TexturePin(Graph, Shared.Colours) }, { TEXT("Relief"), TexturePin(Graph, Shared.Relief) }, { TEXT("Macro"), TexturePin(Graph, Macro) },
-		{ TEXT("Detail"), TexturePin(Graph, NoDetail, IronveilMapArt::TerrainGroundDetail) }, { TEXT("Mix"), TexturePin(Graph, Shared.NoMix, TerrainGroundMix) } },
+		{ TEXT("Detail"), TexturePin(Graph, NoDetail, IronveilMapArt::TerrainGroundDetail) }, { TEXT("Mix"), TexturePin(Graph, Shared.NoMix, TerrainGroundMix) },
+		// Without the painted noise the code reads nothing of it, and the pin only stands for the macro texture again.
+		{ TEXT("Painted"), bPaintedNoise ? TexturePin(Graph, Shared.NoMix, TerrainGroundNoise) : TexturePin(Graph, Macro) } },
 		3, { { TEXT("OutNormal"), 3 }, { TEXT("OutRough"), 1 } });
 	Graph.Output(Out, MP_BaseColor);
 	Graph.Output({ Out.Expression, 1 }, MP_Normal);
@@ -1077,6 +1199,61 @@ UMaterialInterface* IronveilMapGround::BuildTerrainMaterial(UTexture2D* Macro, U
 	// Next to none: blades and crumbs hide their own glints, and toward a low sun a sheen bleached the whole field (2026-12-24).
 	Graph.Output(Graph.Scalar(0.05f), MP_Specular);
 	return IronveilMapMaterials::Finish(Material, Graph);
+}
+
+UTexture2D* IronveilMapGround::PaintNoise(const FBox2D& Area)
+{
+	using namespace IronveilMapGroundDetail;
+	UTexture2D* const Macro = Textures().Macro;
+	FImage Tile;
+	if (!Macro || !Macro->Source.IsValid() || !Macro->Source.GetMipImage(Tile, 0) || Tile.SizeX <= 0 || Tile.SizeX != Tile.SizeY)
+	{
+		return nullptr;
+	}
+	if (Tile.Format != ERawImageFormat::BGRA8)
+	{
+		Tile.ChangeFormat(ERawImageFormat::BGRA8, Tile.GammaSpace);
+	}
+	const TArrayView64<const FColor> Texels = Tile.AsBGRA8();
+	const int32 Cells = static_cast<int32>(Tile.SizeX);
+	// As the graphics card reads the tile: evenly between its texels, and laid over and over.
+	auto Read = [&Texels, Cells](const FVector2D& UV)
+	{
+		const double X = UV.X * Cells - 0.5;
+		const double Y = UV.Y * Cells - 0.5;
+		const int32 Left = FMath::FloorToInt32(X);
+		const int32 Top = FMath::FloorToInt32(Y);
+		auto At = [&Texels, Cells](int32 Column, int32 Row)
+		{
+			return Texels[static_cast<int64>((Row % Cells + Cells) % Cells) * Cells + (Column % Cells + Cells) % Cells].R / 255.0;
+		};
+		return static_cast<float>(FMath::BiLerp(At(Left, Top), At(Left + 1, Top), At(Left, Top + 1), At(Left + 1, Top + 1), X - Left, Y - Top));
+	};
+	// As fine as the ground's own two textures, about 15 cm a texel.
+	constexpr int32 Size = 2048;
+	const FVector2D Origin = FIronveilMapGeography::MapToWorld2D(Area.Min);
+	const double Step = Area.GetSize().GetMax() * 100.0 / Size;
+	FImage Image;
+	Image.Init(Size, Size, ERawImageFormat::BGRA8, EGammaSpace::Linear);
+	const TArrayView64<FColor> Out = Image.AsBGRA8();
+	// Column U runs along world X and row V along world Y, as in the ground's other textures.
+	ParallelFor(Size, [&](int32 V)
+	{
+		for (int32 U = 0; U < Size; ++U)
+		{
+			const FVector2D P = Origin + FVector2D(U + 0.5, V + 0.5) * Step;
+			const float Mottling = 0.5f * (Read(P / 1800.0 + FVector2D(0.53, 0.53)) + Read(FVector2D(P.X * 0.8 - P.Y * 0.6, P.X * 0.6 + P.Y * 0.8) / 4700.0 + FVector2D(0.21, 0.21)));
+			Out[static_cast<int64>(V) * Size + U] = FLinearColor(Read(P / 6400.0), Mottling, Read(P / 1300.0 + FVector2D(0.29, 0.29)), Read(P / 3000.0 + FVector2D(0.11, 0.11))).ToFColor(false);
+		}
+	});
+	return SingleTexture(NoiseTexture, &Image, [](UTexture2D& Texture)
+	{
+		Texture.SRGB = false;
+		// Four numbers with nothing to do with one another, which only BC7 keeps apart.
+		Texture.CompressionSettings = TC_BC7;
+		Texture.AddressX = TA_Clamp;
+		Texture.AddressY = TA_Clamp;
+	});
 }
 
 bool IronveilMapGround::BuildCover(TArray<UStaticMesh*>& OutMeshes)
@@ -1113,52 +1290,6 @@ bool IronveilMapGround::BuildCover(TArray<UStaticMesh*>& OutMeshes)
 	return !OutMeshes.Contains(nullptr);
 }
 
-UStaticMesh* IronveilMapGround::BuildStraw()
-{
-	using namespace IronveilMapGroundDetail;
-	FIronveilMeshBuilder Mesh;
-	TallClump(Mesh, 4106, 8, 1.3f, 20.f, true);
-	FIronveilMeshBuilder Far;
-	TallClump(Far, 4106, 8, 1.3f, 20.f, true, true);
-	return SavePlant(TEXT("SM_SL_Straw"), Mesh, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Straw"), { { FadeEndName, 4800.f }, { VanishFromName, 0.75f }, { FromCameraName, 1.f }, { ThinAtName, TallThinAt } }), &Far, ScreenSizeAt(Mesh, TallThinAt * LevelAfter));
-}
-
-UStaticMesh* IronveilMapGround::BuildWheat()
-{
-	using namespace IronveilMapGroundDetail;
-	FRandomStream Random(4107);
-	FIronveilMeshBuilder Near;
-	FIronveilMeshBuilder Far;
-	// Past 60 m, one card as wide as the two.
-	FIronveilMeshBuilder Farthest;
-	FTuft Clump;
-	Clump.Root = FVector2f::ZeroVector;
-	Clump.Random = 0.4f;
-	Clump.Sway = 0.8f;
-	for (int32 Card = 0; Card < 4; ++Card)
-	{
-		const float Out = Card * 1.62f + Random.FRandRange(-0.3f, 0.3f);
-		const FVector3f Base(FMath::Cos(Out) * 9.f, FMath::Sin(Out) * 9.f, 0.f);
-		const float Scale = Random.FRandRange(0.86f, 1.04f);
-		const float Lean = Random.FRandRange(1.f, 9.f);
-		StandingCard(Near, SheetCell(ERow::Crop, Card % 3 == 2 ? 2 : Card % 2), Clump, Base, Out, Scale, Lean, 9.f, 2, 1.2f);
-		if (Card < 2)
-		{
-			StandingCard(Far, SheetCell(ERow::Crop, Card), Clump, Base, Out, Scale, Lean, 9.f, 1, 1.35f);
-		}
-		if (Card == 0)
-		{
-			StandingCard(Farthest, SheetCell(ERow::Crop, Card), Clump, Base * 0.3f, Out + 0.8f, Scale, Lean, 9.f, 1, 2.1f);
-		}
-	}
-	// The ears from above, just under the cards' tips: a field seen from the air is ears, not edges of cards.
-	LyingCard(Near, SheetCell(ERow::Flat, 2), Clump, FVector3f(4.f, -3.f, 76.f), 0.7f, 1.15f, 10.f, 0.95f);
-	LyingCard(Near, SheetCell(ERow::Flat, 3), Clump, FVector3f(-6.f, 5.f, 86.f), 2.6f, 1.05f, -9.f, 0.95f);
-	LyingCard(Far, SheetCell(ERow::Flat, 4), Clump, FVector3f(0.f, 0.f, 80.f), 1.3f, 1.3f, 6.f, 0.95f);
-	LyingCard(Farthest, SheetCell(ERow::Flat, 4), Clump, FVector3f(0.f, 0.f, 80.f), 1.3f, 1.3f, 6.f, 0.95f);
-	return SavePlant(TEXT("SM_SL_Wheat"), Near, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Wheat"), { { FadeEndName, 31800.f }, { VanishFromName, 0.94f }, { FromCameraName, 1.f } }), &Far, 0.08f, &Farthest, ScreenSizeAt(Near, 6000.f));
-}
-
 UStaticMesh* IronveilMapGround::BuildGreens()
 {
 	using namespace IronveilMapGroundDetail;
@@ -1189,74 +1320,10 @@ UStaticMesh* IronveilMapGround::BuildGreens()
 			StandingCard(Farthest, Cell, Clump, FVector3f::ZeroVector, Turn, Scale, 12.f, 0.f, 1, 1.35f);
 		}
 	}
-	return SavePlant(TEXT("SM_SL_Greens"), Near, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Greens"), { { FadeEndName, 10800.f }, { VanishFromName, 0.8f }, { FromCameraName, 1.f } }, nullptr, nullptr, FLinearColor(0.72f, 1.3f, 0.86f)),
+	return SavePlant(TEXT("SM_SL_Greens"), Near, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Greens"), { { FadeEndName, 10800.f }, { VanishFromName, 0.8f }, { FromCameraName, 1.f } }, nullptr, nullptr,
+		// The dull olive of leaves past their picking: greener, a row of them glowed beside the autumn turf (2026-12-25).
+		FLinearColor(0.72f, 0.85f, 0.55f)),
 		&Far, ScreenSizeAt(Near, 1200.f), &Farthest, ScreenSizeAt(Near, 3500.f));
-}
-
-UStaticMesh* IronveilMapGround::BuildReeds()
-{
-	using namespace IronveilMapGroundDetail;
-	FRandomStream Random(4111);
-	FIronveilMeshBuilder Near;
-	FIronveilMeshBuilder Far;
-	FIronveilMeshBuilder Farthest;
-	FTuft Clump;
-	Clump.Root = FVector2f::ZeroVector;
-	Clump.Random = 0.4f;
-	Clump.Sway = 1.f;
-	// Seed heads over dead stalks: 1.1 to 1.45 m, thinner and taller than the wheat.
-	const FCell Cells[] = { SheetCell(ERow::Tall, 6), SheetCell(ERow::Crop, 4), SheetCell(ERow::Tall, 5), SheetCell(ERow::Tall, 7), SheetCell(ERow::Crop, 5) };
-	for (int32 Card = 0; Card < 5; ++Card)
-	{
-		const float Out = Card * 2.39996f + Random.FRandRange(-0.3f, 0.3f);
-		const FVector3f Base(FMath::Cos(Out) * 13.f, FMath::Sin(Out) * 13.f, 0.f);
-		const float Scale = Random.FRandRange(1.3f, 1.62f);
-		const float Lean = Random.FRandRange(1.f, 8.f);
-		const float Curve = Random.FRandRange(6.f, 16.f);
-		StandingCard(Near, Cells[Card], Clump, Base, Out, Scale, Lean, Curve, 2, 0.95f);
-		if (Card == 0 || Card == 2)
-		{
-			StandingCard(Far, Cells[Card], Clump, Base * 0.5f, Out, Scale, Lean, Curve, 1, 1.35f);
-		}
-		if (Card == 0)
-		{
-			StandingCard(Farthest, Cells[Card], Clump, FVector3f::ZeroVector, Out + 0.8f, Scale, Lean, Curve, 1, 1.9f);
-		}
-	}
-	return SavePlant(TEXT("SM_SL_Reeds"), Near, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Reeds"), { { FadeEndName, 31800.f }, { VanishFromName, 0.94f }, { FromCameraName, 1.f } }, nullptr, nullptr, FLinearColor(1.16f, 0.98f, 0.8f)),
-		&Far, ScreenSizeAt(Near, 1600.f), &Farthest, ScreenSizeAt(Near, 5500.f));
-}
-
-UStaticMesh* IronveilMapGround::BuildStubble()
-{
-	using namespace IronveilMapGroundDetail;
-	FRandomStream Random(4108);
-	FIronveilMeshBuilder Mesh;
-	FIronveilMeshBuilder Far;
-	int32 Number = 0;
-	for (int32 Row = 0; Row < 2; ++Row)
-	{
-		// Three tufts to a row, each its own height and a little out of line, the row slid along so no two patches end together.
-		const float Slide = Random.FRandRange(-24.f, 24.f);
-		for (int32 Tuft = 0; Tuft < 3; ++Tuft, ++Number)
-		{
-			FTuft Clump;
-			Clump.Root = FVector2f((Tuft - 1) * 36.f + Slide + Random.FRandRange(-9.f, 9.f), (Row - 0.5f) * 32.f + Random.FRandRange(-4.f, 4.f));
-			Clump.Random = ((Number * 5) % 6 + 0.5f) / 6.f;
-			Clump.Sway = 0.f;
-			const FVector3f Base(Clump.Root.X, Clump.Root.Y, -1.f);
-			const float Scale = Random.FRandRange(0.6f, 1.05f);
-			const float Yaw = UE_HALF_PI + Random.FRandRange(-0.35f, 0.35f);
-			const float Lean = Random.FRandRange(-8.f, 8.f);
-			const float Cross = Yaw + UE_HALF_PI + Random.FRandRange(-0.5f, 0.5f);
-			StandingCard(Mesh, SheetCell(ERow::Stubble, Number), Clump, Base, Yaw, Scale, Lean, 0.f, 1);
-			StandingCard(Far, SheetCell(ERow::Stubble, Number), Clump, Base, Yaw, Scale, Lean, 0.f, 1, 1.25f);
-			Clump.bNear = true;
-			StandingCard(Mesh, SheetCell(ERow::Stubble, (Number + 3) % 8), Clump, Base, Cross, Scale * 0.9f, -Lean, 0.f, 1, 0.75f);
-		}
-	}
-	return SavePlant(TEXT("SM_SL_Stubble"), Mesh, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Stubble"), { { FadeEndName, 3600.f }, { VanishFromName, 0.45f }, { FromCameraName, 1.f }, { ThinAtName, RoughThinAt } }), &Far,
-		ScreenSizeAt(Mesh, RoughThinAt * LevelAfter));
 }
 
 void IronveilMapGround::BakeCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover)
@@ -1305,17 +1372,23 @@ void IronveilMapGround::BakeCover(const FIronveilMapKit& Kit, const TArray<UStat
 			const double Wood = Step(2.5, 5.5, static_cast<double>(Kit.TreesWithin(P, 9.0)));
 			const double Mown = 1.0 - Step(0.05, 0.3, Rough);
 			const double OffRoad = bVerge ? FMath::Min(Step(1.0, 2.0, Verge.Tarmac), Step(1.5, 2.2, Verge.Track + 4.0 * (1.0 - Verge.Trace))) : 1.0;
+			// Long and rough grass only where the map puts it (FlatTallAt: at the feet of walls, fences and hedges and in the ditches).
+			// Dry and damp ground out in the open carried it too and is left to its own colour now: long grass covered a fifth of the
+			// land, and only the crops cost a phone more (2026-12-25). The short grass stays as thin there as it was among it.
+			const double Open = Turf * OffTrunk * (1.0 - Wood) * (1.0 - Litter) * (1.0 - Mown) * OffRoad;
 			const double Broken = Step(0.3, 0.6, 0.65 * Noise(P / 4.3, 401) + 0.35 * Noise(P / 1.7, 402));
-			const double Tall = Turf * OffTrunk * (1.0 - Wood) * (1.0 - Litter) * (1.0 - Mown) * OffRoad
-				* FMath::Max3(0.85 * Geography.FlatTallAt(P), 0.9 * Step(0.62, 0.9, Rough) * Broken, 0.75 * Step(0.25, 0.5, Mix.A) * Broken);
-			const double Short = Turf * OffTrunk * (1.0 - 0.8 * Litter) * (1.0 - 0.55 * Wood) * (0.65 + 0.35 * Step(0.25, 0.55, Noise(P / 3.1, 403))) * (1.0 - 0.55 * Tall) * (1.0 - 0.3 * Mown);
-			const double Verges = bVerge ? Step(0.6, 1.1, Verge.Tarmac) * (1.0 - Step(1.8, 3.2, Verge.Tarmac)) : 0.0;
-			const double Weeds = Turf * OffTrunk * (1.0 - 0.8 * Mown) * (1.0 - 0.5 * Litter)
-				* FMath::Clamp(0.1 + 0.8 * Step(0.55, 0.72, Noise(P / 5.2, 404)) + 0.5 * Geography.FlatTallAt(P) + 0.5 * Verges, 0.0, 1.0);
-			// Leaves lie thick under a broadleaf's crown and are blown a few metres past it; a fir and a pine drop none.
+			const double Tall = 0.85 * Geography.FlatTallAt(P) * Open;
+			const double Rank = Open * Broken * FMath::Max(0.9 * Step(0.62, 0.9, Rough), 0.75 * Step(0.25, 0.5, Mix.A));
+			const double Short = Turf * OffTrunk * (1.0 - 0.8 * Litter) * (1.0 - 0.55 * Wood) * (0.65 + 0.35 * Step(0.25, 0.55, Noise(P / 3.1, 403))) * (1.0 - 0.55 * FMath::Max(Tall, Rank)) * (1.0 - 0.3 * Mown);
+			// Weeds in clumps with the long grass and at the woods' edges; none out in the open fields, nor by the roads and the
+			// paths, where their broad flat leaves lay like cut-outs (gate 3, 2026-12-24).
+			const double Weeds = Turf * OffTrunk * (1.0 - 0.8 * Mown) * (1.0 - 0.5 * Litter) * Step(4.0, 7.0, Geography.RoadDistance(P)) * (1.0 - Step(0.05, 0.2, Weights.R))
+				* FMath::Clamp(0.35 * Geography.FlatTallAt(P) + Wood * (1.0 - Wood) * Step(0.5, 0.65, Noise(P / 5.2, 404)), 0.0, 1.0);
+			// Leaves lie under a broadleaf's crown and are blown a few metres past it; a fir and a pine drop none. None out
+			// on the open grass, where they looked like confetti (gate 3, 2026-12-24).
 			const bool bSheds = Crown > 0.0 && !IronveilMapConifers::IsConifer(Overhead);
-			const double UnderCrown = bSheds ? 0.85 * (1.0 - Step(0.4 * Crown, Crown + 5.0, Trunk)) : 0.0;
-			const double Leaves = OffTrunk * (1.0 - 0.6 * Mix.B) * FMath::Max3(0.95 * Litter, UnderCrown, 0.3 * Step(0.6, 0.75, Noise(P / 6.0, 405)));
+			const double UnderCrown = bSheds ? 0.65 * (1.0 - Step(0.4 * Crown, Crown + 5.0, Trunk)) : 0.0;
+			const double Leaves = OffTrunk * (1.0 - 0.6 * Mix.B) * FMath::Max(0.48 * Litter, UnderCrown);
 			Out = FColor(Byte(Short), Byte(Tall), Byte(Weeds), Byte(Leaves));
 		}
 	});
@@ -1357,7 +1430,9 @@ void IronveilMapGround::BakeCover(const FIronveilMapKit& Kit, const TArray<UStat
 		Kind.Mesh = Meshes[Index];
 		Kind.Look = GrassInstance(FString::Printf(TEXT("/Game/Maps/Slice/MI_Brackenford_Grass%s"), Spec.Name),
 			{ { FromCameraName, 0.f }, { FadeEndName, Spec.Distance }, { VanishFromName, 0.6f }, { BareKillName, Spec.BareKill }, { BlendName, Spec.Channel == 0 ? 1.f : 0.f }, { RootTintName, Spec.Channel == 3 ? 0.f : (Spec.Channel == 1 ? 0.75f : (Spec.Channel == 2 ? 0.12f : 1.f)) }, { ThinAtName, Spec.ThinAt }, { FName(IronveilMapArt::TerrainDetailOriginX), static_cast<float>(Origin.X) },
-				{ FName(IronveilMapArt::TerrainDetailOriginY), static_cast<float>(Origin.Y) }, { FName(IronveilMapArt::TerrainDetailSize), static_cast<float>(Playable.GetSize().GetMax() * 100.0) } }, Detail, Mix);
+				{ FName(IronveilMapArt::TerrainDetailOriginY), static_cast<float>(Origin.Y) }, { FName(IronveilMapArt::TerrainDetailSize), static_cast<float>(Playable.GetSize().GetMax() * 100.0) } }, Detail, Mix,
+			// The fallen leaves browner than the sheet's orange.
+			Spec.Channel == 3 ? FLinearColor(0.62f, 0.78f, 1.1f) : FLinearColor::White);
 		Kind.Density = Spec.Density;
 		Kind.MinScale = Spec.MinScale;
 		Kind.MaxScale = Spec.MaxScale;

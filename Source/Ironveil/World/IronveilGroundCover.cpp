@@ -67,9 +67,9 @@ namespace
 	constexpr float FadeStartFraction = 0.65f;
 	/**
 	 * Clumps are culled on the GPU past the radius plus this (cm), measured from the camera: farther than the camera is
-	 * from the player, so a culled clump has always already shrunk away.
+	 * from the player, so a culled clump has always already shrunk away (2.6 m, and 4 m over the dead).
 	 */
-	constexpr float CullMargin = 1000.f;
+	constexpr float CullMargin = 500.f;
 	/** Clumps sit this far into the ground, so no edge floats over a slope. */
 	constexpr float GroundSink = 4.f;
 	/** Below this amount a channel grows nothing. */

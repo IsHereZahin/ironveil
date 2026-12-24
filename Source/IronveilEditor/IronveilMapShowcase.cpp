@@ -115,13 +115,12 @@ namespace IronveilMapShowcaseDetail
 			const TCHAR* Name;
 		};
 		const FPlant Plants[] = {
-			{ EMapMesh::TreeRain, TEXT("Great spreading tree") }, { EMapMesh::TreeRain2, TEXT("Spreading tree") }, { EMapMesh::Banyan, TEXT("Giant spreading tree") },
-			{ EMapMesh::TreeBroad, TEXT("Upright tree") }, { EMapMesh::TreeBroad2, TEXT("Young upright tree") }, { EMapMesh::Pine, TEXT("Pine") },
-			{ EMapMesh::TreeBroad3, TEXT("Slim pale tree") }, { EMapMesh::TreeColumn2, TEXT("Small bushy tree") }, { EMapMesh::Mangrove, TEXT("Mangrove") },
+			{ EMapMesh::TreeRain, TEXT("Great spreading tree") }, { EMapMesh::Banyan, TEXT("Giant spreading tree") },
+			{ EMapMesh::TreeBroad, TEXT("Upright tree") }, { EMapMesh::Pine, TEXT("Pine") },
+			{ EMapMesh::Birch2, TEXT("Slim pale tree") }, { EMapMesh::Thorn2, TEXT("Small bushy tree") }, { EMapMesh::Mangrove, TEXT("Mangrove") },
 			{ EMapMesh::Mangrove2, TEXT("Two-stemmed mangrove") }, { EMapMesh::Fir, TEXT("Fir") }, { EMapMesh::TallPine, TEXT("Tall pine") },
 			{ EMapMesh::Snag, TEXT("Dead snag") }, { EMapMesh::Bush, TEXT("Low shrub") }, { EMapMesh::Bush2, TEXT("Tall shrub") },
-			{ EMapMesh::TreeBroad4, TEXT("Red maple") }, { EMapMesh::Birch2, TEXT("Second birch") }, { EMapMesh::Thorn2, TEXT("Second thorn tree") },
-			{ EMapMesh::TreeBroad5, TEXT("Old ash") }, { EMapMesh::OldAsh2, TEXT("Second old ash") }, { EMapMesh::Bramble, TEXT("Thorn bush") },
+			{ EMapMesh::TreeBroad4, TEXT("Red maple") }, { EMapMesh::OldAsh2, TEXT("Old ash") }, { EMapMesh::Bramble, TEXT("Thorn bush") },
 			{ EMapMesh::MoundRust, TEXT("Low shrub in rust") }, { EMapMesh::VaseRust, TEXT("Tall shrub in rust") }, { EMapMesh::BrambleRust, TEXT("Thorn bush in rust") },
 			{ EMapMesh::BareBush, TEXT("Bare bush") }, { EMapMesh::LowBramble, TEXT("Low bramble") },
 		};

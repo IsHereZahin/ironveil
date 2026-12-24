@@ -29,6 +29,8 @@ namespace IronveilMapRuinDetail
 	constexpr int32 PierFrom = 38;
 	constexpr int32 PierHinge = 7;
 	constexpr float PierLean = 4.5f;
+	/** Where the fallen purlin lies on that pier (cm along the arm). */
+	constexpr float PurlinAt = 482.f;
 
 	/** How high an arm broke off (cm), by how far from the corner: in runs and sudden drops, never one even slope. */
 	float BreakAt(bool bLong, float Along)
@@ -47,6 +49,16 @@ namespace IronveilMapRuinDetail
 		}
 		return Falls.Last().Y;
 	}
+
+	/** A stretch of whole courses, laid as one box. */
+	struct FLaid
+	{
+		int32 Leaves = 3;
+		int32 From = 0;
+		int32 To = 0;
+		int32 Low = 0;
+		int32 High = 0;
+	};
 
 	/** One arm: how many courses still stand at each half brick along it, in its outer leaf and in its inner one. */
 	struct FArm
@@ -101,6 +113,26 @@ namespace IronveilMapRuinDetail
 				}
 			}
 		}
+		/** Brings each half brick down to the height the courses laid there reach: what lies on the wall, coats it or stops a player goes by that. */
+		void Settle(const TArray<FLaid>& Laid)
+		{
+			for (int32& Stands : Outer)
+			{
+				Stands = 0;
+			}
+			for (int32& Stands : Inner)
+			{
+				Stands = 0;
+			}
+			for (const FLaid& One : Laid)
+			{
+				for (int32 Cell = One.From; Cell < One.To; ++Cell)
+				{
+					Outer[Cell] = One.Leaves & 1 ? FMath::Max(Outer[Cell], One.High) : Outer[Cell];
+					Inner[Cell] = One.Leaves & 2 ? FMath::Max(Inner[Cell], One.High) : Inner[Cell];
+				}
+			}
+		}
 		int32 Num() const { return Outer.Num(); }
 		int32 Top(int32 Cell) const { return FMath::Max(Outer[Cell], Inner[Cell]); }
 		bool Opened(int32 Cell, int32 Level) const
@@ -122,30 +154,26 @@ namespace IronveilMapRuinDetail
 		FVector Size(float Along, float Across, float High) const { return bLong ? FVector(Along, Across, High) : FVector(Across, Along, High); }
 	};
 
-	/** A stretch of whole courses, laid as one box. */
-	struct FLaid
-	{
-		int32 Leaves = 3;
-		int32 From = 0;
-		int32 To = 0;
-		int32 Low = 0;
-		int32 High = 0;
-	};
-
 	/**
 	 * The arm's courses. Where one stops short it stops at a joint, and the joints of every other course lie half a brick
-	 * along, so a break is toothed as bonded brickwork parts. The window's sides stay plumb.
+	 * along, so a break is toothed as bonded brickwork parts. The window's sides stay plumb. A stretch with less than half
+	 * its length borne from under it has fallen, and whatever stood on it.
 	 */
 	TArray<FLaid> CoursesOf(const FArm& Arm)
 	{
 		TArray<FLaid> Laid;
+		/** The leaves lying at each half brick in the course below, and in this one. */
+		TArray<int32> Below;
+		TArray<int32> Lies;
+		Below.Init(3, Arm.Num());
 		int32 Highest = 0;
 		for (int32 Cell = Arm.First; Cell < Arm.Num(); ++Cell)
 		{
 			Highest = FMath::Max(Highest, Arm.Top(Cell));
 		}
-		for (int32 Level = 0; Level < Highest; ++Level)
+		for (int32 Level = 0; Level < Highest; ++Level, Below = Lies)
 		{
+			Lies.Init(0, Arm.Num());
 			for (int32 Cell = Arm.First; Cell < Arm.Num();)
 			{
 				const int32 Leaves = Arm.Leaves(Cell, Level);
@@ -163,9 +191,19 @@ namespace IronveilMapRuinDetail
 				auto Broken = [&](int32 Next, int32 Edge) { return Next >= Arm.First && Arm.Leaves(Next, Level) == 0 && !Arm.Opened(Next, Level) && (Edge + Level) % 2 != 0; };
 				From += Broken(From - 1, From) ? 1 : 0;
 				To -= Broken(To, To) ? 1 : 0;
-				if (To <= From)
+				int32 Borne = 0;
+				for (int32 Each = From; Each < To; ++Each)
+				{
+					// On the course below, or on the window's lintel.
+					Borne += ((Below[Each] & Leaves) != 0 || (Level == OverHead && Arm.Opened(Each, Level - 1))) ? 1 : 0;
+				}
+				if (To <= From || Borne * 2 < To - From)
 				{
 					continue;
+				}
+				for (int32 Each = From; Each < To; ++Each)
+				{
+					Lies[Each] = Leaves;
 				}
 				// Never through the leaning pier's hinge, over which it tips.
 				const bool bHinge = Arm.bLong && Level == PierHinge;
@@ -223,6 +261,9 @@ namespace IronveilMapRuinDetail
 	void AddRender(FIronveilMeshBuilder& Mesh, const FArm& Arm, float Step, bool bEdge)
 	{
 		constexpr float Coat = 1.8f;
+		// Rain gets in behind it at its edges, and the dirt stays: darkest at the break, gone a hand's breadth in; less on
+		// wider squares, where it would run further.
+		const float Rim = FMath::Min(0.3f, 2.25f / Step);
 		const FVector3f Out(Arm.Place(0.f, 1.f, 0.f));
 		const int32 Across = FMath::CeilToInt((Arm.bLong ? 330.f : 300.f) / Step);
 		const int32 High = FMath::CeilToInt(222.f / Step);
@@ -268,9 +309,9 @@ namespace IronveilMapRuinDetail
 				TArray<int32, TInlineAllocator<8>> Points;
 				for (const FVector2f& Point : Outline)
 				{
-					// Years of rain in it, most where it lies open at its edges.
+					// Years of rain in it.
 					const float Soiled = 0.5f + 0.5f * FMath::PerlinNoise2D(FVector2D(Point.X / 47.0 + 29.0, Point.Y / 61.0)) + 0.3f * FMath::PerlinNoise2D(FVector2D(Point.X / 17.0, Point.Y / 23.0 + 5.0));
-					Points.Add(Vertex(Point, Coat, Out, FMath::Clamp(0.7f - 0.24f * Soiled - 0.12f * FMath::Exp(-FMath::Max(RenderAt(Arm, Point.X, Point.Y), 0.f) / 8.f), 0.32f, 0.72f)));
+					Points.Add(Vertex(Point, Coat, Out, FMath::Clamp(0.54f - 0.24f * Soiled - Rim * FMath::Exp(-FMath::Max(RenderAt(Arm, Point.X, Point.Y), 0.f) / 5.f), 0.2f, 0.56f)));
 				}
 				for (int32 Point = 1; Point + 1 < Points.Num(); ++Point)
 				{
@@ -290,7 +331,7 @@ namespace IronveilMapRuinDetail
 					}
 					Away *= FVector2f::DotProduct(Away, (A + B) * 0.5f - Middle) < 0.f ? -1.f : 1.f;
 					const FVector3f Normal = (FVector3f(Arm.Place(Away.X, 0.f, Away.Y)) + Out * 0.4f).GetSafeNormal();
-					Mesh.AddQuad(0, Vertex(A, Coat, Normal, 0.74f), Vertex(B, Coat, Normal, 0.74f), Vertex(B, 0.f, Normal, 0.4f), Vertex(A, 0.f, Normal, 0.4f), Normal);
+					Mesh.AddQuad(0, Vertex(A, Coat, Normal, 0.34f), Vertex(B, Coat, Normal, 0.34f), Vertex(B, 0.f, Normal, 0.2f), Vertex(A, 0.f, Normal, 0.2f), Normal);
 				}
 			}
 		}
@@ -308,7 +349,13 @@ void IronveilMapRuin::Build(FIronveilMapKit& Kit, const FString& Root, const FVe
 	// Its origin at sea level: a part's local Z is then the ground's own height.
 	const FBench Bench{ Kit, FMapFrame(FVector(FGeo::ToWorld2D(Corner), 0.0), RuinYaw) };
 	auto GroundUnder = [&](float X, float Y) { return Kit.Geography.HeightAt(At(Corner, RuinYaw, X / 100.0, Y / 100.0)); };
-	const FArm Arms[] = { FArm(true, Random), FArm(false, Random) };
+	FArm Arms[] = { FArm(true, Random), FArm(false, Random) };
+	TArray<FLaid> Standing[UE_ARRAY_COUNT(Arms)];
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Arms); ++Index)
+	{
+		Standing[Index] = CoursesOf(Arms[Index]);
+		Arms[Index].Settle(Standing[Index]);
+	}
 	float Lowest = MAX_flt;
 	for (const FArm& Arm : Arms)
 	{
@@ -338,7 +385,7 @@ void IronveilMapRuin::Build(FIronveilMapKit& Kit, const FString& Root, const FVe
 		};
 		for (const FArm& Arm : Arms)
 		{
-			for (const FLaid& One : CoursesOf(Arm))
+			for (const FLaid& One : Standing[Arm.bLong ? 0 : 1])
 			{
 				const float Near = One.Leaves == 2 ? OuterLeaf : 0.f;
 				const float Deep = One.Leaves == 1 ? OuterLeaf : WallThick;
@@ -350,20 +397,23 @@ void IronveilMapRuin::Build(FIronveilMapKit& Kit, const FString& Root, const FVe
 				Set(Arm, EMapSurface::BrickOld, (One.From + One.To) * 0.5f * HalfBrick, (Near + Deep) * 0.5f + (bLoose ? Random.FRandRange(-0.8f, 0.8f) : 0.f), (Low + High) * 0.5f,
 					Arm.Size(Long, Deep - Near, High - Low), bLoose ? FQuat(FVector::UpVector, Random.FRandRange(-0.018f, 0.018f)) : FQuat::Identity);
 			}
-			// The odd brick still bedded on the broken edge, half off it or fallen against the next.
+			// The odd brick still bedded on the broken edge: only where a whole one lies on two half bricks of one height, flat
+			// and within its leaf, and none in the way of the purlin.
 			for (int32 Cell = Arm.First + 1; Cell + 1 < Arm.Num(); ++Cell)
 			{
-				if (Random.FRand() > 0.27f)
+				const bool bOnInner = Arm.Inner[Cell] >= Arm.Outer[Cell];
+				const TArray<int32>& Leaf = bOnInner ? Arm.Inner : Arm.Outer;
+				const float Along = (Cell + 1) * HalfBrick;
+				const bool bBears = Arm.Top(Cell) > 0 && Leaf[Cell + 1] == Arm.Top(Cell) && Arm.Top(Cell + 1) == Arm.Top(Cell);
+				if (!bBears || (Arm.bLong && FMath::Abs(Along - PurlinAt) < 28.f) || Random.FRand() > 0.28f)
 				{
 					continue;
 				}
-				const bool bOnInner = Arm.Inner[Cell] >= Arm.Outer[Cell];
-				const bool bHeader = Random.FRand() < 0.4f;
-				const float Across = bOnInner ? Random.FRandRange(16.f, 30.f) : Random.FRandRange(3.f, 8.f);
-				const float Tip = Random.FRand() < 0.35f ? Random.FRandRange(12.f, 34.f) * (Random.FRand() < 0.5f ? -1.f : 1.f) : Random.FRandRange(-4.f, 4.f);
-				const float Turn = Random.FRandRange(-26.f, 26.f) + (bHeader ? 90.f : 0.f) + (Arm.bLong ? 0.f : 90.f);
-				Set(Arm, EMapSurface::BrickOld, (Cell + 0.5f) * HalfBrick, Across, Arm.Top(Cell) * CourseHigh + 3.3f + FMath::Abs(Tip) * 0.09f, FVector(21.5f * (Random.FRand() < 0.3f ? 0.5f : 1.f), 10.2f, 6.6f),
-					FRotator(Tip, Turn, Random.FRandRange(-3.f, 3.f)).Quaternion());
+				const bool bHeader = bOnInner && Random.FRand() < 0.4f;
+				const float Across = bHeader ? Random.FRandRange(21.6f, 23.f) : (bOnInner ? Random.FRandRange(19.f, 26.f) : Random.FRandRange(5.f, 6.4f));
+				const float Turn = Random.FRandRange(-1.f, 1.f) * (bOnInner && !bHeader ? 14.f : 7.f) + (bHeader ? 90.f : 0.f) + (Arm.bLong ? 0.f : 90.f);
+				Set(Arm, EMapSurface::BrickOld, Along, Across, Arm.Top(Cell) * CourseHigh + 3.2f, FVector(21.5f * (Random.FRand() < 0.3f ? 0.5f : 1.f), 10.2f, 6.6f),
+					FRotator(Random.FRandRange(-2.5f, 2.5f), Turn, Random.FRandRange(-2.f, 2.f)).Quaternion());
 			}
 			// What stops a player and a shot: each stretch as high as it stands on the whole.
 			for (int32 Cell = Arm.First; Cell < Arm.Num();)
@@ -429,7 +479,7 @@ void IronveilMapRuin::Build(FIronveilMapKit& Kit, const FString& Root, const FVe
 				FRotator(Random.FRandRange(-27.f, 27.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-26.f, 26.f)).Quaternion());
 		}
 		// A purlin that came down with the roof: one end on the leaning pier, the other in the grass; more of them by it.
-		const FVector Rest(482.f, WallThick * 0.5f, Base + 128.f);
+		const FVector Rest(PurlinAt, WallThick * 0.5f, Base + 128.f);
 		Bench.Beam(EMapSurface::WoodDark, Rest + FVector(14.f, -30.f, 10.f), FVector(318.f, 352.f, GroundUnder(318.f, 352.f) + 5.f), 15.f, 17.f, true);
 		Bench.Beam(EMapSurface::WoodDark, FVector(178.f, 262.f, GroundUnder(178.f, 262.f) + 6.f), FVector(462.f, 214.f, GroundUnder(462.f, 214.f) + 9.f), 12.f, 13.f);
 		Bench.Beam(EMapSurface::WoodDark, FVector(118.f, 176.f, GroundUnder(118.f, 176.f) + 5.f), FVector(238.f, 236.f, GroundUnder(238.f, 236.f) + 13.f), 9.f, 10.f);
@@ -521,7 +571,7 @@ void IronveilMapRuin::Build(FIronveilMapKit& Kit, const FString& Root, const FVe
 				{
 					const int32 Top = Arm.Top(Cell);
 					const bool bEven = Arm.Top(Cell - 1) == Top && Arm.Top(Cell + 1) == Top;
-					if (Growth.FRand() > (Top < 14 ? 0.72f : 0.42f))
+					if (Growth.FRand() > (Top < 14 ? 0.72f : 0.42f) || Top == 0)
 					{
 						continue;
 					}

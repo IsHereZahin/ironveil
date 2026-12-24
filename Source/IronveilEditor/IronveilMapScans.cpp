@@ -1180,8 +1180,9 @@ namespace IronveilMapScansDetail
 			Churns.Pieces.Add({ EMapScan::ChurnOpen, TEXT("ChurnOpen"), { TEXT("can"), TEXT("mouth"), TEXT("lid_off") }, { 1040, 380, 110 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::None });
 			Out.Add(MoveTemp(Churns));
 			FModel Yard{ TEXT("yard"), TEXT("Yard"), FString(), 2048, Plain, {}, {}, false, true };
-			Yard.Pieces.Add({ EMapScan::Cordwood, TEXT("Cordwood"), { TEXT("cordwood") }, { 1200, 620, 260 }, EStand::Mounted });
-			Yard.Pieces.Add({ EMapScan::Firewood, TEXT("Firewood"), { TEXT("firewood") }, { 1200, 560, 200 }, EStand::Mounted });
+			// No third level for the stacks: with a dozen triangles a log they came apart into loose shards (2026-12-25).
+			Yard.Pieces.Add({ EMapScan::Cordwood, TEXT("Cordwood"), { TEXT("cordwood") }, { 1200, 620 }, EStand::Mounted });
+			Yard.Pieces.Add({ EMapScan::Firewood, TEXT("Firewood"), { TEXT("firewood") }, { 1200, 560 }, EStand::Mounted });
 			Yard.Pieces.Add({ EMapScan::Skip, TEXT("Skip"), { TEXT("skip") }, { 2700, 900, 260 }, EStand::Mounted });
 			Yard.Pieces.Add({ EMapScan::GravelHeap, TEXT("GravelHeap"), { TEXT("heap") }, { 1200, 420, 130 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact });
 			Yard.Pieces.Add({ EMapScan::LeaningLadder, TEXT("LeaningLadder"), { TEXT("ladder") }, { 700, 240, 60 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact });

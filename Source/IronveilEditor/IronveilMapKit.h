@@ -242,6 +242,11 @@ public:
 	 * the ground and half a metre long, as its box on the map (map metres); a tree by its trunk.
 	 */
 	TArray<FBox2D> CoverOnGround(double LeastHeight) const;
+	/**
+	 * What stands heavily on the ground in a building's shade, by its footprint (map metres), ToSun the way to the sun on the
+	 * map: there it throws no shadow of its own, and seems to hover unless the ground under it is darkened.
+	 */
+	TArray<FStructureFootprint> HeavyInShade(const FVector2D& ToSun) const;
 	/** Whether a point (map metres of the current design) lies within Radius metres of a door's or a window's clear space. */
 	bool NearKeepClear(const FVector2D& Metres, double Radius) const;
 

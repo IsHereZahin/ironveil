@@ -768,7 +768,10 @@ namespace IronveilMapFittingsDetail
 	constexpr float CurtainWide = 33.f;
 	constexpr float CurtainFall = 196.f;
 
-	/** The cloths a home's curtains are cut from, by the look its building names. */
+	/**
+	 * The cloths a home's curtains are cut from, by the look its building names. The blue one is nearly grey: the light that
+	 * falls on a curtain is the sky's, and a dye that is blue by itself hung in the window as royal blue (2026-12-25).
+	 */
 	struct FCurtainCloth
 	{
 		EMapSurface Look = EMapSurface::PlasterCream;
@@ -776,8 +779,8 @@ namespace IronveilMapFittingsDetail
 	};
 	const FCurtainCloth CurtainCloths[] = {
 		{ EMapSurface::PlasterCream, FLinearColor(0.52f, 0.47f, 0.37f) },
-		{ EMapSurface::CanvasRed, FLinearColor(0.27f, 0.075f, 0.05f) },
-		{ EMapSurface::CanvasBlue, FLinearColor(0.085f, 0.13f, 0.2f) },
+		{ EMapSurface::CanvasRed, FLinearColor(0.2f, 0.076f, 0.06f) },
+		{ EMapSurface::CanvasBlue, FLinearColor(0.175f, 0.185f, 0.195f) },
 		{ EMapSurface::CanvasYellow, FLinearColor(0.46f, 0.31f, 0.12f) },
 	};
 	/** Held back by a band, or hanging free. */
@@ -793,6 +796,8 @@ namespace IronveilMapFittingsDetail
 		const int32 Columns = bNear ? 34 : 12;
 		const int32 Rows = bNear ? 16 : 5;
 		constexpr float Tie = 0.62f;
+		// As the cloth's material reads it: a vertex colour is kept sRGB-encoded and read raw, which made the red pink.
+		auto Dyed = [&Dye](float Lit) { return FLinearColor(FMath::Pow(Dye.R * Lit, 2.2f), FMath::Pow(Dye.G * Lit, 2.2f), FMath::Pow(Dye.B * Lit, 2.2f)); };
 		auto Point = [Cut](float S, float T)
 		{
 			const float ToTie = FMath::Abs(T - Tie);
@@ -823,7 +828,7 @@ namespace IronveilMapFittingsDetail
 				const float Hollow = FMath::Clamp(0.5f - Here.Y / 9.f, 0.f, 1.f);
 				const float Lit = FMath::Lerp(0.5f, 1.f, FMath::Pow(Hollow, 0.8f)) * FMath::Lerp(0.8f, 1.f, FMath::SmoothStep(0.f, 0.12f, T));
 				// The cloth is two and a half times as wide as it hangs.
-				const int32 Vertex = Mesh.AddVertex(Here, FVector3f::DotProduct(Normal, FVector3f(0.f, -1.f, 0.f)) < 0.f ? -Normal : Normal, Dye * Lit, FVector2f(S * CurtainWide * 2.5f, CurtainFall * T) / 25.f);
+				const int32 Vertex = Mesh.AddVertex(Here, FVector3f::DotProduct(Normal, FVector3f(0.f, -1.f, 0.f)) < 0.f ? -Normal : Normal, Dyed(Lit), FVector2f(S * CurtainWide * 2.5f, CurtainFall * T) / 25.f);
 				Mesh.SetTangent(Vertex, Across.GetSafeNormal());
 				Grid.Add(Vertex);
 			}
@@ -850,13 +855,13 @@ namespace IronveilMapFittingsDetail
 				{
 					const float Angle = 2.f * PI * (Side + (Corner == 1 || Corner == 2 ? 1 : 0)) / Sides;
 					const FVector3f Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
-					Corners[Corner] = Mesh.AddVertex(At + Out * FVector3f(7.2f, 4.6f, 0.f) + FVector3f(0.f, 0.f, (Corner >= 2 ? 3.4f : -3.4f) - Out.X * 2.6f), Out, Dye * 0.72f, FVector2f(Angle * 0.3f, Corner >= 2 ? 0.f : 0.27f));
+					Corners[Corner] = Mesh.AddVertex(At + Out * FVector3f(7.2f, 4.6f, 0.f) + FVector3f(0.f, 0.f, (Corner >= 2 ? 3.4f : -3.4f) - Out.X * 2.6f), Out, Dyed(0.72f), FVector2f(Angle * 0.3f, Corner >= 2 ? 0.f : 0.27f));
 					Mesh.SetTangent(Corners[Corner], FVector3f(-Out.Y, Out.X, 0.f));
 					Facing += Out;
 				}
 				Mesh.AddQuad(0, Corners[0], Corners[1], Corners[2], Corners[3], Facing);
 			}
-			Mesh.AddBox(0, At + FVector3f(-9.4f, 1.4f, 2.8f), FVector3f(4.4f, 0.5f, 2.2f), FQuat4f::Identity, Dye * 0.66f);
+			Mesh.AddBox(0, At + FVector3f(-9.4f, 1.4f, 2.8f), FVector3f(4.4f, 0.5f, 2.2f), FQuat4f::Identity, Dyed(0.66f));
 		}
 		for (int32 Ring = 0; Ring < 6 && bNear; ++Ring)
 		{
@@ -1655,7 +1660,8 @@ void IronveilMapFittings::StairHouse(FIronveilMapKit& Kit, const FMapFrame& In, 
 	Kit.Cylinder(EMapSurface::Galvanised, In.World(FVector(Stack, Slab + 48.0)), 17.f, 90.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
 	FlueCap(Kit, In, FVector(Stack, Slab + 93.0), 17.f, EMapSurface::Galvanised);
 	const FVector Mast(Walls.Max.X - 34.0, Walls.Max.Y - 40.0, Slab);
-	Kit.Cylinder(EMapSurface::Galvanised, In.World(Mast + FVector(0.0, 0.0, 115.0)), 5.f, 230.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
+	// Thicker than a real one: thinner, it was lost against the sky and left its aerial hanging there.
+	Kit.Cylinder(EMapSurface::Galvanised, In.World(Mast + FVector(0.0, 0.0, 115.0)), 8.5f, 230.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
 	const FMapFrame Aerial = In.Child(Mast + FVector(0.0, 0.0, 218.0), 24.f);
 	Kit.Box(Aerial, EMapSurface::Galvanised, FVector(18.0, 0.0, 0.0), FVector(150.0, 4.0, 4.0), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 	for (int32 Rod = 0; Rod < 7; ++Rod)

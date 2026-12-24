@@ -27,15 +27,6 @@ namespace IronveilMapSlice
 	inline constexpr double MeadowShare = 0.92;
 	/** The share of it grown long and going to seed, deep enough to hide a crouching player. */
 	inline constexpr double TallShare = 0.25;
-	/**
-	 * The standing wheat: about 0.9 to 1.6 m tall and close enough to hide a crouching player a couple of metres in
-	 * (slice reviews 4 and 5, 2026-12-22: knee-to-waist high and see-through), against the island paddy's 0.7 to 1.2 m.
-	 * About 2.75 stools a square metre along its edges, so they hide the crop's body behind them, and under half that
-	 * inside, where the body fills it (slice review 6: the whole band at full density cost about 330,000 triangles of a
-	 * phone's 400,000; now about 190,000).
-	 */
-	inline constexpr double GrainScale = 1.35;
-	inline constexpr double GrainDensity = 1.45;
 
 	/** The square players move in (map metres); the rest of the heightfield is backdrop. */
 	FBox2D PlayableArea();

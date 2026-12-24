@@ -393,16 +393,19 @@ def turn(yaw, pitch, roll):
 
 
 class Piece:
-    """A bough placed on a bigger one; `droop` bends its tip down, in metres for each metre along squared."""
+    """
+    A bough placed on a bigger one; `droop` bends its tip down, in metres for each metre along squared. `pale`: (RGB, m), how
+    much lighter its bark is at the foot, and how far along it that fades out.
+    """
 
-    def __init__(self, bough, foot, yaw, pitch, roll, scale, light, droop=0.0, mirror=False, dead=False):
+    def __init__(self, bough, foot, yaw, pitch, roll, scale, light, droop=0.0, mirror=False, dead=False, pale=None):
         points = bough.P * scale
         points = points * np.array([1, -1 if mirror else 1, 1], np.float32)
         points = points - np.stack([np.zeros(len(points)), np.zeros(len(points)), droop * np.maximum(points[:, 0], 0) ** 2], 1).astype(np.float32)
         matrix = turn(yaw, pitch, roll)
         self.P = points @ matrix.T + np.asarray(foot, np.float32)
         self.N = (bough.N * np.array([1, -1 if mirror else 1, 1], np.float32)) @ matrix.T
-        self.bough, self.light, self.dead = bough, light, dead
+        self.bough, self.light, self.dead, self.pale = bough, light, dead, pale
 
 
 def stem(length, r0, r1, sides=9, rings=16):
@@ -460,7 +463,9 @@ def pine_pad(seed, fronds, length, count, spread, lift, shoot):
     their brushes closing into a rounded pad with a flat underside. `shoot`: how long the longest is.
     """
     random = np.random.default_rng(seed)
-    pieces = [Piece(stem(length * 0.86, 0.024, 0.006), (0, 0, 0), 0, 0, 0, 1.0, 0.95)]
+    # Its foot stands bare beside the orange limb it grows from, and the game draws a pad's foot in deep shade: with the
+    # scan's own brown it was a black bar across the limb.
+    pieces = [Piece(stem(length * 0.86, 0.024, 0.006), (0, 0, 0), 0, 0, 0, 1.0, 0.95, pale=((3.4, 2.85, 2.6), 0.5 * length))]
     for index in range(count):
         t = 0.16 + 0.68 * (index + random.uniform(0.0, 1.0)) / count
         side = 1 if index % 2 else -1
@@ -491,6 +496,10 @@ def draw_pieces(pieces, textures, box, scale, left, down, view, dead_tint, from_
             chosen = material == kind
             if chosen.any():
                 tint = np.full(3, piece.light, np.float32) * (np.asarray(dead_tint, np.float32) if piece.dead else 1)
+                if piece.pale and kind == BARK:
+                    lighter, reach = piece.pale
+                    foot = np.clip(1 - piece.P[triangles[chosen]].mean(1)[:, :1] / reach, 0, 1)
+                    tint = tint * (1 + (np.asarray(lighter, np.float32) - 1) * foot)
                 page.draw(piece.P, piece.N, piece.bough.UV, triangles[chosen], textures[kind], tint)
     return page.finish()
 
@@ -542,6 +551,28 @@ def padded(rgb, alpha, normal):
     return np.where(solid, rgb, out[..., :3]), normal / np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-4)
 
 
+def crisped(rgb, alpha, amount=0.75, reach=2):
+    """
+    Each needle set off from the gaps beside it, the sheet as light as before. Needles are hardly wider than a pixel here, so
+    the averaging leaves them nearly as dark as what lies between them, and from a few metres the sprays read as the lobes of
+    a fern. Wood stays as it is.
+    """
+    def around(plane):
+        for axis in (0, 1):
+            plane = sum(np.roll(plane, step, axis) for step in range(-reach, reach + 1)) / (2 * reach + 1)
+        return plane
+
+    drawn = (alpha > 0.02).astype(np.float32)
+    light = rgb @ np.array([0.3, 0.6, 0.1], np.float32)
+    over = light / np.maximum(around(light * drawn) / np.maximum(around(drawn), 1e-3), 1e-4) - 1
+    needles = (rgb[..., 1] >= rgb[..., 0]) & (drawn > 0)
+    out = rgb * np.where(needles, np.clip(1 + amount * over, 0.45, 1.9), 1)[..., None]
+    shown = needles & (alpha > 0.42)
+    if not shown.any():
+        return rgb
+    return np.where(needles[..., None], out * (rgb[shown].mean() / out[shown].mean()), rgb)
+
+
 def textures_of(name, bark_tint, twig_tint):
     """A scan's bark and twig textures, tinted: [BARK], [TWIG]."""
     folder = os.path.join(SCANS, name, 'textures')
@@ -568,6 +599,7 @@ def write_sheet(name, cells, drawings, textures, dead_tint):
         edge[MARGIN:-MARGIN, MARGIN:-MARGIN] = 1
         cut = (alpha * (1 - edge) > 0.4).sum()
         alpha *= edge
+        rgb = crisped(rgb, alpha)
         solid = alpha > 0.42
         mean = rgb[solid].mean(0) * 255
         rgb, normal = padded(rgb, alpha, normal)

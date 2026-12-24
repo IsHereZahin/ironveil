@@ -1323,6 +1323,47 @@ namespace IronveilMapPlantTexturesDetail
 		return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
 	}
 
+	/**
+	 * The palest of the places a leaf covers whole, wide enough to stay opaque in the smaller mips. Palest in blue, which
+	 * leaves have least of: a tint can only darken it to the wood's colour.
+	 */
+	IronveilMapPlantTextures::FLeafSpot SpotInLeaf(const FPaintCanvas& Canvas)
+	{
+		constexpr int32 Size = 32;
+		constexpr int32 Step = 8;
+		constexpr float Opaque = 0.98f;
+		IronveilMapPlantTextures::FLeafSpot Spot;
+		float Palest = -1.f;
+		for (int32 Y = 0; Y + Size <= Canvas.Height; Y += Step)
+		{
+			for (int32 X = 0; X + Size <= Canvas.Width; X += Step)
+			{
+				bool bWhole = true;
+				float Blue = 0.f;
+				FLinearColor Middle(0.f, 0.f, 0.f, 0.f);
+				for (int32 Pixel = 0; Pixel < Size * Size && bWhole; ++Pixel)
+				{
+					const int32 Column = Pixel % Size;
+					const int32 Row = Pixel / Size;
+					const FLinearColor& Color = Canvas.Pixels[(Y + Row) * Canvas.Width + X + Column];
+					bWhole = Color.A >= Opaque;
+					Blue += Color.B;
+					if (FMath::Abs(Column * 2 + 1 - Size) < Step && FMath::Abs(Row * 2 + 1 - Size) < Step)
+					{
+						Middle += Color * (1.f / (Step * Step));
+					}
+				}
+				if (bWhole && Blue > Palest)
+				{
+					Palest = Blue;
+					Spot.UV = FVector2f((X + Size * 0.5f) / Canvas.Width, (Y + Size * 0.5f) / Canvas.Height);
+					Spot.Color = Middle;
+				}
+			}
+		}
+		return Spot;
+	}
+
 	/** A sheet of branchlets laid together from photo scans, each cell's card cut to its own outline. */
 	bool ScannedSheet(ESheet Sheet, FSheet& Out)
 	{
@@ -1352,6 +1393,7 @@ namespace IronveilMapPlantTexturesDetail
 			Painter.YSign = -1.f;
 			Out.Sprays.Add(CardShapeOf(Canvas, Painter));
 		}
+		Out.Spot = SpotInLeaf(Canvas);
 		Out.Texture = Saved ? Saved : SaveSheetTexture(TextureName, Canvas, Sheet == ESheet::Pine || Sheet == ESheet::Fir);
 		Out.Normal = SavedNormal ? SavedNormal : SaveSheetNormals(TextureName + TEXT("_N"), Normals);
 		return Out.Texture && Out.Normal;

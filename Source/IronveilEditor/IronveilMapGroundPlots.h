@@ -19,13 +19,13 @@ namespace IronveilMapPlots
 		double Trodden = 0.0;
 		/** Bare earth, trodden ways included (0 to 1). */
 		double Earth = 0.0;
-		/** How thick rank grass stands, knee high at most (0 to 1). */
+		/** How thick rank grass stands, knee high at most (0 to 1): at the foot of the hedges and fences and in the ditches, nowhere else. */
 		double Stand = 0.0;
 		/** Drier than the common turf, or below 0 greener. */
 		double Dry = 0.0;
 		/** Wet ground: a ditch's bottom, a wallow, the ruts (0 to 1). */
 		double Damp = 0.0;
-		/** Cut straw lying in rows (0 to 1). */
+		/** Loose hay and straw left lying (0 to 1; the fields' stubble, which shows its rows from 0.76 up, is not in it). */
 		double Straw = 0.0;
 		/** How little of the Long Field's stubble there is here: 1 on the baulk that parts it. */
 		double Unsown = 0.0;
@@ -33,8 +33,8 @@ namespace IronveilMapPlots
 		double Edge = 0.0;
 		/** 1 inside a plot of any kind: no thicket gets up there and no stone is left lying, they are on its edges. */
 		double Plot = 0.0;
-		/** How much of the reed bed stands here (0 to 1), the ways through it left out. */
-		double Reeds = 0.0;
+		/** Inside the High Field's wet ditch, bed and sides (0 to 1): a green hollow half a metre deep, where nothing is set down. */
+		double Wet = 0.0;
 		/** 1 inside a plot that is mown, dug or grazed, where the turf never grows rank; inside the hay meadows, where bales lie; and on the dug ground and the young corn. */
 		double Kept = 0.0;
 		double Hay = 0.0;
@@ -50,7 +50,7 @@ namespace IronveilMapPlots
 	/** The land at a map point; the last point asked for is remembered on each thread, as the callers ask for its parts one by one. */
 	const FLand& At(const FVector2D& P);
 
-	/** The heaps a man can crouch behind (map metres), the clamp over the root ground's store and the muck by the plough's track, and the old pit in the corn he can crouch in: earth, so no mesh stands there, but cover like any other. */
+	/** What a man can crouch behind (map metres), the muck heap by the plough's track, and the old pit in the corn he can crouch in: earth, so no mesh stands there, but cover like any other. */
 	const TArray<FBox2D>& Heaps();
 
 	/** Every lane and path as it lies on the ground, a point every 8 m or so (map metres): the lanes first, then the paths. */

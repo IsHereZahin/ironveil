@@ -76,9 +76,10 @@ namespace IronveilMapSliceDetail
 		double Height = 1200.0 + 4.0 * Along + 600.0 * FMath::SmoothStep(55.0, 150.0, Along);
 		Height += 120.0 * FMath::SmoothStep(719.0, 731.0, P.Y) * FMath::SmoothStep(770.0, 790.0, P.X) * (1.0 - FMath::SmoothStep(880.0, 920.0, P.X));
 		Height += 150.0 * (Noise(P / 70.0, 1) - 0.5) + 35.0 * (Noise(P / 17.0, 2) - 0.5);
-		// Three swells out in the open, about 2 m high and 25 m across, well clear of the roads and the buildings (slice
+		// Two swells out in the open, about 2 m high and 25 m across, well clear of the roads and the buildings (slice
 		// review 11, 2026-12-22: the ground read flat everywhere; at 1 m and 15 m across they showed in no view, round 12).
-		for (const FVector3d& Mound : { FVector3d(676.0, 742.0, 200.0), FVector3d(838.0, 747.0, 170.0), FVector3d(868.0, 699.0, 220.0) })
+		// A third, in the kitchen ground, lay on the slope like a tipped heap (gate 3, 2026-12-25).
+		for (const FVector3d& Mound : { FVector3d(838.0, 747.0, 170.0), FVector3d(868.0, 699.0, 220.0) })
 		{
 			Height += Mound.Z * FMath::Exp(-FVector2D::DistSquared(P, FVector2D(Mound.X, Mound.Y)) / (2.0 * 8.5 * 8.5));
 		}
@@ -159,13 +160,13 @@ namespace IronveilMapSliceDetail
 
 	/**
 	 * The pasture's three plots between the hedgerow and the south copses, either side of the farm track down from the hedge gate:
-	 * stubble west of it (the bales stand on it), ploughed earth east of it, and stubble again past the ploughed plot with
-	 * a band of standing crop not yet cut, the pasture's one tall cover. Grass margins a few metres wide between them.
+	 * stubble west of it (the bales stand on it), ploughed earth east of it, and stubble again past the ploughed plot. Grass
+	 * margins a few metres wide between them. Their south ends lie apart: on one line they were four boards side by side
+	 * (2026-12-25).
 	 */
 	const FBox2D StubblePlot(FVector2D(662.0, 645.0), FVector2D(756.0, 685.5));
-	const FBox2D PloughedPlot(FVector2D(764.0, 645.0), FVector2D(806.0, 685.5));
-	const FBox2D EastPlot(FVector2D(812.0, 645.0), FVector2D(862.0, 685.5));
-	const FBox2D CropBand(FVector2D(816.0, 664.0), FVector2D(850.0, 678.0));
+	const FBox2D PloughedPlot(FVector2D(764.0, 649.0), FVector2D(806.0, 685.5));
+	const FBox2D EastPlot(FVector2D(812.0, 652.0), FVector2D(862.0, 685.5));
 	/** The board fence along the farm track's east side, from the junction's corner up towards the wood edge. */
 	const FVector2D FieldFenceA(SideRoadX + 7.0, SideRoadEnd + 8.0);
 	const FVector2D FieldFenceB(786.0, 789.0);
@@ -183,6 +184,8 @@ namespace IronveilMapSliceDetail
 		double WideB;
 		double Leaves = 0.0;
 		double Pines = 0.0;
+		/** The share of its outermost firs and pines left out; where there is one, the wood's firs and pines are of every size. */
+		double Loose = 0.0;
 	};
 
 	/**
@@ -201,18 +204,23 @@ namespace IronveilMapSliceDetail
 		// The Lane Spinney, a clump of firs at the field lane's end.
 		{ { 642.0, 886.0 }, { 650.0, 889.0 }, 10.0, 9.0, 0.0, -0.35 },
 		// The south side's three, with the Long Field's end open between them: the West Covert, where the south lane ends; the
-		// Gate Copse, oaks and maples at the foot of the pasture's track; the Corner Copse behind the standing wheat.
+		// Gate Copse, oaks and maples at the foot of the pasture's track; the Corner Copse behind the eastern stubble.
 		{ { 642.0, 618.0 }, { 662.0, 613.0 }, 12.0, 12.0, 0.1 },
 		{ { 758.0, 623.0 }, { 776.0, 616.0 }, 12.0, 14.0, 0.6 },
 		{ { 850.0, 618.0 }, { 864.0, 624.0 }, 9.0, 10.0, 0.2, 0.2 },
-		// Past the square. The country road goes out of sight behind the West Hanger and the Corner Spinney, and behind the
-		// East Gate and the East Hanger: without them its two ends show (RoadCorners).
-		{ { 530.0, 734.0 }, { 462.0, 790.0 }, 16.0, 42.0 },
-		{ { 462.0, 790.0 }, { 446.0, 852.0 }, 42.0, 34.0 },
+		// Past the square. The country road goes out of sight behind the West Hanger's middle clump and the Corner Spinney, and
+		// behind the East Gate and the East Hanger's middle clump: without them its two ends show (RoadCorners). Each hanger is
+		// three clumps with 25 to 60 m of open land between: in one piece they closed the horizon like a wall
+		// (plant review, 2026-12-25).
+		{ { 536.0, 724.0 }, { 528.0, 731.0 }, 12.0, 13.0 },
+		{ { 446.0, 790.0 }, { 440.0, 818.0 }, 27.0, 29.0 },
+		{ { 470.0, 880.0 }, { 480.0, 892.0 }, 17.0, 17.0 },
 		{ { 539.0, 677.0 }, { 562.0, 650.0 }, 11.0, 12.0, 0.2 },
-		{ { 928.0, 787.0 }, { 994.0, 788.0 }, 17.0, 18.0, 0.15 },
-		{ { 1000.0, 718.0 }, { 1072.0, 668.0 }, 15.0, 42.0 },
-		{ { 1072.0, 668.0 }, { 1100.0, 596.0 }, 42.0, 34.0 },
+		// The East Gate, seen side on from the road: a straight front of firs of one height looked planted.
+		{ { 928.0, 787.0 }, { 994.0, 788.0 }, 17.0, 18.0, 0.15, 0.0, 0.33 },
+		{ { 1005.0, 714.0 }, { 1014.0, 707.0 }, 14.0, 16.0 },
+		{ { 1100.0, 672.0 }, { 1116.0, 650.0 }, 25.0, 26.0 },
+		{ { 1066.0, 604.0 }, { 1072.0, 592.0 }, 17.0, 17.0 },
 		{ { 1100.0, 735.0 }, { 1160.0, 700.0 }, 14.0, 22.0 },
 		// And five on the first slopes, each behind one of the square's copses.
 		{ { 588.0, 540.0 }, { 570.0, 524.0 }, 12.0, 18.0, 0.3 },
@@ -389,38 +397,27 @@ namespace IronveilMapSliceDetail
 		return Field > 0.0 ? Field * (1.0 - IronveilMapPlots::At(P).Unsown) : 0.0;
 	}
 
-	/** How much of the plots' ground (IronveilMapPlots) shows at P: none in the yards, the woods, the plough and the standing crop. */
+	/** How much of the plots' ground (IronveilMapPlots) shows at P: none in the yards, the woods and the plough. */
 	double OpenLand(const FVector2D& P)
 	{
 		const double Wander = 5.0 * (Noise(P / 6.0, 55) - 0.5);
 		const double Wood = FMath::SmoothStep(-5.0, 0.0, WoodDepth(P) + Wander);
-		return (1.0 - Mown(P)) * (1.0 - Wood) * (1.0 - Ploughed(P)) * (CropBand.ExpandBy(1.5).IsInside(P) ? 0.0 : 1.0);
+		return (1.0 - Mown(P)) * (1.0 - Wood) * (1.0 - Ploughed(P));
 	}
 
 	/**
 	 * Long grass and weeds where neither feet nor the plough reach (slice review 4, 2026-12-22: tufts sprinkled evenly
-	 * over the fields read as generated): a band just beyond the trodden foot of every wall and fence, and the margins
-	 * round the plots, broken into lengths with gaps; none on the worn paths, the barn's drive or its forecourt (slice
-	 * review 7, 2026-12-22: a band of it stood across the barn's doors).
+	 * over the fields read as generated): a band just beyond the trodden foot of every wall and fence, broken into lengths
+	 * with gaps, and nothing round the open fields nor along the farm's tracks, where it stood out as single yellow tufts (the
+	 * owner, 2026-12-25); none on the worn paths, the barn's drive or its forecourt (slice review 7, 2026-12-22: a band of it
+	 * stood across the barn's doors).
 	 */
 	double EdgeGrass(const FVector2D& P)
 	{
 		const double Gap = FMath::Min(BuildingGap(P), ShelterGap(P));
 		const double Fence = FenceGap(P);
-		double Grass = FMath::Max(FMath::SmoothStep(1.2, 2.2, Gap) * (1.0 - FMath::SmoothStep(3.5, 6.0, Gap)),
-			FMath::SmoothStep(0.5, 1.0, Fence) * (1.0 - FMath::SmoothStep(2.5, 4.5, Fence)));
-		for (const FBox2D& Plot : { StubblePlot, PloughedPlot, EastPlot, HighPlough })
-		{
-			const double Outside = PlotOutside(P, Plot);
-			Grass = FMath::Max(Grass, FMath::SmoothStep(-1.5, 0.5, Outside) * (1.0 - FMath::SmoothStep(2.5, 4.5, Outside)));
-		}
-		// Along both sides of the farm's two tracks, where neither wheel nor mower comes.
-		const FVector2D Tracks[][2] = { { { 746.0, 757.0 }, { 748.0, 772.0 } }, { { 748.0, 772.0 }, { 780.0, 796.0 } }, { { 780.0, 796.0 }, { 812.0, 812.0 } }, { { HedgeGateX, 688.0 }, { HedgeGateX, 645.0 } } };
-		for (const auto& Track : Tracks)
-		{
-			const double Off = SegmentGap(P, Track[0], Track[1]) + 0.9 * (Noise(P / 1.6, 113) - 0.5);
-			Grass = FMath::Max(Grass, FMath::SmoothStep(2.1, 2.7, Off) * (1.0 - FMath::SmoothStep(3.4, 4.8, Off)));
-		}
+		double Grass = FMath::Max(FMath::SmoothStep(0.5, 1.0, Gap) * (1.0 - FMath::SmoothStep(1.6, 2.8, Gap)),
+			FMath::SmoothStep(0.2, 0.5, Fence) * (1.0 - FMath::SmoothStep(1.0, 2.0, Fence)));
 		Grass *= FMath::SmoothStep(0.4, 0.62, 0.7 * Noise(P / 7.0, 27) + 0.3 * Noise(Turned(P, 23.0) / 2.3, 57));
 		Grass *= 1.0 - FMath::SmoothStep(0.1, 0.35, FMath::Max(PathWear(P), DriveWear(P)));
 		// The open land's stands and the rank foot of its banks, off the cut fields and the verge the flail keeps down.
@@ -480,26 +477,6 @@ namespace IronveilMapSliceDetail
 		const double Ragged = 1.6 * (Noise(P / 2.2, 43) - 0.5);
 		const double Forecourt = 0.9 * (1.0 - FMath::SmoothStep(-0.6, 0.9, Outside + Ragged));
 		return FMath::Max(FMath::Max(Rut, Strip) * Along, Forecourt);
-	}
-
-	/**
-	 * How far P lies inside the standing crop (metres; below 0 outside it): the band with its corners rounded off and its
-	 * edge wandering up to 2 m in and out and fraying at a metre, as a combine and the weather leave it (gap G16,
-	 * 2026-12-23: the band read as a box).
-	 */
-	double CropInside(const FVector2D& P)
-	{
-		const FVector2D Corner = (P - CropBand.GetCenter()).GetAbs() - (CropBand.GetExtent() - FVector2D(4.0, 4.0));
-		const double Outside = FVector2D(FMath::Max(Corner.X, 0.0), FMath::Max(Corner.Y, 0.0)).Size() + FMath::Min(FMath::Max(Corner.X, Corner.Y), 0.0) - 4.0;
-		return 3.4 * (Noise(P / 5.5, 81) - 0.55) + 1.3 * (Noise(Turned(P, 33.0) / 1.6, 82) - 0.5) - Outside;
-	}
-
-	/** How flat the crop lies at P (0 to 1): a way someone waded through it, and a few patches the wind and rain laid. */
-	double CropLaid(const FVector2D& P)
-	{
-		const double Way = 832.0 + 0.55 * (P.Y - CropBand.Min.Y) + 2.4 * (Noise(FVector2D(P.Y / 4.0, 0.5), 85) - 0.5);
-		const double Waded = 1.0 - FMath::SmoothStep(0.35, 0.75, FMath::Abs(P.X - Way));
-		return FMath::Max(Waded, FMath::SmoothStep(0.68, 0.76, 0.75 * Noise(P / 6.5, 84) + 0.25 * Noise(P / 1.8, 86)));
 	}
 
 	/** Where the country road has its ditch (0 to 1): west of the allotment and east of the barn, filled in where a lane or a path leaves the road. */
@@ -834,12 +811,13 @@ namespace IronveilMapSliceDetail
 		// The ploughed plots; and the lawns, worn thin in patches a stride or two across.
 		Dirt = FMath::Max(Dirt, 0.9 * Ploughed(P));
 		Dirt = FMath::Max(Dirt, 0.56 * Mown(P) * FMath::SmoothStep(0.62, 0.72, 0.6 * Noise(Turned(P, -31.0) / 2.1, 116) + 0.4 * Noise(P / 0.8, 117)));
-		// The combine's wheelings over the cut fields, a pair every 15 m, open earth in lengths; and the straw thin in patches
-		// where the weeds have come through it.
+		// The combine's wheelings over the cut fields, a pair every 15 m or so, open earth in a few lengths and wandering as the
+		// driver did (2026-12-25: they ran across the fields like ruled lines); and the straw thin in patches where the weeds
+		// have come through it.
 		const double Cut = CutField(P);
-		const double Pass = (P.Y + 2.0 * (Noise(FVector2D(P.X / 18.0, 0.5), 58) - 0.5)) / 15.0;
-		const double Wheel = 1.0 - FMath::SmoothStep(0.12, 0.42, FMath::Abs(FMath::Abs(FMath::Frac(Pass) - 0.5) * 15.0 - 0.95));
-		Dirt = FMath::Max(Dirt, 0.75 * Cut * Wheel * FMath::SmoothStep(0.35, 0.65, Noise(FVector2D(P.X / 7.0, FMath::FloorToDouble(Pass)), 59)));
+		const double Pass = (P.Y + 9.0 * (Noise(P / 34.0, 58) - 0.5) + 1.6 * (Noise(P / 7.0, 60) - 0.5)) / 15.0;
+		const double Wheel = 1.0 - FMath::SmoothStep(0.05, 0.5, FMath::Abs(FMath::Abs(FMath::Frac(Pass) - 0.5) * 15.0 - 0.95) + 0.35 * (Noise(P / 0.9, 61) - 0.5));
+		Dirt = FMath::Max(Dirt, 0.7 * Cut * Wheel * FMath::SmoothStep(0.52, 0.76, Noise(FVector2D(P.X / 9.0, FMath::FloorToDouble(Pass)), 59)));
 		const double Thin = FMath::SmoothStep(0.56, 0.74, 0.7 * Noise(Turned(P, 21.0) / 10.0, 63) + 0.3 * Noise(P / 2.8, 64));
 		const double Field = FMath::Max(Cut * (1.0 - 0.45 * Thin), FMath::Max(Land.Straw, 0.75 * WorkYard(P) * FMath::SmoothStep(0.56, 0.7, 0.6 * Noise(P / 2.1, 108) + 0.4 * Noise(P / 0.6, 109))));
 		const FFarField Far = FarFieldAt(P);
@@ -859,71 +837,6 @@ namespace IronveilMapSliceDetail
 		const double Floor = FMath::SmoothStep(-3.0, 2.0, RaggedDepth(WoodDepth(P), P));
 		const double Patches = FMath::SmoothStep(0.3, 0.5, 0.7 * Noise(P / 2.5, 44) + 0.3 * Noise(P / 0.9, 45));
 		return Floor * (0.74 + 0.26 * Patches) * (1.0 - 0.55 * Glade(P)) * (1.0 - FMath::SmoothStep(0.15, 0.45, FMath::Max(PathWear(P), DriveWear(P))));
-	}
-
-	/**
-	 * A band of long straw grass where no mower reaches, From to To, lying to the side Out from Near metres out (slice
-	 * review 11, 2026-12-22; vegetation review 12: strips out in the mown verge read as planted).
-	 */
-	struct FStrawBand
-	{
-		FVector2D From;
-		FVector2D To;
-		FVector2D Out;
-		double Near;
-		int32 Seed;
-	};
-
-	/** The field side of the board fence up the farm track (the field lies east of it). */
-	const FVector2D FieldEast = FVector2D(FieldFenceB.Y - FieldFenceA.Y, FieldFenceA.X - FieldFenceB.X).GetSafeNormal();
-
-	/**
-	 * The straw bands: the hedgerow's road side either side of the pasture gate, and the field side of the board fence
-	 * past the bales by its gate.
-	 */
-	const FStrawBand StrawBands[] = { { { 648.0, HedgeY }, { 704.0, HedgeY }, { 0.0, 1.0 }, 2.0, 70 }, { { 806.0, HedgeY }, { 862.0, HedgeY }, { 0.0, 1.0 }, 2.0, 73 },
-		{ FieldFenceA + (FieldFenceB - FieldFenceA) * 0.38, FieldFenceA + (FieldFenceB - FieldFenceA) * 0.72, FieldEast, 0.5, 76 } };
-
-	/**
-	 * How much of a straw stand covers P (0 to 1), and in OutBody how full the stand is there (its clumps' height share).
-	 * A 4 m read along each band breaks it into stands 2 to 5 m long with gaps; two more vary its width (0.6 to 2.5 m)
-	 * and wander it 0.8 m in and out; each band thins out over its last 4 m.
-	 */
-	double StrawStand(const FVector2D& P, double* OutBody = nullptr)
-	{
-		double Best = 0.0;
-		double BestBody = 0.0;
-		for (const FStrawBand& Band : StrawBands)
-		{
-			const FVector2D Run = Band.To - Band.From;
-			const double Length = Run.Size();
-			const FVector2D Along = Run / Length;
-			const FVector2D Rel = P - Band.From;
-			const double T = FVector2D::DotProduct(Rel, Along);
-			if (T < 0.0 || T > Length)
-			{
-				continue;
-			}
-			const double Body = FMath::SmoothStep(0.42, 0.56, Noise(FVector2D(T / 4.0, 1.5 + Band.Seed), Band.Seed)) * FMath::SmoothStep(0.0, 4.0, FMath::Min(T, Length - T));
-			if (Body <= 0.0)
-			{
-				continue;
-			}
-			const double Inner = Band.Near + 1.6 * (Noise(FVector2D(T / 5.0, 0.5 + Band.Seed), Band.Seed + 2) - 0.5);
-			const double Wide = (0.6 + 1.9 * Noise(FVector2D(T / 4.0, 3.5 + Band.Seed), Band.Seed + 1)) * Body;
-			const double From = FVector2D::DotProduct(Rel, Band.Out) - Inner;
-			const double Inside = FMath::SmoothStep(-0.3, 0.2, From) * (1.0 - FMath::SmoothStep(Wide - 0.2, Wide + 0.3, From));
-			if (Inside > Best)
-			{
-				Best = Inside;
-				BestBody = Body;
-			}
-		}
-		if (OutBody)
-		{
-			*OutBody = BestBody;
-		}
-		return Best;
 	}
 
 	/** The cottage's front garden, inside its picket fence and round the house. */
@@ -956,8 +869,8 @@ namespace IronveilMapSliceDetail
 		// A third, 4 m read raggeds their edges (round 12, 2026-12-22: from the air they were smooth blobs).
 		const double Patches = 0.5 * Noise(P / 22.0, 50) + 0.3 * Noise(Turned(P, 27.0) / 9.0, 51) + 0.2 * Noise(Turned(P, -41.0) / 4.0, 52);
 		const double Rank = 0.35 + 0.65 * FMath::SmoothStep(0.53, 0.63, Patches);
-		// The straw stands' ground turns straw with them; the plots that are cut, dug and grazed never grow rank.
-		return FMath::Max(Rank * (1.0 - Mown(P)) * (1.0 - 0.7 * IronveilMapPlots::At(P).Kept), StrawStand(P));
+		// The plots that are cut, dug and grazed never grow rank.
+		return Rank * (1.0 - Mown(P)) * (1.0 - 0.7 * IronveilMapPlots::At(P).Kept);
 	}
 
 	/** How far P lies from the middle of the country road, its bends as they are laid (metres; no more than Far). */
@@ -988,8 +901,9 @@ namespace IronveilMapSliceDetail
 		const FVector2D Off = P - IronveilMapSlice::Center;
 		const double Bearing = FMath::RadiansToDegrees(FMath::Atan2(Off.X, Off.Y)) + 8.0 * (Noise(P / 60.0, 64) - 0.5);
 		double Open = 0.0;
-		// North up the saddle, south-east, down the valley, south-west along the pylons, and north-west.
-		for (const FVector2D& View : { FVector2D(4.0, 12.0), FVector2D(118.0, 8.0), FVector2D(196.0, 15.0), FVector2D(236.0, 11.0), FVector2D(302.0, 13.0) })
+		// North up the saddle, north-east between the tower and the East Gate, south-east, down the valley, south-west along the
+		// pylons, and north-west.
+		for (const FVector2D& View : { FVector2D(4.0, 12.0), FVector2D(37.0, 8.0), FVector2D(118.0, 8.0), FVector2D(196.0, 15.0), FVector2D(236.0, 11.0), FVector2D(302.0, 13.0) })
 		{
 			Open = FMath::Max(Open, 1.0 - FMath::SmoothStep(View.Y - 5.0, View.Y + 5.0, FMath::Abs(FMath::FindDeltaAngleDegrees(View.X, Bearing))));
 		}
@@ -998,7 +912,7 @@ namespace IronveilMapSliceDetail
 
 	/**
 	 * The woods past the playable square (0 to 1): Woodland's own running on from where the planted trees end (about 290 m
-	 * from the hamlet), and beyond them blocks of forest a few hundred metres across on the hills, about a quarter of the
+	 * from the hamlet), and beyond them blocks of forest a few hundred metres across on the hills, about a tenth of the
 	 * land, none in the open views. They closed every skyline from end to end (the owner, 2026-12-24: too many trees
 	 * showing); now it is wood, field and bare crest by turns. A cut along the country road.
 	 */
@@ -1010,7 +924,7 @@ namespace IronveilMapSliceDetail
 			return 0.0;
 		}
 		const double Blocks = 0.7 * Noise(P / 160.0, 60) + 0.3 * Noise(Turned(P, 33.0) / 55.0, 61);
-		double Forest = FMath::SmoothStep(0.5, 0.58, Blocks) * FMath::SmoothStep(380.0, 470.0, Out) * (1.0 - 0.95 * OpenView(P));
+		double Forest = FMath::SmoothStep(0.53, 0.61, Blocks) * FMath::SmoothStep(380.0, 470.0, Out) * (1.0 - 0.95 * OpenView(P));
 		// Fields 80 to 200 m across cleared in the forest, so the skyline is woods and open land rather than one wall of
 		// trees (round 12, 2026-12-22).
 		Forest *= 1.0 - FMath::SmoothStep(0.6, 0.68, Noise(Turned(P, 61.0) / 110.0, 62));
@@ -1726,8 +1640,9 @@ namespace IronveilMapSliceDetail
 		}
 		// The hedges, on a stream of their own: a broadleaf's picture a third its size and sunk to its crown is a bush.
 		FRandomStream Hedging(2093);
-		// From 75 m past the square, where two crossed cards pass for a bush, and close enough to run together into a line.
-		constexpr double HedgesFrom = 225.0;
+		// From 140 m past the square, where two crossed cards pass for a bush, and close enough to run together into a line. From
+		// 75 m they were flat dark boards to a player at its edge (2026-12-25).
+		constexpr double HedgesFrom = 290.0;
 		constexpr double Hedged = 560.0;
 		constexpr double Apart = 3.2;
 		int32 Hedges = 0;
@@ -1746,7 +1661,7 @@ namespace IronveilMapSliceDetail
 				const float Scale = bTree ? Hedging.FRandRange(0.75f, 1.15f) : Hedging.FRandRange(0.24f, 0.44f);
 				const IronveilMapTreeCards::FCell& Picture = Far.Broadleaves[Hedging.RandRange(0, Far.Broadleaves.Num() - 1)];
 				const FVector3f Foot(OnGround(Kit, At, bTree ? -50.f : -340.f * Scale) - Origins[Sector]);
-				const float Light = Hedging.FRandRange(0.7f, 0.95f);
+				const float Light = Hedging.FRandRange(0.85f, 1.05f);
 				const FLinearColor Tint(Light, Light, Light);
 				const float Yaw = Hedging.FRandRange(0.f, UE_PI);
 				const bool bMirror = Hedging.FRand() < 0.5f;
@@ -1952,7 +1867,36 @@ namespace IronveilMapSliceDetail
 		return FQuat::FindBetweenNormals(FVector::UpVector, Up) * FRotator(0.f, Yaw, 0.f).Quaternion();
 	}
 
-	/** A scan set down on the ground's slope, Lift centimetres over it, turned a little more by Lean in its own axes. */
+	double OpenWalkGap(const FVector2D& P);
+
+	/**
+	 * Whether a piece with these bounds, set down at Place, would lie in one of the ways over the open land, or leave a player
+	 * no room past it. Measured down its whole length: a hedge's trunk reached into a way its middle was 3 m clear of (2026-12-25).
+	 */
+	bool StandsInWalk(const FBox& Bounds, const FTransform& Place)
+	{
+		constexpr double Room = 0.6;
+		const FVector Extent = Bounds.GetExtent() * Place.GetScale3D() / 100.0;
+		const double Thin = FMath::Max(0.1, FMath::Min(Extent.X, Extent.Y));
+		const double Long = FMath::Max(0.0, FMath::Max(Extent.X, Extent.Y) - Thin);
+		const FVector Middle = Place.TransformPosition(Bounds.GetCenter());
+		const FVector Axis = Place.TransformVectorNoScale(Extent.X > Extent.Y ? FVector::ForwardVector : FVector::RightVector);
+		const int32 Steps = FMath::CeilToInt(2.0 * Long / Thin);
+		for (int32 Step = 0; Step <= Steps; ++Step)
+		{
+			const double Along = Steps > 0 ? Long * (2.0 * Step / Steps - 1.0) : 0.0;
+			if (OpenWalkGap(FIronveilMapGeography::MapFromWorld2D(FVector2D(Middle + Axis * Along * 100.0))) < Thin + Room)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A scan set down on the ground's slope, Lift centimetres over it, turned a little more by Lean in its own axes. A solid stone,
+	 * trunk or stump is left out where it would stand in a walked way.
+	 */
 	bool LayScan(FIronveilMapKit& Kit, const FScans& Scans, EMapScan Kind, const FVector2D& At, float Yaw, float Scale = 1.f, float Lift = 0.f, EMapCollision Collision = EMapCollision::Block,
 		EMapCull Cull = EMapCull::Prop, const FRotator& Lean = FRotator::ZeroRotator, bool bCastShadow = true)
 	{
@@ -1963,7 +1907,38 @@ namespace IronveilMapSliceDetail
 		}
 		const FVector Extent = Mesh->GetBoundingBox().GetExtent();
 		const double Reach = FMath::Max(0.3, FMath::Max(Extent.X, Extent.Y) * Scale / 100.0);
-		return Kit.Prop(Mesh, FTransform(OnSlope(Kit, At, Yaw, Reach) * Lean.Quaternion(), OnGround(Kit, At, Lift), FVector(Scale)), Collision, Cull, bCastShadow);
+		// The big trunk was scanned lying on its root end with the other a foot off the ground, and the low shrubs' sprays begin a
+		// hand over their foot: both hung in the air (gate 3, 2026-12-24).
+		const bool bBigTrunk = Kind == EMapScan::TrunkB;
+		const bool bLowShrub = Kind == EMapScan::ShrubOliveSmall || Kind == EMapScan::ShrubRustSmall;
+		const float Sunk = (bBigTrunk ? 5.f : (bLowShrub ? 9.f : 0.f)) * Scale;
+		const FQuat Dip = bBigTrunk ? FRotator(-5.f, 0.f, 0.f).Quaternion() : FQuat::Identity;
+		const FTransform Place(OnSlope(Kit, At, Yaw, Reach) * Lean.Quaternion() * Dip, OnGround(Kit, At, Lift - Sunk), FVector(Scale));
+		const bool bWild = Kind <= EMapScan::RootBank;
+		if (bWild && Collision == EMapCollision::Block && StandsInWalk(Mesh->GetBoundingBox(), Place))
+		{
+			return false;
+		}
+		return Kit.Prop(Mesh, Place, Collision, Cull, bCastShadow);
+	}
+
+	/** The thin trunk brought down across something whose back at At stands Back centimetres high: its foot in the grass, its head up over it and a step beyond, towards Yaw. */
+	void LeanTrunk(FIronveilMapKit& Kit, const FScans& Scans, const FVector2D& At, float Yaw, float Scale, double Back)
+	{
+		const UStaticMesh* const Mesh = Scans.Mesh(EMapScan::TrunkA);
+		if (!Mesh)
+		{
+			return;
+		}
+		// How far under the grass the middle of its foot lies: the bark's underside just in the soil.
+		constexpr double Buried = 14.0;
+		const double Half = Mesh->GetBoundingBox().GetExtent().X * Scale;
+		const double Rest = 0.6 * Half;
+		const double Rise = FMath::Min((Back + Buried) / (Half + Rest), 0.5);
+		const FVector2D Head(FMath::Sin(FMath::DegreesToRadians(Yaw)), FMath::Cos(FMath::DegreesToRadians(Yaw)));
+		const FVector2D Middle = At - Head * (Rest * FMath::Sqrt(1.0 - Rise * Rise) / 100.0);
+		LayScan(Kit, Scans, EMapScan::TrunkA, Middle, Yaw, Scale, static_cast<float>(Rise * Half - Buried), EMapCollision::Block, EMapCull::Prop,
+			FRotator(FMath::RadiansToDegrees(FMath::Asin(Rise)), 0.0, 0.0));
 	}
 
 	/**
@@ -2009,12 +1984,56 @@ namespace IronveilMapSliceDetail
 	}
 
 	/**
+	 * Whether a stone lying along Along at P touches no fence, wall or thing set down before it. The whole of it is asked, not
+	 * its corners: a fence is so thin that it slipped between them and ran through a boulder (2026-12-25).
+	 */
+	bool StoneStandsClear(const FIronveilMapKit& Kit, const FVector2D& P, const FVector2D& Along, const FVector2D& Half)
+	{
+		constexpr double Step = 0.5;
+		const FVector2D Side(-Along.Y, Along.X);
+		const FIntPoint Count(FMath::CeilToInt(Half.X / Step), FMath::CeilToInt(Half.Y / Step));
+		for (int32 X = -Count.X; X <= Count.X; ++X)
+		{
+			for (int32 Y = -Count.Y; Y <= Count.Y; ++Y)
+			{
+				const FVector2D Under = P + Along * (Half.X * X / FMath::Max(Count.X, 1)) + Side * (Half.Y * Y / FMath::Max(Count.Y, 1));
+				if (FenceGap(Under) < 0.35 || !Kit.IsFree(Under, 0.0))
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/** The nearest place to Spot where a stone lies clear, up to four metres off; false where there is none. */
+	bool MoveStoneClear(const FIronveilMapKit& Kit, FVector2D& Spot, const FVector2D& Along, const FVector2D& Half)
+	{
+		for (double Out = 0.0; Out <= 4.0; Out += 0.5)
+		{
+			for (int32 Turn = 0; Turn < (Out > 0.0 ? 16 : 1); ++Turn)
+			{
+				const double Angle = Turn * UE_DOUBLE_PI / 8.0;
+				const FVector2D P = Spot + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Out;
+				// Where it was meant to lie, the road, the ways and the trees have been asked already.
+				const bool bOpen = Out == 0.0 || (Kit.Geography.RoadDistance(P) > Half.X + 1.5 && PathWear(P) < 0.1 && DriveWear(P) < 0.1 && Kit.DistanceToTree(P, 4.0) > 1.2 && !Kit.NearKeepClear(P, Half.X + 1.3));
+				if (bOpen && StoneStandsClear(Kit, P, Along, Half))
+				{
+					Spot = P;
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Rock breaking through the turf (2026-12-23: stones of one size at even distances read as strewn by a machine): two to
 	 * five stones of one bed, all lying and dipping the same way in a line along Along. The biggest stands Show centimetres
 	 * out of the ground with a third to nearly a half of it under; the next is half as high and leans on its end, the
 	 * others are small and lie a step off.
 	 */
-	void Outcrop(FIronveilMapKit& Kit, const FScans& Scans, FRandomStream& Random, const FVector2D& Spot, const FVector2D& Along, TConstArrayView<EMapScan> Big, TConstArrayView<EMapScan> Small,
+	void Outcrop(FIronveilMapKit& Kit, const FScans& Scans, FRandomStream& Random, FVector2D Spot, const FVector2D& Along, TConstArrayView<EMapScan> Big, TConstArrayView<EMapScan> Small,
 		double Show, int32 Count)
 	{
 		const double Heights[] = { 1.0, 0.54, 0.3, 0.2, 0.15 };
@@ -2041,9 +2060,20 @@ namespace IronveilMapSliceDetail
 			const double Top = Mesh->GetBoundingBox().Max.Z;
 			const float Scale = FMath::Clamp(static_cast<float>(Height / (Top * (1.0 - Sunk))), 0.2f, 2.3f);
 			const double Reach = FMath::Max(Extent.X, Extent.Y) * Scale / 100.0;
+			// Sunk, it shows somewhat less than its whole length and breadth.
+			const FVector2D Half = FVector2D(Reach, FMath::Min(Extent.X, Extent.Y) * Scale / 100.0) * 0.85;
+			if (Stone == 0 && !MoveStoneClear(Kit, Spot, Along, Half))
+			{
+				UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: no room for the rock at (%.1f, %.1f)."), Spot.X, Spot.Y);
+				return;
+			}
 			double& End = Ends[Stone % 2];
 			const double Out = Stone == 0 ? 0.0 : End + Reach * Apart;
 			const FVector2D At = Spot + Along * (Stone % 2 ? Out : -Out) + Side * (Stone == 0 ? 0.0 : Aside * Ends[1 - Stone % 2]);
+			if (Stone > 0 && !StoneStandsClear(Kit, At, Along, Half))
+			{
+				continue;
+			}
 			if (Stone == 0)
 			{
 				Ends[0] = Ends[1] = Reach * 0.8;
@@ -2079,7 +2109,7 @@ namespace IronveilMapSliceDetail
 		case EMapScan::Wreck:
 			return { 130.0, -126.0, 71.0, 21.0, EMapScan::Rim, 1.f, 0.0, 0.f, 4.f };
 		case EMapScan::Lorry:
-			return { 165.0, -125.0, 86.0, 39.0, EMapScan::Wheel, 1.1f, 23.0, -6.f };
+			return { 165.0, -125.0, 86.0, 39.0, EMapScan::Wheel, 1.1f, 23.0, -6.f, 5.f };
 		default:
 			return { 148.0, -146.0, 82.0, 35.5, EMapScan::Wheel, 1.f, 0.0, 9.f };
 		}
@@ -2134,9 +2164,28 @@ namespace IronveilMapSliceDetail
 
 	/** The scans each kind of group picks from: pale granite in the fields, mossy and lichened stone in the woods. */
 	const EMapScan FieldBoulders[] = { EMapScan::BoulderA, EMapScan::BoulderB, EMapScan::BoulderC };
+	/**
+	 * Those that lie broad and low. Sunk until they stand only chest high, the others are lumps two metres across. The mossy
+	 * scans are as broad, but carry a third of the granite's detail a metre: beside the road one was a black smear (2026-12-25).
+	 */
+	const EMapScan BroadBoulders[] = { EMapScan::BoulderB, EMapScan::BoulderA };
 	const EMapScan FieldStones[] = { EMapScan::BoulderA, EMapScan::StoneD, EMapScan::StoneA, EMapScan::StoneB, EMapScan::BoulderC };
 	const EMapScan WoodBoulders[] = { EMapScan::MossRockA, EMapScan::MossRockB, EMapScan::MossRockD, EMapScan::MossRockE, EMapScan::MossRockF, EMapScan::StoneF };
 	const EMapScan WoodStones[] = { EMapScan::StoneA, EMapScan::StoneB, EMapScan::StoneC, EMapScan::StoneE, EMapScan::StoneG, EMapScan::MossRockC };
+
+	/** The biggest stone of an outcrop: what it is picked from, and how far it stands out of the ground (cm). */
+	struct FBigStone
+	{
+		TConstArrayView<EMapScan> Kinds;
+		double Show;
+	};
+
+	/** Mostly a broad back chest high, else a round one as high as a man: small round ones looked tipped out (2026-12-25). */
+	FBigStone BigStone(FRandomStream& Random)
+	{
+		const bool bBroad = Random.FRand() < 0.6f;
+		return { bBroad ? TConstArrayView<EMapScan>(BroadBoulders) : TConstArrayView<EMapScan>(FieldBoulders), bBroad ? Random.FRandRange(100.0, 130.0) : Random.FRandRange(145.0, 180.0) };
+	}
 
 	/** Cordwood stacked between stakes to be hauled out, 2.1 m along Yaw and chest high; the drawn stack grown to it where the scans are not there. */
 	void Cordwood(FIronveilMapKit& Kit, const FScans& Scans, const FVector2D& At, float Yaw)
@@ -2144,7 +2193,11 @@ namespace IronveilMapSliceDetail
 		if (!LayScan(Kit, Scans, EMapScan::Cordwood, At, Yaw))
 		{
 			Kit.Mesh(EMapMesh::WoodStack, FTransform(FRotator(0.f, Yaw, 0.f), OnGround(Kit, At), FVector(1.8, 1.6, 1.7)), EMapCollision::Block, EMapCull::Prop);
+			return;
 		}
+		// Dark wood behind the logs' ends: from far off, with fewer sides to a log, the field showed through the stack.
+		const FQuat Turn = OnSlope(Kit, At, Yaw, 1.1);
+		Kit.Box(EMapSurface::WoodDark, OnGround(Kit, At) + Turn.RotateVector(FVector(0.0, 0.0, 42.0)), FVector(172.0, 78.0, 68.0), Turn, EMapCollision::None, EMapCull::Prop);
 	}
 
 	/**
@@ -2639,50 +2692,6 @@ namespace IronveilMapSliceDetail
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d cover pieces laid round the hamlet, %d left out for want of room."), Laid, Skipped);
 	}
 
-	/**
-	 * Long grass gone to straw where no mower reaches, in the stands StrawStand draws (slice review 11, 2026-12-22: no
-	 * golden margin anywhere): a clump every 0.3 square metres or so where a stand covers the ground, taller in its body;
-	 * clear of the tarmac, the paths, the drive and the hedgerow's trunks. Set down one by one, like the wall growth.
-	 */
-	void StrawStrips(FIronveilMapKit& Kit)
-	{
-		UStaticMesh* const Straw = IronveilMapGround::BuildStraw();
-		if (!Straw)
-		{
-			return;
-		}
-		FRandomStream Picks(2034);
-		int32 Placed = 0;
-		constexpr double Spacing = 0.55;
-		for (const FStrawBand& Band : StrawBands)
-		{
-			const FVector2D Run = Band.To - Band.From;
-			const double Length = Run.Size();
-			const FVector2D Along = Run / Length;
-			// The fence keeps its own line clear, where its straw grows right up to it.
-			const bool bFree = Band.Near > 1.0;
-			for (double T = 0.0; T < Length; T += Spacing)
-			{
-				for (double Across = Band.Near - 1.0; Across < Band.Near + 3.5; Across += Spacing)
-				{
-					const FVector2D P = Band.From + Along * (T + Picks.FRandRange(-0.2, 0.2)) + Band.Out * (Across + Picks.FRandRange(-0.2, 0.2));
-					double Body = 0.0;
-					if (Picks.FRand() > StrawStand(P, &Body) || PathWear(P) > 0.25 || DriveWear(P) > 0.2 || Kit.Geography.RoadDistance(P) < 1.5
-						|| (bFree && !Kit.IsFree(P, 0.0)) || Kit.DistanceToTree(P, 2.0) < 0.9)
-					{
-						continue;
-					}
-					// Shorter toward a stand's ends, 1 to 1.4 m in its body.
-					const float Scale = static_cast<float>(0.7 + 0.5 * Body) * Picks.FRandRange(0.9f, 1.1f);
-					const FRotator Turn(Picks.FRandRange(-5.f, 5.f), Picks.FRandRange(0.f, 360.f), Picks.FRandRange(-5.f, 5.f));
-					Kit.Clump(Straw, FTransform(Turn, OnGround(Kit, P, -3.f), FVector(Scale)));
-					++Placed;
-				}
-			}
-		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d straw clumps in the stands along the hedgerow and the field fence."), Placed);
-	}
-
 	/** Roots over the ground round the trees that stand in the open and in the woods, so no trunk stands on the floor like a post. */
 	void TreeRoots(FIronveilMapKit& Kit)
 	{
@@ -2741,22 +2750,19 @@ namespace IronveilMapSliceDetail
 	}
 
 	/**
-	 * What still stands in two of the plots (gate 2, 2026-12-24: the open land was one pasture): the kitchen ground's greens in
-	 * rows down its ridges, gaps where they were cut and the eastern third cleared; and the High Field's reeds, over a man's
-	 * waist, in the drifts and round the waded ways IronveilMapPlots gives them. Both are walked and shot through; only the
-	 * reeds at the drifts' edges cast shadows. Their own random stream.
+	 * What still stands in the plots (gate 2, 2026-12-24: the open land was one pasture): the kitchen ground's greens in rows
+	 * down its ridges, gaps where they were cut and the eastern third cleared, walked and shot through. No crop and no reeds
+	 * stand anywhere (the owner, 2026-12-25). Their own random stream.
 	 */
 	void PlotCrops(FIronveilMapKit& Kit)
 	{
 		UStaticMesh* const Greens = IronveilMapGround::BuildGreens();
-		UStaticMesh* const Reeds = IronveilMapGround::BuildReeds();
-		if (!Greens || !Reeds)
+		if (!Greens)
 		{
 			return;
 		}
 		FRandomStream Picks(2073);
 		int32 Heads = 0;
-		int32 Stools = 0;
 		// The ridges as the ground has them: 1.5 m apart, wandering by the same noise.
 		for (int32 Ridge = 441; Ridge <= 459; ++Ridge)
 		{
@@ -2769,7 +2775,9 @@ namespace IronveilMapSliceDetail
 				const float Yaw = Picks.FRandRange(0.f, 360.f);
 				// Whole lengths of a row cut, and the rest thinning out toward the cleared end.
 				const double Left = FMath::SmoothStep(0.2, 0.3, Noise(FVector2D(Ridge * 3.7, Y / 4.5), 119)) * (1.0 - FMath::SmoothStep(676.0, 684.0, P.X + 5.0 * (Noise(P / 5.0, 120) - 0.5)));
-				if (Chance > 0.92 * Left || IronveilMapPlots::At(P).Dug < 0.7 || PathWear(P) > 0.2 || !Kit.IsFree(P, 0.3) || Kit.DistanceToTree(P, 3.0) < 1.4
+				// A third of what grew is picked, here a few heads and there a whole length, so no row runs on unbroken (gate 3, 2026-12-25).
+				const double Picked = FMath::SmoothStep(0.36, 0.66, 0.6 * Noise(P / 1.9, 127) + 0.4 * Noise(P / 0.8, 128));
+				if (Chance > FMath::Lerp(0.92, 0.26, Picked) * Left || IronveilMapPlots::At(P).Dug < 0.7 || PathWear(P) > 0.2 || !Kit.IsFree(P, 0.3) || Kit.DistanceToTree(P, 3.0) < 1.4
 					|| IronveilMapPlots::Heaps().ContainsByPredicate([&P](const FBox2D& Heap) { return Heap.ExpandBy(1.3).IsInside(P); }))
 				{
 					continue;
@@ -2778,116 +2786,13 @@ namespace IronveilMapSliceDetail
 				++Heads;
 			}
 		}
-		constexpr double Stool = 0.58;
-		for (double Y = 788.0; Y < 817.0; Y += Stool)
-		{
-			for (double X = 656.0; X < 707.0; X += Stool)
-			{
-				const FVector2D P(X + Picks.FRandRange(-0.26, 0.26), Y + Picks.FRandRange(-0.26, 0.26));
-				const float Chance = Picks.FRand();
-				const float Size = Picks.FRandRange(0.82f, 1.14f);
-				const float Yaw = Picks.FRandRange(0.f, 360.f);
-				const FVector2D Sway(Picks.FRandRange(-7.0, 7.0), Picks.FRandRange(-7.0, 7.0));
-				const double Bed = IronveilMapPlots::At(P).Reeds;
-				if (Bed < 0.25 || Chance > Bed || !Kit.IsFree(P, 0.3) || Kit.DistanceToTree(P, 3.0) < 1.2)
-				{
-					continue;
-				}
-				// Lower and leaning every way at a drift's edge, laid over north-east by the wind in its middle.
-				const double Edge = 1.0 - FMath::SmoothStep(0.55, 0.95, Bed);
-				const FVector2D Lean = FVector2D(0.6, 0.8) * (3.0 + 8.0 * Noise(P / 6.0, 121)) + Sway * (1.0 + Edge);
-				const FQuat Turn = FRotator(static_cast<float>(-Lean.Y), 0.f, static_cast<float>(Lean.X)).Quaternion() * FRotator(0.f, Yaw, 0.f).Quaternion();
-				Kit.Clump(Reeds, FTransform(Turn, OnGround(Kit, P, -4.f), FVector(Size * static_cast<float>(FMath::Lerp(1.0, 0.7, Edge)))), EMapCull::Tree, Bed < 0.9);
-				++Stools;
-			}
-		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d greens in the kitchen ground, %d stools of reeds in the High Field."), Heads, Stools);
-	}
-
-	/**
-	 * The crop itself (gap G16, 2026-12-23: a box with a painted skin): stools of wheat set down one by one, about five to
-	 * the square metre, all leaning a little with the wind; thin where the seed failed, laid flat where it was waded through
-	 * or beaten down, shorter and sparser at the ragged edge. Only the outer stools cast shadows, which are the ones whose
-	 * shadows are seen. Then the stubble of the cut fields in short rows, lying with the ground.
-	 */
-	void CropAndStubble(FIronveilMapKit& Kit)
-	{
-		UStaticMesh* const Wheat = IronveilMapGround::BuildWheat();
-		UStaticMesh* const Stubble = IronveilMapGround::BuildStubble();
-		if (!Wheat || !Stubble)
-		{
-			return;
-		}
-		FRandomStream Picks(2041);
-		int32 Stools = 0;
-		constexpr double Stool = 0.45;
-		for (double Y = CropBand.Min.Y - 3.0; Y < CropBand.Max.Y + 3.0; Y += Stool)
-		{
-			for (double X = CropBand.Min.X - 3.0; X < CropBand.Max.X + 3.0; X += Stool)
-			{
-				const FVector2D P(X + Picks.FRandRange(-0.2, 0.2), Y + Picks.FRandRange(-0.2, 0.2));
-				const float Chance = Picks.FRand();
-				const float Size = Picks.FRandRange(0.88f, 1.12f);
-				const float Yaw = Picks.FRandRange(0.f, 360.f);
-				const FVector2D Sway(Picks.FRandRange(-6.0, 6.0), Picks.FRandRange(-6.0, 6.0));
-				const double Inside = CropInside(P);
-				const double Thin = FMath::SmoothStep(0.6, 0.75, Noise(P / 4.6, 83));
-				if (Inside < 0.0 || Chance > FMath::Lerp(1.0, 0.3, Thin) * FMath::SmoothStep(-0.8, 1.5, Inside))
-				{
-					continue;
-				}
-				const double Laid = CropLaid(P);
-				// Leaning north-east with the autumn's wind, in gusts; laid stools the same way, nearly to the ground.
-				// The outermost, with nothing beside them to hold them up, fall every way, and are shorter.
-				const double Edge = 1.0 - FMath::SmoothStep(0.2, 1.6, Inside);
-				// Nothing holds them up on the open side, so they go down that way, in some lengths nearly flat (2026-12-24: the
-				// edge stood upright like a cut hedge).
-				const FVector2D Fall = -FVector2D(CropInside(P + FVector2D(0.8, 0.0)) - CropInside(P - FVector2D(0.8, 0.0)), CropInside(P + FVector2D(0.0, 0.8)) - CropInside(P - FVector2D(0.0, 0.8))).GetSafeNormal();
-				const double Down = Edge * FMath::Lerp(16.0, 58.0, FMath::SmoothStep(0.35, 0.65, Noise(P / 3.4, 103)));
-				const FVector2D Lean = FVector2D(0.6, 0.8) * (4.0 + 9.0 * Noise(P / 7.0, 87)) + Sway * (1.0 + 2.6 * Edge) + FVector2D(0.5, 0.86) * 62.0 * Laid + Fall * Down * (1.0 - Laid);
-				const FQuat Turn = FRotator(static_cast<float>(-Lean.Y), 0.f, static_cast<float>(Lean.X)).Quaternion() * FRotator(0.f, Yaw, 0.f).Quaternion();
-				const float Scale = Size * static_cast<float>(FMath::Lerp(1.0, 0.7, Edge) * FMath::Lerp(1.0, 0.9, Thin));
-				// The more it leans the deeper it is set, or the low side of its foot lifts out of the ground.
-				const float Sunk = 2.f + 15.f * static_cast<float>(FMath::Sin(FMath::DegreesToRadians(FMath::Min(Lean.Size(), 90.0))));
-				Kit.Clump(Wheat, FTransform(Turn, OnGround(Kit, P, -Sunk), FVector(Scale)), EMapCull::Tree, Inside < 1.1);
-				++Stools;
-			}
-		}
-		PlotCrops(Kit);
-		// How much of a cut field lies round P, so the stubble thins out over its last 3 m instead of ending in a line of cut rows.
-		auto CutAt = [](const FVector2D& P)
-		{
-			const double Here = CutField(P);
-			return Here < 0.05 ? 0.0 : Here * (CutField(P + FVector2D(2.6, 0.0)) + CutField(P - FVector2D(2.6, 0.0)) + CutField(P + FVector2D(0.0, 2.6)) + CutField(P - FVector2D(0.0, 2.6))) * 0.25;
-		};
-		int32 Rows = 0;
-		for (double Y = 640.0; Y < 800.0; Y += 0.64)
-		{
-			for (double X = 655.0; X < 870.0; X += 1.1)
-			{
-				const FVector2D P(X + Picks.FRandRange(-0.3, 0.3), Y + Picks.FRandRange(-0.05, 0.05));
-				const float Chance = Picks.FRand();
-				const float Size = Picks.FRandRange(0.75f, 1.15f);
-				const float Turn = Picks.FRandRange(-3.f, 3.f);
-				const double Cut = CutAt(P) * (1.0 - FMath::SmoothStep(-0.9, -0.2, CropInside(P)));
-				const double Stands = 0.18 + 0.72 * FMath::SmoothStep(0.3, 0.62, 0.65 * Noise(P / 5.5, 88) + 0.35 * Noise(P / 1.7, 89));
-				if (Chance > Cut * Cut * Stands || DriveWear(P) > 0.2 || PathWear(P) > 0.2 || Kit.Geography.RoadDistance(P) < 0.8
-					|| Kit.DistanceToTree(P, 2.0) < 0.9 || !Kit.ClearOfStructures(P, 0.8))
-				{
-					continue;
-				}
-				// The mesh's rows run along its X; the fields were worked east to west.
-				Kit.Clump(Stubble, FTransform(OnSlope(Kit, P, (Chance * 1000.f - FMath::FloorToFloat(Chance * 1000.f) < 0.5f ? 90.f : 270.f) + Turn, 0.6), OnGround(Kit, P, -1.f), FVector(1.f, 1.f, Size)));
-				++Rows;
-			}
-		}
-		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d stools of standing wheat, %d patches of stubble."), Stools, Rows);
+		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d greens in the kitchen ground."), Heads);
 	}
 
 	/**
 	 * Long grass and weeds where no mower or foot reaches (slice review 6, 2026-12-22: every wall and fence still rose
-	 * out of clean ground): a clump every 0.7 m or so along the foot of each building and either side of each wall and
-	 * fence, 0.3 to 0.8 m out, about two in three of them there and every 6 to 10 m a taller weed; clear of the doors,
+	 * out of clean ground): clumps along the foot of each building and either side of each wall and fence, 0.3 to 0.8 m
+	 * out, in runs with longer gaps between them, and every 6 to 10 m of them a taller weed; clear of the doors,
 	 * the gates, the paths, the drive and the roads. Set down one by one: the cover map's cells (3.125 m) are far too
 	 * coarse for a strip this narrow.
 	 */
@@ -2929,7 +2834,7 @@ namespace IronveilMapSliceDetail
 			Kit.Clump(Tall, FTransform(Turn, OnGround(Kit, P, -3.f), FVector(Scale)));
 		};
 		int32 Placed = 0;
-		// Along A to B on the side Out (a unit map direction): runs 2 to 5 m long with 1 to 3 m between them, a clump every
+		// Along A to B on the side Out (a unit map direction): runs 2 to 5 m long with 5 to 11 m between them, a clump every
 		// 0.45 m or so in a run, by turns 0.3 and 0.6 m out from the face, so they merge into a band (vegetation review,
 		// Round 7, 2026-12-22: single tufts at random read as a dotted row); every 6 to 10 m a taller weed.
 		auto Strip = [&](const FVector2D& A, const FVector2D& B, const FVector2D& Out)
@@ -2955,7 +2860,7 @@ namespace IronveilMapSliceDetail
 					Place(P, bWeed ? Random.FRandRange(1.25f, 1.45f) : Random.FRandRange(0.75f, 1.15f));
 					++Placed;
 				}
-				At = RunEnd + Random.FRandRange(1.0, 3.0);
+				At = RunEnd + Random.FRandRange(5.0, 11.0);
 			}
 		};
 		// Shrubs seeded at the same feet (gate 0, 2026-12-23: every wall and fence met mown lawn): a bunch every 4 to 7 m on
@@ -3152,6 +3057,43 @@ namespace IronveilMapSliceDetail
 			&& Kit.DistanceToTree(At, 4.0) > 1.2 && !Kit.NearKeepClear(At, 1.6);
 	}
 
+	/** The ways over the open land and round the woods that the walk check takes and nobody has trodden. */
+	const TArray<IronveilMapPlotFences::FWalk>& OpenWalks()
+	{
+		static const TArray<IronveilMapPlotFences::FWalk> All = []()
+		{
+			TArray<IronveilMapPlotFences::FWalk> Walks = {
+				{ TEXT("Open land: across the kitchen ground"), { { 671.0, 729.0 }, { 671.0, 735.0 }, { 671.0, 741.0 } } },
+				{ TEXT("Open land: over the muck heap"), { { 779.0, 661.0 }, { 784.0, 661.0 }, { 789.5, 661.0 } } },
+				{ TEXT("Open land: through the High Field's ditch"), { { 676.0, 781.0 }, { 676.0, 795.0 } } },
+				{ TEXT("Open land: over the root ground's bank"), { { 682.0, 748.0 }, { 682.0, 756.0 } } },
+				{ TEXT("Open land: down the step under the north hedge"), { { 692.0, 823.0 }, { 692.0, 810.0 } } },
+				{ TEXT("Open land: through the eastern stubble's ditch"), { { 828.0, 698.0 }, { 828.0, 687.0 } } },
+				{ TEXT("Woods: the High Wood's ride"), TArray<FVector2D>(WoodRide, UE_ARRAY_COUNT(WoodRide)) },
+				{ TEXT("Woods: up the saddle"), { { 757.0, 806.0 }, { 752.0, 840.0 }, { 748.0, 893.0 } } },
+				{ TEXT("Woods: past the Gate Copse"), { { 759.0, 646.0 }, { 747.0, 646.5 }, { 737.0, 636.0 }, { 731.0, 606.0 } } },
+				{ TEXT("Woods: round the Tower Copse"), { { 833.0, 772.0 }, { 838.0, 798.0 }, { 874.0, 806.0 }, { 893.0, 792.0 } } },
+			};
+			Walks.Append(IronveilMapPlotFences::Walks());
+			return Walks;
+		}();
+		return All;
+	}
+
+	/** How far a map point lies from the nearest of those ways (metres), so neither a trunk nor a boulder comes to stand in one. */
+	double OpenWalkGap(const FVector2D& P)
+	{
+		double Nearest = MAX_dbl;
+		for (const IronveilMapPlotFences::FWalk& Walk : OpenWalks())
+		{
+			for (int32 Index = 1; Index < Walk.Points.Num(); ++Index)
+			{
+				Nearest = FMath::Min(Nearest, SegmentGap(P, Walk.Points[Index - 1], Walk.Points[Index]));
+			}
+		}
+		return Nearest;
+	}
+
 	/** Whether something solid, Half across, can be set down in the open at a map point, out of everyone's way. */
 	bool HasRoomForCover(const FIronveilMapKit& Kit, const FVector2D& At, double Half)
 	{
@@ -3171,8 +3113,9 @@ namespace IronveilMapSliceDetail
 				return false;
 			}
 		}
-		return FootprintFree(Kit, At, FVector2D(Half, Half), 0.f) && Kit.Geography.RoadDistance(At) > 4.5 && PathWear(At) < 0.1 && DriveWear(At) < 0.1 && CropInside(At) < -2.5
-			&& !Kit.NearKeepClear(At, Half + 1.3);
+		// A big trunk lies out some 2 m past its Half.
+		return FootprintFree(Kit, At, FVector2D(Half, Half), 0.f) && Kit.Geography.RoadDistance(At) > 4.5 && PathWear(At) < 0.1 && DriveWear(At) < 0.1
+			&& !Kit.NearKeepClear(At, Half + 1.3) && OpenWalkGap(At) > Half + 2.4;
 	}
 
 	/**
@@ -3197,9 +3140,21 @@ namespace IronveilMapSliceDetail
 		{ { 659.5, 761.4 }, { 689.0, 761.2 }, { 697.0, 764.4 }, { 701.2, 770.0 }, { 702.6, 777.0 } },
 		{ { 776.0, 801.4 }, { 763.0, 807.6 }, { 751.0, 813.4 } },
 		{ { 883.0, 713.0 }, { 885.0, 690.0 }, { 882.0, 664.0 }, { 880.0, 646.0 } },
-		// The boundaries that came to light with the woods' clearing (2026-12-24): along the foot of the pasture between its
+		// And on past the square, so its fields do not end where the walking does.
+		{ { 706.0, 598.0 }, { 703.0, 562.0 }, { 694.0, 528.0 } },
+		{ { 817.0, 598.0 }, { 822.0, 562.0 }, { 838.0, 526.0 } },
+		{ { 598.0, 667.0 }, { 574.0, 674.0 } },
+		{ { 603.0, 847.0 }, { 593.0, 880.0 }, { 592.0, 924.0 } },
+		{ { 764.0, 903.0 }, { 757.0, 938.0 }, { 746.0, 978.0 } },
+		{ { 800.0, 913.0 }, { 832.0, 924.0 }, { 862.0, 951.0 } },
+		{ { 903.0, 689.0 }, { 934.0, 686.0 }, { 962.0, 692.0 } },
+	};
+
+	/** The old hedges one crosses open ground by, from one place to the next: these keep their cover close together. */
+	const TArray<FVector2D> CrossingHedges[] = {
+		// Those that came to light with the woods' clearing (2026-12-24): along the foot of the pasture between its
 		// copses; north of the road up the east field, past the Tower Copse; and up the saddle between the Top Copse and the
-		// High Wood. Cover to cross the new open ground by.
+		// High Wood.
 		{ { 676.0, 640.0 }, { 700.0, 641.5 } },
 		{ { 723.0, 640.5 }, { 742.0, 638.5 } },
 		{ { 798.0, 638.0 }, { 836.0, 636.0 } },
@@ -3213,14 +3168,6 @@ namespace IronveilMapSliceDetail
 		{ { 604.0, 642.0 }, { 609.0, 620.0 }, { 606.0, 598.0 } },
 		{ { 880.0, 641.0 }, { 884.0, 622.0 }, { 879.0, 600.0 } },
 		{ { 888.0, 637.0 }, { 906.0, 631.0 }, { 934.0, 628.0 } },
-		// And on past the square, so its fields do not end where the walking does.
-		{ { 706.0, 598.0 }, { 703.0, 562.0 }, { 694.0, 528.0 } },
-		{ { 817.0, 598.0 }, { 822.0, 562.0 }, { 838.0, 526.0 } },
-		{ { 598.0, 667.0 }, { 574.0, 674.0 } },
-		{ { 603.0, 847.0 }, { 593.0, 880.0 }, { 592.0, 924.0 } },
-		{ { 764.0, 903.0 }, { 757.0, 938.0 }, { 746.0, 978.0 } },
-		{ { 800.0, 913.0 }, { 832.0, 924.0 }, { 862.0, 951.0 } },
-		{ { 903.0, 689.0 }, { 934.0, 686.0 }, { 962.0, 692.0 } },
 	};
 
 	/**
@@ -3235,12 +3182,15 @@ namespace IronveilMapSliceDetail
 	}
 
 	/**
-	 * An old hedge along Line, long since let go: stubs 11 to 26 m long with gaps to run and shoot through, each rising from
-	 * weeds at its ends to bushes over a man's head, olive and rust by turns. In it lies what stopped the plough, every 8 to
-	 * 12 m and chest high: a trunk down along it, one off its stump, a stone too big to shift. Only that is solid. The
-	 * bushes are drawn as far as the stones, so from the hills it stays a hedge.
+	 * An old hedge along Line, long since let go: stubs with gaps to run and shoot through, each rising from weeds at its ends
+	 * to bushes over a man's head, olive and rust by turns. In it lies what stopped the plough, chest high: a trunk down
+	 * along it, one off its stump, a stone too big to shift. Only that is solid. The bushes are drawn as far as the stones, so
+	 * from the hills it stays a hedge.
+	 * On a field's margin the stubs run to 40 m with gaps as long, and what lies in one is mostly timber or mostly stone, here
+	 * close together and there far apart: stubs of one length, each with its bush, boulder and log, read as one group set down
+	 * over and over (gate 3, 2026-12-24). One crossed along (bCrossing) has short gaps and something solid every 7 to 13 m.
 	 */
-	void OldHedge(FIronveilMapKit& Kit, const FScans& Scans, FRandomStream& Random, TConstArrayView<FVector2D> Line, int32& Bushes, int32& Solids)
+	void OldHedge(FIronveilMapKit& Kit, const FScans& Scans, FRandomStream& Random, TConstArrayView<FVector2D> Line, bool bCrossing, int32& Bushes, int32& Solids)
 	{
 		double Length = 0.0;
 		for (int32 Index = 1; Index < Line.Num(); ++Index)
@@ -3263,11 +3213,21 @@ namespace IronveilMapSliceDetail
 			}
 			return Line.Last();
 		};
-		for (double Start = Random.FRandRange(0.0, 6.0); Start < Length - 5.0;)
+		auto ToNext = [&Random, bCrossing]()
 		{
-			const double Stub = FMath::Min(Random.FRandRange(11.0, 26.0), Length - Start);
+			if (bCrossing)
+			{
+				return Random.FRandRange(7.0, 12.5);
+			}
+			return Random.FRand() < 0.3f ? Random.FRandRange(5.0, 8.0) : Random.FRandRange(16.0, 26.0);
+		};
+		for (double Start = Random.FRandRange(0.0, bCrossing ? 6.0 : 14.0); Start < Length - 5.0;)
+		{
+			const double Stub = FMath::Min(bCrossing ? Random.FRandRange(13.0, 28.0) : Random.FRandRange(18.0, 40.0), Length - Start);
+			const bool bTimber = Random.FRand() < 0.5f;
+			TArray<FVector2D> Stones;
 			FVector2D Way;
-			for (double S = Start + Random.FRandRange(2.5, 4.5); S < Start + Stub - 1.5; S += Random.FRandRange(8.0, 12.0))
+			for (double S = Start + Random.FRandRange(2.5, 4.5); S < Start + Stub - 1.5; S += ToNext())
 			{
 				const FVector2D At = Along(S, Way);
 				if (!HasRoomForCover(Kit, At, 1.2) || PlotWeight(At, StubblePlot) + PlotWeight(At, EastPlot) + PlotWeight(At, PloughedPlot) > 0.3 || Kit.DistanceToTree(At, 4.0) < 2.2)
@@ -3275,56 +3235,99 @@ namespace IronveilMapSliceDetail
 					continue;
 				}
 				const float Yaw = ViewYaw(Way) + Random.FRandRange(-12.f, 12.f);
-				const int32 Pick = Solids++ % 4;
-				if (Pick == 0)
+				++Solids;
+				// A broad stone wants more room than a trunk, which lies where there is none.
+				if (Random.FRand() >= (bTimber ? 0.8f : 0.15f) && HasRoomForCover(Kit, At, 1.9))
 				{
-					LayScan(Kit, Scans, EMapScan::TrunkB, At, Yaw, Random.FRandRange(1.4f, 1.6f), -5.f);
+					Outcrop(Kit, Scans, Random, At, Way, BroadBoulders, FieldStones, Random.FRandRange(90.0, 125.0), Random.RandRange(1, 3));
+					Stones.Add(At);
 				}
-				else if (Pick == 2)
+				// The thin trunk hides nobody: only where cover is not counted on.
+				else if (bCrossing || Random.FRand() < 0.65f)
 				{
-					LayScan(Kit, Scans, EMapScan::TrunkA, At, Yaw + 14.f, Random.FRandRange(1.4f, 1.6f), -5.f);
-					LayScan(Kit, Scans, EMapScan::StumpB, At + Way * 2.9, Yaw, Random.FRandRange(1.f, 1.3f), -3.f);
+					LayScan(Kit, Scans, EMapScan::TrunkB, At, Yaw, Random.FRandRange(1.5f, 1.75f), -5.f);
 				}
 				else
 				{
-					Outcrop(Kit, Scans, Random, At, Way, Pick == 1 ? TConstArrayView<EMapScan>(FieldBoulders) : TConstArrayView<EMapScan>(WoodBoulders), FieldStones, Random.FRandRange(92.0, 114.0),
-						Random.RandRange(1, 3));
+					LayScan(Kit, Scans, EMapScan::TrunkA, At, Yaw + 14.f, Random.FRandRange(1.4f, 1.6f), -5.f);
+					LayScan(Kit, Scans, EMapScan::StumpB, At + Way * 2.9, Yaw, Random.FRandRange(1.f, 1.3f), -3.f);
 				}
 				Kit.Reserve(At, FVector2D(1.3, 0.9), ViewYaw(Way), 0.2);
 			}
 			const EMapScan Tall[] = { EMapScan::ShrubOliveTall, EMapScan::ShrubRustTall };
 			const EMapScan Middling[] = { EMapScan::ShrubOlive, EMapScan::ShrubRust };
 			const EMapScan Low[] = { EMapScan::ShrubOliveSmall, EMapScan::ShrubRustSmall };
-			const EMapScan Weeds[] = { EMapScan::SeedHeads, EMapScan::ShrubOliveSmall, EMapScan::SeedHeads, EMapScan::ShrubRustSmall, EMapScan::SeedHeads };
+			const EMapScan Weeds[] = { EMapScan::LowBramble, EMapScan::ShrubOliveSmall, EMapScan::SeedHeads, EMapScan::ShrubRustSmall, EMapScan::LowBramble };
 			auto Set = [&](EMapScan Kind, const FVector2D& At, bool bShrub)
 			{
 				const float Scale = Random.FRandRange(0.85f, 1.22f);
 				const float Yaw = Random.FRandRange(0.f, 360.f);
 				const FRotator Lean(Random.FRandRange(-6.f, 6.f), 0.f, Random.FRandRange(-6.f, 6.f));
-				if (IsRoughGround(Kit, At) && LayScan(Kit, Scans, Kind, At, Yaw, Scale, -1.f, EMapCollision::None, bShrub ? EMapCull::Building : EMapCull::Small, Lean, bShrub))
+				const bool bInStone = Stones.ContainsByPredicate([&At](const FVector2D& Stone) { return FVector2D::Distance(At, Stone) < 1.3; });
+				if (!bInStone && IsRoughGround(Kit, At) && LayScan(Kit, Scans, Kind, At, Yaw, Scale, -1.f, EMapCollision::None, bShrub ? EMapCull::Building : EMapCull::Small, Lean, bShrub))
 				{
 					++Bushes;
 				}
 			};
-			for (double S = Start; S < Start + Stub; S += Random.FRandRange(0.95, 1.5))
+			// In clumps grown into one another with a gap to the next: at one even step they stood like a nursery's row once no
+			// crop hid their feet (2026-12-25).
+			for (double S = Start; S < Start + Stub; S += Random.FRand() < 0.68f ? Random.FRandRange(0.65, 1.0) : Random.FRandRange(2.3, 3.6))
 			{
 				const FVector2D At = Along(S, Way);
 				const FVector2D Side(-Way.Y, Way.X);
-				// Highest in the stub's middle, broken by a noise; the leaf's colour in runs of some 8 m.
-				const double Rise = FMath::Sqrt(FMath::Sin(UE_DOUBLE_PI * FMath::Clamp((S - Start) / Stub, 0.0, 1.0))) * (0.7 + 0.6 * Noise(At / 3.1, 73));
+				// Highest in the stub's middle, broken by a noise and sagging for metres at a time; the leaf's colour in runs of some 8 m.
+				const double Rise = FMath::Sqrt(FMath::Sin(UE_DOUBLE_PI * FMath::Clamp((S - Start) / Stub, 0.0, 1.0))) * (0.7 + 0.6 * Noise(At / 3.1, 73)) * (0.7 + 0.45 * Noise(At / 12.0, 75));
 				const int32 Leaf = Noise(At / 8.0, 74) > 0.56 ? 1 : 0;
 				Set(Rise > 0.88 ? Tall[Leaf] : (Rise > 0.52 ? Middling[Leaf] : Low[Leaf]), At + Side * Random.FRandRange(-0.6, 0.6), true);
 				for (const double Foot : { -1.0, 1.0 })
 				{
 					const double Out = Random.FRandRange(0.9, 1.7);
 					const EMapScan Weed = Weeds[Random.RandRange(0, UE_ARRAY_COUNT(Weeds) - 1)];
-					if (Random.FRand() < 0.5f)
+					if (Random.FRand() < 0.38f)
 					{
 						Set(Weed, At + Side * Foot * Out, false);
 					}
 				}
 			}
-			Start += Stub + Random.FRandRange(7.0, 14.0);
+			Start += Stub + (bCrossing ? Random.FRandRange(7.0, 13.0) : Random.FRandRange(18.0, 38.0));
+		}
+	}
+
+	/**
+	 * Unseen walls round the playable square. The land goes on past it as scenery one cannot stand on: whoever walked out fell
+	 * through it and died (2026-12-25). They stop players only; shots, sight and the camera pass.
+	 */
+	void EdgeWalls(FIronveilMapKit& Kit)
+	{
+		// Half a metre of solid ground is left outside a wall's near face, and it stands higher than anyone gets by a jump off a tree or rock.
+		constexpr double Inside = 0.5;
+		constexpr double Thick = 1.5;
+		constexpr double Over = 40.0;
+		constexpr double Under = 5.0;
+		const FBox2D Area = IronveilMapSlice::PlayableArea();
+		const FVector2D Corners[] = { Area.Min, FVector2D(Area.Max.X, Area.Min.Y), Area.Max, FVector2D(Area.Min.X, Area.Max.Y) };
+		for (int32 Side = 0; Side < 4; ++Side)
+		{
+			const FVector2D A = Corners[Side];
+			const FVector2D B = Corners[(Side + 1) % 4];
+			const FVector2D Along = (B - A).GetSafeNormal();
+			// The corners run anticlockwise, so the square lies to the left.
+			const FVector2D Out(Along.Y, -Along.X);
+			const double Length = FVector2D::Distance(A, B);
+			double Low = 1.e9;
+			double High = -1.e9;
+			for (double On = 0.0; On <= Length; On += 2.0)
+			{
+				const double Height = Kit.Geography.HeightAt(A + Along * On);
+				Low = FMath::Min(Low, Height);
+				High = FMath::Max(High, Height);
+			}
+			Low -= Under * 100.0;
+			High += Over * 100.0;
+			const FVector2D Middle = FIronveilMapGeography::ToWorld2D((A + B) * 0.5 + Out * (Thick * 0.5 - Inside));
+			const float Yaw = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Along.X, Along.Y)));
+			Kit.Box(EMapSurface::Concrete, FVector(Middle, (Low + High) * 0.5), FVector((Length + 2.0 * Thick) * 100.0, Thick * 100.0, High - Low), FRotator(0.f, Yaw, 0.f).Quaternion(), EMapCollision::Railing,
+				EMapCull::Never);
 		}
 	}
 
@@ -3333,7 +3336,7 @@ namespace IronveilMapSliceDetail
 	 * (Kit.CoverOnGround, chest high while crouched). First the old hedges, which take most of it; then, while more than
 	 * MostBare per cent of the ground still lies over 10 m from any, one place at a time for the widest hole, moved to where
 	 * such a thing would be: rock on the slopes, at the fields' margins and the wood's foot, a windfall near trees, bales
-	 * left on the stubble. The standing wheat hides a man, so it is left alone, as are the roads, the paths, the yards and
+	 * left on the stubble. Left alone are the roads, the paths, the yards and
 	 * the ground by a door or a spawn. Its own random stream.
 	 */
 	void OpenCover(FIronveilMapKit& Kit, const FScans& Scans)
@@ -3343,7 +3346,7 @@ namespace IronveilMapSliceDetail
 		constexpr double Reach = 10.0;
 		constexpr double LeastHeight = 80.0;
 		constexpr double MostBare = 12.0;
-		constexpr int32 Most = 36;
+		constexpr int32 Most = 28;
 		TArray<FOpenGround> Ground;
 		const FBox2D Area = IronveilMapSlice::PlayableArea();
 		for (double Y = Area.Min.Y; Y <= Area.Max.Y; Y += Grid)
@@ -3351,7 +3354,7 @@ namespace IronveilMapSliceDetail
 			for (double X = Area.Min.X; X <= Area.Max.X; X += Grid)
 			{
 				const FVector2D P(X, Y);
-				if (WoodDepth(P) <= 3.0 && CropInside(P) <= -0.5 && IronveilMapPlots::At(P).Reeds < 0.5)
+				if (WoodDepth(P) <= 3.0)
 				{
 					Ground.Add({ P, 0.0 });
 				}
@@ -3397,15 +3400,32 @@ namespace IronveilMapSliceDetail
 		Report(TEXT("before its own cover"));
 		int32 Bushes = 0;
 		int32 Solids = 0;
+		for (const TArray<FVector2D>& Line : CrossingHedges)
+		{
+			OldHedge(Kit, Scans, Picks, Line, true, Bushes, Solids);
+		}
 		for (const TArray<FVector2D>& Line : OldHedges)
 		{
-			OldHedge(Kit, Scans, Picks, Line, Bushes, Solids);
+			OldHedge(Kit, Scans, Picks, Line, false, Bushes, Solids);
 		}
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d plants and %d solid pieces in the old hedges."), Bushes, Solids);
+		int32 Laid = 0;
+		// The first of the outcrops in the middle of the High Field's far half: 28 m from its ditch to the north hedge and 55 from
+		// the lane to the paddock's bank, with nothing to go down behind since its reeds went (2026-12-25).
+		for (const FVector2D& Spot : { FVector2D(679.5, 801.0), FVector2D(682.5, 801.5), FVector2D(680.0, 804.5), FVector2D(686.0, 800.5) })
+		{
+			if (Laid == 0 && HasRoomForCover(Kit, Spot, 2.8))
+			{
+				Outcrop(Kit, Scans, Picks, Spot, Contour(Kit, Spot, FVector2D(1.0, 0.0)), BroadBoulders, FieldStones, 130.0, 3);
+				Kit.Reserve(Spot, FVector2D(2.4, 2.4), 0.f, 0.4);
+				++Laid;
+			}
+		}
 		Measure();
 		Report(TEXT("with the old hedges"));
 
-		auto Field = [](const FVector2D& P) { return FMath::Max(FMath::Max3(CutField(P), Ploughed(P), IronveilMapPlots::At(P).Reeds), FMath::Max(IronveilMapPlots::At(P).Hay, IronveilMapPlots::At(P).Dug)); };
+		// The wet ditch counts as one: no stone is left lying in it.
+		auto Field = [](const FVector2D& P) { return FMath::Max(FMath::Max3(CutField(P), Ploughed(P), IronveilMapPlots::At(P).Wet), FMath::Max(IronveilMapPlots::At(P).Hay, IronveilMapPlots::At(P).Dug)); };
 		auto Straw = [](const FVector2D& P) { return FMath::Max(CutField(P), IronveilMapPlots::At(P).Hay); };
 		// How likely a stone or a trunk is to have been left at P: on a slope, on a field's margin, before the wood.
 		auto Natural = [&](const FVector2D& P)
@@ -3421,7 +3441,6 @@ namespace IronveilMapSliceDetail
 			// Thrown on the banks between the plots most of all, where nobody ploughs or mows.
 			return FMath::Min(3.0 * Slope, 0.6) + (Field(P) < 0.1 ? 0.5 * Beside : -0.4) + (Wood > -14.0 && Wood < -1.0 ? 0.5 : 0.0) + 1.2 * IronveilMapPlots::At(P).Edge;
 		};
-		int32 Laid = 0;
 		TArray<FVector2D> Left;
 		for (int32 Turn = 0; Turn < 4 * Most && Laid < Most && Share() > MostBare; ++Turn)
 		{
@@ -3443,7 +3462,7 @@ namespace IronveilMapSliceDetail
 					// Bales stay on their stubble, anywhere on it.
 					const double Fit = (bStraw ? Straw(P) : Natural(P)) - Out / 20.0;
 					// No stone or trunk in a worked plot, nor a bale off its straw: a hole there stays one, but for what its edges give.
-					if (Fit > Best && (bStraw ? Straw(P) > 0.3 : Field(P) < 0.1 && Margin(P) > 0.4) && HasRoomForCover(Kit, P, 2.2))
+					if (Fit > Best && (bStraw ? Straw(P) > 0.3 : Field(P) < 0.1 && Margin(P) > 0.4) && HasRoomForCover(Kit, P, bStraw ? 2.2 : 2.8))
 					{
 						Best = Fit;
 						At = P;
@@ -3474,17 +3493,21 @@ namespace IronveilMapSliceDetail
 			}
 			else if (Kit.DistanceToTree(At, 16.0) < 15.0 && Laid % 2 == 1)
 			{
-				// A windfall long since down: two trunks across each other, chest high where they cross, its stump by them.
-				LayScan(Kit, Scans, EMapScan::TrunkB, At, Yaw, Picks.FRandRange(1.35f, 1.6f), -6.f);
-				LayScan(Kit, Scans, EMapScan::TrunkA, At, Yaw + Picks.FRandRange(50.f, 80.f), Picks.FRandRange(1.2f, 1.4f), 34.f, EMapCollision::Block, EMapCull::Prop, FRotator(-9.f, 0.f, 0.f));
+				// A windfall long since down: a thin trunk leaning over a big one, chest high where they cross, its stump by them.
+				const float Big = Picks.FRandRange(1.5f, 1.7f);
+				LayScan(Kit, Scans, EMapScan::TrunkB, At, Yaw, Big, -6.f);
+				float Over = Yaw + Picks.FRandRange(50.f, 80.f);
+				const FVector2D Head(FMath::Sin(FMath::DegreesToRadians(Over)), FMath::Cos(FMath::DegreesToRadians(Over)));
+				// Its foot on the side where there is room for it.
+				Over += HasRoomForCover(Kit, At - Head * 2.6, 0.7) ? 0.f : 180.f;
+				LeanTrunk(Kit, Scans, At, Over, Picks.FRandRange(1.2f, 1.4f), 60.0 * Big - 6.0);
 				LayScan(Kit, Scans, EMapScan::StumpA, At + Beside * 2.6, Yaw, Picks.FRandRange(1.0f, 1.35f), -3.f);
 			}
 			else
 			{
-				const bool bWood = WoodDepth(At) > -16.0;
-				const double Show = Picks.FRandRange(105.0, 180.0);
+				const FBigStone Big = BigStone(Picks);
 				const int32 Count = Picks.RandRange(2, 5);
-				Outcrop(Kit, Scans, Picks, At, Contour(Kit, At, Beside), bWood ? TConstArrayView<EMapScan>(WoodBoulders) : TConstArrayView<EMapScan>(FieldBoulders), FieldStones, Show, Count);
+				Outcrop(Kit, Scans, Picks, At, Contour(Kit, At, Beside), Big.Kinds, FieldStones, Big.Show, Count);
 				// The scythe goes round it: rough grass and a bush or two at its foot.
 				const EMapScan Rough[] = { EMapScan::ShrubOliveSmall, EMapScan::SeedHeads, EMapScan::SeedHeads, EMapScan::ShrubOliveSmall, EMapScan::ShrubRustSmall, EMapScan::WillowB, EMapScan::SeedHeads };
 				for (int32 Plant = 0; Plant < 9; ++Plant)
@@ -3537,19 +3560,9 @@ namespace IronveilMapSliceDetail
 		{
 			Walk(FString::Printf(TEXT("Open land: way %d from (%.0f, %.0f) to (%.0f, %.0f)"), ++Number, Way[0].X, Way[0].Y, Way.Last().X, Way.Last().Y), Way);
 		}
-		Walk(TEXT("Open land: over the clamp"), { FVector2D(671.0, 729.0), FVector2D(671.0, 735.0), FVector2D(671.0, 741.0) });
-		Walk(TEXT("Open land: over the muck heap"), { FVector2D(764.5, 661.0), FVector2D(769.5, 661.0), FVector2D(775.0, 661.0) });
-		Walk(TEXT("Open land: through the High Field's ditch"), { FVector2D(676.0, 781.0), FVector2D(676.0, 795.0) });
-		Walk(TEXT("Open land: over the root ground's bank"), { FVector2D(682.0, 748.0), FVector2D(682.0, 756.0) });
-		Walk(TEXT("Open land: down the step under the north hedge"), { FVector2D(692.0, 823.0), FVector2D(692.0, 810.0) });
-		Walk(TEXT("Open land: through the eastern stubble's ditch"), { FVector2D(828.0, 698.0), FVector2D(828.0, 687.0) });
-		Walk(TEXT("Woods: the High Wood's ride"), WoodRide);
-		Walk(TEXT("Woods: up the saddle"), { FVector2D(757.0, 806.0), FVector2D(752.0, 840.0), FVector2D(748.0, 893.0) });
-		Walk(TEXT("Woods: past the Gate Copse"), { FVector2D(759.0, 646.0), FVector2D(747.0, 646.5), FVector2D(737.0, 636.0), FVector2D(731.0, 606.0) });
-		Walk(TEXT("Woods: round the Tower Copse"), { FVector2D(833.0, 772.0), FVector2D(838.0, 798.0), FVector2D(874.0, 806.0), FVector2D(893.0, 792.0) });
-		for (const IronveilMapPlotFences::FWalk& Plot : IronveilMapPlotFences::Walks())
+		for (const IronveilMapPlotFences::FWalk& Open : OpenWalks())
 		{
-			Walk(Plot.Name, Plot.Points);
+			Walk(Open.Name, Open.Points);
 		}
 	}
 
@@ -3581,8 +3594,8 @@ namespace IronveilMapSliceDetail
 				const int32 Count = Picks.RandRange(4, 9);
 				const double Turn = Picks.FRandRange(0.f, 2.f * PI);
 				const double Length = Picks.FRandRange(1.8, 3.6);
-				const double Drift = FMath::SmoothStep(0.56, 0.66, Noise(Turned(Middle, 41.0) / 34.0, 71));
-				const double Share = FMath::Max(0.9 * Drift, 0.3 * FMath::SmoothStep(-16.0, -8.0, WoodDepth(Middle)));
+				const double Drift = FMath::SmoothStep(0.6, 0.7, Noise(Turned(Middle, 41.0) / 34.0, 71));
+				const double Share = FMath::Max(0.9 * Drift, 0.16 * FMath::SmoothStep(-16.0, -8.0, WoodDepth(Middle)));
 				if (Roll > Share || FVector2D::Distance(Middle, IronveilMapSlice::Center) > Reach || !Open(Middle))
 				{
 					continue;
@@ -3612,9 +3625,36 @@ namespace IronveilMapSliceDetail
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d thickets in the meadows, %d plants."), Thickets, Plants);
 	}
 
+	/** Whether Kind is one of the grown firs. */
+	bool IsFir(EMapMesh Kind)
+	{
+		switch (Kind)
+		{
+		case EMapMesh::Fir:
+		case EMapMesh::Fir2:
+		case EMapMesh::Fir3:
+		case EMapMesh::FirForest2:
+		case EMapMesh::FirThin:
+		case EMapMesh::FirThin2:
+		case EMapMesh::FirHalfDead2:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	/**
+	 * How far a tree is set into the ground (cm, below 0), so its roots sit in it on a slope. Firs a hand deeper: the black
+	 * tips of their roots showed on the grass (gate 3, 2026-12-24).
+	 */
+	float TreeFoot(EMapMesh Kind, float Scale)
+	{
+		return -15.f - (IsFir(Kind) ? 12.f * Scale : 0.f);
+	}
+
 	/**
 	 * Plant a tree of Kind at a map point if it has room (clear of buildings, roads and spawn points), turned and sized at
-	 * random, slightly sunk so its roots sit in the ground on a slope.
+	 * random.
 	 */
 	bool PlantTree(FIronveilMapKit& Kit, FRandomStream& Random, EMapMesh Kind, const FVector2D& At, float MinScale = 0.88f, float MaxScale = 1.12f,
 		double MinGap = FIronveilMapKit::MinTreeGap)
@@ -3633,7 +3673,7 @@ namespace IronveilMapSliceDetail
 		const float Scale = Random.FRandRange(MinScale, MaxScale);
 		// Each leaning a degree or three its own way, so no two trunks stand parallel.
 		const FRotator Turn(Random.FRandRange(-3.f, 3.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-3.f, 3.f));
-		return Kit.Mesh(Kind, FTransform(Turn, OnGround(Kit, At, -15.f), FVector(Scale)), EMapCollision::Block, EMapCull::Tree);
+		return Kit.Mesh(Kind, FTransform(Turn, OnGround(Kit, At, TreeFoot(Kind, Scale)), FVector(Scale)), EMapCollision::Block, EMapCull::Tree);
 	}
 
 	/**
@@ -3652,10 +3692,9 @@ namespace IronveilMapSliceDetail
 		// Granite breaking through, chest high or more at its highest.
 		auto Granite = [&](const FVector2D& Spot, const FVector2D& Along)
 		{
-			const TConstArrayView<EMapScan> Kinds = Random.FRand() < 0.6f ? TConstArrayView<EMapScan>(FieldBoulders) : TConstArrayView<EMapScan>(WoodBoulders);
-			const double Show = Random.FRandRange(100.0, 175.0);
+			const FBigStone Big = BigStone(Random);
 			const int32 Count = Random.RandRange(2, 5);
-			Outcrop(Kit, Scans, Random, Spot, Contour(Kit, Spot, Along), Kinds, FieldStones, Show, Count);
+			Outcrop(Kit, Scans, Random, Spot, Contour(Kit, Spot, Along), Big.Kinds, FieldStones, Big.Show, Count);
 		};
 		int32 Groups = 0;
 		TArray<FVector2D> Taken;
@@ -3805,7 +3844,7 @@ namespace IronveilMapSliceDetail
 		const FDrift Brambles{ { EMapScan::LowBramble, EMapScan::LowBramble, EMapScan::BareBush, EMapScan::FernB, EMapScan::ShrubOliveSmall } };
 		const FDrift Thin{ { EMapScan::WillowA, EMapScan::WillowB, EMapScan::BareBush, EMapScan::ShrubOliveSmall } };
 		// What is left on the open ways: shin high at most, so the floor is covered and the way stays open.
-		const FDrift Low{ { EMapScan::FernBronze, EMapScan::FernB, EMapScan::LowBramble, EMapScan::BranchA, EMapScan::FernA, EMapScan::BranchC, EMapScan::ShrubOliveSmall } };
+		const FDrift Low{ { EMapScan::FernBronze, EMapScan::FernB, EMapScan::LowBramble, EMapScan::BranchA, EMapScan::FernA, EMapScan::BranchC } };
 		const FDrift Dead{ { EMapScan::BranchA, EMapScan::BranchB, EMapScan::BranchC, EMapScan::BareBush, EMapScan::StoneA, EMapScan::StoneC } };
 		const FDrift* const Inside[] = { &Ferns, &OliveShrubs, &Dead, &Brambles, &TallShrubs, &Ferns, &RustShrubs, &Ferns };
 		const FDrift* const AtEdge[] = { &OliveShrubs, &RustShrubs, &Rank, &Brambles, &TallShrubs, &OliveShrubs, &Thin, &Ferns };
@@ -3847,7 +3886,7 @@ namespace IronveilMapSliceDetail
 				// out and set down on a lawn. None of it in a crop.
 				const double Depth = WoodDepth(At);
 				if (Depth < -6.0 || FVector2D::Distance(At, IronveilMapSlice::Center) > Reach || IronveilMapPlots::At(At).Dug > 0.1
-					|| (Depth < 0.5 && (CropInside(At) > -1.0 || CutField(At) > 0.2 || Ploughed(At) > 0.2)))
+					|| (Depth < 0.5 && (CutField(At) > 0.2 || Ploughed(At) > 0.2)))
 				{
 					continue;
 				}
@@ -3856,7 +3895,8 @@ namespace IronveilMapSliceDetail
 				const double InGlade = Glade(At);
 				const double Cover = FMath::SmoothStep(0.4, 0.54, Noise(Turned(At, 27.0) / 8.0, 61)) * (1.0 - 0.6 * InGlade) * Full;
 				const bool bLow = Roll > Cover;
-				if (Roll > FMath::Max(Cover, 0.34 * (1.0 - InGlade) * Full) || PathWear(At) > 0.12 || DriveWear(At) > 0.12 || Kit.Geography.RoadDistance(At) < 3.5 || !Kit.IsFree(At, 0.35) || Kit.DistanceToTree(At, 4.0) < 0.85)
+				// Out on the grass only the thickets: one low plant alone there read as a spray with no stem (gate 3, 2026-12-24).
+				if ((bLow && Depth < 0.5) || Roll > FMath::Max(Cover, 0.34 * (1.0 - InGlade) * Full) || PathWear(At) > 0.12 || DriveWear(At) > 0.12 || Kit.Geography.RoadDistance(At) < 3.5 || !Kit.IsFree(At, 0.35) || Kit.DistanceToTree(At, 4.0) < 0.85)
 				{
 					continue;
 				}
@@ -3922,12 +3962,19 @@ namespace IronveilMapSliceDetail
 	 *  - Kinds keep to stands of their own: firs, pines, both, and broadleaves along the edges.
 	 * Each wood leans to its own kinds (FWood). Full as far as anyone can walk and for the first 20 m elsewhere, thinner
 	 * deeper in, where the edge hides it. Dead trunks stand along the edges, and strays out in the grass before them.
-	 * Broadleaf picks a broadleaf for a place.
+	 * Broadleaf picks a broadleaf for a place, drawing from the stream it is given.
 	 */
-	void Woods(FIronveilMapKit& Kit, TFunctionRef<EMapMesh(const FVector2D&)> Broadleaf)
+	void Woods(FIronveilMapKit& Kit, TFunctionRef<EMapMesh(const FVector2D&, FRandomStream&)> Broadleaf)
 	{
-		// The woods' own stream, so nothing placed before them reshuffles which tree stands where.
-		FRandomStream Random(2057);
+		// Each square of the grid the groups are laid out on draws from a stream of its own, and each trunk from its place: a wood
+		// cut or a crown grown wider changes the trees that stand there and no others. With one stream for all, every change
+		// planted every copse anew (2026-12-25).
+		constexpr uint32 Seed = 3962;
+		FRandomStream Random(Seed);
+		auto FromPlace = [](uint32 Stream, const FVector2D& At)
+		{
+			return FRandomStream(static_cast<int32>(HashCombine(HashCombine(Stream, static_cast<uint32>(FMath::RoundToInt32(At.X * 100.0))), static_cast<uint32>(FMath::RoundToInt32(At.Y * 100.0)))));
+		};
 		constexpr double Reach = 300.0;
 		constexpr double Step = 11.0;
 		// Where a player can get to, and what stands in sight past it.
@@ -3954,15 +4001,14 @@ namespace IronveilMapSliceDetail
 			{
 				// The haze turns orange pink a hundred metres off (gate 1): one stand of maples in three stays, for the red against
 				// the firs, the others are oaks and birches, russet and gold.
-				const EMapMesh Leaf = Broadleaf(At);
-				const bool bMaple = Leaf == EMapMesh::TreeBroad || Leaf == EMapMesh::TreeBroad2 || Leaf == EMapMesh::TreeBroad4;
-				return bMaple && Noise(At / 48.0, 97) > 0.42 ? Pick({ { 0.38f, EMapMesh::TreeRain }, { 0.34f, EMapMesh::TreeRain2 }, { 0.16f, EMapMesh::TreeBroad3 }, { 0.12f, EMapMesh::Birch2 } }) : Leaf;
+				const EMapMesh Leaf = Broadleaf(At, Random);
+				const bool bMaple = Leaf == EMapMesh::TreeBroad || Leaf == EMapMesh::TreeBroad4;
+				return bMaple && Noise(At / 48.0, 97) > 0.42 ? Pick({ { 0.72f, EMapMesh::TreeRain }, { 0.28f, EMapMesh::Birch2 } }) : Leaf;
 			}
 			const bool bPine = Stand == EStand::Pines ? Random.FRand() < 0.78f : (Stand == EStand::Mixed ? Random.FRand() < 0.4f : false);
 			if (bPine)
 			{
-				return Inside < 9.0 || Random.FRand() < 0.12f ? Pick({ { 0.3f, EMapMesh::PineOld }, { 0.3f, EMapMesh::PineOld2 }, { 0.2f, EMapMesh::TallPine }, { 0.2f, EMapMesh::TallPine2 } })
-					: Pick({ { 0.52f, EMapMesh::TallPine }, { 0.48f, EMapMesh::TallPine2 } });
+				return Inside < 9.0 || Random.FRand() < 0.12f ? Pick({ { 0.3f, EMapMesh::PineOld }, { 0.3f, EMapMesh::PineOld2 }, { 0.4f, EMapMesh::TallPine2 } }) : EMapMesh::TallPine2;
 			}
 			if (Inside < 9.0)
 			{
@@ -3970,13 +4016,13 @@ namespace IronveilMapSliceDetail
 					: Pick({ { 0.2f, EMapMesh::Fir }, { 0.16f, EMapMesh::Fir2 }, { 0.26f, EMapMesh::FirThin2 }, { 0.22f, EMapMesh::FirThin }, { 0.16f, EMapMesh::FirForest2 } });
 			}
 			return bFirst ? Pick({ { 0.55f, EMapMesh::Fir3 }, { 0.45f, EMapMesh::FirForest2 } })
-				: Pick({ { 0.27f, EMapMesh::Fir3 }, { 0.26f, EMapMesh::FirForest2 }, { 0.2f, EMapMesh::FirThin }, { 0.08f, EMapMesh::FirThin2 }, { 0.07f, EMapMesh::FirHalfDead },
-					{ 0.05f, EMapMesh::FirHalfDead2 }, { 0.03f, EMapMesh::Snag }, { 0.03f, EMapMesh::Snag2 }, { 0.025f, EMapMesh::Snag3 } });
+				: Pick({ { 0.28f, EMapMesh::Fir3 }, { 0.27f, EMapMesh::FirForest2 }, { 0.21f, EMapMesh::FirThin }, { 0.09f, EMapMesh::FirThin2 }, { 0.1f, EMapMesh::FirHalfDead2 },
+					{ 0.03f, EMapMesh::Snag }, { 0.02f, EMapMesh::Snag2 } });
 		};
 		auto Clear = [&](const FVector2D& At, double Room, double OffRoad)
 		{
 			// Nor in the young corn, which comes up to the woods' feet.
-			if (!Kit.IsFree(At, Room) || Kit.Geography.RoadDistance(At) < OffRoad || IronveilMapPlots::At(At).Dug > 0.1)
+			if (!Kit.IsFree(At, Room) || Kit.Geography.RoadDistance(At) < OffRoad || IronveilMapPlots::At(At).Dug > 0.1 || OpenWalkGap(At) < 1.1)
 			{
 				return false;
 			}
@@ -4012,10 +4058,12 @@ namespace IronveilMapSliceDetail
 		int32 Planted = 0;
 		int32 Young = 0;
 		int32 Groups = 0;
-		// A sapling is walked through, and gives way to any trunk.
+		// A sapling is walked through, gives way to any trunk, and stands within reach of one: a little cone alone on the grass
+		// looked like a toy (gate 3, 2026-12-24).
+		constexpr double FromParent = 5.5;
 		auto Sapling = [&](const FVector2D& At, bool bPine)
 		{
-			if (!Clear(At, 0.6, 4.0) || !Kit.HasRoomForTree(At, 0.0, 1.3))
+			if (!Clear(At, 0.6, 4.0) || !Kit.HasRoomForTree(At, 0.0, 1.3) || Kit.DistanceToTree(At, FromParent) >= FromParent)
 			{
 				return;
 			}
@@ -4023,11 +4071,15 @@ namespace IronveilMapSliceDetail
 			const FRotator Turn(Random.FRandRange(-3.f, 3.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-3.f, 3.f));
 			Young += Kit.Mesh(Kind, FTransform(Turn, OnGround(Kit, At, -4.f), FVector(Random.FRandRange(0.75f, 1.25f))), EMapCollision::None, EMapCull::Prop) ? 1 : 0;
 		};
-		for (double Y = IronveilMapSlice::Center.Y - Reach; Y <= IronveilMapSlice::Center.Y + Reach; Y += Step)
+		constexpr int32 Squares = static_cast<int32>(2.0 * Reach / Step) + 1;
+		for (int32 Row = 0; Row < Squares; ++Row)
 		{
-			for (double X = IronveilMapSlice::Center.X - Reach; X <= IronveilMapSlice::Center.X + Reach; X += Step)
+			for (int32 Column = 0; Column < Squares; ++Column)
 			{
-				const FVector2D Middle = FVector2D(X, Y) + FVector2D(Random.FRandRange(-4.0, 4.0), Random.FRandRange(-4.0, 4.0));
+				Random.Initialize(static_cast<int32>(HashCombine(HashCombine(Seed, static_cast<uint32>(Row)), static_cast<uint32>(Column))));
+				const double East = Column * Step - Reach + Random.FRandRange(-4.0, 4.0);
+				const double North = Row * Step - Reach + Random.FRandRange(-4.0, 4.0);
+				const FVector2D Middle = IronveilMapSlice::Center + FVector2D(East, North);
 				const double Out = FVector2D::Distance(Middle, IronveilMapSlice::Center);
 				const FWood* Wood = nullptr;
 				const double Inside = WoodDepth(Middle, &Wood);
@@ -4078,9 +4130,15 @@ namespace IronveilMapSliceDetail
 					{
 						continue;
 					}
-					const float Scale = Stand == EStand::Leafy ? Random.FRandRange(0.8f, 1.12f) : (Index == 0 ? Random.FRandRange(0.98f, 1.18f) : Random.FRandRange(0.76f, 1.08f));
+					const bool bLoose = Wood->Loose > 0.0 && Stand != EStand::Leafy;
+					const float Scale = Stand == EStand::Leafy ? Random.FRandRange(0.8f, 1.12f)
+						: (Index == 0 ? Random.FRandRange(bLoose ? 0.78f : 0.98f, 1.18f) : Random.FRandRange(bLoose ? 0.56f : 0.76f, bLoose ? 1.14f : 1.08f));
 					const FRotator Turn(Random.FRandRange(-3.f, 3.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-3.f, 3.f));
-					Trunks.Add({ At, Kind, Scale, Turn, IronveilMapFoliage::CrownRadius(Kind) * Scale });
+					// One left out keeps its place in the group, so no other fills it.
+					if (!bLoose || Depth > 6.0 || Random.FRand() >= Wood->Loose)
+					{
+						Trunks.Add({ At, Kind, Scale, Turn, IronveilMapFoliage::CrownRadius(Kind) * Scale });
+					}
 					++Standing;
 				}
 				// Young ones on the group's light side at the edge; under the closed wood a few that will never grow up.
@@ -4097,7 +4155,7 @@ namespace IronveilMapSliceDetail
 						const FVector2D At = Middle + Outward * Random.FRandRange(0.5, 1.0) * (Spread + 4.0) + Along * Random.FRandRange(-1.0, 1.0) * Spread;
 						if (WoodDepth(At) > -9.0 && Clear(At, 1.2, 8.0) && RoadDistance(At, 14.0) >= 14.0 && HasRoom(At, 0.0, 2.2))
 						{
-							const EMapMesh Kind = Broadleaf(At);
+							const EMapMesh Kind = Broadleaf(At, Random);
 							const float Scale = Random.FRandRange(0.34f, 0.56f);
 							Trunks.Add({ At, Kind, Scale, FRotator(Random.FRandRange(-3.f, 3.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-3.f, 3.f)), IronveilMapFoliage::CrownRadius(Kind) * Scale });
 						}
@@ -4120,7 +4178,7 @@ namespace IronveilMapSliceDetail
 		{
 			const FVector2D Spot = IronveilMapSlice::Center + FVector2D(Straying.FRandRange(-175.0, 175.0), Straying.FRandRange(-175.0, 175.0));
 			const double Inside = WoodDepth(Spot);
-			if (Inside > -6.0 || Inside < -17.0 || CutField(Spot) > 0.1 || Ploughed(Spot) > 0.1 || CropInside(Spot) > -4.0
+			if (Inside > -6.0 || Inside < -17.0 || CutField(Spot) > 0.1 || Ploughed(Spot) > 0.1
 				|| Strays.ContainsByPredicate([&Spot](const FVector2D& Other) { return FVector2D::Distance(Spot, Other) < 26.0; }))
 			{
 				continue;
@@ -4131,8 +4189,8 @@ namespace IronveilMapSliceDetail
 			for (int32 Index = 0; Index < Together; ++Index)
 			{
 				const FVector2D At = Spot + (Index == 0 ? FVector2D::ZeroVector : Turned(FVector2D(Straying.FRandRange(4.5, 6.5), 0.0), Straying.FRandRange(0.0, 360.0)));
-				const EMapMesh Kind = Shape < 0.3f ? (Index == 0 ? EMapMesh::TreeRain : EMapMesh::Thorn2) : (Shape < 0.55f ? (Index == 0 ? EMapMesh::TreeBroad3 : EMapMesh::Birch2)
-					: (Shape < 0.72f ? EMapMesh::TreeColumn2 : (Shape < 0.86f ? (Index == 0 ? EMapMesh::Fir : EMapMesh::Fir2) : EMapMesh::PineOld)));
+				const EMapMesh Kind = Shape < 0.3f ? (Index == 0 ? EMapMesh::TreeRain : EMapMesh::Thorn2) : (Shape < 0.55f ? EMapMesh::Birch2
+					: (Shape < 0.72f ? EMapMesh::Thorn2 : (Shape < 0.86f ? (Index == 0 ? EMapMesh::Fir : EMapMesh::Fir2) : (Index == 0 ? EMapMesh::PineOld : EMapMesh::PineOld2))));
 				const float Scale = Straying.FRandRange(0.85f, 1.1f);
 				const FRotator Turn(Straying.FRandRange(-3.f, 3.f), Straying.FRandRange(0.f, 360.f), Straying.FRandRange(-3.f, 3.f));
 				if (WoodDepth(At) < -4.0 && PathWear(At) < 0.1 && DriveWear(At) < 0.1 && Clear(At, 2.5, 8.0) && RoadDistance(At, 16.0) >= 16.0 && HasRoom(At, 3.0, 4.0))
@@ -4146,24 +4204,70 @@ namespace IronveilMapSliceDetail
 				Strays.Add(Spot);
 			}
 		}
-		// Each planned tree's breadth for its height, on a stream of their own: no two firs of a row the same cone.
-		FRandomStream Shapes(2063);
+		// The dead ones standing so far (world cm). In twos and threes they stood like posts (plant review, 2026-12-25).
+		TArray<FVector2D> Snags;
+		auto IsSnag = [](EMapMesh Kind) { return Kind == EMapMesh::Snag || Kind == EMapMesh::Snag2; };
+		auto SnagWithin = [&Snags](const FVector2D& At, double Metres)
+		{
+			const FVector2D World = FIronveilMapGeography::ToWorld2D(At);
+			return Snags.ContainsByPredicate([&World, Metres](const FVector2D& Other) { return FVector2D::Distance(World, Other) < 100.0 * Metres; });
+		};
+		Kit.EachTree([&Snags, &IsSnag](const FVector2D& World, EMapMesh Kind, float)
+		{
+			if (IsSnag(Kind))
+			{
+				Snags.Add(World);
+			}
+		});
+		// Two trees of one design side by side must not be the same tree twice: the later one is turned by thirds until it faces
+		// away from the others, and made a tenth smaller if it is of their size.
+		TArray<FPlanned> Stood;
+		auto SetApart = [&Stood](FPlanned& Trunk)
+		{
+			constexpr double Beside = 14.0;
+			const double Own = Trunk.Turn.Yaw;
+			double Farthest = -1.0;
+			bool bSameSize = false;
+			for (int32 Third = 0; Third < 3; ++Third)
+			{
+				double Nearest = 180.0;
+				for (const FPlanned& Other : Stood)
+				{
+					if (Other.Kind == Trunk.Kind && FVector2D::DistSquared(Other.At, Trunk.At) < FMath::Square(Beside))
+					{
+						Nearest = FMath::Min(Nearest, FMath::Abs(FMath::FindDeltaAngleDegrees(Own + 120.0 * Third, Other.Turn.Yaw)));
+						bSameSize |= FMath::Abs(Other.Scale / Trunk.Scale - 1.f) < 0.07f;
+					}
+				}
+				if (Nearest > Farthest)
+				{
+					Farthest = Nearest;
+					Trunk.Turn.Yaw = Own + 120.0 * Third;
+				}
+			}
+			Trunk.Scale *= bSameSize ? 0.9f : 1.f;
+		};
 		int32 Opened = 0;
 		int32 Near = 0;
-		// The broadleaves' gaps and strangers, on a stream of their own.
-		FRandomStream Leaves(2087);
 		for (const FPlanned& Trunk : Trunks)
 		{
+			// Each planned tree's breadth for its height, on a stream of their own: no two firs of a row the same cone.
+			FRandomStream Shapes = FromPlace(2063, Trunk.At);
 			EMapMesh Kind = Trunk.Kind;
 			float Broad = 1.f;
 			if (IronveilMapConifers::IsConifer(Kind))
 			{
-				const bool bSlender = Kind == EMapMesh::Snag || Kind == EMapMesh::Snag2 || Kind == EMapMesh::Snag3;
-				Broad = bSlender ? Shapes.FRandRange(0.85f, 1.1f) : Shapes.FRandRange(0.84f, 1.22f);
+				Broad = IsSnag(Kind) ? Shapes.FRandRange(0.85f, 1.1f) : Shapes.FRandRange(0.84f, 1.22f);
+				// The kinds kept cost more close up than the ones they took over from (2026-12-25), so a few fewer of them stand.
+				const bool bFewer = (Kind == EMapMesh::TallPine2 || Kind == EMapMesh::FirHalfDead2) && Shapes.FRand() < 0.06f;
+				if (bFewer || (IsSnag(Kind) && SnagWithin(Trunk.At, 22.0)))
+				{
+					continue;
+				}
 				// A forest tree with hardly a neighbour never had to reach for the light: it is one grown in the open, green to
 				// the ground, not a bare stem with a tuft on it (vegetation review 1).
 				const bool bForestFir = Kind == EMapMesh::Fir3 || Kind == EMapMesh::FirForest2;
-				if (bForestFir || Kind == EMapMesh::TallPine || Kind == EMapMesh::TallPine2)
+				if (bForestFir || Kind == EMapMesh::TallPine2)
 				{
 					int32 Beside = -1;
 					for (const FPlanned& Other : Trunks)
@@ -4180,64 +4284,60 @@ namespace IronveilMapSliceDetail
 			}
 			else
 			{
-				// A stand of oaks alone was a row of one yellow crown over and over: every seventh tree is gone from a stand, and
-				// of three oaks one is a birch, a red maple or an ash.
+				// A stand of oaks alone was a row of one yellow crown over and over: every fifth tree is gone from a stand, and of
+				// three oaks one is a birch, a red maple or an ash. The gaps and the strangers have a stream of their own.
+				FRandomStream Leaves = FromPlace(2087, Trunk.At);
 				const float Stranger = Leaves.FRand();
 				Broad = Leaves.FRandRange(0.88f, 1.1f);
-				if (Stranger < 0.14f)
+				if (Stranger < 0.2f)
 				{
 					continue;
 				}
-				if ((Kind == EMapMesh::TreeRain || Kind == EMapMesh::TreeRain2) && Stranger < 0.5f)
+				if (Kind == EMapMesh::TreeRain && Stranger < 0.5f)
 				{
-					Kind = Stranger < 0.26f ? EMapMesh::TreeBroad3 : (Stranger < 0.34f ? EMapMesh::Birch2 : (Stranger < 0.43f ? EMapMesh::TreeBroad4 : EMapMesh::OldAsh2));
+					Kind = Stranger < 0.36f ? EMapMesh::Birch2 : (Stranger < 0.43f ? EMapMesh::TreeBroad4 : EMapMesh::OldAsh2);
 				}
 			}
-			if (Kit.Mesh(Kind, FTransform(Trunk.Turn, OnGround(Kit, Trunk.At, -15.f), FVector(Trunk.Scale * Broad, Trunk.Scale * Broad, Trunk.Scale)), EMapCollision::Block, EMapCull::Tree))
+			FPlanned Standing = Trunk;
+			Standing.Kind = Kind;
+			SetApart(Standing);
+			if (Kit.Mesh(Kind, FTransform(Standing.Turn, OnGround(Kit, Standing.At, TreeFoot(Kind, Standing.Scale)), FVector(Standing.Scale * Broad, Standing.Scale * Broad, Standing.Scale)), EMapCollision::Block,
+				EMapCull::Tree))
 			{
 				++Planted;
-				Near += IronveilMapSlice::PlayableArea().IsInside(Trunk.At) ? 1 : 0;
+				Near += IronveilMapSlice::PlayableArea().IsInside(Standing.At) ? 1 : 0;
+				if (IsSnag(Kind))
+				{
+					Snags.Add(FIronveilMapGeography::ToWorld2D(Standing.At));
+				}
+				Stood.Add(MoveTemp(Standing));
 			}
 		}
-		// Dead trunks along the woods' edges, as in every wood the valley's wind gets into: by ones and twos in front of the
-		// green or just inside it, leaning their own way.
+		// Dead trunks along the woods' edges, as in every wood the valley's wind gets into: one here and there in front of the
+		// green or just inside it, leaning its own way, never two in sight of each other.
 		FRandomStream Dead(2069);
-		constexpr int32 DeadTrunks = 9;
+		constexpr int32 DeadTrunks = 6;
 		int32 Bare = 0;
-		TArray<FVector2D> Spots;
 		for (int32 Try = 0; Try < 6000 && Bare < DeadTrunks; ++Try)
 		{
-			const FVector2D Spot = IronveilMapSlice::Center + FVector2D(Dead.FRandRange(-146.0, 146.0), Dead.FRandRange(-146.0, 146.0));
-			const double Inside = WoodDepth(Spot);
-			if (Inside < -5.0 || Inside > 4.0 || Spots.ContainsByPredicate([&Spot](const FVector2D& Other) { return FVector2D::Distance(Spot, Other) < 16.0; }))
+			const FVector2D At = IronveilMapSlice::Center + FVector2D(Dead.FRandRange(-146.0, 146.0), Dead.FRandRange(-146.0, 146.0));
+			const double Inside = WoodDepth(At);
+			if (Inside < -5.0 || Inside > 4.0 || SnagWithin(At, 45.0) || !Clear(At, 1.8, 7.0) || !Kit.HasRoomForTree(At, 0.0, 2.4))
 			{
 				continue;
 			}
-			const int32 Together = Dead.FRand() < 0.4f ? 2 : 1;
-			bool bStands = false;
-			for (int32 Index = 0; Index < Together; ++Index)
+			const EMapMesh Kind = Dead.FRand() < 0.55f ? EMapMesh::Snag : EMapMesh::Snag2;
+			const FRotator Turn(Dead.FRandRange(-6.f, 6.f), Dead.FRandRange(0.f, 360.f), Dead.FRandRange(-6.f, 6.f));
+			const float Tall = Dead.FRandRange(0.88f, 1.18f);
+			const float Broad = Tall * Dead.FRandRange(0.88f, 1.05f);
+			if (Kit.Mesh(Kind, FTransform(Turn, OnGround(Kit, At, -20.f), FVector(Broad, Broad, Tall)), EMapCollision::Block, EMapCull::Tree))
 			{
-				const FVector2D At = Spot + (Index == 0 ? FVector2D::ZeroVector : FVector2D(Dead.FRandRange(-4.0, 4.0), Dead.FRandRange(-4.0, 4.0)));
-				const float Shape = Dead.FRand();
-				const FRotator Turn(Dead.FRandRange(-6.f, 6.f), Dead.FRandRange(0.f, 360.f), Dead.FRandRange(-6.f, 6.f));
-				const float Tall = Dead.FRandRange(0.88f, 1.18f);
-				const float Broad = Tall * Dead.FRandRange(0.88f, 1.05f);
-				if (!Clear(At, 1.8, 7.0) || !Kit.HasRoomForTree(At, 0.0, 2.4))
-				{
-					continue;
-				}
-				const EMapMesh Kind = Shape < 0.42f ? EMapMesh::Snag : (Shape < 0.82f ? EMapMesh::Snag3 : EMapMesh::Snag2);
-				if (Kit.Mesh(Kind, FTransform(Turn, OnGround(Kit, At, -20.f), FVector(Broad, Broad, Tall)), EMapCollision::Block, EMapCull::Tree))
-				{
-					bStands = true;
-					++Bare;
-				}
-			}
-			if (bStands)
-			{
-				Spots.Add(Spot);
+				Snags.Add(FIronveilMapGeography::ToWorld2D(At));
+				++Bare;
 			}
 		}
+		// The young ones' own stream: the squares' last one ends wherever its groups did.
+		Random.Initialize(2058);
 		for (const TPair<FVector2D, bool>& Seedling : Seedlings)
 		{
 			Sapling(Seedling.Key, Seedling.Value);
@@ -4300,23 +4400,19 @@ namespace IronveilMapSliceDetail
 		FRandomStream Random(2047);
 		// One species at a time over a stand 25 to 40 m across, as they seed themselves: maples from gold to deep red, small
 		// groups of birches between, then oaks with a thorn here and there and, rarely, an old ash.
-		auto Broadleaf = [&Random](const FVector2D& At)
+		auto Broadleaf = [](const FVector2D& At, FRandomStream& Draws)
 		{
 			const double Stand = Noise(At / 32.0, 71);
-			const float Shape = Random.FRand();
+			const float Shape = Draws.FRand();
 			if (Stand < 0.44)
 			{
-				return Shape < 0.36f ? EMapMesh::TreeBroad : (Shape < 0.68f ? EMapMesh::TreeBroad2 : EMapMesh::TreeBroad4);
+				return Shape < 0.62f ? EMapMesh::TreeBroad : EMapMesh::TreeBroad4;
 			}
 			if (Stand < 0.52)
 			{
-				return Shape < 0.5f ? EMapMesh::TreeBroad3 : EMapMesh::Birch2;
+				return EMapMesh::Birch2;
 			}
-			if (Shape < 0.84f)
-			{
-				return Shape < 0.42f ? EMapMesh::TreeRain : EMapMesh::TreeRain2;
-			}
-			return Shape < 0.93f ? (Shape < 0.885f ? EMapMesh::TreeColumn2 : EMapMesh::Thorn2) : (Shape < 0.965f ? EMapMesh::TreeBroad5 : EMapMesh::OldAsh2);
+			return Shape < 0.84f ? EMapMesh::TreeRain : (Shape < 0.93f ? EMapMesh::Thorn2 : EMapMesh::OldAsh2);
 		};
 		auto Fir = [&Random]()
 		{
@@ -4324,23 +4420,13 @@ namespace IronveilMapSliceDetail
 			// Only those grown in the open: a forest fir's bare stem has no business in a hedge.
 			return Shape < 0.5f ? EMapMesh::Fir : EMapMesh::Fir2;
 		};
-		auto Pine = [&Random]() { return Random.FRand() < 0.55f ? EMapMesh::TallPine : EMapMesh::TallPine2; };
-		auto IsFir = [](EMapMesh Kind) { return Kind == EMapMesh::Fir || Kind == EMapMesh::Fir2 || Kind == EMapMesh::Fir3; };
-		auto IsPine = [](EMapMesh Kind) { return Kind == EMapMesh::TallPine || Kind == EMapMesh::TallPine2; };
 
-		// In the hamlet: a red maple by the shop's side yard, two maples across the country road, three birches together on the
-		// verge to the west. The one between the garage and the cottage (9 m apart) is the narrow maple, clear of both: an oak's
-		// boughs lay on the cottage's gable.
+		// In the hamlet: a red maple by the shop's side yard, another across the country road, and a birch on the verge to the
+		// west. The one between the garage and the cottage (9 m apart) is the narrow maple, clear of both: an oak's boughs lay on
+		// the cottage's gable.
 		PlantTree(Kit, Random, EMapMesh::TreeBroad4, FVector2D(786.0, 744.0));
-		PlantTree(Kit, Random, EMapMesh::TreeBroad2, FVector2D(692.0, 705.0));
 		PlantTree(Kit, Random, EMapMesh::TreeBroad4, FVector2D(781.4, 706.4), 0.9f, 0.98f);
-		// Its crown clear of the road's wires; should that spot be taken, the one beside it, for a tree less reshuffles the woods.
-		if (!PlantTree(Kit, Random, EMapMesh::TreeBroad3, FVector2D(671.4, 723.0), 0.95f, 1.1f, 2.4))
-		{
-			PlantTree(Kit, Random, EMapMesh::TreeBroad3, FVector2D(674.0, 722.0), 0.95f, 1.1f, 2.4);
-		}
-		PlantTree(Kit, Random, EMapMesh::Birch2, FVector2D(676.7, 724.2), 0.95f, 1.1f, 2.4);
-		PlantTree(Kit, Random, EMapMesh::TreeBroad3, FVector2D(673.2, 725.8), 0.8f, 0.9f, 2.4);
+		PlantTree(Kit, Random, EMapMesh::Birch2, FVector2D(673.2, 725.8), 0.8f, 0.9f, 2.4);
 		// Single trees on a stream of their own, each at the first free spot within a few metres: a maple in the farmhouse's front
 		// garden, the old ash alone on the rise by the road, a great field oak and two thorns out in the pasture, and an oak on
 		// the grass past the cottage's log store. Then the marks on the land the woods gave up: an oak at the end of the Long
@@ -4351,11 +4437,12 @@ namespace IronveilMapSliceDetail
 		{
 			EMapMesh Kind;
 			FVector2D At;
+			float Size = 1.f;
 		};
-		const FSingle Alone[] = { { EMapMesh::TreeBroad, { 713.8, 731.8 } }, { EMapMesh::TreeBroad5, { 818.0, 736.0 } }, { EMapMesh::Banyan, { 690.0, 777.0 } },
-			{ EMapMesh::Thorn2, { 705.0, 790.0 } }, { EMapMesh::TreeColumn2, { 709.5, 792.5 } }, { EMapMesh::TreeRain, { 808.0, 700.5 } },
-			{ EMapMesh::TreeRain2, { 715.0, 639.5 } }, { EMapMesh::PineOld, { 755.0, 876.0 } }, { EMapMesh::TreeBroad, { 897.0, 764.0 } }, { EMapMesh::TreeBroad4, { 621.0, 832.0 } },
-			{ EMapMesh::TreeRain, { 706.0, 570.0 } }, { EMapMesh::TreeBroad5, { 826.0, 556.0 } }, { EMapMesh::Birch2, { 929.0, 691.0 } }, { EMapMesh::TreeBroad2, { 753.0, 946.0 } }, { EMapMesh::Thorn2, { 590.0, 892.0 } } };
+		const FSingle Alone[] = { { EMapMesh::TreeBroad, { 713.8, 731.8 } }, { EMapMesh::OldAsh2, { 818.0, 736.0 } }, { EMapMesh::Banyan, { 690.0, 777.0 } },
+			{ EMapMesh::Thorn2, { 705.0, 790.0 } }, { EMapMesh::Thorn2, { 709.5, 792.5 }, 0.8f }, { EMapMesh::TreeRain, { 808.0, 700.5 } },
+			{ EMapMesh::TreeRain, { 715.0, 639.5 } }, { EMapMesh::PineOld, { 755.0, 876.0 } }, { EMapMesh::TreeBroad, { 897.0, 764.0 } }, { EMapMesh::TreeBroad4, { 621.0, 832.0 } },
+			{ EMapMesh::TreeRain, { 706.0, 570.0 } }, { EMapMesh::OldAsh2, { 826.0, 556.0 } }, { EMapMesh::Birch2, { 929.0, 691.0 } }, { EMapMesh::TreeBroad, { 753.0, 946.0 } }, { EMapMesh::Thorn2, { 590.0, 892.0 } } };
 		for (const FSingle& Single : Alone)
 		{
 			bool bStands = false;
@@ -4363,7 +4450,7 @@ namespace IronveilMapSliceDetail
 			{
 				const double Angle = Try * UE_DOUBLE_PI / 4.0;
 				const FVector2D At = Single.At + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (((Try + 7) / 8) * 1.8);
-				bStands = PlantTree(Kit, Singles, Single.Kind, At, 0.92f, 1.08f, 3.5);
+				bStands = PlantTree(Kit, Singles, Single.Kind, At, 0.92f * Single.Size, 1.08f * Single.Size, 3.5);
 				if (bStands)
 				{
 					UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: single %s at %.1f, %.1f."), *GetNameSafe(Kit.Art.Mesh(Single.Kind)), At.X, At.Y);
@@ -4388,13 +4475,14 @@ namespace IronveilMapSliceDetail
 						continue;
 					}
 					const FVector2D At(819.5 + 8.1 * Place + 2.4 * Row + Fruit.FRandRange(-0.5, 0.5), 698.4 + 7.6 * Row + 0.09 * 8.1 * Place + Fruit.FRandRange(-0.4, 0.4));
-					Bearing += PlantTree(Kit, Fruit, (Row + Place) % 2 == 0 ? EMapMesh::Thorn2 : EMapMesh::TreeColumn2, At, 0.82f, 0.98f, 5.0) ? 1 : 0;
+					// Old green ones and young rusty ones by turns: all of one kind they were a row of one burnt orange (2026-12-25).
+					const bool bOlder = (Row + Place) % 2 == 0;
+					Bearing += PlantTree(Kit, Fruit, bOlder ? EMapMesh::TreeRain : EMapMesh::Thorn2, At, bOlder ? 0.42f : 0.76f, bOlder ? 0.52f : 0.9f, 5.0) ? 1 : 0;
 				}
 			}
 			UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d trees in the orchard."), Bearing);
 		}
-		// Two dead trees standing in the field past the track.
-		PlantTree(Kit, Random, EMapMesh::Snag, FVector2D(792.0, 757.0));
+		// A dead tree standing in the east field behind the Tower Copse.
 		PlantTree(Kit, Random, EMapMesh::Snag, FVector2D(866.0, 806.0));
 
 		// The hedgerow along the pasture's near side, trees in clumps broken by gaps and the gate; then the woods (Woods).
@@ -4409,11 +4497,16 @@ namespace IronveilMapSliceDetail
 			const FVector2D At(X, HedgeY + 2.0 * (Noise(FVector2D(X / 20.0, 7.5), 14) - 0.5) + Random.FRandRange(-0.8, 0.8));
 			const float Pick = Random.FRand();
 			// Thorns are the hedge's own trees.
-			const EMapMesh Kind = Pick < 0.22f ? (Pick < 0.11f ? EMapMesh::TreeColumn2 : EMapMesh::Thorn2) : (Pick < 0.55f ? Broadleaf(At) : (Pick < 0.85f ? Fir() : Pine()));
-			const bool bConifer = IsFir(Kind) || IsPine(Kind);
+			const EMapMesh Kind = Pick < 0.22f ? EMapMesh::Thorn2 : (Pick < 0.55f ? Broadleaf(At, Random) : (Pick < 0.85f ? Fir() : EMapMesh::TallPine2));
+			// One fir less by the goods wagon: fir, oak and fir stood there at even distances like a planted row (plant review, 2026-12-25).
+			if (IsFir(Kind) && FMath::Abs(X - 669.0) < 3.0)
+			{
+				continue;
+			}
+			const bool bConifer = IsFir(Kind) || Kind == EMapMesh::TallPine2;
 			Planted += PlantTree(Kit, Random, Kind, At, IsFir(Kind) ? 0.75f : (bConifer ? 1.05f : 0.82f), bConifer ? 1.35f : 1.12f, 6.0) ? 1 : 0;
 		}
-		// The hedge's one old ash, the second design: the woods pick it so seldom that a map can go without. It stands in a gap
+		// The hedge's one old ash: the woods pick it so seldom that a map can go without. It stands in a gap
 		// the hedge left, the nearest to the cottage, on the single trees' stream so nothing else is reshuffled.
 		bool bAsh = false;
 		for (int32 Try = 0; Try < 40 && !bAsh; ++Try)
@@ -4591,9 +4684,9 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	// And what farming left standing on the land round it.
 	IronveilMapFarmland::Build(Kit, Buildings, Scans);
 	IronveilMapPlotFences::Build(Kit, Buildings);
-	for (int32 Bale = 0; Bale < 5; ++Bale)
+	for (int32 Bale = 0; Bale < 2; ++Bale)
 	{
-		const FVector2D At(719.0 + (Bale % 3) * 1.9, 676.0 + (Bale / 3) * 2.1);
+		const FVector2D At(719.0 + Bale * 1.9, 676.0);
 		Kit.Mesh(EMapMesh::RoundBale, FTransform(FRotator(0.f, 90.f + Bale * 7.f, 0.f), OnGround(Kit, At)), EMapCollision::Block, EMapCull::Prop);
 	}
 	Kit.Mesh(EMapMesh::PalletStack, FTransform(FRotator(0.f, 27.f, 0.f), OnGround(Kit, FVector2D(726.5, 673.5))), EMapCollision::Block, EMapCull::Prop);
@@ -4603,9 +4696,8 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 		Vehicle(Kit, Scans, Wheels, EMapScan::Wreck, IronveilMapPlots::WreckAt, IronveilMapPlots::WreckYaw);
 		LayScan(Kit, Scans, EMapScan::Tyre, FVector2D(809.3, 698.6), 40.f, 1.f, -3.f);
 	}
-	Kit.Mesh(EMapMesh::RoundBale, FTransform(FRotator(0.f, 12.f, 0.f), OnGround(Kit, FVector2D(809.0, 667.0))), EMapCollision::Block, EMapCull::Prop);
 	Kit.Mesh(EMapMesh::RoundBale, FTransform(FRotator(0.f, 75.f, 0.f), OnGround(Kit, FVector2D(682.0, 664.0))), EMapCollision::Block, EMapCull::Prop);
-	for (const FVector2D& Spot : { FVector2D(722.0, 676.0), IronveilMapPlots::WreckAt, FVector2D(809.0, 667.0), FVector2D(682.0, 664.0) })
+	for (const FVector2D& Spot : { FVector2D(722.0, 676.0), IronveilMapPlots::WreckAt, FVector2D(682.0, 664.0) })
 	{
 		Kit.Reserve(Spot, FVector2D(4.0, 4.0), 0.f, 0.5);
 	}
@@ -4613,7 +4705,9 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	// 2026-12-22): bales left in twos on the stubble, stones picked off the plough and heaped at its margins, a pile of
 	// cordwood at the stubble's foot. Nothing on the plough itself (2026-12-24: no farmer leaves a boulder there).
 	{
-		const FVector2D Bales[] = { { 742.0, 663.0 }, { 743.9, 661.6 }, { 700.0, 677.5 }, { 671.0, 656.0 }, { 672.6, 654.4 } };
+		// The last four in the middle of the eastern stubble, 13 to 25 m from each other and from the hedges round it: it was
+		// crossed through standing wheat until the phone could not carry it (2026-12-25).
+		const FVector2D Bales[] = { { 742.0, 663.0 }, { 743.9, 661.6 }, { 700.0, 677.5 }, { 671.0, 656.0 }, { 672.6, 654.4 }, { 822.0, 661.5 }, { 833.0, 671.5 }, { 834.8, 670.3 }, { 847.5, 659.5 } };
 		for (int32 Bale = 0; Bale < UE_ARRAY_COUNT(Bales); ++Bale)
 		{
 			Kit.Mesh(EMapMesh::RoundBale, FTransform(FRotator(0.f, 25.f + Bale * 41.f, 0.f), OnGround(Kit, Bales[Bale])), EMapCollision::Block, EMapCull::Prop);
@@ -4643,13 +4737,13 @@ void IronveilMapSlice::Build(FIronveilMapKit& Kit)
 	FarTrees(Kit);
 	Skyline(Kit);
 	Undergrowth(Kit, Scans);
-	CropAndStubble(Kit);
+	PlotCrops(Kit);
 	TreeRoots(Kit);
 	WallGrowth(Kit, Scans, Stores, Random);
 	OpenCover(Kit, Scans);
 	MeadowScrub(Kit, Scans);
-	StrawStrips(Kit);
 	LandRoutes(Kit);
+	EdgeWalls(Kit);
 
 	const FName Tag(TEXT("FFA"));
 	for (const FVector2D& Spot : Spawns)

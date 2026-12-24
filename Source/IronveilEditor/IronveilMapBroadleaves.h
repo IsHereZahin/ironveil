@@ -27,21 +27,16 @@ namespace IronveilMapBroadleaves
 {
 	enum class EDesign : uint8
 	{
-		OakA,
-		OakB,
+		Oak,
 		/** The oak at its broadest: the island's one great tree. */
 		OakGreat,
-		MapleA,
-		MapleB,
+		Maple,
 		/** A maple gone deep red. */
 		MapleRed,
-		BirchA,
-		BirchB,
-		ThornA,
-		ThornB,
+		Birch,
+		Thorn,
 		/** An old ash: a great burred trunk, an open crown of light yellow leaf. */
-		AshA,
-		AshB,
+		Ash,
 		/** Shrubs: a low spreading mound (0.7 m), an upright vase of many stems (1.9 m), a rounded thorn bush (1.2 m); in olive, then in rust. */
 		Mound,
 		Vase,
@@ -67,7 +62,10 @@ namespace IronveilMapBroadleaves
 		FPlant(EDesign Design, const IronveilMapPlantTextures::FSheet& Sheet, float BarkTile);
 		~FPlant();
 
-		/** Bark into section 0, leaves into section 1. */
+		/**
+		 * Bark into section 0, leaves into section 1. The twigs of a tree near by, and all of a shrub's stems, go with the
+		 * leaves: what the leaves' material thins away before the eye takes its twigs with it.
+		 */
 		void Build(FIronveilMeshBuilder& Mesh, int32 LOD) const;
 		/** What casts its shadow in its stead (FLibrary::ShadowCasters), LODs 0 to 2: its stems, its main limbs and some of its branchlets, plain and grown. */
 		void BuildShadow(FIronveilMeshBuilder& Mesh, int32 LOD) const;

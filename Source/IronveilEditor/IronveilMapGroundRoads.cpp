@@ -301,7 +301,8 @@ namespace IronveilMapGroundDetail
 				const int32 Rows = FMath::RoundToInt(PatchDepth / Cell);
 				for (const bool bTarmac : { true, false })
 				{
-					const double Target = bTarmac ? 0.05 : 0.125;
+					// The ground begins at the back of the stones, not on top of them: level with their uneven tops it cut a saw into them.
+					const double Target = bTarmac ? 0.05 : 0.14;
 					FSheet& Sheet = bTarmac ? Piece.Tarmac[Level] : Piece.Ground[Level];
 					const int32 First = Sheet.Points.Num();
 					TArray<bool> Holds;
@@ -547,7 +548,8 @@ namespace IronveilMapGroundDetail
 								FVector2D Left;
 								const FVector2D Middle = Line.At(S, Left);
 								FGeo::FVerge Verge;
-								return Side * (Half + (Geography.VergeAt(Middle + Left * Side * (Half + 0.1), Verge) && Verge.Kerb > 0.3 ? 0.125 : 0.05));
+								// At the back of the stones, where the lowered kerb of a drive still has them too; without stones at the tarmac.
+								return Side * (Half + (Geography.VergeAt(Middle + Left * Side * (Half + 0.1), Verge) && Verge.Kerb > 0.12 ? 0.14 : 0.05));
 							};
 							Ribbon(Piece.Ground[Level], Line, Rows, Shoulder.Num(), Across, [&](const FVector2D& P, double U, double S)
 							{

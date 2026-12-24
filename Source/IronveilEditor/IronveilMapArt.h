@@ -434,7 +434,8 @@ enum class EMapMesh : uint8
 	/**
 	 * The broadleaved set's second shapes and its other shrubs (IronveilMapBroadleaves, 2026-12-23): TreeRain, TreeRain2
 	 * and Banyan are its oaks, TreeBroad, TreeBroad2 and TreeBroad4 its maples, TreeBroad3 its birch, TreeColumn2 its
-	 * thorn tree, TreeBroad5 its half-bare old ash, Bush its low mound and Bush2 its tall vase.
+	 * thorn tree, TreeBroad5 its half-bare old ash, Bush its low mound and Bush2 its tall vase. Retired 2026-12-25, one
+	 * shape a species: TreeRain2, TreeBroad2, TreeBroad3, TreeColumn2 and TreeBroad5 now show the shape that was kept.
 	 */
 	Birch2,
 	Thorn2,

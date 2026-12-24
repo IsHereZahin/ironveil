@@ -152,7 +152,8 @@ namespace IronveilMapRoomsDetail
 		Room.PutOn(Range, TEXT("CoalScuttle"), FVector(-56.f, -58.f, 0.f), -24.f, 0.95f);
 		Room.PutOn(Range, TEXT("Kettle"), FVector(-5.f, -12.f, 90.f), 35.f);
 		Room.PutOn(Range, TEXT("Pot"), FVector(56.f, -2.f, 90.f), -20.f, 0.9f);
-		const FSpot Table = Room.Stand(TEXT("FarmTable"), -282.0, 14.0, 90.f);
+		// Across the room, its end near the way between the doors: cover, and no bare floor round it.
+		const FSpot Table = Room.Stand(TEXT("FarmTable"), -205.0, 12.0);
 		Room.Tuck(Table, TEXT("FarmBench"), FVector2D(-4.0, 57.0), 1.5f);
 		Room.Tuck(Table, TEXT("FarmBench"), FVector2D(6.0, -62.0), -4.f);
 		Room.PutOn(Table, TEXT("AppleBasket"), FVector(-10.f, 6.f, 76.f), 30.f, 0.9f);
@@ -175,12 +176,12 @@ namespace IronveilMapRoomsDetail
 		Room.PutOn(Sink, TEXT("Plates"), FVector(48.f, 0.f, 88.f), 14.f, 0.9f);
 	}
 
-	/** A sofa (or a second armchair), a low table and an armchair on a rug about (X, Y); Yaw turns the group, the sofa's back toward its +Y, the armchair at End (1 or -1) of it. */
-	void SittingCorner(FRoomSet& Room, double X, double Y, float Yaw, double End, const FLinearColor& Cloth, bool bSofa = true)
+	/** A sofa (or a second armchair), a low table and an armchair on a rug about (X, Y); Yaw turns the group, the sofa's back toward its +Y, the armchair at End (1 or -1) of it. Dye colours the rug. */
+	void SittingCorner(FRoomSet& Room, double X, double Y, float Yaw, double End, const FLinearColor& Cloth, const FLinearColor& Dye, bool bSofa = true)
 	{
 		const FVector2D Middle(X, Y);
 		auto At = [&](double Right, double Back) { return Middle + FVector2D(Right, Back).GetRotated(Yaw); };
-		Room.Stand(TEXT("Rug"), X, Y, Yaw);
+		Room.Stand(TEXT("Rug"), X, Y, Yaw, 1.f, Dye);
 		const FVector2D Sofa = At(0.0, 78.0);
 		if (bSofa)
 		{
@@ -339,7 +340,7 @@ namespace IronveilMapRoomsDetail
 	{
 		FRoomSet Room(Kit, Place, TEXT("ShopFlat"));
 		const FBox2D& Core = Place.Core;
-		SittingCorner(Room, -345.0, -296.0, 90.f, 1.0, FLinearColor(0.82f, 0.86f, 0.78f));
+		SittingCorner(Room, -345.0, -296.0, 90.f, 1.0, FLinearColor(0.82f, 0.86f, 0.78f), FLinearColor::White);
 		const FSpot Side = Room.Stand(TEXT("Sideboard"), -136.0, -300.0, -90.f, 0.9f, FLinearColor(0.86f, 0.8f, 0.72f));
 		Room.PutOn(Side, TEXT("Television"), FVector(-14.f, 2.f, 75.4f), 6.f, 0.86f);
 		Room.PutOn(Side, TEXT("TableLamp"), FVector(42.f, 4.f, 75.4f));
@@ -430,14 +431,21 @@ bool IronveilMapRooms::Farmhouse(FIronveilMapKit& Kit, const FRoomSpace& Place)
 	FarmKitchen(Room);
 	Crockery(Room, Room.Against(EWall::Left, TEXT("Hutch"), 188.0, 40.f, 2.f, 0.86f), 0.86f, 34);
 	// No two homes have the same lamp, coat rail, log basket or luggage (gate 2, 2026-12-24).
-	Lamp(Room, Place, -300.0, 20.0, TEXT("HomeLampB"));
+	Lamp(Room, Place, -205.0, 12.0, TEXT("HomeLampB"));
 	Lamp(Room, Place, 330.0, 40.0, TEXT("HomeLampB"));
-	Room.PutOn(Room.Stand(TEXT("SlatCrate"), Inner.Min.X + 52.0, Inner.Min.Y + 60.0, 82.f), TEXT("Basket"), FVector(0.f, 0.f, 28.f), 20.f);
+	{
+		// The range's flue goes into the wall behind it and comes out through the roof above, over the height of the ridge.
+		const FVector Pipe(Inner.Min.X + 17.0, -134.0, Place.FloorZ + Place.Height + 100.0);
+		Kit.Cylinder(EMapSurface::PaintBlack, Place.Frame.World(Pipe), 13.f, 180.f, Place.Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
+		Kit.Cylinder(EMapSurface::Galvanised, Place.Frame.World(Pipe + FVector(0.0, 0.0, 86.0)), 24.f, 7.f, Place.Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
+	}
+	// Every piece here is on the homes' own sheet: one from the work sheet would be a draw more.
+	Room.PutOn(Room.Stand(TEXT("Hamper"), Inner.Min.X + 52.0, Inner.Min.Y + 60.0, 82.f, 0.9f, FLinearColor(0.84f, 0.78f, 0.7f)), TEXT("Basket"), FVector(0.f, 0.f, 35.f), 20.f);
 	StoveWithFlue(Kit, Room, Place, EWall::Back, 171.0, Place.Height + 130.f, TEXT("LogBox"));
-	Room.Stand(TEXT("Rocker"), 62.0, 158.0, 142.f, 0.94f, FLinearColor(0.9f, 0.88f, 0.84f));
-	SittingCorner(Room, 432.0, 122.0, -90.f, -1.0, FLinearColor(0.72f, 0.8f, 0.72f), false);
-	// The piano stands out in the floor, its back to the table: cover between the two halves of the room.
-	const FSpot Piano = Room.Stand(TEXT("Piano"), 190.0, 52.0, YawTo(EWall::Left), 0.96f);
+	Room.Stand(TEXT("Rocker"), 112.0, 147.0, 142.f, 0.94f, FLinearColor(0.9f, 0.88f, 0.84f));
+	SittingCorner(Room, 432.0, 122.0, -90.f, -1.0, FLinearColor(0.72f, 0.8f, 0.72f), FLinearColor(0.3f, 0.91f, 0.72f), false);
+	// The piano stands out in the floor, its keys to the ways in: cover between the two halves of the room.
+	const FSpot Piano = Room.Stand(TEXT("Piano"), 190.0, 52.0, YawTo(EWall::Right), 0.96f);
 	Room.PutOn(Piano, TEXT("BookPile"), FVector(48.f, 12.f, 120.6f), 14.f, 0.9f);
 	Room.PutOn(Piano, TEXT("Radio"), FVector(-38.f, 12.f, 120.6f), -5.f, 0.86f);
 	Room.PutOn(Piano, TEXT("PlantPot"), FVector(8.f, 13.f, 120.6f), 0.f, 0.86f);
@@ -455,8 +463,8 @@ bool IronveilMapRooms::Farmhouse(FIronveilMapKit& Kit, const FRoomSpace& Place)
 	}
 	Room.Against(EWall::Front, TEXT("Clock"), 171.0, 30.f, 2.f, 0.94f);
 	Room.Stand(TEXT("Trunk"), Inner.Max.X - 238.0, -262.0, YawTo(EWall::Front) + 4.f);
-	Room.Stand(TEXT("Pail"), Inner.Min.X + 112.0, Inner.Min.Y + 30.0, 200.f);
-	Room.Put(TEXT("Lantern"), FVector(-240.0, Inner.Min.Y + 20.0, 0.0), FRotator(0.f, 24.f, 0.f));
+	Room.Stand(TEXT("Stool"), Inner.Min.X + 112.0, Inner.Min.Y + 30.0, 200.f, 0.84f);
+	Room.Put(TEXT("Boots"), FVector(-246.0, Inner.Min.Y + 24.0, 0.0), FRotator(0.f, YawTo(EWall::Front) + 14.f, 0.f), 0.8f, FLinearColor(0.8f, 0.72f, 0.66f));
 	Room.Put(TEXT("Boots"), FVector(-206.0, Inner.Min.Y + 26.0, 0.0), FRotator(0.f, YawTo(EWall::Front) - 6.f, 0.f));
 	Room.Hang(EWall::Right, TEXT("Picture2"), 84.0, 170.f);
 	Room.Hang(EWall::Right, TEXT("Picture1"), 158.0, 166.f);
@@ -500,7 +508,7 @@ bool IronveilMapRooms::Cottage(FIronveilMapKit& Kit, const FRoomSpace& Place)
 	// At the bed's foot, its lid toward the room: the walls are taken up by windows and the way in.
 	Room.Stand(TEXT("Hamper"), Inner.Max.X - 236.0, -118.0, YawTo(EWall::Right) + 3.f, 0.94f);
 	Room.Put(TEXT("Boots"), FVector(Inner.Min.X + 66.0, Inner.Min.Y + 26.0, 0.0), FRotator(0.f, YawTo(EWall::Front) + 9.f, 0.f), 0.94f);
-	Room.Put(TEXT("Lantern"), FVector(Inner.Min.X + 98.0, Inner.Min.Y + 20.0, 0.0), FRotator(0.f, -30.f, 0.f));
+	Room.Put(TEXT("Basket"), FVector(Inner.Min.X + 104.0, Inner.Min.Y + 22.0, 0.0), FRotator(0.f, -30.f, 0.f), 0.86f);
 	Lamp(Room, Place, Inner.GetCenter().X, 10.0, TEXT("HomeLampC"));
 	Room.DirtAlongWalls(0.5f);
 	Room.Dirt(FVector2D(-80.0, -170.0), FVector2D(50.0, 110.0), 0.55f, 80.f);
@@ -529,6 +537,11 @@ bool IronveilMapRooms::Barn(FIronveilMapKit& Kit, const FRoomSpace& Place)
 			{
 				for (int32 Along = 0; Along < (Course == 3 ? 2 : 3); ++Along)
 				{
+					// Shut in on every side by the others.
+					if (Course < 2 && Row > 0 && Along == 1)
+					{
+						continue;
+					}
 					Bale(Foot, -93.0 + Along * 93.0 + (Course % 2) * 8.0, -50.0 + Row * 49.0, 1.0 + Course * 37.0, 0.f);
 				}
 			}

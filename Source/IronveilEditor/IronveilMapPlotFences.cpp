@@ -276,7 +276,7 @@ TArray<IronveilMapPlotFences::FWalk> IronveilMapPlotFences::Walks()
 	return {
 		{ TEXT("Plots: the grazing, in at its gate, up to the pen and out by the lane"), { { 641.5, 717.5 }, { 641.4, 728.0 }, { 647.6, 742.0 }, { 648.2, 756.5 }, { 646.0, 760.4 } } },
 		{ TEXT("Plots: the kitchen ground, in off the lane and out toward the road"), { { 655.0, 742.5 }, { 663.0, 742.5 }, { 676.0, 729.6 }, { 683.0, 727.0 }, { 683.0, 719.6 } } },
-		{ TEXT("Plots: over the High Field's plough into the reeds"), { { 697.0, 757.6 }, { 692.0, 766.0 }, { 684.0, 771.0 }, { 676.0, 783.0 }, { 676.0, 796.0 }, { 668.0, 806.0 }, { 655.0, 806.0 } } },
+		{ TEXT("Plots: over the High Field's plough and through its ditch"), { { 697.0, 757.6 }, { 692.0, 766.0 }, { 684.0, 771.0 }, { 676.0, 783.0 }, { 676.0, 796.0 }, { 668.0, 806.0 }, { 655.0, 806.0 } } },
 		{ TEXT("Plots: the rough ground, in off the farm track and round to the ruin"), { { 759.0, 778.6 }, { 754.4, 784.6 }, { 752.0, 796.0 }, { 753.0, 806.0 }, { 760.0, 812.5 } } },
 		{ TEXT("Plots: the orchard, in at its gate and over the ditch"), { { 827.0, 714.0 }, { 827.0, 705.5 }, { 831.6, 700.8 }, { 829.0, 695.5 }, { 828.0, 687.0 } } },
 		{ TEXT("Plots: the rank strip, in at its gate and out where the rails are down"), { { 664.2, 706.0 }, { 664.2, 700.2 }, { 678.0, 700.2 }, { 687.0, 698.5 }, { 687.0, 705.5 } } },

@@ -257,6 +257,8 @@ namespace
 		if (Kit.IsMerging())
 		{
 			Spec.Furnish = IronveilMapRooms::Cottage;
+			// Neither the farmhouse's red across the lane nor the flat's blue over the shop: no two homes hang the same cloth.
+			Spec.CurtainLook = EMapSurface::PlasterCream;
 			Spec.Interior = EMapSurface::PaperStripe;
 			Spec.FloorLook = EMapSurface::FloorQuarry;
 		}
