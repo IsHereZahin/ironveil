@@ -37,6 +37,13 @@ namespace
 	/** Leaving the far side, the character keeps this much forward speed as it drops. */
 	constexpr float VaultExitSpeed = 260.f;
 
+	/** For finding what to vault: nobody is a low wall, least of all a knocked-down teammate waiting to be revived. */
+	FCollisionResponseParams WithoutCharacters(FCollisionResponseParams Response)
+	{
+		Response.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+		return Response;
+	}
+
 	/** A saved move that also records sprint and aim, so replays and the server use the same speed rules. */
 	class FSavedMove_Ironveil : public FSavedMove_Character
 	{
@@ -311,6 +318,7 @@ bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& Ou
 	FCollisionResponseParams Response;
 	InitCollisionParams(Params, Response);
 	const ECollisionChannel Channel = UpdatedComponent->GetCollisionObjectType();
+	const FCollisionResponseParams ObstaclesOnly = WithoutCharacters(Response);
 	const UWorld* World = GetWorld();
 	const FVector Feet = Location - FVector(0.f, 0.f, HalfHeight);
 	FHitResult Wall;
@@ -318,7 +326,7 @@ bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& Ou
 	for (const float Height : { VaultMinHeight - 5.f, 130.f })
 	{
 		const FVector Start = Feet + FVector(0.f, 0.f, Height);
-		if (World->LineTraceSingleByChannel(Wall, Start, Start + Forward * (Radius + VaultReach + 20.f), Channel, Params, Response) && !Wall.bStartPenetrating)
+		if (World->LineTraceSingleByChannel(Wall, Start, Start + Forward * (Radius + VaultReach + 20.f), Channel, Params, ObstaclesOnly) && !Wall.bStartPenetrating)
 		{
 			bWall = true;
 			break;
@@ -364,12 +372,13 @@ bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, co
 	FCollisionResponseParams Response;
 	InitCollisionParams(Params, Response);
 	const ECollisionChannel Channel = UpdatedComponent->GetCollisionObjectType();
+	const FCollisionResponseParams ObstaclesOnly = WithoutCharacters(Response);
 	const UWorld* World = GetWorld();
 
 	// Something solid in front at knee height, within reach.
 	FHitResult Wall;
 	const FVector Knee = Feet + FVector(0.f, 0.f, VaultMinHeight - 5.f);
-	if (!World->LineTraceSingleByChannel(Wall, Knee, Knee + Forward * (Radius + VaultReach), Channel, Params, Response) || Wall.bStartPenetrating)
+	if (!World->LineTraceSingleByChannel(Wall, Knee, Knee + Forward * (Radius + VaultReach), Channel, Params, ObstaclesOnly) || Wall.bStartPenetrating)
 	{
 		return false;
 	}
@@ -378,7 +387,7 @@ bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, co
 	FHitResult Sill;
 	const FVector Over = Wall.ImpactPoint + Forward * 12.f;
 	const FVector Above(Over.X, Over.Y, Feet.Z + VaultMaxHeight + 20.f);
-	if (!World->LineTraceSingleByChannel(Sill, Above, FVector(Over.X, Over.Y, Feet.Z + VaultMinHeight - 15.f), Channel, Params, Response) || Sill.bStartPenetrating)
+	if (!World->LineTraceSingleByChannel(Sill, Above, FVector(Over.X, Over.Y, Feet.Z + VaultMinHeight - 15.f), Channel, Params, ObstaclesOnly) || Sill.bStartPenetrating)
 	{
 		return false;
 	}
@@ -583,6 +592,7 @@ float UIronveilCharacterMovementComponent::GetMaxSpeed() const
 
 bool UIronveilCharacterMovementComponent::CanVaultNow() const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilMovement_CanVaultNow);
 	FVector Top;
 	FVector End;
 	return CharacterOwner && IsMovingOnGround() && !IsProne() && !IsWading() && FindVault(Top, End);

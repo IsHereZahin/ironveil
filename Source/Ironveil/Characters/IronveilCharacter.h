@@ -122,6 +122,8 @@ public:
 
 	/** 0 to 1 through the revive this character is giving, or (knocked down) receiving. */
 	float GetReviveProgress() const;
+	/** Seconds left of that revive. */
+	float GetReviveSecondsLeft() const { return (1.f - GetReviveProgress()) * ReviveSeconds; }
 
 	/** The knocked-down teammate within reach this character could revive now, or null. */
 	AIronveilCharacter* FindRevivable() const;
@@ -223,6 +225,8 @@ private:
 	void PlaceBodyBehindSight();
 	/** The local player's cameras: third person or scope, the scope's zoom, and the view height through crouching. */
 	void UpdateLocalView(float DeltaSeconds);
+	/** Dead: draws the camera back and over the body. */
+	void UpdateDeathView(float DeltaSeconds);
 	/** Hitboxes follow the stance. They are fixed shapes, so the server never needs to animate the body. */
 	void ApplyHitboxStance();
 	void HandleDeath(const FDamageResult& KillingBlow);
@@ -246,6 +250,8 @@ private:
 	void OnRep_BlownOver();
 	void HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead);
 	void PlayDeath();
+	/** Every machine but a dedicated server: gives the body over to its own weight, pushed on (Push over 0) or back as it was falling. */
+	void FallLimp(float Push);
 	/** Mannequin, team colour and starting animation. Skipped on a dedicated server, which draws nothing. */
 	void ApplyAppearance();
 	void SetAiming(bool bNewAiming);
@@ -445,6 +451,8 @@ private:
 	float ScopeFieldOfView = 0.f;
 	/** Local player only: the cameras' height above the floor, easing toward the eyes' real height. */
 	float ViewHeight = -1.f;
+	/** Local player only: how far the camera has drawn back over the player's own body, 0 to 1. */
+	float DeathView = 0.f;
 	bool bScopeViewApplied = false;
 	bool bSightViewApplied = false;
 	/** Local player only: 0 as the weapon starts to come up to the eye, 1 once it is there. */

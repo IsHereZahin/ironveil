@@ -15,6 +15,7 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Items/ThrowableDefinition.h"
+#include "Materials/MaterialInterface.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "Weapons/IronveilAreaEffect.h"
@@ -81,6 +82,10 @@ void AIronveilGrenade::BeginPlay()
 	Movement->OnProjectileBounce.AddDynamic(this, &ThisClass::HandleBounce);
 	// Ticks only to tumble.
 	SetActorTickEnabled(GetNetMode() != NM_DedicatedServer);
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		BurstLooks = { IronveilWeaponEffects::BlastFlashMaterial(), IronveilWeaponEffects::BlastMaterial(), IronveilWeaponEffects::ScorchMaterial() };
+	}
 	LastSeenAt = GetActorLocation();
 	ApplyLook();
 }

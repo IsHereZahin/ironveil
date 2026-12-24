@@ -19,8 +19,41 @@ namespace
 	const FVector CrateSize(80.f, 50.f, 40.f);
 	/** How far down from the body to look for the ground under it. */
 	constexpr float GroundSearch = 300.f;
+	/** The crate stands this far to one side of the body, so the two do not lie in one another. */
+	constexpr float BesideBody = 85.f;
+	/** Ground there may lie at most this much higher or lower than under the body. */
+	constexpr float BesideStep = 35.f;
+	/** Searches start this far over the body's middle: a knocked-down player's lies close to the ground. */
+	constexpr float SearchRise = 50.f;
 	/** Ground at most this steep (the normal's height, about 30 degrees): the crate sits flat on it, else upright. */
 	constexpr float MinRestingNormalZ = 0.87f;
+
+	/** To the body's right or left, wherever a crate has room on ground about as high as the body's; else under the body. */
+	FVector FindRoomBeside(const UWorld& World, const FVector& BodyLocation, float Yaw)
+	{
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilLootBoxRoom), /*bTraceComplex*/ false);
+		const FCollisionObjectQueryParams Solid(ECC_WorldStatic);
+		const auto FindGround = [&World, &Params, &Solid](const FVector& Spot)
+		{
+			FHitResult Hit;
+			return World.LineTraceSingleByObjectType(Hit, Spot, Spot - FVector(0.f, 0.f, GroundSearch + SearchRise), Solid, Params) ? TOptional<double>(Hit.ImpactPoint.Z) : TOptional<double>();
+		};
+		const FVector Over = BodyLocation + FVector(0.f, 0.f, SearchRise);
+		const TOptional<double> UnderBody = FindGround(Over);
+		const FVector Right = FRotationMatrix(FRotator(0.f, Yaw, 0.f)).GetScaledAxis(EAxis::Y);
+		const FCollisionShape Room = FCollisionShape::MakeSphere(CrateSize.X * 0.5f);
+		for (const float Side : { 1.f, -1.f })
+		{
+			const FVector Shift = Right * (Side * BesideBody);
+			const TOptional<double> UnderCrate = FindGround(Over + Shift);
+			if (UnderBody.IsSet() && UnderCrate.IsSet() && FMath::Abs(UnderCrate.GetValue() - UnderBody.GetValue()) < BesideStep
+				&& !World.SweepTestByObjectType(Over, Over + Shift, FQuat::Identity, Solid, Room, Params))
+			{
+				return BodyLocation + Shift;
+			}
+		}
+		return BodyLocation;
+	}
 }
 
 AIronveilLootBox::AIronveilLootBox()
@@ -85,13 +118,14 @@ AIronveilLootBox* AIronveilLootBox::SpawnAt(UWorld* World, const FVector& BodyLo
 	{
 		return nullptr;
 	}
-	// On the ground under the body, never in the air or under the floor. Only the world's own ground counts: the
+	// On the ground beside the body, never in the air or under the floor. Only the world's own ground counts: the
 	// body lying there (or an item, or another player) would leave the crate resting on top of it, in the air.
-	FVector Ground = BodyLocation;
+	const FVector Place = FindRoomBeside(*World, BodyLocation, Yaw);
+	FVector Ground = Place;
 	FRotator Rotation(0.f, Yaw, 0.f);
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilLootBoxGround), /*bTraceComplex*/ false);
-	if (World->LineTraceSingleByObjectType(Hit, BodyLocation + FVector(0.f, 0.f, 50.f), BodyLocation - FVector(0.f, 0.f, GroundSearch),
+	if (World->LineTraceSingleByObjectType(Hit, Place + FVector(0.f, 0.f, SearchRise), Place - FVector(0.f, 0.f, GroundSearch),
 		FCollisionObjectQueryParams(ECC_WorldStatic), Params))
 	{
 		Ground = Hit.ImpactPoint;

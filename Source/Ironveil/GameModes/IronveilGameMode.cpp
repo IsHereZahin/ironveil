@@ -12,6 +12,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "Inventory/InventoryComponent.h"
+#include "Items/AmmoDefinition.h"
 #include "Items/BackpackDefinition.h"
 #include "Items/HealingDefinition.h"
 #include "Items/LootBox.h"
@@ -37,6 +38,11 @@ namespace
 
 	/** Lets a joining client finish loading before its view is moved onto someone else. */
 	constexpr float LateJoinSpectateDelay = 1.f;
+
+	/** What a player starts with, and the most rounds of a kind a dead bot's box holds. */
+	constexpr int32 StartingRifleRounds = 120;
+	/** So many that a bot, who picks nothing up, never runs dry. */
+	constexpr int32 BotRifleRounds = 600;
 
 	/** Server: the weapon, the kind of damage and the distance behind a blow, while its causer and its dealer are still there. */
 	void FillEliminationDetail(FEliminationReport& Report, const FDamageResult& Blow)
@@ -135,14 +141,14 @@ AIronveilGameMode::AIronveilGameMode()
 	TeamSpawnTags = { TEXT("TeamA"), TEXT("TeamB") };
 
 	HumanLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
-	HumanLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 120));
+	HumanLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), StartingRifleRounds));
 	HumanLoadout.Add(MakeGrant(UWeaponDef_Pistol::StaticClass(), 1));
 	HumanLoadout.Add(MakeGrant(UAmmoDef_Pistol::StaticClass(), 48));
 	HumanLoadout.Add(MakeGrant(UThrowableDef_FragGrenade::StaticClass(), 2));
 
 	// Bots keep to the rifle until they can switch weapons and use items (Phase 4 Part C).
 	BotLoadout.Add(MakeGrant(UWeaponDef_AssaultRifle::StaticClass(), 1));
-	BotLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), 600));
+	BotLoadout.Add(MakeGrant(UAmmoDef_Rifle::StaticClass(), BotRifleRounds));
 }
 
 AIronveilGameState* AIronveilGameMode::GetIronveilGameState() const
@@ -806,13 +812,15 @@ void AIronveilGameMode::DropLootBox(AController& Victim)
 			Grant.Durability = Piece.Durability;
 		}
 	}
+	const bool bBot = !Cast<APlayerController>(&Victim);
 	for (const FInventoryEntry& Entry : Inventory->GetEntries())
 	{
 		if (Entry.Item && Entry.Count > 0)
 		{
 			FItemGrant& Grant = Contents.AddDefaulted_GetRef();
 			Grant.Item = Entry.Item;
-			Grant.Count = Entry.Count;
+			// A bot's endless supply is no loot: its box would fill a bag several times over.
+			Grant.Count = bBot && Entry.Item->IsChildOf<UAmmoDefinition>() ? FMath::Min(Entry.Count, StartingRifleRounds) : Entry.Count;
 		}
 	}
 	if (const TSubclassOf<UBackpackDefinition> Bag = Inventory->GetBag())

@@ -7,6 +7,7 @@
 #include "Characters/IronveilCharacter.h"
 #include "Combat/DamagePipeline.h"
 #include "Combat/DamageTypes.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Core/IronveilGameplayTags.h"
 #include "Core/IronveilLog.h"
 #include "Engine/World.h"
@@ -21,6 +22,7 @@
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
+#include "Weapons/WeaponEffects.h"
 
 #if !UE_BUILD_SHIPPING
 namespace
@@ -173,6 +175,36 @@ namespace
 		TEXT("ironveil.GiveItem"),
 		TEXT("Development builds only. 'ironveil.GiveItem <item class> [count]': gives the local player items (single player or host)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GiveItem));
+
+	/** 'ironveil.Blast <cm ahead> [cm right]': a grenade's burst on the ground there, harmless, to look at. */
+	void Blast(const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Pawn = Player ? Player->GetPawn() : nullptr;
+		if (!Pawn)
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.Blast needs a local player."));
+			return;
+		}
+		const FRotator Facing(0.f, Player->GetControlRotation().Yaw, 0.f);
+		const FVector Aside(Args.IsValidIndex(0) ? FCString::Atof(*Args[0]) : 1000.f, Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.f, 0.f);
+		FVector Spot = Pawn->GetActorLocation() + Facing.RotateVector(Aside);
+		FHitResult Ground;
+		if (World->LineTraceSingleByChannel(Ground, Spot + FVector(0.f, 0.f, 1000.f), Spot - FVector(0.f, 0.f, 2000.f), ECC_WorldStatic))
+		{
+			Spot = Ground.ImpactPoint + FVector(0.f, 0.f, 5.f);
+		}
+		if (AIronveilExplosionEffect* Burst = World->SpawnActor<AIronveilExplosionEffect>(Spot, FRotator::ZeroRotator))
+		{
+			Burst->Play();
+			UE_LOG(LogIronveil, Log, TEXT("ironveil.Blast: at %s."), *Spot.ToCompactString());
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdBlast(
+		TEXT("ironveil.Blast"),
+		TEXT("Development builds only. 'ironveil.Blast <cm ahead> [cm right]': plays a grenade's burst on the ground there, without damage."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Blast));
 
 	FAutoConsoleCommandWithWorldAndArgs CmdDropItem(
 		TEXT("ironveil.DropItem"),

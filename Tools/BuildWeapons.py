@@ -1,5 +1,5 @@
-"""Models the four guns of our own design that share the rifle's hold: a compact 9 mm submachine gun, a pump shotgun, a
-marksman's rifle and a bolt-action sniper rifle, and paints their sheets.
+"""Models the six guns, all of our own design: an assault rifle and a pistol, a compact 9 mm submachine gun, a pump shotgun, a
+marksman's rifle and a bolt-action sniper rifle, and the cases they throw out, and paints their sheets.
 
     python -E -P Tools/BuildWeapons.py [preview folder [gun ...]]
 
@@ -7,8 +7,8 @@ Writes Local/Sources/Made/Items (see ItemModeller.py), which the IronveilItems c
 draws pictures of the guns there.
 
 Centimetres; the grip's middle is the origin, the barrel runs along +y, up is +z, and -x is the right hand side (the
-engine's axes), where the case is thrown out. The grip, trigger and forend lie where the rifle's do, which the hands' poses
-were made for. Lengths against the rifle's 77.8 cm: 0.75, 1.05, 1.15 and 1.3.
+engine's axes), where the case is thrown out. The long guns' grip, trigger and forend lie where the rifle's do, which the
+hands' poses were made for. Lengths against the rifle's 77.8 cm: 0.75, 1.05, 1.15 and 1.3.
 """
 import os
 import sys
@@ -16,7 +16,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ItemModeller import (ALLOY, BARE, BLACKENED, BRASS, EVERYWHERE, GUNMETAL, HOLE, POLYMER, RUBBER, Model, Sheet, Stuff, disc, line, oval, paint, poly, rect, render,  # noqa: E402
+from ItemModeller import (ALLOY, BARE, BLACKENED, BRASS, EVERYWHERE, GUNMETAL, HOLE, POLYMER, RUBBER, WHITE_PLASTIC, Model, Sheet, Stuff, disc, line, oval, paint, poly, rect, render,  # noqa: E402
                           ring, rounded, save_grain, turn_about, turned)
 
 SIDE = np.array([1.0, 0.0, 0.0])
@@ -137,13 +137,18 @@ def front_sight(m, y, foot, line_, stuff=BLACKENED):
     m.box((-1.16, y - 0.8, foot - 0.62), (1.16, y + 0.8, foot + 0.32), stuff, 0.09, axis='y', corner=0.12, scale=1.4)
     m.lathe((0, y, foot + 0.3), UP, [(0.0, 0.34), (0.25, 0.34), (0.32, 0.24), (0.32, 0.0)], 8, stuff, scale=1.5)
     # Wide enough to be seen in the notch from behind, with a pale dot to find it by.
-    post = m.box((-0.23, y - 0.15, foot + 0.4), (0.23, y + 0.15, line_), stuff, 0.03, axis='y', scale=1.8)
-    post.low.ink(disc(0.0, line_ - 0.24, 0.13), (0.90, 0.91, 0.88), 1.0, 0.0)
+    post = m.box((-0.28, y - 0.15, foot + 0.4), (0.28, y + 0.15, line_), stuff, 0.03, axis='y', scale=1.8)
+    post.low.ink(disc(0.0, line_ - 0.24, 0.15), (0.90, 0.91, 0.88), 1.0, 0.0)
     ear = rounded([(0.98, foot + 0.2), (0.98, line_ - 0.1), (0.78, line_ + 0.42), (0.56, line_ + 0.50), (0.60, line_ + 0.2), (0.66, foot + 0.2)], [0, 0.4, 0.1, 0.05, 0.3, 0], 3)
     first = m.mark()
     m.extrude(ear, y - 0.42, y + 0.42, stuff, 0.06, axis='y', scale=1.5)
     m.mirrored(first)
     cap_screw(m, -1.14, y, foot - 0.14, 0.28)
+
+
+def bead(m, y, line_):
+    """The pale dot on the shooter's side of a blade, just under its tip."""
+    m.lathe((0, y, line_ - 0.27), (0, -1, 0), [(0.0, 0.17), (0.20, 0.15), (0.20, 0.0)], 8, WHITE_PLASTIC, scale=2.0)
 
 
 def lever(m, y, z, x, side, length, degrees, stuff=BLACKENED):
@@ -322,7 +327,7 @@ def smg():
 # ---------------------------------------------------------------------------------------------------------------------
 # The shotgun: a steel pump action in walnut, four spare shells on its left side.
 
-WALNUT = Stuff('wood', (0.395, 0.250, 0.160))
+WALNUT = Stuff('wood', (0.360, 0.222, 0.122))
 
 
 def shotgun():
@@ -376,6 +381,10 @@ def shotgun():
     rings = [oval((0, y, z), SIDE, UP, w, h, 2.5, 18) for y, z, h, w in spine]
     faces = m.loft(rings, WALNUT, crease=60, mirror=True)
     faces.skin.lay(rect(-1, faces.skin.high[1] - 0.42, 60, faces.skin.high[1] + 1), POLYMER).cut(line([(0, faces.skin.high[1] - 0.42), (60, faces.skin.high[1] - 0.42)], 0.07), 0.04)
+    # The receiver's tang let into the top of the wrist, with the safety's slide on it: what the eye looks along when aiming.
+    m.strap([(0, -5.3, 12.02), (0, -6.6, 11.90), (0, -8.2, 11.32), (0, -9.6, 11.05), (0, -10.6, 11.02)], 1.35, 0.20, GUNMETAL, scale=2.0).skin.screw(0.0, 4.75, 0.24, 'slot')
+    slide = m.box((-0.36, -7.75, 11.55), (0.36, -6.65, 12.22), BLACKENED.but(wear=1.6), 0.08, axis='x', corner=0.1, scale=2.0)
+    slide.wall(0, 1).ribs(rect(-9, -0.3, 9, 0.3), 0.22, 0.05, 0)
     pad(m, rounded([(-28.35, 12.0), (-29.7, 11.75), (-30.1, 10.4), (-30.05, 2.2), (-29.6, 1.0), (-28.35, 0.92)], [0.1, 0.5, 1.2, 1.0, 0.4, 0.1], 3), 1.98)
     m.lathe((0, -23.6, 2.95), (0, 0, -1), [(0.0, 0.5), (0.35, 0.5), (0.45, 0.35), (0.45, 0.0)], 10, BLACKENED)
     faces = grip(m, WALNUT, top=(0.0, 6.6), low=(-4.2, -5.6), reach=(2.45, 2.1), wide=(1.50, 1.66), tang=1.6)
@@ -396,8 +405,8 @@ def shotgun():
     rear_sight(m, -3.2, 13.15, 14.55)
     # A blade on a ramp at the muzzle, its tip on the line of aim.
     m.extrude(rounded([(46.6, 11.9), (50.9, 11.9), (50.7, 12.9), (49.6, 13.1), (47.8, 12.6)], 0.1, 1), -0.42, 0.42, BLACKENED, 0.08)
-    blade = m.extrude(rounded([(48.5, 12.7), (50.4, 12.8), (50.2, 14.55), (49.7, 14.55)], [0, 0, 0.1, 0.1], 2), -0.13, 0.13, BLACKENED, 0.03, scale=1.5)
-    blade.high.ink(disc(49.8, 14.3, 0.14), (0.85, 0.30, 0.12))
+    m.extrude(rounded([(48.5, 12.7), (50.4, 12.8), (50.2, 14.55), (49.7, 14.55)], [0, 0, 0.1, 0.1], 2), -0.28, 0.28, BLACKENED, 0.03, scale=1.5)
+    bead(m, 49.62, 14.55)
     m.sockets.update({'Muzzle': (0.0, 51.6, barrel_z), 'SightMount': (0.0, 4.5, 13.15), 'Grip': (0.0, 27.2, 5.9)})
     return m
 
@@ -578,7 +587,8 @@ def sniper():
 
     rear_sight(m, -0.9, 13.25, 14.7)
     m.lathe((0, 59.4, axis_z), AHEAD, [(0.0, 1.2), (0.1, 1.45), (2.2, 1.45), (2.3, 1.2)], 16, BLACKENED)
-    m.extrude(rounded([(59.5, 11.7), (61.6, 11.7), (61.3, 13.0), (60.9, 14.7), (60.5, 14.7), (59.9, 13.0)], [0, 0, 0.3, 0.06, 0.06, 0.3], 2), -0.24, 0.24, BLACKENED, 0.03, scale=1.5)
+    m.extrude(rounded([(59.5, 11.7), (61.6, 11.7), (61.3, 13.0), (60.9, 14.7), (60.5, 14.7), (59.9, 13.0)], [0, 0, 0.3, 0.06, 0.06, 0.3], 2), -0.30, 0.30, BLACKENED, 0.03, scale=1.5)
+    bead(m, 60.46, 14.7)
     ear = [(1.3 * np.cos(t), 13.35 + 1.75 * np.sin(t)) for t in np.radians(np.arange(-70, 71, 20))] + [(1.08 * np.cos(t), 13.35 + 1.5 * np.sin(t)) for t in np.radians(np.arange(70, -71, -20))]
     first = m.mark()
     m.extrude(ear, 60.0, 61.2, BLACKENED, 0.05, axis='y')
@@ -819,6 +829,39 @@ def pistol():
     return m
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# What the guns throw out, standing on its base's side of the origin along z, its middle at the origin.
+
+def spent(name, length, base, body, neck, shoulder):
+    """A spent brass case: rim, extractor's groove, body, and for a rifle's a shoulder down to a sooty neck."""
+    m = Model(name)
+    k = base / 0.48
+    profile = [(0.0, 0.0), (0.0, base), (0.11 * k, base), (0.15 * k, base * 0.86), (0.25 * k, base * 0.86), (0.31 * k, base * 0.985)]
+    profile += [(shoulder, body), (shoulder + 0.42, neck)] if shoulder else []
+    profile += [(length, neck), (length, neck * 0.86), (length - 0.5, neck * 0.82), (length - 0.5, 0.0)]
+    faces = m.lathe((0, 0, -length / 2), UP, profile, 10, BRASS, scale=1.6)
+    faces.runs[0].cut(ring(0, 0, base * 0.42, 0.05), 0.04).cut(disc(0.02, 0.01, base * 0.13), 0.06).ink(disc(0, 0, base * 0.36), (0.70, 0.62, 0.48), 0.7)
+    skin = max(faces.runs, key=lambda c: c.high[1])
+    skin.shade(rect(-9, skin.high[1] - length * 0.22, 9, 99), 0.45, 0.4)
+    faces.runs[-1].lay(EVERYWHERE, HOLE)
+    return m
+
+
+def case_rifle():
+    return spent('SM_Case_Rifle', 4.5, 0.48, 0.45, 0.32, 3.0)
+
+
+def case_pistol():
+    return spent('SM_Case_Pistol', 1.95, 0.49, 0.48, 0.475, 0.0)
+
+
+def case_shotgun():
+    m = Model('SM_Case_Shotgun')
+    shell(m, (0, 0, -3.1), UP, r=0.95, length=6.2)
+    return m
+
+
+CASES = (case_rifle, case_pistol, case_shotgun)
 GUNS = {'rifle': rifle, 'pistol': pistol, 'smg': smg, 'shotgun': shotgun, 'dmr': dmr, 'sniper': sniper}
 VIEWS = {
     'right': ((-150, 0, 14), 0.0),
@@ -851,7 +894,7 @@ if __name__ == '__main__':
     else:
         save_grain()
         for title, names in (('Guns1', ('smg', 'shotgun')), ('Guns2', ('dmr', 'sniper')), ('Guns3', ('rifle', 'pistol'))):
-            models = [GUNS[name]() for name in names]
+            models = [GUNS[name]() for name in names] + ([case() for case in CASES] if title == 'Guns3' else [])
             for model in models:
                 # Aiming, the player looks along the top from 25 cm behind the sights; nobody sees the underside.
                 model.favours = ((UP, 1.5), (-AHEAD, 1.4), (-UP, 0.55), (AHEAD, 0.7))

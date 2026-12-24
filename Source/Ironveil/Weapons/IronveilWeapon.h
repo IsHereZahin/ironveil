@@ -335,6 +335,9 @@ private:
 
 	/** The muzzle in WeaponMesh's space: the far end of the model's long axis from the grip. */
 	FVector LocalMuzzle = FVector(25.f, 0.f, 0.f);
+	/** The spent case each shot throws out, loaded with the model so that the first shot already has it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> CaseModel;
 	/** What the eye looks over or through, in WeaponMesh's space: the mounted sight's window, or the iron sights' line. */
 	FVector LocalSight = FVector::ZeroVector;
 	bool bSightMounted = false;

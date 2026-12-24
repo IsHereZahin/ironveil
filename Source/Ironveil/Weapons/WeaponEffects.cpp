@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Characters/IronveilCharacter.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -76,14 +77,14 @@ namespace
 	/** Bullet holes stay this long, then fade over HoleFadeSeconds. */
 	constexpr float HoleSeconds = 6.f;
 	constexpr float HoleFadeSeconds = 2.f;
-	/** The decal box, as half sizes: projection depth, then half the mark's width (hole and scorch, as games enlarge them). */
+	/** The decal box, as half sizes: projection depth, then half the mark's width (as games enlarge them). */
 	const FVector HoleSize(3.f, 5.f, 5.f);
 	/** How far the puff drifts off the surface, per second. */
 	constexpr float PuffDrift = 25.f;
 
 	// Spent cases.
-	constexpr float CaseDiameter = 0.9f;
-	constexpr float CaseLength = 2.8f;
+	/** The longest a case beside the eye is drawn, as a share of the screen's width: 34 of 2400 pixels. */
+	constexpr float CaseShareOfScreen = 0.014f;
 	constexpr float CaseLifetime = 2.5f;
 	/** The share of speed kept at each bounce. */
 	constexpr float CaseBounce = 0.35f;
@@ -91,20 +92,21 @@ namespace
 	constexpr int32 CaseMaxBounces = 3;
 
 	// Explosions.
-	constexpr float BlastFlashSeconds = 0.16f;
-	constexpr float BlastFlashSize = 620.f;
-	/** The fireball's bright core (additive) under its orange body. */
-	constexpr float CoreSeconds = 0.28f;
-	constexpr float CoreSize = 420.f;
-	constexpr float FireballSeconds = 0.55f;
-	constexpr float FireballStartSize = 180.f;
-	constexpr float FireballEndSize = 560.f;
-	constexpr float SmokeSeconds = 4.f;
-	constexpr float SmokeStartSize = 200.f;
-	constexpr float SmokeEndSize = 950.f;
-	constexpr float SmokeRiseSpeed = 70.f;
-	/** The scorch: half sizes of the decal box (depth, then the mark), how long it stays, how long it fades. */
-	const FVector ScorchSize(60.f, 190.f, 190.f);
+	/** How soon a billow slows on its way out: the share left to go falls by e in this part of its life. */
+	constexpr float PuffSlowing = 4.f;
+	/** Puffs stay as thick as they are until this share of their life, then thin out. */
+	constexpr float PuffFadeFrom = 0.3f;
+	/** A burst this close above the ground throws earth and dust; higher up it is only fire and smoke. */
+	constexpr float BlastGroundReach = 150.f;
+	constexpr int32 DustPuffs = 8;
+	/** The sheet's pictures (IronveilWeaponEffectsContent::Build draws them in this order). */
+	constexpr int32 SmokePictures = 4;
+	constexpr int32 FirstFirePicture = 4;
+	constexpr int32 FirstEarthPicture = 6;
+	/** What the sheet's material reads from each square (SetCustomPrimitiveDataFloat). */
+	enum EBlastData : int32 { BlastRed, BlastGreen, BlastBlue, BlastOpacity, BlastPicture, BlastHeat, BlastFoot, BlastTurn };
+	/** The burn: half sizes of the decal box (depth, then the mark), how long it stays, how long it fades. */
+	const FVector ScorchSize(60.f, 230.f, 230.f);
 	constexpr float ScorchSeconds = 14.f;
 	constexpr float ScorchFadeSeconds = 4.f;
 	/** The local player's camera jolts within this distance, harder the closer. */
@@ -136,10 +138,22 @@ UMaterialInterface* IronveilWeaponEffects::BulletHoleMaterial()
 	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_BulletHole.M_BulletHole"), bMissing);
 }
 
-UMaterialInterface* IronveilWeaponEffects::BrassMaterial()
+UMaterialInterface* IronveilWeaponEffects::BlastFlashMaterial()
 {
 	static bool bMissing = false;
-	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_Brass.M_Brass"), bMissing);
+	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_BlastFlash.M_BlastFlash"), bMissing);
+}
+
+UMaterialInterface* IronveilWeaponEffects::BlastMaterial()
+{
+	static bool bMissing = false;
+	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_Blast.M_Blast"), bMissing);
+}
+
+UMaterialInterface* IronveilWeaponEffects::ScorchMaterial()
+{
+	static bool bMissing = false;
+	return LoadEffectMaterial(TEXT("/Game/Weapons/Effects/M_Scorch.M_Scorch"), bMissing);
 }
 
 USoundBase* IronveilWeaponEffects::ImpactSound(bool bBody)
@@ -294,26 +308,43 @@ AWeaponShellCasing::AWeaponShellCasing()
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = false;
 
-	// The engine cylinder is 100 units across and tall, standing on its Z axis.
 	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
 	SetRootComponent(Mesh);
-	Mesh->SetStaticMesh(IronveilPlaceholderArt::Cylinder());
-	Mesh->SetRelativeScale3D(FVector(CaseDiameter, CaseDiameter, CaseLength) / IronveilPlaceholderArt::BasicShapeSize);
 	Mesh->SetCastShadow(false);
 	IronveilPlaceholderArt::MakeCosmetic(Mesh);
 }
 
-void AWeaponShellCasing::Launch(const FVector& InVelocity, const FVector& InSpinAxis, float InSpinDegreesPerSecond)
+void AWeaponShellCasing::Launch(const FCaseThrow& Throw)
 {
-	Velocity = InVelocity;
-	SpinAxis = InSpinAxis.GetSafeNormal();
-	SpinSpeed = InSpinDegreesPerSecond;
-	if (UMaterialInterface* Brass = IronveilWeaponEffects::BrassMaterial())
+	Velocity = Throw.Velocity;
+	SpinAxis = Throw.SpinAxis.GetSafeNormal();
+	SpinSpeed = Throw.SpinDegreesPerSecond;
+	FullScale = Throw.Scale;
+	bBesideTheEye = Throw.bBesideTheEye;
+	if (Throw.Model)
 	{
-		Mesh->SetMaterial(0, Brass);
+		const FVector Extent = Throw.Model->GetBoundingBox().GetExtent();
+		Length = Extent.Z * 2.f;
+		HalfWidth = Extent.X;
+		Mesh->SetStaticMesh(Throw.Model);
 	}
+	SetActorScale3D(FVector(FullScale));
+	FitToView();
 	SetLifeSpan(CaseLifetime);
 	TrackWithLimit(RecentCasings, this, MaxCasings);
+}
+
+void AWeaponShellCasing::FitToView()
+{
+	const APlayerController* Player = bBesideTheEye ? GetWorld()->GetFirstPlayerController() : nullptr;
+	const APlayerCameraManager* Camera = Player ? Player->PlayerCameraManager.Get() : nullptr;
+	if (!Camera)
+	{
+		return;
+	}
+	const float Distance = FVector::Dist(Camera->GetCameraLocation(), GetActorLocation());
+	const float ScreenWidth = 2.f * Distance * FMath::Tan(FMath::DegreesToRadians(Camera->GetFOVAngle() * 0.5f));
+	SetActorScale3D(FVector(FMath::Min(FullScale, CaseShareOfScreen * ScreenWidth / Length)));
 }
 
 void AWeaponShellCasing::Tick(float DeltaSeconds)
@@ -329,7 +360,7 @@ void AWeaponShellCasing::Tick(float DeltaSeconds)
 	FHitResult Hit;
 	if (GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
 	{
-		SetActorLocation(Hit.ImpactPoint + Hit.ImpactNormal * (CaseDiameter * 0.5f));
+		SetActorLocation(Hit.ImpactPoint + Hit.ImpactNormal * (HalfWidth * FullScale));
 		Velocity = FMath::GetReflectionVector(Velocity, Hit.ImpactNormal) * CaseBounce;
 		SpinSpeed *= 0.5f;
 		if (Bounces == 0)
@@ -349,6 +380,7 @@ void AWeaponShellCasing::Tick(float DeltaSeconds)
 	{
 		SetActorLocation(End);
 	}
+	FitToView();
 	AddActorWorldRotation(FQuat(SpinAxis, FMath::DegreesToRadians(SpinSpeed * DeltaSeconds)));
 }
 
@@ -357,19 +389,6 @@ AIronveilExplosionEffect::AIronveilExplosionEffect()
 	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = false;
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
-
-	auto MakeBillboard = [this](const TCHAR* Name)
-	{
-		UMaterialBillboardComponent* Billboard = CreateDefaultSubobject<UMaterialBillboardComponent>(Name);
-		Billboard->SetupAttachment(GetRootComponent());
-		Billboard->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Billboard->CastShadow = false;
-		return Billboard;
-	};
-	Flash = MakeBillboard(TEXT("Flash"));
-	Core = MakeBillboard(TEXT("Core"));
-	Fireball = MakeBillboard(TEXT("Fireball"));
-	Smoke = MakeBillboard(TEXT("Smoke"));
 	Scorch = CreateDefaultSubobject<UDecalComponent>(TEXT("Scorch"));
 	Scorch->SetupAttachment(GetRootComponent());
 	Scorch->DecalSize = ScorchSize;
@@ -379,41 +398,26 @@ AIronveilExplosionEffect::AIronveilExplosionEffect()
 void AIronveilExplosionEffect::Play()
 {
 	const FVector Location = GetActorLocation();
-	if (UMaterialInterface* FlashLook = IronveilWeaponEffects::MuzzleFlashMaterial())
-	{
-		Flash->AddElement(FlashLook, nullptr, /*bSizeIsInScreenSpace*/ false, BlastFlashSize, BlastFlashSize, nullptr);
-		Flash->SetRelativeLocation(FVector(0.f, 0.f, 60.f));
-		Core->AddElement(FlashLook, nullptr, false, CoreSize, CoreSize, nullptr);
-		Core->SetRelativeLocation(FVector(0.f, 0.f, 80.f));
-	}
-	if (UMaterialInterface* PuffBase = IronveilWeaponEffects::PuffMaterial())
-	{
-		FireballLook = UMaterialInstanceDynamic::Create(PuffBase, this);
-		FireballLook->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.48f, 0.12f));
-		Fireball->AddElement(FireballLook, nullptr, false, FireballStartSize, FireballStartSize, nullptr);
-		Fireball->SetRelativeLocation(FVector(0.f, 0.f, 70.f));
-		SmokeLook = UMaterialInstanceDynamic::Create(PuffBase, this);
-		SmokeLook->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.22f, 0.21f, 0.2f));
-		Smoke->AddElement(SmokeLook, nullptr, false, SmokeStartSize, SmokeStartSize, nullptr);
-		Smoke->SetRelativeLocation(FVector(0.f, 0.f, 90.f));
-	}
 
-	// The scorch lies on whatever is under the blast.
+	// The burn lies on whatever is under the blast, and the dust runs out over it.
 	FHitResult Ground;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilExplosionGround), /*bTraceComplex*/ false, this);
-	UMaterialInterface* HoleBase = IronveilWeaponEffects::BulletHoleMaterial();
-	if (HoleBase && GetWorld()->LineTraceSingleByChannel(Ground, Location + FVector(0.f, 0.f, 50.f), Location - FVector(0.f, 0.f, 200.f), ECC_Visibility, Params))
+	const bool bOnGround = GetWorld()->LineTraceSingleByChannel(Ground, Location + FVector(0.f, 0.f, 50.f), Location - FVector(0.f, 0.f, BlastGroundReach), ECC_Visibility, Params);
+	UMaterialInterface* Burn = IronveilWeaponEffects::ScorchMaterial();
+	if (bOnGround && Burn)
 	{
 		FRotator Facing = (-Ground.ImpactNormal).Rotation();
 		Facing.Roll = FMath::FRandRange(0.f, 360.f);
 		Scorch->SetWorldLocationAndRotation(Ground.ImpactPoint, Facing);
-		Scorch->SetDecalMaterial(HoleBase);
+		Scorch->SetDecalMaterial(Burn);
 		Scorch->SetFadeOut(ScorchSeconds, ScorchFadeSeconds, /*DestroyOwnerAfterFade*/ false);
 	}
 	else
 	{
 		Scorch->SetHiddenInGame(true);
 	}
+	ComposeBurst(Location, bOnGround ? FVector(Ground.ImpactPoint) : Location, bOnGround ? FVector(Ground.ImpactNormal) : FVector::UpVector, bOnGround);
+	ShowPuffs();
 
 	IronveilWeaponEffects::PlaySound(this, IronveilWeaponEffects::ExplosionSound(), Location);
 
@@ -430,53 +434,184 @@ void AIronveilExplosionEffect::Play()
 	SetLifeSpan(ScorchSeconds + ScorchFadeSeconds + 0.5f);
 }
 
+void AIronveilExplosionEffect::ComposeBurst(const FVector& Middle, const FVector& Foot, const FVector& Normal, bool bOnGround)
+{
+	GroundZ = bOnGround ? Foot.Z : -UE_BIG_NUMBER;
+	const FVector Heart = Middle + FVector(0.f, 0.f, 70.f);
+	auto Vary = [](float Value, float Share) { return Value * FMath::FRandRange(1.f - Share, 1.f + Share); };
+
+	// The flash: a star wide enough to be seen from across the map, gone in a tenth of a second.
+	if (UMaterialInterface* Star = IronveilWeaponEffects::BlastFlashMaterial())
+	{
+		FBlastPuff Flash;
+		Flash.From = Heart;
+		Flash.Life = 0.11f;
+		Flash.StartWidth = 900.f;
+		Flash.EndWidth = 520.f;
+		AddPuff(Flash, Star, /*NearerToView*/ 250.f);
+	}
+	UMaterialInterface* Sheet = IronveilWeaponEffects::BlastMaterial();
+	if (!Sheet)
+	{
+		return;
+	}
+
+	// The fire: billows that burst open together and are soot within half a second.
+	const FLinearColor Soot(0.17f, 0.15f, 0.14f);
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		const FVector2D Aside = FMath::RandPointInCircle(1.f) * 55.f;
+		FBlastPuff Fire;
+		Fire.From = Heart + FVector(Aside.X, Aside.Y, Index * 35.f - 20.f);
+		Fire.Travel = FVector(Aside.X, Aside.Y, 70.f + Index * 45.f);
+		Fire.Life = Vary(0.5f, 0.12f);
+		Fire.StartWidth = 170.f;
+		Fire.EndWidth = Vary(400.f, 0.12f);
+		Fire.Color = Soot;
+		Fire.Heat = Vary(1.8f, 0.1f);
+		Fire.Picture = FirstFirePicture + Index % 2;
+		Fire.Roll = FMath::FRandRange(-180.f, 180.f);
+		AddPuff(Fire, Sheet, 120.f);
+	}
+
+	// The smoke that rises out of it.
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		const FVector2D Aside = FMath::RandPointInCircle(1.f) * 45.f;
+		FBlastPuff Smoke;
+		Smoke.From = Heart + FVector(Aside.X, Aside.Y, 20.f + Index * 70.f);
+		Smoke.Travel = FVector(Aside.X * 1.5f, Aside.Y * 1.5f, 130.f + Index * 130.f);
+		Smoke.Start = 0.12f + Index * 0.06f;
+		Smoke.Life = Vary(2.2f, 0.1f);
+		Smoke.StartWidth = 220.f;
+		Smoke.EndWidth = Vary(480.f, 0.1f);
+		Smoke.Color = FLinearColor(0.33f, 0.28f, 0.24f);
+		Smoke.Opacity = 0.85f;
+		Smoke.Picture = Index;
+		Smoke.Roll = FMath::FRandRange(-20.f, 20.f);
+		AddPuff(Smoke, Sheet, 0.f);
+	}
+	if (!bOnGround)
+	{
+		return;
+	}
+
+	// Earth thrown up through the fire, and the dust the blast drives out over the ground.
+	const FLinearColor Earth(0.36f, 0.28f, 0.20f);
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		FBlastPuff Spray;
+		Spray.From = Foot;
+		Spray.Life = 0.7f + Index * 0.1f;
+		Spray.StartWidth = 200.f + Index * 60.f;
+		Spray.EndWidth = 430.f + Index * 80.f;
+		Spray.Tallness = 1.1f - Index * 0.35f;
+		Spray.Color = Earth;
+		Spray.Picture = FirstEarthPicture + Index;
+		Spray.bStanding = true;
+		AddPuff(Spray, Sheet, Index == 0 ? 160.f : 20.f);
+	}
+	const FLinearColor Dust(0.62f, 0.50f, 0.36f);
+	const FVector Along = FVector::CrossProduct(Normal, FVector::ForwardVector).GetSafeNormal();
+	const float Turn = FMath::FRandRange(0.f, 360.f);
+	for (int32 Index = 0; Index < DustPuffs; ++Index)
+	{
+		const FVector Out = Along.RotateAngleAxis(Turn + (Index + FMath::FRandRange(-0.25f, 0.25f)) * 360.f / DustPuffs, Normal);
+		FBlastPuff Puff;
+		Puff.From = Foot + Normal * 45.f + Out * 60.f;
+		Puff.Travel = Out * Vary(320.f, 0.12f) + FVector(0.f, 0.f, 45.f);
+		Puff.Life = Vary(1.7f, 0.15f);
+		// Low and wide, so that side by side they close into a ring.
+		Puff.StartWidth = 130.f;
+		Puff.EndWidth = Vary(400.f, 0.12f);
+		Puff.Tallness = 0.62f;
+		Puff.Color = Dust * FMath::FRandRange(0.9f, 1.08f);
+		Puff.Opacity = 0.9f;
+		Puff.Picture = Index % SmokePictures;
+		Puff.Roll = FMath::FRandRange(-25.f, 25.f);
+		AddPuff(Puff, Sheet, 0.f);
+	}
+}
+
+void AIronveilExplosionEffect::AddPuff(const FBlastPuff& Puff, UMaterialInterface* Look, float NearerToView)
+{
+	UStaticMeshComponent* const Square = NewObject<UStaticMeshComponent>(this);
+	Square->SetStaticMesh(IronveilPlaceholderArt::Plane());
+	Square->SetMaterial(0, Look);
+	Square->SetCastShadow(false);
+	Square->SetReceivesDecals(false);
+	// Fire is drawn over the smoke it bursts out of, however the two happen to lie.
+	Square->SetTranslucencySortDistanceOffset(-NearerToView);
+	IronveilPlaceholderArt::MakeCosmetic(Square);
+	Square->SetupAttachment(GetRootComponent());
+	Square->SetVisibility(false);
+	Square->RegisterComponent();
+	PuffMeshes.Add(Square);
+	Puffs.Add(Puff);
+}
+
+void AIronveilExplosionEffect::ShowPuffs()
+{
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	const APlayerCameraManager* Camera = Player ? Player->PlayerCameraManager.Get() : nullptr;
+	const FRotationMatrix View(Camera ? Camera->GetCameraRotation() : FRotator::ZeroRotator);
+	const FVector Back = -View.GetUnitAxis(EAxis::X);
+	const FVector Right = View.GetUnitAxis(EAxis::Y);
+	// How much of a square's height stands up from the ground: all of it seen level, little of it seen from above.
+	const float Upright = FMath::Max(static_cast<float>(View.GetUnitAxis(EAxis::Z).Z), 0.2f);
+
+	for (int32 Index = 0; Index < Puffs.Num(); ++Index)
+	{
+		const FBlastPuff& Puff = Puffs[Index];
+		UStaticMeshComponent* const Square = PuffMeshes[Index];
+		const float Share = (Age - Puff.Start) / Puff.Life;
+		const bool bShown = Share >= 0.f && Share < 1.f;
+		Square->SetVisibility(bShown);
+		if (!bShown)
+		{
+			continue;
+		}
+		// Bursts open and out, then hangs.
+		const float Gone = (1.f - FMath::Exp(-PuffSlowing * Share)) / (1.f - FMath::Exp(-PuffSlowing));
+		const float Width = FMath::Lerp(Puff.StartWidth, Puff.EndWidth, Gone);
+		float Height = Width * Puff.Tallness;
+		FVector Middle = Puff.From + Puff.Travel * Gone;
+		// The engine's plane faces +Z, its picture's top toward -Y.
+		FRotator Facing = FRotationMatrix::MakeFromZX(Back, Right).Rotator();
+		if (Puff.bStanding)
+		{
+			// Up fast and back down, always upright, only turning about its foot to the viewer.
+			Height *= FMath::Sin(UE_PI * FMath::Min(0.25f + Share * 0.75f, 1.f));
+			Middle = Puff.From + FVector(0.f, 0.f, Height * 0.5f);
+			Facing = FRotationMatrix::MakeFromYX(-FVector::UpVector, Right).Rotator();
+		}
+		Square->SetWorldTransform(FTransform(Facing, Middle, FVector(Width, Height, IronveilPlaceholderArt::BasicShapeSize) / IronveilPlaceholderArt::BasicShapeSize));
+
+		const float Thin = 1.f - FMath::SmoothStep(PuffFadeFrom, 1.f, Share);
+		Square->SetCustomPrimitiveDataFloat(BlastRed, Puff.Color.R);
+		Square->SetCustomPrimitiveDataFloat(BlastGreen, Puff.Color.G);
+		Square->SetCustomPrimitiveDataFloat(BlastBlue, Puff.Color.B);
+		Square->SetCustomPrimitiveDataFloat(BlastOpacity, Puff.Opacity * Thin);
+		Square->SetCustomPrimitiveDataFloat(BlastPicture, Puff.Picture);
+		Square->SetCustomPrimitiveDataFloat(BlastHeat, Puff.Heat * FMath::Square(1.f - Share));
+		// Where on the picture, from its top, the ground cuts it: it fades out above that instead of ending in a line.
+		const float Foot = Puff.bStanding ? 2.f : 0.5f + static_cast<float>(FMath::Min((Middle.Z - GroundZ) / (Height * Upright), 2.0));
+		Square->SetCustomPrimitiveDataFloat(BlastFoot, Foot);
+		// The picture turns inside its square, so the square's lower edge stays the one toward the ground.
+		Square->SetCustomPrimitiveDataFloat(BlastTurn, FMath::DegreesToRadians(Puff.Roll));
+	}
+}
+
 void AIronveilExplosionEffect::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
 	Age += DeltaSeconds;
-	auto Grow = [](UMaterialBillboardComponent* Billboard, float Size)
+	ShowPuffs();
+	const bool bOver = !Puffs.ContainsByPredicate([this](const FBlastPuff& Puff) { return Age < Puff.Start + Puff.Life; });
+	if (bOver)
 	{
-		if (Billboard->Elements.Num() > 0)
-		{
-			Billboard->Elements[0].BaseSizeX = Size;
-			Billboard->Elements[0].BaseSizeY = Size;
-			Billboard->MarkRenderStateDirty();
-		}
-	};
-	if (Age >= BlastFlashSeconds && Flash->IsVisible())
-	{
-		Flash->SetVisibility(false);
-	}
-	if (Age < CoreSeconds)
-	{
-		Grow(Core, CoreSize * (1.f + Age / CoreSeconds * 0.4f));
-	}
-	else if (Core->IsVisible())
-	{
-		Core->SetVisibility(false);
-	}
-	if (FireballLook && Age < FireballSeconds)
-	{
-		const float Fraction = Age / FireballSeconds;
-		Grow(Fireball, FMath::Lerp(FireballStartSize, FireballEndSize, 1.f - FMath::Square(1.f - Fraction)));
-		FireballLook->SetScalarParameterValue(TEXT("Opacity"), 1.f - FMath::Pow(Fraction, 2.f));
-	}
-	else if (Fireball->IsVisible())
-	{
-		Fireball->SetVisibility(false);
-	}
-	if (SmokeLook && Age < SmokeSeconds)
-	{
-		const float Fraction = Age / SmokeSeconds;
-		Grow(Smoke, FMath::Lerp(SmokeStartSize, SmokeEndSize, 1.f - FMath::Square(1.f - Fraction)));
-		Smoke->AddRelativeLocation(FVector(0.f, 0.f, SmokeRiseSpeed * DeltaSeconds));
-		// Thickest just after the fireball, then thinning out.
-		SmokeLook->SetScalarParameterValue(TEXT("Opacity"), FMath::Clamp(Age / 0.3f, 0.f, 1.f) * 0.85f * (1.f - Fraction));
-	}
-	else if (Smoke->IsVisible())
-	{
-		Smoke->SetVisibility(false);
+		// Only the burn is left, and it fades by itself.
 		SetActorTickEnabled(false);
 	}
 }

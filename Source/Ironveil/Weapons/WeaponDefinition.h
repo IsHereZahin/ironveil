@@ -217,6 +217,13 @@ struct IRONVEIL_API FWeaponPresentation
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "0.1"))
 	float WorldMeshScale = 1.f;
 
+	/** The spent case it throws out with each shot, and how much larger than its model (one model serves alike calibres). */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UStaticMesh> CaseMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "0.1"))
+	float CaseScale = 1.f;
+
 	/** Tint of the placeholder block when there is no WorldMesh. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	FLinearColor PlaceholderColor = FLinearColor(0.08f, 0.08f, 0.09f);

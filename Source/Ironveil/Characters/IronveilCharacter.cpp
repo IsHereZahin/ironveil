@@ -36,6 +36,7 @@
 #include "Items/ItemPickup.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
@@ -61,6 +62,13 @@ namespace
 	const FVector CameraShoulderOffset(0.f, 50.f, 35.f);
 	/** The arm pivots a little below the eyes, so the view clears the head without looking down on it. */
 	constexpr float CameraPivotBelowEyes = 5.f;
+
+	// After the player's death the camera draws back over the body, steeply enough to see it among standing grain.
+	constexpr float DeathViewSeconds = 0.9f;
+	constexpr float DeathViewArmLength = 400.f;
+	constexpr float DeathViewPitch = -48.f;
+	/** The arm then pivots this far over the hips. */
+	constexpr float DeathViewPivotRise = 20.f;
 
 	// Hitboxes are fixed shapes fitted to the mannequin, placed by height above the floor for each stance. Fixed shapes
 	// keep the server's hit test independent of animation, which it never runs, and identical to the clients'.
@@ -100,6 +108,15 @@ namespace
 	// Aiming over the weapon's own sight.
 	/** Hidden with everything above it: the eye looks out from inside it. */
 	const FName SightViewHiddenBone(TEXT("neck_01"));
+	const FName HipsBone(TEXT("pelvis"));
+
+	// The death clips only begin a fall (they end bent over, still on the feet): the body's own weight finishes it.
+	constexpr float FallClipSeconds = 0.25f;
+	/** The way the clip was going, in cm a second at head height, less the lower down: a body topples over its feet. */
+	constexpr float FallPush = 330.f;
+	constexpr float FallHeadHeight = 170.f;
+	constexpr float FallDamping = 0.1f;
+	constexpr float FallTurnDamping = 0.6f;
 	constexpr float SightViewNearPlane = 3.f;
 	constexpr float SightRaiseSeconds = 0.13f;
 	/** Where the weapon comes up from, relative to the eye's axis (right, up). */
@@ -377,6 +394,10 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 		CameraBoom->SetWorldRotation(Controller->GetControlRotation() + FRotator(0.f, Orbit, 0.f));
 	}
 #endif
+	if (!IsAlive())
+	{
+		UpdateDeathView(DeltaSeconds);
+	}
 
 	const bool bScoped = IsViewedInFirstPerson();
 	if (bScoped != bScopeViewApplied)
@@ -406,6 +427,24 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 		ScopeFieldOfView = FMath::FInterpTo(ScopeFieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed);
 		FirstPersonCamera->SetFieldOfView(ScopeFieldOfView + FireKick * FireKickFieldOfView * 0.5f);
 	}
+}
+
+void AIronveilCharacter::UpdateDeathView(float DeltaSeconds)
+{
+	if (!Controller)
+	{
+		return;
+	}
+	DeathView = FMath::Min(DeathView + DeltaSeconds / DeathViewSeconds, 1.f);
+	const float Share = FMath::InterpEaseInOut(0.f, 1.f, DeathView, 2.f);
+	const FVector OverHips = GetMesh()->GetBoneLocation(HipsBone) + FVector(0.f, 0.f, DeathViewPivotRise);
+	const FRotator Aim = Controller->GetControlRotation().GetNormalized();
+	// The player may still look round the body, only not up from it.
+	const float Pitch = FMath::Lerp(Aim.Pitch, FMath::Min(Aim.Pitch, DeathViewPitch), Share);
+	CameraBoom->bUsePawnControlRotation = false;
+	CameraBoom->SetWorldLocationAndRotation(FMath::Lerp(CameraBoom->GetComponentLocation(), OverHips, Share), FRotator(Pitch, Aim.Yaw, 0.f));
+	CameraBoom->TargetArmLength = FMath::Lerp(CameraArmLength, DeathViewArmLength, Share);
+	CameraBoom->SocketOffset = FMath::Lerp(CameraShoulderOffset, FVector::ZeroVector, Share);
 }
 
 void AIronveilCharacter::SetSightView(bool bShown)
@@ -1111,8 +1150,37 @@ void AIronveilCharacter::PlayDeath()
 		const TSoftObjectPtr<UAnimSequenceBase>& Fall = bMovingBackward ? DeathBackwardAnimation : DeathForwardAnimation;
 		if (UAnimSequenceBase* FallAnimation = Fall.LoadSynchronous())
 		{
-			// Plays once and holds the last frame, so the body stays where it fell.
 			GetMesh()->PlayAnimation(FallAnimation, /*bLooping*/ false);
+		}
+		FTimerHandle FallTimer;
+		GetWorldTimerManager().SetTimer(FallTimer, FTimerDelegate::CreateUObject(this, &ThisClass::FallLimp, bMovingBackward ? -FallPush : FallPush), FallClipSeconds, false);
+	}
+}
+
+void AIronveilCharacter::FallLimp(float Push)
+{
+	// Each machine's own, and only to look at: nothing in play touches a dead body.
+	USkeletalMeshComponent* Body = GetMesh();
+	if (!Body->GetPhysicsAsset())
+	{
+		return;
+	}
+	Body->SetCollisionObjectType(ECC_PhysicsBody);
+	Body->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Body->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+	Body->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+	Body->SetSimulatePhysics(true);
+	Body->SetLinearDamping(FallDamping);
+	Body->SetAngularDamping(FallTurnDamping);
+	// Pushed at the chest alone it folded at the waist and sank down in a heap.
+	const FVector Way = GetActorForwardVector() * Push;
+	const double Feet = Body->GetComponentLocation().Z;
+	for (FBodyInstance* Part : Body->Bodies)
+	{
+		if (Part)
+		{
+			const double Height = FMath::Clamp((Part->GetCOMPosition().Z - Feet) / FallHeadHeight, 0.0, 1.0);
+			Part->AddImpulse(Way * Height, /*bVelChange*/ true);
 		}
 	}
 }

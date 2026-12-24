@@ -6,6 +6,7 @@
 #include "IronveilGrenade.generated.h"
 
 class AController;
+class UMaterialInterface;
 class UProjectileMovementComponent;
 class USphereComponent;
 class UStaticMesh;
@@ -84,6 +85,10 @@ private:
 	/** What was thrown, so every machine shows the right thing in the air and when it goes off. */
 	UPROPERTY(ReplicatedUsing = OnRep_Definition)
 	TSubclassOf<UThrowableDefinition> Definition;
+
+	/** The burst's materials, held from the throw on, so nothing is left to load at the bang. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInterface>> BurstLooks;
 
 	/** Degrees the model has turned end over end; it comes to rest lying on its side. */
 	float Tumble = 0.f;

@@ -11,21 +11,25 @@ namespace
 {
 	using namespace IronveilAttachments;
 
-	// Epic's sample weapon models (Content/Weapons) and the animation assets the IronveilContent commandlet builds
-	// (Content/Characters/Animations). Loaded by path, so DefaultGame.ini always cooks those folders.
-	const TCHAR* RifleMeshPath = TEXT("/Game/Weapons/Rifle/Meshes/SM_Rifle.SM_Rifle");
-	const TCHAR* PistolMeshPath = TEXT("/Game/Weapons/Pistol/Meshes/SM_Pistol.SM_Pistol");
+	// The models the IronveilItems commandlet builds (Content/Items/Models) and the animation assets the IronveilContent
+	// commandlet builds (Content/Characters/Animations) are loaded by path, so DefaultGame.ini always cooks those folders.
 
-	/** A model the IronveilItems commandlet builds (Content/Items/Models), lying as it would on the ground. */
+	/** An item's model, lying as it would on the ground. */
 	TSoftObjectPtr<UStaticMesh> ItemModel(const TCHAR* Name)
 	{
 		return TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/Items/Models/SM_Item_%s.SM_Item_%s"), Name, Name)));
 	}
 
-	/** A gun model the IronveilItems commandlet builds: grip at the pivot, barrel along +Y, like Epic's rifle. */
+	/** A gun's model: grip at the pivot, barrel along +Y. */
 	TSoftObjectPtr<UStaticMesh> GunModel(const TCHAR* Name)
 	{
 		return TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/Items/Models/SM_Gun_%s.SM_Gun_%s"), Name, Name)));
+	}
+
+	/** A spent case's model: Rifle, Pistol or Shotgun, standing on its base's axis. */
+	TSoftObjectPtr<UStaticMesh> CaseModel(const TCHAR* Name)
+	{
+		return TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/Items/Models/SM_Case_%s.SM_Case_%s"), Name, Name)));
 	}
 
 	/** Points a weapon at one of the body's hold styles ("Rifle" or "Pistol") and that style's generated montages. */
@@ -181,7 +185,8 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Recoil.YawRange = 0.06f;
 	Recoil.AimMultiplier = 0.6f;
 
-	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(RifleMeshPath));
+	Presentation.WorldMesh = GunModel(TEXT("Rifle"));
+	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
@@ -222,7 +227,8 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Recoil.AimMultiplier = 0.6f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.32f, 0.32f, 0.36f);
-	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(PistolMeshPath));
+	Presentation.WorldMesh = GunModel(TEXT("Pistol"));
+	Presentation.CaseMesh = CaseModel(TEXT("Pistol"));
 	UseAnimationSet(Presentation, TEXT("Pistol"));
 	Presentation.HudIcon = TEXT("Pistol");
 	Presentation.SightDistance = 42.f;
@@ -264,6 +270,7 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 
 	Presentation.PlaceholderColor = FLinearColor(0.36f, 0.26f, 0.12f);
 	Presentation.WorldMesh = GunModel(TEXT("SMG"));
+	Presentation.CaseMesh = CaseModel(TEXT("Pistol"));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_SMG_Fire"), TEXT("S_Rifle_Reload"));
@@ -310,6 +317,7 @@ UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 
 	Presentation.PlaceholderColor = FLinearColor(0.2f, 0.14f, 0.08f);
 	Presentation.WorldMesh = GunModel(TEXT("Shotgun"));
+	Presentation.CaseMesh = CaseModel(TEXT("Shotgun"));
 	Presentation.HudIcon = TEXT("Shotgun");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
@@ -351,6 +359,8 @@ UWeaponDef_DMR::UWeaponDef_DMR()
 
 	Presentation.PlaceholderColor = FLinearColor(0.18f, 0.2f, 0.14f);
 	Presentation.WorldMesh = GunModel(TEXT("DMR"));
+	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
+	Presentation.CaseScale = 1.15f;
 	Presentation.HudIcon = TEXT("DMR");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);
@@ -395,6 +405,8 @@ UWeaponDef_Sniper::UWeaponDef_Sniper()
 
 	Presentation.PlaceholderColor = FLinearColor(0.12f, 0.14f, 0.1f);
 	Presentation.WorldMesh = GunModel(TEXT("Sniper"));
+	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
+	Presentation.CaseScale = 1.5f;
 	Presentation.HudIcon = TEXT("Sniper");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	CarryOnBack(Presentation);

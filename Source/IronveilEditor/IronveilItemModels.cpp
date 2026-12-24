@@ -98,7 +98,8 @@ namespace IronveilItemModelsDetail
 		const FPin Uneven = Graph.Sub(FPin{ Fine.Expression, 3 }, Graph.Scalar(0.5f));
 		Graph.Output(Graph.Mul(Graph.Mask(Painted, true, true, true), Graph.Mul(Graph.ScalarParameter(TEXT("Shade"), 1.f), Graph.Add(Graph.Scalar(1.f), Graph.Mul(Uneven, Graph.Scalar(0.35f))))), MP_BaseColor);
 		Graph.Output(FPin{ Mask.Expression, 2 }, MP_Metallic);
-		Graph.Output(Graph.Saturate(Graph.Add(FPin{ Painted.Expression, 4 }, Graph.Mul(Uneven, Graph.Scalar(0.2f)))), MP_Roughness);
+		// Never quite polished: below this the grain breaks a light close by into a sprinkle of white dots.
+		Graph.Output(Graph.Saturate(Graph.Max(Graph.Add(FPin{ Painted.Expression, 4 }, Graph.Mul(Uneven, Graph.Scalar(0.2f))), Graph.Scalar(0.32f))), MP_Roughness);
 		Graph.Output(FPin{ Mask.Expression, 1 }, MP_AmbientOcclusion);
 		// Polymer and cloth are duller than the default, or black parts in the shade turn sky blue.
 		Graph.Output(Graph.Scalar(0.35f), MP_Specular);

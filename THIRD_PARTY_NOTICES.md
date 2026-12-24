@@ -17,7 +17,6 @@ The SIL Open Font License does not allow selling the fonts on their own, or usin
 | Files | Source in the engine install |
 |---|---|
 | `Content/Characters/Mannequins/**`: the UE5 mannequins Manny and Quinn, with their materials, textures, rigs and rifle, pistol, unarmed and death animations | `Templates/TemplateResources/High/Characters/Content/Mannequins` |
-| `Content/Weapons/Rifle/**`, `Content/Weapons/Pistol/**`: the sample rifle and pistol models | `Templates/TemplateResources/Standard/Weapons/Content` |
 | `Content/Maps/L_Arena.umap`: the sun, sky, cloud and fog actors of the engine's default level, copied by the `IronveilArena` commandlet (the rest of the map is generated) | `Engine/Content/Maps/Templates/Template_Default.umap` |
 | `Content/Maps/BengalDelta/Art/Photo/**`: the Bengal Delta's photographic textures (grass, moss, gravel, slate, old brick, poured and weathered concrete, pine, steel, cut stone and cobbles, and the grass, gravel and slate normal maps), scaled down to 1024 or 512 pixels by the `IronveilMap` commandlet | Starter Content: `Samples/StarterContent/Content/StarterContent/Textures` (in the engine's source distribution) |
 

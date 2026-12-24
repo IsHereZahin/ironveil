@@ -30,7 +30,6 @@
 #include "IronveilEditorAssets.h"
 #include "IronveilProceduralAnimations.h"
 #include "IronveilWeaponEffectsContent.h"
-#include "IronveilWeaponFinishContent.h"
 #include "IronveilWeaponSoundsContent.h"
 #include "K2Node.h"
 #include "K2Node_VariableGet.h"
@@ -822,10 +821,10 @@ UIronveilContentCommandlet::UIronveilContentCommandlet()
 
 int32 UIronveilContentCommandlet::Main(const FString& Params)
 {
-	// -WeaponFinishOnly: the sample weapons' finish alone, without rebuilding the animations.
-	if (Params.Contains(TEXT("-WeaponFinishOnly")))
+	// -WeaponEffectsOnly: the flashes, puffs, marks and the burst alone, without rebuilding the animations.
+	if (Params.Contains(TEXT("-WeaponEffectsOnly")))
 	{
-		return IronveilWeaponFinishContent::Build() ? 0 : 1;
+		return IronveilWeaponEffectsContent::Build() ? 0 : 1;
 	}
 	USkeleton* Skeleton = LoadObject<USkeleton>(nullptr, SkeletonPath);
 	if (!Skeleton)
@@ -856,7 +855,6 @@ int32 UIronveilContentCommandlet::Main(const FString& Params)
 	bOk &= IronveilProceduralAnimations::Build(Skeleton);
 
 	bOk &= IronveilWeaponEffectsContent::Build();
-	bOk &= IronveilWeaponFinishContent::Build();
 	bOk &= IronveilWeaponSoundsContent::Build();
 
 	UE_LOG(LogIronveilContent, Display, TEXT("IronveilContent %s."), bOk ? TEXT("finished") : TEXT("FAILED"));

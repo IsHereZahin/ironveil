@@ -162,7 +162,9 @@ bool UThrowComponent::GetLaunch(FVector& OutStart, FVector& OutVelocity) const
 	const float Side = IsLeftHandThrow() ? -LaunchSide : LaunchSide;
 	OutStart = Character->GetPawnViewLocation() + Axes.GetUnitAxis(EAxis::X) * LaunchForward + Axes.GetUnitAxis(EAxis::Y) * Side
 		+ FVector(0.f, 0.f, LaunchUp);
-	const FRotator Launch(FMath::Clamp(View.Pitch + Throwable->LaunchPitch, -89.f, 89.f), View.Yaw, 0.f);
+	// A player's control pitch runs from 0 to 360: looking down is 350, which unturned would clamp to straight up.
+	const float LookPitch = FRotator::NormalizeAxis(View.Pitch);
+	const FRotator Launch(FMath::Clamp(LookPitch + Throwable->LaunchPitch, -89.f, 89.f), View.Yaw, 0.f);
 	OutVelocity = Launch.Vector() * Throwable->ThrowSpeed + Character->GetVelocity() * InheritedVelocity;
 	return true;
 }

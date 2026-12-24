@@ -12,6 +12,7 @@
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Core/IronveilSettings.h"
+#include "Engine/SkinnedAsset.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/World.h"
@@ -176,6 +177,8 @@ AIronveilWeapon::AIronveilWeapon()
 	MuzzleLight->SetAttenuationRadius(350.f);
 	MuzzleLight->SetLightColor(FLinearColor(1.f, 0.72f, 0.42f));
 	MuzzleLight->SetCastShadows(false);
+	// It lights what is round the muzzle; its reflection in the weapon's own fine grain was a sprinkle of white dots.
+	MuzzleLight->SetSpecularScale(0.f);
 	// Each part is hidden itself: in a constructor the children are not attached yet, so hiding the parent with its
 	// children would reach none of them (the flash glowed from spawn until the first shot).
 	for (USceneComponent* Part : { MuzzleFlash.Get(), static_cast<USceneComponent*>(MuzzleFlashTop.Get()),
@@ -392,6 +395,7 @@ void AIronveilWeapon::ApplyWeaponModel()
 	{
 		LocalMuzzle = SocketOr(*Shown, MuzzleSocket, FindMuzzle(*Shown, Barrel));
 	}
+	CaseModel = Definition ? Definition->Presentation.CaseMesh.LoadSynchronous() : nullptr;
 	// The attachments can arrive before the model does.
 	ApplyAttachmentModels();
 
@@ -801,7 +805,7 @@ void AIronveilWeapon::EjectCase() const
 	AIronveilCharacter* Character = OwningCharacter.Get();
 	const FTransform Model = WeaponMesh->GetComponentTransform();
 	const FVector Port = Model.TransformPosition(LocalMuzzle * CasePortAlongBarrel + FVector(0.f, 0.f, CasePortAbove));
-	if (!Character || !WeaponMesh->IsVisible() || !IronveilWeaponEffects::IsNearLocalView(GetWorld(), Port, CaseViewDistance))
+	if (!Character || !CaseModel || !WeaponMesh->IsVisible() || !IronveilWeaponEffects::IsNearLocalView(GetWorld(), Port, CaseViewDistance))
 	{
 		return;
 	}
@@ -811,11 +815,20 @@ void AIronveilWeapon::EjectCase() const
 	AWeaponShellCasing* Case = GetWorld()->SpawnActor<AWeaponShellCasing>(AWeaponShellCasing::StaticClass(), Port, FRotator::ZeroRotator, Parameters);
 	if (Case)
 	{
-		// Out to the shooter's right and up, a little back, never twice the same.
-		const FVector Throw = Character->GetActorRightVector() * FMath::FRandRange(140.f, 200.f)
-			+ FVector::UpVector * FMath::FRandRange(110.f, 170.f)
-			- Character->GetActorForwardVector() * FMath::FRandRange(0.f, 40.f);
-		Case->Launch(Character->GetVelocity() + Throw, FMath::VRand(), FMath::FRandRange(900.f, 1600.f));
+		// Out to the shooter's right and up, a little back, never twice the same. For the player aiming, whose eye is
+		// right behind it, faster aside, forward and lower: out of the picture without crossing the target.
+		const bool bAiming = Character->IsViewedInFirstPerson();
+		const FVector Throw = Character->GetActorRightVector() * (bAiming ? FMath::FRandRange(240.f, 310.f) : FMath::FRandRange(140.f, 200.f))
+			+ FVector::UpVector * (bAiming ? FMath::FRandRange(40.f, 80.f) : FMath::FRandRange(110.f, 170.f))
+			+ Character->GetActorForwardVector() * (bAiming ? FMath::FRandRange(60.f, 110.f) : FMath::FRandRange(-40.f, 0.f));
+		FCaseThrow Spent;
+		Spent.Model = CaseModel;
+		Spent.Scale = GetDefinition() ? GetDefinition()->Presentation.CaseScale : 1.f;
+		Spent.Velocity = Character->GetVelocity() + Throw;
+		Spent.SpinAxis = FMath::VRand();
+		Spent.SpinDegreesPerSecond = FMath::FRandRange(900.f, 1600.f);
+		Spent.bBesideTheEye = bAiming;
+		Case->Launch(Spent);
 	}
 }
 

@@ -399,6 +399,15 @@ class Model:
         if len(points):
             self.parts.append(Part(points, uv, chart, crease, glass, group))
 
+    def _halves(self, points, uv, out, second, chart, crease, group, glass=False):
+        """Rows of triangles round a part. Those `second` wear the first half's painting: painted from both, the two would mix."""
+        for half in (~second, second):
+            if half.any():
+                before = len(self.parts)
+                self._put(points[:, half], uv[:, half], chart, crease, group, out[:, half].reshape(-1, 3), glass)
+                for part in self.parts[before:]:
+                    part.baked = half is not second
+
     def _group(self):
         self.groups += 1
         return self.groups
@@ -514,6 +523,7 @@ class Model:
         group = self._group()
         runs, start = [], 0
         while start < len(delta):
+            second = np.zeros(sides, bool)
             end = start + 1
             while end < len(delta) and flat[end] == flat[start]:
                 bend = abs(np.degrees(np.arctan2(cross2(delta[end - 1], delta[end]), delta[end - 1] @ delta[end])))
@@ -528,6 +538,7 @@ class Model:
             else:
                 along = np.r_[0, np.cumsum(np.linalg.norm(delta[start:end], axis=1))]
                 around = np.linspace(0, np.radians(arc), sides + 1) * reach
+                second = (around[:-1] + around[1:]) / 2 > around[-1] / 2 if mirror else second
                 if mirror:
                     half = around[-1] / 2
                     around = half - np.abs(around - half)
@@ -539,7 +550,7 @@ class Model:
             middle = (ring_[:-1] + ring_[1:]) / 2
             out = middle[None] * delta[start:end, 0][:, None, None] - axis * delta[start:end, 1][:, None, None]
             for order in ([0, 1, 2], [0, 2, 3]):
-                self._put(quad[:, :, order].reshape(-1, 3, 3), quad_uv[:, :, order].reshape(-1, 3, 2), chart, crease, group, out.reshape(-1, 3), glass)
+                self._halves(quad[:, :, order], quad_uv[:, :, order], out, second, chart, crease, group, glass)
             runs.append(chart)
             start = end
         return Faces(runs=runs)
@@ -560,6 +571,7 @@ class Model:
         gap = np.linalg.norm(np.diff(whole, axis=0), axis=2).mean(1)
         along = np.r_[0, np.cumsum(gap)]
         total = around[:, -1:]
+        second = (around[0, :-1] + around[0, 1:]) / 2 > total[0] / 2 if mirror else np.zeros(rings.shape[1], bool)
         if mirror:
             around = total / 2 - np.abs(around - total / 2)
             around_low, around_high = 0.0, total.max() / 2
@@ -572,7 +584,7 @@ class Model:
         quad_uv = np.stack([uv[:-1, :-1], uv[1:, :-1], uv[1:, 1:], uv[:-1, 1:]], 2)
         out = quad.mean(2) - ((middle[:-1] + middle[1:]) / 2)[:, None]
         for order in ([0, 1, 2], [0, 2, 3]):
-            self._put(quad[:, :, order].reshape(-1, 3, 3), quad_uv[:, :, order].reshape(-1, 3, 2), chart, crease, group, out.reshape(-1, 3))
+            self._halves(quad[:, :, order], quad_uv[:, :, order], out, second, chart, crease, group)
         ends = []
         for wanted, at, inner in ((caps[0], 0, 1), (caps[1], -1, -2)):
             if not wanted or closed:
