@@ -8,6 +8,7 @@
 class AIronveilCharacter;
 class APlayerState;
 class UBoxComponent;
+class UStaticMesh;
 class UStaticMeshComponent;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FLootBoxChangedEvent, class AIronveilLootBox* /*Box*/);
@@ -42,6 +43,7 @@ public:
 	FLootBoxChangedEvent OnContentsChanged;
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 private:
@@ -49,6 +51,7 @@ private:
 	void OnRep_Contents();
 
 	void ContentsChanged();
+	void UpdateLook();
 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UBoxComponent> Collision;
@@ -56,11 +59,9 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Crate;
 
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> Lid;
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> Band;
+	/** Loaded when a crate is first shown (a dedicated server never does). */
+	UPROPERTY(EditDefaultsOnly, Category = "Look")
+	TSoftObjectPtr<UStaticMesh> CrateModel;
 
 	UPROPERTY(ReplicatedUsing = OnRep_Contents)
 	TArray<FItemGrant> Contents;

@@ -8,6 +8,7 @@
 class AController;
 class UProjectileMovementComponent;
 class USphereComponent;
+class UStaticMesh;
 class UStaticMeshComponent;
 class UThrowableDefinition;
 
@@ -40,6 +41,10 @@ public:
 	static void PredictFlight(const UWorld* World, const AActor* Thrower, FVector Start, FVector Velocity, float FuseSeconds, TArray<FVector>& OutPath, FVector& OutRest, FVector& OutRestNormal,
 		bool bStopAtFirstHit = false);
 
+	/** Where a throwable's model hangs so that its middle lies at At (in the parent's space), turned by Turn. */
+	static FTransform CentreModel(const UStaticMesh* Model, const FRotator& Turn, const FVector& At);
+
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void TornOff() override;
 
 protected:
@@ -56,11 +61,14 @@ private:
 	void ApplyFlash(const UThrowableDefinition& Throwable) const;
 	/** Server: leaves the smoke cloud or the fire where it went off. */
 	void SpawnAreaEffect(const UThrowableDefinition& Throwable) const;
-	/** Tints the body for its kind: olive frag, grey smoke, black flashbang, red incendiary. */
+	/** Every machine but a dedicated server: the model of what was thrown. */
 	void ApplyLook();
+	/** Lays the model round the grenade's middle, turned as far as it has tumbled. */
+	void PlaceBody();
+	EThrowableEffect GetEffect() const;
 
 	UFUNCTION()
-	void OnRep_Effect();
+	void OnRep_Definition();
 	/** Every machine but a dedicated server: the explosion here, and the grenade gone. */
 	void ShowExplosion();
 
@@ -71,16 +79,15 @@ private:
 	TObjectPtr<UStaticMeshComponent> Body;
 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> Fuze;
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UProjectileMovementComponent> Movement;
 
+	/** What was thrown, so every machine shows the right thing in the air and when it goes off. */
+	UPROPERTY(ReplicatedUsing = OnRep_Definition)
 	TSubclassOf<UThrowableDefinition> Definition;
 
-	/** What it does when it goes off, so every machine shows the right thing. */
-	UPROPERTY(ReplicatedUsing = OnRep_Effect)
-	EThrowableEffect Effect = EThrowableEffect::Frag;
+	/** Degrees the model has turned end over end; it comes to rest lying on its side. */
+	float Tumble = 0.f;
+	FVector LastSeenAt = FVector::ZeroVector;
 	TWeakObjectPtr<AController> Thrower;
 	FTimerHandle FuseTimer;
 	double LastBounceSoundTime = -1.0;

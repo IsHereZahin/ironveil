@@ -8,6 +8,7 @@
 #include "Core/IronveilGameplayTags.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Controller.h"
@@ -33,11 +34,14 @@ namespace
 	/** A bounce this fast or faster is heard. */
 	constexpr float BounceSoundSpeed = 150.f;
 	constexpr double BounceSoundGap = 0.12;
+	/** How fast the model turns end over end in the air (degrees a second), and how fast it settles on its side. */
+	constexpr float TumbleRate = 620.f;
+	constexpr float SettleRate = 9.f;
 }
 
 AIronveilGrenade::AIronveilGrenade()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
 	SetReplicatingMovement(true);
 
@@ -54,18 +58,10 @@ AIronveilGrenade::AIronveilGrenade()
 	Collision->SetCanEverAffectNavigation(false);
 	SetRootComponent(Collision);
 
-	// Olive body, a grey fuze on top: about 7 cm across, a hand's worth.
+	// The model comes with the definition it was thrown as (ApplyLook).
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
 	Body->SetupAttachment(Collision);
-	Body->SetStaticMesh(IronveilPlaceholderArt::Sphere());
-	Body->SetRelativeScale3D(FVector(6.5f, 6.5f, 8.f) / IronveilPlaceholderArt::BasicShapeSize);
 	IronveilPlaceholderArt::MakeCosmetic(Body);
-	Fuze = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Fuze"));
-	Fuze->SetupAttachment(Collision);
-	Fuze->SetStaticMesh(IronveilPlaceholderArt::Cylinder());
-	Fuze->SetRelativeLocation(FVector(0.f, 0.f, 4.5f));
-	Fuze->SetRelativeScale3D(FVector(2.2f, 2.2f, 2.f) / IronveilPlaceholderArt::BasicShapeSize);
-	IronveilPlaceholderArt::MakeCosmetic(Fuze);
 
 	Movement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("Movement"));
 	Movement->UpdatedComponent = Collision;
@@ -83,6 +79,9 @@ void AIronveilGrenade::BeginPlay()
 	Super::BeginPlay();
 
 	Movement->OnProjectileBounce.AddDynamic(this, &ThisClass::HandleBounce);
+	// Ticks only to tumble.
+	SetActorTickEnabled(GetNetMode() != NM_DedicatedServer);
+	LastSeenAt = GetActorLocation();
 	ApplyLook();
 }
 
@@ -90,10 +89,10 @@ void AIronveilGrenade::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME(AIronveilGrenade, Effect);
+	DOREPLIFETIME(AIronveilGrenade, Definition);
 }
 
-void AIronveilGrenade::OnRep_Effect()
+void AIronveilGrenade::OnRep_Definition()
 {
 	ApplyLook();
 }
@@ -104,16 +103,55 @@ void AIronveilGrenade::ApplyLook()
 	{
 		return;
 	}
-	FLinearColor Color(0.11f, 0.14f, 0.07f);
-	switch (Effect)
+	Body->SetStaticMesh(Definition ? GetDefault<UThrowableDefinition>(Definition)->WorldModel.LoadSynchronous() : nullptr);
+	PlaceBody();
+}
+
+EThrowableEffect AIronveilGrenade::GetEffect() const
+{
+	return Definition ? GetDefault<UThrowableDefinition>(Definition)->Effect : EThrowableEffect::Frag;
+}
+
+FTransform AIronveilGrenade::CentreModel(const UStaticMesh* Model, const FRotator& Turn, const FVector& At)
+{
+	const FVector Middle = Model ? Model->GetBoundingBox().GetCenter() : FVector::ZeroVector;
+	return FTransform(Turn, At - Turn.RotateVector(Middle));
+}
+
+void AIronveilGrenade::PlaceBody()
+{
+	const UStaticMesh* const Model = Body->GetStaticMesh();
+	if (!Model)
 	{
-	case EThrowableEffect::Smoke: Color = FLinearColor(0.32f, 0.34f, 0.32f); break;
-	case EThrowableEffect::Flash: Color = FLinearColor(0.05f, 0.05f, 0.05f); break;
-	case EThrowableEffect::Fire: Color = FLinearColor(0.45f, 0.07f, 0.05f); break;
-	default: break;
+		return;
 	}
-	IronveilPlaceholderArt::Tint(Body, Color);
-	IronveilPlaceholderArt::Tint(Fuze, FLinearColor(0.42f, 0.42f, 0.4f));
+	// At rest it lies on the ground, which is GrenadeRadius under the middle of its collision.
+	const float Lying = FMath::Abs(FMath::Sin(FMath::DegreesToRadians(Tumble)));
+	const float Drop = (GrenadeRadius - Model->GetBoundingBox().GetExtent().Y) * Lying;
+	Body->SetRelativeTransform(CentreModel(Model, FRotator(Tumble, 0.f, 0.f), FVector(0.f, 0.f, -Drop)));
+}
+
+void AIronveilGrenade::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// By how far it moved: a client only sees its place, not its speed.
+	const FVector Now = GetActorLocation();
+	const float Speed = DeltaSeconds > 0.f ? FVector::Dist(Now, LastSeenAt) / DeltaSeconds : 0.f;
+	LastSeenAt = Now;
+	const float Before = Tumble;
+	if (Speed > GrenadeStopSpeed)
+	{
+		Tumble = FMath::Fmod(Tumble + TumbleRate * DeltaSeconds, 360.f);
+	}
+	else
+	{
+		Tumble = FMath::FInterpTo(Tumble, Tumble < 180.f ? 90.f : 270.f, DeltaSeconds, SettleRate);
+	}
+	if (!FMath::IsNearlyEqual(Tumble, Before, 0.05f))
+	{
+		PlaceBody();
+	}
 }
 
 void AIronveilGrenade::Launch(TSubclassOf<UThrowableDefinition> InDefinition, AController* InThrower, const FVector& Velocity)
@@ -122,7 +160,6 @@ void AIronveilGrenade::Launch(TSubclassOf<UThrowableDefinition> InDefinition, AC
 	Thrower = InThrower;
 	Movement->Velocity = Velocity;
 	const UThrowableDefinition* Throwable = Definition ? GetDefault<UThrowableDefinition>(Definition) : nullptr;
-	Effect = Throwable ? Throwable->Effect : EThrowableEffect::Frag;
 	ApplyLook();
 	GetWorldTimerManager().SetTimer(FuseTimer, this, &ThisClass::Explode, Throwable ? Throwable->FuseSeconds : 3.f, false);
 }
@@ -372,8 +409,8 @@ void AIronveilGrenade::TornOff()
 void AIronveilGrenade::ShowExplosion()
 {
 	Body->SetHiddenInGame(true);
-	Fuze->SetHiddenInGame(true);
 	Movement->StopMovementImmediately();
+	const EThrowableEffect Effect = GetEffect();
 	if (Effect == EThrowableEffect::Flash)
 	{
 		// A white burst of light and a bang; the blinding itself is each player's own (AIronveilCharacter::ApplyFlash).

@@ -67,6 +67,8 @@ private:
 	bool IsLeftHandThrow() const;
 	UAnimMontage* GetThrowMontage() const;
 	void SetAiming(bool bNewAiming);
+	/** Server: tells the other machines. */
+	void ReplicateAiming(bool bNewAiming);
 	/** Cosmetic, every machine but a dedicated server: the cocked arm and the grenade in the hand, or neither. */
 	void ShowAim(bool bShown);
 	void ShowThrow();
@@ -90,6 +92,10 @@ private:
 	/** Seen by the other machines; the owner knows its own aim already. */
 	UPROPERTY(ReplicatedUsing = OnRep_AimingReplicated)
 	bool bAimingReplicated = false;
+
+	/** What is in the hand while aiming, for the machines that do not know the thrower's bag. */
+	UPROPERTY(Replicated)
+	TSubclassOf<UThrowableDefinition> AimedThrowable;
 
 	/** The grenade shown in the throwing hand while aiming. */
 	UPROPERTY(Transient)

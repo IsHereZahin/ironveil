@@ -5,16 +5,18 @@
 #include "IronveilItemsCommandlet.generated.h"
 
 /**
- * Builds a model for every item that lies on the ground (Content/Items/Models), all generated from code:
+ * Brings in a model for every item that lies on the ground (Content/Items/Models):
  *
+ *   python -E -P Tools/BuildWeapons.py, then Tools/BuildItems.py (when a model changes)
  *   UnrealEditor-Cmd.exe Ironveil.uproject -run=IronveilItems -unattended -nullrhi
+ *   then -run=IronveilItemPictures, for the pictures the interface shows of them
  *
- *  - SM_Item_*: ammunition boxes in each calibre's colour, helmets, vests and backpacks of three levels, bandages and
- *    kits, the energy drink, the four grenades and every attachment, each lying as it would be left (pivot on the
- *    floor, length along X), at its real size;
- *  - SM_Gun_*: the SMG, shotgun, DMR and sniper rifle, held like Epic's rifle (grip at the pivot, barrel along +Y)
- *    and sized against it;
- *  - M_Item: the one material they share, coloured by their vertex colours (alpha marks bare metal).
+ *  - SM_Item_*: ammunition in each calibre's own packing, helmets, vests and backpacks of three levels, bandages and kits,
+ *    the energy drink, the four grenades, every attachment and the supply box, each lying as it would be left (pivot on
+ *    the floor, length along X), at its real size;
+ *  - SM_Gun_*: the SMG, shotgun, DMR and sniper rifle, held like the rifle (grip at the pivot, barrel along +Y).
+ *
+ * See IronveilItemModels.h for the sheets, the materials and the sockets.
  */
 UCLASS()
 class UIronveilItemsCommandlet : public UCommandlet

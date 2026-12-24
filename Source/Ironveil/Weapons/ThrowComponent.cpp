@@ -8,6 +8,7 @@
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Definitions/IronveilStarterDefinitions.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/InventoryComponent.h"
@@ -33,8 +34,8 @@ namespace
 	/** The server's allowance between the client's launch point and the thrower's eyes. */
 	constexpr float MaxLaunchError = 150.f;
 
-	/** The grenade held in the palm while aiming, relative to the hand bone. */
-	const FVector HeldGrenadeOffset(9.f, 2.f, 0.f);
+	/** The middle of the grenade held in the left palm while aiming, relative to the hand bone: along the fingers, off the palm. */
+	const FVector HeldGrenadeOffset(9.f, -4.f, 0.f);
 }
 
 UThrowComponent::UThrowComponent()
@@ -47,6 +48,7 @@ void UThrowComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(UThrowComponent, bAimingReplicated, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(UThrowComponent, AimedThrowable, COND_SkipOwner);
 }
 
 void UThrowComponent::BeginPlay()
@@ -59,12 +61,9 @@ void UThrowComponent::BeginPlay()
 		return;
 	}
 	HeldGrenade = NewObject<UStaticMeshComponent>(Character, TEXT("HeldGrenade"));
-	HeldGrenade->SetStaticMesh(IronveilPlaceholderArt::Sphere());
-	HeldGrenade->SetRelativeScale3D(FVector(6.5f, 6.5f, 8.f) / IronveilPlaceholderArt::BasicShapeSize);
 	IronveilPlaceholderArt::MakeCosmetic(HeldGrenade);
 	HeldGrenade->SetupAttachment(Character->GetMesh());
 	HeldGrenade->RegisterComponent();
-	IronveilPlaceholderArt::Tint(HeldGrenade, FLinearColor(0.11f, 0.14f, 0.07f));
 	HeldGrenade->SetHiddenInGame(true);
 }
 
@@ -268,7 +267,7 @@ void UThrowComponent::SetAiming(bool bNewAiming)
 	const AIronveilCharacter* Character = GetCharacter();
 	if (Character && Character->HasAuthority())
 	{
-		bAimingReplicated = bNewAiming;
+		ReplicateAiming(bNewAiming);
 	}
 	else
 	{
@@ -279,7 +278,16 @@ void UThrowComponent::SetAiming(bool bNewAiming)
 void UThrowComponent::ServerSetAiming_Implementation(bool bNewAiming)
 {
 	const AIronveilCharacter* Character = GetCharacter();
-	bAimingReplicated = bNewAiming && Character && Character->IsAlive();
+	ReplicateAiming(bNewAiming && Character && Character->IsAlive());
+}
+
+void UThrowComponent::ReplicateAiming(bool bNewAiming)
+{
+	bAimingReplicated = bNewAiming;
+	if (bNewAiming)
+	{
+		AimedThrowable = GetCarriedThrowable();
+	}
 }
 
 void UThrowComponent::ServerThrow_Implementation(FVector_NetQuantize Start, FVector_NetQuantizeNormal Direction)
@@ -307,7 +315,8 @@ void UThrowComponent::ServerThrow_Implementation(FVector_NetQuantize Start, FVec
 	NextThrowTime = Now + ThrowCooldown;
 	Character->InterruptHealing();
 
-	const FTransform SpawnTransform(Direction.Rotation(), Start);
+	// Level: it tumbles about its own middle and comes to rest flat (AIronveilGrenade::PlaceBody).
+	const FTransform SpawnTransform(FRotator(0.f, Direction.Rotation().Yaw, 0.f), Start);
 	AIronveilGrenade* Grenade = GetWorld()->SpawnActorDeferred<AIronveilGrenade>(Throwable->ProjectileClass, SpawnTransform, Character, Character,
 		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (Grenade)
@@ -405,8 +414,13 @@ void UThrowComponent::UpdateHeldGrenade(bool bShown)
 	if (bShown)
 	{
 		const bool bLeft = IsLeftHandThrow();
+		const TSubclassOf<UThrowableDefinition> Carried = GetCarriedThrowable();
+		const TSubclassOf<UThrowableDefinition> Throwable = Carried ? Carried : AimedThrowable;
+		UStaticMesh* const Model = Throwable ? GetDefault<UThrowableDefinition>(Throwable)->WorldModel.LoadSynchronous() : nullptr;
+		HeldGrenade->SetStaticMesh(Model);
 		HeldGrenade->AttachToComponent(Character->GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, bLeft ? TEXT("hand_l") : TEXT("hand_r"));
-		HeldGrenade->SetRelativeLocation(bLeft ? HeldGrenadeOffset : -HeldGrenadeOffset);
+		// Its fuze by the thumb. The hands' bones are each other's mirror: up along the left one is toward the little finger.
+		HeldGrenade->SetRelativeTransform(AIronveilGrenade::CentreModel(Model, bLeft ? FRotator(0.f, 0.f, 180.f) : FRotator::ZeroRotator, bLeft ? HeldGrenadeOffset : -HeldGrenadeOffset));
 	}
 	HeldGrenade->SetHiddenInGame(!bShown || Character->IsViewedInFirstPerson());
 }

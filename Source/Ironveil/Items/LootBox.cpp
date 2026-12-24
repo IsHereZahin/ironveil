@@ -5,17 +5,18 @@
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerState.h"
 #include "Items/ItemPickup.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 
 namespace
 {
-	// A military crate about knee high: 80 x 50 x 45 cm.
+	// What a military crate about knee high stops: its tub without the lid's 5 cm.
 	const FVector CrateSize(80.f, 50.f, 40.f);
-	constexpr float LidHeight = 5.f;
 	/** How far down from the body to look for the ground under it. */
 	constexpr float GroundSearch = 300.f;
 	/** Ground at most this steep (the normal's height, about 30 degrees): the crate sits flat on it, else upright. */
@@ -39,23 +40,36 @@ AIronveilLootBox::AIronveilLootBox()
 
 	Crate = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Crate"));
 	Crate->SetupAttachment(Collision);
-	Crate->SetStaticMesh(IronveilPlaceholderArt::Cube());
-	Crate->SetRelativeScale3D(CrateSize / IronveilPlaceholderArt::BasicShapeSize);
+	// The model stands on its own floor.
+	Crate->SetRelativeLocation(FVector(0.f, 0.f, -CrateSize.Z * 0.5f));
 	IronveilPlaceholderArt::MakeCosmetic(Crate);
+	CrateModel = FSoftObjectPath(TEXT("/Game/Items/Models/SM_Item_SupplyBox.SM_Item_SupplyBox"));
+}
 
-	Lid = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Lid"));
-	Lid->SetupAttachment(Collision);
-	Lid->SetStaticMesh(IronveilPlaceholderArt::Cube());
-	Lid->SetRelativeLocation(FVector(0.f, 0.f, CrateSize.Z * 0.5f + LidHeight * 0.5f));
-	Lid->SetRelativeScale3D(FVector(CrateSize.X + 4.f, CrateSize.Y + 4.f, LidHeight) / IronveilPlaceholderArt::BasicShapeSize);
-	IronveilPlaceholderArt::MakeCosmetic(Lid);
+void AIronveilLootBox::BeginPlay()
+{
+	Super::BeginPlay();
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		Crate->SetStaticMesh(CrateModel.LoadSynchronous());
+		// A client has the contents by now; where the crate is made they come right after, and SpawnAt shows them.
+		if (!HasAuthority())
+		{
+			UpdateLook();
+		}
+	}
+}
 
-	// A painted band round it, so a crate in the grass is easy to pick out.
-	Band = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Band"));
-	Band->SetupAttachment(Collision);
-	Band->SetStaticMesh(IronveilPlaceholderArt::Cube());
-	Band->SetRelativeScale3D(FVector(CrateSize.X + 1.f, CrateSize.Y + 1.f, 7.f) / IronveilPlaceholderArt::BasicShapeSize);
-	IronveilPlaceholderArt::MakeCosmetic(Band);
+void AIronveilLootBox::UpdateLook()
+{
+	// An empty one goes dull, its amber band too, so nobody walks over to it. Only then does it need a material of its own.
+	if (Contents.Num() == 0 && Crate->GetStaticMesh())
+	{
+		if (UMaterialInstanceDynamic* const Look = Crate->CreateDynamicMaterialInstance(0))
+		{
+			Look->SetScalarParameterValue(TEXT("Shade"), 0.1f);
+		}
+	}
 }
 
 void AIronveilLootBox::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -149,12 +163,6 @@ void AIronveilLootBox::OnRep_Contents()
 
 void AIronveilLootBox::ContentsChanged()
 {
-	if (GetNetMode() != NM_DedicatedServer)
-	{
-		const bool bEmpty = Contents.Num() == 0;
-		IronveilPlaceholderArt::Tint(Crate, bEmpty ? FLinearColor(0.09f, 0.09f, 0.08f) : FLinearColor(0.16f, 0.18f, 0.1f));
-		IronveilPlaceholderArt::Tint(Lid, bEmpty ? FLinearColor(0.07f, 0.07f, 0.06f) : FLinearColor(0.13f, 0.15f, 0.08f));
-		IronveilPlaceholderArt::Tint(Band, bEmpty ? FLinearColor(0.2f, 0.2f, 0.2f) : FLinearColor(0.85f, 0.55f, 0.12f));
-	}
+	UpdateLook();
 	OnContentsChanged.Broadcast(this);
 }
