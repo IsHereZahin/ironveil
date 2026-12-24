@@ -83,7 +83,7 @@ FIronveilRewards IronveilRewards::Compute(const FIronveilMatchRecord& Match, con
 	const int32 Kills = FMath::Max(Match.Kills, 0);
 	const int32 Minutes = FMath::Max(Match.SurvivedSeconds, 0) / 60;
 	AddLine(LOCTEXT("LineMatch", "Match played"), FText::GetEmpty(), MatchXP);
-	AddLine(LOCTEXT("LineKills", "Eliminations"), FText::Format(LOCTEXT("LineKillsDetail", "× {0}"), Kills), Kills * KillXP);
+	AddLine(LOCTEXT("LineKills", "Eliminations"), FText::Format(LOCTEXT("LineKillsDetail", "×{0}"), Kills), Kills * KillXP);
 	AddLine(LOCTEXT("LinePlacement", "Placement"), Match.Placement > 0 ? FText::Format(LOCTEXT("LinePlacementDetail", "#{0}"), Match.Placement) : FText::GetEmpty(),
 		GetPlacementXP(Match.Placement));
 	AddLine(LOCTEXT("LineSurvival", "Survival"), FText::Format(LOCTEXT("LineSurvivalDetail", "{0} min"), Minutes), FMath::Min(Minutes * SurvivalXPPerMinute, MaxSurvivalXP));

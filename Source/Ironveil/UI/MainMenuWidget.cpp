@@ -457,7 +457,8 @@ UWidget* UMainMenuWidget::BuildMatchCard()
 	MapFactsText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
 	LobbyAddColumn(Words, MapFactsText);
 	LobbyAddRow(Face, Words, FMargin(18.f, 0.f, 0.f, 0.f), true);
-	LobbyAddRow(Face, MakeIcon(WidgetTree, IronveilIcons::Next, 26.f, MutedTextColor), FMargin(8.f, 0.f, 14.f, 0.f));
+	MapNextMark = MakeIcon(WidgetTree, IronveilIcons::Next, 26.f, MutedTextColor);
+	LobbyAddRow(Face, MapNextMark, FMargin(8.f, 0.f, 14.f, 0.f));
 	UButton* MapButton = IronveilLobbyStyle::MakeFlatButton(WidgetTree, Face, PanelColor, 0.1f);
 	OnClick(MapButton, [this] { OpenModeSelect(); });
 	LobbyAddColumn(Column, MapButton);
@@ -861,6 +862,8 @@ void UMainMenuWidget::UpdateStart(float DeltaSeconds)
 		bStartShowsBusy = bBusy;
 		StartButton->SetStyle(bBusy ? StartBusyStyle : StartIdleStyle);
 		ModeStrip->SetRenderOpacity(bBusy ? LobbyLockedOpacity : 1.f);
+		// The map is settled now: nothing opens from its card, so nothing may say it does.
+		MapNextMark->SetVisibility(bBusy ? ESlateVisibility::Hidden : ESlateVisibility::HitTestInvisible);
 	}
 
 	const UIronveilSettings* Settings = GetDefault<UIronveilSettings>();

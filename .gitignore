@@ -12,6 +12,7 @@ Build/
 *.opendb
 *.sdf
 *.suo
+__pycache__/
 
 # Fab content once tried for the hero (Epic's Game Animation Sample, the Quantum soldier): its licence forbids
 # publishing it, so these folders stay out of git should it ever be imported again.

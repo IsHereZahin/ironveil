@@ -63,7 +63,7 @@ namespace IronveilSettingsDetail
 		FNumberFormattingOptions Format;
 		Format.MinimumFractionalDigits = 2;
 		Format.MaximumFractionalDigits = 2;
-		return FText::Format(LOCTEXT("Multiplier", "{0}×"), FText::AsNumber(Value, &Format));
+		return FText::AsNumber(Value, &Format);
 	}
 
 	USizeBox* MakeCell(UWidgetTree* Tree, UWidget* Child, float Width, float Height = 0.f)

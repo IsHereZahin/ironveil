@@ -176,6 +176,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> MapMark;
 
+	/** The chevron on the map card, gone while a match is on its way. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> MapNextMark;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> MapNameText;
 
