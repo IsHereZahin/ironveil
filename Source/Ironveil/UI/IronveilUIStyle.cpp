@@ -51,8 +51,8 @@ namespace
 		}
 	}
 
-	/** Fine enough to vanish on dark ground, and all that separates a white stroke from a white wall. */
-	const FLinearColor HudEdgeColor(0.003f, 0.0036f, 0.0036f, 0.55f);
+	/** Under the dark edge a shadow as firm: over a white cloud the place name and the bearings all but vanished (gate 2, 2026-12-24). */
+	const FLinearColor HudShadowColor(0.003f, 0.0036f, 0.0036f, 0.85f);
 
 	/** A press is fully down, or back up, in about 80 ms. */
 	constexpr float PressSpeed = 38.f;
@@ -102,6 +102,16 @@ FSlateBrush IronveilUIStyle::MakeFrameBrush(const FLinearColor& Tint)
 	return Brush;
 }
 
+FLinearColor IronveilUIStyle::GetTeammateColor(int32 Number)
+{
+	static const FLinearColor Colors[] = {
+		FLinearColor::FromSRGBColor(FColor(126, 192, 255)),  // sky
+		FLinearColor::FromSRGBColor(FColor(188, 150, 255)),  // violet
+		FLinearColor::FromSRGBColor(FColor(255, 143, 208)),  // pink
+		FLinearColor::FromSRGBColor(FColor(213, 232, 74)) }; // lime
+	return Number >= 1 && Number <= UE_ARRAY_COUNT(Colors) ? Colors[Number - 1] : InfoColor;
+}
+
 FLinearColor IronveilUIStyle::Lighten(const FLinearColor& Fill, float Amount)
 {
 	return FLinearColor::LerpUsingHSV(Fill, FLinearColor::White, Amount).CopyWithNewOpacity(Fill.A);
@@ -145,7 +155,7 @@ void IronveilUIStyle::ApplyHudEdge(UTextBlock* Text)
 	Font.OutlineSettings.OutlineColor = HudEdgeColor;
 	Text->SetFont(Font);
 	Text->SetShadowOffset(FVector2D(0.f, 2.f));
-	Text->SetShadowColorAndOpacity(ShadowColor);
+	Text->SetShadowColorAndOpacity(HudShadowColor);
 }
 
 UTextBlock* IronveilUIStyle::MakeHudText(UWidgetTree* Tree, const FText& Text, ETextStyle Style, const FLinearColor& Color)
@@ -200,6 +210,70 @@ UOverlay* IronveilUIStyle::MakeShaded(UWidgetTree* Tree, UWidget* Content, const
 	ContentSlot->SetHorizontalAlignment(HAlign_Center);
 	ContentSlot->SetVerticalAlignment(VAlign_Center);
 	return Layers;
+}
+
+UOverlay* IronveilUIStyle::MakeStrip(UWidgetTree* Tree, UWidget* Content, const FMargin& Padding, float Opacity)
+{
+	UOverlay* Layers = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	// Flat to its edges: one that fades out looks like dirt on a white cloud.
+	FSlateBrush Plate = MakeRoundedBrush(BackdropColor.CopyWithNewOpacity(Opacity), SmallCornerRadius);
+	Plate.ImageSize = FVector2f(1.f);
+	UImage* Band = Tree->ConstructWidget<UImage>(UImage::StaticClass());
+	Band->SetBrush(Plate);
+	// It lies under words, never in a finger's way.
+	Band->SetVisibility(ESlateVisibility::HitTestInvisible);
+	UOverlaySlot* BandSlot = Layers->AddChildToOverlay(Band);
+	BandSlot->SetHorizontalAlignment(HAlign_Fill);
+	BandSlot->SetVerticalAlignment(VAlign_Fill);
+	UOverlaySlot* ContentSlot = Layers->AddChildToOverlay(Content);
+	ContentSlot->SetHorizontalAlignment(HAlign_Center);
+	ContentSlot->SetVerticalAlignment(VAlign_Center);
+	ContentSlot->SetPadding(Padding);
+	return Layers;
+}
+
+IronveilUIStyle::FNumberBadge IronveilUIStyle::MakeNumberBadge(UWidgetTree* Tree, float Size)
+{
+	FNumberBadge Badge;
+	Badge.Root = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	const auto AddCentred = [&Badge](UWidget* Part)
+	{
+		UOverlaySlot* PartSlot = Badge.Root->AddChildToOverlay(Part);
+		PartSlot->SetHorizontalAlignment(HAlign_Center);
+		PartSlot->SetVerticalAlignment(VAlign_Center);
+	};
+	// A dark plate a little larger behind the coloured one: its edge on a pale map or a white wall.
+	AddCentred(MakeImage(Tree, EIronveilUITexture::SoftShade, FVector2D(Size + 4.f), HudEdgeColor));
+	Badge.Plate = MakeImage(Tree, EIronveilUITexture::SoftShade, FVector2D(Size), InfoColor);
+	AddCentred(Badge.Plate);
+	Badge.Number = MakeText(Tree, FText::GetEmpty(), ETextStyle::NumberSmall, BackdropColor);
+	Badge.Number->SetFont(UIronveilUIResources::GetFont(EIronveilFont::FiguresBold, MinTextSize));
+	Badge.Number->SetShadowColorAndOpacity(FLinearColor::Transparent);
+	AddCentred(Badge.Number);
+	return Badge;
+}
+
+void IronveilUIStyle::SetNumberBadge(UImage* Plate, UTextBlock* Number, int32 Value, const FLinearColor& Color)
+{
+	if (Plate && Plate->GetColorAndOpacity() != Color)
+	{
+		Plate->SetColorAndOpacity(Color);
+	}
+	SetTextIfNew(Number, Value > 0 ? FText::AsNumber(Value) : FText::GetEmpty());
+}
+
+void IronveilUIStyle::SetBorderBrush(UBorder* Border, const FSlateBrush& Brush)
+{
+	if (!Border)
+	{
+		return;
+	}
+	Border->SetBrush(Brush);
+	// The border hands Slate the same brush as before, only with other contents, which Slate does not count as a change.
+	if (const TSharedPtr<SWidget> Drawn = Border->GetCachedWidget())
+	{
+		Drawn->Invalidate(EInvalidateWidgetReason::Paint);
+	}
 }
 
 UBorder* IronveilUIStyle::MakePanel(UWidgetTree* Tree, EPanelStyle Style)
@@ -261,6 +335,20 @@ UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EBut
 	return Button;
 }
 
+namespace
+{
+	/** How long a button waits for its second tap. */
+	constexpr float SecondTapSeconds = 3.f;
+
+	/** The words of a button MakeButton made: the last part of its row, with or without an icon before them. */
+	UTextBlock* FindButtonLabel(const UButton* Button)
+	{
+		const USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr;
+		const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr;
+		return Row && Row->GetChildrenCount() > 0 ? Cast<UTextBlock>(Row->GetChildAt(Row->GetChildrenCount() - 1)) : nullptr;
+	}
+}
+
 void IronveilUIStyle::SetButtonIcon(UButton* Button, TCHAR Icon)
 {
 	const USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr;
@@ -275,12 +363,19 @@ void IronveilUIStyle::SetButtonIcon(UButton* Button, TCHAR Icon)
 
 void IronveilUIStyle::SetButtonLabel(UButton* Button, const FText& Label)
 {
-	const USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr;
-	const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr;
-	// The label is the last part, with or without an icon before it.
-	if (UTextBlock* LabelText = Row && Row->GetChildrenCount() > 0 ? Cast<UTextBlock>(Row->GetChildAt(Row->GetChildrenCount() - 1)) : nullptr)
+	if (UTextBlock* LabelText = FindButtonLabel(Button))
 	{
 		SetTextIfNew(LabelText, Label);
+	}
+}
+
+void IronveilUIStyle::SetButtonLabelSize(UButton* Button, float Points)
+{
+	if (UTextBlock* LabelText = FindButtonLabel(Button))
+	{
+		FSlateFontInfo Font = LabelText->GetFont();
+		Font.Size = Points;
+		LabelText->SetFont(Font);
 	}
 }
 
@@ -299,6 +394,86 @@ void IronveilUIStyle::CentreButtonContent(UButton* Button)
 	if (UHorizontalBoxSlot* LabelSlot = Cast<UHorizontalBoxSlot>(Row->GetChildAt(Row->GetChildrenCount() - 1)->Slot))
 	{
 		LabelSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+	}
+}
+
+void IronveilUIStyle::SetButtonGround(UButton* Button, float Opacity)
+{
+	if (!Button)
+	{
+		return;
+	}
+	// The line is drawn at the face's opacity, so it is brighter here than it comes out.
+	const auto MakeFace = [Opacity](float Line, float FaceOpacity)
+	{
+		const FLinearColor Face = BackdropColor.CopyWithNewOpacity(FaceOpacity);
+		return MakeRoundedBrush(Face, CornerRadius, FLinearColor(Line, Line, Line, Face.A), 1.f);
+	};
+	FButtonStyle ButtonStyle = Button->GetStyle();
+	ButtonStyle.SetNormal(MakeFace(0.22f, Opacity));
+	ButtonStyle.SetHovered(ButtonStyle.Normal);
+	ButtonStyle.SetPressed(MakeFace(0.9f, FMath::Min(Opacity + 0.15f, 1.f)));
+	// Switched off it keeps a plate, or its sign would lie loose on the picture behind it.
+	ButtonStyle.SetDisabled(MakeFace(0.12f, Opacity));
+	Button->SetStyle(ButtonStyle);
+}
+
+void IronveilUIStyle::SetButtonAsking(UButton* Button, bool bAsking)
+{
+	if (!Button)
+	{
+		return;
+	}
+	FButtonStyle ButtonStyle = MakeButtonStyle(EButtonStyle::Secondary);
+	if (bAsking)
+	{
+		ButtonStyle.SetNormal(MakeFrameBrush(CriticalColor));
+		ButtonStyle.SetHovered(ButtonStyle.Normal);
+	}
+	Button->SetStyle(ButtonStyle);
+	const USizeBox* Size = Cast<USizeBox>(Button->GetContent());
+	if (const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr)
+	{
+		for (UWidget* Part : Row->GetAllChildren())
+		{
+			SetColorIfNew(Cast<UTextBlock>(Part), bAsking ? CriticalColor : TextColor);
+		}
+	}
+}
+
+bool IronveilUIStyle::FSecondTap::IsConfirmed(UButton* Button, const FText& Question)
+{
+	const bool bAsked = Button && Asked == Button;
+	Forget();
+	const UTextBlock* LabelText = FindButtonLabel(Button);
+	// A button without words of its own cannot ask, so it acts at once.
+	if (bAsked || !LabelText)
+	{
+		return true;
+	}
+	Asked = Button;
+	OwnLabel = LabelText->GetText();
+	SecondsLeft = SecondTapSeconds;
+	SetButtonLabel(Button, Question);
+	SetButtonAsking(Button, true);
+	return false;
+}
+
+void IronveilUIStyle::FSecondTap::Forget()
+{
+	if (UButton* Button = Asked.Get())
+	{
+		SetButtonLabel(Button, OwnLabel);
+		SetButtonAsking(Button, false);
+	}
+	Asked.Reset();
+}
+
+void IronveilUIStyle::FSecondTap::Advance(float DeltaSeconds)
+{
+	if (Asked.IsValid() && (SecondsLeft -= DeltaSeconds) <= 0.f)
+	{
+		Forget();
 	}
 }
 
@@ -340,15 +515,15 @@ UImage* IronveilUIStyle::MakeItemPicture(UWidgetTree* Tree)
 
 void IronveilUIStyle::StyleScrollBox(UScrollBox* Box)
 {
-	const FSlateBrush Thumb = MakeRoundedBrush(FaintTextColor, SmallCornerRadius);
+	const FSlateBrush Thumb = MakeRoundedBrush(TextColor.CopyWithNewOpacity(0.6f), SmallCornerRadius);
 	const FSlateNoResource None;
 	FScrollBarStyle BarStyle;
 	BarStyle.SetNormalThumbImage(Thumb).SetHoveredThumbImage(Thumb).SetDraggedThumbImage(MakeRoundedBrush(TextColor, SmallCornerRadius))
 		.SetVerticalBackgroundImage(None).SetVerticalTopSlotImage(None).SetVerticalBottomSlotImage(None)
 		.SetHorizontalBackgroundImage(None).SetHorizontalTopSlotImage(None).SetHorizontalBottomSlotImage(None);
 	Box->SetWidgetBarStyle(BarStyle);
-	Box->SetScrollbarThickness(FVector2D(4.f, 4.f));
-	Box->SetScrollbarPadding(FMargin(8.f, 0.f, 0.f, 0.f));
+	Box->SetScrollbarThickness(FVector2D(ScrollBarWidth, ScrollBarWidth));
+	Box->SetScrollbarPadding(FMargin(ScrollBarGap, 0.f, 0.f, 0.f));
 	Box->SetAlwaysShowScrollbar(false);
 }
 

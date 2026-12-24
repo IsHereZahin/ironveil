@@ -202,7 +202,7 @@ namespace
 	/** Tries a setting without a finger and without saving it, to photograph what it does. */
 	FAutoConsoleCommandWithWorldAndArgs CmdInterface(
 		TEXT("ironveil.Interface"),
-		TEXT("Sets an interface setting for this run: <size|opacity|detail|resolution|framerate|volume> <value>."),
+		TEXT("Sets an interface setting for this run: <size|opacity|detail|resolution|framerate|volume|readout> <value>."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (Args.Num() < 2)
@@ -235,6 +235,10 @@ namespace
 			else if (Name == TEXT("volume"))
 			{
 				Changed.Volume = Value;
+			}
+			else if (Name == TEXT("readout"))
+			{
+				Changed.bPerformanceReadout = Value != 0.f;
 			}
 			UIronveilInterfaceSettings::Set(Changed, World);
 			UE_LOG(LogIronveil, Log, TEXT("ironveil.Interface: detail %d, resolution %d, frame rate %d in use."), UIronveilInterfaceSettings::GetDetailInUse(),

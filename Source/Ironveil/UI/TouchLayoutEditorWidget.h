@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "UI/InterfaceSettings.h"
+#include "UI/IronveilUIStyle.h"
 #include "TouchLayoutEditorWidget.generated.h"
 
 class UButton;
@@ -25,7 +26,6 @@ public:
 
 	/** Writes the layout to the device and goes. */
 	void Close();
-	void ForgetResetConfirm();
 	FSimpleDelegate OnClosed;
 
 protected:
@@ -47,6 +47,10 @@ private:
 	void ShowSpots();
 	/** Marks the controls that stand on each other. */
 	void ShowOverlaps();
+	/** The control last touched: lit, with its name beside it. EIronveilTouchSpot::Count for none. */
+	void Choose(EIronveilTouchSpot Spot);
+	/** Puts the name by the chosen control: over it, or under one near the top. */
+	void PlaceName();
 
 	UFUNCTION()
 	void HandleResetClicked();
@@ -65,10 +69,14 @@ private:
 	TObjectPtr<UTextBlock> HintText;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ChosenName;
+
+	EIronveilTouchSpot Chosen = EIronveilTouchSpot::Count;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UButton> ResetButton;
 
-	/** Seconds left for Reset's second tap; nothing asked at 0. */
-	float ResetConfirmLeft = 0.f;
+	IronveilUIStyle::FSecondTap ResetTap;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> DoneButton;

@@ -41,11 +41,11 @@ namespace
 	constexpr float ResultsRewardsHeight = 224.f;
 	constexpr float ResultsPanelGap = 12.f;
 	constexpr float ResultsFigureHeight = 126.f;
+	constexpr int32 LeadingOneSpacing = -65;
 	constexpr float ResultsWeaponGlyphSize = 58.f;
 	constexpr float ResultsCauseGlyphSize = 26.f;
 	/** The empty part of a weapon's square glyph above and below its silhouette, taken out of the row. */
 	constexpr float ResultsWeaponGlyphOverhang = -26.f;
-	constexpr float ResultsButtonGap = 12.f;
 	constexpr float ResultsButtonWidth = 210.f;
 	constexpr float ResultsPrimaryButtonWidth = 256.f;
 
@@ -325,8 +325,8 @@ UWidget* UMatchOverlayWidget::BuildResultsButtons()
 {
 	using namespace IronveilUIStyle;
 
-	// Equal padding on both sides keeps the row centred when a button is hidden (Quit on phones, Play again for a client
-	// of a server). Only the main action wears an icon and the colour.
+	// The buttons share the cards' width, however many of them show (no Quit on phones, no Play again for a client of a
+	// server), so four of them stand under the four figures. Only the main action wears an icon and the colour.
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	ResultsQuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
 	ResultsMainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
@@ -339,15 +339,17 @@ UWidget* UMatchOverlayWidget::BuildResultsButtons()
 		if (Button != PlayAgainButton)
 		{
 			// They stand on a photograph here: on their usual breath of white a wall or an awning shows through the words.
-			FButtonStyle Solid = Button->GetStyle();
-			Solid.Normal.TintColor = FSlateColor(BackdropColor.CopyWithNewOpacity(0.82f));
-			Button->SetStyle(Solid);
+			SetButtonGround(Button, 0.85f);
 		}
 		UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button);
+		ButtonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		ButtonSlot->SetVerticalAlignment(VAlign_Center);
-		ButtonSlot->SetPadding(FMargin(ResultsButtonGap * 0.5f, 0.f));
+		ButtonSlot->SetPadding(FMargin(ResultsPanelGap * 0.5f, 0.f));
 	}
-	return Row;
+	USizeBox* RowBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	RowBox->SetWidthOverride(ResultsMinWidth + ResultsPanelGap);
+	RowBox->SetContent(Row);
+	return RowBox;
 }
 
 void UMatchOverlayWidget::SetTitle(const FText& Title)
@@ -494,6 +496,11 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 	}
 	// Measured now: the screen's size is not known yet when this is built, before the first frame.
 	ResultsBox->SetWidthOverride(GetResultsWidth());
+	if (USizeBox* RowBox = Cast<USizeBox>(ResultsButtons))
+	{
+		// Half a gap stands outside the first and the last button, whichever those are: their faces end at the cards' edges.
+		RowBox->SetWidthOverride(GetResultsWidth() + ResultsPanelGap);
+	}
 	ShownResults = Results;
 	LoadResultsView(Results.View);
 	if (EliminatedByBlock)
@@ -614,6 +621,10 @@ void UMatchOverlayWidget::UpdateBackdrop()
 void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMode)
 {
 	const bool bChanged = NewScreen != Screen;
+	if (bChanged)
+	{
+		EndMatchTap.Forget();
+	}
 	Screen = NewScreen;
 	Mode = NewMode;
 
@@ -670,6 +681,10 @@ void UMatchOverlayWidget::UpdateResultsCountUp()
 	{
 		// Not known until it replicates, and never for someone who only watched: the words close up without it.
 		PlacementValue->SetText(FText::Format(LOCTEXT("PlacementValue", "#{0}"), ShownResults.Placement));
+		// Every figure is as wide as the next, so a leading 1 stands away from its sign; at this size it reads "# 1".
+		FSlateFontInfo PlacementFont = IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Hero);
+		PlacementFont.LetterSpacing = FString::FromInt(ShownResults.Placement).StartsWith(TEXT("1")) ? LeadingOneSpacing : PlacementFont.LetterSpacing;
+		PlacementValue->SetFont(PlacementFont);
 		SetShown(PlacementValue, ShownResults.Placement > 0);
 	}
 	if (EliminationsValue)
@@ -764,6 +779,7 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		RewardsPanel->Advance(InDeltaTime);
 	}
 
+	EndMatchTap.Advance(InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(ResumeButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(RestartButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(PlayAgainButton, InDeltaTime);
@@ -783,12 +799,19 @@ void UMatchOverlayWidget::HandleResumeClicked()
 
 void UMatchOverlayWidget::HandleRestartClicked()
 {
-	OnRestartRequested.Broadcast();
+	// The results' buttons come here too; there the match is over and nothing is lost.
+	if (Screen != EScreen::Menu || EndMatchTap.IsConfirmed(RestartButton, LOCTEXT("RestartConfirm", "Confirm restart")))
+	{
+		OnRestartRequested.Broadcast();
+	}
 }
 
 void UMatchOverlayWidget::HandleMainMenuClicked()
 {
-	OnMainMenuRequested.Broadcast();
+	if (Screen != EScreen::Menu || EndMatchTap.IsConfirmed(MainMenuButton, LOCTEXT("MainMenuConfirm", "Confirm leave")))
+	{
+		OnMainMenuRequested.Broadcast();
+	}
 }
 
 void UMatchOverlayWidget::HandleQuitClicked()

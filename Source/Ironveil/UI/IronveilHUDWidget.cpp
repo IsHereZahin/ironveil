@@ -29,8 +29,11 @@ namespace
 	/** Under a squad panel the feed is shorter, so the two together stay clear of the left fire button. */
 	constexpr int32 MaxFeedLinesWithSquad = 3;
 	constexpr int32 MaxSquadRows = 4;
-	constexpr float SquadIconColumn = 34.f;
-	const FVector2D SquadBarSize(160.f, 5.f);
+	constexpr float SquadBadgeColumn = 38.f;
+	constexpr float SquadBadgeSize = 27.f;
+	const FVector2D SquadBarSize(214.f, 5.f);
+	/** A longer name ends in dots, so the state mark and the metres after it keep their place. */
+	constexpr float SquadNameWidth = 128.f;
 	constexpr float FeedLineLifetime = 6.f;
 	constexpr float FeedFadeTime = 0.6f;
 	constexpr float FeedIntroTime = 0.25f;
@@ -47,23 +50,27 @@ namespace
 	constexpr float CallOutPunchScale = 1.18f;
 	constexpr float CallOutSweepDelay = 0.1f;
 	constexpr float CallOutSweepTime = 0.4f;
-	constexpr float CallOutTop = 88.f;
+	constexpr float CallOutTop = 78.f;
 	constexpr float CallOutStripeWidth = 120.f;
+	/** The plate behind the callout: at least this wide inside. */
+	constexpr float CallOutMinWidth = 170.f;
+	const FMargin CallOutPadding(28.f, 19.f, 28.f, 22.f);
+	constexpr float CallOutBandOpacity = 0.6f;
 	/** Room between the callout and the phone's Nearby list, and how quickly it slides when the list comes or goes. */
 	constexpr float CallOutListGap = 24.f;
 	constexpr float CallOutShiftSpeed = 12.f;
+	/** The plate behind the team's rows; the last row brings its own room under it. */
+	const FMargin SquadPlatePadding(12.f, 6.f, 12.f, 1.f);
+	constexpr float SquadPlateOpacity = 0.45f;
 	constexpr float CrosshairBaseGap = 7.f;
 	constexpr float CrosshairPixelsPerDegree = 8.f;
 	constexpr float CrosshairBarLength = 11.f;
 	constexpr float CrosshairBarThickness = 2.f;
 	constexpr float RedDotSize = 30.f;
-	/** Between iron sights it is only a painted bead, small enough to leave the target in sight. */
-	constexpr float IronSightDotScale = 0.45f;
-	constexpr float IronSightDotOpacity = 0.85f;
 	constexpr float HealthBarWidth = 360.f;
+	constexpr float SpectateBarWidth = 210.f;
 	constexpr float HealthBarHeight = 6.f;
-	/** The gradients behind the top and bottom edges, over which every edge of the HUD reads. */
-	constexpr float TopScrimHeight = 180.f;
+	/** The gradient behind the bottom edge, as TopShadeHeight is at the top: every edge of the HUD reads over them. */
 	constexpr float BottomScrimHeight = 230.f;
 	constexpr float GhostHoldSeconds = 0.45f;
 	constexpr float GhostDrainPerSecond = 0.7f;
@@ -75,7 +82,7 @@ namespace
 	constexpr int32 TimerShownSeconds = 60;
 	constexpr int32 TimerWarningSeconds = 15;
 	/** Under the compass (UMapHUDWidget: at 14, 44 tall). */
-	constexpr float DeathCardTop = 92.f;
+	constexpr float DeathCardTop = 82.f;
 	constexpr float ScoreboardTop = 80.f;
 	/** Weapon silhouettes are wide and short in their square, so they need more size than a pictogram to read. */
 	constexpr float FeedCauseGlyphSize = 34.f;
@@ -97,14 +104,15 @@ namespace
 	constexpr float DamageNumberMergeWindow = 0.4f;
 	/** How close two hits must land (cm) to count as the same target: one body, not the next player over. */
 	constexpr float DamageNumberMergeDistance = 150.f;
+	/** The number plate of a teammate who is out: grey enough to say so, light enough for the figure on it. */
+	const FLinearColor OutMateColor = FLinearColor::FromSRGBColor(FColor(150, 153, 150));
 	/** The spectate and knocked-down panels' ground. */
 	const FLinearColor InspectGroundColor(0.004f, 0.005f, 0.005f, 0.6f);
 	/**
-	 * How far over the bottom edge the knocked-down panel's foot stands. Down, the player's own health and weapons are
-	 * gone from there, so it takes their place and leaves the body clear; reviving a teammate it stands above them.
+	 * How far over the bottom edge the knocked-down and the revive panel's foot stands: the weapons are gone from there
+	 * then, so it takes their place and leaves the bodies clear.
 	 */
-	constexpr float StatusBottomDown = 26.f;
-	constexpr float StatusBottomReviving = 170.f;
+	constexpr float StatusBottom = 26.f;
 	const FLinearColor CrosshairColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.95f);
 
 	/** The body reads as plain ink, the head warmer, the last hit red. */
@@ -169,6 +177,8 @@ namespace
 	}
 }
 
+const FVector2D UIronveilHUDWidget::SpectateStripSize(840.f, 96.f);
+
 float FHealthGhost::Advance(float Health, float DeltaSeconds)
 {
 	if (Health < LastHealth - UE_KINDA_SMALL_NUMBER)
@@ -220,7 +230,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	TopScrim->SetRenderScale(FVector2D(1.f, -1.f));
 	UCanvasPanelSlot* TopScrimSlot = Root->AddChildToCanvas(TopScrim);
 	TopScrimSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 0.f));
-	TopScrimSlot->SetOffsets(FMargin(0.f, 0.f, 0.f, TopScrimHeight));
+	TopScrimSlot->SetOffsets(FMargin(0.f, 0.f, 0.f, TopShadeHeight));
 	UCanvasPanelSlot* BottomScrimSlot = Root->AddChildToCanvas(MakeImage(WidgetTree, EIronveilUITexture::VerticalFade, FVector2D(256.f), ScrimColor));
 	BottomScrimSlot->SetAnchors(FAnchors(0.f, 1.f, 1.f, 1.f));
 	BottomScrimSlot->SetOffsets(FMargin(0.f, -BottomScrimHeight, 0.f, BottomScrimHeight));
@@ -269,6 +279,10 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	UHorizontalBoxSlot* StatusTitleSlot = StatusHead->AddChildToHorizontalBox(StatusTitle);
 	StatusTitleSlot->SetVerticalAlignment(VAlign_Center);
 	StatusTitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	StatusHeart = MakeHudIcon(WidgetTree, IronveilIcons::Health, 18.f, DangerColor);
+	UHorizontalBoxSlot* StatusHeartSlot = StatusHead->AddChildToHorizontalBox(StatusHeart);
+	StatusHeartSlot->SetVerticalAlignment(VAlign_Center);
+	StatusHeartSlot->SetPadding(FMargin(24.f, 0.f, 7.f, 0.f));
 	StatusNumber = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
 	StatusHead->AddChildToHorizontalBox(StatusNumber)->SetVerticalAlignment(VAlign_Center);
 	StatusColumn->AddChildToVerticalBox(StatusHead);
@@ -279,10 +293,10 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	StatusBarBox->SetHeightOverride(HealthBarHeight);
 	StatusBarBox->SetContent(StatusBar);
 	UVerticalBoxSlot* StatusBarSlot = StatusColumn->AddChildToVerticalBox(StatusBarBox);
-	StatusBarSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 8.f));
+	StatusBarSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 	StatusCaption = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-	StatusColumn->AddChildToVerticalBox(StatusCaption);
-	AddToCanvas(Root, StatusPanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -StatusBottomDown));
+	StatusColumn->AddChildToVerticalBox(StatusCaption)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
+	AddToCanvas(Root, StatusPanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -StatusBottom));
 	StatusPanel->SetVisibility(ESlateVisibility::Collapsed);
 
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
@@ -305,21 +319,39 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	CenterStripe = MakeFill(WidgetTree, AccentColor);
 	CenterStripe->SetRenderTransformPivot(FVector2D(0.5f));
 	Banner->AddChildToVerticalBox(MakeSized(WidgetTree, CenterStripe, FVector2D(CallOutStripeWidth, 2.f)))->SetHorizontalAlignment(HAlign_Center);
-	CenterReward = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, AccentColor);
-	UVerticalBoxSlot* RewardSlot = Banner->AddChildToVerticalBox(CenterReward);
+	UHorizontalBox* RewardRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	RewardRow->AddChildToHorizontalBox(MakeHudText(WidgetTree, LOCTEXT("RewardPlus", "+"), ETextStyle::Heading, AccentColor));
+	CenterReward = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
+	RewardRow->AddChildToHorizontalBox(CenterReward);
+	CenterRewardRow = RewardRow;
+	UVerticalBoxSlot* RewardSlot = Banner->AddChildToVerticalBox(RewardRow);
 	RewardSlot->SetHorizontalAlignment(HAlign_Center);
-	RewardSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
-	CenterReward->SetVisibility(ESlateVisibility::Collapsed);
-	// A soft shade behind the words: they often stand on the sky.
-	UOverlay* ShadedBanner = MakeShaded(WidgetTree, Banner, FVector2D(260.f, 60.f), 0.36f);
-	CenterBanner = ShadedBanner;
-	AddToCanvas(Content, ShadedBanner, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, CallOutTop));
-	ShadedBanner->SetRenderTransformPivot(FVector2D(0.5f));
-	ShadedBanner->SetRenderOpacity(0.f);
+	RewardSlot->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
+	RewardRow->SetVisibility(ESlateVisibility::Collapsed);
+	// On an even band: the words often stand on white cloud, where a soft shade only looked like a smudge.
+	USizeBox* BannerBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	BannerBox->SetMinDesiredWidth(CallOutMinWidth);
+	BannerBox->SetContent(Banner);
+	UOverlay* BannerBand = MakeStrip(WidgetTree, BannerBox, CallOutPadding, CallOutBandOpacity);
+	CenterBanner = BannerBand;
+	AddToCanvas(Content, BannerBand, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, CallOutTop));
+	BannerBand->SetRenderTransformPivot(FVector2D(0.5f));
+	BannerBand->SetRenderOpacity(0.f);
 
 	DeathCard = WidgetTree->ConstructWidget<UDeathCardWidget>(UDeathCardWidget::StaticClass());
 	DeathCard->Setup();
 	AddToCanvas(Content, DeathCard, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DeathCardTop));
+
+	// How the player was eliminated, once the card has gone: one quiet line in its place while they watch the rest.
+	UHorizontalBox* KilledByRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UHorizontalBoxSlot* KilledIconSlot = KilledByRow->AddChildToHorizontalBox(MakeHudIcon(WidgetTree, IronveilIcons::Kill, 18.f, DangerColor));
+	KilledIconSlot->SetVerticalAlignment(VAlign_Center);
+	KilledIconSlot->SetPadding(FMargin(0.f, 0.f, 9.f, 0.f));
+	InspectKilledByText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
+	KilledByRow->AddChildToHorizontalBox(InspectKilledByText)->SetVerticalAlignment(VAlign_Center);
+	InspectKilledByRow = MakeStrip(WidgetTree, KilledByRow, FMargin(CallOutPadding.Left, 9.f, CallOutPadding.Right, 10.f), CallOutBandOpacity);
+	AddToCanvas(Content, InspectKilledByRow, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DeathCardTop));
+	InspectKilledByRow->SetVisibility(ESlateVisibility::Collapsed);
 
 	// The match in one plain line at the top left: who is left, the player's kills, and the clock once it matters.
 	UHorizontalBox* MatchStats = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
@@ -359,10 +391,11 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 
 	// Under the match line: the team, when there is one, then the kill feed right below it.
 	UVerticalBox* TopLeft = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	SquadPanel = MakeShaded(WidgetTree, BuildSquadPanel(), FVector2D(90.f, 44.f), LineShadeOpacity);
+	SquadPanel = MakeStrip(WidgetTree, BuildSquadPanel(), SquadPlatePadding, SquadPlateOpacity);
 	UVerticalBoxSlot* SquadSlot = TopLeft->AddChildToVerticalBox(SquadPanel);
 	SquadSlot->SetHorizontalAlignment(HAlign_Left);
-	SquadSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+	// The plate reaches out round the rows, which stay in line with the match line above them.
+	SquadSlot->SetPadding(FMargin(-SquadPlatePadding.Left, -SquadPlatePadding.Top, 0.f, 8.f));
 	SquadPanel->SetVisibility(ESlateVisibility::Collapsed);
 	EliminationFeed = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("EliminationFeed"));
 	TopLeft->AddChildToVerticalBox(EliminationFeed);
@@ -375,7 +408,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 
 	// Bottom centre is clear of the health and ammo cards and, on touch, of the controls.
 	SpectatePanel = BuildSpectatePanel();
-	AddToCanvas(Content, SpectatePanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -ScreenMargin));
+	AddToCanvas(Content, SpectatePanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -SpectateStripInset));
 	SpectatePanel->SetVisibility(ESlateVisibility::Collapsed);
 
 	// Added last so it draws over everything else. It hangs from just under the compass: centred, a full 16-player
@@ -394,14 +427,29 @@ UWidget* UIronveilHUDWidget::BuildSquadPanel()
 	{
 		FSquadRow& Row = SquadRows.AddDefaulted_GetRef();
 		UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		UTextBlock* Icon = MakeHudIcon(WidgetTree, IronveilIcons::Person, 19.f);
-		UHorizontalBoxSlot* IconSlot = Line->AddChildToHorizontalBox(MakeSized(WidgetTree, Icon, FVector2D(SquadIconColumn, 38.f)));
-		IconSlot->SetVerticalAlignment(VAlign_Center);
-		// Under the middle of the match line's own icon, which is wider than a single figure.
-		IconSlot->SetPadding(FMargin(-5.f, 0.f, 5.f, 0.f));
+		const FNumberBadge Badge = MakeNumberBadge(WidgetTree, SquadBadgeSize);
+		UHorizontalBoxSlot* BadgeSlot = Line->AddChildToHorizontalBox(MakeSized(WidgetTree, Badge.Root, FVector2D(SquadBadgeColumn, 38.f)));
+		BadgeSlot->SetVerticalAlignment(VAlign_Center);
+		// Under the middle of the match line's own icon.
+		BadgeSlot->SetPadding(FMargin(-6.f, 0.f, 6.f, 0.f));
 		UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		UHorizontalBox* NameLine = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		UTextBlock* Name = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
-		Words->AddChildToVerticalBox(Name);
+		Name->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+		USizeBox* NameBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		NameBox->SetMaxDesiredWidth(SquadNameWidth);
+		NameBox->SetContent(Name);
+		NameLine->AddChildToHorizontalBox(NameBox)->SetVerticalAlignment(VAlign_Center);
+		UTextBlock* StateIcon = MakeHudIcon(WidgetTree, IronveilIcons::Revive, 17.f, CriticalColor);
+		UHorizontalBoxSlot* StateSlot = NameLine->AddChildToHorizontalBox(StateIcon);
+		StateSlot->SetVerticalAlignment(VAlign_Center);
+		StateSlot->SetPadding(FMargin(7.f, 0.f, 0.f, 0.f));
+		UTextBlock* Metres = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
+		UHorizontalBoxSlot* MetresSlot = NameLine->AddChildToHorizontalBox(Metres);
+		MetresSlot->SetVerticalAlignment(VAlign_Center);
+		MetresSlot->SetHorizontalAlignment(HAlign_Right);
+		MetresSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		Words->AddChildToVerticalBox(NameLine);
 		UProgressBar* Bar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 		StyleProgressBar(Bar, BarTrackColor);
 		UVerticalBoxSlot* BarSlot = Words->AddChildToVerticalBox(MakeSized(WidgetTree, Bar, SquadBarSize));
@@ -411,12 +459,15 @@ UWidget* UIronveilHUDWidget::BuildSquadPanel()
 		Panel->AddChildToVerticalBox(Line)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
 		Line->SetVisibility(ESlateVisibility::Collapsed);
 		Row.Row = Line;
-		Row.Icon = Icon;
+		Row.Plate = Badge.Plate;
+		Row.Number = Badge.Number;
+		Row.StateIcon = StateIcon;
 		Row.Name = Name;
+		Row.Metres = Metres;
 		Row.Bar = Bar;
 	}
 	SquadMoreText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
-	Panel->AddChildToVerticalBox(SquadMoreText)->SetPadding(FMargin(SquadIconColumn, 0.f, 0.f, 0.f));
+	Panel->AddChildToVerticalBox(SquadMoreText)->SetPadding(FMargin(SquadBadgeColumn, 0.f, 0.f, 0.f));
 	return Panel;
 }
 
@@ -447,10 +498,12 @@ void UIronveilHUDWidget::UpdateSquad(const FIronveilHUDViewData& Data)
 		const bool bDown = Mate.State == EIronveilMateState::Down;
 		const bool bRevived = Mate.State == EIronveilMateState::BeingRevived;
 		const bool bOut = Mate.State == EIronveilMateState::Out;
+		SetNumberBadge(Row.Plate.Get(), Row.Number.Get(), Mate.Number, bOut ? OutMateColor : GetTeammateColor(Mate.Number));
 		// Amber for someone on the ground: red belongs to the enemy.
-		const FLinearColor StateColor = bDown ? CriticalColor : bRevived ? AccentColor : bOut ? MutedTextColor : InfoColor;
-		SetTextIfNew(Row.Icon.Get(), UIronveilUIResources::GetIconText(bDown || bRevived ? IronveilIcons::Revive : bOut ? IronveilIcons::Kill : IronveilIcons::Person));
-		SetColorIfNew(Row.Icon.Get(), StateColor);
+		SetTextIfNew(Row.StateIcon.Get(), UIronveilUIResources::GetIconText(bOut ? IronveilIcons::Kill : IronveilIcons::Revive));
+		SetColorIfNew(Row.StateIcon.Get(), bDown ? CriticalColor : bRevived ? AccentColor : MutedTextColor);
+		Row.StateIcon->SetVisibility(Mate.State == EIronveilMateState::Up ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		SetTextIfNew(Row.Metres.Get(), bOut || Mate.Metres < 0 ? FText::GetEmpty() : FText::Format(LOCTEXT("MateMetres", "{0} m"), FText::AsNumber(Mate.Metres)));
 		SetTextIfNew(Row.Name.Get(), FText::FromString(Mate.Name));
 		SetColorIfNew(Row.Name.Get(), bDown ? CriticalColor : bOut ? MutedTextColor : TextColor);
 		// Hidden, not collapsed: the names keep their lines.
@@ -470,103 +523,82 @@ UWidget* UIronveilHUDWidget::BuildSpectatePanel()
 {
 	using namespace IronveilUIStyle;
 
-	// Low in the middle, on the bottom edge's shade: how the player died, whom they watch now and what may be seen of
-	// them, and (teammates only) what they carry.
+	// One flat strip along the bottom edge, so the watched player stands clear of it: whom they watch over what may be seen
+	// of them, and (teammates only) what they carry.
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	const auto AddToRow = [](UHorizontalBox* Row, UWidget* Child, const FMargin& ChildPadding) -> UHorizontalBoxSlot*
+	{
+		UHorizontalBoxSlot* ChildSlot = Row->AddChildToHorizontalBox(Child);
+		ChildSlot->SetVerticalAlignment(VAlign_Center);
+		ChildSlot->SetPadding(ChildPadding);
+		return ChildSlot;
+	};
 
-	// First, how the player was eliminated (AIronveilHUD keeps the line from the death report).
-	UHorizontalBox* KilledByRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UHorizontalBoxSlot* KilledIconSlot = KilledByRow->AddChildToHorizontalBox(MakeHudIcon(WidgetTree, IronveilIcons::Kill, 18.f, DangerColor));
-	KilledIconSlot->SetVerticalAlignment(VAlign_Center);
-	KilledIconSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
-	InspectKilledByText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-	KilledByRow->AddChildToHorizontalBox(InspectKilledByText)->SetVerticalAlignment(VAlign_Center);
-	Column->AddChildToVerticalBox(KilledByRow)->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
-	KilledByRow->SetVisibility(ESlateVisibility::Collapsed);
-	InspectKilledByRow = KilledByRow;
-
-	// The name in the team's colour, how they stand to the player and their state after it, the place in the list at the end.
+	// The name, how they stand to the player and their state after it, the place in the list at the end.
 	UHorizontalBox* NameRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	UHorizontalBoxSlot* EyeSlot = NameRow->AddChildToHorizontalBox(MakeHudIcon(WidgetTree, IronveilIcons::Spectate, 22.f));
-	EyeSlot->SetVerticalAlignment(VAlign_Center);
-	EyeSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+	AddToRow(NameRow, MakeHudIcon(WidgetTree, IronveilIcons::Spectate, 21.f), FMargin(0.f, 0.f, 10.f, 0.f));
 	SpectatedNameText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
-	NameRow->AddChildToHorizontalBox(SpectatedNameText)->SetVerticalAlignment(VAlign_Center);
+	AddToRow(NameRow, SpectatedNameText, FMargin(0.f));
 	InspectTag = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-	UHorizontalBoxSlot* TagSlot = NameRow->AddChildToHorizontalBox(InspectTag);
-	TagSlot->SetVerticalAlignment(VAlign_Center);
-	TagSlot->SetPadding(FMargin(12.f, 3.f, 0.f, 0.f));
-	InspectStatus = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, DangerColor);
-	UHorizontalBoxSlot* StateSlot = NameRow->AddChildToHorizontalBox(InspectStatus);
-	StateSlot->SetVerticalAlignment(VAlign_Center);
-	StateSlot->SetPadding(FMargin(12.f, 3.f, 0.f, 0.f));
-	StateSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	AddToRow(NameRow, InspectTag, FMargin(12.f, 0.f, 0.f, 0.f));
+	InspectStatus = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, CriticalColor);
+	AddToRow(NameRow, InspectStatus, FMargin(12.f, 0.f, 0.f, 0.f))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	// How to move along, on a keyboard and gamepad (the phone has its own buttons at the strip's ends).
+	UHorizontalBox* HintRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	AddToRow(HintRow, MakeHudIcon(WidgetTree, IronveilIcons::Previous, 17.f), FMargin(0.f));
+	AddToRow(HintRow, MakeHudText(WidgetTree, LOCTEXT("InspectPrevious", "Aim"), ETextStyle::Caption), FMargin(2.f, 0.f, 18.f, 0.f));
+	AddToRow(HintRow, MakeHudText(WidgetTree, LOCTEXT("InspectNext", "Fire"), ETextStyle::Caption), FMargin(0.f, 0.f, 2.f, 0.f));
+	AddToRow(HintRow, MakeHudIcon(WidgetTree, IronveilIcons::Next, 17.f), FMargin(0.f));
+	InspectHints = HintRow;
+	AddToRow(NameRow, HintRow, FMargin(0.f, 2.f, 20.f, 0.f));
 	InspectCounter = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-	NameRow->AddChildToHorizontalBox(InspectCounter)->SetVerticalAlignment(VAlign_Center);
+	AddToRow(NameRow, InspectCounter, FMargin(0.f, 2.f, 0.f, 0.f));
 	Column->AddChildToVerticalBox(NameRow);
 
-	// Health: a bar and the number beside it (the knock health in red while knocked down), armour under it.
-	UHorizontalBox* HealthRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	// Under it: health (the knock health while down) with a teammate's armour as a finer line below, the weapon in hand,
+	// and at the end what they have.
+	UHorizontalBox* StateRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UVerticalBox* Bars = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	UProgressBar* Bar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(Bar, BarTrackColor);
 	Bar->SetFillColorAndOpacity(HealthColor);
 	SpectatedHealthBar = Bar;
-	UHorizontalBoxSlot* BarSlot = HealthRow->AddChildToHorizontalBox(MakeSized(WidgetTree, Bar, FVector2D(380.f, HealthBarHeight)));
-	BarSlot->SetVerticalAlignment(VAlign_Center);
-	BarSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	InspectHealthText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
-	InspectHealthText->SetJustification(ETextJustify::Right);
-	UHorizontalBoxSlot* HealthTextSlot = HealthRow->AddChildToHorizontalBox(MakeSized(WidgetTree, InspectHealthText, FVector2D(56.f, 38.f)));
-	HealthTextSlot->SetVerticalAlignment(VAlign_Center);
-	HealthTextSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
-	UVerticalBoxSlot* HealthRowSlot = Column->AddChildToVerticalBox(HealthRow);
-	HealthRowSlot->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
+	Bars->AddChildToVerticalBox(MakeSized(WidgetTree, Bar, FVector2D(SpectateBarWidth, HealthBarHeight)));
 	UProgressBar* WatchedArmorBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 	StyleProgressBar(WatchedArmorBar, BarTrackColor);
 	WatchedArmorBar->SetFillColorAndOpacity(InfoColor);
 	SpectatedArmorBar = WatchedArmorBar;
-	UVerticalBoxSlot* ArmorSlot = Column->AddChildToVerticalBox(MakeSized(WidgetTree, WatchedArmorBar, FVector2D(380.f, 3.f)));
-	ArmorSlot->SetPadding(FMargin(0.f, 0.f, 70.f, 0.f));
-
-	// What anyone could see: the weapon in hand, armour worn, eliminations.
+	Bars->AddChildToVerticalBox(MakeSized(WidgetTree, WatchedArmorBar, FVector2D(SpectateBarWidth, 3.f)))->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
+	AddToRow(StateRow, Bars, FMargin(0.f));
+	InspectHealthText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
+	// Raised onto the line of the smaller words after it.
+	AddToRow(StateRow, MakeSized(WidgetTree, InspectHealthText, FVector2D(52.f, 37.f)), FMargin(12.f, 0.f, 16.f, 6.f));
 	SpectatedDetailText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-	UVerticalBoxSlot* DetailSlot = Column->AddChildToVerticalBox(SpectatedDetailText);
-	DetailSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
-	// The team's detail for a teammate, or a quiet note that the rest stays with them for anyone else.
-	InspectTeamText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
-	InspectTeamText->SetAutoWrapText(true);
-	UVerticalBoxSlot* TeamSlot = Column->AddChildToVerticalBox(InspectTeamText);
-	TeamSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
-
-	// How to move along, on a keyboard and gamepad (the phone has its own buttons beside the panel; see Update).
+	AddToRow(StateRow, SpectatedDetailText, FMargin(0.f))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	const auto AddKit = [this, &AddToRow, StateRow](TCHAR Icon) -> UTextBlock*
 	{
-		UHorizontalBox* HintRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		auto AddHint = [HintRow](UWidget* Child, const FMargin& ChildPadding)
-		{
-			UHorizontalBoxSlot* ChildSlot = HintRow->AddChildToHorizontalBox(Child);
-			ChildSlot->SetVerticalAlignment(VAlign_Center);
-			ChildSlot->SetPadding(ChildPadding);
-		};
-		AddHint(MakeHudIcon(WidgetTree, IronveilIcons::Previous, 18.f), FMargin(0.f));
-		AddHint(MakeHudText(WidgetTree, LOCTEXT("InspectPrevious", "Previous (aim)"), ETextStyle::Caption), FMargin(2.f, 0.f, 24.f, 0.f));
-		AddHint(MakeHudText(WidgetTree, LOCTEXT("InspectNext", "Next (fire)"), ETextStyle::Caption), FMargin(0.f, 0.f, 2.f, 0.f));
-		AddHint(MakeHudIcon(WidgetTree, IronveilIcons::Next, 18.f), FMargin(0.f));
-		UVerticalBoxSlot* HintSlot = Column->AddChildToVerticalBox(HintRow);
-		HintSlot->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
-		HintSlot->SetHorizontalAlignment(HAlign_Right);
-		InspectHints = HintRow;
-	}
-	// A fixed width so the panel does not jump as names and numbers change; its height follows the content.
-	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	Width->SetWidthOverride(560.f);
-	// Its own dark ground: the ground under it is as often dry grass or a white wall as shade.
+		UHorizontalBox* Kit = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		AddToRow(Kit, MakeHudIcon(WidgetTree, Icon, 19.f), FMargin(0.f, 0.f, 6.f, 0.f));
+		UTextBlock* Amount = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
+		AddToRow(Kit, Amount, FMargin(0.f));
+		AddToRow(StateRow, Kit, FMargin(20.f, 0.f, 0.f, 0.f));
+		return Amount;
+	};
+	InspectAmmoText = AddKit(IronveilIcons::Ammo);
+	InspectHealsText = AddKit(IronveilIcons::Medkit);
+	InspectThrowsText = AddKit(IronveilIcons::Grenade);
+	InspectKillsText = AddKit(IronveilIcons::Kill);
+	Column->AddChildToVerticalBox(StateRow);
+
+	// Its own dark ground: what lies behind it is as often dry grass or a white wall as shade.
 	UBorder* Ground = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	Ground->SetBrush(MakeRoundedBrush(InspectGroundColor, SmallCornerRadius));
-	Ground->SetPadding(FMargin(20.f, 14.f, 20.f, 16.f));
+	Ground->SetPadding(FMargin(22.f, 0.f));
+	Ground->SetVerticalAlignment(VAlign_Center);
 	Ground->SetContent(Column);
-	InspectBody = Ground;
-	Width->SetContent(Ground);
-	return Width;
+	InspectBody = Column;
+	// A fixed size, so the strip does not jump as names and numbers change.
+	return MakeSized(WidgetTree, Ground, SpectateStripSize);
 }
 
 UWidget* UIronveilHUDWidget::BuildHealthCard()
@@ -769,6 +801,7 @@ void UIronveilHUDWidget::SetTouchLayout(bool bTouch)
 
 void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSeconds)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilHUDWidget_Refresh);
 	PulseClock += DeltaSeconds;
 
 	UpdateHealth(Data, DeltaSeconds);
@@ -921,6 +954,13 @@ void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 	{
 		SpectatePanel->SetVisibility(Data.bSpectating ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
+	if (InspectKilledByRow && InspectKilledByText)
+	{
+		// The death card says the same and more while it is up.
+		SetTextIfNew(InspectKilledByText, Data.KilledByLine);
+		const bool bLineShown = !Data.bAlive && !Data.KilledByLine.IsEmpty() && !(DeathCard && DeathCard->IsShowing()) && !Data.bScoreboardShown && !Data.bViewCovered;
+		InspectKilledByRow->SetVisibility(bLineShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	if (!Data.bSpectating)
 	{
 		InspectShownName = FText::GetEmpty();
@@ -945,16 +985,9 @@ void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 	{
 		InspectHints->SetVisibility(bTouchLayout ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
-	if (InspectKilledByRow && InspectKilledByText)
-	{
-		// The death card says the same and more while it is up.
-		SetTextIfNew(InspectKilledByText, Data.KilledByLine);
-		InspectKilledByRow->SetVisibility(Data.KilledByLine.IsEmpty() || (DeathCard && DeathCard->IsShowing()) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	}
 	if (InspectTag)
 	{
 		SetTextIfNew(InspectTag, Data.bSpectatingTeammate ? LOCTEXT("InspectTeammate", "Teammate") : LOCTEXT("InspectEnemy", "Enemy"));
-		SetColorIfNew(InspectTag, Data.bSpectatingTeammate ? InfoColor : TextColor);
 	}
 	if (InspectCounter)
 	{
@@ -989,27 +1022,26 @@ void UIronveilHUDWidget::UpdateSpectating(const FIronveilHUDViewData& Data)
 	}
 	if (SpectatedDetailText)
 	{
-		const FText Weapon = Data.SpectatedWeapon.IsEmpty() ? LOCTEXT("InspectUnarmed", "Hands free") : Data.SpectatedWeapon;
-		const FText Armour = Data.bSpectatedArmored ? LOCTEXT("InspectArmour", "Armour worn") : LOCTEXT("InspectNoArmour", "No armour");
-		SetTextIfNew(SpectatedDetailText, FText::Format(LOCTEXT("InspectVisible", "{0}   ·   {1}   ·   {2} {2}|plural(one=elimination,other=eliminations)"),
-			Weapon, Armour, Data.SpectatedEliminations));
+		SetTextIfNew(SpectatedDetailText, Data.SpectatedWeapon.IsEmpty() ? LOCTEXT("InspectUnarmed", "Hands free") : Data.SpectatedWeapon);
 	}
-	if (InspectTeamText)
+	const auto ShowKit = [](UTextBlock* Amount, bool bShown, const FText& Text)
 	{
-		if (Data.bSpectatedTeamDetail)
+		if (Amount && Amount->GetParent())
 		{
-			// No-break spaces hold each label to its value, so a narrow panel wraps only between items.
-			SetTextIfNew(InspectTeamText, FText::Format(LOCTEXT("InspectTeamDetail", "Ammo {0} | {1}  ·  Heals {2}  ·  Throwables {3}  ·  {4}"),
-				FText::AsNumber(Data.SpectatedMagazineAmmo), FText::AsNumber(Data.SpectatedReserveAmmo), FText::AsNumber(Data.SpectatedHealingItems),
-				FText::AsNumber(Data.SpectatedThrowables), Data.SpectatedBagLevel > 0 ? FText::Format(LOCTEXT("InspectBag", "Bag Lv{0}"), FText::AsNumber(Data.SpectatedBagLevel)) : LOCTEXT("InspectNoBag", "No bag")));
+			SetTextIfNew(Amount, Text);
+			Amount->GetParent()->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		}
-		else
-		{
-			SetTextIfNew(InspectTeamText, Data.bSpectatingTeammate ? LOCTEXT("InspectTeamWaiting", "Team details arriving") : FText::GetEmpty());
-		}
-		// Collapsed rather than empty: an empty line still took its row at the panel's foot.
-		InspectTeamText->SetVisibility(InspectTeamText->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	}
+	};
+	ShowKit(InspectAmmoText, Data.bSpectatedTeamDetail && !Data.SpectatedWeapon.IsEmpty(),
+		FText::Format(LOCTEXT("InspectAmmo", "{0} / {1}"), FText::AsNumber(Data.SpectatedMagazineAmmo), FText::AsNumber(Data.SpectatedReserveAmmo)));
+	ShowKit(InspectHealsText, Data.bSpectatedTeamDetail, FText::AsNumber(Data.SpectatedHealingItems));
+	ShowKit(InspectThrowsText, Data.bSpectatedTeamDetail, FText::AsNumber(Data.SpectatedThrowables));
+	ShowKit(InspectKillsText, !Data.bSpectatedTeamDetail, FText::AsNumber(Data.SpectatedEliminations));
+}
+
+bool UIronveilHUDWidget::IsCalloutShowing() const
+{
+	return CenterMessageTimeLeft > 0.f || (DeathCard && DeathCard->IsShowing());
 }
 
 void UIronveilHUDWidget::SetScoreboardVisible(bool bVisible)
@@ -1076,17 +1108,14 @@ void UIronveilHUDWidget::UpdateStatus(const FIronveilHUDViewData& Data)
 	{
 		return;
 	}
-	if (UCanvasPanelSlot* PanelSlot = Cast<UCanvasPanelSlot>(StatusPanel->Slot))
-	{
-		PanelSlot->SetPosition(FVector2D(0.f, Data.bKnockedDown ? -StatusBottomDown : -StatusBottomReviving));
-	}
-	// Under a revive the bar is the revive's own progress, and a number beside it would be read as that.
+	// Bleeding, the number is the knock health, behind the heart that marks health everywhere; under a revive it is the
+	// seconds left of it, beside its bar.
 	const bool bBleeding = Data.bKnockedDown && !Data.bBeingRevived;
-	StatusNumber->SetVisibility(bBleeding ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (bBleeding)
-	{
-		SetTextIfNew(StatusNumber, FText::AsNumber(FMath::CeilToInt(Data.KnockHealth)));
-	}
+	StatusHeart->SetVisibility(bBleeding ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	SetTextIfNew(StatusNumber, bBleeding ? FText::AsNumber(FMath::CeilToInt(Data.KnockHealth))
+		: FText::Format(LOCTEXT("ReviveSeconds", "{0} s"), FText::AsNumber(FMath::Max(FMath::CeilToInt(Data.ReviveSecondsLeft), 1))));
+	// Reviving, the button beside the panel says how to stop; the panel needs no second line.
+	StatusCaption->SetVisibility(Data.bKnockedDown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (Data.bKnockedDown)
 	{
 		// The red bar is the knock health bleeding away; a teammate's revive fills one in the accent instead.
@@ -1103,7 +1132,6 @@ void UIronveilHUDWidget::UpdateStatus(const FIronveilHUDViewData& Data)
 		SetColorIfNew(StatusTitle, TextColor);
 		StatusBar->SetPercent(Data.ReviveProgress);
 		StatusBar->SetFillColorAndOpacity(AccentColor);
-		SetTextIfNew(StatusCaption, LOCTEXT("StopRevive", "Interact again to stop"));
 	}
 }
 
@@ -1151,16 +1179,10 @@ void UIronveilHUDWidget::UpdateScope(const FIronveilHUDViewData& Data)
 	};
 	Show(ScopeVignette, bScoped && !bLens);
 	Show(ScopeLensPanel, bLens);
-	// Over the weapon's own sight only the dot is drawn; iron sights need none, but a phone's screen is small, so a
-	// small one stays there.
+	// Over a sight mounted on the weapon only its dot is drawn. Bare iron sights get none: the front post is the aim, and a
+	// dot would stand in front of its bead.
 	Show(RedDotSight, bScoped && !bLens && !Data.bOverSight);
-	Show(RedDot, bScoped && !bLens);
-	if (RedDot)
-	{
-		const bool bIronSights = Data.bOverSight && !Data.bSightMounted;
-		RedDot->SetRenderOpacity(bIronSights ? IronSightDotOpacity : 1.f);
-		RedDot->SetRenderScale(FVector2D(bIronSights ? IronSightDotScale : 1.f));
-	}
+	Show(RedDot, bScoped && !bLens && (!Data.bOverSight || Data.bSightMounted));
 	// The two lens scopes only: at 1x or 2x there is nothing to read off.
 	Show(ScopeZoomText, bLens);
 
@@ -1331,10 +1353,10 @@ void UIronveilHUDWidget::ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, con
 	{
 		CenterStripe->SetBrushColor(Color);
 	}
-	if (CenterReward)
+	if (CenterReward && CenterRewardRow)
 	{
 		CenterReward->SetText(Reward);
-		CenterReward->SetVisibility(Reward.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		CenterRewardRow->SetVisibility(Reward.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 	CenterMessageTimeLeft = CenterMessageDuration;
 	if (CenterBanner)
@@ -1412,7 +1434,7 @@ void UIronveilHUDWidget::AddFeedEntry(const FIronveilFeedEntry& Entry)
 
 	// What did it, between the names: the weapon's silhouette, then a target for a headshot.
 	TCHAR CauseGlyph = Entry.CauseGlyph ? Entry.CauseGlyph : IronveilIcons::Kill;
-	FLinearColor CauseColor = TextColor;
+	FLinearColor CauseColor = CauseGlyph == IronveilIcons::Kill ? DangerColor : TextColor;
 	if (Entry.bKnockdown && CauseGlyph == IronveilIcons::Kill)
 	{
 		// Down is not out: the squad list's own mark and colour for it, never the skull.
@@ -1431,12 +1453,18 @@ void UIronveilHUDWidget::AddFeedEntry(const FIronveilFeedEntry& Entry)
 			AddToRow(MakeHudIcon(WidgetTree, IronveilIcons::Headshot, 17.f, CriticalColor), FMargin(0.f, 0.f, 10.f, 0.f));
 		}
 		AddToRow(MakeName(Entry.Victim, Entry.bVictimIsYou), FMargin(0.f));
+		if (Entry.bKnockdown && CauseGlyph != IronveilIcons::Revive)
+		{
+			// With a weapon between the names, the mark after them says that this one is only down.
+			AddToRow(MakeHudIcon(WidgetTree, IronveilIcons::Revive, FeedMarkGlyphSize, CriticalColor), FMargin(8.f, 0.f, 0.f, 0.f));
+		}
 	}
 	else
 	{
 		AddToRow(MakeHudIcon(WidgetTree, CauseGlyph, GlyphSize, CauseColor), FMargin(0.f, Overhang, 10.f, Overhang));
-		// A knock-down already says so after the name.
-		AddToRow(MakeName(Entry.bKnockdown ? Entry.Victim : FText::Format(LOCTEXT("FeedNoEliminator", "{0} was eliminated"), Entry.Victim), Entry.bVictimIsYou), FMargin(0.f));
+		// A sentence stays in ink, about the player too: the accent on all of it read as good news.
+		AddToRow(MakeName(FText::Format(Entry.bKnockdown ? LOCTEXT("FeedKnockedDown", "{0} was knocked down") : LOCTEXT("FeedNoEliminator", "{0} was eliminated"),
+			Entry.Victim), /*bYou*/ false), FMargin(0.f));
 	}
 
 	UOverlay* ShadedRow = MakeShaded(WidgetTree, Row, LineShadeReach, LineShadeOpacity);

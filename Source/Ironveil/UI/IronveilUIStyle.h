@@ -45,6 +45,11 @@ namespace IronveilUIStyle
 	/** What level 2 and level 3 gear is marked with; level 1 is plain ink. */
 	inline const FLinearColor Level2Color = FLinearColor::FromSRGBColor(FColor(110, 184, 255));
 	inline const FLinearColor Level3Color = FLinearColor::FromSRGBColor(FColor(196, 146, 255));
+	/**
+	 * A teammate's colour by their number in the team (1 to 4), the same in the squad list, on both maps and over their head.
+	 * None of them is mint, amber or red: those mean you, needs you, and danger.
+	 */
+	FLinearColor GetTeammateColor(int32 Number);
 	/** Health reads as ink; the HUD turns it to danger red when low. */
 	inline const FLinearColor HealthColor = TextColor;
 	inline const FLinearColor BackdropColor = FLinearColor::FromSRGBColor(FColor(10, 12, 12));
@@ -55,6 +60,8 @@ namespace IronveilUIStyle
 	/** What is missing from a bar on the scene: dark, so the light part still reads against sky and dry grass. */
 	inline const FLinearColor BarTrackColor = FLinearColor(0.f, 0.f, 0.f, 0.5f);
 	inline const FLinearColor ShadowColor = FLinearColor(0.003f, 0.0036f, 0.0036f, 0.7f);
+	/** The dark edge round text and icons straight on the scene: fine enough to vanish on dark ground, and all that separates a white stroke from a white wall. */
+	inline const FLinearColor HudEdgeColor = FLinearColor(0.003f, 0.0036f, 0.0036f, 0.85f);
 	/** The gradients behind the HUD's top and bottom edges, at their darkest. */
 	inline const FLinearColor ScrimColor = FLinearColor(0.f, 0.f, 0.f, 0.55f);
 
@@ -132,7 +139,20 @@ namespace IronveilUIStyle
 	/** IRONVEIL in its own letters (GameIcons.ttf), Size points tall. */
 	UTextBlock* MakeWordmark(UWidgetTree* Tree, float Size, const FLinearColor& Color = TextColor);
 
+	/** A teammate's number on a small plate in their colour, the buttons' shape. Size is the plate's; the figure is never under MinTextSize. */
+	struct FNumberBadge
+	{
+		UOverlay* Root = nullptr;
+		UImage* Plate = nullptr;
+		UTextBlock* Number = nullptr;
+	};
+	FNumberBadge MakeNumberBadge(UWidgetTree* Tree, float Size);
+	/** Number 0 leaves the plate empty. */
+	void SetNumberBadge(UImage* Plate, UTextBlock* Number, int32 Value, const FLinearColor& Color);
+
 	UBorder* MakePanel(UWidgetTree* Tree, EPanelStyle Style = EPanelStyle::Card);
+	/** Changes the brush of a border that is already on screen; UBorder::SetBrush alone may leave the old one standing there. */
+	void SetBorderBrush(UBorder* Border, const FSlateBrush& Brush);
 	/** A plain rectangle with no rounding, for bars, lines and full-screen tints. */
 	UBorder* MakeFill(UWidgetTree* Tree, const FLinearColor& Color);
 
@@ -142,14 +162,41 @@ namespace IronveilUIStyle
 	void SetButtonIcon(UButton* Button, TCHAR Icon);
 	/** Changes the words of a button MakeButton made. */
 	void SetButtonLabel(UButton* Button, const FText& Label);
+	/** Draws those words at another size, in points, for a button that carries one sign instead of a word. */
+	void SetButtonLabelSize(UButton* Button, float Points);
 	/** Sets the icon and words of a button MakeButton made together in its middle, for one that stands beside buttons without an icon. */
 	void CentreButtonContent(UButton* Button);
+	/** Gives a secondary button a dark face of its own, for one that lies straight on a picture or the scene. */
+	void SetButtonGround(UButton* Button, float Opacity);
+	/** Marks a secondary button as asking for its second tap: its line and words turn amber, so the question is not taken for the first press. */
+	void SetButtonAsking(UButton* Button, bool bAsking);
+	/**
+	 * Asks for a second tap before a secondary button throws something away: a stray tap only shows the question, in amber,
+	 * for a few seconds. One of these serves several buttons, and only the last one tapped is asking.
+	 */
+	class FSecondTap
+	{
+	public:
+		/** True on the second tap; the first one puts Question on the button. */
+		bool IsConfirmed(UButton* Button, const FText& Question);
+		/** Takes the question back and puts the button's own words in its place. */
+		void Forget();
+		/** Lets the question run out; call every frame. */
+		void Advance(float DeltaSeconds);
+
+	private:
+		TWeakObjectPtr<UButton> Asked;
+		FText OwnLabel;
+		float SecondsLeft = 0.f;
+	};
 	/** Switches a primary button MakeButton made on or off: off, its face is gone, so its dark words turn light. */
 	void SetPrimaryButtonEnabled(UButton* Button, bool bEnabled);
 
 	/** The glow behind a single line on the HUD: a toast, a line of the kill feed. */
 	inline const FVector2D LineShadeReach(70.f, 14.f);
 	inline constexpr float LineShadeOpacity = 0.5f;
+	/** Content on a flat dark plate: words that must stand crisp over a busy scene. */
+	UOverlay* MakeStrip(UWidgetTree* Tree, UWidget* Content, const FMargin& Padding, float Opacity);
 	/** Content over a soft dark glow reaching past it on every side: words that must read on sky and on dry grass alike. */
 	UOverlay* MakeShaded(UWidgetTree* Tree, UWidget* Content, const FVector2D& Reach, float Opacity);
 
@@ -161,6 +208,9 @@ namespace IronveilUIStyle
 	 */
 	UImage* MakeItemPicture(UWidgetTree* Tree);
 
+	/** The bar beside a scrolling list, and the room between the two. */
+	inline constexpr float ScrollBarWidth = 6.f;
+	inline constexpr float ScrollBarGap = 8.f;
 	/** A slim bar beside a scrolling list, there only when the list holds more than it shows. */
 	void StyleScrollBox(UScrollBox* Box);
 	void SetItemArt(UImage* Picture, UTextBlock* Glyph, const UItemDefinition* Item, const FVector2D& Box);

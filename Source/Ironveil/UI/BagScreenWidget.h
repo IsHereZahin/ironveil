@@ -26,6 +26,8 @@ struct FBagItemView
 	int32 DropStep = 1;
 	/** Use applies it now (a medkit). */
 	bool bUsable = false;
+	/** Using it now would do nothing (healing at full health): Use stands there switched off. */
+	bool bUseless = false;
 	/** For a throwable, that means making it the one in hand. */
 	bool bThrowable = false;
 	/** Its category's colour and place in the bag (IronveilItemPresentation), and a short line about it. */

@@ -315,7 +315,8 @@ void UGearStatusWidget::UpdateChip(FChip& Chip, int32 Level, float Left)
 	if (Chip.ShownLevel != Level)
 	{
 		Chip.ShownLevel = Level;
-		Chip.Icon->SetColorAndOpacity(FSlateColor(Level > 0 ? TextColor : FaintTextColor));
+		// Not worn, it steps back, but not so far that dry grass swallows it.
+		Chip.Icon->SetColorAndOpacity(FSlateColor(Level > 0 ? TextColor : TextColor.CopyWithNewOpacity(0.55f)));
 		Chip.Level->SetText(FText::AsNumber(Level));
 		Chip.Level->SetColorAndOpacity(FSlateColor(Tier));
 		Chip.Level->SetVisibility(Level > 0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);

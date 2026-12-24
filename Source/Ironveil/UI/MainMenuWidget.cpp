@@ -42,6 +42,7 @@ namespace
 	constexpr float LobbyMapTileSize = 96.f;
 	constexpr float LobbyMapCardTileSize = 144.f;
 	constexpr float LobbyWordmarkSize = 38.f;
+	const FMargin LobbyOperationsPadding(20.f, 14.f, 20.f, 20.f);
 
 	/** The dark edges under the words, as a share of the screen's width each. */
 	constexpr float LobbyEdgeShadeWidth = 0.3f;
@@ -291,7 +292,8 @@ void UMainMenuWidget::BuildLayout()
 	AddIntro(Tools, 0.05f, FVector2D(24.f, 0.f));
 
 	// Bottom left: the day's operations. Bottom right: the match, and Start under it.
-	UWidget* Operations = LobbyPassive(MakeShaded(WidgetTree, BuildDailyOperations(), FVector2D(200.f, 120.f), 0.55f));
+	// The operations stand on a plate as dark as the map's: the road's white line runs under them.
+	UWidget* Operations = LobbyPassive(MakeStrip(WidgetTree, BuildDailyOperations(), LobbyOperationsPadding, PanelColor.A));
 	AddToCanvas(Content, Operations, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(LobbyMargin, -LobbyMargin));
 	AddIntro(Operations, 0.1f, FVector2D(-24.f, 0.f));
 	UVerticalBox* Match = LobbyLayout<UVerticalBox>(WidgetTree);
@@ -364,8 +366,12 @@ UWidget* UMainMenuWidget::BuildIdentity()
 	LobbyAddColumn(Words, PlayerNameText);
 	UHorizontalBox* ExperienceRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	LobbyAddRow(ExperienceRow, LobbyBar(WidgetTree, 150.f, 3.f, static_cast<float>(Level.XPInto) / Level.XPToNext, AccentColor));
-	LobbyAddRow(ExperienceRow, MakeHudText(WidgetTree, FText::Format(LOCTEXT("Experience", "{0} / {1} XP"), FText::AsNumber(Level.XPInto), FText::AsNumber(Level.XPToNext)),
-		ETextStyle::Caption, LobbySceneTextColor), FMargin(12.f, 0.f, 0.f, 0.f));
+	// It lies on the clouds: full white, and a firmer cut than a caption's.
+	UTextBlock* ExperienceText = MakeHudText(WidgetTree, FText::Format(LOCTEXT("Experience", "{0} / {1} XP"), FText::AsNumber(Level.XPInto), FText::AsNumber(Level.XPToNext)),
+		ETextStyle::Caption, TextColor);
+	ExperienceText->SetFont(UIronveilUIResources::GetFont(EIronveilFont::NarrowSemiBold, ExperienceText->GetFont().Size));
+	ApplyHudEdge(ExperienceText);
+	LobbyAddRow(ExperienceRow, ExperienceText, FMargin(12.f, 0.f, 0.f, 0.f));
 	LobbyAddColumn(Words, ExperienceRow, FMargin(0.f, 4.f, 0.f, 0.f));
 	LobbyAddRow(Row, Words, FMargin(14.f, 0.f, 0.f, 0.f));
 	LobbyAddColumn(Column, Row, FMargin(0.f, 26.f, 0.f, 0.f));
@@ -411,8 +417,8 @@ UWidget* UMainMenuWidget::BuildDailyOperations()
 	LobbyAddRow(Header, OperationsResetText);
 	LobbyAddColumn(Column, Header);
 
-	// The same operations, counts and rewards the results pay out (IronveilRewards), from the saved profile. Each is a
-	// line of words over a thin bar the card's full width.
+	// The same operations, counts and rewards the results pay out (IronveilRewards), from the saved profile. One still to do
+	// is a line of words over a thin bar the card's full width; one that is done steps back and needs no bar.
 	const TConstArrayView<FIronveilDailyOperation> Operations = IronveilRewards::GetDailyOperations();
 	for (int32 Index = 0; Index < Operations.Num(); ++Index)
 	{
@@ -420,7 +426,7 @@ UWidget* UMainMenuWidget::BuildDailyOperations()
 		const int32 Count = FMath::Min(IronveilRewards::GetDailyCount(Profile->Daily, Operation.Metric), Operation.Goal);
 		const bool bDone = (Profile->Daily.Completed & (1 << Index)) != 0;
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		LobbyAddRow(Row, MakeHudText(WidgetTree, Operation.Title, ETextStyle::Label, bDone ? LobbySceneTextColor : TextColor), FMargin(0.f), true);
+		LobbyAddRow(Row, MakeHudText(WidgetTree, Operation.Title, ETextStyle::Label, TextColor), FMargin(0.f), true);
 		if (bDone)
 		{
 			LobbyAddRow(Row, MakeHudIcon(WidgetTree, IronveilIcons::Check, 18.f, AccentColor));
@@ -432,8 +438,15 @@ UWidget* UMainMenuWidget::BuildDailyOperations()
 				FMargin(14.f, 0.f, 0.f, 0.f));
 			LobbyAddRow(Row, MakeHudText(WidgetTree, FText::Format(LOCTEXT("MissionReward", "+{0} XP"), Operation.XP), ETextStyle::Caption), FMargin(14.f, 0.f, 0.f, 0.f));
 		}
-		LobbyAddColumn(Column, Row, FMargin(0.f, 18.f, 0.f, 7.f));
-		LobbyAddColumn(Column, LobbyBar(WidgetTree, LobbyLeftWidth, 3.f, bDone ? 1.f : static_cast<float>(Count) / Operation.Goal, bDone ? MutedTextColor : TextColor));
+		LobbyAddColumn(Column, Row, FMargin(0.f, 18.f, 0.f, bDone ? 0.f : 7.f));
+		if (bDone)
+		{
+			Row->SetRenderOpacity(0.5f);
+		}
+		else
+		{
+			LobbyAddColumn(Column, LobbyBar(WidgetTree, LobbyLeftWidth, 3.f, static_cast<float>(Count) / Operation.Goal, AccentColor));
+		}
 	}
 	return IronveilLobbyStyle::Sized(WidgetTree, Column, FVector2D(LobbyLeftWidth, 0.f));
 }
@@ -513,7 +526,7 @@ UWidget* UMainMenuWidget::BuildStart()
 	CountdownText->SetJustification(ETextJustify::Center);
 	LobbyAddRow(Countdown, IronveilLobbyStyle::Sized(WidgetTree, CountdownText, FVector2D(84.f, 0.f)), FMargin(12.f, 0.f, 0.f, 0.f));
 	UVerticalBox* CountdownWords = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	LobbyAddColumn(CountdownWords, MakeText(WidgetTree, LOCTEXT("MatchStartsIn", "Match starts in"), ETextStyle::Caption, MutedTextColor));
+	LobbyAddColumn(CountdownWords, MakeText(WidgetTree, LOCTEXT("MatchStarting", "Match starting"), ETextStyle::Caption, MutedTextColor));
 	CountdownPlayersText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
 	LobbyAddColumn(CountdownWords, CountdownPlayersText);
 	LobbyAddRow(Countdown, CountdownWords, FMargin(10.f, 0.f, 0.f, 0.f), true);
@@ -710,11 +723,11 @@ UWidget* UMainMenuWidget::BuildManual()
 			? LOCTEXT("ManualGrenadesTouch", "Hold the grenade to aim the throw. Let go to throw it.")
 			: LOCTEXT("ManualGrenadesKeys", "Hold G to aim the throw. Let go to throw it.") },
 		{ IronveilIcons::PickUp, LOCTEXT("ManualLoot", "Loot"), bTouch
-			? LOCTEXT("ManualLootTouch", "Walk over weapons, ammo, armour and medkits to pick them up.")
+			? LOCTEXT("ManualLootTouch", "Walk over loot to pick it up. Tap a weapon in the list to swap it for yours.")
 			: LOCTEXT("ManualLootKeys", "Walk over items to pick them up, or press E.") },
-		{ IronveilIcons::Backpack, LOCTEXT("ManualBag", "Bag and Map"), bTouch
-			? LOCTEXT("ManualBagTouch", "The backpack opens your bag. Tap the minimap for the full map.")
-			: LOCTEXT("ManualBagKeys", "I opens the bag, M the full map. Tab shows the scoreboard, Esc the menu.") },
+		{ IronveilIcons::Backpack, LOCTEXT("ManualBag", "Backpack and Map"), bTouch
+			? LOCTEXT("ManualBagTouch", "The backpack button shows what you carry. Tap the minimap for the full map.")
+			: LOCTEXT("ManualBagKeys", "I opens the backpack, M the full map. Tab shows the scoreboard, Esc the menu.") },
 	};
 	constexpr float ManualTileWidth = 480.f;
 	constexpr float ManualTileGap = 40.f;
@@ -1070,7 +1083,7 @@ void UMainMenuWidget::SelectMode(EIronveilTeamMode Mode)
 {
 	if (IsSearching())
 	{
-		ShowNote(LOCTEXT("SearchLockedLine", "Cancel the search to change the map or the mode"));
+		ShowNote(LOCTEXT("SearchLockedLine", "Cancel the countdown to change the map or the mode"));
 		return;
 	}
 	SelectedMode = Mode;
@@ -1081,7 +1094,7 @@ void UMainMenuWidget::OpenModeSelect()
 {
 	if (IsSearching())
 	{
-		ShowNote(LOCTEXT("SearchLockedLine", "Cancel the search to change the map or the mode"));
+		ShowNote(LOCTEXT("SearchLockedLine", "Cancel the countdown to change the map or the mode"));
 		return;
 	}
 	PendingMap = SelectedMap;
@@ -1295,7 +1308,7 @@ void UMainMenuWidget::RunTestAction(const TArray<FString>& Args)
 	}
 	else if (Action == TEXT("soon"))
 	{
-		ShowNote(LOCTEXT("TestNote", "Cancel the search to change the map or the mode"));
+		ShowNote(LOCTEXT("TestNote", "Cancel the countdown to change the map or the mode"));
 	}
 	else if (Action == TEXT("mode"))
 	{

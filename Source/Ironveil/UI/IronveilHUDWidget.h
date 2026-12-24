@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Templates/SubclassOf.h"
 #include "UI/IronveilUIMotion.h"
 #include "IronveilHUDWidget.generated.h"
 
@@ -9,6 +10,7 @@ class UBorder;
 class UCanvasPanel;
 class UCanvasPanelSlot;
 class UDeathCardWidget;
+class UHealingDefinition;
 class UImage;
 class UProgressBar;
 class UScoreboardWidget;
@@ -51,9 +53,24 @@ enum class EIronveilMateState : uint8
 struct FIronveilMateView
 {
 	FString Name;
+	/** Their place in the team, 1 up: the same number and colour on both maps and over their head. */
+	int32 Number = 0;
+	/** How far off they are, below 0 when it is not known. */
+	int32 Metres = -1;
 	EIronveilMateState State = EIronveilMateState::Up;
 	/** Health, or while down what is left of the knock health, or how far the revive is: 0 to 1. Below 0 when it is not known (too far off to be sent). */
 	float Share = -1.f;
+};
+
+/** One kind of healing item carried, for the heal button's picker. */
+struct FIronveilHealView
+{
+	TSubclassOf<UHealingDefinition> Item;
+	TCHAR Glyph = 0;
+	FText Name;
+	int32 Count = 0;
+	/** It would do something now (not at full health, nor past what it heals up to). */
+	bool bUseful = false;
 };
 
 /** Everything the in-match HUD displays. Gathered from gameplay by AIronveilHUD; the widget only renders it. */
@@ -70,9 +87,11 @@ struct FIronveilHUDViewData
 	int32 VestLevel = 0;
 	float VestLeft = 0.f;
 
-	/** Healing items carried, the one a use now would take (its glyph), and the use in progress. */
+	/** The healing item a use now would take: its glyph and how many of it are carried; the use in progress. */
 	int32 HealingItems = 0;
 	TCHAR HealGlyph = 0;
+	/** The other kinds carried, to choose from instead. */
+	TArray<FIronveilHealView> OtherHeals;
 	bool bHealing = false;
 	float HealingProgress = 0.f;
 
@@ -104,9 +123,14 @@ struct FIronveilHUDViewData
 	bool bReviving = false;
 	FText ReviveName;
 	float ReviveProgress = 0.f;
+	/** Of the revive given or received. */
+	float ReviveSecondsLeft = 0.f;
 
-	/** What Interact does here and now (revive, stop, open a loot box, swap), for the touch button's caption. */
+	/** What Interact does here and now (revive, stop, open a loot box, swap): the touch button's caption and pictogram. */
 	FText InteractCaption;
+	TCHAR InteractGlyph = 0;
+	/** It helps a teammate on the ground: amber, as they are marked everywhere else. */
+	bool bInteractHelps = false;
 
 	/** Facing something vaultable within reach: a jump now goes over or through it. */
 	bool bCanVault = false;
@@ -139,7 +163,7 @@ struct FIronveilHUDViewData
 	/** Once the local player is out: their placement (0 until known: teams are placed when the match ends) and of how many. */
 	int32 OwnPlacement = 0;
 	int32 PlacementOf = 0;
-	/** Once the local player is out: "Killed by <name> · <weapon> · N m", the spectate panel's first line. */
+	/** Once the local player is out: "Eliminated by <name> · <weapon> · N m", under the compass once the death card has gone. */
 	FText KilledByLine;
 
 	/** The rest of the team in a team mode, in the panel's order; empty in a free-for-all. */
@@ -183,15 +207,12 @@ struct FIronveilHUDViewData
 	float SpectatedKnockNormalized = 0.f;
 	/** The weapon in their hands (anyone can see it). */
 	FText SpectatedWeapon;
-	/** Armour worn, as anyone can see it on the body (its exact state is the team's business). */
-	bool bSpectatedArmored = false;
 	/** Teammates only, from the server's team status: their weapon's ammo and what they carry. */
 	bool bSpectatedTeamDetail = false;
 	int32 SpectatedMagazineAmmo = 0;
 	int32 SpectatedReserveAmmo = 0;
 	int32 SpectatedHealingItems = 0;
 	int32 SpectatedThrowables = 0;
-	int32 SpectatedBagLevel = 0;
 };
 
 /** What a hit took from the health bar: it stays a moment, then drains down to the real value. Healing moves it up at once. */
@@ -213,7 +234,7 @@ struct FIronveilFeedEntry
 	FText Eliminator;
 	FText Victim;
 	bool bHeadshot = false;
-	/** Down, not out: Victim says so. */
+	/** Down, not out: the line says so. */
 	bool bKnockdown = false;
 	/** The local player's own name is drawn in the accent colour. */
 	bool bEliminatorIsYou = false;
@@ -234,6 +255,9 @@ class IRONVEIL_API UIronveilHUDWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	/** How far down from the top edge the HUD's shade reaches, in layout units; the names over teammates' heads keep out of it. */
+	static constexpr float TopShadeHeight = 180.f;
+
 	void Refresh(const FIronveilHUDViewData& Data, float DeltaSeconds);
 
 	void ShowHitMarker(bool bKilled, bool bHeadshot);
@@ -241,7 +265,7 @@ public:
 	void ShowDamageNumber(const FVector& WorldLocation, float Amount, bool bHeadshot, bool bKilled);
 	void ShowDamageTaken();
 	void AddFeedEntry(const FIronveilFeedEntry& Entry);
-	/** The centre callout for the player's own kills and knock-downs: an icon, what happened, a headline and what it earned (or nothing). */
+	/** The centre callout for the player's own kills and knock-downs: an icon, what happened, a headline and what it earned ("60 XP", or nothing). */
 	void ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, const FText& Headline, const FLinearColor& Color, const FText& Reward = FText::GetEmpty());
 	/** The death summary under the compass; it takes the place of the centre callout for the player's own death. */
 	void ShowDeathCard(const FIronveilDeathCardView& View);
@@ -250,6 +274,13 @@ public:
 	 * so a kill's name and the loot it dropped both stay readable.
 	 */
 	void KeepCalloutLeftOf(TOptional<float> AbsoluteX);
+
+	/** A callout or the death card stands under the compass now, where the map marker's distance would be. */
+	bool IsCalloutShowing() const;
+
+	/** The strip along the bottom while spectating; the touch arrows stand at its ends. Low enough to leave the watched player's legs in sight. */
+	static const FVector2D SpectateStripSize;
+	static constexpr float SpectateStripInset = 24.f;
 
 	/** The in-match scoreboard, over the middle of the screen. */
 	void SetScoreboardVisible(bool bVisible);
@@ -387,12 +418,15 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UVerticalBox> EliminationFeed;
 
-	/** The team under the match line: a state, a name and a health bar each. */
+	/** The team under the match line: a number, a name, how far off and a health bar each, and a mark on who is down or out. */
 	struct FSquadRow
 	{
 		TWeakObjectPtr<UWidget> Row;
-		TWeakObjectPtr<UTextBlock> Icon;
+		TWeakObjectPtr<UImage> Plate;
+		TWeakObjectPtr<UTextBlock> Number;
+		TWeakObjectPtr<UTextBlock> StateIcon;
 		TWeakObjectPtr<UTextBlock> Name;
+		TWeakObjectPtr<UTextBlock> Metres;
 		TWeakObjectPtr<UProgressBar> Bar;
 	};
 	TArray<FSquadRow> SquadRows;
@@ -474,7 +508,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> CenterStripe;
 
-	/** "+60 XP" under the line. */
+	/** "+60 XP" under the line: only the plus has the accent's colour. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> CenterRewardRow;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CenterReward;
 
@@ -487,7 +524,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UDeathCardWidget> DeathCard;
 
-	/** The spectate panel's first line, how the player was eliminated; collapsed until they have been. */
+	/** How the player was eliminated, in a line under the compass while they watch the rest of the match. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> InspectKilledByRow;
 
@@ -552,9 +589,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StatusTitle;
 
-	/** The knock health left, running down beside the title. */
+	/** The knock health left, running down beside the title behind its heart, or the seconds left of a revive. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StatusNumber;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> StatusHeart;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> StatusBar;
@@ -562,7 +602,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StatusCaption;
 
-	// The inspection panel (spectating): who, where in the list, their state and what may be shown of them.
+	// The spectator's strip: who, where in the list, their state and what may be shown of them.
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> InspectTag;
 
@@ -575,8 +615,18 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> InspectHealthText;
 
+	/** What the watched player has, each behind its icon: a teammate's rounds, healing items and throwables, anyone else's eliminations. */
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> InspectTeamText;
+	TObjectPtr<UTextBlock> InspectAmmoText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectHealsText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectThrowsText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> InspectKillsText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> InspectBody;

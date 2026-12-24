@@ -292,12 +292,14 @@ namespace
 		}
 		case EIronveilUITexture::RedDot:
 		{
-			// A hot centre, the dot, a thin dark ring that parts it from red leaves and brick, and its glow.
-			const FVector3f Red(1.f, 0.19f, 0.15f);
-			const FTexel Glow = Tinted(Red, 0.75f * FMath::Square(FMath::Clamp(1.f - Distance, 0.f, 1.f)));
-			const FTexel Ring = Tinted(Ink, 0.6f * Coverage(Distance - 0.42f, Edge * 1.5f));
+			// A core burnt almost white, for autumn leaves are as red and orange as the light round it; then the red itself and
+			// two units of its glow, on a breath of shade that parts it from pale ground.
+			const FVector3f Red(1.f, 0.12f, 0.08f);
+			const FTexel Shade = Tinted(Ink, 0.4f * (1.f - FMath::SmoothStep(0.44f, 0.72f, Distance)));
+			const FTexel Glow = Tinted(Red, 0.8f * (1.f - FMath::SmoothStep(0.3f, 0.48f, Distance)));
 			const FTexel Dot = Tinted(Red, Coverage(Distance - 0.3f, Edge));
-			return Over(Tinted(FVector3f(1.f, 0.62f, 0.52f), 0.8f * Coverage(Distance - 0.1f, 0.2f)), Over(Dot, Over(Ring, Glow)));
+			const FTexel Core = Tinted(FVector3f(1.f, 0.93f, 0.86f), 1.f - FMath::SmoothStep(0.12f, 0.24f, Distance));
+			return Over(Core, Over(Dot, Over(Glow, Shade)));
 		}
 		case EIronveilUITexture::RedDotSight:
 			return EvaluateSight(U, V);

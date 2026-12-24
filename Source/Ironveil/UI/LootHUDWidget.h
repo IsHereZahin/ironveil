@@ -85,7 +85,8 @@ public:
  * battle royales: they lie there as themselves, and walking up to them brings
  *  - the list of what is within reach to take by hand: the item's pictogram, its name and count, a line on what it is
  *    good for and an arrow when it is an upgrade (tap the row; on PC Interact takes the marked one). Three show at a
- *    time; on a phone a drag scrolls to the rest, and "+4 more" makes the list taller;
+ *    time, and half of the next when there are more; on a phone a drag scrolls to the rest, and "+4 more" makes the
+ *    list taller;
  *  - pickup notices that slide in at the side and fade.
  * Code-built; it only draws the view it is given and reports which row was tapped.
  */
@@ -130,9 +131,9 @@ private:
 	struct FRowWidgets
 	{
 		TWeakObjectPtr<UButton> Button;
-		/** Everything on the row's ground, which fades alone for an item of no use. */
-		TWeakObjectPtr<UWidget> Content;
-		TWeakObjectPtr<UBorder> Edge;
+		/** The picture on its line, which fades for an item of no use. */
+		TWeakObjectPtr<UWidget> Tile;
+		TWeakObjectPtr<UBorder> Ground;
 		TWeakObjectPtr<UImage> Picture;
 		TWeakObjectPtr<UTextBlock> Glyph;
 		TWeakObjectPtr<UTextBlock> Name;
@@ -140,6 +141,8 @@ private:
 		TWeakObjectPtr<UTextBlock> Detail;
 		TWeakObjectPtr<UWidget> Upgrade;
 		TWeakObjectPtr<UTextBlock> Action;
+		/** The row wears the darker ground of an item of no use. */
+		bool bUseless = false;
 	};
 	/** As many as the list has held so far. */
 	TArray<FRowWidgets> Rows;

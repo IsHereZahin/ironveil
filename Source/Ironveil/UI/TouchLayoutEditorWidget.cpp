@@ -10,9 +10,12 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Core/IronveilSettings.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/TouchHUDWidget.h"
+#include "World/IronveilMapInfo.h"
 
 #define LOCTEXT_NAMESPACE "IronveilTouchLayoutEditor"
 
@@ -26,8 +29,20 @@ namespace IronveilLayoutEditorDetail
 	/** Two controls may touch; further in than this and a finger hits the wrong one. */
 	constexpr float OverlapSlack = 6.f;
 	constexpr float ActionWidth = 170.f;
-	/** How long Reset waits for its second tap. */
-	constexpr float ResetConfirmSeconds = 3.f;
+	/** Between a control's edge and its name, and the height a name needs. */
+	constexpr float NameGap = 8.f;
+	constexpr float NameRoom = 44.f;
+
+	/** The map being played, or in the lobby the first one offered: the minimap's own ground, so its box reads as the minimap. */
+	UTexture2D* FindMapPicture(const UWorld* World)
+	{
+		if (const AIronveilMapInfo* Info = AIronveilMapInfo::Find(World))
+		{
+			return Info->MapTexture;
+		}
+		const TArray<FIronveilPlayableMap>& Maps = GetDefault<UIronveilSettings>()->PlayableMaps;
+		return Maps.IsEmpty() ? nullptr : Cast<UTexture2D>(Maps[0].Picture.TryLoad());
+	}
 }
 
 UTouchLayoutEditorWidget* UTouchLayoutEditorWidget::Open(APlayerController* Player, bool bWithLeftFire)
@@ -66,7 +81,7 @@ void UTouchLayoutEditorWidget::BuildLayout()
 	AddFullScreen(Root, Ground);
 	Ground->SetVisibility(ESlateVisibility::Visible);
 	Area = AddSafeCanvas(WidgetTree, Root);
-	IronveilTouchControls::AddFixedOutlines(WidgetTree, Area);
+	IronveilTouchControls::AddFixedOutlines(WidgetTree, Area, FindMapPicture(GetWorld()));
 
 	WantedAnchors.SetNum(SpotCount);
 	ShownAnchors.SetNum(SpotCount);
@@ -74,6 +89,9 @@ void UTouchLayoutEditorWidget::BuildLayout()
 	{
 		AddControl(static_cast<EIronveilTouchSpot>(Index));
 	}
+	ChosenName = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, AccentColor);
+	ChosenName->SetVisibility(ESlateVisibility::Collapsed);
+	AddToCanvas(Area, ChosenName, FAnchors(0.5f), FVector2D(0.5f, 1.f), FVector2D::ZeroVector)->SetZOrder(WordsLayer - 1);
 
 	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	const auto AddLine = [Words](UWidget* Child, float TopPadding)
@@ -82,7 +100,7 @@ void UTouchLayoutEditorWidget::BuildLayout()
 		LineSlot->SetHorizontalAlignment(HAlign_Center);
 		LineSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
 	};
-	AddLine(MakeText(WidgetTree, LOCTEXT("LayoutTitle", "Control Layout"), ETextStyle::Title), 0.f);
+	AddLine(MakeText(WidgetTree, LOCTEXT("LayoutTitle", "Button Layout"), ETextStyle::Title), 0.f);
 	HintText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
 	AddLine(HintText, 6.f);
 	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
@@ -98,8 +116,14 @@ void UTouchLayoutEditorWidget::AddControl(EIronveilTouchSpot Spot)
 {
 	const IronveilTouchControls::FSpot Info = IronveilTouchControls::GetSpot(Spot);
 	UTouchButtonWidget* Control = WidgetTree->ConstructWidget<UTouchButtonWidget>(UTouchButtonWidget::StaticClass());
-	Control->Setup(Info.Icon, Info.Diameter);
-	if (Info.Icon == 0)
+	// Zoom shows the magnification in a match, not a pictogram, so it does here.
+	const bool bZoom = Spot == EIronveilTouchSpot::Zoom;
+	Control->Setup(bZoom ? 0 : Info.Icon, Info.Diameter);
+	if (bZoom)
+	{
+		Control->SetLabel(FText::Format(LOCTEXT("LayoutZoom", "{0}×"), 4));
+	}
+	else if (Info.Icon == 0)
 	{
 		Control->SetLabel(LOCTEXT("LayoutStick", "Move"));
 	}
@@ -107,7 +131,11 @@ void UTouchLayoutEditorWidget::AddControl(EIronveilTouchSpot Spot)
 	Control->OnDragged = [this, Spot](const FVector2D& Delta) { Drag(Spot, Delta); };
 	Control->OnPressChanged = [this, Spot](bool bPressed)
 	{
-		if (!bPressed)
+		if (bPressed)
+		{
+			Choose(Spot);
+		}
+		else
 		{
 			Drop(Spot);
 		}
@@ -132,7 +160,40 @@ void UTouchLayoutEditorWidget::ShowSpots()
 			ControlSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
 		}
 	}
+	PlaceName();
 	ShowOverlaps();
+}
+
+void UTouchLayoutEditorWidget::Choose(EIronveilTouchSpot Spot)
+{
+	Chosen = Spot;
+	for (int32 Index = 0; Index < Controls.Num(); ++Index)
+	{
+		Controls[Index]->SetToggled(Index == static_cast<int32>(Spot));
+	}
+	const bool bNamed = Spot != EIronveilTouchSpot::Count;
+	IronveilUIStyle::SetTextIfNew(ChosenName, IronveilTouchControls::GetSpotName(Spot));
+	ChosenName->SetVisibility(bNamed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	PlaceName();
+}
+
+void UTouchLayoutEditorWidget::PlaceName()
+{
+	using namespace IronveilLayoutEditorDetail;
+
+	UCanvasPanelSlot* NameSlot = Cast<UCanvasPanelSlot>(ChosenName->Slot);
+	const int32 Index = static_cast<int32>(Chosen);
+	if (!NameSlot || !ShownAnchors.IsValidIndex(Index))
+	{
+		return;
+	}
+	const FVector2D Anchor = ShownAnchors[Index];
+	const double Radius = 0.5 * IronveilTouchControls::GetSpot(Chosen).Diameter * UIronveilInterfaceSettings::Get().ControlSize;
+	const double AreaHeight = Area->GetCachedGeometry().GetLocalSize().Y;
+	const bool bUnder = Anchor.Y * AreaHeight < Radius + NameGap + NameRoom;
+	NameSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
+	NameSlot->SetAlignment(FVector2D(0.5f, bUnder ? 0.f : 1.f));
+	NameSlot->SetPosition(FVector2D(0.0, (Radius + NameGap) * (bUnder ? 1.0 : -1.0)));
 }
 
 void UTouchLayoutEditorWidget::Drag(EIronveilTouchSpot Spot, const FVector2D& Delta)
@@ -155,6 +216,7 @@ void UTouchLayoutEditorWidget::Drag(EIronveilTouchSpot Spot, const FVector2D& De
 	{
 		ControlSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
 	}
+	PlaceName();
 	ShowOverlaps();
 }
 
@@ -212,10 +274,7 @@ void UTouchLayoutEditorWidget::NativeTick(const FGeometry& MyGeometry, float InD
 
 	IronveilUIStyle::UpdatePressFeedback(ResetButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(DoneButton, InDeltaTime);
-	if (ResetConfirmLeft > 0.f && (ResetConfirmLeft -= InDeltaTime) <= 0.f)
-	{
-		ForgetResetConfirm();
-	}
+	ResetTap.Advance(InDeltaTime);
 	// The area's size, which the check needs, is only known once the screen has been laid out.
 	ShowOverlaps();
 }
@@ -240,25 +299,17 @@ FReply UTouchLayoutEditorWidget::NativeOnMouseButtonDown(const FGeometry& InGeom
 	return FReply::Handled();
 }
 
-void UTouchLayoutEditorWidget::ForgetResetConfirm()
-{
-	ResetConfirmLeft = 0.f;
-	IronveilUIStyle::SetButtonLabel(ResetButton, LOCTEXT("LayoutReset", "Reset"));
-}
-
 void UTouchLayoutEditorWidget::HandleResetClicked()
 {
 	// A whole layout is gone with it, so it is asked for twice, as in the settings.
-	if (ResetConfirmLeft <= 0.f)
+	if (!ResetTap.IsConfirmed(ResetButton, LOCTEXT("LayoutResetConfirm", "Confirm reset")))
 	{
-		ResetConfirmLeft = IronveilLayoutEditorDetail::ResetConfirmSeconds;
-		IronveilUIStyle::SetButtonLabel(ResetButton, LOCTEXT("LayoutResetConfirm", "Confirm reset"));
 		return;
 	}
-	ForgetResetConfirm();
 	FIronveilInterfaceChoices Settings = UIronveilInterfaceSettings::Get();
 	Settings.ControlSpots.Reset();
 	UIronveilInterfaceSettings::Set(Settings, GetWorld());
+	Choose(EIronveilTouchSpot::Count);
 	ShowSpots();
 }
 

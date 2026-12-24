@@ -56,7 +56,6 @@ namespace IronveilSettingsDetail
 	constexpr float TabPadding = 12.f;
 	/** A drag along a slider is one save, not sixty a second. */
 	constexpr float InterfaceSaveDelay = 0.6f;
-	constexpr float ResetConfirmSeconds = 3.f;
 
 	FText FormatMultiplier(float Value)
 	{
@@ -286,7 +285,7 @@ void USettingsPanelWidget::ShowSwitch(int32 Index, bool bOn)
 		SwitchSlide[Index] = bOn ? 1.f : 0.f;
 	}
 	// On is a filled mint track with the knob at its far end, off an empty one: told apart by shape as well as colour.
-	SwitchTracks[Index]->SetBrush(bOn ? MakeRoundedBrush(AccentColor, SmallCornerRadius) : MakeFrameBrush(TextColor));
+	SetBorderBrush(SwitchTracks[Index], bOn ? MakeRoundedBrush(AccentColor, SmallCornerRadius) : MakeFrameBrush(TextColor));
 	SwitchKnobs[Index]->SetBrushColor(bOn ? OnAccentColor : MutedTextColor);
 }
 
@@ -410,6 +409,7 @@ UWidget* USettingsPanelWidget::BuildControlsPage()
 		ReportChange();
 	}));
 	UButton* Edit = MakeButton(WidgetTree, LOCTEXT("EditLayout", "Edit"), EButtonStyle::Secondary, IronveilIcons::Layout, 120.f);
+	CentreButtonContent(Edit);
 	AllButtons.Add(Edit);
 	ClickRelays.Add(ULobbyClickRelay::Bind(this, Edit, [this] { OpenLayoutEditor(); }));
 	TouchRows.Add(BuildRow(LOCTEXT("ControlLayout", "Button layout"), AtEnd(WidgetTree, Edit)));
@@ -485,6 +485,13 @@ UWidget* USettingsPanelWidget::BuildPicturePage()
 	VolumeSlider = Slider;
 	VolumeValueText = MakeValueText();
 	Rows.Add(BuildRow(LOCTEXT("Volume", "Sound volume"), Body, VolumeValueText));
+
+	UButton* Readout = nullptr;
+	Rows.Add(BuildSwitchRow(LOCTEXT("PerformanceReadout", "Performance readout"), Readout, ReadoutSwitch));
+	ClickRelays.Add(ULobbyClickRelay::Bind(this, Readout, [this]
+	{
+		ChangeInterface([](FIronveilInterfaceChoices& Settings) { Settings.bPerformanceReadout = !Settings.bPerformanceReadout; });
+	}));
 	return MakePage(WidgetTree, Rows);
 }
 
@@ -492,7 +499,7 @@ void USettingsPanelWidget::ShowPage(EPage Page)
 {
 	using namespace IronveilUIStyle;
 
-	ForgetResetConfirm();
+	ResetTap.Forget();
 	ShownPage = Page;
 	const int32 Shown = static_cast<int32>(Page);
 	Pages->SetActiveWidgetIndex(Shown);
@@ -522,7 +529,7 @@ void USettingsPanelWidget::OpenLayoutEditor()
 
 void USettingsPanelWidget::Leave()
 {
-	ForgetResetConfirm();
+	ResetTap.Forget();
 	SaveInterface();
 	if (LayoutEditor)
 	{
@@ -590,6 +597,7 @@ void USettingsPanelWidget::ShowValues()
 	OpacityValueText->SetText(FText::AsPercent(Interface.ControlOpacity));
 	VolumeValueText->SetText(FText::AsPercent(Interface.Volume));
 	ShowSwitch(LeftFireSwitch, Current.bLeftFireButton);
+	ShowSwitch(ReadoutSwitch, Interface.bPerformanceReadout);
 	for (int32 Index = 0; Index < LootButtons.Num(); ++Index)
 	{
 		// With pickup by walking off, the other choices have nothing to decide: they show off (their choice is kept).
@@ -688,22 +696,13 @@ void USettingsPanelWidget::HandleVolumeChanged(float Value)
 	}
 }
 
-void USettingsPanelWidget::ForgetResetConfirm()
-{
-	ResetConfirmLeft = 0.f;
-	IronveilUIStyle::SetButtonLabel(ResetButton, LOCTEXT("Reset", "Reset"));
-}
-
 void USettingsPanelWidget::HandleResetClicked()
 {
 	// A layout takes minutes to arrange and one stray tap would undo it, so the button asks once.
-	if (ResetConfirmLeft <= 0.f)
+	if (!ResetTap.IsConfirmed(ResetButton, LOCTEXT("ResetConfirm", "Confirm reset")))
 	{
-		ResetConfirmLeft = IronveilSettingsDetail::ResetConfirmSeconds;
-		IronveilUIStyle::SetButtonLabel(ResetButton, LOCTEXT("ResetConfirm", "Confirm reset"));
 		return;
 	}
-	ForgetResetConfirm();
 	// The page being looked at, not the others: nobody expects their layout gone after resetting the volume.
 	const FIronveilControlSettings Defaults;
 	switch (ShownPage)
@@ -733,6 +732,7 @@ void USettingsPanelWidget::HandleResetClicked()
 			Settings.Resolution = Shipped.Resolution;
 			Settings.FrameRate = Shipped.FrameRate;
 			Settings.Volume = Shipped.Volume;
+			Settings.bPerformanceReadout = Shipped.bPerformanceReadout;
 		});
 		break;
 	}
@@ -764,10 +764,7 @@ void USettingsPanelWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 		Slide = FMath::FInterpTo(FMath::Max(Slide, 0.f), SwitchOn[Index] ? 1.f : 0.f, InDeltaTime, IronveilSettingsDetail::SwitchSlideSpeed);
 		SwitchKnobs[Index]->SetRenderTranslation(FVector2D(Slide * IronveilSettingsDetail::SwitchTravel, 0.f));
 	}
-	if (ResetConfirmLeft > 0.f && (ResetConfirmLeft -= InDeltaTime) <= 0.f)
-	{
-		ForgetResetConfirm();
-	}
+	ResetTap.Advance(InDeltaTime);
 	if (SaveDelay >= 0.f && (SaveDelay -= InDeltaTime) <= 0.f)
 	{
 		SaveDelay = 0.f;

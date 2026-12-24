@@ -13,6 +13,7 @@ class UCanvasPanel;
 class UImage;
 class UProgressBar;
 class UTextBlock;
+class UTexture2D;
 class UWidget;
 class UWidgetTree;
 enum class EIronveilTouchAction : uint8;
@@ -33,10 +34,12 @@ namespace IronveilTouchControls
 		TCHAR Icon = 0;
 	};
 	FSpot GetSpot(EIronveilTouchSpot Spot);
+	/** Its name for the layout editor: "Reload". */
+	FText GetSpotName(EIronveilTouchSpot Spot);
 	/** The spot's place in Settings: where the player put it, or its own. */
 	FVector2D GetSpotAnchor(const FIronveilInterfaceChoices& Settings, EIronveilTouchSpot Spot);
-	/** Outlines of what cannot be moved (minimap and system buttons, health, weapons), for the layout editor. */
-	void AddFixedOutlines(UWidgetTree* Tree, UCanvasPanel* Canvas);
+	/** What cannot be moved (minimap and system buttons, health, weapons), for the layout editor. MapPicture may be null. */
+	void AddFixedOutlines(UWidgetTree* Tree, UCanvasPanel* Canvas, UTexture2D* MapPicture);
 }
 
 /**
@@ -98,6 +101,8 @@ public:
 	void SetBare();
 	/** The layout editor's mark on a control that stands in another's way. */
 	void SetWarning(bool bInWarning);
+	/** The icon's own colour while the button is neither on nor warning: amber for helping a teammate on the ground. */
+	void SetIconColor(const FLinearColor& Color);
 	virtual void SetSizeFactor(float Factor) override;
 
 	TFunction<void(bool /*bPressed*/)> OnPressChanged;
@@ -150,6 +155,7 @@ private:
 	bool bPrimary = false;
 	bool bBare = false;
 	bool bWarning = false;
+	TOptional<FLinearColor> IconColor;
 };
 
 /**
@@ -288,8 +294,8 @@ private:
  * The touch screen's controls: the move stick on the left with the backpack below it; a large fire button (drag it to aim while shooting) with
  * sprint, scope and jump in a column at the right edge and crouch and prone along the bottom; the medkit, grenade and
  * reload beside the fire button; health and the weapon cards along the bottom, either side of the player's own figure; and buttons that appear only
- * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Everything goes
- * through AIronveilPlayerController's touch API.
+ * when useful (zoom while scoped, the medkit while carrying one, pick up beside a weapon to swap for). Holding the medkit
+ * offers the other healing items carried. Everything goes through AIronveilPlayerController's touch API.
  */
 UCLASS()
 class IRONVEIL_API UTouchHUDWidget : public UUserWidget
@@ -301,6 +307,8 @@ public:
 	void Refresh(const FIronveilHUDViewData& Data);
 	/** A minimap in the top right corner: the settings, scoreboard and menu buttons move into a column beside it, and a tap on it opens the full map. */
 	void SetMinimapShown(bool bShown);
+	/** Where the left fire button stands, as shares of the screen's width and height; nothing while it is not shown. */
+	TOptional<FBox2D> GetLeftFireBox() const;
 	/** Lets go of every control (a menu is opening). */
 	void ReleaseAll();
 #if !UE_BUILD_SHIPPING
@@ -310,6 +318,8 @@ public:
 
 	/** The gear button; AIronveilHUD opens the settings. */
 	TFunction<void()> OnSettingsRequested;
+	/** One of the other healing items was picked after holding the heal button; AIronveilHUD uses it in place of any other. */
+	TFunction<void(TSubclassOf<UHealingDefinition> /*Item*/)> OnHealChosen;
 	/** Leave Match, shown while the player is out of a match still running; AIronveilHUD decides what leaving shows. */
 	TFunction<void()> OnLeaveRequested;
 
@@ -320,10 +330,17 @@ private:
 	void BuildLayout();
 	void BuildWeaponBar(UCanvasPanel* Canvas);
 	void UpdateVitals(const FIronveilHUDViewData& Data);
+	void BuildHealPicker(UCanvasPanel* Canvas);
+	/** Opens the picker once the heal button has been held long enough, keeps it beside the button and lets it go again. */
+	void UpdateHealPicker(const FIronveilHUDViewData& Data, float DeltaSeconds);
+	void PlaceHealPicker();
+	void ChooseHeal(int32 Index);
 	UTouchButtonWidget* AddButton(UCanvasPanel* Canvas, TCHAR Icon, const FVector2D& Anchor, float Diameter, bool bWithCaption = false);
 	UTouchButtonWidget* AddButton(UCanvasPanel* Canvas, EIronveilTouchSpot Spot, bool bWithCaption = false);
 	/** Lays the controls out as the player set them (UIronveilInterfaceSettings): place, size, opacity. */
 	void ApplyInterfaceSettings();
+	/** Where the weapon's card starts while aiming, from the middle of the screen: clear of the sights, and of the reload button wherever that is. */
+	float GetAimingBarLeft() const;
 	/** A button that sends one touch action; the fire buttons also aim while held. */
 	void BindAction(UTouchButtonWidget* Button, EIronveilTouchAction Action, bool bAimsWhileHeld = false);
 	AIronveilPlayerController* GetIronveilController() const;
@@ -368,6 +385,20 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> HealButton;
+
+	/** The other healing items carried, in a row beside the heal button while it is open. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> HealPicker;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTouchButtonWidget>> HealChoices;
+
+	/** What HealChoices offer now, in their order. */
+	TArray<FIronveilHealView> OfferedHeals;
+	/** How long the heal button has been down; below 0 once this press has opened or closed the picker. */
+	float HealHeldSeconds = 0.f;
+	/** The picker closes by itself after this much longer; 0 while it is closed. */
+	float HealPickerLeft = 0.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> PickUpButton;

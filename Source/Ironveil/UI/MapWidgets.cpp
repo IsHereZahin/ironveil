@@ -36,20 +36,48 @@ namespace
 	constexpr float MinimapLargestShare = 0.6f;
 	/** The pictures are bright daylight; dimmed, the arrow, the names and the grid stand out on them. */
 	const FLinearColor MinimapTint(0.6f, 0.56f, 0.57f);
-	const FLinearColor FullMapTint(0.46f, 0.43f, 0.44f);
+	const FLinearColor FullMapTint(0.5f, 0.47f, 0.48f);
+	/** The country beyond the map's edge: there to see, plainly not to go to. */
+	const FLinearColor WideMapTint(0.17f, 0.165f, 0.175f);
 	/** The player's arrow stays this far inside the minimap's edge. */
 	constexpr float MinimapArrowInset = 12.f;
 	const FLinearColor MapFrameColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.4f);
-	constexpr float FullMapSize = 940.f;
+	/** The map's side in the full map's own units, in which its names are laid out: about the size it opens at. */
+	constexpr float FullMapSize = 990.f;
+	/** Room left over and under the whole map when it is fully zoomed out. */
+	constexpr float FullMapMargin = 45.f;
+	/** Zoomed in, the map's sides can be pulled in this far, out from under the panels and buttons. */
+	const FVector2D FullMapPull(440.f, 60.f);
+	constexpr float FullMapLargestZoom = 3.5f;
+	constexpr float ZoomButtonStep = 1.5f;
+	constexpr float ZoomWheelStep = 1.2f;
+	/** A finger that has gone no further than this has tapped; further, it drags the map. */
+	constexpr float TapSlop = 16.f;
 	constexpr int32 GridCells = 8;
 	constexpr float LegendMarkWidth = 40.f;
+	constexpr float MapPanelOpacity = 1.f;
 	const FLinearColor GridLineColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.14f);
+	/** The dark plate under each of the grid's letters and numbers, and how far in from the map's edge it stands. */
+	constexpr float GridPlateSize = 30.f;
+	constexpr float GridPlateInset = 5.f;
+	/** The buttons lie straight on the picture, which is as light as their words in places. */
+	constexpr float MapButtonGround = 0.62f;
+	constexpr float MapZoomSignSize = 32.f;
+	constexpr float GridPlateOpacity = 0.6f;
 	constexpr int32 MaxTeammateDots = 8;
-	/** The player's own marker: amber, apart from the arrow's green and the team's blue. */
+	constexpr float MinimapBadgeSize = 24.f;
+	constexpr float FullMapBadgeSize = 28.f;
+	/** The player's own marker: amber, apart from the arrow's green and the teammates' colours. */
 	const FLinearColor MarkerColor = IronveilUIStyle::CriticalColor;
 	constexpr float MinimapPinSize = 26.f;
-	/** The N at the top of the minimap: a marker held at that edge stands under it. */
-	constexpr float MinimapNorthHeight = 42.f;
+	/** A pin whose foot is nearer the top than this would be cut off by it. */
+	constexpr double MinimapPinHeight = 34.0;
+	/** The pointer towards a marker off the minimap, and how far in from the border its middle is. */
+	constexpr float MinimapPointerSize = 28.f;
+	constexpr double MinimapPointerInset = 17.0;
+	const FVector2D MinimapPointerShape(0.66, 1.2);
+	/** The N gives way to a pointer standing in its place. */
+	constexpr double MinimapNorthHalfWidth = 26.0;
 	constexpr float FullMapPinSize = 40.f;
 	/** The pin's tip is its foot; the glyph's square has this share of room under it. */
 	constexpr float PinFoot = 0.94f;
@@ -86,7 +114,7 @@ namespace
 
 	/** Room kept round each place name, and between the names and the frame (clear of the grid's letters and numbers). */
 	constexpr float LabelPadding = 4.f;
-	constexpr float LabelFrameMargin = 30.f;
+	constexpr float LabelFrameMargin = 42.f;
 
 	/** A label's drawn size in layout units, from the font itself. */
 	FVector2D MeasureMapLabel(const FString& Words, const FSlateFontInfo& Font)
@@ -148,11 +176,20 @@ namespace
 		return Pin;
 	}
 
-	UWidget* MakeMapDot(UWidgetTree* Tree, float Size, const FLinearColor& Color)
+	/** One of the grid's letters or numbers on its plate, placed later. */
+	UWidget* AddGridMark(UWidgetTree* Tree, UCanvasPanel* Canvas, const FText& Words, const FVector2D& Alignment)
 	{
-		UImage* Dot = IronveilUIStyle::MakeImage(Tree, EIronveilUITexture::SoftDisc, FVector2D(Size), Color);
-		Dot->SetVisibility(ESlateVisibility::Collapsed);
-		return Dot;
+		UBorder* Plate = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Plate->SetBrush(IronveilUIStyle::MakeRoundedBrush(IronveilUIStyle::BackdropColor.CopyWithNewOpacity(GridPlateOpacity), IronveilUIStyle::SmallCornerRadius));
+		Plate->SetPadding(FMargin(0.f));
+		Plate->SetHorizontalAlignment(HAlign_Center);
+		Plate->SetVerticalAlignment(VAlign_Center);
+		Plate->SetContent(IronveilUIStyle::MakeText(Tree, Words, IronveilUIStyle::ETextStyle::Caption, IronveilUIStyle::TextColor));
+		UWidget* Mark = MapSized(Tree, Plate, FVector2D(GridPlateSize));
+		UCanvasPanelSlot* MarkSlot = Canvas->AddChildToCanvas(Mark);
+		MarkSlot->SetAutoSize(true);
+		MarkSlot->SetAlignment(Alignment);
+		return Mark;
 	}
 }
 
@@ -272,7 +309,7 @@ public:
 			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, PinWords, PinFont, PinSize, X - Across * 0.5f + PinSize.X * 0.5f, MarkerTop - 1.f, Ink);
 			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, MarkerWords, MarkFont, MarkerSize, X + Across * 0.5f - MarkerSize.X * 0.5f, MarkerTop, Ink);
 		}
-		return LayerId + 2;
+		return LayerId + 3;
 	}
 
 private:
@@ -288,7 +325,10 @@ private:
 	static constexpr float MarkFontSize = 18.f;
 	static constexpr float BearingFontSize = 23.f;
 	static constexpr float PinFontSize = 20.f;
-	static constexpr float MarkerTop = 42.f;
+	/** Clear of the headings above it. */
+	static constexpr float MarkerTop = 70.f;
+	static constexpr float ShadowDrop = 2.f;
+	static inline const FLinearColor EdgeColor = FLinearColor(0.003f, 0.0036f, 0.0036f, 0.85f);
 
 	struct FMark
 	{
@@ -300,7 +340,7 @@ private:
 	{
 		Font.Size = Size;
 		Font.OutlineSettings.OutlineSize = 1;
-		Font.OutlineSettings.OutlineColor = IronveilUIStyle::ShadowColor;
+		Font.OutlineSettings.OutlineColor = EdgeColor;
 		return Font;
 	}
 
@@ -311,9 +351,12 @@ private:
 
 	static void PaintWords(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, const FString& Words, FSlateFontInfo Font, const FVector2D& Size, float CenterX, float Top, const FLinearColor& Color)
 	{
-		// The edge fades with the letters.
+		// The edge fades with the letters, and so does the shadow under them that keeps them legible over a white cloud.
 		Font.OutlineSettings.OutlineColor.A *= Color.A;
-		FSlateDrawElement::MakeText(Out, Layer, Geometry.ToPaintGeometry(FVector2f(Size), FSlateLayoutTransform(FVector2f(CenterX - Size.X * 0.5f, Top))),
+		const float Left = CenterX - Size.X * 0.5f;
+		FSlateDrawElement::MakeText(Out, Layer, Geometry.ToPaintGeometry(FVector2f(Size), FSlateLayoutTransform(FVector2f(Left, Top + ShadowDrop))),
+			Words, Font, ESlateDrawEffect::None, Font.OutlineSettings.OutlineColor);
+		FSlateDrawElement::MakeText(Out, Layer + 1, Geometry.ToPaintGeometry(FVector2f(Size), FSlateLayoutTransform(FVector2f(Left, Top))),
 			Words, Font, ESlateDrawEffect::None, Color);
 	}
 
@@ -413,19 +456,29 @@ void UMapHUDWidget::BuildLayout()
 	MarkersSlot->SetVerticalAlignment(VAlign_Fill);
 	for (int32 Index = 0; Index < MaxTeammateDots; ++Index)
 	{
-		UWidget* Dot = MakeMapDot(WidgetTree, 14.f, IronveilUIStyle::InfoColor);
-		UCanvasPanelSlot* DotSlot = Markers->AddChildToCanvas(Dot);
-		DotSlot->SetAutoSize(true);
-		DotSlot->SetAlignment(FVector2D(0.5f));
-		TeammateDots.Add(Dot);
+		const FNumberBadge Badge = MakeNumberBadge(WidgetTree, MinimapBadgeSize);
+		UCanvasPanelSlot* BadgeSlot = Markers->AddChildToCanvas(Badge.Root);
+		BadgeSlot->SetAutoSize(true);
+		BadgeSlot->SetAlignment(FVector2D(0.5f));
+		Badge.Root->SetVisibility(ESlateVisibility::Collapsed);
+		TeammateBadges.Add(Badge.Root);
+		TeammatePlates.Add(Badge.Plate);
+		TeammateNumbers.Add(Badge.Number);
 	}
 	MarkerPin = MakeMapPin(WidgetTree, Markers, MinimapPinSize);
+	MarkerPointer = MakeHudIcon(WidgetTree, IronveilIcons::ArrowUp, MinimapPointerSize, MarkerColor);
+	// The glyph's three sides are equal, which would point three ways at once.
+	MarkerPointer->SetRenderScale(MinimapPointerShape);
+	UCanvasPanelSlot* PointerSlot = Markers->AddChildToCanvas(MarkerPointer);
+	PointerSlot->SetAutoSize(true);
+	PointerSlot->SetAlignment(FVector2D(0.5f));
+	MarkerPointer->SetVisibility(ESlateVisibility::Collapsed);
 	PlayerArrow = MakeHudIcon(WidgetTree, IronveilIcons::Heading, 24.f, AccentColor);
 	UOverlaySlot* ArrowSlot = Window->AddChildToOverlay(PlayerArrow);
 	ArrowSlot->SetHorizontalAlignment(HAlign_Center);
 	ArrowSlot->SetVerticalAlignment(VAlign_Center);
-	UTextBlock* North = MakeHudText(WidgetTree, LOCTEXT("MinimapNorth", "N"), ETextStyle::Caption, TextColor);
-	UOverlaySlot* NorthSlot = Window->AddChildToOverlay(North);
+	NorthText = MakeHudText(WidgetTree, LOCTEXT("MinimapNorth", "N"), ETextStyle::Caption, TextColor);
+	UOverlaySlot* NorthSlot = Window->AddChildToOverlay(NorthText);
 	NorthSlot->SetHorizontalAlignment(HAlign_Center);
 	NorthSlot->SetVerticalAlignment(VAlign_Top);
 	NorthSlot->SetPadding(FMargin(0.f, 3.f, 0.f, 0.f));
@@ -455,6 +508,7 @@ void UMapHUDWidget::SetMap(const AIronveilMapInfo* Info)
 
 void UMapHUDWidget::Refresh(const FMapView& View)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(MapHUDWidget_Refresh);
 	if (!MapImage || !View.bHasPlayer)
 	{
 		return;
@@ -481,38 +535,74 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 
 	const float PixelsPerCm = Inner / (2.f * Half * WorldSize);
 	const FVector2D PlayerSpot = FVector2D(Inner * 0.5f) + FromMiddle;
-	// East is right, north up; what lies beyond the edge sits on it.
-	const auto ToWindow = [&](const FVector2D& Offset, double Side, double Top)
+	// East is right, north up.
+	const auto ToWindow = [&](const FVector2D& Offset)
 	{
-		return FVector2D(FMath::Clamp(PlayerSpot.X + Offset.Y * PixelsPerCm, Side, Inner - Side),
-			FMath::Clamp(PlayerSpot.Y - Offset.X * PixelsPerCm, Top, Inner - 8.0));
+		return PlayerSpot + FVector2D(Offset.Y, -Offset.X) * PixelsPerCm;
 	};
-	MarkerPin->SetVisibility(View.Marker.IsSet() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	const auto Place = [](UWidget* Widget, const FVector2D& Spot)
+	{
+		if (UCanvasPanelSlot* PlacedSlot = Cast<UCanvasPanelSlot>(Widget->Slot))
+		{
+			PlacedSlot->SetPosition(Spot);
+		}
+	};
+	const auto Show = [](UWidget* Widget, bool bShown)
+	{
+		Widget->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	};
+	bool bPin = false;
+	bool bPointer = false;
+	bool bNorth = true;
 	if (View.Marker.IsSet())
 	{
-		if (UCanvasPanelSlot* PinSlot = Cast<UCanvasPanelSlot>(MarkerPin->Slot))
+		const FVector2D Spot = ToWindow(View.Marker.GetValue() - FVector2D(View.PlayerLocation));
+		bPin = FBox2D(FVector2D(0.0, MinimapPinHeight), FVector2D(Inner)).IsInside(Spot);
+		bPointer = !bPin;
+		if (bPin)
 		{
-			PinSlot->SetPosition(ToWindow(View.Marker.GetValue() - FVector2D(View.PlayerLocation), MinimapPinSize * 0.5, MinimapNorthHeight + MinimapPinSize));
+			Place(MarkerPin, Spot);
 		}
+		else
+		{
+			// On the border where the straight way from the player to the marker crosses it, pointing along that way: a pin
+			// held at the edge would say the marker is there.
+			const FVector2D Way = Spot - PlayerSpot;
+			const auto Reach = [Inner](double From, double Along)
+			{
+				const double Room = Along > 0.0 ? Inner - MinimapPointerInset - From : From - MinimapPointerInset;
+				return FMath::IsNearlyZero(Along) ? UE_DOUBLE_BIG_NUMBER : FMath::Max(Room, 0.0) / FMath::Abs(Along);
+			};
+			const FVector2D Border = PlayerSpot + Way * FMath::Min(Reach(PlayerSpot.X, Way.X), Reach(PlayerSpot.Y, Way.Y));
+			Place(MarkerPointer, Border);
+			MarkerPointer->SetRenderTransformAngle(View.GetMarkerBearing());
+			bNorth = Border.Y > MinimapNorthHalfWidth || FMath::Abs(Border.X - Inner * 0.5) > MinimapNorthHalfWidth;
+		}
+	}
+	Show(MarkerPin, bPin);
+	Show(MarkerPointer, bPointer);
+	Show(NorthText, bNorth);
+	if (View.Marker.IsSet() && !View.bUnderCompassTaken)
+	{
 		Compass->SetMarker(View.GetMarkerBearing(), View.GetMarkerMetres());
 	}
 	else
 	{
 		Compass->ClearMarker();
 	}
-	for (int32 Index = 0; Index < TeammateDots.Num(); ++Index)
+	for (int32 Index = 0; Index < TeammateBadges.Num(); ++Index)
 	{
-		UWidget* Dot = TeammateDots[Index];
-		if (!View.Teammates.IsValidIndex(Index))
+		const bool bShown = View.Teammates.IsValidIndex(Index);
+		Show(TeammateBadges[Index], bShown);
+		if (bShown)
 		{
-			Dot->SetVisibility(ESlateVisibility::Collapsed);
-			continue;
+			const FMapMate& Mate = View.Teammates[Index];
+			const FVector2D Spot = ToWindow(FVector2D(Mate.Location - View.PlayerLocation));
+			// One beyond the edge waits on it.
+			const double Side = MinimapBadgeSize * 0.5 + 2.0;
+			Place(TeammateBadges[Index], FVector2D(FMath::Clamp(Spot.X, Side, Inner - Side), FMath::Clamp(Spot.Y, Side, Inner - Side)));
+			IronveilUIStyle::SetNumberBadge(TeammatePlates[Index], TeammateNumbers[Index], Mate.Number, IronveilUIStyle::GetTeammateColor(Mate.Number));
 		}
-		if (UCanvasPanelSlot* DotSlot = Cast<UCanvasPanelSlot>(Dot->Slot))
-		{
-			DotSlot->SetPosition(ToWindow(FVector2D(View.Teammates[Index] - View.PlayerLocation), 8.0, 8.0));
-		}
-		Dot->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 
 	IronveilUIStyle::SetTextIfNew(PlaceText, View.PlaceName.IsEmpty() ? View.MapName : View.PlaceName);
@@ -533,39 +623,196 @@ void UFullMapWidget::NativeOnInitialized()
 void UFullMapWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
-	IronveilUIStyle::UpdatePressFeedback(CloseButton, InDeltaTime);
-	IronveilUIStyle::UpdatePressFeedback(RemoveMarkerButton, InDeltaTime);
+	for (UButton* Button : { CloseButton, RemoveMarkerButton, ZoomInButton, ZoomOutButton })
+	{
+		IronveilUIStyle::UpdatePressFeedback(Button, InDeltaTime);
+	}
+	const FVector2D Size = Board->GetCachedGeometry().GetLocalSize();
+	if (Size.X > 1.0 && !Size.Equals(BoardSize, 0.5))
+	{
+		BoardSize = Size;
+		KeepOnBoard();
+		LayOut();
+	}
 }
 
 FReply UFullMapWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	PressMap(InMouseEvent.GetScreenSpacePosition());
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		HoldDown(InMouseEvent.GetPointerIndex(), GetBoardSpot(InMouseEvent));
+		return FReply::Handled().CaptureMouse(TakeWidget());
+	}
+	return FReply::Handled();
+}
+
+FReply UFullMapWidget::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	HoldMove(InMouseEvent.GetPointerIndex(), GetBoardSpot(InMouseEvent));
+	return FReply::Handled();
+}
+
+FReply UFullMapWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		HoldUp(InMouseEvent.GetPointerIndex(), true);
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+	return FReply::Handled();
+}
+
+FReply UFullMapWidget::NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	ZoomTo(Zoom * FMath::Pow(ZoomWheelStep, InMouseEvent.GetWheelDelta()), GetBoardSpot(InMouseEvent));
 	return FReply::Handled();
 }
 
 FReply UFullMapWidget::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
 {
-	PressMap(InGestureEvent.GetScreenSpacePosition());
+	HoldDown(InGestureEvent.GetPointerIndex(), GetBoardSpot(InGestureEvent));
+	// Capture keeps this finger's moves and lift coming here even over a button.
+	return FReply::Handled().CaptureMouse(TakeWidget());
+}
+
+FReply UFullMapWidget::NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
+{
+	HoldMove(InGestureEvent.GetPointerIndex(), GetBoardSpot(InGestureEvent));
 	return FReply::Handled();
 }
 
-void UFullMapWidget::PressMap(const FVector2D& ScreenPosition)
+FReply UFullMapWidget::NativeOnTouchEnded(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
 {
-	const FGeometry& Geometry = Labels->GetCachedGeometry();
-	const FVector2D Size = Geometry.GetLocalSize();
-	const FVector2D Spot = Geometry.AbsoluteToLocal(ScreenPosition);
-	if (!OnMarkerChanged || Size.X <= 0.0 || Spot.X < 0.0 || Spot.Y < 0.0 || Spot.X > Size.X || Spot.Y > Size.Y)
+	HoldUp(InGestureEvent.GetPointerIndex(), true);
+	return FReply::Handled().ReleaseMouseCapture();
+}
+
+void UFullMapWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
+	HoldUp(CaptureLostEvent.PointerIndex, false);
+}
+
+void UFullMapWidget::HoldDown(uint32 Pointer, const FVector2D& Spot)
+{
+	if (Holds.Num() >= 2 || Holds.ContainsByPredicate([Pointer](const FHold& Hold) { return Hold.Pointer == Pointer; }))
+	{
+		return;
+	}
+	Holds.Add({ Pointer, Spot });
+	TapStart = Holds.Num() == 1 ? TOptional<FVector2D>(Spot) : TOptional<FVector2D>();
+}
+
+void UFullMapWidget::HoldMove(uint32 Pointer, const FVector2D& Spot)
+{
+	FHold* const Hold = Holds.FindByPredicate([Pointer](const FHold& Other) { return Other.Pointer == Pointer; });
+	if (!Hold)
+	{
+		return;
+	}
+	if (TapStart.IsSet())
+	{
+		if (FVector2D::Distance(TapStart.GetValue(), Spot) < TapSlop)
+		{
+			return;
+		}
+		// The drag starts here, so the map does not jump by the slop.
+		TapStart.Reset();
+		Hold->At = Spot;
+		return;
+	}
+	const FVector2D Before = Hold->At;
+	Hold->At = Spot;
+	if (Holds.Num() == 1)
+	{
+		Center -= (Spot - Before) / GetMapUnits();
+		KeepOnBoard();
+		LayOut();
+		return;
+	}
+	const FVector2D Other = (Hold == &Holds[0] ? Holds[1] : Holds[0]).At;
+	const double Apart = FVector2D::Distance(Before, Other);
+	// The point between the fingers goes where they go, and the map grows as far as they part.
+	Center -= (Spot - Before) * 0.5 / GetMapUnits();
+	ZoomTo(Apart > 1.0 ? Zoom * FVector2D::Distance(Spot, Other) / Apart : Zoom, (Spot + Other) * 0.5);
+}
+
+void UFullMapWidget::HoldUp(uint32 Pointer, bool bTapCounts)
+{
+	const int32 Index = Holds.IndexOfByPredicate([Pointer](const FHold& Hold) { return Hold.Pointer == Pointer; });
+	if (Index == INDEX_NONE)
+	{
+		return;
+	}
+	const TOptional<FVector2D> Tapped = bTapCounts ? TapStart : TOptional<FVector2D>();
+	Holds.RemoveAt(Index);
+	TapStart.Reset();
+	if (Tapped.IsSet())
+	{
+		TapMap(Tapped.GetValue());
+	}
+}
+
+void UFullMapWidget::TapMap(const FVector2D& Spot)
+{
+	const FVector2D UV = FromBoard(Spot);
+	if (!OnMarkerChanged || BoardSize.X <= 0.0 || UV.X < 0.0 || UV.Y < 0.0 || UV.X > 1.0 || UV.Y > 1.0)
 	{
 		return;
 	}
 	// The pin stands over its spot, so its middle is what a finger aims at.
-	if (ShownMarker.IsSet() && FVector2D::Distance(Spot, ToMap(FVector(ShownMarker.GetValue(), 0.0)) - FVector2D(0.0, FullMapPinSize * 0.5)) < PinPressRadius)
+	if (Shown.Marker.IsSet() && FVector2D::Distance(Spot, ToBoard(ToUV(Shown.Marker.GetValue())) - FVector2D(0.0, FullMapPinSize * 0.5)) < PinPressRadius)
 	{
 		OnMarkerChanged(TOptional<FVector2D>());
 		return;
 	}
-	const FVector2D UV = Spot / Size;
 	OnMarkerChanged(FVector2D(WorldMin.X + (1.0 - UV.Y) * WorldSize, WorldMin.Y + UV.X * WorldSize));
+}
+
+double UFullMapWidget::GetMapUnits() const
+{
+	return FMath::Max(BoardSize.Y - 2.0 * FullMapMargin, 1.0) * Zoom;
+}
+
+FVector2D UFullMapWidget::ToUV(const FVector2D& World) const
+{
+	return FVector2D((World.Y - WorldMin.Y) / WorldSize, 1.0 - (World.X - WorldMin.X) / WorldSize);
+}
+
+FVector2D UFullMapWidget::ToBoard(const FVector2D& UV) const
+{
+	return BoardSize * 0.5 + (UV - Center) * GetMapUnits();
+}
+
+FVector2D UFullMapWidget::FromBoard(const FVector2D& Spot) const
+{
+	return Center + (Spot - BoardSize * 0.5) / GetMapUnits();
+}
+
+FVector2D UFullMapWidget::GetBoardSpot(const FPointerEvent& Event) const
+{
+	return Board->GetCachedGeometry().AbsoluteToLocal(Event.GetScreenSpacePosition());
+}
+
+void UFullMapWidget::KeepOnBoard()
+{
+	const double Units = GetMapUnits();
+	const auto Keep = [Units](double Middle, double Screen, double Pull)
+	{
+		// The least of the map there must be on either side of the screen's middle.
+		const double Reach = (Screen * 0.5 - Pull) / Units;
+		return Reach >= 0.5 ? 0.5 : FMath::Clamp(Middle, Reach, 1.0 - Reach);
+	};
+	Center = FVector2D(Keep(Center.X, BoardSize.X, FullMapPull.X), Keep(Center.Y, BoardSize.Y, FullMapPull.Y));
+}
+
+void UFullMapWidget::ZoomTo(double NewZoom, const FVector2D& Focus)
+{
+	const FVector2D Under = FromBoard(Focus);
+	Zoom = FMath::Clamp(NewZoom, 1.0, static_cast<double>(FullMapLargestZoom));
+	Center = Under - (Focus - BoardSize * 0.5) / GetMapUnits();
+	KeepOnBoard();
+	LayOut();
 }
 
 void UFullMapWidget::BuildLayout()
@@ -577,47 +824,91 @@ void UFullMapWidget::BuildLayout()
 	UBorder* Ground = MakeFill(WidgetTree, FLinearColor(BackdropColor.R, BackdropColor.G, BackdropColor.B, 0.94f));
 	Ground->SetVisibility(ESlateVisibility::Visible);
 	AddFullScreen(Root, Ground);
-	UCanvasPanel* Safe = AddSafeCanvas(WidgetTree, Root);
 
-	// The map square, framed, with the grid, names and markers over the picture.
-	UOverlay* Square = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	Square->SetClipping(EWidgetClipping::ClipToBounds);
-	MapImage = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
-	MapImage->SetColorAndOpacity(FullMapTint);
-	UOverlaySlot* ImageSlot = Square->AddChildToOverlay(MapImage);
-	ImageSlot->SetHorizontalAlignment(HAlign_Fill);
-	ImageSlot->SetVerticalAlignment(VAlign_Fill);
-	Labels = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
-	UOverlaySlot* LabelsSlot = Square->AddChildToOverlay(Labels);
-	LabelsSlot->SetHorizontalAlignment(HAlign_Fill);
-	LabelsSlot->SetVerticalAlignment(VAlign_Fill);
-	Markers = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
-	UOverlaySlot* MarkersSlot = Square->AddChildToOverlay(Markers);
-	MarkersSlot->SetHorizontalAlignment(HAlign_Fill);
-	MarkersSlot->SetVerticalAlignment(VAlign_Fill);
+	// The board: the pictures, the grid, the names and the marks, each put in its place by LayOut and PlacePeople.
+	Board = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
+	Board->SetClipping(EWidgetClipping::ClipToBounds);
+	Board->SetVisibility(ESlateVisibility::HitTestInvisible);
+	AddFullScreen(Root, Board);
+	const auto AddPicture = [this](const FLinearColor& Tint)
+	{
+		UImage* Picture = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+		Picture->SetColorAndOpacity(Tint);
+		Picture->SetVisibility(ESlateVisibility::Collapsed);
+		Board->AddChildToCanvas(Picture);
+		return Picture;
+	};
+	WideImage = AddPicture(WideMapTint);
+	MapImage = AddPicture(FullMapTint);
+	const auto AddLine = [this](TArray<TObjectPtr<UWidget>>& Lines, const FLinearColor& Color)
+	{
+		UBorder* Line = MakeFill(WidgetTree, Color);
+		Board->AddChildToCanvas(Line);
+		Lines.Add(Line);
+	};
+	for (int32 Index = 1; Index < GridCells; ++Index)
+	{
+		AddLine(ColumnLines, GridLineColor);
+		AddLine(RowLines, GridLineColor);
+	}
+	for (int32 Side = 0; Side < 4; ++Side)
+	{
+		AddLine(FrameLines, MapFrameColor);
+	}
+	for (int32 Index = 0; Index < GridCells; ++Index)
+	{
+		ColumnLetters.Add(AddGridMark(WidgetTree, Board, FText::FromString(FString::Chr(TEXT('A') + Index)), FVector2D(0.5f, 0.f)));
+		RowNumbers.Add(AddGridMark(WidgetTree, Board, FText::AsNumber(Index + 1), FVector2D(0.f, 0.5f)));
+	}
 	for (int32 Index = 0; Index < MaxTeammateDots; ++Index)
 	{
-		UWidget* Dot = MakeMapDot(WidgetTree, 18.f, IronveilUIStyle::InfoColor);
-		UCanvasPanelSlot* DotSlot = Markers->AddChildToCanvas(Dot);
-		DotSlot->SetAutoSize(true);
-		DotSlot->SetAlignment(FVector2D(0.5f));
-		TeammateDots.Add(Dot);
+		const FNumberBadge Badge = MakeNumberBadge(WidgetTree, FullMapBadgeSize);
+		UCanvasPanelSlot* BadgeSlot = Board->AddChildToCanvas(Badge.Root);
+		BadgeSlot->SetAutoSize(true);
+		BadgeSlot->SetAlignment(FVector2D(0.5f));
+		BadgeSlot->SetZOrder(1);
+		Badge.Root->SetVisibility(ESlateVisibility::Collapsed);
+		TeammateBadges.Add(Badge.Root);
+		TeammatePlates.Add(Badge.Plate);
+		TeammateNumbers.Add(Badge.Number);
+		// White on any roof; the badge beside it carries the colour.
+		UTextBlock* Name = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption, TextColor);
+		Name->SetVisibility(ESlateVisibility::Collapsed);
+		UCanvasPanelSlot* NameSlot = Board->AddChildToCanvas(Name);
+		NameSlot->SetAutoSize(true);
+		NameSlot->SetAlignment(FVector2D(0.f, 0.5f));
+		NameSlot->SetZOrder(1);
+		TeammateNames.Add(Name);
 	}
-	MarkerPin = MakeMapPin(WidgetTree, Markers, FullMapPinSize);
-	PlayerArrow = MakeHudIcon(WidgetTree, IronveilIcons::Heading, 32.f, AccentColor);
-	UCanvasPanelSlot* ArrowSlot = Markers->AddChildToCanvas(PlayerArrow);
+	MarkerPin = MakeMapPin(WidgetTree, Board, FullMapPinSize);
+	CastChecked<UCanvasPanelSlot>(MarkerPin->Slot)->SetZOrder(2);
+	PlayerArrow = MakeHudIcon(WidgetTree, IronveilIcons::Heading, 34.f, AccentColor);
+	UCanvasPanelSlot* ArrowSlot = Board->AddChildToCanvas(PlayerArrow);
 	ArrowSlot->SetAutoSize(true);
 	ArrowSlot->SetAlignment(FVector2D(0.5f));
+	ArrowSlot->SetZOrder(2);
 
-	AddToCanvas(Safe, WithMapFrame(WidgetTree, MapSized(WidgetTree, Square, FVector2D(FullMapSize))), FAnchors(0.5f), FVector2D(0.5f), FVector2D(0.f, 0.f));
+	UCanvasPanel* Safe = AddSafeCanvas(WidgetTree, Root);
+	const auto AddPanel = [this, Safe](UWidget* Content, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
+	{
+		UBorder* Panel = MakePanel(WidgetTree);
+		// Darker than elsewhere: names and badges of the map pass under it and must not show through its words.
+		FLinearColor Fill = PanelColor;
+		Fill.A = MapPanelOpacity;
+		Panel->SetBrush(MakeRoundedBrush(Fill, CornerRadius, Lighten(Fill, 0.1f), 1.f));
+		Panel->SetPadding(FMargin(24.f, 18.f));
+		Panel->SetContent(Content);
+		Panel->SetVisibility(ESlateVisibility::HitTestInvisible);
+		AddToCanvas(Safe, Panel, Anchors, Alignment, Position);
+	};
 
-	// Beside it: the map's name and where the player is at the top, what the marks mean at the bottom.
+	// Over it at the left: the map's name and where the player is at the top, what the marks mean at the bottom.
 	UVerticalBox* Side = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	TitleText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Title);
 	Side->AddChildToVerticalBox(TitleText);
 	WhereText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Body, MutedTextColor);
 	Side->AddChildToVerticalBox(WhereText)->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
-	AddToCanvas(Safe, Side, FAnchors(0.f, 0.f), FVector2D(0.f, 0.f), FVector2D(48.f, 62.f));
+	AddPanel(Side, FAnchors(0.f, 0.f), FVector2D(0.f, 0.f), FVector2D(36.f, 45.f));
 
 	UVerticalBox* Legend = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	const auto AddLegend = [this, Legend](UWidget* Mark, const FText& Words) -> UTextBlock*
@@ -627,17 +918,16 @@ void UFullMapWidget::BuildLayout()
 		MarkBox->SetWidthOverride(LegendMarkWidth);
 		MarkBox->SetContent(Mark);
 		Row->AddChildToHorizontalBox(MarkBox)->SetVerticalAlignment(VAlign_Center);
-		UTextBlock* Text = MakeText(WidgetTree, Words, ETextStyle::Label, MutedTextColor);
+		UTextBlock* Text = MakeText(WidgetTree, Words, ETextStyle::Label, TextColor);
 		UHorizontalBoxSlot* TextSlot = Row->AddChildToHorizontalBox(Text);
 		TextSlot->SetVerticalAlignment(VAlign_Center);
 		TextSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
-		Legend->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 12.f, 0.f, 0.f));
+		Legend->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 6.f));
 		return Text;
 	};
 	AddLegend(MakeIcon(WidgetTree, IronveilIcons::Heading, 24.f, AccentColor), LOCTEXT("LegendYou", "You"));
-	UOverlay* TeamDot = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	TeamDot->AddChildToOverlay(MakeImage(WidgetTree, EIronveilUITexture::SoftDisc, FVector2D(16.f), InfoColor))->SetHorizontalAlignment(HAlign_Center);
-	TeamLegend = AddLegend(TeamDot, LOCTEXT("LegendTeam", "Teammates"))->GetParent();
+	// An empty plate: each teammate's own carries their number and colour.
+	TeamLegend = AddLegend(MakeNumberBadge(WidgetTree, 22.f).Root, LOCTEXT("LegendTeam", "Teammates"))->GetParent();
 	TeamLegend->SetVisibility(ESlateVisibility::Collapsed);
 	MarkerText = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Pin, 26.f, MarkerColor), FText::GetEmpty());
 	// A square of the map's grid: the number beside it is one square's side.
@@ -649,27 +939,35 @@ void UFullMapWidget::BuildLayout()
 	UOverlay* GridMark = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 	GridMark->AddChildToOverlay(MapSized(WidgetTree, GridSquare, FVector2D(22.f)))->SetHorizontalAlignment(HAlign_Center);
 	ScaleText = AddLegend(GridMark, FText::GetEmpty());
-	AddToCanvas(Safe, Legend, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(48.f, -66.f));
+	AddPanel(Legend, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(36.f, -45.f));
 
+	// At the right, under the thumb: close, the zoom and the marker.
 	CloseButton = MakeButton(WidgetTree, LOCTEXT("Close", "Close"), EButtonStyle::Secondary, IronveilIcons::Close, 120.f);
 	CloseButton->OnClicked.AddDynamic(this, &ThisClass::HandleCloseClicked);
-	AddToCanvas(Safe, CloseButton, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-48.f, 62.f));
+	SetButtonGround(CloseButton, MapButtonGround);
+	AddToCanvas(Safe, CloseButton, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-36.f, 45.f));
+	UVerticalBox* ZoomColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	ZoomInButton = MakeButton(WidgetTree, FText::AsCultureInvariant(TEXT("+")), EButtonStyle::Secondary, 0, 24.f);
+	ZoomInButton->OnClicked.AddDynamic(this, &ThisClass::HandleZoomInClicked);
+	ZoomColumn->AddChildToVerticalBox(ZoomInButton);
+	ZoomOutButton = MakeButton(WidgetTree, FText::AsCultureInvariant(TEXT("\u2212")), EButtonStyle::Secondary, 0, 24.f);
+	ZoomOutButton->OnClicked.AddDynamic(this, &ThisClass::HandleZoomOutClicked);
+	ZoomColumn->AddChildToVerticalBox(ZoomOutButton)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
+	for (UButton* ZoomButton : { ZoomInButton.Get(), ZoomOutButton.Get() })
+	{
+		SetButtonGround(ZoomButton, MapButtonGround);
+		SetButtonLabelSize(ZoomButton, MapZoomSignSize);
+	}
+	AddToCanvas(Safe, ZoomColumn, FAnchors(1.f, 0.5f), FVector2D(1.f, 0.5f), FVector2D(-36.f, 0.f));
 	RemoveMarkerButton = MakeButton(WidgetTree, LOCTEXT("RemoveMarker", "Remove marker"), EButtonStyle::Secondary, IronveilIcons::Pin, 120.f);
 	RemoveMarkerButton->OnClicked.AddDynamic(this, &ThisClass::HandleRemoveMarkerClicked);
-	AddToCanvas(Safe, RemoveMarkerButton, FAnchors(1.f, 1.f), FVector2D(1.f), FVector2D(-48.f, -62.f));
+	SetButtonGround(RemoveMarkerButton, MapButtonGround);
+	AddToCanvas(Safe, RemoveMarkerButton, FAnchors(1.f, 1.f), FVector2D(1.f), FVector2D(-36.f, -45.f));
 	RemoveMarkerButton->SetVisibility(ESlateVisibility::Collapsed);
-}
-
-FVector2D UFullMapWidget::ToMap(const FVector& World) const
-{
-	const float U = (World.Y - WorldMin.Y) / WorldSize;
-	const float V = 1.f - (World.X - WorldMin.X) / WorldSize;
-	return FVector2D(U, V) * FullMapSize;
 }
 
 void UFullMapWidget::SetMap(const AIronveilMapInfo* Info)
 {
-	using namespace IronveilUIStyle;
 	if (!Info || !MapImage || bLabelsBuilt)
 	{
 		return;
@@ -677,54 +975,37 @@ void UFullMapWidget::SetMap(const AIronveilMapInfo* Info)
 	bLabelsBuilt = true;
 	WorldMin = Info->WorldMin;
 	WorldSize = FMath::Max(Info->WorldSize, 1.f);
-	MapImage->SetBrush(MapBrush(Info->MapTexture, FVector2D(FullMapSize), FBox2f(FVector2f(0.f), FVector2f(1.f))));
+	const auto Show = [](UImage* Image, UTexture2D* Picture)
+	{
+		Image->SetBrush(MapBrush(Picture, FVector2D(FullMapSize), FBox2f(FVector2f(0.f), FVector2f(1.f))));
+		Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+	};
+	Show(MapImage, Info->MapTexture);
+	if (Info->WideMapTexture && Info->WideScale > 1.f)
+	{
+		WideScale = Info->WideScale;
+		Show(WideImage, Info->WideMapTexture);
+	}
 	TitleText->SetText(Info->MapName);
-
-	// The grid: eight squares each way over the picture , letters along the top, numbers down the side.
-	const float Cell = FullMapSize / GridCells;
-	for (int32 Line = 1; Line < GridCells; ++Line)
-	{
-		UBorder* Vertical = MakeFill(WidgetTree, GridLineColor);
-		UCanvasPanelSlot* VerticalSlot = Labels->AddChildToCanvas(Vertical);
-		VerticalSlot->SetPosition(FVector2D(FMath::RoundToFloat(Line * Cell), 0.f));
-		VerticalSlot->SetSize(FVector2D(1.f, FullMapSize));
-		UBorder* Horizontal = MakeFill(WidgetTree, GridLineColor);
-		UCanvasPanelSlot* HorizontalSlot = Labels->AddChildToCanvas(Horizontal);
-		HorizontalSlot->SetPosition(FVector2D(0.f, FMath::RoundToFloat(Line * Cell)));
-		HorizontalSlot->SetSize(FVector2D(FullMapSize, 1.f));
-	}
-	for (int32 Index = 0; Index < GridCells; ++Index)
-	{
-		UTextBlock* Letter = MakeHudText(WidgetTree, FText::FromString(FString::Chr(TEXT('A') + Index)), ETextStyle::Caption, TextColor);
-		UCanvasPanelSlot* LetterSlot = Labels->AddChildToCanvas(Letter);
-		LetterSlot->SetAutoSize(true);
-		LetterSlot->SetAlignment(FVector2D(0.5f, 0.f));
-		LetterSlot->SetPosition(FVector2D((Index + 0.5f) * Cell, 6.f));
-		UTextBlock* Number = MakeHudText(WidgetTree, FText::AsNumber(Index + 1), ETextStyle::Caption, TextColor);
-		UCanvasPanelSlot* NumberSlot = Labels->AddChildToCanvas(Number);
-		NumberSlot->SetAutoSize(true);
-		NumberSlot->SetAlignment(FVector2D(0.f, 0.5f));
-		NumberSlot->SetPosition(FVector2D(8.f, (Index + 0.5f) * Cell));
-	}
 	ScaleText->SetText(FText::Format(LOCTEXT("GridScale", "One square is {0} m"), FMath::RoundToInt(WorldSize / GridCells / 100.f)));
 	// Place names: the big places first, then the small ones, each kept inside the frame and clear of every name
-	// already placed. Unplaced, names ran into each other and off the edge.
-	if (Info->Places.Num() <= 1)
+	// already placed. Unplaced, names ran into each other and off the edge. A map of one place carries its name as the
+	// title: a label would only cover its buildings.
+	if (Info->Places.Num() > 1)
 	{
-		// A map of one place carries its name as the title: a label would only cover its buildings.
-		return;
-	}
-	TArray<FBox2D> Taken;
-	for (const bool bMajorPass : { true, false })
-	{
-		for (const FIronveilMapPlace& Place : Info->Places)
+		TArray<FBox2D> Taken;
+		for (const bool bMajorPass : { true, false })
 		{
-			if (Place.bMajor == bMajorPass)
+			for (const FIronveilMapPlace& Place : Info->Places)
 			{
-				AddPlaceLabel(Place, Taken);
+				if (Place.bMajor == bMajorPass)
+				{
+					AddPlaceLabel(Place, Taken);
+				}
 			}
 		}
 	}
+	LayOut();
 }
 
 void UFullMapWidget::AddPlaceLabel(const FIronveilMapPlace& Place, TArray<FBox2D>& Taken)
@@ -744,7 +1025,8 @@ void UFullMapWidget::AddPlaceLabel(const FIronveilMapPlace& Place, TArray<FBox2D
 	}
 	const ETextStyle Style = Place.bMajor ? ETextStyle::Heading : ETextStyle::Label;
 	const FVector2D Size = MeasureMapLabel(Words, GetFont(Style)) + FVector2D(LabelPadding * 2.f);
-	const FVector2D Anchor = ToMap(FVector(Place.Location, 0.f));
+	const FVector2D UV = ToUV(Place.Location);
+	const FVector2D Anchor = UV * FullMapSize;
 
 	// Its own spot first, then a step above, below and to either side, then two steps up and down.
 	const float Step = Size.Y * 0.75f;
@@ -753,11 +1035,11 @@ void UFullMapWidget::AddPlaceLabel(const FIronveilMapPlace& Place, TArray<FBox2D
 	TOptional<FVector2D> Chosen;
 	for (const FVector2D& Try : Tries)
 	{
-		const FVector2D Center = ClampInsideMap(Anchor + Try, Size);
-		const FBox2D Box(Center - Size * 0.5f, Center + Size * 0.5f);
+		const FVector2D Middle = ClampInsideMap(Anchor + Try, Size);
+		const FBox2D Box(Middle - Size * 0.5f, Middle + Size * 0.5f);
 		if (!Taken.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); }))
 		{
-			Chosen = Center;
+			Chosen = Middle;
 			Taken.Add(Box);
 			break;
 		}
@@ -775,10 +1057,124 @@ void UFullMapWidget::AddPlaceLabel(const FIronveilMapPlace& Place, TArray<FBox2D
 
 	UTextBlock* Name = MakeHudText(WidgetTree, FText::FromString(Words), Style, TextColor);
 	Name->SetJustification(ETextJustify::Center);
-	UCanvasPanelSlot* NameSlot = Labels->AddChildToCanvas(Name);
+	UCanvasPanelSlot* NameSlot = Board->AddChildToCanvas(Name);
 	NameSlot->SetAutoSize(true);
 	NameSlot->SetAlignment(FVector2D(0.5f));
-	NameSlot->SetPosition(Chosen.GetValue());
+	Names.Add({ NameSlot, UV, Chosen.GetValue() - Anchor });
+}
+
+void UFullMapWidget::LayOut()
+{
+	if (BoardSize.X <= 0.0)
+	{
+		return;
+	}
+	const double Units = GetMapUnits();
+	const FVector2D Low = ToBoard(FVector2D::ZeroVector);
+	const FVector2D High = Low + FVector2D(Units);
+	const auto Put = [](UWidget* Widget, const FVector2D& Position, const FVector2D& Size)
+	{
+		if (UCanvasPanelSlot* PlacedSlot = Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr)
+		{
+			PlacedSlot->SetPosition(Position);
+			PlacedSlot->SetSize(Size);
+		}
+	};
+	const auto Move = [](UWidget* Widget, const FVector2D& Position)
+	{
+		if (UCanvasPanelSlot* PlacedSlot = Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr)
+		{
+			PlacedSlot->SetPosition(Position);
+		}
+	};
+	Put(MapImage, Low, FVector2D(Units));
+	Put(WideImage, ToBoard(FVector2D(0.5 - WideScale * 0.5)), FVector2D(Units * WideScale));
+	const double Cell = Units / GridCells;
+	for (int32 Index = 0; Index < ColumnLines.Num(); ++Index)
+	{
+		Put(ColumnLines[Index], FVector2D(FMath::RoundToDouble(Low.X + (Index + 1) * Cell), Low.Y), FVector2D(1.0, Units));
+		Put(RowLines[Index], FVector2D(Low.X, FMath::RoundToDouble(Low.Y + (Index + 1) * Cell)), FVector2D(Units, 1.0));
+	}
+	constexpr double Line = 2.0;
+	Put(FrameLines[0], Low - FVector2D(Line), FVector2D(Line, Units + 2.0 * Line));
+	Put(FrameLines[1], FVector2D(Low.X, Low.Y - Line), FVector2D(Units, Line));
+	Put(FrameLines[2], FVector2D(High.X, Low.Y - Line), FVector2D(Line, Units + 2.0 * Line));
+	Put(FrameLines[3], FVector2D(Low.X, High.Y), FVector2D(Units, Line));
+	for (int32 Index = 0; Index < GridCells; ++Index)
+	{
+		// Zoomed in, the letters and numbers wait at the screen's edge for their column and row.
+		Move(ColumnLetters[Index], FVector2D(Low.X + (Index + 0.5) * Cell, FMath::Max(Low.Y, 0.0) + GridPlateInset));
+		Move(RowNumbers[Index], FVector2D(FMath::Max(Low.X, 0.0) + GridPlateInset, Low.Y + (Index + 0.5) * Cell));
+	}
+	for (const FPinned& Name : Names)
+	{
+		if (UCanvasPanelSlot* NameSlot = Name.Slot.Get())
+		{
+			NameSlot->SetPosition(ToBoard(Name.UV) + Name.Aside);
+		}
+	}
+	ZoomInButton->SetIsEnabled(Zoom < FullMapLargestZoom - 0.01);
+	ZoomOutButton->SetIsEnabled(Zoom > 1.01);
+	PlacePeople();
+}
+
+void UFullMapWidget::PlacePeople()
+{
+	const auto Move = [this](UWidget* Widget, const FVector2D& World)
+	{
+		if (UCanvasPanelSlot* PlacedSlot = Cast<UCanvasPanelSlot>(Widget->Slot))
+		{
+			PlacedSlot->SetPosition(ToBoard(ToUV(World)));
+		}
+	};
+	Move(PlayerArrow, FVector2D(Shown.PlayerLocation));
+	const int32 Mates = FMath::Min(TeammateBadges.Num(), Shown.Teammates.Num());
+	TArray<FBox2D> Taken;
+	const auto SpotOf = [this](int32 Index) { return ToBoard(ToUV(FVector2D(Shown.Teammates[Index].Location))); };
+	for (int32 Index = 0; Index < Mates; ++Index)
+	{
+		Move(TeammateBadges[Index], FVector2D(Shown.Teammates[Index].Location));
+		const FVector2D Half(FullMapBadgeSize * 0.5);
+		Taken.Add(FBox2D(SpotOf(Index) - Half, SpotOf(Index) + Half));
+	}
+	for (const FPinned& Place : Names)
+	{
+		if (const UCanvasPanelSlot* PlaceSlot = Place.Slot.Get(); PlaceSlot && PlaceSlot->Content)
+		{
+			const FVector2D Middle = ToBoard(Place.UV) + Place.Aside;
+			const FVector2D Half = PlaceSlot->Content->GetDesiredSize() * 0.5;
+			Taken.Add(FBox2D(Middle - Half, Middle + Half));
+		}
+	}
+	// A name stands right of its badge, else left of it; where a teammate or a place's name fills both, it is left off,
+	// and the numbered badge says who it is.
+	constexpr double NameAside = FullMapBadgeSize * 0.5 + 7.0;
+	for (int32 Index = 0; Index < Mates; ++Index)
+	{
+		UTextBlock* Name = TeammateNames[Index];
+		UCanvasPanelSlot* NameSlot = Cast<UCanvasPanelSlot>(Name->Slot);
+		const FVector2D Size = Name->GetDesiredSize();
+		bool bFits = false;
+		for (const double Side : { 1.0, -1.0 })
+		{
+			const FVector2D Inner = SpotOf(Index) + FVector2D(NameAside * Side, 0.0);
+			const FVector2D Outer = Inner + FVector2D(Size.X * Side, 0.0);
+			const FBox2D Box(FVector2D(FMath::Min(Inner.X, Outer.X), Inner.Y - Size.Y * 0.5), FVector2D(FMath::Max(Inner.X, Outer.X), Inner.Y + Size.Y * 0.5));
+			if (NameSlot && !Taken.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); }))
+			{
+				Taken.Add(Box);
+				NameSlot->SetAlignment(FVector2D(Side > 0.0 ? 0.0 : 1.0, 0.5));
+				NameSlot->SetPosition(Inner);
+				bFits = true;
+				break;
+			}
+		}
+		Name->SetRenderOpacity(bFits ? 1.f : 0.f);
+	}
+	if (Shown.Marker.IsSet())
+	{
+		Move(MarkerPin, Shown.Marker.GetValue());
+	}
 }
 
 void UFullMapWidget::Refresh(const FMapView& View)
@@ -787,54 +1183,47 @@ void UFullMapWidget::Refresh(const FMapView& View)
 	{
 		return;
 	}
+	Shown = View;
 	PlayerArrow->SetVisibility(View.bHasPlayer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (UCanvasPanelSlot* ArrowSlot = Cast<UCanvasPanelSlot>(PlayerArrow->Slot))
-	{
-		ArrowSlot->SetPosition(ToMap(View.PlayerLocation));
-	}
 	PlayerArrow->SetRenderTransformAngle(View.PlayerYaw);
-	for (int32 Index = 0; Index < TeammateDots.Num(); ++Index)
+	for (int32 Index = 0; Index < TeammateBadges.Num(); ++Index)
 	{
-		UWidget* Dot = TeammateDots[Index];
 		const bool bShown = View.Teammates.IsValidIndex(Index);
-		Dot->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		const ESlateVisibility Seen = bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+		TeammateBadges[Index]->SetVisibility(Seen);
+		TeammateNames[Index]->SetVisibility(Seen);
 		if (bShown)
 		{
-			if (UCanvasPanelSlot* DotSlot = Cast<UCanvasPanelSlot>(Dot->Slot))
-			{
-				DotSlot->SetPosition(ToMap(View.Teammates[Index]));
-			}
+			const FMapMate& Mate = View.Teammates[Index];
+			const FLinearColor Color = IronveilUIStyle::GetTeammateColor(Mate.Number);
+			IronveilUIStyle::SetNumberBadge(TeammatePlates[Index], TeammateNumbers[Index], Mate.Number, Color);
+			IronveilUIStyle::SetTextIfNew(TeammateNames[Index], Mate.Name);
 		}
 	}
-	if (TeamLegend)
-	{
-		TeamLegend->SetVisibility(View.Teammates.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-	}
-	ShowMarker(View);
-	const FText Grid = GridName(ToMap(View.PlayerLocation) / FullMapSize);
+	TeamLegend->SetVisibility(View.Teammates.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+
+	const bool bMarked = View.Marker.IsSet();
+	MarkerPin->SetVisibility(bMarked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	RemoveMarkerButton->SetVisibility(bMarked ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	IronveilUIStyle::SetTextIfNew(MarkerText, bMarked
+		? FText::Format(LOCTEXT("MarkerWhere", "Marker {0}, {1} m {2}"), GridName(ToUV(View.Marker.GetValue())), View.GetMarkerMetres(), CompassWords(View.GetMarkerBearing()))
+		: LOCTEXT("MarkerHint", "Tap to set your marker"));
+
+	const FText Grid = GridName(ToUV(FVector2D(View.PlayerLocation)));
 	IronveilUIStyle::SetTextIfNew(WhereText, View.PlaceName.IsEmpty()
 		? FText::Format(LOCTEXT("WhereGrid", "Grid {0}"), Grid)
 		: FText::Format(LOCTEXT("WherePlace", "{0}, grid {1}"), View.PlaceName, Grid));
+	PlacePeople();
 }
 
-void UFullMapWidget::ShowMarker(const FMapView& View)
+void UFullMapWidget::HandleZoomInClicked()
 {
-	ShownMarker = View.Marker;
-	const bool bSet = ShownMarker.IsSet();
-	MarkerPin->SetVisibility(bSet ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	RemoveMarkerButton->SetVisibility(bSet ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	if (!bSet)
-	{
-		IronveilUIStyle::SetTextIfNew(MarkerText, LOCTEXT("MarkerHint", "Tap the map to set your marker"));
-		return;
-	}
-	const FVector2D Spot = ToMap(FVector(ShownMarker.GetValue(), 0.0));
-	if (UCanvasPanelSlot* PinSlot = Cast<UCanvasPanelSlot>(MarkerPin->Slot))
-	{
-		PinSlot->SetPosition(Spot);
-	}
-	IronveilUIStyle::SetTextIfNew(MarkerText, FText::Format(LOCTEXT("MarkerWhere", "Your marker, {0}, {1} m {2}"),
-		GridName(Spot / FullMapSize), View.GetMarkerMetres(), CompassWords(View.GetMarkerBearing())));
+	ZoomTo(Zoom * ZoomButtonStep, BoardSize * 0.5);
+}
+
+void UFullMapWidget::HandleZoomOutClicked()
+{
+	ZoomTo(Zoom / ZoomButtonStep, BoardSize * 0.5);
 }
 
 void UFullMapWidget::HandleRemoveMarkerClicked()

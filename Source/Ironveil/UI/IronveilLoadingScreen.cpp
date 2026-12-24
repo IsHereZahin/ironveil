@@ -49,6 +49,8 @@ namespace
 
 		void Construct(const FArguments&)
 		{
+			// Drawn anew every frame, also where Slate keeps what has not changed (Slate.EnableGlobalInvalidation, on phones).
+			ForceVolatile(true);
 			StartSeconds = FPlatformTime::Seconds();
 		}
 
@@ -131,7 +133,7 @@ namespace
 				LOCTEXT("TipCardHolster", "Tap the weapon card in your hands again to put it away and run faster."),
 				LOCTEXT("TipVault", "Run at a low wall or an open window to vault straight through it."),
 				LOCTEXT("TipMed", "A med kit takes seven seconds to use. Get behind cover first."),
-				LOCTEXT("TipProne", "Lie down in tall grass and you are hard to spot from a distance."),
+				LOCTEXT("TipCover", "Bales, boulders and walls stop bullets. Bushes only hide you."),
 			};
 			const FText Tip = Tips[FMath::RandHelper(UE_ARRAY_COUNT(Tips))];
 

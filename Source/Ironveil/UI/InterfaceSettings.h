@@ -65,6 +65,10 @@ struct IRONVEIL_API FIronveilInterfaceChoices
 	UPROPERTY()
 	float Volume = 1.f;
 
+	/** The frame rate and what the frames spend their time on, at the bottom left of a match (UPerformanceReadoutWidget). */
+	UPROPERTY()
+	bool bPerformanceReadout = false;
+
 	/** Keeps values from an edited or older save inside the ranges the settings screen offers. */
 	void Clamp();
 };

@@ -5,10 +5,13 @@
 
 namespace
 {
-	/** Where the rims stand: behind the hero (away from the camera), to either side, above the head (cm). */
+	/**
+	 * Where the rims stand: behind the hero (away from the camera), to either side, just above the head (cm). From higher
+	 * up, or with a wider cone, they light the road round the feet and wash the hero's shadow out.
+	 */
 	constexpr float BackdropRimBehind = 360.f;
 	constexpr float BackdropRimSide = 190.f;
-	constexpr float BackdropRimHeight = 330.f;
+	constexpr float BackdropRimHeight = 205.f;
 	constexpr float BackdropShoulderHeight = 140.f;
 
 	/** The lens: an aperture that keeps the hero's depth sharp, the sharp band past the hero, and the ramp to full blur. */
@@ -26,8 +29,8 @@ USpotLightComponent* ALobbyBackdrop::MakeRim(AActor* Owner, const TCHAR* Name, c
 	Light->SetIntensity(Candelas);
 	Light->SetLightColor(Color);
 	Light->SetAttenuationRadius(900.f);
-	Light->SetInnerConeAngle(14.f);
-	Light->SetOuterConeAngle(28.f);
+	Light->SetInnerConeAngle(10.f);
+	Light->SetOuterConeAngle(19.f);
 	// No shadows: a lobby light costs next to nothing on a phone this way. A low specular share keeps the rim a soft
 	// edge of light: at full strength the phone drew it as a white outline round the hero.
 	Light->SetCastShadows(false);

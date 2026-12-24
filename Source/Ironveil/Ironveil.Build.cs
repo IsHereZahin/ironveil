@@ -27,8 +27,9 @@ public class Ironveil : ModuleRules
 			"DeveloperSettings"
 		});
 
-		// GWhiteTexture, for the HUD's canvas shapes (teammate markers).
-		PrivateDependencyModuleNames.Add("RenderCore");
+		// GWhiteTexture, for the HUD's canvas shapes (teammate markers); the frame timers and the graphics chip's name, for
+		// the performance readout.
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" });
 
 		// The deploy screen drawn while a map loads (UI/IronveilLoadingScreen), and two-bone IK for the lobby hero's emotes.
 		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "AnimationCore" });

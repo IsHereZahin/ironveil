@@ -22,6 +22,7 @@ struct FLootHUDView;
 class UFullMapWidget;
 class UItemDefinition;
 class UMapHUDWidget;
+class UPerformanceReadoutWidget;
 struct FMapView;
 class UTouchHUDWidget;
 struct FBagView;
@@ -118,7 +119,11 @@ private:
 	void UpdateLootBox(const FIronveilHUDViewData& Data);
 	FMapView GatherMapView() const;
 	void CloseFullMap();
+	/** Sets or takes away the player's marker, and finds the ground under it for the pin in the world. */
+	void SetMapMarker(const TOptional<FVector2D>& Marker);
 	void ShowMapLayer(APlayerController* PlayerController);
+	/** Puts the performance readout on the screen or takes it off, as the settings say. */
+	void UpdatePerformanceReadout();
 	void HandleBagDrop(TSubclassOf<UItemDefinition> Item, int32 Count);
 	void HandleBagUse(TSubclassOf<UItemDefinition> Item);
 	void ShowTouchControls(APlayerController* PlayerController);
@@ -135,10 +140,20 @@ private:
 	void HandleSettingsClosed();
 
 	/**
-	 * Teams and co-op: a marker over every living teammate, as battle royales show them, so teammates stand out at
-	 * any range. Free-for-all has no teammates. Drawn on the canvas, under the widgets.
+	 * Teams and co-op: over every living teammate their number on a plate in their colour and how far off they are, and
+	 * their name while they are near. Free-for-all has no teammates. Drawn on the canvas, under the widgets.
 	 */
-	void DrawTeammateMarkers();
+	void DrawWorldTags();
+	struct FTeammateTag;
+	void GatherTeammateTags(TArray<FTeammateTag>& OutTags) const;
+	void DrawTeammateTag(const FTeammateTag& Tag);
+	/**
+	 * The player's own marker standing in the world: an amber pin and how far off it is. It stands on top of a teammate's tag
+	 * that would hide it, and the distance is left off over a tag or where no words go.
+	 */
+	void DrawMapMarker(const TArray<FBox2D>& TagBoxes, const TArray<FBox2D>& NoWords);
+	/** The font object the canvas needs to draw any words at all. */
+	UFont* GetCanvasFont();
 	/** The rest of the viewer's team for the squad panel: those who need help first, then the ones up, then the fallen. */
 	void GatherMates(TArray<FIronveilMateView>& OutMates) const;
 	/** While the local player aims a grenade: the path it would fly, and a ring the size of its blast where it lands. */
@@ -174,6 +189,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<ULootHUDWidget> LootLayer;
 
+	/** The healing item the player picked over the best one, until that use is over. */
+	UPROPERTY(Transient)
+	TSubclassOf<UHealingDefinition> ChosenHeal;
+
 	/** What the local player carried and wore last frame, for the toasts; unset until they have a body. */
 	TMap<TObjectPtr<UClass>, int32> LastCarried;
 	TWeakObjectPtr<APawn> LastCarriedPawn;
@@ -187,9 +206,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UFullMapWidget> FullMapWidget;
 
+	/** Only while it is switched on in the settings. */
+	UPROPERTY(Transient)
+	TObjectPtr<UPerformanceReadoutWidget> PerformanceReadout;
+
 	TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
 	/** The spot the local player marked on the full map (world X and Y); theirs alone, and gone with the match. */
 	TOptional<FVector2D> MapMarker;
+	/** The same on the ground (or on the roof) there. */
+	FVector MapMarkerGround = FVector::ZeroVector;
 
 	TWeakObjectPtr<AIronveilGameState> BoundGameState;
 	FDelegateHandle EliminationHandle;

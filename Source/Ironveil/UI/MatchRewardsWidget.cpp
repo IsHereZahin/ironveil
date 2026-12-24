@@ -8,6 +8,7 @@
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
+#include "Components/Spacer.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -24,6 +25,10 @@ namespace IronveilMatchRewardsDetail
 	constexpr float LineHeight = 44.f;
 	constexpr float BadgeSide = 56.f;
 	constexpr float LevelBarHeight = 6.f;
+	// "Experience" and its total stand on one baseline. Every face of ours has it 1000/1200 down a line of text, and a point
+	// is 4/3 units, so it lies 4/3 of the size under the line's top.
+	constexpr float BaselinePerPoint = 4.f / 3.f;
+	constexpr float HeaderBaseline = 51.f;
 	// The reveal, after the results' own entrance: the lines one by one, the total counting up, then the level bar.
 	constexpr float LinesStart = 0.25f;
 	constexpr float LineStep = 0.07f;
@@ -82,7 +87,6 @@ void UMatchRewardsWidget::Setup(float MinHeight, float PanelGap)
 	{
 		UBorder* Ground = MakePanel(WidgetTree, EPanelStyle::Card);
 		Ground->SetPadding(PanelInset);
-		Ground->SetVerticalAlignment(VAlign_Top);
 		Ground->SetContent(Content);
 		UHorizontalBoxSlot* GroundSlot = Page->AddChildToHorizontalBox(Ground);
 		GroundSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -107,9 +111,15 @@ UWidget* UMatchRewardsWidget::BuildEarnedColumn()
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	AddToRow(Header, MakeText(WidgetTree, LOCTEXT("Experience", "Experience"), ETextStyle::Heading))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	const auto AddToHeader = [Header](UTextBlock* Words)
+	{
+		UHorizontalBoxSlot* WordsSlot = AddToRow(Header, Words, FMargin(0.f, HeaderBaseline - Words->GetFont().Size * BaselinePerPoint, 0.f, 0.f));
+		WordsSlot->SetVerticalAlignment(VAlign_Top);
+		return WordsSlot;
+	};
+	AddToHeader(MakeText(WidgetTree, LOCTEXT("Experience", "Experience"), ETextStyle::Heading))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	TotalText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
-	AddToRow(Header, TotalText);
+	AddToHeader(TotalText);
 	Column->AddChildToVerticalBox(MakeBox(WidgetTree, Header, FVector2D(0.f, BadgeSide)))->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 	LineList = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Column->AddChildToVerticalBox(LineList);
@@ -173,6 +183,12 @@ UWidget* UMatchRewardsWidget::BuildProgressColumn()
 	ToNextText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
 	Column->AddChildToVerticalBox(ToNextText)->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 
+	// The Iron stands at the card's foot, level with the last line of the card beside it, however tall that one is.
+	USpacer* Room = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
+	Room->SetSize(FVector2D(1.f, 18.f));
+	Column->AddChildToVerticalBox(Room)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	UBorder* Rule = MakeFill(WidgetTree, RuleColor);
+	Column->AddChildToVerticalBox(MakeBox(WidgetTree, Rule, FVector2D(0.f, 1.f)))->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
 	UHorizontalBox* IronRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	AddToRow(IronRow, MakeIcon(WidgetTree, IronveilIcons::Iron, 26.f), FMargin(0.f, 0.f, 12.f, 0.f));
 	IronText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::NumberSmall);
@@ -180,7 +196,7 @@ UWidget* UMatchRewardsWidget::BuildProgressColumn()
 	AddToRow(IronRow, MakeText(WidgetTree, LOCTEXT("Iron", "Iron"), ETextStyle::Label), FMargin(8.f, 0.f, 0.f, 0.f))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	IronBalanceText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
 	AddToRow(IronRow, IronBalanceText);
-	Column->AddChildToVerticalBox(IronRow)->SetPadding(FMargin(0.f, 30.f, 0.f, 0.f));
+	Column->AddChildToVerticalBox(MakeBox(WidgetTree, IronRow, FVector2D(0.f, LineHeight)));
 	return Column;
 }
 

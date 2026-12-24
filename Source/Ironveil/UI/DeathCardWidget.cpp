@@ -76,8 +76,8 @@ void UDeathCardWidget::Setup()
 
 	Column->SetRenderTransformPivot(FVector2D(0.5f, 0.f));
 	Body = Column;
-	// A soft shade behind the words: they often stand on the sky.
-	WidgetTree->RootWidget = MakeShaded(WidgetTree, Column, FVector2D(300.f, 80.f), 0.45f);
+	// On the kill callout's plate: the words often stand on white cloud.
+	WidgetTree->RootWidget = MakeStrip(WidgetTree, Column, FMargin(28.f, 20.f, 28.f, 25.f), 0.6f);
 	SetVisibility(ESlateVisibility::Collapsed);
 }
 

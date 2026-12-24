@@ -33,18 +33,19 @@ namespace
 	// Sizes in layout units (pixels on a 1080-tall screen).
 	const FVector2D BagPanelSize(1640.f, 860.f);
 	constexpr float EquipmentColumnWidth = 600.f;
-	const FVector2D TileSize(231.f, 206.f);
+	// Four to a row, edge to edge with the lines over and under them.
+	const FVector2D TileSize(234.f, 250.f);
 	constexpr float TileGap = 14.f;
 	/** The silhouette's glyph, in points, and the box it is shown in: wide and short in a square glyph, as on the weapon cards. */
-	constexpr float WeaponIconSize = 164.f;
-	const FVector2D WeaponIconBox(214.f, 107.f);
-	constexpr float WeaponRowHeight = 196.f;
-	constexpr float GearIconSize = 38.f;
-	const FVector2D GearPictureBox(76.f, 76.f);
+	constexpr float WeaponIconSize = 230.f;
+	const FVector2D WeaponIconBox(300.f, 150.f);
+	constexpr float WeaponRowHeight = 230.f;
+	constexpr float GearIconSize = 48.f;
+	const FVector2D GearPictureBox(96.f, 96.f);
 	constexpr float BagUnitsPerPoint = 96.f / 72.f;
 	// Leaves room under it for a name on two lines ("Extended Magazine") above the count.
-	constexpr float TileIconSize = 64.f;
-	const FVector2D TilePictureBox(192.f, 96.f);
+	constexpr float TileIconSize = 84.f;
+	const FVector2D TilePictureBox(192.f, 124.f);
 	constexpr float ActionBarHeight = 104.f;
 
 	USizeBox* Sized(UWidgetTree* Tree, UWidget* Child, const FVector2D& Size)
@@ -176,7 +177,9 @@ void UBagScreenWidget::BuildLayout()
 	UOverlaySlot* TileSlot = TileArea->AddChildToOverlay(TileScroll);
 	TileSlot->SetHorizontalAlignment(HAlign_Fill);
 	TileSlot->SetVerticalAlignment(VAlign_Fill);
-	EmptyItemsText = MakeText(WidgetTree, LOCTEXT("NoItems", "Nothing carried. Ammo, medkits and grenades you pick up go here."), ETextStyle::Body, MutedTextColor);
+	// The bar hangs outside the page, so the last tile ends where the lines do.
+	TileSlot->SetPadding(FMargin(0.f, 0.f, -(ScrollBarWidth + ScrollBarGap), 0.f));
+	EmptyItemsText = MakeText(WidgetTree, LOCTEXT("NoItems", "Nothing carried. Ammo, med kits and grenades you pick up go here."), ETextStyle::Body, MutedTextColor);
 	UOverlaySlot* EmptySlot = TileArea->AddChildToOverlay(EmptyItemsText);
 	EmptySlot->SetHorizontalAlignment(HAlign_Center);
 	EmptySlot->SetVerticalAlignment(VAlign_Center);
@@ -210,9 +213,10 @@ UWidget* UBagScreenWidget::BuildWeaponRow(int32 WeaponSlot)
 	ChipSlot->SetPadding(FMargin(14.f, 3.f, 0.f, 0.f));
 	UTextBlock* Empty = MakeText(WidgetTree, WeaponSlot == 0 ? LOCTEXT("NoPrimary", "No primary weapon") : LOCTEXT("NoSidearm", "No sidearm"), ETextStyle::Body, MutedTextColor);
 	Top->AddChildToHorizontalBox(Empty)->SetVerticalAlignment(VAlign_Center);
+	Top->AddChildToHorizontalBox(WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass()))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	Column->AddChildToVerticalBox(Top);
 
-	// Below: the weapon's silhouette, large; its rounds and calibre over its attachment slots; Drop.
+	// Below: the weapon itself, large; its rounds and calibre over its attachment slots.
 	UHorizontalBox* Body = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	UTextBlock* Icon = MakeIcon(WidgetTree, WeaponSlot == 0 ? IronveilIcons::Rifle : IronveilIcons::Pistol, WeaponIconSize, TextColor);
 	// The glyph is square and the silhouette a band across its middle: the box shows that band, the rest hangs outside it.
@@ -265,7 +269,8 @@ UWidget* UBagScreenWidget::BuildWeaponRow(int32 WeaponSlot)
 		Drop->OnClicked.AddDynamic(this, &ThisClass::HandleDropSidearmClicked);
 	}
 	AllButtons.Add(Drop);
-	UHorizontalBoxSlot* DropSlot = Body->AddChildToHorizontalBox(Drop);
+	// At the end of the name's line, which leaves the weapon the whole width under it.
+	UHorizontalBoxSlot* DropSlot = Top->AddChildToHorizontalBox(Drop);
 	DropSlot->SetVerticalAlignment(VAlign_Center);
 	DropSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
 	UVerticalBoxSlot* BodySlot = Column->AddChildToVerticalBox(Body);
@@ -329,7 +334,7 @@ void UBagScreenWidget::UpdateGearTile(FGearTileWidgets& Tile, const UItemDefinit
 	Tile.Name->SetText(Name);
 	Tile.Name->SetColorAndOpacity(FSlateColor(bWorn ? TextColor : MutedTextColor));
 	Tile.Value->SetText(Value);
-	Tile.Icon->SetColorAndOpacity(FSlateColor(bWorn ? TextColor : FaintTextColor));
+	Tile.Icon->SetColorAndOpacity(FSlateColor(bWorn ? TextColor : TextColor.CopyWithNewOpacity(0.55f)));
 	SetItemArt(Tile.Picture.Get(), Tile.Icon.Get(), Item, GearPictureBox);
 	// A piece without wear has its level's line whole, so the three read as one set.
 	Tile.Bar->SetPercent(Left < 0.f ? 1.f : Left);
@@ -367,6 +372,7 @@ UWidget* UBagScreenWidget::BuildActionBar()
 		ButtonSlot->SetVerticalAlignment(VAlign_Center);
 	};
 	UseButton = MakeButton(WidgetTree, LOCTEXT("Use", "Use"), EButtonStyle::Primary, IronveilIcons::Medkit, 130.f);
+	CentreButtonContent(UseButton);
 	UseButton->OnClicked.AddDynamic(this, &ThisClass::HandleUseClicked);
 	AddButton(UseButton);
 	DropButton = MakeButton(WidgetTree, LOCTEXT("Drop", "Drop"), EButtonStyle::Secondary, 0, 110.f);
@@ -388,8 +394,8 @@ void UBagScreenWidget::Refresh(const FBagView& View)
 	using namespace IronveilUIStyle;
 
 	Shown = View;
-	const FText Capacity = FText::AsNumber(View.CapacityMultiplier, &FNumberFormattingOptions::DefaultNoGrouping());
-	CapacityText->SetText(View.BagLevel > 0 ? FText::Format(LOCTEXT("Capacity", "Level {0}, carries {1} times as much of each item"), View.BagLevel, Capacity)
+	// How much more it carries stands on the bag's own tile.
+	CapacityText->SetText(View.BagLevel > 0 ? FText::Format(LOCTEXT("Capacity", "Level {0}"), View.BagLevel)
 		: LOCTEXT("NoBag", "No backpack found yet"));
 
 	for (int32 WeaponSlot = 0; WeaponSlot < 2; ++WeaponSlot)
@@ -517,7 +523,7 @@ void UBagScreenWidget::RebuildTiles(const FBagView& View)
 		Button->OnPressed.AddDynamic(this, &ThisClass::HandleTileClicked);
 
 		UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		Frame->SetPadding(FMargin(12.f, 12.f));
+		Frame->SetPadding(FMargin(12.f, 10.f));
 		UVerticalBox* Content = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 		Frame->SetContent(Content);
 		// The item's picture over a short line in its level's colour, as in the Nearby list and the loot box.
@@ -540,6 +546,8 @@ void UBagScreenWidget::RebuildTiles(const FBagView& View)
 		Name->SetAutoWrapText(true);
 		UVerticalBoxSlot* NameSlot = Content->AddChildToVerticalBox(Name);
 		NameSlot->SetHorizontalAlignment(HAlign_Fill);
+		// Room for two lines; a name on one stands in the middle of it.
+		NameSlot->SetVerticalAlignment(VAlign_Center);
 		NameSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 		NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		UTextBlock* Count = MakeText(WidgetTree, CountText(Item.Count, Item.Limit), ETextStyle::NumberSmall);
@@ -579,7 +587,7 @@ void UBagScreenWidget::UpdateTileLooks()
 		if (UBorder* Frame = Tile.Frame.Get())
 		{
 			const bool bSelected = Tile.Item == Selected;
-			Frame->SetBrush(bSelected
+			SetBorderBrush(Frame, bSelected
 				? MakeRoundedBrush(PanelRaisedColor, SmallCornerRadius, AccentColor.CopyWithNewOpacity(PanelRaisedColor.A), 2.f)
 				: MakeRoundedBrush(PanelRaisedColor.CopyWithNewOpacity(0.4f), SmallCornerRadius));
 		}
@@ -594,7 +602,12 @@ void UBagScreenWidget::UpdateActionBar()
 	SelectedDetailText->SetVisibility(Item && !Item->Detail.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	// With no more than one drop's worth left, Drop and Drop all are the same thing: one button says it.
 	const bool bSeveralDrops = Item && Item->Count > Item->DropStep;
-	DropLabel->SetText(bSeveralDrops ? FText::Format(LOCTEXT("DropStep", "Drops {0} at a time"), Item->DropStep) : FText::GetEmpty());
+	// The third line says what is not plain from the buttons: that Drop leaves a magazine's worth, or why Use is off.
+	const bool bNoUse = Item && Item->bUsable && Item->bUseless;
+	DropLabel->SetText(bNoUse ? LOCTEXT("NoUseNow", "Not needed at this health")
+		: bSeveralDrops && Item->DropStep > 1 ? FText::Format(LOCTEXT("DropStep", "Drops {0} at a time"), Item->DropStep) : FText::GetEmpty());
+	DropLabel->SetVisibility(DropLabel->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	IronveilUIStyle::SetPrimaryButtonEnabled(UseButton, !bNoUse);
 	UseButton->SetVisibility(Item && Item->bUsable ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (Item && Item->bUsable && Item->Icon != 0)
 	{

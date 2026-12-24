@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "UI/IronveilUIMotion.h"
+#include "UI/IronveilUIStyle.h"
 #include "UI/MatchRewardsWidget.h"
 #include "UI/ScoreboardWidget.h"
 #include "UI/SettingsPanelWidget.h"
@@ -310,6 +311,8 @@ private:
 	int32 ShownNextMatchSeconds = INDEX_NONE;
 	FMatchResultsView ShownResults;
 	float SpinnerAngle = 0.f;
+	/** Restart and Main menu both end the running match. */
+	IronveilUIStyle::FSecondTap EndMatchTap;
 	bool bLobbyWaiting = false;
 	bool bMenuCanRestart = true;
 	bool bResultsShowScoreboard = false;

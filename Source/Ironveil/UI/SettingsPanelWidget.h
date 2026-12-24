@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "Player/IronveilUserSettings.h"
 #include "UI/InterfaceSettings.h"
+#include "UI/IronveilUIStyle.h"
 #include "SettingsPanelWidget.generated.h"
 
 class UBorder;
@@ -96,7 +97,6 @@ private:
 
 	UFUNCTION()
 	void HandleResetClicked();
-	void ForgetResetConfirm();
 
 	UFUNCTION()
 	void HandleDoneClicked();
@@ -176,7 +176,7 @@ private:
 	FChoice ResolutionChoice;
 	FChoice FrameRateChoice;
 
-	/** The switches' parts, by switch index: the left fire button's, then the loot toggles' (LootFlag order). */
+	/** The switches' parts, by switch index: the left fire button's, the loot toggles' (LootFlag order), the performance readout's. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBorder>> SwitchTracks;
 
@@ -188,6 +188,7 @@ private:
 	TArray<bool> SwitchOn;
 	int32 LeftFireSwitch = INDEX_NONE;
 	int32 FirstLootSwitch = INDEX_NONE;
+	int32 ReadoutSwitch = INDEX_NONE;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ResetButton;
@@ -208,8 +209,7 @@ private:
 	EPage ShownPage = EPage::Controls;
 	/** Counts down to writing the interface settings; below 0 when there is nothing to write. */
 	float SaveDelay = -1.f;
-	/** Reset has been pressed once and waits this long for the second press that means it. */
-	float ResetConfirmLeft = 0.f;
+	IronveilUIStyle::FSecondTap ResetTap;
 	/** Set while values are pushed into the sliders, so that does not count as the player changing them. */
 	bool bShowingValues = false;
 };

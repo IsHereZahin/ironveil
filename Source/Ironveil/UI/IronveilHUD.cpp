@@ -15,9 +15,12 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameMode.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameModes/IronveilGameState.h"
 #include "GlobalRenderResources.h"
 #include "Inventory/InventoryComponent.h"
@@ -32,6 +35,8 @@
 #include "Player/IronveilPlayerState.h"
 #include "Player/IronveilProfile.h"
 #include "Player/IronveilRewards.h"
+#include "Rendering/SlateRenderer.h"
+#include "TextureResource.h"
 #include "UI/BagScreenWidget.h"
 #include "UI/InterfaceSettings.h"
 #include "UI/IronveilUIStyle.h"
@@ -40,6 +45,7 @@
 #include "UI/LootHUDWidget.h"
 #include "UI/MapWidgets.h"
 #include "UI/MatchOverlayWidget.h"
+#include "UI/PerformanceReadoutWidget.h"
 #include "UI/TouchHUDWidget.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/IronveilWeapon.h"
@@ -55,16 +61,36 @@ namespace
 	/** The scoreboard redraws at most this often; pings and counts change every few frames. */
 	constexpr float ScoreboardRefreshInterval = 0.25f;
 
-	// Teammate markers, in pixels at 1080 lines high (scaled with the screen), and their height over the capsule top.
-	constexpr float MarkerHalfWidth = 11.f;
-	constexpr float MarkerHeight = 14.f;
-	constexpr float MarkerNameGap = 6.f;
-	constexpr float MarkerNameSize = 18.f;
-	constexpr float MarkerReviveSize = 24.f;
+	// Teammate markers, in pixels at 1080 lines high (scaled with the screen), and their height over the capsule top: from
+	// the head up a small pointer, the number's plate (and the heart of one who is down beside it), then the words.
+	constexpr float TagPointerHalfWidth = 7.f;
+	constexpr float TagPointerHeight = 8.f;
+	constexpr float TagPlateSize = 26.f;
+	constexpr float TagPlateEdge = 2.f;
+	constexpr float TagHeartSize = 22.f;
+	constexpr float TagHeartGap = 4.f;
+	constexpr float TagWordSize = 18.f;
+	constexpr float TagAboveHead = 30.f;
+	/** Least room between one tag's words and the next tag. */
+	constexpr float TagWordsClear = 8.f;
+	/** And between them and another teammate's plate: nearer, its number reads as part of the name. */
+	constexpr float TagPlateClear = 24.f;
 	/** Font sizes are points: a point is this many pixels, and a line of text a little taller than its size. */
 	constexpr float PixelsPerPoint = 96.f / 72.f;
 	constexpr float LineHeightPerSize = 1.2f;
-	constexpr float MarkerAboveHead = 30.f;
+
+	// The player's marker in the world. It fades out as they arrive, and steps back while they aim.
+	constexpr float WorldPinSize = 28.f;
+	/** Half the pin's width, as a share of its height, and the room under it when it stands on a teammate's tag. */
+	constexpr float WorldPinHalfWidth = 0.3f;
+	constexpr float WorldPinTagGap = 3.f;
+	constexpr float WorldPinGoneMetres = 5.f;
+	constexpr float WorldPinFullMetres = 14.f;
+	constexpr float WorldPinAimOpacity = 0.4f;
+	/** The pin's tip, from the middle of its glyph, as a share of the glyph's height. */
+	constexpr float WorldPinFoot = 0.44f;
+	/** How far over and under the player's own height the ground at the marker is looked for (cm). */
+	constexpr double MarkerGroundReach = 30000.0;
 
 	/** How long after a shot the Nearby list stays out of the way. */
 	constexpr float ShotQuietSeconds = 1.f;
@@ -182,12 +208,12 @@ namespace
 		return Card;
 	}
 
-	/** The spectate panel's first line: "Killed by Kestrel09  ·  Assault Rifle  ·  42 m", or "Eliminated  ·  Fall". */
+	/** The spectate panel's first line: "Eliminated by Kestrel09  ·  Assault Rifle  ·  42 m", or "Eliminated  ·  Fall". */
 	FText MakeKilledByLine(const FIronveilDeathCardView& Card)
 	{
 		// Each part only when it is known, so no dot is left hanging.
 		TArray<FText> Parts;
-		Parts.Add(Card.bHasEliminator ? FText::Format(LOCTEXT("KilledByName", "Killed by {0}"), Card.Headline) : LOCTEXT("KilledByNobody", "Eliminated"));
+		Parts.Add(Card.bHasEliminator ? FText::Format(LOCTEXT("KilledByName", "Eliminated by {0}"), Card.Headline) : LOCTEXT("KilledByNobody", "Eliminated"));
 		if (!Card.CauseName.IsEmpty())
 		{
 			Parts.Add(Card.CauseName);
@@ -199,7 +225,7 @@ namespace
 		return FText::Join(LOCTEXT("KilledBySeparator", "  ·  "), Parts);
 	}
 
-	/** "+60 XP": what one elimination adds, asked of the rewards' own rules; empty where nothing is earned. */
+	/** "60 XP": what one elimination adds, asked of the rewards' own rules; empty where nothing is earned. */
 	FText MakeKillReward(const UWorld* World)
 	{
 		const FIronveilPlayableMap* Playable = FindPlayableMap(World);
@@ -210,7 +236,7 @@ namespace
 		FIronveilMatchRecord Match;
 		const int32 Without = IronveilRewards::Compute(Match, FIronveilDailyProgress()).TotalXP;
 		Match.Kills = 1;
-		return FText::Format(LOCTEXT("KillReward", "+{0} XP"), IronveilRewards::Compute(Match, FIronveilDailyProgress()).TotalXP - Without);
+		return FText::Format(LOCTEXT("KillReward", "{0} XP"), IronveilRewards::Compute(Match, FIronveilDailyProgress()).TotalXP - Without);
 	}
 
 	FText MakeModeAndMap(EIronveilTeamMode Mode, const UWorld* World)
@@ -233,6 +259,63 @@ namespace
 			}
 		}
 		return IronveilUIStyle::TextColor;
+	}
+
+	/**
+	 * A player's place in their team, 1 up, in the order of player ids and then of names (bots all share one id), so every
+	 * machine gives a teammate the same number.
+	 */
+	int32 GetTeamNumber(const AIronveilGameState& GameState, const AIronveilPlayerState& Player)
+	{
+		const auto IsBefore = [](const AIronveilPlayerState& A, const AIronveilPlayerState& B)
+		{
+			return A.GetPlayerId() != B.GetPlayerId() ? A.GetPlayerId() < B.GetPlayerId() : A.GetPlayerName() < B.GetPlayerName();
+		};
+		int32 Number = 1;
+		for (const APlayerState* Member : GameState.PlayerArray)
+		{
+			const AIronveilPlayerState* Other = Cast<AIronveilPlayerState>(Member);
+			if (Other && Other != &Player && Other->GetTeamId() == Player.GetTeamId() && Other->GetStatus() != EParticipantStatus::Waiting
+				&& IsBefore(*Other, Player))
+			{
+				++Number;
+			}
+		}
+		return Number;
+	}
+
+	int32 GetMetresBetween(const FVector& A, const FVector& B)
+	{
+		return FMath::RoundToInt32(FVector::Dist(A, B) / 100.0);
+	}
+
+	/** Words or an icon on the canvas with the interface's dark edge, their middle at Middle. Size is in points at 1080 lines high. */
+	void DrawCanvasWords(UCanvas& Target, UFont* AnyFont, const FText& Words, FSlateFontInfo Font, float Size, const FVector2D& Middle, const FLinearColor& Ink, float Opacity = 1.f)
+	{
+		const float Scale = Target.ClipY / 1080.f;
+		Font.Size = Size * Scale;
+		FCanvasTextItem Item(Middle, Words, Font, Ink.CopyWithNewOpacity(Ink.A * Opacity));
+		Item.Font = AnyFont;
+		Item.bCentreX = true;
+		Item.bCentreY = true;
+		Item.bOutlined = true;
+		Item.OutlineColor = IronveilUIStyle::HudEdgeColor.CopyWithNewOpacity(IronveilUIStyle::HudEdgeColor.A * Opacity);
+		Item.EnableShadow(IronveilUIStyle::ShadowColor, FVector2D(0.f, 2.f * Scale));
+		Target.DrawItem(Item);
+	}
+
+	/** The room those words take on the canvas. Size is in points on this screen. */
+	FVector2D MeasureCanvasWords(const FText& Words, FSlateFontInfo Font, float Size)
+	{
+		Font.Size = Size;
+		return FSlateApplication::IsInitialized()
+			? FVector2D(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Words, Font))
+			: FVector2D(Words.ToString().Len() * Size * 0.6f, Size * PixelsPerPoint * LineHeightPerSize);
+	}
+
+	bool IsTaken(const TArray<FBox2D>& Taken, const FBox2D& Box)
+	{
+		return Taken.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); });
 	}
 
 	FText GetTeamDisplayName(EIronveilTeamMode Mode, int32 TeamId)
@@ -340,11 +423,12 @@ void AIronveilHUD::BeginPlay()
 	}
 	ShowMapLayer(PlayerController);
 
-	// Over the touch controls, so the nearby list's rows can be tapped.
+	// Over the touch controls, so the nearby list's rows can be tapped, and over the loot box, whose shade would dim the
+	// notices of what was just taken from it.
 	LootLayer = CreateWidget<ULootHUDWidget>(PlayerController, ULootHUDWidget::StaticClass());
 	if (LootLayer)
 	{
-		LootLayer->AddToViewport(6);
+		LootLayer->AddToViewport(9);
 		LootLayer->OnTake.AddUObject(this, &ThisClass::HandleNearbyTake);
 	}
 
@@ -366,6 +450,16 @@ void AIronveilHUD::ShowTouchControls(APlayerController* PlayerController)
 		TouchWidget->OnSettingsRequested = [this]()
 		{
 			OpenSettings(/*bFromMenu*/ false);
+		};
+		TouchWidget->OnHealChosen = [this](TSubclassOf<UHealingDefinition> Item)
+		{
+			if (AIronveilCharacter* Character = Cast<AIronveilCharacter>(GetOwningPawn()))
+			{
+				// The one the press began with gives way: the player has just said which they want.
+				Character->InterruptHealing();
+				Character->StartHealing(Item);
+				ChosenHeal = Item;
+			}
 		};
 		TouchWidget->AddToViewport(5);
 	}
@@ -393,6 +487,27 @@ void AIronveilHUD::ShowMapLayer(APlayerController* PlayerController)
 	if (TouchWidget)
 	{
 		TouchWidget->SetMinimapShown(true);
+	}
+}
+
+void AIronveilHUD::UpdatePerformanceReadout()
+{
+	const bool bWanted = UIronveilInterfaceSettings::Get().bPerformanceReadout;
+	if (bWanted == (PerformanceReadout != nullptr))
+	{
+		return;
+	}
+	if (!bWanted)
+	{
+		PerformanceReadout->RemoveFromParent();
+		PerformanceReadout = nullptr;
+		return;
+	}
+	PerformanceReadout = CreateWidget<UPerformanceReadoutWidget>(GetOwningPlayerController(), UPerformanceReadoutWidget::StaticClass());
+	if (PerformanceReadout)
+	{
+		// Over the touch controls, under every screen that covers the match.
+		PerformanceReadout->AddToViewport(6);
 	}
 }
 
@@ -433,7 +548,7 @@ void AIronveilHUD::BindToGameState()
 void AIronveilHUD::DrawHUD()
 {
 	Super::DrawHUD();
-	DrawTeammateMarkers();
+	DrawWorldTags();
 	DrawThrowArc();
 }
 
@@ -526,12 +641,75 @@ void AIronveilHUD::DrawThrowArc()
 	}
 }
 
-void AIronveilHUD::DrawTeammateMarkers()
+/** A teammate's tag over their head, worked out for all of them before any is drawn. */
+struct AIronveilHUD::FTeammateTag
+{
+	float Distance = 0.f;
+	FVector2D Tip = FVector2D::ZeroVector;
+	FVector2D PlateMiddle = FVector2D::ZeroVector;
+	FVector2D WordsMiddle = FVector2D::ZeroVector;
+	/** The plate with its edge and, on the ground, the heart beside it. */
+	FBox2D PlateBox = FBox2D(ForceInit);
+	FText Words;
+	int32 Number = 0;
+	bool bDown = false;
+	bool bBeingHelped = false;
+	bool bWordsFit = true;
+};
+
+void AIronveilHUD::DrawWorldTags()
+{
+	// Behind the bag, the full map, the scoreboard or the menu they would only be faint marks round its edges.
+	const bool bOverlay = OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
+	if (!Canvas || bOverlay || IsBagOpen() || IsFullMapOpen() || IsScoreboardShown())
+	{
+		return;
+	}
+	const float Scale = Canvas->ClipY / 1080.f;
+	TArray<FTeammateTag> MateTags;
+	GatherTeammateTags(MateTags);
+	MateTags.Sort([](const FTeammateTag& A, const FTeammateTag& B) { return A.Distance < B.Distance; });
+
+	// Where no words go: under the top shade, which dulls them, and on the left fire button.
+	TArray<FBox2D> NoWords;
+	NoWords.Add(FBox2D(FVector2D::ZeroVector, FVector2D(Canvas->ClipX, UIronveilHUDWidget::TopShadeHeight * Scale)));
+	if (const TOptional<FBox2D> LeftFire = TouchWidget ? TouchWidget->GetLeftFireBox() : TOptional<FBox2D>())
+	{
+		const FVector2D Screen(Canvas->ClipX, Canvas->ClipY);
+		NoWords.Add(FBox2D(LeftFire->Min * Screen, LeftFire->Max * Screen));
+	}
+
+	// Teammates in line with each other: the nearest keeps their words, and one behind them only the numbered plate. Beside
+	// another's plate not even the nearest has words, for that number would read as part of the name.
+	TArray<FBox2D> TagBoxes;
+	for (FTeammateTag& Tag : MateTags)
+	{
+		const FVector2D Words = MeasureCanvasWords(Tag.Words, IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Label), TagWordSize * Scale);
+		const FBox2D WordsBox(Tag.WordsMiddle - Words * 0.5, Tag.WordsMiddle + Words * 0.5);
+		const FBox2D Clear = WordsBox.ExpandBy(TagWordsClear * Scale);
+		const FBox2D ClearOfPlates = WordsBox.ExpandBy(TagPlateClear * Scale);
+		Tag.bWordsFit = !IsTaken(NoWords, Clear) && !IsTaken(TagBoxes, Clear)
+			&& !MateTags.ContainsByPredicate([&Tag, &ClearOfPlates](const FTeammateTag& Other) { return &Other != &Tag && Other.PlateBox.Intersect(ClearOfPlates); });
+		TagBoxes.Add(Tag.PlateBox);
+		if (Tag.bWordsFit)
+		{
+			TagBoxes.Add(WordsBox);
+		}
+	}
+	// The marker under the teammates, the far ones under the near.
+	DrawMapMarker(TagBoxes, NoWords);
+	for (int32 Index = MateTags.Num() - 1; Index >= 0; --Index)
+	{
+		DrawTeammateTag(MateTags[Index]);
+	}
+}
+
+void AIronveilHUD::GatherTeammateTags(TArray<FTeammateTag>& OutTags) const
 {
 	const AIronveilGameState* GameState = GetWorld()->GetGameState<AIronveilGameState>();
 	APlayerController* Viewer = GetOwningPlayerController();
 	const AIronveilPlayerState* ViewerState = Viewer ? Viewer->GetPlayerState<AIronveilPlayerState>() : nullptr;
-	if (!Canvas || !GameState || !ViewerState || GameState->GetTeamMode() == EIronveilTeamMode::FreeForAll || ViewerState->GetTeamId() == INDEX_NONE)
+	if (!GameState || !ViewerState || GameState->GetTeamMode() == EIronveilTeamMode::FreeForAll || ViewerState->GetTeamId() == INDEX_NONE)
 	{
 		return;
 	}
@@ -541,13 +719,8 @@ void AIronveilHUD::DrawTeammateMarkers()
 	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
 	const FVector ViewDirection = ViewRotation.Vector();
 	const AActor* Watched = Viewer->GetViewTarget();
+	const FVector From = Watched ? Watched->GetActorLocation() : ViewLocation;
 	const float Scale = Canvas->ClipY / 1080.f;
-	if (!CanvasFont)
-	{
-		CanvasFont = NewObject<UFont>(this);
-		CanvasFont->FontCacheType = EFontCacheType::Runtime;
-	}
-	const FLinearColor Color = GetTeamDisplayColor(GameState->GetTeamMode(), ViewerState->GetTeamId());
 
 	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
 	{
@@ -557,50 +730,136 @@ void AIronveilHUD::DrawTeammateMarkers()
 		{
 			continue;
 		}
-		const FVector Above = Mate->GetActorLocation() + FVector(0.f, 0.f, Mate->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + MarkerAboveHead);
+		const FVector Above = Mate->GetActorLocation() + FVector(0.f, 0.f, Mate->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + TagAboveHead);
 		if (FVector::DotProduct(Above - ViewLocation, ViewDirection) <= 0.f)
 		{
 			continue;
 		}
-		const FVector Screen = Canvas->Project(Above);
+		const FVector Projected = Canvas->Project(Above);
+		FTeammateTag& Tag = OutTags.AddDefaulted_GetRef();
+		Tag.Distance = static_cast<float>(FVector::Dist(ViewLocation, Above));
+		Tag.Tip = FVector2D(Projected.X, Projected.Y);
+		Tag.Number = GetTeamNumber(*GameState, *MateState);
+		Tag.bDown = Mate->IsKnockedDown();
+		Tag.bBeingHelped = Tag.bDown && Mate->FindReviver() != nullptr;
+		Tag.PlateMiddle = Tag.Tip - FVector2D(0.f, TagPointerHeight + TagPlateSize * 0.5f) * Scale;
+		const FVector2D PlateHalf((TagPlateSize * 0.5f + TagPlateEdge) * Scale);
+		const FVector2D Heart(Tag.bDown ? (TagHeartSize * PixelsPerPoint + TagHeartGap) * Scale : 0.f, 0.f);
+		Tag.PlateBox = FBox2D(Tag.PlateMiddle - PlateHalf, Tag.PlateMiddle + PlateHalf + Heart);
 
-		const auto DrawAbove = [this, &Screen, Scale](const FText& Words, FSlateFontInfo Font, float Size, float Rise, const FLinearColor& InkColor)
-		{
-			Font.Size = Size * Scale;
-			FCanvasTextItem Item(FVector2D(Screen.X, Screen.Y - Rise * Scale), Words, Font, InkColor);
-			Item.Font = CanvasFont;
-			Item.bCentreX = true;
-			Item.bOutlined = true;
-			Item.OutlineColor = IronveilUIStyle::ShadowColor;
-			Canvas->DrawItem(Item);
-		};
-		float NameRise = MarkerHeight + MarkerNameGap;
-		if (Mate->IsKnockedDown())
-		{
-			// Someone on the ground is marked with what they need, in amber: red is the enemy's.
-			const FLinearColor NeedColor = Mate->FindReviver() ? IronveilUIStyle::AccentColor : IronveilUIStyle::CriticalColor;
-			DrawAbove(UIronveilUIResources::GetIconText(IronveilIcons::Revive), UIronveilUIResources::GetFont(EIronveilFont::Icon, MarkerReviveSize), MarkerReviveSize,
-				MarkerReviveSize * PixelsPerPoint, NeedColor);
-			NameRise = MarkerReviveSize * PixelsPerPoint + MarkerNameGap * 0.5f;
-		}
-		else
-		{
-			// A small downward-pointing triangle with its tip over the head.
-			FCanvasTriangleItem Marker(
-				FVector2D(Screen.X - MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
-				FVector2D(Screen.X + MarkerHalfWidth * Scale, Screen.Y - MarkerHeight * Scale),
-				FVector2D(Screen.X, Screen.Y), GWhiteTexture);
-			Marker.SetColor(Color);
-			Marker.BlendMode = SE_BLEND_Translucent;
-			Canvas->DrawItem(Marker);
-		}
+		// The name while they are near enough for it to matter who it is; the distance always.
+		const FText Metres = FText::Format(LOCTEXT("TagMetres", "{0} m"), GetMetresBetween(From, Mate->GetActorLocation()));
+		Tag.Words = Tag.Distance < TeammateNameRange
+			? FText::Format(LOCTEXT("TagNameMetres", "{0}  {1}"), FText::FromString(MateState->GetPlayerName()), Metres)
+			: Metres;
+		const float WordsRise = TagPointerHeight + TagPlateSize + TagPlateEdge + TagWordSize * PixelsPerPoint * LineHeightPerSize * 0.5f;
+		Tag.WordsMiddle = Tag.Tip - FVector2D(0.f, WordsRise * Scale);
+	}
+}
 
-		if (FVector::Dist(ViewLocation, Above) < TeammateNameRange)
+void AIronveilHUD::DrawTeammateTag(const FTeammateTag& Tag)
+{
+	const UTexture2D* const PlateTexture = UIronveilUIResources::GetTexture(EIronveilUITexture::SoftShade);
+	if (!PlateTexture)
+	{
+		return;
+	}
+	const float Scale = Canvas->ClipY / 1080.f;
+	const FLinearColor Color = IronveilUIStyle::GetTeammateColor(Tag.Number);
+
+	// A small pointer with its tip over the head, and the plate standing on it.
+	FCanvasTriangleItem Pointer(Tag.Tip - FVector2D(TagPointerHalfWidth, TagPointerHeight) * Scale, Tag.Tip + FVector2D(TagPointerHalfWidth, -TagPointerHeight) * Scale,
+		Tag.Tip, GWhiteTexture);
+	Pointer.SetColor(Color);
+	Pointer.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(Pointer);
+	const auto DrawPlate = [&](float Size, const FLinearColor& Tint)
+	{
+		FCanvasTileItem Plate(Tag.PlateMiddle - FVector2D(Size * 0.5f * Scale), PlateTexture->GetResource(), FVector2D(Size * Scale), Tint);
+		Plate.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Plate);
+	};
+	DrawPlate(TagPlateSize + 2.f * TagPlateEdge, IronveilUIStyle::HudEdgeColor);
+	DrawPlate(TagPlateSize, Color);
+	FSlateFontInfo Figures = UIronveilUIResources::GetFont(EIronveilFont::FiguresBold, IronveilUIStyle::MinTextSize * Scale);
+	FCanvasTextItem Figure(Tag.PlateMiddle, FText::AsNumber(Tag.Number), Figures, IronveilUIStyle::BackdropColor);
+	Figure.Font = GetCanvasFont();
+	Figure.bCentreX = true;
+	Figure.bCentreY = true;
+	Canvas->DrawItem(Figure);
+	if (Tag.bDown)
+	{
+		// Someone on the ground also carries what they need, in amber: red is the enemy's.
+		DrawCanvasWords(*Canvas, GetCanvasFont(), UIronveilUIResources::GetIconText(IronveilIcons::Revive), UIronveilUIResources::GetFont(EIronveilFont::Icon, TagHeartSize), TagHeartSize,
+			Tag.PlateMiddle + FVector2D((TagPlateSize + TagHeartSize * PixelsPerPoint) * 0.5f + TagHeartGap, 0.f) * Scale, Tag.bBeingHelped ? IronveilUIStyle::AccentColor : IronveilUIStyle::CriticalColor);
+	}
+	if (Tag.bWordsFit)
+	{
+		DrawCanvasWords(*Canvas, GetCanvasFont(), Tag.Words, IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Label), TagWordSize, Tag.WordsMiddle, IronveilUIStyle::TextColor);
+	}
+}
+
+UFont* AIronveilHUD::GetCanvasFont()
+{
+	if (!CanvasFont)
+	{
+		CanvasFont = NewObject<UFont>(this);
+		CanvasFont->FontCacheType = EFontCacheType::Runtime;
+	}
+	return CanvasFont;
+}
+
+void AIronveilHUD::DrawMapMarker(const TArray<FBox2D>& TagBoxes, const TArray<FBox2D>& NoWords)
+{
+	const APlayerController* Viewer = GetOwningPlayerController();
+	const AIronveilCharacter* Character = Viewer ? Cast<AIronveilCharacter>(Viewer->GetPawn()) : nullptr;
+	if (!MapMarker.IsSet() || !Character || !Character->IsAlive())
+	{
+		return;
+	}
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	if (FVector::DotProduct(MapMarkerGround - ViewLocation, ViewRotation.Vector()) <= 10.f)
+	{
+		return;
+	}
+	// Measured over the ground, as under the compass and on the full map.
+	const float Metres = static_cast<float>(FVector2D::Distance(MapMarker.GetValue(), FVector2D(Character->GetActorLocation())) / 100.0);
+	const float Opacity = FMath::GetMappedRangeValueClamped(FVector2f(WorldPinGoneMetres, WorldPinFullMetres), FVector2f(0.f, 1.f), Metres)
+		* (Character->IsAiming() ? WorldPinAimOpacity : 1.f);
+	if (Opacity <= 0.01f)
+	{
+		return;
+	}
+	const float Scale = Canvas->ClipY / 1080.f;
+	const FVector Projected = Canvas->Project(MapMarkerGround);
+	const float PinHeight = WorldPinSize * PixelsPerPoint;
+	FVector2D PinMiddle(Projected.X, Projected.Y - PinHeight * WorldPinFoot * Scale);
+	// Behind a teammate's tag nobody would see it: there it stands on top of the tag. Every step takes it over one more box.
+	const FVector2D PinHalf = FVector2D(PinHeight * WorldPinHalfWidth, PinHeight * 0.5f) * Scale;
+	for (int32 Step = 0; Step < TagBoxes.Num(); ++Step)
+	{
+		const FBox2D PinBox(PinMiddle - PinHalf, PinMiddle + PinHalf);
+		const FBox2D* const InTheWay = TagBoxes.FindByPredicate([&PinBox](const FBox2D& Tag) { return Tag.Intersect(PinBox); });
+		if (!InTheWay)
 		{
-			// Centred over the marker, its bottom a small gap above it.
-			DrawAbove(FText::FromString(MateState->GetPlayerName()), IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Label), MarkerNameSize,
-				NameRise + MarkerNameSize * PixelsPerPoint * LineHeightPerSize, IronveilUIStyle::TextColor);
+			break;
 		}
+		PinMiddle.Y = InTheWay->Min.Y - PinHalf.Y - WorldPinTagGap * Scale;
+	}
+	DrawCanvasWords(*Canvas, GetCanvasFont(), UIronveilUIResources::GetIconText(IronveilIcons::Pin), UIronveilUIResources::GetFont(EIronveilFont::Icon, WorldPinSize), WorldPinSize,
+		PinMiddle, IronveilUIStyle::CriticalColor, Opacity);
+	const FVector2D WordsMiddle = PinMiddle - FVector2D(0.f, (PinHeight + TagWordSize * PixelsPerPoint * LineHeightPerSize) * 0.5f * Scale);
+	const FText Words = FText::Format(LOCTEXT("TagMetres", "{0} m"), FMath::RoundToInt32(Metres));
+	const FSlateFontInfo WordsFont = IronveilUIStyle::GetFont(IronveilUIStyle::ETextStyle::Label);
+	const FVector2D Room = MeasureCanvasWords(Words, WordsFont, TagWordSize * Scale);
+	// Where there is no room the pin goes without: its distance also stands under the compass.
+	const FBox2D WordsBox = FBox2D(WordsMiddle - Room * 0.5, WordsMiddle + Room * 0.5).ExpandBy(TagWordsClear * Scale);
+	if (!IsTaken(TagBoxes, WordsBox) && !IsTaken(NoWords, WordsBox))
+	{
+		// The pin alone is amber: amber words sink into autumn leaves.
+		DrawCanvasWords(*Canvas, GetCanvasFont(), Words, WordsFont, TagWordSize, WordsMiddle, IronveilUIStyle::TextColor, Opacity);
 	}
 }
 
@@ -613,6 +872,7 @@ void AIronveilHUD::GatherMates(TArray<FIronveilMateView>& OutMates) const
 	{
 		return;
 	}
+	const AActor* const Watched = Viewer->GetViewTarget();
 	for (const APlayerState* Member : GameState->PlayerArray)
 	{
 		const AIronveilPlayerState* Mate = Cast<AIronveilPlayerState>(Member);
@@ -622,9 +882,14 @@ void AIronveilHUD::GatherMates(TArray<FIronveilMateView>& OutMates) const
 		}
 		FIronveilMateView& View = OutMates.AddDefaulted_GetRef();
 		View.Name = Mate->GetPlayerName();
+		View.Number = GetTeamNumber(*GameState, *Mate);
 		// A body too far off is not sent to this machine: the public record still knows who is out.
 		const AIronveilCharacter* Body = Cast<AIronveilCharacter>(Mate->GetPawn());
 		const UHealthComponent* Health = Body ? Body->GetHealth() : nullptr;
+		if (Body && Watched && Body != Watched)
+		{
+			View.Metres = GetMetresBetween(Watched->GetActorLocation(), Body->GetActorLocation());
+		}
 		if (Mate->GetStatus() == EParticipantStatus::Eliminated)
 		{
 			View.State = EIronveilMateState::Out;
@@ -644,10 +909,10 @@ void AIronveilHUD::GatherMates(TArray<FIronveilMateView>& OutMates) const
 	{
 		return View.State == EIronveilMateState::Down ? 0 : View.State == EIronveilMateState::BeingRevived ? 1 : View.State == EIronveilMateState::Up ? 2 : 3;
 	};
-	// By name within a rank, so the lines never change places while nothing happens.
+	// By number within a rank, so the lines never change places while nothing happens.
 	OutMates.Sort([&Rank](const FIronveilMateView& A, const FIronveilMateView& B)
 	{
-		return Rank(A) != Rank(B) ? Rank(A) < Rank(B) : A.Name < B.Name;
+		return Rank(A) != Rank(B) ? Rank(A) < Rank(B) : A.Number < B.Number;
 	});
 }
 
@@ -656,6 +921,12 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	BindToGameState();
+	// A choice lasts for one use: the next press on the heal button picks the best item again.
+	const AIronveilCharacter* Healer = Cast<AIronveilCharacter>(GetOwningPawn());
+	if (!Healer || !Healer->IsHealingOrStarting())
+	{
+		ChosenHeal = nullptr;
+	}
 	FIronveilHUDViewData Data = GatherViewData();
 	Data.bScoreboardShown = IsScoreboardShown();
 	Data.bLootOpen = IsLootOpen();
@@ -674,6 +945,7 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 	}
 	UpdateOverlay();
 	UpdateScoreboard(DeltaSeconds);
+	UpdatePerformanceReadout();
 
 	if (MapWidget)
 	{
@@ -790,7 +1062,7 @@ void AIronveilHUD::ToggleFullMap()
 		FullMapWidget->OnClosed = [this]() { CloseFullMap(); };
 		FullMapWidget->OnMarkerChanged = [this](const TOptional<FVector2D>& Marker)
 		{
-			MapMarker = Marker;
+			SetMapMarker(Marker);
 			FullMapWidget->Refresh(GatherMapView());
 		};
 		// With the bag: over the HUD and the touch controls, under the match menu.
@@ -811,8 +1083,28 @@ void AIronveilHUD::CloseFullMap()
 	}
 }
 
+void AIronveilHUD::SetMapMarker(const TOptional<FVector2D>& Marker)
+{
+	MapMarker = Marker;
+	if (!Marker.IsSet())
+	{
+		return;
+	}
+	const APawn* Pawn = GetOwningPawn();
+	const double Around = Pawn ? Pawn->GetActorLocation().Z : 0.0;
+	MapMarkerGround = FVector(Marker.GetValue(), Around);
+	FHitResult Hit;
+	const FVector Reach(0.0, 0.0, MarkerGroundReach);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, MapMarkerGround + Reach, MapMarkerGround - Reach, ECC_Visibility,
+		FCollisionQueryParams(SCENE_QUERY_STAT(IronveilMapMarkerGround), /*bTraceComplex*/ false, Pawn)))
+	{
+		MapMarkerGround = Hit.ImpactPoint;
+	}
+}
+
 FMapView AIronveilHUD::GatherMapView() const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilHUD_GatherMapView);
 	FMapView View;
 	APlayerController* Viewer = GetOwningPlayerController();
 	if (!Viewer)
@@ -832,6 +1124,8 @@ FMapView AIronveilHUD::GatherMapView() const
 	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
 	View.ViewYaw = ViewRotation.Yaw;
 	View.Marker = MapMarker;
+	const AIronveilCharacter* Own = Cast<AIronveilCharacter>(Viewer->GetPawn());
+	View.bUnderCompassTaken = !Own || !Own->IsAlive() || (HUDWidget && HUDWidget->IsCalloutShowing());
 	if (const AIronveilMapInfo* Info = MapInfo.Get())
 	{
 		View.MapName = Info->MapName;
@@ -852,7 +1146,7 @@ FMapView AIronveilHUD::GatherMapView() const
 			const AIronveilPlayerState* MateState = Mate->GetPlayerState<AIronveilPlayerState>();
 			if (Mate != Watched && Mate->IsAlive() && MateState && MateState->GetTeamId() == ViewerState->GetTeamId())
 			{
-				View.Teammates.Add(Mate->GetActorLocation());
+				View.Teammates.Add({ Mate->GetActorLocation(), FText::FromString(MateState->GetPlayerName()), GetTeamNumber(*GameState, *MateState) });
 			}
 		}
 	}
@@ -905,11 +1199,12 @@ AIronveilHUD::EInteraction AIronveilHUD::FindInteraction(const AIronveilCharacte
 
 FLootHUDView AIronveilHUD::GatherLootView() const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilHUD_GatherLootView);
 	FLootHUDView View;
 	APlayerController* PlayerController = GetOwningPlayerController();
 	const AIronveilCharacter* Character = PlayerController ? Cast<AIronveilCharacter>(PlayerController->GetPawn()) : nullptr;
 	const bool bOverlay = OverlayWidget && OverlayWidget->GetMode() != EMatchOverlayMode::Hidden;
-	if (!Character || !Character->IsAlive() || Character->IsKnockedDown() || IsBagOpen() || IsFullMapOpen() || bOverlay)
+	if (!Character || !Character->IsAlive() || Character->IsKnockedDown() || IsBagOpen() || IsFullMapOpen() || IsLootOpen() || bOverlay)
 	{
 		return View;
 	}
@@ -1159,7 +1454,8 @@ void AIronveilHUD::HandleBagUse(TSubclassOf<UItemDefinition> Item)
 	AIronveilCharacter* Character = Cast<AIronveilCharacter>(GetOwningPawn());
 	if (Character && Item && Item->IsChildOf(UHealingDefinition::StaticClass()))
 	{
-		Character->StartHealing(TSubclassOf<UHealingDefinition>(Item.Get()));
+		ChosenHeal = Item.Get();
+		Character->StartHealing(ChosenHeal);
 	}
 	// A throwable: the one the next throw uses.
 	UThrowComponent* Throw = Character ? Character->FindComponentByClass<UThrowComponent>() : nullptr;
@@ -1253,7 +1549,7 @@ FBagView AIronveilHUD::GatherBagView() const
 	View.Bag = Inventory->GetBag() ? GetDefault<UItemDefinition>(Inventory->GetBag()) : nullptr;
 	View.CapacityMultiplier = Inventory->GetBag() ? GetDefault<UBackpackDefinition>(Inventory->GetBag())->CapacityMultiplier : 1.f;
 
-	// Everything else carried, in a steady order: medkits, grenades, then ammo.
+	// Everything else carried, in a steady order: what heals, what is thrown, then ammunition.
 	for (const FInventoryEntry& Entry : Inventory->GetEntries())
 	{
 		if (!Entry.Item || Entry.Count <= 0 || Entry.Item->IsChildOf(UWeaponDefinition::StaticClass()))
@@ -1280,7 +1576,14 @@ FBagView AIronveilHUD::GatherBagView() const
 		// Healing first, then throwables, ammunition and attachments.
 		switch (Category)
 		{
-		case IronveilItemPresentation::ECategory::Healing: Item.Category = 0; Item.bUsable = true; break;
+		case IronveilItemPresentation::ECategory::Healing:
+		{
+			Item.Category = 0;
+			Item.bUsable = true;
+			const TSubclassOf<UHealingDefinition> Healing(Entry.Item.Get());
+			Item.bUseless = Character->FindHealingItem(Healing) != Healing;
+			break;
+		}
 		case IronveilItemPresentation::ECategory::Throwable: Item.Category = 1; Item.bUsable = true; Item.bThrowable = true; break;
 		case IronveilItemPresentation::ECategory::Ammo: Item.Category = 2; Item.DropStep = BagAmmoDropStep; break;
 		case IronveilItemPresentation::ECategory::Attachment: Item.Category = 3; break;
@@ -1471,6 +1774,7 @@ bool AIronveilHUD::CanRequestRestart() const
 
 FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilHUD_GatherViewData);
 	FIronveilHUDViewData Data;
 
 	const APlayerController* PlayerController = GetOwningPlayerController();
@@ -1546,11 +1850,13 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Data.KnockHealthNormalized = KnockHealth->GetKnockHealthNormalized();
 			Data.bBeingRevived = Character->FindReviver() != nullptr;
 			Data.ReviveProgress = Character->GetReviveProgress();
+			Data.ReviveSecondsLeft = Data.bBeingRevived ? Character->GetReviveSecondsLeft() : 0.f;
 		}
 		if (const AIronveilCharacter* Patient = Character->GetReviveTarget())
 		{
 			Data.bReviving = true;
 			Data.ReviveProgress = Character->GetReviveProgress();
+			Data.ReviveSecondsLeft = Character->GetReviveSecondsLeft();
 			const APlayerState* PatientState = Patient->GetPlayerState();
 			Data.ReviveName = PatientState ? FText::FromString(PatientState->GetPlayerName()) : LOCTEXT("Teammate", "teammate");
 		}
@@ -1562,6 +1868,13 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Interaction = EInteraction::None;
 			Data.InteractCaption = FText::GetEmpty();
 		}
+		switch (Interaction)
+		{
+		case EInteraction::Revive: Data.InteractGlyph = IronveilIcons::Revive; Data.bInteractHelps = true; break;
+		case EInteraction::StopRevive: Data.InteractGlyph = IronveilIcons::Close; break;
+		case EInteraction::SwapPickup: Data.InteractGlyph = IronveilIcons::Swap; break;
+		default: Data.InteractGlyph = IronveilIcons::PickUp; break;
+		}
 		if (Interaction == EInteraction::SwapPickup)
 		{
 			const AIronveilItemPickup* Pickup = AIronveilItemPickup::FindNearestAvailable(GetWorld(), Character->GetActorLocation(), Character->GetInteractRange());
@@ -1572,9 +1885,11 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		{
 			Data.PickupPrompt = FText::Format(LOCTEXT("InteractPrompt", "E: {0}"), Data.InteractCaption);
 		}
-		// Facing a window or a low wall within reach: Jump goes over or through it.
+		// Facing a window or a low wall within reach: Jump goes over or through it. Never offered beside a teammate who needs
+		// reviving, where a tap on the wrong one of the two buttons would cost them.
 		const UIronveilCharacterMovementComponent* Movement = Character->GetIronveilMovement();
-		Data.bCanVault = Character->CanAct() && Movement && Movement->CanVaultNow();
+		const bool bRescue = Interaction == EInteraction::Revive || Interaction == EInteraction::StopRevive;
+		Data.bCanVault = !bRescue && Character->CanAct() && Movement && Movement->CanVaultNow();
 		if (Data.bCanVault && Data.PickupPrompt.IsEmpty())
 		{
 			Data.PickupPrompt = LOCTEXT("VaultPrompt", "Space: vault");
@@ -1644,19 +1959,39 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 	// The inventory replicates to its owner only, so only the local player's own count is known here.
 	if (const UInventoryComponent* Inventory = PlayerController ? PlayerController->FindComponentByClass<UInventoryComponent>() : nullptr)
 	{
-		TSubclassOf<UItemDefinition> AnyHealing;
+		TArray<FIronveilHealView> Heals;
 		for (const FInventoryEntry& Entry : Inventory->GetEntries())
 		{
-			if (Entry.Item && Entry.Count > 0 && Entry.Item->IsChildOf(UHealingDefinition::StaticClass()))
+			if (!Entry.Item || Entry.Count <= 0 || !Entry.Item->IsChildOf(UHealingDefinition::StaticClass()))
 			{
-				Data.HealingItems += Entry.Count;
-				AnyHealing = AnyHealing ? AnyHealing : TSubclassOf<UItemDefinition>(Entry.Item.Get());
+				continue;
 			}
+			const TSubclassOf<UHealingDefinition> Kind(Entry.Item.Get());
+			FIronveilHealView* Heal = Heals.FindByPredicate([Kind](const FIronveilHealView& Other) { return Other.Item == Kind; });
+			if (!Heal)
+			{
+				const UItemDefinition* Definition = GetDefault<UItemDefinition>(Entry.Item);
+				Heal = &Heals.AddDefaulted_GetRef();
+				Heal->Item = Kind;
+				Heal->Glyph = IronveilItemPresentation::GetGlyph(*Definition);
+				Heal->Name = Definition->DisplayName;
+				Heal->bUseful = Character && Character->FindHealingItem(Kind) == Kind;
+			}
+			Heal->Count += Entry.Count;
 		}
-		// The heal button shows what a press would use now (or, at full health, the first one carried).
-		const TSubclassOf<UHealingDefinition> Best = Character ? Character->FindHealingItem(nullptr) : nullptr;
-		const TSubclassOf<UItemDefinition> Shown = Best ? TSubclassOf<UItemDefinition>(Best.Get()) : AnyHealing;
-		Data.HealGlyph = Shown ? IronveilItemPresentation::GetGlyph(*GetDefault<UItemDefinition>(Shown)) : IronveilIcons::Medkit;
+		// The heal button shows the item chosen while it is being used, else what a press would use now (or, at full health,
+		// the first one carried), and how many of that there are; the others wait in its picker.
+		const TSubclassOf<UHealingDefinition> InUse = Character && ChosenHeal && Character->IsHealingOrStarting() ? ChosenHeal
+			: Character ? Character->FindHealingItem(nullptr) : TSubclassOf<UHealingDefinition>();
+		const int32 ShownHeal = FMath::Max(Heals.IndexOfByPredicate([InUse](const FIronveilHealView& Heal) { return Heal.Item == InUse; }), 0);
+		Data.HealGlyph = IronveilIcons::Medkit;
+		if (Heals.IsValidIndex(ShownHeal))
+		{
+			Data.HealGlyph = Heals[ShownHeal].Glyph;
+			Data.HealingItems = Heals[ShownHeal].Count;
+			Heals.RemoveAt(ShownHeal);
+		}
+		Data.OtherHeals = MoveTemp(Heals);
 	}
 
 	const AIronveilGameState* GameState = BoundGameState.Get();
@@ -1687,7 +2022,6 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		if (const UArmorComponent* WatchedArmor = WatchedCharacter ? WatchedCharacter->GetArmor() : nullptr)
 		{
 			Data.SpectatedArmorNormalized = WatchedArmor->GetArmorNormalized();
-			Data.bSpectatedArmored = WatchedArmor->IsWearingAny();
 		}
 		// The weapon in their hands is in plain sight; what they carry is not.
 		const UEquipmentComponent* WatchedEquipment = WatchedCharacter ? WatchedCharacter->GetEquipment() : nullptr;
@@ -1699,6 +2033,10 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		const AIronveilPlayerState* OwnState = PlayerController->GetPlayerState<AIronveilPlayerState>();
 		const int32 OwnTeam = OwnState ? OwnState->GetTeamId() : INDEX_NONE;
 		Data.bSpectatingTeammate = Watched && OwnTeam != INDEX_NONE && Watched->GetTeamId() == OwnTeam;
+		if (Data.bSpectatingTeammate && GameState && GameState->GetTeamMode() != EIronveilTeamMode::FreeForAll)
+		{
+			Data.SpectatedColor = IronveilUIStyle::GetTeammateColor(GetTeamNumber(*GameState, *Watched));
+		}
 		if (GameState)
 		{
 			TArray<const AIronveilPlayerState*> Mates;
@@ -1730,7 +2068,6 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 			Data.SpectatedReserveAmmo = Status->ReserveAmmo;
 			Data.SpectatedHealingItems = Status->HealingItems;
 			Data.SpectatedThrowables = Status->Throwables;
-			Data.SpectatedBagLevel = Status->BagLevel;
 		}
 	}
 	return Data;
@@ -1967,6 +2304,7 @@ void AIronveilHUD::ToggleMatchMenu()
 
 bool AIronveilHUD::IsAimOnEnemy(const APlayerController& PlayerController, const AIronveilCharacter& Character, const AIronveilWeapon& Weapon) const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilHUD_IsAimOnEnemy);
 	const UWeaponDefinition* Definition = Weapon.GetDefinition();
 	if (!Definition)
 	{
@@ -2050,7 +2388,7 @@ void AIronveilHUD::HandleElimination(const FEliminationReport& Report)
 
 	FIronveilFeedEntry Entry;
 	Entry.Eliminator = EliminatorName;
-	Entry.Victim = Report.bKnockdown ? FText::Format(LOCTEXT("KnockedFeed", "{0} (knocked down)"), VictimName) : VictimName;
+	Entry.Victim = VictimName;
 	Entry.bHeadshot = Report.bHeadshot;
 	Entry.bKnockdown = Report.bKnockdown;
 	Entry.bEliminatorIsYou = OwnState && Report.Eliminator == OwnState;

@@ -189,8 +189,9 @@ namespace IronveilUIAuditDetail
 		TEXT("Development builds only. 'ironveil.UIAudit [screen name]': logs every visible text under the smallest allowed size and every visible control too small for a finger."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AuditUI));
 
-	/** No real finger or mouse uses this one, so a test never fights the person at the machine. */
+	/** No real finger or mouse uses these, so a test never fights the person at the machine. */
 	constexpr int32 TestFinger = 7;
+	constexpr int32 SecondTestFinger = 8;
 	constexpr float TapSeconds = 0.1f;
 	/** The furthest it goes in one frame: after a hitch (a picture being saved) a drag would otherwise be over in one jump. */
 	constexpr float MaxFingerStep = 1.f / 30.f;
@@ -199,7 +200,7 @@ namespace IronveilUIAuditDetail
 	 * 'ironveil.Finger X Y [ToX ToY] [seconds]': a finger on the screen, in fractions of its width and height, sent
 	 * the way the phone sends one, so it presses, drags and is refused exactly like a real one.
 	 */
-	void PutFinger(const TArray<FString>& Args)
+	void PutFinger(const TArray<FString>& Args, int32 Finger)
 	{
 		const TSharedPtr<SViewport> Viewport = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetGameViewportWidget() : nullptr;
 		if (Args.Num() < 2 || !Viewport.IsValid() || !FSlateApplication::IsInitialized())
@@ -218,21 +219,21 @@ namespace IronveilUIAuditDetail
 		// The only player's; a phone's touches come from the same two.
 		const FPlatformUserId User = FPlatformUserId::CreateFromInternalId(0);
 		const FInputDeviceId Device = FInputDeviceId::CreateFromInternalId(0);
-		FSlateApplication::Get().OnTouchStarted(nullptr, From, 1.f, TestFinger, User, Device);
-		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([From, To, Seconds, User, Device, Age = 0.f](float DeltaSeconds) mutable
+		FSlateApplication::Get().OnTouchStarted(nullptr, From, 1.f, Finger, User, Device);
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([From, To, Seconds, Finger, User, Device, Age = 0.f](float DeltaSeconds) mutable
 		{
 			Age += FMath::Min(DeltaSeconds, MaxFingerStep);
 			FSlateApplication& Slate = FSlateApplication::Get();
 			const FVector2D At = FMath::Lerp(From, To, static_cast<double>(FMath::Clamp(Age / FMath::Max(Seconds, 0.01f), 0.f, 1.f)));
 			if (From != To)
 			{
-				Slate.OnTouchMoved(At, 1.f, TestFinger, User, Device);
+				Slate.OnTouchMoved(At, 1.f, Finger, User, Device);
 			}
 			if (Age < Seconds)
 			{
 				return true;
 			}
-			Slate.OnTouchEnded(At, TestFinger, User, Device);
+			Slate.OnTouchEnded(At, Finger, User, Device);
 			return false;
 		}));
 	}
@@ -240,6 +241,11 @@ namespace IronveilUIAuditDetail
 	FAutoConsoleCommand CmdFinger(
 		TEXT("ironveil.Finger"),
 		TEXT("Development builds only. 'ironveil.Finger X Y [ToX ToY] [seconds]': taps, holds or drags a finger; places in fractions of the screen."),
-		FConsoleCommandWithArgsDelegate::CreateStatic(&PutFinger));
+		FConsoleCommandWithArgsDelegate::CreateStatic(&PutFinger, TestFinger));
+
+	FAutoConsoleCommand CmdSecondFinger(
+		TEXT("ironveil.SecondFinger"),
+		TEXT("Development builds only. As ironveil.Finger, with another finger: the two together pinch."),
+		FConsoleCommandWithArgsDelegate::CreateStatic(&PutFinger, SecondTestFinger));
 }
 #endif
