@@ -49,6 +49,9 @@ namespace IronveilMapBroadleaves
 		MoundRust,
 		VaseRust,
 		BrambleRust,
+		/** Undergrowth for between them (2026-12-24): a bush with most of its leaves down (1.4 m), and a bramble's arching canes (under 0.7 m). */
+		BareBush,
+		LowBramble,
 		Count
 	};
 

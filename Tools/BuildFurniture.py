@@ -18,6 +18,9 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+# Run with -P, which leaves this folder off the path; FurnitureKinds stands beside this file.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 HAVEN = os.path.join(ROOT, 'Local', 'Sources', 'CC0', 'PolyHaven')
 ACG = os.path.join(ROOT, 'Local', 'Sources', 'CC0', 'ambientCG')
@@ -1589,7 +1592,16 @@ def gondola(sheet, length=120.0, sided=False, height=147.0):
     """Shop shelving: a foot, pressed backs and four shelves with price rails; goods go on it as pieces of their own."""
     k = Piece(sheet)
     deep = 42.0
-    k.box((0, deep / 2 - 1.5, height / 2), (length, 3, height), 'shopback', 55, 0.3)
+    k.box((0, deep / 2 - 1.5, height / 2), (length, 3, height), 'shopframe', 90, 0.3)
+    # The pegged board over it, 30 cm a picture: drawn once over the whole back its holes were as big as coins and blurred.
+    board = 30.0
+    for column in range(int(math.ceil(length / board))):
+        for row in range(int(math.ceil((height - 14) / board))):
+            x0, z0 = -length / 2 + column * board, 14 + row * board
+            x1, z1 = min(x0 + board, length / 2), min(z0 + board, height - 0.4)
+            u, v = (x1 - x0) / board, (z1 - z0) / board
+            y = deep / 2 - 3.1
+            k.quad((x0, y, z1), (x1, y, z1), (x1, y, z0), (x0, y, z0), 'shopback', ((0, 1 - v), (u, 1 - v), (u, 1), (0, 1)), (0, -1, 0))
     for x in (-length / 2, length / 2):
         k.box((x, deep / 2 - 1.5, height / 2), (4, 5, height + 2), 'shopframe', 90, 0.5)
     k.box((0, 0, 7), (length, deep, 12), 'shopframe', 90, 0.8)
@@ -1597,7 +1609,7 @@ def gondola(sheet, length=120.0, sided=False, height=147.0):
         d = deep if z < 14 else deep - 8
         k.box((0, deep / 2 - d / 2 - 1, z), (length - 2, d, 2), 'shopframe', 120, 0.4)
         if z > 14:
-            k.box((0, deep / 2 - d - 1, z), (length - 2, 1.4, 4.4), 'shopback', 120, 0.3)
+            k.box((0, deep / 2 - d - 1, z), (length - 2, 1.4, 4.4), 'shopframe', 120, 0.3)
         for i in range(int(length // 24)):
             x = -length / 2 + 14 + i * 24 + RNG.uniform(-3, 3)
             tile = (1, 2, 6, 9)[RNG.integers(4)]
@@ -1769,6 +1781,8 @@ def make_home(sheet):
     out['Divan'] = (divan(sheet), 2600)
     out['PlantPot'] = (plant_pot(sheet), 1300)
     out['Suitcases'] = (suitcases(sheet), 700)
+    from FurnitureKinds import home_kinds
+    home_kinds(sheet, out)
     return out
 
 
@@ -1815,11 +1829,14 @@ def make_work(sheet):
     place('greysteel', 128, *metal(128, (0.46, 0.47, 0.45), 0.0, 0.45))
     place('enamel', 128, *metal(128, (0.74, 0.74, 0.71), 0.01, 0.35))
     place('shopblue', 256, *painted(256, (0.2, 0.28, 0.35), worn=0.09))
-    place('shopframe', 128, *painted(128, (0.66, 0.63, 0.55), (0.3, 0.28, 0.26), 0.05))
-    back, rough, normal = painted(256, (0.6, 0.585, 0.51), (0.3, 0.28, 0.26), 0.03)
-    y, x = np.mgrid[0:256, 0:256] / 256 * 20
-    hole = np.clip((0.17 - np.hypot(x % 1 - 0.5, y % 1 - 0.5)) / 0.12, 0, 1)
-    place('shopback', 256, back * (1 - 0.5 * hole[..., None]), rough, normal)
+    place('shopframe', 128, *painted(128, (0.66, 0.63, 0.55), (0.3, 0.28, 0.26), 0.004))
+    back, rough, normal = painted(256, (0.6, 0.585, 0.51), (0.3, 0.28, 0.26), 0.0)
+    # Eleven holes across 30 cm, each with a pressed rim.
+    y, x = np.mgrid[0:256, 0:256] / 256 * 11
+    away = np.hypot(x % 1 - 0.5, y % 1 - 0.5)
+    hole = np.clip((0.16 - away) / 0.06, 0, 1)
+    rim = np.clip(1 - np.abs(away - 0.2) / 0.06, 0, 1) * np.sign(y % 1 - 0.5)
+    place('shopback', 256, back * (1 - 0.84 * hole + 0.09 * rim)[..., None], rough, normal)
     place('lampgreen', 128, *metal(128, (0.16, 0.24, 0.2), 0.03, 0.3))
     place('coir', 128, *fabric(128, (0.3, 0.23, 0.15), fuzz=0.3, threads=26))
     place('notices', 512, *notices(1024))

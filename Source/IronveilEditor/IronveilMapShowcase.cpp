@@ -123,6 +123,7 @@ namespace IronveilMapShowcaseDetail
 			{ EMapMesh::TreeBroad4, TEXT("Red maple") }, { EMapMesh::Birch2, TEXT("Second birch") }, { EMapMesh::Thorn2, TEXT("Second thorn tree") },
 			{ EMapMesh::TreeBroad5, TEXT("Old ash") }, { EMapMesh::OldAsh2, TEXT("Second old ash") }, { EMapMesh::Bramble, TEXT("Thorn bush") },
 			{ EMapMesh::MoundRust, TEXT("Low shrub in rust") }, { EMapMesh::VaseRust, TEXT("Tall shrub in rust") }, { EMapMesh::BrambleRust, TEXT("Thorn bush in rust") },
+			{ EMapMesh::BareBush, TEXT("Bare bush") }, { EMapMesh::LowBramble, TEXT("Low bramble") },
 		};
 		for (const FPlant& Plant : Plants)
 		{
@@ -131,7 +132,7 @@ namespace IronveilMapShowcaseDetail
 			Out.Add({ TEXT("Trees and plants"), Plant.Name, FVector2D(Crown * 2.0, Crown * 2.0), [Kind](FIronveilMapKit& Kit, const FVector2D& Center)
 			{
 				const bool bSolid = Kind != EMapMesh::Bush && Kind != EMapMesh::Bush2 && Kind != EMapMesh::Bramble && Kind != EMapMesh::MoundRust && Kind != EMapMesh::VaseRust
-					&& Kind != EMapMesh::BrambleRust;
+					&& Kind != EMapMesh::BrambleRust && Kind != EMapMesh::BareBush && Kind != EMapMesh::LowBramble;
 				Kit.Mesh(Kind, FTransform(FRotator::ZeroRotator, Kit.Geography.GroundAt(Center, -15.f)), bSolid ? EMapCollision::Block : EMapCollision::None,
 					bSolid ? EMapCull::Tree : EMapCull::Small, nullptr, bSolid);
 				if (Kind == EMapMesh::Mangrove || Kind == EMapMesh::Mangrove2)

@@ -846,58 +846,75 @@ namespace
 	}
 
 	/**
-	 * The far skyline's steelwork, side on: a power pylon in the left half and a radio mast with its stays in the right,
-	 * each as high as the image and half as wide (IronveilMapArt::SkylineArm and the others say where its parts are); in
-	 * the top left corner a solid patch the pylons' cables are drawn from. The alpha is how much of each pixel is steel.
+	 * The far skyline's steelwork, one face of each tower: a power pylon in the left half and a radio mast with its
+	 * platforms in the right, each as high as the image and half as wide (IronveilMapArt::SkylineArm and the others say
+	 * where its parts are); in the top left corner a solid patch the pylons' cables are drawn from. The alpha is how much
+	 * of each pixel is steel. Weathered nearly black and its members twice their true width: at 300 to 500 m in the
+	 * valley's haze true ones were hairlines against the clouds (gate 2, 2026-12-24).
 	 */
 	FLinearColor SkylinePixel(float U, float V)
 	{
-		constexpr float Texel = 1.f / 512.f;
+		constexpr float Texel = 1.f / 768.f;
 		const bool bMast = U >= 0.5f;
 		const FVector2f P(((bMast ? U - 0.5f : U) - 0.25f), 1.f - V);
 		if (!bMast && P.X < -0.225f && P.Y > 0.95f)
 		{
-			return FLinearColor(0.1f, 0.1f, 0.11f, 0.8f);
+			return FLinearColor(0.028f, 0.029f, 0.031f, 1.f);
 		}
 		float Steel = 0.f;
 		// Both sides of the tower at once: it is the same left and right.
 		const FVector2f Q(FMath::Abs(P.X), P.Y);
-		auto Bar = [&Steel](const FVector2f& At, const FVector2f& A, const FVector2f& B, float Width, float Strength = 1.f)
+		auto Bar = [&Steel](const FVector2f& At, const FVector2f& A, const FVector2f& B, float Width)
 		{
 			const FVector2f Run = B - A;
 			const float T = FMath::Clamp(FVector2f::DotProduct(At - A, Run) / FMath::Max(Run.SizeSquared(), 1e-8f), 0.f, 1.f);
 			const float Off = (At - (A + Run * T)).Size();
-			Steel = FMath::Max(Steel, Strength * (1.f - FMath::SmoothStep(Width * 0.5f, Width * 0.5f + Texel, Off)));
+			Steel = FMath::Max(Steel, 1.f - FMath::SmoothStep(Width * 0.5f, Width * 0.5f + Texel, Off));
 		};
 		if (bMast)
 		{
-			constexpr float Half = 0.011f;
-			Bar(Q, FVector2f(Half, 0.f), FVector2f(Half, 0.96f), 0.0035f);
-			Bar(Q, FVector2f(0.f, 0.95f), FVector2f(0.f, 1.f), 0.002f);
-			constexpr float Panel = 0.024f;
-			const float Foot = FMath::FloorToFloat(P.Y / Panel) * Panel;
-			if (P.Y < 0.96f)
+			using IronveilMapArt::SkylineMastHalf;
+			constexpr float Deck = IronveilMapArt::SkylineMastDeck;
+			Bar(Q, FVector2f(SkylineMastHalf(0.f), 0.f), FVector2f(SkylineMastHalf(0.66f), 0.66f), 0.0085f);
+			Bar(Q, FVector2f(SkylineMastHalf(0.66f), 0.66f), FVector2f(SkylineMastHalf(0.88f), 0.88f), 0.0075f);
+			// Its braces cross in panels about as high as they are wide.
+			const float Joints[] = { 0.f, 0.115f, 0.215f, 0.3f, 0.375f, 0.44f, 0.5f, 0.555f, 0.608f, 0.66f, 0.704f, 0.748f, 0.792f, 0.836f, 0.88f };
+			for (int32 Joint = 0; Joint + 1 < UE_ARRAY_COUNT(Joints); ++Joint)
 			{
-				Bar(P, FVector2f(-Half, Foot), FVector2f(Half, Foot + Panel), 0.0016f);
-				Bar(P, FVector2f(Half, Foot), FVector2f(-Half, Foot + Panel), 0.0016f);
+				const float Low = Joints[Joint];
+				const float High = Joints[Joint + 1];
+				if (P.Y > Low - 0.01f && P.Y < High + 0.01f)
+				{
+					Bar(P, FVector2f(-SkylineMastHalf(Low), Low), FVector2f(SkylineMastHalf(High), High), 0.0042f);
+					Bar(P, FVector2f(SkylineMastHalf(Low), Low), FVector2f(-SkylineMastHalf(High), High), 0.0042f);
+					Bar(Q, FVector2f(0.f, High), FVector2f(SkylineMastHalf(High), High), 0.0042f);
+				}
 			}
-			for (const float Stay : { 0.9f, 0.62f, 0.34f })
+			for (const float Floor : { 0.66f, 0.77f, 0.88f })
 			{
-				Bar(Q, FVector2f(Half, Stay), FVector2f(0.1f + 0.14f * Stay, 0.f), 0.0008f, 0.5f);
+				Bar(Q, FVector2f(0.f, Floor), FVector2f(Deck, Floor), 0.007f);
+				Bar(Q, FVector2f(SkylineMastHalf(Floor), Floor - 0.022f), FVector2f(Deck, Floor), 0.004f);
+				Bar(Q, FVector2f(0.f, Floor + 0.015f), FVector2f(Deck, Floor + 0.015f), 0.003f);
+				Bar(Q, FVector2f(Deck, Floor), FVector2f(Deck, Floor + 0.015f), 0.0035f);
+				Bar(Q, FVector2f(Deck * 0.5f, Floor), FVector2f(Deck * 0.5f, Floor + 0.015f), 0.003f);
 			}
-			for (const FVector2f& Dish : { FVector2f(0.02f, 0.8f), FVector2f(-0.021f, 0.73f), FVector2f(0.019f, 0.55f) })
+			// The dishes on its platforms' rails, seen side on and from the front.
+			for (const FVector3f& Dish : { FVector3f(0.03f, 0.8f, 0.022f), FVector3f(-0.034f, 0.69f, 0.026f), FVector3f(0.012f, 0.695f, 0.018f), FVector3f(-0.022f, 0.905f, 0.016f) })
 			{
-				Bar(P, Dish - FVector2f(0.f, 0.006f), Dish + FVector2f(0.f, 0.006f), 0.014f);
+				Bar(P, FVector2f(Dish.X, Dish.Y - 0.005f), FVector2f(Dish.X, Dish.Y + 0.005f), Dish.Z);
 			}
-			// Painted in bands for the airmen, the red weathered to brick.
-			const bool bRed = FMath::FloorToInt32(P.Y * 7.f) % 2 == 0;
-			const FLinearColor Paint = bRed ? FLinearColor(0.32f, 0.07f, 0.045f) : FLinearColor(0.5f, 0.49f, 0.46f);
+			Bar(Q, FVector2f(0.f, 0.88f), FVector2f(0.f, 0.96f), 0.008f);
+			Bar(Q, FVector2f(0.f, 0.96f), FVector2f(0.f, 1.f), 0.0045f);
+			Bar(Q, FVector2f(0.03f, 0.88f), FVector2f(0.03f, 0.945f), 0.0035f);
+			// Its head painted in bands for the airmen, the red weathered to a dull rust: any brighter the haze turns it violet.
+			const bool bRed = P.Y > 0.66f && FMath::FloorToInt32((P.Y - 0.66f) / 0.11f) % 2 == 0;
+			const FLinearColor Paint = bRed ? FLinearColor(0.07f, 0.03f, 0.021f) : FLinearColor(0.032f, 0.033f, 0.035f);
 			return FLinearColor(Paint.R, Paint.G, Paint.B, Steel);
 		}
-		auto HalfAt = [](float Y) { return Y < 0.58f ? FMath::Lerp(0.085f, 0.027f, Y / 0.58f) : FMath::Lerp(0.027f, 0.014f, (Y - 0.58f) / 0.36f); };
-		Bar(Q, FVector2f(0.085f, 0.f), FVector2f(0.027f, 0.58f), 0.005f);
-		Bar(Q, FVector2f(0.027f, 0.58f), FVector2f(0.014f, 0.94f), 0.0045f);
-		Bar(Q, FVector2f(0.014f, 0.94f), FVector2f(0.f, 1.f), 0.004f);
+		auto HalfAt = [](float Y) { return IronveilMapArt::SkylinePylonHalf(Y); };
+		Bar(Q, FVector2f(HalfAt(0.f), 0.f), FVector2f(HalfAt(0.58f), 0.58f), 0.009f);
+		Bar(Q, FVector2f(HalfAt(0.58f), 0.58f), FVector2f(HalfAt(0.94f), 0.94f), 0.008f);
+		Bar(Q, FVector2f(HalfAt(0.94f), 0.94f), FVector2f(0.f, 1.f), 0.0065f);
 		const float Levels[] = { 0.f, 0.15f, 0.28f, 0.39f, 0.48f, 0.55f, 0.61f, 0.67f, 0.73f, 0.79f, 0.85f, 0.9f, 0.94f };
 		for (int32 Level = 0; Level + 1 < UE_ARRAY_COUNT(Levels); ++Level)
 		{
@@ -907,25 +924,25 @@ namespace
 			{
 				continue;
 			}
-			Bar(P, FVector2f(-HalfAt(Low), Low), FVector2f(HalfAt(High), High), 0.0024f);
-			Bar(P, FVector2f(HalfAt(Low), Low), FVector2f(-HalfAt(High), High), 0.0024f);
-			Bar(Q, FVector2f(0.f, High), FVector2f(HalfAt(High), High), 0.0024f);
+			Bar(P, FVector2f(-HalfAt(Low), Low), FVector2f(HalfAt(High), High), 0.0046f);
+			Bar(P, FVector2f(HalfAt(Low), Low), FVector2f(-HalfAt(High), High), 0.0046f);
+			Bar(Q, FVector2f(0.f, High), FVector2f(HalfAt(High), High), 0.0046f);
 		}
 		for (int32 Arm = 0; Arm < IronveilMapArt::SkylineArms; ++Arm)
 		{
 			const FVector2f Tip = IronveilMapArt::SkylineArm(Arm);
 			const float Root = HalfAt(Tip.Y);
-			Bar(Q, FVector2f(Root, Tip.Y - 0.012f), Tip, 0.0032f);
-			Bar(Q, FVector2f(Root, Tip.Y + 0.034f), Tip, 0.0028f);
+			Bar(Q, FVector2f(Root, Tip.Y - 0.012f), Tip, 0.0062f);
+			Bar(Q, FVector2f(Root, Tip.Y + 0.034f), Tip, 0.0054f);
 			for (const float Along : { 0.3f, 0.6f })
 			{
 				const float X = FMath::Lerp(Root, Tip.X, Along);
-				Bar(Q, FVector2f(X, FMath::Lerp(Tip.Y - 0.012f, Tip.Y, Along)), FVector2f(X, FMath::Lerp(Tip.Y + 0.034f, Tip.Y, Along)), 0.0018f);
+				Bar(Q, FVector2f(X, FMath::Lerp(Tip.Y - 0.012f, Tip.Y, Along)), FVector2f(X, FMath::Lerp(Tip.Y + 0.034f, Tip.Y, Along)), 0.0036f);
 			}
 			// The strings of insulators the cables hang from.
-			Bar(Q, Tip, Tip - FVector2f(0.f, IronveilMapArt::SkylineInsulator), 0.0036f);
+			Bar(Q, Tip, Tip - FVector2f(0.f, IronveilMapArt::SkylineInsulator), 0.0055f);
 		}
-		const float Shade = 0.24f + 0.05f * TileNoise(U * 40.f, V * 20.f, 40, 961);
+		const float Shade = 0.03f + 0.01f * TileNoise(U * 40.f, V * 20.f, 40, 961);
 		return FLinearColor(Shade, Shade * 1.01f, Shade * 1.03f, Steel);
 	}
 
@@ -2077,7 +2094,8 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	 * M_BD_ChainLink: the wire pattern along the mesh's UVs, see-through between the wires and two-sided, so a run of
 	 * chain-link stops players but not eyes or shots. Blended, not cut out (gate 1, 2026-12-23): cut out, wire thinner
 	 * than a pixel broke into black and white specks from 10 m on. Blended, the texture's smaller levels average it into
-	 * the smooth grey veil a far mesh fence is, thickened a little with distance so the fence never looks passable.
+	 * the thin grey veil a far mesh fence is, a sixth of what lies behind it. It darkens as the wires stop being seen one by
+	 * one, for as bright zinc it hung there as a milky pane (gate 2, 2026-12-24), and by 60 m only posts and rails are left.
 	 */
 	UMaterial* MakeChainLinkMaterial(UTexture2D* Pattern)
 	{
@@ -2092,19 +2110,20 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		Material->TwoSided = true;
 		FGraph Graph(*Material);
 		const FPin Wire = Graph.Texture(Pattern, Graph.TexCoord(0));
-		// Weathered zinc. At two thirds of this it was as bright as the grass behind it, and the fence was bare posts from
-		// 10 m on; at half as much again, a white film.
-		Graph.Output(Graph.Mul(Wire, Graph.Color(FLinearColor(0.24f, 0.245f, 0.25f))), MP_BaseColor);
-		const FPin Far = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Distance(Graph.CameraPosition(), Graph.WorldPosition()), Graph.Scalar(500.f)), Graph.Scalar(1.f / 1000.f)));
-		Graph.Output(Graph.Saturate(Graph.Mul({ Wire.Expression, 4 }, Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(1.6f), Far))), MP_Opacity);
-		Graph.Output(Graph.Scalar(0.6f), MP_Roughness);
-		Graph.Output(Graph.Scalar(0.3f), MP_Specular);
+		const FPin Away = Graph.Distance(Graph.CameraPosition(), Graph.WorldPosition());
+		const FPin Far = Graph.Saturate(Graph.Mul(Graph.Sub(Away, Graph.Scalar(350.f)), Graph.Scalar(1.f / 900.f)));
+		// Weathered zinc close by; as a veil darker than the grass and the road behind it, whatever the light.
+		Graph.Output(Graph.Mul(Wire, Graph.Lerp(Graph.Color(FLinearColor(0.24f, 0.245f, 0.25f)), Graph.Color(FLinearColor(0.055f, 0.058f, 0.06f)), Far)), MP_BaseColor);
+		const FPin Left = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Scalar(6000.f), Away), Graph.Scalar(1.f / 4000.f)));
+		Graph.Output(Graph.Saturate(Graph.Mul({ Wire.Expression, 4 }, Graph.Mul(Left, Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(1.4f), Far)))), MP_Opacity);
+		Graph.Output(Graph.Lerp(Graph.Scalar(0.6f), Graph.Scalar(0.95f), Far), MP_Roughness);
+		Graph.Output(Graph.Lerp(Graph.Scalar(0.3f), Graph.Scalar(0.f), Far), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
 
 	/**
 	 * M_BD_Skyline: the far steelwork's picture (SkylinePixel), blended like the chain-link: bars thinner than a pixel stay
-	 * a steady grey instead of crawling as real ones that far off would.
+	 * a steady grey instead of crawling as real ones that far off would, though a little stronger than their true cover.
 	 */
 	UMaterial* MakeSkylineMaterial(UTexture2D* Steelwork)
 	{
@@ -2120,9 +2139,9 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		FGraph Graph(*Material);
 		const FPin Sample = Graph.Texture(Steelwork, Graph.TexCoord(0));
 		Graph.Output(Sample, MP_BaseColor);
-		Graph.Output({ Sample.Expression, 4 }, MP_Opacity);
-		Graph.Output(Graph.Scalar(0.8f), MP_Roughness);
-		Graph.Output(Graph.Scalar(0.1f), MP_Specular);
+		Graph.Output(Graph.Saturate(Graph.Mul({ Sample.Expression, 4 }, Graph.Scalar(1.4f))), MP_Opacity);
+		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.f), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
 
@@ -2617,6 +2636,7 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		case EMapSurface::CanvasRed:
 		case EMapSurface::CanvasBlue:
 		case EMapSurface::CanvasYellow:
+		case EMapSurface::CanvasCream:
 		case EMapSurface::Film:
 		case EMapSurface::DadoGreen:
 		case EMapSurface::RedOxide:
@@ -3924,6 +3944,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	// 2026-12-21 look-and-feel audit 1: brick and stone lifted out of near-black, painted sheet metal made paint (not
 	// metal, which a phone without reflections draws dull and dark; its tint lowered as much as the metal had darkened
 	// it), the rocks grey granite, and window glass its own material.
+	const FLinearColor MossMean = IronveilMapPhotos::MeanColor(Ground.Moss).Get(FLinearColor(0.16f, 0.17f, 0.08f));
 	const FSurfaceLook Looks[] = {
 		// A course every 7.5 cm (the photograph's 16 courses to a 120 cm repeat).
 		{ EMapSurface::BrickRed, TEXT("BrickRed"), PhotoBrick, FLinearColor(1.6f, 1.22f, 1.04f), 120.f, 0.88f, 0.f },
@@ -4038,6 +4059,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		{ EMapSurface::PaperStripe, TEXT("PaperStripe"), Plaster, FLinearColor(0.46f, 0.45f, 0.37f), 200.f, 0.9f, 0.f },
 		{ EMapSurface::MatchBoard, TEXT("MatchBoard"), Plaster, FLinearColor(0.4f, 0.46f, 0.45f), 200.f, 0.5f, 0.f },
 		{ EMapSurface::BrickPainted, TEXT("BrickPainted"), Plaster, FLinearColor(0.68f, 0.66f, 0.6f), 200.f, 0.8f, 0.f },
+		{ EMapSurface::CanvasCream, TEXT("CanvasCream"), Plaster, FLinearColor(0.6f, 0.55f, 0.44f), 100.f, 0.9f, 0.f },
+		{ EMapSurface::Moss, TEXT("Moss"), Ground.Moss, FLinearColor(0.1f / MossMean.R, 0.125f / MossMean.G, 0.035f / MossMean.B), 70.f, 1.f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	UMaterial* Glass = MakeGlassMaterial();

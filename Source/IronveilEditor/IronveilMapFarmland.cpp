@@ -3,6 +3,7 @@
 #include "IronveilMapArt.h"
 #include "IronveilMapBarriers.h"
 #include "IronveilMapBench.h"
+#include "IronveilMapRuin.h"
 #include "IronveilMapScans.h"
 #include "IronveilMapWallArt.h"
 #include "IronveilMeshBuilder.h"
@@ -208,140 +209,6 @@ namespace IronveilMapFarmlandDetail
 
 	// -----------------------------------------------------------------------------------------------------------------
 
-	/**
-	 * What is left of a brick building at the corner of the rough meadow: two arms of a wall a brick and a half thick, broken
-	 * down in steps from 1.8 m at the corner, a window's reveals in the longer one, its bricks fallen inside and a beam of
-	 * its roof lying across them.
-	 */
-	void RuinedCorner(FIronveilMapKit& Kit, const FString& Root, const FVector2D& Corner, FRandomStream& Random)
-	{
-		// Local X runs east along the longer arm and local Y south along the shorter one.
-		constexpr float Yaw = 90.f;
-		constexpr float Thick = 34.f;
-		constexpr float Brick = 22.5f;
-		// Two courses at a time: their joints then fall on the brickwork's own.
-		constexpr float Lift = 15.f;
-		constexpr float SillAt = 75.f;
-		constexpr float LongArm = 700.f;
-		constexpr float ShortArm = 500.f;
-		if (!Free(Kit, TEXT("ruined corner"), At(Corner, Yaw, 3.3, 2.4), Yaw, FVector2D(3.9, 2.9)) || !Kit.Allow(TEXT("Ruined corner")))
-		{
-			return;
-		}
-		const FField Field(Kit, Corner, Yaw);
-		const FBench& Bench = Field.Bench;
-		// How high it still stands, by how far from the corner.
-		auto Standing = [&](float Along, bool bLong)
-		{
-			const FVector2D Falls[] = { { 0.0, 182.0 }, { 120.0, 176.0 }, { 230.0, 168.0 }, { 300.0, 118.0 }, { 400.0, 128.0 }, { 520.0, 74.0 }, { 700.0, 40.0 } };
-			const float Reach = Along * (bLong ? 1.f : 1.35f);
-			for (int32 Index = 0; Index + 1 < UE_ARRAY_COUNT(Falls); ++Index)
-			{
-				if (Reach <= Falls[Index + 1].X)
-				{
-					return static_cast<float>(FMath::Lerp(Falls[Index].Y, Falls[Index + 1].Y, (Reach - Falls[Index].X) / (Falls[Index + 1].X - Falls[Index].X)));
-				}
-			}
-			return 30.f;
-		};
-		Merged(Kit, Root, TEXT("SL_RuinedCorner"), [&]()
-		{
-			for (const bool bLong : { true, false })
-			{
-				const float Length = bLong ? LongArm : ShortArm;
-				// Level courses, stepping down with the ground no more than a building's would: from the corner's own footing.
-				const float Base = Field.Under(0.f, 0.f) - 4.f;
-				const int32 Columns = FMath::FloorToInt(Length / Brick);
-				auto Lay = [&](EMapSurface Look, float From, float To, float Low, float High, bool bSolid)
-				{
-					const float Middle = (From + To) * 0.5f;
-					Bench.Box(Look, bLong ? FVector(Middle, Thick * 0.5f, Base + (Low + High) * 0.5f) : FVector(Thick * 0.5f, Middle, Base + (Low + High) * 0.5f),
-						bLong ? FVector(To - From, Thick, High - Low) : FVector(Thick, To - From, High - Low), FQuat::Identity, bSolid);
-				};
-				// How many lifts still stand at each brick along the wall: none over the sill where the window was.
-				TArray<int32> Lifts;
-				float Foot = 0.f;
-				int32 Least = MAX_int32;
-				for (int32 Column = 0; Column < Columns; ++Column)
-				{
-					const float Along = (Column + 0.5f) * Brick;
-					const bool bWindow = bLong && Along > 118.f && Along < 222.f;
-					Lifts.Add(FMath::RoundToInt((bWindow ? SillAt : Standing(Along, bLong) + Random.FRandRange(-9.f, 9.f)) / Lift));
-					Least = FMath::Min(Least, Lifts.Last());
-					Foot = FMath::Min(Foot, (bLong ? Field.Under(Along, Thick * 0.5f) : Field.Under(Thick * 0.5f, Along)) - 35.f - Base);
-				}
-				const float Near = bLong ? 0.f : Thick;
-				Lay(EMapSurface::BrickOld, Near, Columns * Brick, Foot, Least * Lift, true);
-				for (int32 Level = Least; Level < FMath::Max(Lifts); ++Level)
-				{
-					for (int32 Column = 0; Column < Columns; ++Column)
-					{
-						if (Lifts[Column] <= Level)
-						{
-							continue;
-						}
-						const int32 First = Column;
-						while (Column + 1 < Columns && Lifts[Column + 1] > Level)
-						{
-							++Column;
-						}
-						// Broken back by half a brick in every other lift, as bonded brickwork parts; a window's jambs stay plumb.
-						auto Tooth = [&](int32 Next) { return Next < 0 || Next >= Columns || Level % 2 == 0 || (bLong && Next >= 5 && Next <= 9) ? 0.f : Brick * 0.5f; };
-						const float From = FMath::Max(First * Brick + Tooth(First - 1), Near);
-						const float To = (Column + 1) * Brick - Tooth(Column + 1);
-						if (To - From > 8.f)
-						{
-							Lay(EMapSurface::BrickOld, From, To, Level * Lift, (Level + 1) * Lift, true);
-						}
-					}
-				}
-				for (int32 Column = 0; Column < Columns; ++Column)
-				{
-					const float Along = (Column + 0.5f) * Brick;
-					// The odd brick still bedded on the broken edge, half off it.
-					if (Along > Near && !(bLong && Along > 118.f && Along < 222.f) && Random.FRand() < 0.42f)
-					{
-						const float Aside = Thick * 0.5f + Random.FRandRange(-10.f, 10.f);
-						Bench.Box(EMapSurface::BrickOld, FVector(bLong ? Along : Aside, bLong ? Aside : Along, Base + Lifts[Column] * Lift + 3.4f),
-							FVector(21.5f * Random.FRandRange(0.5f, 1.f), 10.f, 6.6f), Turned(Random.FRandRange(-3.f, 3.f), Random.FRandRange(-40.f, 40.f) + (bLong ? 0.f : 90.f), 0.f));
-					}
-				}
-				// Lime render still on the inside near the corner, broken off in steps toward its edge, none over the window.
-				for (int32 Row = 0; Row < 6; ++Row)
-				{
-					const float Low = 12.f + Row * 22.f;
-					const float Reach = Thick + (Row < 3 ? 205.f - Row * 12.f : 150.f - Row * 14.f) + Random.FRandRange(-34.f, 34.f);
-					const float To = bLong && Low + 22.f > SillAt ? FMath::Min(Reach, 110.f) : Reach;
-					const float Middle = (Thick + To) * 0.5f;
-					Bench.Box(EMapSurface::PlasterWhite, FVector(bLong ? Middle : Thick + 0.6f, bLong ? Thick + 0.6f : Middle, Base + Low + 11.f), bLong ? FVector(To - Thick, 1.6f, 22.f) : FVector(1.6f, To - Thick, 22.f));
-				}
-			}
-			const float Sill = Field.Under(0.f, 0.f) - 4.f + SillAt;
-			Bench.Box(EMapSurface::Concrete, FVector(170.f, Thick * 0.5f - 2.f, Sill + 3.f), FVector(112.f, Thick + 9.f, 7.f), Turned(0.7f, 0.f, -2.f));
-			// Bricks where they fell, thickest under the breaks, some half in the ground.
-			for (int32 Fallen = 0; Fallen < 74; ++Fallen)
-			{
-				const bool bLong = Fallen % 5 < 3;
-				const float Along = bLong ? Random.FRandRange(210.f, 690.f) : Random.FRandRange(150.f, 500.f);
-				const float Out = FMath::Square(Random.FRand()) * 130.f;
-				const bool bInside = Random.FRand() < 0.68f;
-				const float Across = bInside ? Thick + 7.f + Out : -7.f - Out * 0.7f;
-				const FVector2D Spot = bLong ? FVector2D(Along, Across) : FVector2D(Across, Along);
-				const float Heap = bInside ? 15.f * FMath::Max(0.f, 1.f - Out / 52.f) * Random.FRand() : 0.f;
-				Bench.Box(EMapSurface::BrickOld, Field.On(Spot.X, Spot.Y, 1.6f + Heap), FVector(21.5f * (Random.FRand() < 0.4f ? 0.5f : 1.f), 10.2f, 6.6f),
-					Turned(Random.FRandRange(-24.f, 24.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-22.f, 22.f)));
-			}
-			// A purlin that came down with the roof: one end on the wall, the other in the grass; another lying by it.
-			const FVector Rest(395.f, Thick * 0.5f + 6.f, Field.Under(0.f, 0.f) - 4.f + Standing(395.f, true) + 15.f);
-			Bench.Beam(EMapSurface::WoodDark, Rest + FVector(16.f, -28.f, 9.f), Field.On(286.f, 342.f, 5.f), 15.f, 17.f, true);
-			Bench.Beam(EMapSurface::WoodDark, Field.On(170.f, 250.f, 6.f), Field.On(455.f, 208.f, 8.f), 12.f, 13.f);
-			Bench.Beam(EMapSurface::WoodDark, Field.On(120.f, 168.f, 5.f), Field.On(236.f, 232.f, 12.f), 9.f, 10.f);
-		});
-		Kit.Reserve(At(Corner, Yaw, 3.3, 2.2), FVector2D(3.8, 2.7), Yaw, 0.3);
-	}
-
-	// -----------------------------------------------------------------------------------------------------------------
-
 	/** How high the silage's sheet lies at a point of the clamp: X across it, Back from the cut face (0) to the end wall (1). */
 	float SheetHeight(float X, float Back, float HalfWidth)
 	{
@@ -443,12 +310,22 @@ namespace IronveilMapFarmlandDetail
 				Bench.Box(EMapSurface::ConcreteDark, FVector(0.f, BayY, -Down * 0.5f), FVector(W - 4.f, D / 4.f - 1.6f, Down), FQuat::Identity, true);
 			}
 			{
-				const float Fall = Highest + 3.f - Kit.Geography.HeightAt(At(Center, Yaw, 0.0, -D / 200.0 - 1.6)) + 5.f;
-				const float Reach = FMath::Max(130.f, Fall * 5.f);
+				// Down into the ground all along its edge, wherever that lies lowest: taken from its middle alone, a corner stood
+				// clear of the lane (gate 2, 2026-12-24). The further out it runs the lower the ground may be, so found by turns.
+				float Fall = 0.f;
+				float Reach = 130.f;
+				for (int32 Turn = 0; Turn < 5; ++Turn)
+				{
+					for (double Across = -W * 0.5; Across <= W * 0.5; Across += 50.0)
+					{
+						Fall = FMath::Max(Fall, Highest + 3.f - Kit.Geography.HeightAt(At(Center, Yaw, Across / 100.0, (-D * 0.5 - Reach) / 100.0)) + 9.f);
+					}
+					Reach = FMath::Clamp(Fall * 3.2f, Reach, 290.f);
+				}
 				const FVector Top(0.f, -D * 0.5f + 8.f, -1.2f);
 				const FVector Foot(0.f, -D * 0.5f - Reach, -Fall);
 				const FVector Fallen = (Foot - Top).GetSafeNormal();
-				Bench.Box(EMapSurface::ConcreteDark, (Top + Foot) * 0.5f + FVector(0.f, Fallen.Z, -Fallen.Y) * -15.f, FVector(W - 40.f, (Foot - Top).Size(), 30.f), FRotationMatrix::MakeFromXY(FVector::ForwardVector, -Fallen).ToQuat(), true);
+				Bench.Box(EMapSurface::ConcreteDark, (Top + Foot) * 0.5f + FVector(0.f, Fallen.Z, -Fallen.Y) * -30.f, FVector(W - 40.f, (Foot - Top).Size(), 60.f), FRotationMatrix::MakeFromXY(FVector::ForwardVector, -Fallen).ToQuat(), true);
 			}
 			// The panels: each an L cast in a mould, stood on edge a finger out of line, ribs up its outside and a lifting eye.
 			auto Row = [&](const FVector2D& From, const FVector2D& To, const FVector2D& Outward)
@@ -846,7 +723,8 @@ namespace IronveilMapFarmlandDetail
 			float To;
 			bool bDown;
 		};
-		const FStretchOfRails Runs[] = { { 120.f, 700.f, false }, { 1230.f, 1410.f, true }, { 1980.f, 2560.f, false }, { 2960.f, 3620.f, false } };
+		// From end to end but for the length that is down and where the two thorns stand in its line.
+		const FStretchOfRails Runs[] = { { 120.f, 1200.f, false }, { 1230.f, 1410.f, true }, { 1960.f, 3620.f, false } };
 		Merged(Kit, Root, TEXT("SL_PostAndRail"), [&]()
 		{
 			for (const FStretchOfRails& Run : Runs)
@@ -895,7 +773,7 @@ namespace IronveilMapFarmlandDetail
 		});
 	}
 
-	/** Woven stock wire on split posts (the rough ground's west side): three lengths, each sagging between its posts, the last pulled down flat. */
+	/** Woven stock wire on split posts, the rough ground's whole west side, sagging between its posts; one length in the middle pulled down flat. */
 	void StockWire(FIronveilMapKit& Kit, const FString& Root, FRandomStream& Random)
 	{
 		// Local X runs north from its south end.
@@ -907,7 +785,7 @@ namespace IronveilMapFarmlandDetail
 			float To;
 			bool bDown;
 		};
-		const FLengthOfWire Runs[] = { { 0.f, 750.f, false }, { 1240.f, 1510.f, true }, { 1930.f, 2690.f, false } };
+		const FLengthOfWire Runs[] = { { 0.f, 1230.f, false }, { 1240.f, 1510.f, true }, { 1540.f, 2690.f, false } };
 		const float Strands[] = { 8.f, 22.f, 38.f, 58.f, 84.f };
 		Merged(Kit, Root, TEXT("SL_StockWire"), [&]()
 		{
@@ -1226,7 +1104,7 @@ namespace IronveilMapFarmlandDetail
 	}
 
 	/** Milk churns on a stand of sleepers at lorry height by the yard's gate, one on the ground without its lid. */
-	void ChurnStand(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, FRandomStream& Random)
+	void ChurnStand(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, const IronveilMapScans::FLibrary& Scans, FRandomStream& Random)
 	{
 		// Its back to the garden wall, inside the strip kept clear along it: Free would refuse it.
 		if (!Kit.Allow(TEXT("Churn stand")))
@@ -1249,35 +1127,18 @@ namespace IronveilMapFarmlandDetail
 			Bench.Box(EMapSurface::Wood, FVector(Random.FRandRange(-3.f, 3.f), -D * 0.5f + (Plank + 0.5f) * D / 4.f, High - 14.f), FVector(L, D / 4.f - 1.4f, 12.f), Turned(0.f, Random.FRandRange(-0.6f, 0.6f), 0.f));
 		}
 		Kit.Solid(Bench.Frame, FVector(0.f, 0.f, High * 0.5f - 6.f), FVector(L, D, High - 4.f));
-		auto Churn = [&](const FVector& Foot, bool bLid)
+		auto Churn = [&](EMapScan Kind, const FVector& Foot, float Turn, float Scale)
 		{
-			const EMapSurface Look = EMapSurface::Metal;
-			Bench.Tube(Look, Foot, Foot + FVector(0.f, 0.f, 46.f), 33.f);
-			Bench.Tube(Look, Foot + FVector(0.f, 0.f, 46.f), Foot + FVector(0.f, 0.f, 51.f), 28.f);
-			Bench.Tube(Look, Foot + FVector(0.f, 0.f, 51.f), Foot + FVector(0.f, 0.f, 64.f), 21.f);
-			for (const float Z : { 1.f, 24.f, 45.f })
+			if (UStaticMesh* const Can = Scans.Mesh(Kind))
 			{
-				Bench.Tube(Look, Foot + FVector(0.f, 0.f, Z), Foot + FVector(0.f, 0.f, Z + 2.f), 34.6f);
-			}
-			if (bLid)
-			{
-				Bench.Tube(Look, Foot + FVector(0.f, 0.f, 64.f), Foot + FVector(0.f, 0.f, 68.f), 26.f);
-				Bench.Tube(Look, Foot + FVector(0.f, 0.f, 68.f), Foot + FVector(0.f, 0.f, 71.f), 9.f);
-			}
-			else
-			{
-				Bench.Tube(EMapSurface::PaintBlack, Foot + FVector(0.f, 0.f, 63.6f), Foot + FVector(0.f, 0.f, 64.4f), 18.f);
-			}
-			for (const float Side : { -1.f, 1.f })
-			{
-				Bench.Beam(Look, Foot + FVector(Side * 15.f, 0.f, 42.f), Foot + FVector(Side * 19.f, 0.f, 55.f), 5.f, 1.8f);
-				Bench.Beam(Look, Foot + FVector(Side * 19.f, 0.f, 54.f), Foot + FVector(Side * 10.f, 0.f, 60.f), 5.f, 1.8f);
+				Kit.Prop(Can, FTransform(Bench.Frame.Rotation(Turned(0.f, Turn, 0.f)), Bench.Frame.World(Foot), FVector(Scale)), EMapCollision::None, EMapCull::Prop);
 			}
 		};
-		Churn(FVector(-58.f, 6.f, High - 8.f), true);
-		Churn(FVector(-20.f, -8.f, High - 8.f), true);
-		Churn(FVector(24.f, 10.f, High - 8.f), true);
-		Churn(FVector(L * 0.5f + 26.f, -14.f, 0.f), false);
+		// None shows the same side as its neighbour.
+		Churn(EMapScan::Churn, FVector(-58.f, 6.f, High - 8.f), 24.f, 1.f);
+		Churn(EMapScan::Churn, FVector(-20.f, -8.f, High - 8.f), 151.f, 0.98f);
+		Churn(EMapScan::Churn, FVector(24.f, 10.f, High - 8.f), -97.f, 1.02f);
+		Churn(EMapScan::ChurnOpen, FVector(L * 0.5f + 26.f, -14.f, 0.f), 62.f, 1.f);
 		Kit.Solid(Bench.Frame, FVector(-17.f, 0.f, High + 24.f), FVector(118.f, 50.f, 66.f));
 		Kit.Solid(Bench.Frame, FVector(L * 0.5f + 26.f, -14.f, 32.f), FVector(32.f, 32.f, 64.f));
 		Kit.Reserve(Center, FVector2D(1.1, 0.5), Yaw, 0.2);
@@ -1289,20 +1150,15 @@ void IronveilMapFarmland::Build(FIronveilMapKit& Kit, const FString& MergeRoot, 
 	using namespace IronveilMapFarmlandDetail;
 	// Its own stream, so nothing placed after it changes its picks.
 	FRandomStream Random(2053);
-	StockPen(Kit, MergeRoot, FVector2D(637.0, 741.0), Random);
-	RuinedCorner(Kit, MergeRoot, FVector2D(742.0, 813.0), Random);
+	// In the grazing's corner by the lanes' crossing, where stock is driven in and out.
+	StockPen(Kit, MergeRoot, FVector2D(641.5, 753.0), Random);
+	IronveilMapRuin::Build(Kit, MergeRoot, FVector2D(742.0, 813.0), Scans);
 	SilageClamp(Kit, MergeRoot, FVector2D(741.5, 777.5), Scans, Random);
 	GroundedVan(Kit, MergeRoot, FVector2D(672.0, 697.5), Random);
 	StandpipeTrough(Kit, MergeRoot, FVector2D(832.0, 741.0), Random);
 	SlackWire(Kit, MergeRoot, Random);
 	PostAndRail(Kit, MergeRoot, Random);
 	StockWire(Kit, MergeRoot, Random);
-	Merged(Kit, MergeRoot, TEXT("SL_GrazingFence"), [&]()
-	{
-		using IronveilMapBarriers::ERun;
-		IronveilMapBarriers::Run(Kit, ERun::BoardFence, FVector2D(618.0, 720.0), FVector2D(624.0, 720.2), {}, 331, false, 0.f);
-		IronveilMapBarriers::Run(Kit, ERun::BoardFence, FVector2D(636.0, 720.1), FVector2D(642.0, 720.0), {}, 332, false, 0.f);
-	});
 	// From the barn's side to the hut's, so its repair faces the yard and its barbed wire leans out over the field.
 	YardWall(Kit, MergeRoot, FVector2D(780.1, 756.0), FVector2D(780.1, 765.6), Random);
 	Merged(Kit, MergeRoot, TEXT("SL_YardWork"), [&]()
@@ -1310,6 +1166,6 @@ void IronveilMapFarmland::Build(FIronveilMapKit& Kit, const FString& MergeRoot, 
 		// Between the house's gable and the side road's gate, clear of the way in from it (y 742.7 to 746.3) and the pickup.
 		FarmCart(Kit, FVector2D(734.3, 739.0), 12.f, Random);
 		SawHorse(Kit, FVector2D(733.1, 743.1), 82.f, Random);
-		ChurnStand(Kit, FVector2D(738.95, 740.2), 0.f, Random);
+		ChurnStand(Kit, FVector2D(738.95, 740.2), 0.f, Scans, Random);
 	});
 }

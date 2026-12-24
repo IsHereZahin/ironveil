@@ -1,6 +1,6 @@
-"""Bakes the conifers' bough sheets from photo-scanned young firs and pines.
+"""Bakes the conifers' bough sheets from photo-scanned young firs and pines, and the dead ones' bare wood.
 
-    python -E -P Tools/BuildConiferBoughs.py [Fir] [Pine]
+    python -E -P Tools/BuildConiferBoughs.py [Fir] [Pine] [Snag]
 
 Reads the CC0 scans fir_sapling_medium and pine_sapling_medium under Local/Sources/CC0/PolyHaven
 (Local/Sources/fetch_models.py downloads them) and writes Local/Sources/Plants/Bough_<Sheet>.png (sRGB colour, cut-out in
@@ -11,6 +11,10 @@ The scans are whole young trees with every needle modelled. Each of their boughs
 it, and unbent until its stem lies straight; an old tree's bough is then a long stem with those set along it as side
 branches, hanging as they do. Every bough is drawn three times, from over it, from beside it and from in front of its tip,
 so the game's few cards show a real bough from any side.
+
+Bark_Snag.png and Bark_Snag_N.png are a long-dead conifer's stem, 0.8 m round by 1.6 m up, repeating both ways: wood gone
+grey-brown with the fibres of the CC0 scan Planks023A (ambientCG), split along them by long checks, with strips of the
+fir's old bark (Local/Sources/Plants/Bark_Fir.png) still hanging on.
 """
 import json
 import math
@@ -18,7 +22,7 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SCANS = os.path.join(ROOT, 'Local', 'Sources', 'CC0', 'PolyHaven')
@@ -510,7 +514,7 @@ PINE_CELLS = {
     'EndA': ((0, 1260, 800, 1700), 410, 260, 372), 'EndB': ((800, 1260, 1600, 1700), 380, 280, 372),
     'FrondE': ((1600, 1260, 2048, 1700), 8, 220, 400),
     'PlanC': ((0, 1700, 700, 2048), 8, 180, 400), 'SideC': ((700, 1700, 1400, 2048), 8, 174, 400),
-    'DeadA': ((1400, 1700, 2048, 2048), 8, 174, 400)}
+    'Young': ((1400, 1700, 2048, 2048), 8, 174, 400)}
 
 
 def shrink(plane, size):
@@ -603,16 +607,202 @@ def pine_sheet():
     a = pine_pad(1, fronds, 2.1, 21, 1.0, 0.42, 0.85)
     b = pine_pad(4, fronds, 2.1, 17, 1.0, 0.5, 0.82)
     c = pine_pad(6, fronds, 1.45, 9, 0.8, 0.35, 0.45)
-    bare = trees[1][5].bare()
     drawings = {
         'PlanA': (a, PLAN, None), 'SideA': (a, SIDE, None), 'EndA': (a, END, 0.5), 'PlanB': (b, PLAN, None), 'SideB': (b, SIDE, None), 'EndB': (b, END, 0.5),
-        'PlanC': (c, PLAN, None), 'SideC': (c, SIDE, None), 'FrondE': ([Piece(fronds[0], (0, 0, 0), 0, 0, 0, 1.0 / fronds[0].length, 1.0)], PLAN, None),
-        'DeadA': ([Piece(bare, (0, 0, 0), 0, 0, 0, 0.8, 0.9, 0, False, True)], PLAN, None)}
+        'PlanC': (c, PLAN, None), 'SideC': (c, SIDE, None), 'FrondE': ([Piece(fronds[0], (0, 0, 0), 0, 0, 0, 1.0 / fronds[0].length, 1.0)], PLAN, None)}
     write_sheet('Pine', PINE_CELLS, drawings, textures_of('pine_sapling_medium', (1.0, 0.92, 0.85), (1.0, 1.12, 1.16)), (1.0, 0.95, 0.9))
+    young_pine()
+
+
+def young_pine():
+    """
+    A head-high pine's own branch, drawn into the Pine sheet's Young cell: shoots brushed with needles as long as a finger
+    all the way round. The scan's are worn down to a leaf's outline by the time they fill a picture this small.
+    """
+    (x0, y0, x1, y1), left, down, scale = PINE_CELLS['Young']
+    fine = 4
+    random = np.random.default_rng(47)
+    size = ((x1 - x0) * fine, (y1 - y0) * fine)
+    pages = [Image.new('RGB', size), Image.new('RGB', size, (128, 128, 255)), Image.new('L', size)]
+    pens = [ImageDraw.Draw(page) for page in pages]
+
+    def stroke(points, width, colour, tilt):
+        shades = [tuple(int(min(max(value, 0), 255)) for value in colour), (int(128 + 100 * tilt[0]), int(128 + 100 * tilt[1]), 215), 255]
+        for pen, shade in zip(pens, shades):
+            pen.line([(point[0] * fine, point[1] * fine) for point in points], fill=shade, width=max(int(round(width * fine)), 1), joint='curve')
+
+    # A shoot: where it starts, its heading, its length and its thickness at the foot (px).
+    shoots = []
+
+    def shoot(at, heading, length, thick, bend):
+        steps = 24
+        line = [np.array(at, float)]
+        for step in range(steps):
+            turn = heading + bend * (step / steps) + 0.05 * math.sin(step * 0.8 + heading * 9)
+            line.append(line[-1] + np.array([math.cos(turn), math.sin(turn)]) * (length / steps))
+        shoots.append((np.array(line), length, thick))
+        return shoots[-1]
+
+    main = shoot((left - 4, down), 0.0, 575, 11, -0.05)
+    for place, sides in ((0.34, ((-1, 0.62, 205), (1, 0.7, 180))), (0.62, ((-1, 0.58, 165), (1, 0.52, 178), (1, 1.0, 92)))):
+        for side, angle, length in sides:
+            node = main[0][int(place * 24)]
+            shoot(node, side * angle, length * random.uniform(0.92, 1.08), 6.5, -side * 0.3)
+
+    def needles(line, length, layer):
+        steps = np.linalg.norm(np.diff(line, axis=0), axis=1)
+        reach = np.concatenate([[0], np.cumsum(steps)])
+        bare = 0.17 * length if length > 400 else 0.06 * length
+        for along in np.arange(bare, length, (2.6, 1.9, 4.2)[layer]):
+            at = np.array([np.interp(along, reach, line[:, k]) for k in (0, 1)])
+            ahead = np.array([np.interp(min(along + 6, length), reach, line[:, k]) for k in (0, 1)]) - np.array([np.interp(max(along - 6, 0), reach, line[:, k]) for k in (0, 1)])
+            heading = math.atan2(ahead[1], ahead[0])
+            tip = along / length
+            side = random.choice([-1, 1])
+            # Standing out from the shoot, closing over its bud; those towards the eye look short.
+            lean = random.uniform(0.55, 1.05) * (1 - 0.55 * max(tip - 0.8, 0) / 0.2)
+            size = random.uniform(27, 38) * (0.8 + 0.2 * min(tip * 4, 1)) * (random.uniform(0.35, 0.75) if layer == 2 else 1)
+            heading += side * lean * (random.uniform(0.2, 1.0) if layer == 2 else 1)
+            middle = at + np.array([math.cos(heading), math.sin(heading)]) * size * 0.55
+            heading -= side * 0.16
+            end = middle + np.array([math.cos(heading), math.sin(heading)]) * size * 0.45
+            light = (random.uniform(0.5, 0.72), random.uniform(0.78, 1.08), random.uniform(0.95, 1.22))[layer]
+            hue = random.uniform(-1, 1)
+            colour = np.array([97 + 8 * hue, 107, 66 - 7 * hue]) * light
+            stroke((at, middle, end), 2.0, colour, (random.uniform(-0.5, 0.5), random.uniform(-0.5, 0.5)))
+
+    for line, length, thick in shoots:
+        needles(line, length, 0)
+    for line, length, thick in shoots[::-1]:
+        for step in range(len(line) - 1):
+            width = thick * (1 - 0.72 * step / len(line))
+            normal = np.array([-(line[step + 1] - line[step])[1], (line[step + 1] - line[step])[0]])
+            normal /= max(np.linalg.norm(normal), 1e-6)
+            grain = random.uniform(0.9, 1.1)
+            for offset, light in ((-0.3, 1.12), (0.3, 0.74), (0.0, 1.0)):
+                shift = normal * offset * width
+                stroke((line[step] + shift, line[step + 1] + shift), width * (0.42 if offset else 0.5), np.array([112, 82, 64]) * light * grain, normal * offset * 1.8)
+    for layer in (1, 2):
+        for line, length, thick in shoots[::-1]:
+            needles(line, length, layer)
+
+    small = (x1 - x0, y1 - y0)
+    planes = [np.asarray(page, np.float32) / 255 for page in pages]
+    alpha = shrink(planes[2], small)
+    weight = np.maximum(alpha, 1e-4)[..., None]
+    rgb = np.dstack([shrink(planes[0][..., k] * planes[2], small) for k in range(3)]) / weight
+    normal = np.dstack([shrink((planes[1][..., k] * 2 - 1) * planes[2], small) for k in range(3)]) / weight
+    alpha = np.clip(alpha * 1.25, 0, 1)
+    alpha[:MARGIN], alpha[-MARGIN:], alpha[:, :MARGIN], alpha[:, -MARGIN:] = 0, 0, 0, 0
+    rgb, normal = padded(rgb, alpha, normal)
+    path = os.path.join(OUT, 'Bough_Pine.png')
+    sheet = Image.open(path).convert('RGBA')
+    sheet.paste(Image.fromarray(np.round(np.clip(np.dstack([rgb, alpha]), 0, 1) * 255).astype(np.uint8), 'RGBA'), (x0, y0))
+    sheet.save(path)
+    path = os.path.join(OUT, 'Bough_Pine_N.png')
+    sheet = Image.open(path).convert('RGB')
+    half = (small[0] // 2, small[1] // 2)
+    # The page's down is the picture's own: DirectX green already.
+    sheet.paste(Image.fromarray(np.round(np.dstack([shrink(np.clip(normal[..., k] * 0.5 + 0.5, 0, 1), half) for k in range(3)]) * 255).astype(np.uint8), 'RGB'), (x0 // 2, y0 // 2))
+    sheet.save(path)
+    print(f'Pine Young: {(alpha > 0.42).mean() * 100:.0f}% covered, average sRGB {np.round(rgb[alpha > 0.42].mean(0) * 255)}', flush=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A dead stem's wood.
+
+WOOD = 1024
+
+
+def tiled_noise(random, across, down, octaves=1):
+    """Smooth noise of 0 to 1 that repeats at the wood's edges, `across` by `down` lumps of it in the first octave."""
+    total, weight = np.zeros((WOOD, WOOD), np.float32), 0.0
+    for octave in range(octaves):
+        nx, ny = across << octave, down << octave
+        lattice = random.random((ny, nx)).astype(np.float32)
+        x, y = np.arange(WOOD) * nx / WOOD, np.arange(WOOD) * ny / WOOD
+        x0, y0 = x.astype(int), y.astype(int)
+        fx, fy = x - x0, y - y0
+        fx, fy = fx * fx * (3 - 2 * fx), (fy * fy * (3 - 2 * fy))[:, None]
+        rows = lattice[:, x0 % nx] * (1 - fx) + lattice[:, (x0 + 1) % nx] * fx
+        total += 0.5 ** octave * (rows[y0 % ny] * (1 - fy) + rows[(y0 + 1) % ny] * fy)
+        weight += 0.5 ** octave
+    return total / weight
+
+
+def smooth(low, high, value):
+    value = np.clip((value - low) / (high - low), 0, 1)
+    return value * value * (3 - 2 * value)
+
+
+def blurred(plane, down, across):
+    """The plane softened by a bell this many pixels wide each way, over the edges."""
+    fy, fx = np.fft.fftfreq(WOOD)[:, None], np.fft.rfftfreq(WOOD)[None]
+    bell = np.exp(-2 * np.pi ** 2 * ((fy * down) ** 2 + (fx * across) ** 2))
+    return np.fft.irfft2(np.fft.rfft2(plane) * bell, s=plane.shape).astype(np.float32)
+
+
+def snag_wood():
+    random = np.random.default_rng(71)
+    y, x = np.mgrid[0:WOOD, 0:WOOD].astype(np.float32)
+    # The fibres waver as they climb, and everything that follows them with them.
+    waver = 26 * (tiled_noise(random, 3, 2, 2) - 0.5) + 7 * (tiled_noise(random, 9, 5) - 0.5)
+
+    scan = Image.open(os.path.join(SCANS, '..', 'ambientCG', 'Planks023A', 'Planks023A_2K-JPG_Color.jpg')).convert('L')
+    fibres = np.rot90(np.asarray(scan.resize((WOOD, WOOD), Image.LANCZOS), np.float32) / 255)
+    fibres = fibres[y.astype(int), (x + waver).astype(int) % WOOD]
+    # The fibres alone: a board's own tone would show as a block.
+    fibres = fibres - blurred(fibres, 24, 5)
+    fibres = np.clip(fibres / (3 * fibres.std()), -1, 1)
+
+    # Checks: lens-shaped splits along the fibres, a few long and open, many short and fine.
+    checks = np.zeros((WOOD, WOOD), np.float32)
+    for index in range(150):
+        long = index < 24
+        middle, top = random.random() * WOOD, random.random() * WOOD
+        length = random.uniform(230, 620) if long else random.uniform(40, 190)
+        width = random.uniform(3.2, 6.5) if long else random.uniform(1.2, 2.4)
+        along = ((y - top) % WOOD) / length
+        off = np.abs((x + waver + length / 110 * np.sin(along * 7 + index) - middle + WOOD / 2) % WOOD - WOOD / 2)
+        open_to = width * np.sqrt(np.clip(4 * along * (1 - along), 0, 1)) * (along < 1)
+        checks = np.maximum(checks, (1 if long else 0.7) * np.clip(open_to - off + 0.5, 0, 1))
+
+    # Strips of bark, longer than they are wide, their edges broken off ragged.
+    ragged = 0.8 * tiled_noise(random, 5, 2, 2) + 0.14 * tiled_noise(random, 22, 12, 2) + 0.06 * tiled_noise(random, 80, 50)
+    bark = smooth(0.0, 0.018, ragged - np.quantile(ragged, 0.77))
+    lifted = smooth(-0.05, 0.0, ragged - np.quantile(ragged, 0.77)) * (1 - bark)
+
+    streaks = blurred(tiled_noise(random, 40, 4, 2), 1, 1)
+    weather = tiled_noise(random, 6, 3, 3)
+    grey, brown, silver = (np.array(tone, np.float32) / 255 for tone in ((139, 124, 107), (103, 85, 68), (176, 164, 148)))
+    wood = grey + (brown - grey) * smooth(0.5, 0.74, streaks)[..., None] + (silver - grey) * (0.75 * smooth(0.52, 0.8, weather))[..., None]
+    wood = wood * (1 + 0.24 * fibres)[..., None]
+    # Fresher wood along a strip's edge, where the bark came off last, and the dusk under it.
+    wood = wood + (np.array((158, 122, 84), np.float32) / 255 - wood) * (0.45 * lifted)[..., None]
+    wood = wood * (1 - 0.5 * smooth(0.6, 1.0, lifted))[..., None]
+    wood = wood + (np.array((46, 37, 30), np.float32) / 255 - wood) * checks[..., None]
+
+    plates = np.asarray(Image.open(os.path.join(OUT, 'Bark_Fir.png')).convert('L'), np.float32) / 255
+    # The bark's picture is 0.8 m square: twice up the stem's 1.6 m.
+    plates = np.vstack([plates[::2], plates[::2]])
+    plates = plates / plates.mean()
+    crust = np.array((96, 78, 63), np.float32) / 255 * np.clip(plates, 0.35, 1.6)[..., None]
+    colour = wood * (1 - bark[..., None]) + crust * bark[..., None]
+
+    height = 0.22 * fibres + 1.6 * (weather - 0.5) - 5.5 * checks + bark * (7 + 3.2 * (plates - 1))
+    across = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * 0.5
+    # Twice as many centimetres to a pixel up the stem as round it.
+    down = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * 0.25
+    normal = np.dstack([-across, -down, np.ones_like(height)])
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    Image.fromarray(np.round(np.clip(colour, 0, 1) * 255).astype(np.uint8), 'RGB').save(os.path.join(OUT, 'Bark_Snag.png'))
+    Image.fromarray(np.round((normal * 0.5 + 0.5) * 255).astype(np.uint8), 'RGB').save(os.path.join(OUT, 'Bark_Snag_N.png'))
+    print(f'Snag: {bark.mean() * 100:.0f}% bark, {checks.mean() * 100:.1f}% checks, average sRGB {np.round(colour.mean((0, 1)) * 255)}', flush=True)
 
 
 if __name__ == '__main__':
-    chosen = sys.argv[1:] or ['Fir', 'Pine']
-    for name, make in (('Fir', fir_sheet), ('Pine', pine_sheet)):
+    # Young draws its one cell again in the Pine sheet that is there.
+    chosen = sys.argv[1:] or ['Fir', 'Pine', 'Snag']
+    for name, make in (('Fir', fir_sheet), ('Pine', pine_sheet), ('Young', young_pine), ('Snag', snag_wood)):
         if name in chosen:
             make()

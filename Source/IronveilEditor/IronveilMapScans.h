@@ -61,6 +61,9 @@ enum class EMapScan : uint8
 	Skip,
 	GravelHeap,
 	LeaningLadder,
+	/** A milk churn (Tools/ChurnModel.py), 33 cm across and 73 high, its lid on; and one open, its lid on the ground to -Y. */
+	Churn,
+	ChurnOpen,
 	/** Yard things, each standing on the origin with its front to -Y and its length along X. */
 	CoveredCar,
 	DrumRed,
@@ -95,6 +98,9 @@ enum class EMapScan : uint8
 	ShrubRustSmall,
 	ShrubRust,
 	ShrubRustTall,
+	/** The broadleaved set's own (IronveilMapBroadleaves): a bush nearly bare of leaves, and arching canes under the knee. */
+	BareBush,
+	LowBramble,
 	FirSmall,
 	Fir,
 	FirTall,

@@ -12,6 +12,8 @@ namespace IronveilMapBroadleaves
 		constexpr float GoldenTurn = 2.39996f;
 		/** The voxels the crown's shade is measured in (cm). */
 		constexpr float Voxel = 40.f;
+		/** Wood thinner than this at its foot (cm) is a twig. */
+		constexpr float ThinWood = 1.6f;
 
 		FVector3f Around(float Yaw) { return FVector3f(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f); }
 
@@ -63,6 +65,8 @@ namespace IronveilMapBroadleaves
 			float StemLean = 0.f;
 			float StemHeight = 300.f;
 			float TrunkRadius = 25.f;
+			/** The stems' lines from the ground to their tips, laid out beforehand where they make the plant's shape: a bramble's arching canes. */
+			TArray<TArray<FVector3f>> Canes;
 			/** The trunk's lean over its height (cm) and how far it wanders from a line. */
 			float Lean = 25.f;
 			float Sinuous = 7.f;
@@ -72,6 +76,8 @@ namespace IronveilMapBroadleaves
 			float LimbBow = 0.06f;
 			/** How steeply a limb leaves its parent: 0 straight for its mass, 1 climbing along the parent first. */
 			float LimbClimb = 0.45f;
+			/** What leaving another limb instead of the trunk costs a limb (cm of its way). Dear where one leader carries the whole crown. */
+			float OffLimb = 45.f;
 			TArray<FMass> Masses;
 			/** Twig ends sought in every cubic metre of leaf mass, and how near another a twig stops (cm). */
 			float Fill = 1.4f;
@@ -79,7 +85,11 @@ namespace IronveilMapBroadleaves
 			/** Twigs keep their heading (inertia), climb (over 0) or hang, and wander. */
 			float Straight = 0.5f;
 			float Rise = 0.12f;
+			/** No twig heads down more steeply than this (the sine of its slope). */
+			float Steepest = -1.f;
 			float Wander = 0.22f;
+			/** How far a twig's last pieces turn up toward the light. */
+			float TipUp = 0.35f;
 			/** The pipe model's power: lower, thicker limbs. */
 			float Pipe = 2.3f;
 			/** A twig's radius at its tip (cm). */
@@ -92,6 +102,8 @@ namespace IronveilMapBroadleaves
 			float Knobbly = 0.f;
 			/** Limbs and branches drawn more coarsely by this much, so there are triangles for more of them: a broad crown needs its branches. */
 			float Coarse = 1.f;
+			/** Wood ends where its last leaves are: a stem with none is not there, and none runs on bare out of the plant. */
+			bool bEndInLeaves = false;
 
 			/** The root flare: how much wider the trunk is at the ground, how high it goes; the flutes over it; roots over the ground. */
 			float Flare = 0.7f;
@@ -121,6 +133,10 @@ namespace IronveilMapBroadleaves
 			 * from under nearly edge-on, every leaf a dark dash in a row of them.
 			 */
 			float FaceBelow = 0.f;
+			/** And how far to either side of its own the place it looks to may lie round the tree (radians). */
+			float FaceRound = 0.f;
+			/** The dice for FaceBelow are its own, so turning a species' sprays leaves the rest of its crown as it grew. */
+			bool bFaceApart = false;
 			/** The sheet's dense cells for the most part, its thin ones (2 and 3) this often, more of them at the crown's edge. */
 			float Thin = 0.2f;
 			/** The leaves' tint green in the shade, turned, and gone over: times the sheet's own colour. */
@@ -134,6 +150,8 @@ namespace IronveilMapBroadleaves
 			float Deepest = 0.54f;
 			/** No leaf lower than this (cm over the ground). */
 			float LeafFrom = 215.f;
+			/** Twigs reach for no light lower than this over it, so their leaves have room to hang. */
+			float LightFrom = 15.f;
 
 			FLinearColor BarkTint = FLinearColor(0.6f, 0.56f, 0.5f);
 			/** How many times its natural size the bark is drawn, where its plates are too fine to be seen from a few metres. */
@@ -143,7 +161,7 @@ namespace IronveilMapBroadleaves
 			float DarkFoot = 0.f;
 			float Wind = 1.f;
 			/** Triangles of bark at each LOD. */
-			int32 BarkBudget[4] = { 4100, 1000, 210, 26 };
+			int32 BarkBudget[4] = { 4500, 1000, 210, 26 };
 			float CardShare[4] = { 1.f, 0.46f, 0.3f, 0.105f };
 			float CardGrow[4] = { 1.f, 1.36f, 1.7f, 2.9f };
 		};
@@ -226,12 +244,14 @@ namespace IronveilMapBroadleaves
 		void GrowShoots(FRandomStream& Random);
 		void GrowTwigs(FRandomStream& Random);
 		void Thicken();
+		void EaseTwigs();
 		void DrawStems(FRandomStream& Random);
 		void HangLeaves(FRandomStream& Random);
 		void MeasureShade();
 		float SkyAt(const FVector3f& P) const;
 		void Rank();
 		void TieLeaves();
+		void EndInLeaves();
 		TArray<int32> DrawnStems(int32 LOD) const;
 		int32 Add(const FVector3f& P, int32 Parent, int32 Mass, bool bLimb);
 
@@ -257,6 +277,18 @@ namespace IronveilMapBroadleaves
 
 	void FBroadleafPlan::GrowTrunks(FRandomStream& Random)
 	{
+		for (const TArray<FVector3f>& Cane : Habit.Canes)
+		{
+			int32 Last = INDEX_NONE;
+			for (const FVector3f& Point : Cane)
+			{
+				Last = Add(Point, Last, INDEX_NONE, true);
+			}
+		}
+		if (Habit.Canes.Num() > 0)
+		{
+			return;
+		}
 		const float First = Random.FRandRange(0.f, 2.f * PI);
 		for (int32 Index = 0; Index < Habit.Stems; ++Index)
 		{
@@ -305,7 +337,7 @@ namespace IronveilMapBroadleaves
 				const float Turning = Length > 1.f ? 1.f - FVector3f::DotProduct(Heading, To / Length) : 0.f;
 				// Nor does a limb reach out and come back in over the trunk: the upper masses hang on wood nearer the axis.
 				const float Inward = FMath::Max(FVector2f(P.X, P.Y).Size() - FVector2f(Mass.Center.X, Mass.Center.Y).Size() - 15.f, 0.f);
-				const float Cost = Length * (1.f + 0.55f * Turning * Turning) + Inward * 2.2f + Sagging * 1.6f + (Nodes[Node].Kids > 1 ? 40.f : 0.f) + (Nodes[Node].Mass != INDEX_NONE ? 45.f : 0.f);
+				const float Cost = Length * (1.f + 0.55f * Turning * Turning) + Inward * 2.2f + Sagging * 1.6f + (Nodes[Node].Kids > 1 ? 40.f : 0.f) + (Nodes[Node].Mass != INDEX_NONE ? Habit.OffLimb : 0.f);
 				if (Cost < Best)
 				{
 					Best = Cost;
@@ -426,7 +458,7 @@ namespace IronveilMapBroadleaves
 				FLight Light;
 				Light.P = Mass.Center + Unit * Mass.Half;
 				Light.Mass = Index;
-				if (Light.P.Z > Habit.LeafFrom + 15.f)
+				if (Light.P.Z > Habit.LeafFrom + Habit.LightFrom)
 				{
 					Lights.Add(Light);
 				}
@@ -488,8 +520,10 @@ namespace IronveilMapBroadleaves
 				const FVector3f P = Nodes[Node].P;
 				const int32 Before = Nodes[Node].Parent;
 				const FVector3f Along = Before != INDEX_NONE ? (P - Nodes[Before].P).GetSafeNormal() : FVector3f::UpVector;
-				const FVector3f Direction = (Pull[Node] / static_cast<float>(Heads[Node]) + Along * Habit.Straight + FVector3f(0.f, 0.f, Habit.Rise) + RandomUnit(Random) * Habit.Wander)
+				FVector3f Direction = (Pull[Node] / static_cast<float>(Heads[Node]) + Along * Habit.Straight + FVector3f(0.f, 0.f, Habit.Rise) + RandomUnit(Random) * Habit.Wander)
 					.GetSafeNormal(UE_SMALL_NUMBER, Along);
+				// A shrub's stem that turned over for the light below it stood out of the leaves as a hoop.
+				Direction.Z = FMath::Max(Direction.Z, Habit.Steepest);
 				Add(P + Direction * Habit.Step, Node, Masses[Node], false);
 			}
 			if (Nodes.Num() == Known)
@@ -609,6 +643,87 @@ namespace IronveilMapBroadleaves
 		}
 	}
 
+	/**
+	 * Twigs bend as wood does. Grown toward points of light they turned back on themselves in one corner, and with the leaves
+	 * round the eye thinned away they stood against the sky like bent wire (lead's review, 2026-12-24). Each goes on the way it
+	 * came and turns, a little at every node, toward where it had grown to, but never back on itself; its last pieces turn up.
+	 * Before the leaves are hung, so these sit on the wood as drawn.
+	 */
+	void FBroadleafPlan::EaseTwigs()
+	{
+		constexpr float ThickestTwig = 4.f;
+		/** The most a twig turns at one node, where it leaves another twig, where it leaves a limb, and in all from there on. */
+		constexpr float TurnOn = 0.38f;
+		constexpr float TurnOffTwig = 0.85f;
+		constexpr float TurnOffLimb = 1.15f;
+		constexpr float TurnInAll = 1.2f;
+		/** None heads down more steeply than this, but on a species whose twigs hang. */
+		const float Lowest = Habit.TipUp > 0.f ? -0.25f : -1.f;
+		auto Within = [](const FVector3f& Way, const FVector3f& Along, float Most)
+		{
+			const float Straight = FVector3f::DotProduct(Way, Along);
+			if (Straight >= FMath::Cos(Most))
+			{
+				return Way;
+			}
+			FVector3f A;
+			FVector3f B;
+			SquareTo(Along, A, B);
+			return Along * FMath::Cos(Most) + (Way - Along * Straight).GetSafeNormal(UE_SMALL_NUMBER, A) * FMath::Sin(Most);
+		};
+		TArray<FVector3f> Grown;
+		TArray<FVector3f> Ways;
+		/** The way each node's twig set out on. */
+		TArray<FVector3f> Starts;
+		TArray<int32> ToTip;
+		Grown.Reserve(Nodes.Num());
+		for (const FNode& Node : Nodes)
+		{
+			Grown.Add(Node.P);
+		}
+		Ways.Init(FVector3f::UpVector, Nodes.Num());
+		Starts.Init(FVector3f::UpVector, Nodes.Num());
+		ToTip.SetNumZeroed(Nodes.Num());
+		// Children always come after their parents.
+		for (int32 Node = Nodes.Num() - 1; Node >= 0; --Node)
+		{
+			ToTip[Node] = Nodes[Node].Main != INDEX_NONE ? ToTip[Nodes[Node].Main] + 1 : 0;
+		}
+		for (int32 Node = 0; Node < Nodes.Num(); ++Node)
+		{
+			FNode& Here = Nodes[Node];
+			if (Here.Parent == INDEX_NONE)
+			{
+				continue;
+			}
+			const FVector3f& Along = Ways[Here.Parent];
+			const FVector3f Piece = Grown[Node] - Grown[Here.Parent];
+			if (Here.Radius > ThickestTwig)
+			{
+				Ways[Node] = Piece.GetSafeNormal(UE_SMALL_NUMBER, Along);
+				Starts[Node] = Ways[Node];
+				continue;
+			}
+			const FVector3f From = Nodes[Here.Parent].P;
+			const FVector3f Goal = Here.Main != INDEX_NONE ? (Grown[Node] + Grown[Here.Main]) * 0.5f : Grown[Node];
+			FVector3f Way = (Goal - From).GetSafeNormal(UE_SMALL_NUMBER, Along);
+			const bool bGoesOn = Nodes[Here.Parent].Main == Node;
+			if (bGoesOn)
+			{
+				Way = Within(Way, Starts[Here.Parent], TurnInAll);
+			}
+			Way.Z = FMath::Max(Way.Z, Lowest);
+			if (ToTip[Node] < 2 && Habit.TipUp > 0.f)
+			{
+				Way.Z = FMath::Max(Way.Z, Along.Z) + Habit.TipUp;
+			}
+			Way = Within(Way.GetSafeNormal(UE_SMALL_NUMBER, Along), Along, bGoesOn ? TurnOn : (Nodes[Here.Parent].Radius > ThickestTwig ? TurnOffLimb : TurnOffTwig));
+			Here.P = From + Way * Piece.Size();
+			Ways[Node] = Way;
+			Starts[Node] = bGoesOn ? Starts[Here.Parent] : Way;
+		}
+	}
+
 	void FBroadleafPlan::DrawStems(FRandomStream& Random)
 	{
 		for (int32 Node = 0; Node < Nodes.Num(); ++Node)
@@ -645,6 +760,15 @@ namespace IronveilMapBroadleaves
 					Stem.Radii[Point] = FMath::Lerp(Stem.Radii[Point], (Stem.Radii[Point - 1] + Stem.Radii[Point + 1]) * 0.5f, 0.6f);
 				}
 			}
+			if (!Stem.bTrunk && Stem.Radii[1] < ThinWood && Habit.TrunkRadius > 6.f)
+			{
+				// A twig thins evenly to its tip.
+				const int32 Pieces = Stem.Radii.Num() - 1;
+				for (int32 Point = 2; Point <= Pieces; ++Point)
+				{
+					Stem.Radii[Point] = FMath::Lerp(Stem.Radii[1], FMath::Min(Habit.Twig, Stem.Radii[1]), static_cast<float>(Point - 1) / (Pieces - 1));
+				}
+			}
 			if (Habit.Knobbly > 0.f)
 			{
 				int32 At = Node;
@@ -665,7 +789,7 @@ namespace IronveilMapBroadleaves
 			// The fattest and longest first where there are more than a LOD can draw; of the twigs, those low down before those
 			// nobody sees from the ground.
 			const float Base = Stem.Radii[FMath::Min(1, Stem.Radii.Num() - 1)];
-			Stem.Weight = Stem.bTrunk ? 1e9f : Base * FMath::Sqrt(Length) * (Base < 1.6f ? FMath::Lerp(1.6f, 0.8f, FMath::SmoothStep(400.f, 900.f, Stem.Points[0].Z)) : 1.f);
+			Stem.Weight = Stem.bTrunk ? 1e9f : Base * FMath::Sqrt(Length) * (Base < ThinWood ? FMath::Lerp(1.6f, 0.8f, FMath::SmoothStep(400.f, 900.f, Stem.Points[0].Z)) : 1.f);
 			Stems.Add(MoveTemp(Stem));
 		}
 		// Stubs of lost branches on the trunk under the crown and along the limbs' first metres.
@@ -750,13 +874,17 @@ namespace IronveilMapBroadleaves
 			if (Habit.FaceBelow > 0.f)
 			{
 				// To the eye of a man a few steps out from the crown's edge, on this branchlet's own side of the tree.
+				FRandomStream Own(Habit.Seed * 911 + Node);
+				FRandomStream& Dice = Habit.bFaceApart ? Own : Random;
 				const FVector3f Middle = Card.Base + Card.Axis * (Card.Size * 0.5f);
-				const FVector3f Eye = Out * (FVector2f(Middle.X, Middle.Y).Size() + Random.FRandRange(150.f, 700.f)) + FVector3f(0.f, 0.f, 170.f);
+				// Or of one some way round the tree from there: a clump whose sprays all look one way is rows of dashes from its side.
+				const float Round = FMath::Atan2(Out.Y, Out.X) + FRandomStream(Habit.Seed * 1361 + Node * 7).FRandRange(-Habit.FaceRound, Habit.FaceRound);
+				const FVector3f Eye = Around(Round) * (FVector2f(Middle.X, Middle.Y).Size() + Dice.FRandRange(150.f, 700.f)) + FVector3f(0.f, 0.f, 170.f);
 				const FVector3f Ray = (Eye - Middle).GetSafeNormal(UE_SMALL_NUMBER, Out);
 				FVector3f Toward = (Ray - Card.Axis * FVector3f::DotProduct(Ray, Card.Axis)).GetSafeNormal(UE_SMALL_NUMBER, Card.Facing);
 				Toward = FVector3f::DotProduct(Toward, Card.Facing) < 0.f ? -Toward : Toward;
 				const float Low = 1.f - FMath::SmoothStep(450.f, 950.f, Middle.Z);
-				const float Share = Habit.FaceBelow * FMath::Lerp(0.3f, 1.f, Low) * Random.FRandRange(0.5f, 1.f);
+				const float Share = Habit.FaceBelow * FMath::Lerp(0.3f, 1.f, Low) * Dice.FRandRange(0.5f, 1.f);
 				Card.Facing = FMath::Lerp(Card.Facing, Toward, Share).GetSafeNormal(UE_SMALL_NUMBER, Card.Facing);
 			}
 			Card.bMirror = Random.FRand() < 0.5f;
@@ -965,6 +1093,82 @@ namespace IronveilMapBroadleaves
 		Cards = MoveTemp(Tied);
 	}
 
+	/** Cuts every stem back to its last leaves or the last branch that has some, and takes out the stems that have neither. */
+	void FBroadleafPlan::EndInLeaves()
+	{
+		TArray<FVector3f> Leafed;
+		for (const FCard& Card : Cards)
+		{
+			for (const float Up : { 0.f, 0.2f, 0.4f })
+			{
+				Leafed.Add(Card.Base + Card.Axis * (Card.Size * Up));
+			}
+		}
+		const float Near2 = FMath::Square(Habit.Leaf.X * 0.17f);
+		TArray<int32> Ends;
+		for (const FStem& Stem : Stems)
+		{
+			int32 End = Stem.Points.Num() - 1;
+			for (; End > 0; --End)
+			{
+				bool bLeafed = false;
+				for (int32 At = 0; At < Leafed.Num() && !bLeafed; ++At)
+				{
+					bLeafed = FVector3f::DistSquared(Leafed[At], Stem.Points[End]) < Near2;
+				}
+				if (bLeafed)
+				{
+					break;
+				}
+			}
+			Ends.Add(End);
+		}
+		// What a branch keeps, the stem it leaves must reach.
+		for (bool bMoved = true; bMoved;)
+		{
+			bMoved = false;
+			for (int32 Child = 0; Child < Stems.Num(); ++Child)
+			{
+				if (Ends[Child] == 0 || Stems[Child].bTrunk)
+				{
+					continue;
+				}
+				for (int32 Index = 0; Index < Stems.Num(); ++Index)
+				{
+					for (int32 Point = Stems[Index].Points.Num() - 1; Index != Child && Point > Ends[Index]; --Point)
+					{
+						if (FVector3f::DistSquared(Stems[Index].Points[Point], Stems[Child].Points[0]) < 0.01f)
+						{
+							Ends[Index] = Point;
+							bMoved = true;
+						}
+					}
+				}
+			}
+		}
+		TArray<FStem> Kept;
+		for (int32 Index = 0; Index < Stems.Num(); ++Index)
+		{
+			const int32 End = Ends[Index];
+			if (End == 0)
+			{
+				continue;
+			}
+			FStem Stem = MoveTemp(Stems[Index]);
+			if (End + 1 < Stem.Points.Num())
+			{
+				Stem.Points.SetNum(End + 1);
+				Stem.Radii.SetNum(End + 1);
+				Stem.Winds.SetNum(End + 1);
+				// A twig's tip, not a cut end.
+				Stem.Radii[End] = FMath::Min(Stem.Radii[End], Habit.Twig);
+				Stem.Radii[End - 1] = FMath::Min(Stem.Radii[End - 1], Habit.Twig * 2.f);
+			}
+			Kept.Add(MoveTemp(Stem));
+		}
+		Stems = MoveTemp(Kept);
+	}
+
 	void FBroadleafPlan::Grow()
 	{
 		FRandomStream Random(Habit.Seed * 131 + 17);
@@ -984,10 +1188,18 @@ namespace IronveilMapBroadleaves
 		}
 		GrowTwigs(Random);
 		Thicken();
+		if (Habit.TrunkRadius > 6.f)
+		{
+			EaseTwigs();
+		}
 		DrawStems(Random);
 		HangLeaves(Random);
 		Rank();
 		TieLeaves();
+		if (Habit.bEndInLeaves)
+		{
+			EndInLeaves();
+		}
 		MeasureShade();
 
 		FRandomStream Marks(Habit.Seed * 57 + 5);
@@ -1041,7 +1253,7 @@ namespace IronveilMapBroadleaves
 	int32 FBroadleafPlan::AddBark(FIronveilMeshBuilder* Mesh, const FStem& Stem, int32 LOD) const
 	{
 		// A twig near by: two short lengths of three sides running out to a point, so there are triangles for ten times as many.
-		const bool bTwig = LOD == 0 && !Stem.bTrunk && !Stem.bBroken && Stem.Radii[FMath::Min(1, Stem.Radii.Num() - 1)] < 1.6f && Habit.TrunkRadius > 6.f;
+		const bool bTwig = LOD == 0 && !Stem.bTrunk && !Stem.bBroken && Stem.Radii[FMath::Min(1, Stem.Radii.Num() - 1)] < ThinWood && Habit.TrunkRadius > 6.f;
 		auto SidesFor = [LOD, bTwig, &Stem, Coarse = Habit.Coarse](float Radius)
 		{
 			if (LOD == 0)
@@ -1059,7 +1271,7 @@ namespace IronveilMapBroadleaves
 			}
 			return LOD == 2 ? (Radius > 10.f ? 6 : (Radius > 5.f ? 4 : 3)) : (Radius > 8.f ? 4 : 3);
 		};
-		const float Loose[] = { bTwig ? 3.5f : (Stem.bTrunk ? 0.5f : 0.8f), 1.8f, 5.f, 14.f };
+		const float Loose[] = { bTwig ? 3.f / Habit.Coarse : (Stem.bTrunk ? 0.5f : 0.8f), 1.8f, 5.f, 14.f };
 		const int32 Last = Stem.Points.Num() - 1;
 		// The rings: the ends, and where leaving a point out would move the stem's line or its girth too far.
 		TArray<bool> Kept;
@@ -1080,7 +1292,7 @@ namespace IronveilMapBroadleaves
 				const float T = static_cast<float>(Point - From) / (To - From);
 				const float Bend = FVector3f::Distance(Stem.Points[Point], FMath::Lerp(Stem.Points[From], Stem.Points[To], T));
 				const float Girth = FMath::Abs(Stem.Radii[Point] - FMath::Lerp(Stem.Radii[From], Stem.Radii[To], T)) * 1.6f;
-				const float Off = FMath::Max(Bend, Girth) / ((Loose[LOD] + Stem.Radii[Point] * (LOD == 0 ? 0.1f : 0.2f)) * (Stem.bTrunk ? 1.f : Habit.Coarse));
+				const float Off = FMath::Max(Bend, Girth) / ((Loose[LOD] + Stem.Radii[Point] * (LOD == 0 ? 0.1f : 0.2f)) * (Stem.bTrunk && Habit.Canes.Num() == 0 ? 1.f : Habit.Coarse));
 				if (Off > Worst)
 				{
 					Worst = Off;
@@ -1469,7 +1681,7 @@ namespace IronveilMapBroadleaves
 			Habit.Cards = 520;
 			Habit.Coarse = 2.4f;
 			Habit.Turned = 0.5f;
-			Habit.BarkBudget[0] = 4350;
+			Habit.BarkBudget[0] = 4770;
 			Habit.BarkBudget[1] = 1250;
 			Gnarl(Habit, 120.f, 5.f, 0.1f);
 			return Habit;
@@ -1507,6 +1719,7 @@ namespace IronveilMapBroadleaves
 			// Its sprays lie in layers, level or falling a little outward, the lower ones tipped so their leaves show from the ground.
 			Habit.Lift = 0.1f;
 			Habit.FaceBelow = 0.85f;
+			Habit.FaceRound = 1.1f;
 			Habit.Deepest = 0.64f;
 			Habit.Facing = FVector2f(0.3f, 0.95f);
 			Habit.Roll = 0.6f;
@@ -1528,19 +1741,21 @@ namespace IronveilMapBroadleaves
 		{
 			FHabit Habit;
 			Habit.Seed = Seed;
-			Habit.StemHeight = 960.f * Size;
+			Habit.StemHeight = 1000.f * Size;
 			Habit.TrunkRadius = 10.5f * Size;
-			Habit.Lean = 55.f;
+			Habit.Lean = 26.f;
 			Habit.Sinuous = 6.f;
 			Habit.LimbFrom = 240.f;
 			Habit.LimbBow = 0.03f;
-			Habit.LimbClimb = 0.4f;
+			Habit.LimbClimb = 0.28f;
+			// One leader to the top: a side limb that took the upper leaves over climbed bare outside the crown.
+			Habit.OffLimb = 260.f;
 			Habit.Step = 18.f;
 			FTiers Crown(Habit, 1120.f * Size, 45.f);
 			for (int32 Tier = 0; Tier < 8; ++Tier)
 			{
 				const float T = Tier / 7.f;
-				Crown.Tier(FMath::Lerp(365.f, 1040.f, T) * Size, FMath::Lerp(150.f, 26.f, FMath::Pow(T, 1.3f)) * Size, Tier < 5 ? 4 : (Tier < 7 ? 3 : 1),
+				Crown.Tier(FMath::Lerp(365.f, 1040.f, T) * Size, FMath::Lerp(150.f, 34.f, FMath::Pow(T, 1.3f)) * Size, Tier < 5 ? 4 : 3,
 					FVector3f(72.f, 72.f, 78.f) * (bFull ? 1.12f : 1.f) * Size, bFull ? 0.f : 0.18f);
 			}
 			Habit.Fill = 8.f;
@@ -1548,6 +1763,7 @@ namespace IronveilMapBroadleaves
 			Habit.Straight = 0.7f;
 			Habit.Wander = 0.16f;
 			Habit.Rise = -0.12f;
+			Habit.TipUp = 0.f;
 			Habit.Pipe = 2.1f;
 			Habit.Flare = 0.55f;
 			Habit.FlareHeight = 55.f;
@@ -1570,9 +1786,11 @@ namespace IronveilMapBroadleaves
 			Habit.BarkTint = FLinearColor(0.86f, 0.85f, 0.82f);
 			Habit.Moss = 0.25f;
 			Habit.DarkFoot = 0.72f;
-			Habit.BarkBudget[0] = 2000;
+			Habit.BarkBudget[0] = 2200;
 			Habit.BarkBudget[1] = 700;
 			Habit.BarkBudget[2] = 220;
+			// Slim as it is, far off its few sprays stood apart as loose yellow scraps.
+			Habit.CardShare[3] = 0.14f;
 			Habit.LeafFrom = 255.f;
 			return Habit;
 		}
@@ -1620,7 +1838,7 @@ namespace IronveilMapBroadleaves
 			Habit.Rust = FLinearColor(1.f, 0.55f, 0.45f);
 			Habit.Turned = 0.5f;
 			Habit.BarkTint = FLinearColor(0.78f, 0.7f, 0.6f);
-			Habit.BarkBudget[0] = 1950;
+			Habit.BarkBudget[0] = 2170;
 			Habit.BarkBudget[1] = 700;
 			Habit.BarkBudget[2] = 240;
 			return Habit;
@@ -1660,7 +1878,7 @@ namespace IronveilMapBroadleaves
 			Habit.Turned = 0.5f;
 			Habit.BarkTint = FLinearColor(0.6f, 0.58f, 0.54f);
 			Habit.BarkScale = 1.f;
-			Habit.BarkBudget[0] = 4700;
+			Habit.BarkBudget[0] = 5110;
 			Habit.BarkBudget[1] = 1300;
 			Habit.Reach = 32.f;
 			return Habit;
@@ -1684,6 +1902,9 @@ namespace IronveilMapBroadleaves
 			// Straight out of the ground for its leaves, and thin at the tip: a stem that climbed first and came down again into the
 			// low masses stood out of the bush as a bare hoop with a cut end.
 			Habit.LimbClimb = 0.12f;
+			Habit.OffLimb = 160.f;
+			Habit.bEndInLeaves = true;
+			Habit.Steepest = 0.f;
 			Habit.LimbBow = 0.03f;
 			Habit.Twig = 0.17f;
 			Habit.LeafFrom = 14.f;
@@ -1704,11 +1925,36 @@ namespace IronveilMapBroadleaves
 		/** A shrub's leaves: olive with a little gold on top, or turned to rust. */
 		void Colour(FHabit& Habit, bool bRust)
 		{
-			Habit.Green = FLinearColor(0.64f, 0.84f, 0.68f);
-			Habit.Gold = FLinearColor(1.f, 0.84f, 0.64f);
-			Habit.Rust = FLinearColor(1.f, 0.52f, 0.42f);
-			Habit.Turned = bRust ? 0.7f : 0.16f;
-			Habit.TurnByLight = bRust ? 0.6f : 0.45f;
+			Habit.Green = FLinearColor(0.6f, 0.76f, 0.64f);
+			Habit.Gold = FLinearColor(0.78f, 0.62f, 0.54f);
+			Habit.Rust = FLinearColor(0.78f, 0.4f, 0.38f);
+			Habit.Turned = bRust ? 0.78f : 0.1f;
+			Habit.TurnByLight = bRust ? 0.6f : 0.4f;
+		}
+
+		/** One plume of leaves up a stem that leans out: from a little over the ground to its top, narrower toward it. */
+		void Plume(FHabit& Habit, float Yaw, float Out, float Top, float Wide, int32 Masses, float From = 0.4f)
+		{
+			for (int32 Index = 0; Index < Masses; ++Index)
+			{
+				const float T = FMath::Lerp(From, 0.9f, Masses > 1 ? static_cast<float>(Index) / (Masses - 1) : 1.f);
+				const float Half = Wide * FMath::Lerp(1.12f, 0.8f, T);
+				FMass Mass;
+				Mass.Center = Around(Yaw + 0.35f * FMath::Sin(Index * 2.4f + Yaw)) * (Out * FMath::Pow(T, 1.3f)) + FVector3f(0.f, 0.f, Top * T);
+				Mass.Half = FVector3f(Half, Half, FMath::Max(Top * 0.5f / Masses, Wide * 0.6f));
+				Mass.Turn = 0.16f * FMath::Sin(Yaw * 3.f + Index);
+				Habit.Masses.Add(Mass);
+			}
+		}
+
+		/** One clump of leaves where it is put. */
+		void Clump(FHabit& Habit, float X, float Y, float Z, float Wide, float High, float Turn = 0.f)
+		{
+			FMass Mass;
+			Mass.Center = FVector3f(X, Y, Z);
+			Mass.Half = FVector3f(Wide, Wide, High);
+			Mass.Turn = Turn;
+			Habit.Masses.Add(Mass);
 		}
 
 		/** A low spreading mound, knee to thigh high: many thin stems lying outward, dense small leaves. */
@@ -1720,15 +1966,33 @@ namespace IronveilMapBroadleaves
 			Habit.StemHeight = 20.f;
 			Habit.TrunkRadius = 1.3f;
 			Habit.Step = 7.f;
-			FTiers Crown(Habit, 60.f, 8.f);
-			Crown.Tier(26.f, 37.f, 6, FVector3f(23.f, 23.f, 11.f));
-			Crown.Tier(39.f, 20.f, 4, FVector3f(23.f, 23.f, 13.f));
-			Crown.Tier(50.f, 7.f, 1, FVector3f(18.f, 18.f, 12.f));
-			Habit.Fill = 520.f;
-			Habit.Reach = 7.5f;
+			if (bRust)
+			{
+				// Three tufts of one root, each its own height, with the ground showing between them.
+				Clump(Habit, 22.f, 8.f, 33.f, 22.f, 14.f);
+				Clump(Habit, 28.f, 14.f, 50.f, 16.f, 13.f, 0.12f);
+				Clump(Habit, -12.f, 20.f, 28.f, 23.f, 12.f, -0.1f);
+				Clump(Habit, -26.f, 28.f, 31.f, 20.f, 11.f);
+				Clump(Habit, -8.f, -20.f, 33.f, 22.f, 13.f, 0.1f);
+				Clump(Habit, 2.f, -34.f, 38.f, 21.f, 12.f);
+			}
+			else
+			{
+				// Creeping downhill: thigh high on one side, running out along the ground on the other.
+				Clump(Habit, -24.f, 4.f, 44.f, 23.f, 16.f);
+				Clump(Habit, -34.f, -16.f, 30.f, 21.f, 13.f, -0.1f);
+				Clump(Habit, -12.f, 24.f, 32.f, 22.f, 13.f);
+				Clump(Habit, 10.f, -8.f, 32.f, 22.f, 12.f, 0.08f);
+				Clump(Habit, 34.f, 14.f, 25.f, 22.f, 9.f);
+				Clump(Habit, 38.f, -22.f, 24.f, 20.f, 8.f, 0.1f);
+				Clump(Habit, 62.f, -4.f, 23.f, 18.f, 7.f);
+			}
+			Habit.Fill = 760.f;
+			Habit.Reach = 7.f;
 			Habit.Leaf = FVector2f(27.f, 37.f);
-			Habit.Cards = 76;
-			Habit.Spacing = 18.f;
+			// The three tufts closer set, or the smallest one is left without leaves farther off.
+			Habit.Cards = bRust ? 52 : 46;
+			Habit.Spacing = bRust ? 12.f : 18.f;
 			Habit.LeafFrom = 14.f;
 			Habit.BarkBudget[0] = 320;
 			Colour(Habit, bRust);
@@ -1745,15 +2009,29 @@ namespace IronveilMapBroadleaves
 			Habit.TrunkRadius = 1.9f;
 			Habit.Step = 10.f;
 			Habit.LimbFrom = 30.f;
-			FTiers Crown(Habit, 175.f, 14.f);
-			Crown.Tier(70.f, 44.f, 5, FVector3f(28.f, 28.f, 25.f));
-			Crown.Tier(110.f, 47.f, 6, FVector3f(29.f, 29.f, 27.f));
-			Crown.Tier(146.f, 27.f, 3, FVector3f(28.f, 28.f, 30.f));
-			Habit.Fill = 120.f;
-			Habit.Reach = 12.f;
+			if (bRust)
+			{
+				// A fan the light has pulled one way: its tallest stems on one side, falling to waist height on the other.
+				Plume(Habit, 0.2f, 40.f, 172.f, 25.f, 4);
+				Plume(Habit, 1.2f, 54.f, 142.f, 25.f, 3);
+				Plume(Habit, -0.9f, 56.f, 126.f, 25.f, 3);
+				Plume(Habit, 2.4f, 54.f, 96.f, 25.f, 2, 0.5f);
+				Plume(Habit, -2.3f, 56.f, 84.f, 24.f, 2, 0.5f);
+			}
+			else
+			{
+				// Upright rods, each with a plume of its own height, the sky between their tops.
+				Plume(Habit, 0.4f, 34.f, 176.f, 23.f, 4);
+				Plume(Habit, 1.9f, 48.f, 140.f, 23.f, 3);
+				Plume(Habit, 3.2f, 42.f, 160.f, 22.f, 4);
+				Plume(Habit, 4.3f, 56.f, 114.f, 24.f, 2, 0.5f);
+				Plume(Habit, 5.4f, 52.f, 130.f, 22.f, 3);
+			}
+			Habit.Fill = 175.f;
+			Habit.Reach = 10.5f;
 			Habit.Rise = 0.4f;
 			Habit.Leaf = FVector2f(37.f, 53.f);
-			Habit.Cards = 130;
+			Habit.Cards = 104;
 			Habit.Spacing = 28.f;
 			Habit.Lift = 0.45f;
 			Habit.LeafFrom = 28.f;
@@ -1770,15 +2048,37 @@ namespace IronveilMapBroadleaves
 			Habit.StemHeight = 44.f;
 			Habit.TrunkRadius = 2.f;
 			Habit.LimbFrom = 15.f;
-			FTiers Crown(Habit, 105.f, 12.f);
-			Crown.Tier(38.f, 43.f, 5, FVector3f(28.f, 28.f, 18.f));
-			Crown.Tier(64.f, 38.f, 5, FVector3f(28.f, 28.f, 21.f));
-			Crown.Tier(88.f, 13.f, 2, FVector3f(27.f, 27.f, 19.f));
-			Habit.Fill = 190.f;
-			Habit.Reach = 10.f;
+			if (bRust)
+			{
+				// Storeys: flat shelves of leaf one over the other, stems showing between them, wider than it is high.
+				Clump(Habit, 36.f, 8.f, 46.f, 28.f, 10.f, -0.1f);
+				Clump(Habit, -24.f, 36.f, 40.f, 27.f, 9.f);
+				Clump(Habit, -40.f, -34.f, 42.f, 27.f, 9.f, 0.1f);
+				Clump(Habit, 10.f, -48.f, 52.f, 25.f, 9.f);
+				Clump(Habit, 20.f, 30.f, 74.f, 28.f, 9.f, 0.1f);
+				Clump(Habit, 52.f, 32.f, 70.f, 22.f, 8.f);
+				Clump(Habit, -30.f, 2.f, 80.f, 29.f, 9.f);
+				Clump(Habit, 14.f, -26.f, 88.f, 25.f, 9.f, 0.14f);
+				Clump(Habit, -8.f, 12.f, 108.f, 22.f, 9.f);
+			}
+			else
+			{
+				// Two domes grown into one another, the second no higher than the first one's shoulder.
+				Clump(Habit, -28.f, -6.f, 92.f, 30.f, 22.f);
+				Clump(Habit, -50.f, 12.f, 66.f, 28.f, 21.f, -0.1f);
+				Clump(Habit, -14.f, 28.f, 64.f, 28.f, 21.f);
+				Clump(Habit, -30.f, -34.f, 60.f, 28.f, 21.f, 0.1f);
+				Clump(Habit, -44.f, 2.f, 36.f, 27.f, 16.f);
+				Clump(Habit, 6.f, -8.f, 44.f, 26.f, 18.f);
+				Clump(Habit, 46.f, 14.f, 50.f, 26.f, 17.f, 0.12f);
+				Clump(Habit, 60.f, -14.f, 34.f, 25.f, 14.f);
+				Clump(Habit, 34.f, 40.f, 32.f, 24.f, 13.f);
+			}
+			Habit.Fill = 300.f;
+			Habit.Reach = 9.f;
 			Habit.Wander = 0.5f;
 			Habit.Leaf = FVector2f(33.f, 46.f);
-			Habit.Cards = 110;
+			Habit.Cards = 94;
 			Habit.Spacing = 22.f;
 			Habit.LeafFrom = 15.f;
 			Habit.BarkBudget[0] = 460;
@@ -1786,12 +2086,141 @@ namespace IronveilMapBroadleaves
 			return Habit;
 		}
 
+		/** A bush with most of its leaves down: a dozen thin dark stems fanning up from one stool, fine twigs, a few leaves still hanging. */
+		FHabit BareBush(int32 Seed)
+		{
+			FHabit Habit = Shrub(Seed);
+			FRandomStream Random(Seed * 7 + 3);
+			constexpr int32 Stems = 11;
+			for (int32 Index = 0; Index < Stems; ++Index)
+			{
+				const float Yaw = Index * GoldenTurn + Random.FRandRange(-0.3f, 0.3f);
+				const float Top = Random.FRandRange(72.f, 126.f);
+				const float Out = Random.FRandRange(18.f, 66.f) * (1.25f - 0.4f * Top / 126.f);
+				const FVector3f Foot = Around(Yaw) * Random.FRandRange(3.f, 11.f);
+				const FVector3f Aside = Around(Yaw + 1.57f) * Random.FRandRange(-9.f, 9.f);
+				const float Phase = Random.FRandRange(0.f, 2.f * PI);
+				TArray<FVector3f> Cane;
+				constexpr int32 Points = 13;
+				for (int32 Point = 0; Point <= Points; ++Point)
+				{
+					const float T = static_cast<float>(Point) / Points;
+					Cane.Add(Foot + Around(Yaw) * (Out * FMath::Pow(T, 1.35f)) + Aside * FMath::Sin(T * 5.f + Phase) + FVector3f(0.f, 0.f, FMath::Lerp(-10.f, Top, T)));
+				}
+				for (const float T : { 0.5f, 0.78f, 1.f })
+				{
+					FMass Mass;
+					Mass.Center = Cane[FMath::RoundToInt(T * Points)];
+					Mass.Half = FVector3f(21.f, 21.f, 17.f);
+					// The last leaves hang on low down and inside, out of the wind.
+					Mass.bBare = T > 0.6f || Index % 3 > 0;
+					Mass.Turn = Random.FRandRange(-0.12f, 0.12f);
+					Habit.Masses.Add(Mass);
+				}
+				Habit.Canes.Add(MoveTemp(Cane));
+			}
+			Habit.bEndInLeaves = false;
+			Habit.Steepest = -1.f;
+			Habit.TrunkRadius = 1.25f;
+			Habit.LimbFrom = 22.f;
+			Habit.Fill = 95.f;
+			Habit.Reach = 13.f;
+			Habit.Rise = 0.5f;
+			Habit.Straight = 0.8f;
+			Habit.Wander = 0.3f;
+			Habit.Leaf = FVector2f(38.f, 56.f);
+			Habit.Cards = 72;
+			Habit.Spacing = 34.f;
+			Habit.Lift = 0.4f;
+			Habit.Thin = 1.f;
+			Habit.LeafFrom = 22.f;
+			Habit.BarkTint = FLinearColor(0.42f, 0.33f, 0.28f);
+			Habit.Coarse = 2.5f;
+			Habit.BarkBudget[0] = 380;
+			Habit.BarkBudget[1] = 150;
+			Habit.Green = FLinearColor(0.7f, 0.72f, 0.6f);
+			Habit.Gold = FLinearColor(0.9f, 0.72f, 0.58f);
+			Habit.Rust = FLinearColor(0.85f, 0.5f, 0.42f);
+			Habit.Turned = 0.55f;
+			return Habit;
+		}
+
+		/** A bramble: long canes that arch over and come down to root at their tips, small dark leaves along them, crimson in the light. */
+		FHabit LowBramble(int32 Seed)
+		{
+			FHabit Habit = Shrub(Seed);
+			FRandomStream Random(Seed * 13 + 5);
+			constexpr int32 Stems = 7;
+			for (int32 Index = 0; Index < Stems; ++Index)
+			{
+				const float Yaw = Index * 2.f * PI / Stems + Random.FRandRange(-0.25f, 0.25f);
+				const float Out = Random.FRandRange(46.f, 90.f);
+				const float High = Random.FRandRange(22.f, 40.f);
+				const float Swing = Random.FRandRange(-0.5f, 0.5f);
+				const FVector3f Foot = Around(Yaw + 1.f) * Random.FRandRange(2.f, 16.f);
+				TArray<FVector3f> Cane;
+				constexpr int32 Points = 14;
+				for (int32 Point = 0; Point <= Points; ++Point)
+				{
+					const float T = static_cast<float>(Point) / Points;
+					// Steep out of the ground, over its height at two fifths of the way, then down to the soil.
+					const float Arch = T < 0.4f ? FMath::Sin(T / 0.4f * PI * 0.5f) : FMath::Cos((T - 0.4f) / 0.6f * PI * 0.5f);
+					Cane.Add(Foot + Around(Yaw + Swing * T) * (Out * FMath::Pow(T, 1.15f)) + FVector3f(0.f, 0.f, FMath::Lerp(-6.f, 1.f, FMath::Min(T * 4.f, 1.f)) + High * Arch));
+				}
+				for (const float T : { 0.16f, 0.38f, 0.58f, 0.78f, 0.96f })
+				{
+					FMass Mass;
+					Mass.Center = Cane[FMath::RoundToInt(T * Points)] + FVector3f(0.f, 0.f, 3.f);
+					Mass.Half = FVector3f(17.f, 17.f, 8.f);
+					Mass.Turn = Random.FRandRange(-0.25f, 0.3f);
+					Habit.Masses.Add(Mass);
+				}
+				Habit.Canes.Add(MoveTemp(Cane));
+			}
+			Habit.bEndInLeaves = false;
+			Habit.Steepest = -1.f;
+			Habit.TrunkRadius = 0.85f;
+			Habit.LimbFrom = 4.f;
+			Habit.Fill = 900.f;
+			Habit.Reach = 7.f;
+			Habit.Step = 7.f;
+			Habit.Rise = 0.05f;
+			Habit.Leaf = FVector2f(32.f, 45.f);
+			Habit.Cards = 54;
+			Habit.Spacing = 11.f;
+			// Every cane must be drawn, or its leaves go with it: a few straight lengths each, under the leaves.
+			Habit.Coarse = 3.6f;
+			Habit.Lift = 0.1f;
+			Habit.Thin = 0.45f;
+			Habit.LeafFrom = 7.f;
+			Habit.LightFrom = 3.f;
+			Habit.BarkTint = FLinearColor(0.5f, 0.3f, 0.28f);
+			Habit.BarkBudget[0] = 262;
+			Habit.BarkBudget[1] = 110;
+			Habit.Green = FLinearColor(0.4f, 0.58f, 0.5f);
+			Habit.Gold = FLinearColor(0.6f, 0.46f, 0.42f);
+			Habit.Rust = FLinearColor(0.72f, 0.26f, 0.32f);
+			Habit.Turned = 0.22f;
+			Habit.TurnByLight = 0.45f;
+			Habit.TurnByChance = 0.2f;
+			return Habit;
+		}
+
 		FHabit HabitOf(EDesign Design)
 		{
 			switch (Design)
 			{
-			case EDesign::OakA: return Oak(3, 1.f, 1.f);
-			case EDesign::OakB: return Oak(17, 0.9f, 0.92f);
+			case EDesign::OakA:
+			case EDesign::OakB:
+			{
+				// Their low sprays turned to the eye of a man near by: seen along their edge they were long pale streaks.
+				FHabit Habit = Design == EDesign::OakA ? Oak(3, 1.f, 1.f) : Oak(17, 0.9f, 0.92f);
+				Habit.FaceBelow = 0.6f;
+				Habit.FaceRound = 1.1f;
+				Habit.bFaceApart = true;
+				Habit.Roll = 0.5f;
+				return Habit;
+			}
 			case EDesign::OakGreat: return GreatOak(40);
 			case EDesign::MapleA: return Maple(3, 1.f, 1.f);
 			case EDesign::MapleB:
@@ -1813,7 +2242,17 @@ namespace IronveilMapBroadleaves
 			}
 			case EDesign::BirchA: return Birch(4, 1.f);
 			case EDesign::BirchB: return Birch(3, 0.94f, true);
-			case EDesign::ThornA: return Thorn(6, 1.f);
+			case EDesign::ThornA:
+			{
+				// Its limbs straight for their own leaves: low ones that ran out and then climbed for the upper leaves too hung bare
+				// under the crown like coat hangers.
+				FHabit Habit = Thorn(6, 1.f);
+				Habit.LimbClimb = 0.12f;
+				Habit.OffLimb = 130.f;
+				Habit.Cards = 300;
+				Gnarl(Habit, 45.f, 4.f, 0.12f);
+				return Habit;
+			}
 			case EDesign::ThornB:
 			{
 				// Turned further than the other: rust and dull crimson, so the hedge is not all one olive.
@@ -1836,6 +2275,8 @@ namespace IronveilMapBroadleaves
 			case EDesign::Bramble: return Bramble(43, false);
 			case EDesign::MoundRust: return Mound(52, true);
 			case EDesign::VaseRust: return Vase(58, true);
+			case EDesign::BareBush: return BareBush(71);
+			case EDesign::LowBramble: return LowBramble(83);
 			default: return Bramble(66, true);
 			}
 		}
@@ -1969,7 +2410,8 @@ namespace IronveilMapBroadleaves
 	{
 		static const TCHAR* const Names[] = { TEXT("SM_BD_OakTree"), TEXT("SM_BD_OakTree2"), TEXT("SM_BD_GreatTree"), TEXT("SM_BD_MapleTree"), TEXT("SM_BD_MapleTree2"), TEXT("SM_BD_MapleTree3"),
 			TEXT("SM_BD_Birch"), TEXT("SM_BD_Birch2"), TEXT("SM_BD_ThornTree"), TEXT("SM_BD_ThornTree2"), TEXT("SM_BD_OldAsh"), TEXT("SM_BD_OldAsh2"),
-			TEXT("SM_BD_ShrubMound"), TEXT("SM_BD_ShrubVase"), TEXT("SM_BD_ShrubBramble"), TEXT("SM_BD_ShrubMound2"), TEXT("SM_BD_ShrubVase2"), TEXT("SM_BD_ShrubBramble2") };
+			TEXT("SM_BD_ShrubMound"), TEXT("SM_BD_ShrubVase"), TEXT("SM_BD_ShrubBramble"), TEXT("SM_BD_ShrubMound2"), TEXT("SM_BD_ShrubVase2"), TEXT("SM_BD_ShrubBramble2"),
+			TEXT("SM_BD_BareBush"), TEXT("SM_BD_LowBramble") };
 		static_assert(UE_ARRAY_COUNT(Names) == static_cast<int32>(EDesign::Count), "a name for every design");
 		return Names[static_cast<int32>(Design)];
 	}

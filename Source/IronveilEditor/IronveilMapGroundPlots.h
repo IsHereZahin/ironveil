@@ -31,7 +31,11 @@ namespace IronveilMapPlots
 		double Unsown = 0.0;
 		/** 1 on a plot's edge, gone 3 m from it: where stones and trunks have been thrown. */
 		double Edge = 0.0;
-		/** 1 inside a plot that is mown, dug or grazed, where no scrub gets up; inside the hay meadow, where bales lie; and on the dug ground, where no stone is left lying. */
+		/** 1 inside a plot of any kind: no thicket gets up there and no stone is left lying, they are on its edges. */
+		double Plot = 0.0;
+		/** How much of the reed bed stands here (0 to 1), the ways through it left out. */
+		double Reeds = 0.0;
+		/** 1 inside a plot that is mown, dug or grazed, where the turf never grows rank; inside the hay meadows, where bales lie; and on the dug ground and the young corn. */
 		double Kept = 0.0;
 		double Hay = 0.0;
 		double Dug = 0.0;
@@ -46,7 +50,7 @@ namespace IronveilMapPlots
 	/** The land at a map point; the last point asked for is remembered on each thread, as the callers ask for its parts one by one. */
 	const FLand& At(const FVector2D& P);
 
-	/** The heaps a man can crouch behind (map metres), the clamp over the root ground's store and the muck by the plough's track: earth, so no mesh stands there, but cover like any other. */
+	/** The heaps a man can crouch behind (map metres), the clamp over the root ground's store and the muck by the plough's track, and the old pit in the corn he can crouch in: earth, so no mesh stands there, but cover like any other. */
 	const TArray<FBox2D>& Heaps();
 
 	/** Every lane and path as it lies on the ground, a point every 8 m or so (map metres): the lanes first, then the paths. */

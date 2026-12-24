@@ -370,8 +370,8 @@ namespace IronveilMapFittingsDetail
 		bool bHard = false;
 	};
 
-	/** A tin, a jar or a bottle turned about its foot; the label goes round it twice, once to the front. */
-	void Turned(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, TConstArrayView<FRing> Rings, int32 Cell, int32 Sides, float Turn, float Tone)
+	/** A tin, a jar or a bottle turned about its foot; the label goes round it twice, once to the front. bFrontOnly leaves out the half to the back. */
+	void Turned(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, TConstArrayView<FRing> Rings, int32 Cell, int32 Sides, float Turn, float Tone, bool bFrontOnly = false)
 	{
 		auto Lean = [&Rings](int32 Ring) { return FVector2f(Rings[Ring + 1].Z - Rings[Ring].Z, Rings[Ring].R - Rings[Ring + 1].R).GetSafeNormal(); };
 		for (int32 Ring = 0; Ring + 1 < Rings.Num(); ++Ring)
@@ -380,7 +380,7 @@ namespace IronveilMapFittingsDetail
 			const FVector2f Slopes[2] = { Ring > 0 && !Rings[Ring].bHard ? (Own + Lean(Ring - 1)).GetSafeNormal() : Own,
 				Ring + 2 < Rings.Num() && !Rings[Ring + 1].bHard ? (Own + Lean(Ring + 1)).GetSafeNormal() : Own };
 			const bool bLabel = Rings[Ring].bLabel;
-			for (int32 Side = 0; Side < Sides; ++Side)
+			for (int32 Side = bFrontOnly ? Sides / 2 : 0; Side < Sides; ++Side)
 			{
 				int32 Corners[4];
 				FVector3f Facing = FVector3f::ZeroVector;
@@ -483,6 +483,39 @@ namespace IronveilMapFittingsDetail
 			return;
 		default:
 			Pack(Mesh, Foot, FVector3f(Of.Wide, Of.Deep, H), Cell, Turn * 3.f, Tone);
+		}
+	}
+
+	/** One of a product in the row behind the front one, half hidden by it: its own shape, drawn as plainly as passes there. */
+	void Behind(FIronveilMeshBuilder& Mesh, int32 Cell, const FVector3f& Foot, bool bNear, float Turn, float Tone)
+	{
+		const FProduct& Of = Products[Cell];
+		const float R = Of.Wide * 0.5f;
+		const float H = Of.Tall;
+		const int32 Sides = bNear ? 8 : 6;
+		switch (Of.Form)
+		{
+		case EForm::Tin:
+		{
+			const FRing Rings[] = { { R, 0.f, 0.5f, Of.Body, true, true }, { R, H, 1.f, Of.Cap, false, true } };
+			Turned(Mesh, Foot, Rings, Cell, Sides, Turn * 0.35f, Tone, true);
+			return;
+		}
+		case EForm::Jar:
+		{
+			const FRing Rings[] = { { R, 0.f, 0.5f, Of.Body, true, true }, { R, H * 0.66f, 1.f, Of.Body, false, true }, { R * 0.88f, H * 0.83f, 0.8f, Of.Cap, false, true }, { R * 0.88f, H, 1.f, Of.Cap, false, true } };
+			Turned(Mesh, Foot, Rings, Cell, Sides, Turn * 0.35f, Tone, true);
+			return;
+		}
+		case EForm::Bottle:
+		{
+			const FRing Rings[] = { { R, 0.f, 0.5f, Of.Body, true, true }, { R, H * 0.52f, 1.f, Of.Body, false, false }, { R * 0.42f, H * 0.8f, 1.f, Of.Body, false, true }, { R * 0.4f, H * 0.84f, 0.95f, Of.Cap, false, true },
+				{ R * 0.4f, H, 1.f, Of.Cap, false, true } };
+			Turned(Mesh, Foot, Rings, Cell, Sides, Turn * 0.35f, Tone, true);
+			return;
+		}
+		default:
+			Pack(Mesh, Foot, FVector3f(Of.Wide, Of.Deep, H), Cell, 0.f, Tone, 1, true);
 		}
 	}
 
@@ -601,10 +634,15 @@ namespace IronveilMapFittingsDetail
 				{
 					Pack(Mesh, FVector3f(X + RunWide * 0.5f, Front + 6.f, Z), FVector3f(RunWide - 1.f, 16.f, (bTwoHigh ? 2.f : (Of.Form == EForm::Bottle ? 0.72f : 1.f)) * Of.Tall), Cell, 0.f, 0.86f, Fits, true);
 				}
-				else
+				for (int32 Item = 0; Item < Fits && Detail != EGoods::Far; ++Item)
 				{
-					// What stands behind the front row, as one darker block: only its top and the gaps show.
-					Pack(Mesh, FVector3f(X + RunWide * 0.5f, Front + 12.f, Z), FVector3f(RunWide - 1.f, 11.f, (bTwoHigh ? 2.f : (Of.Form == EForm::Bottle ? 0.5f : 0.96f)) * Of.Tall), Cell, 0.f, 0.5f, Fits, true);
+					// The row behind, in the front one's shade; here and there it has been reached for, and the shelf shows.
+					const FVector3f Foot(X + Wide * (Item + 0.5f) + 0.5f * Turns[(Item + 2) % 8], Front + Of.Deep + 1.4f + 0.7f * Turns[(Item + 6) % 8], Z);
+					const int32 High = bTwoHigh ? (Turns[(Item + 4) % 8] > 0.5f ? 1 : 2) : (Turns[(Item + 4) % 8] > 0.72f ? 0 : 1);
+					for (int32 Level = 0; Level < High; ++Level)
+					{
+						Behind(Mesh, Cell, Foot + FVector3f(0.f, 0.f, Of.Tall * Level), Detail == EGoods::Near, Turns[(Item + 5) % 8], 0.66f * Tones[(Item + 3) % 8]);
+					}
 				}
 				for (int32 Item = 0; Item < Fits && Detail != EGoods::Far; ++Item)
 				{
@@ -1042,33 +1080,45 @@ void IronveilMapFittings::OpenWindow(FIronveilMapKit& Kit, const FMapFrame& In, 
 	{
 		Kit.Box(Frame, Look, At, Size, FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 	};
-	// A splinter of glass or a whole pane: Kit's boxes in the clear glass, which are not merged into the walls.
+	// A whole pane: Kit's boxes in the clear glass, which are not merged into the walls.
 	auto Glass = [&](const FMapFrame& Frame, const FVector& At, const FVector& Size, const FQuat& Turn)
 	{
 		Kit.Mesh(EMapMesh::Cube, FTransform(Frame.Rotation(Turn), Frame.World(At), Size / 100.f), EMapCollision::None, EMapCull::Prop, IronveilMapWallArt::Pane(), false);
 	};
-	// Teeth left in a light from (A, Z0) to (B, Z1), in the plane Y: squares on their corners, half sunk in its edges.
+	// A splinter: a gable's shape as thin as a pane, its foot at At, its point Long away along Way, lying in the plane Facing looks out of.
+	auto Splinter = [&](const FMapFrame& Frame, const FVector& At, const FVector& Way, const FVector& Facing, float Wide, float Long)
+	{
+		const FQuat Turn = FRotationMatrix::MakeFromZX(Way, Facing).ToQuat();
+		Kit.Mesh(EMapMesh::Prism, FTransform(Frame.Rotation(Turn), Frame.World(At), FVector(0.3f, Wide, Long) / 100.f), EMapCollision::None, EMapCull::Prop, IronveilMapWallArt::Shard(), false);
+	};
+	// What is left in a light from (A, Z0) to (B, Z1), in the plane Y: a corner still held, long points between.
 	auto Teeth = [&](const FMapFrame& Frame, float A, float B, float Z0, float Z1, float Y)
 	{
+		const float Reach = FMath::Min(B - A, Z1 - Z0);
 		for (const float Side : { 0.f, 1.f })
 		{
 			for (const float Up : { 0.f, 1.f })
 			{
-				// One in each corner, now and then none.
-				if (Own.FRand() < 0.85f)
+				// In each corner, now and then none.
+				if (Own.FRand() < 0.8f)
 				{
-					const float Size = Own.FRandRange(12.f, 24.f);
-					Glass(Frame, FVector(FMath::Lerp(A, B, Side), Y, FMath::Lerp(Z0, Z1, Up)), FVector(Size, 0.6f, Size), FQuat(FVector::RightVector, FMath::DegreesToRadians(Own.FRandRange(24.f, 66.f))));
+					const float Lean = FMath::DegreesToRadians(Own.FRandRange(22.f, 68.f));
+					const float Long = FMath::Min(Own.FRandRange(11.f, 23.f), Reach * 0.5f);
+					const FVector Way(FMath::Cos(Lean) * (1.f - 2.f * Side), 0.0, FMath::Sin(Lean) * (1.f - 2.f * Up));
+					Splinter(Frame, FVector(FMath::Lerp(A, B, Side), Y, FMath::Lerp(Z0, Z1, Up)) - Way * 3.0, Way, FVector::RightVector, Long * Own.FRandRange(0.9f, 1.5f), Long + 3.f);
 				}
 			}
 		}
-		for (int32 Tooth = 0; Tooth < 5; ++Tooth)
+		for (int32 Tooth = 0; Tooth < 6; ++Tooth)
 		{
 			const bool bSide = Tooth % 2 == 0;
-			const float Share = Own.FRandRange(0.18f, 0.82f);
-			const float Long = Own.FRandRange(9.f, 17.f);
-			const FVector At = bSide ? FVector(Own.FRand() < 0.5f ? A : B, Y, FMath::Lerp(Z0, Z1, Share)) : FVector(FMath::Lerp(A, B, Share), Y, Own.FRand() < 0.6f ? Z0 : Z1);
-			Glass(Frame, At, FVector(Long, 0.6f, Long * 0.62f), FQuat(FVector::RightVector, FMath::DegreesToRadians(Own.FRandRange(30.f, 75.f))));
+			const float Share = Own.FRandRange(0.16f, 0.84f);
+			const bool bFar = Own.FRand() < 0.5f;
+			const float Lean = Own.FRandRange(-0.5f, 0.5f);
+			const float Long = FMath::Min(Own.FRandRange(7.f, 19.f), Reach * 0.45f);
+			const FVector At = bSide ? FVector(bFar ? B : A, Y, FMath::Lerp(Z0, Z1, Share)) : FVector(FMath::Lerp(A, B, Share), Y, bFar ? Z1 : Z0);
+			const FVector Way = (bSide ? FVector(bFar ? -1.0 : 1.0, 0.0, Lean) : FVector(Lean, 0.0, bFar ? -1.0 : 1.0)).GetSafeNormal();
+			Splinter(Frame, At - Way * 1.5, Way, FVector::RightVector, Long * Own.FRandRange(0.35f, 0.75f), Long + 1.5f);
 		}
 	};
 
@@ -1119,9 +1169,10 @@ void IronveilMapFittings::OpenWindow(FIronveilMapKit& Kit, const FMapFrame& In, 
 		// What fell, on the sill and the board inside.
 		for (int32 Shard = 0; Shard < 5; ++Shard)
 		{
-			const float Size = Own.FRandRange(5.f, 12.f);
+			const float Long = Own.FRandRange(5.f, 12.f);
 			const float Off = Shard < 2 ? FaceY - Outward * (T + 3.f) : FaceY - Outward * 4.f;
-			Glass(In, FVector(FMath::Lerp(A, B, Own.FRand()), Off, Bottom + (Shard < 2 ? 3.4f : 1.4f)), FVector(Size, Size * 0.6f, 0.5f), FQuat(FVector::UpVector, Own.FRandRange(0.f, 3.f)));
+			const float Turned = Own.FRandRange(0.f, 6.28f);
+			Splinter(In, FVector(FMath::Lerp(A, B, Own.FRand()), Off, Bottom + (Shard < 2 ? 3.4f : 1.4f)), FVector(FMath::Cos(Turned), FMath::Sin(Turned) * 0.5, 0.0).GetSafeNormal(), FVector::UpVector, Long * 0.6f, Long);
 		}
 		return;
 	}
@@ -1639,7 +1690,7 @@ void IronveilMapFittings::Awning(FIronveilMapKit& Kit, const FMapFrame& In, floa
 	const float Wide = (X1 - X0) / Strips;
 	for (int32 Strip = 0; Strip < Strips; ++Strip)
 	{
-		const EMapSurface Look = Strip % 2 == 0 ? Stripe : EMapSurface::PlasterCream;
+		const EMapSurface Look = Strip % 2 == 0 ? Stripe : EMapSurface::CanvasCream;
 		const float X = X0 + Wide * (Strip + 0.5f);
 		Kit.Box(In, Look, FVector(X, FaceY + Outward * (Out * 0.5f + 4.f), Z - Fall * 0.5f), FVector(Wide, Length, 1.f), Tilt, EMapCollision::None, EMapCull::Prop);
 		// The valance hanging from the front bar, each strip's foot a different height by a finger, as scallops read.

@@ -558,7 +558,9 @@ namespace IronveilMapTreeCards
 		const FPin Painted{ Picture.Expression, 0 };
 		const FPin Leafy = Graph.Custom(TEXT("float3 C = max(Shown, 0.0001); return saturate(max((C.g - C.r) / C.g * 6.0 + 0.6, (0.2 - C.b / C.r) * 10.0));"), { { TEXT("Shown"), Painted } }, 1);
 		const FPin Shown = Graph.Mul(Painted, Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(0.8f), Leafy));
-		const FPin Albedo = Graph.Mul(Graph.Mul(Graph.Mul(Shown, Graph.Power({ Vertex.Expression, 0 }, 2.2f)), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		const FPin Near = Graph.Mul(Graph.Mul(Graph.Mul(Shown, Graph.Power({ Vertex.Expression, 0 }, 2.2f)), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		// Turned leaves deeper far off, as the near trees' do it (MakeLeavesMaterial); needles and bark as they are.
+		const FPin Albedo = Graph.Lerp(Near, Graph.DeeperWithDistance(Near), Leafy);
 		Graph.Output(Albedo, MP_BaseColor);
 		Graph.Output(Graph.Mul(Albedo, Graph.Mul(Graph.Color(FLinearColor(0.8f, 0.8f, 0.38f)), Leafy)), MP_SubsurfaceColor);
 		// Seen from behind, the picture is its mirror image: left stays left and up stays up, only toward the eye turns

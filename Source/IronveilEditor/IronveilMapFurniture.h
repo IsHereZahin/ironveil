@@ -93,6 +93,13 @@ namespace IronveilMapFurniture
 			float Soft = 20.f;
 			/** Broken up by the wear texture (dirt) or even (a shadow). */
 			bool bBroken = false;
+			/** Drawn only while a player is in the room: a foot's own shadow. */
+			bool bNear = false;
+			/** On a rug: how high its top lies, and the rug it must not run over the edge of. */
+			float Lift = 0.f;
+			FVector2D RugAt = FVector2D::ZeroVector;
+			FVector2D RugHalf = FVector2D::ZeroVector;
+			float RugYaw = 0.f;
 		};
 
 		FVector2D OnWall(EWall Wall, double Along, double Out) const;
@@ -101,6 +108,8 @@ namespace IronveilMapFurniture
 		FSpot Set(const TCHAR* Piece, const FVector2D& At, float Yaw, float Scale, const FLinearColor& Tint);
 		void MakeSolid(const FString& Piece, const FBox3f& Box, const FVector2D& At, float Yaw, float Scale);
 		void LogUnreachable() const;
+		/** Lays what every piece on the floor does to it: the soft shadow under the whole and a tight one round each foot, on the rugs too. */
+		void Settle();
 
 		FIronveilMapKit& Kit;
 		const FRoomSpace& Place;

@@ -35,6 +35,17 @@ namespace IronveilMapConifers
 	/** How far a conifer's crown reaches at scale 1 (metres), for planting; 0 for any other kind. */
 	double CrownRadius(EMapMesh Kind);
 
+	/**
+	 * The feet of a grown fir's or pine's roots, for a trunk RootTrunk metres in radius: each comes out of the trunk half a
+	 * metre up in the trunk's own bark, runs down into the ground beside it and goes on with only its back showing, its
+	 * sides and its end well under the soil. Laid on the ground's slope, scaled by FootRadius over RootTrunk.
+	 */
+	UStaticMesh* BuildRoots(EMapMesh Kind);
+	inline constexpr double RootTrunk = 0.25;
+
+	/** A conifer's trunk at the ground at scale 1 (metres in radius, without its flare); 0 for any other kind. */
+	double FootRadius(EMapMesh Kind);
+
 	/** Pictures for the woods past the planted trees: single trees and whole stands, all on one material. */
 	struct FFarWoods
 	{

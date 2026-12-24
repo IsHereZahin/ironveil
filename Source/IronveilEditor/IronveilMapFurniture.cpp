@@ -637,14 +637,6 @@ IronveilMapFurniture::FSpot IronveilMapFurniture::FRoomSet::Set(const TCHAR* Pie
 	const bool bSolid = IsSolid(Found->Bounds.TransformBy(FTransform3f(FQuat4f::Identity, FVector3f::ZeroVector, FVector3f(Scale))));
 	const FQuat4f Turn(FVector3f::UpVector, FMath::DegreesToRadians(Yaw));
 	Pieces.Add({ FName(Piece), FTransform3f(Turn, FVector3f(X, Y, 0.f), FVector3f(Scale)), Tint, true });
-	if (Found->Bounds.GetSize().Z > 4.f)
-	{
-		// The shadow under it: fainter under something on legs.
-		const FVector2D Half(Found->Bounds.GetExtent().X * Scale, Found->Bounds.GetExtent().Y * Scale);
-		const FVector3f Middle = Turn.RotateVector(FVector3f(Found->Bounds.GetCenter().X, Found->Bounds.GetCenter().Y, 0.f) * Scale);
-		Patches.Add({ FVector2D(X + Middle.X, Y + Middle.Y), Half * 0.94, Yaw, FMath::GetMappedRangeValueClamped(FVector2f(10.f, 60.f), FVector2f(0.45f, 0.66f), Found->Bounds.GetSize().Z * Scale),
-			FMath::Clamp(Found->Bounds.GetSize().Z * Scale * 0.3f, 7.f, 26.f), false });
-	}
 	if (bSolid)
 	{
 		MakeSolid(Piece, Found->Bounds, FVector2D(X, Y), Yaw, Scale);
@@ -859,6 +851,128 @@ void IronveilMapFurniture::FRoomSet::LogUnreachable() const
 	UE_LOG(LogIronveilContent, Display, TEXT("Room %s: %.0f of %.0f m2 free to walk."), *Name, Total * Cell * Cell / 10000.0, Size.X * Size.Y / 10000.0);
 }
 
+void IronveilMapFurniture::FRoomSet::Settle()
+{
+	using namespace IronveilMapFurnitureDetail;
+	TArray<FPatch> Rugs;
+	const int32 First = Patches.Num();
+	for (FPlaced& Placed : Pieces)
+	{
+		const FPiece& Piece = IronveilMapFurnitureDetail::Pieces[Placed.Piece];
+		const FRotator3f Turn = Placed.Transform.Rotator();
+		const float Scale = Placed.Transform.GetScale3D().X;
+		const float Low = Placed.Transform.GetTranslation().Z + Piece.Bounds.Min.Z * Scale;
+		const float Tall = Piece.Bounds.GetSize().Z * Scale;
+		if (FMath::Abs(Low) > 3.f || FMath::Abs(Turn.Pitch) > 6.f || FMath::Abs(Turn.Roll) > 6.f)
+		{
+			continue;
+		}
+		const FVector2D Half(Piece.Bounds.GetExtent().X * Scale, Piece.Bounds.GetExtent().Y * Scale);
+		auto Under = [&](const FVector2f& Local) { return FVector2D(FVector(Placed.Transform.TransformPosition(FVector3f(Local.X, Local.Y, 0.f)))); };
+		const FVector2D Middle = Under(FVector2f(Piece.Bounds.GetCenter().X, Piece.Bounds.GetCenter().Y));
+		if (Tall <= 4.f)
+		{
+			if (Half.X > 25.0)
+			{
+				FPatch& Rug = Rugs.Emplace_GetRef();
+				Rug.Lift = Low + Tall;
+				Rug.RugAt = Middle;
+				Rug.RugHalf = Half * 0.97;
+				Rug.RugYaw = Turn.Yaw;
+			}
+			continue;
+		}
+		Placed.bStanding = true;
+		// The shadow under the whole: fainter under something on legs.
+		Patches.Add({ Middle, Half * 0.94, Turn.Yaw, FMath::GetMappedRangeValueClamped(FVector2f(10.f, 60.f), FVector2f(0.56f, 0.68f), Tall), FMath::Clamp(Tall * 0.3f, 7.f, 26.f), false });
+
+		// Its feet: what of it touches the floor, joined where one edge runs from place to place. Without a dark line where
+		// each stands, a table's legs hung over the boards (gate 2, 2026-12-24).
+		constexpr float Square = 5.f;
+		TMap<FIntPoint, FBox2f> Touching;
+		const FSoup& Mesh = Piece.LODs[0];
+		const float Reach = Piece.Bounds.Min.Z + 3.f / Scale;
+		auto Touch = [&](const FVector2f& Point)
+		{
+			FBox2f& Box = Touching.FindOrAdd(FIntPoint(FMath::FloorToInt(Point.X * Scale / Square), FMath::FloorToInt(Point.Y * Scale / Square)), FBox2f(ForceInit));
+			Box += Point;
+		};
+		for (int32 Index = 0; Index < Mesh.Indices.Num(); ++Index)
+		{
+			const FVector3f& A = Mesh.Positions[Mesh.Indices[Index]];
+			const FVector3f& B = Mesh.Positions[Mesh.Indices[Index % 3 == 2 ? Index - 2 : Index + 1]];
+			if (A.Z > Reach || B.Z > Reach)
+			{
+				continue;
+			}
+			const FVector2f From(A.X, A.Y);
+			const FVector2f To(B.X, B.Y);
+			const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector2f::Distance(From, To) * Scale / (Square * 0.8f)));
+			for (int32 Step = 0; Step <= Steps; ++Step)
+			{
+				Touch(FMath::Lerp(From, To, static_cast<float>(Step) / Steps));
+			}
+		}
+		TArray<FBox2f> Feet;
+		while (!Touching.IsEmpty())
+		{
+			FBox2f Foot(ForceInit);
+			TArray<FIntPoint> Open = { Touching.CreateConstIterator().Key() };
+			while (!Open.IsEmpty())
+			{
+				const FIntPoint Cell = Open.Pop();
+				FBox2f Part(ForceInit);
+				if (!Touching.RemoveAndCopyValue(Cell, Part))
+				{
+					continue;
+				}
+				Foot += Part;
+				for (int32 Side = 0; Side < 9; ++Side)
+				{
+					Open.Add(Cell + FIntPoint(Side % 3 - 1, Side / 3 - 1));
+				}
+			}
+			Feet.Add(Foot);
+		}
+		if (Feet.Num() > 8)
+		{
+			// Slats, coils and the like: one shadow for them all.
+			FBox2f Whole(ForceInit);
+			for (const FBox2f& Foot : Feet)
+			{
+				Whole += Foot;
+			}
+			Feet = { Whole };
+		}
+		for (const FBox2f& Foot : Feet)
+		{
+			const FVector2D Size = FVector2D(Foot.GetExtent()) * Scale;
+			const bool bLarge = Size.GetMax() > 14.0;
+			FPatch& Patch = Patches.Add_GetRef({ Under(Foot.GetCenter()), FVector2D(FMath::Max(Size.X, 1.0), FMath::Max(Size.Y, 1.0)), Turn.Yaw, bLarge ? 0.66f : 0.78f, bLarge ? 7.f : 4.5f, false });
+			Patch.bNear = true;
+		}
+	}
+	// A rug hides what is laid on the floor beneath it: the same again on its own top.
+	for (int32 Index = First, Last = Patches.Num(); Index < Last; ++Index)
+	{
+		for (const FPatch& Rug : Rugs)
+		{
+			const FPatch& Floor = Patches[Index];
+			const FVector2D Off = (Floor.Center - Rug.RugAt).GetRotated(-Rug.RugYaw).GetAbs();
+			const double Round = Floor.Half.Size() + Floor.Soft;
+			if (Off.X < Rug.RugHalf.X + Round && Off.Y < Rug.RugHalf.Y + Round)
+			{
+				FPatch OnRug = Floor;
+				OnRug.Lift = Rug.Lift;
+				OnRug.RugAt = Rug.RugAt;
+				OnRug.RugHalf = Rug.RugHalf;
+				OnRug.RugYaw = Rug.RugYaw;
+				Patches.Add(OnRug);
+			}
+		}
+	}
+}
+
 void IronveilMapFurniture::FRoomSet::Finish()
 {
 	using namespace IronveilMapFurnitureDetail;
@@ -866,6 +980,7 @@ void IronveilMapFurniture::FRoomSet::Finish()
 	{
 		return;
 	}
+	Settle();
 	// Only the sheets the room uses become sections.
 	int32 SectionOf[SheetCount] = { INDEX_NONE, INDEX_NONE };
 	TArray<UMaterialInterface*> Looks;
@@ -907,6 +1022,10 @@ void IronveilMapFurniture::FRoomSet::Finish()
 		float Height = 0.35f;
 		for (const FPatch& Patch : Patches)
 		{
+			if (Patch.bNear && LOD > 0)
+			{
+				continue;
+			}
 			// A soft-edged rectangle: full inside, gone Soft beyond it.
 			const FQuat4f Turn(FVector3f::UpVector, FMath::DegreesToRadians(Patch.Yaw));
 			const float Xs[] = { -static_cast<float>(Patch.Half.X) - Patch.Soft, -static_cast<float>(Patch.Half.X), static_cast<float>(Patch.Half.X), static_cast<float>(Patch.Half.X) + Patch.Soft };
@@ -921,7 +1040,14 @@ void IronveilMapFurniture::FRoomSet::Finish()
 				for (int32 Column = 0; Column < 4; ++Column)
 				{
 					const bool bIn = Row > 0 && Row < 3 && Column > 0 && Column < 3;
-					FVector3f At = Turn.RotateVector(FVector3f(Xs[Column], Ys[Row], 0.f)) + FVector3f(Patch.Center.X, Patch.Center.Y, Height);
+					FVector3f At = Turn.RotateVector(FVector3f(Xs[Column], Ys[Row], 0.f)) + FVector3f(Patch.Center.X, Patch.Center.Y, Patch.Lift + Height);
+					if (Patch.RugHalf.X > 0.0)
+					{
+						const FVector2D OnRug = (FVector2D(At.X, At.Y) - Patch.RugAt).GetRotated(-Patch.RugYaw);
+						const FVector2D Kept = Patch.RugAt + FVector2D(FMath::Clamp(OnRug.X, -Patch.RugHalf.X, Patch.RugHalf.X), FMath::Clamp(OnRug.Y, -Patch.RugHalf.Y, Patch.RugHalf.Y)).GetRotated(Patch.RugYaw);
+						At.X = Kept.X;
+						At.Y = Kept.Y;
+					}
 					// Never through a wall into the next room or out of doors.
 					At.X = FMath::Clamp(At.X, static_cast<float>(Place.Inner.Min.X) - 1.f, static_cast<float>(Place.Inner.Max.X) + 1.f);
 					At.Y = FMath::Clamp(At.Y, static_cast<float>(Place.Inner.Min.Y) - 1.f, static_cast<float>(Place.Inner.Max.Y) + 1.f);

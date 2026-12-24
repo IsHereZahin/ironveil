@@ -244,15 +244,20 @@ namespace IronveilMapGroundDetail
 			return Out;
 		}
 
-		/** A point of tarmac: U and S its place on its road, Relative its place by the mouth (see M_SL_Road). */
-		FPoint TarmacPoint(const FGeo& Geography, const FVector2D& P, double U, double S, double Relative, bool bMain)
+		/** How far before its end the tarmac of a road that runs on into a track begins to break up (metres; read by M_SL_Road). */
+		constexpr double CrumbleReach = 5.0;
+
+		/** A point of tarmac: U and S its place on its road, Relative its place by the mouth, ToEnd how far it is to where a track takes over (see M_SL_Road). */
+		FPoint TarmacPoint(const FGeo& Geography, const FVector2D& P, double U, double S, double Relative, bool bMain, double ToEnd = 1.0e6)
 		{
 			FPoint Out;
 			Out.Map = P;
 			FGeo::FVerge Verge;
 			Geography.VergeAt(P, Verge);
 			Out.World = FVector(FGeo::MapToWorld2D(P), Verge.Level + Verge.Crown);
-			Out.Color = FLinearColor(bMain ? 1.f : 0.f, 0.f, 0.f, static_cast<float>(Verge.Kerb));
+			// Stored so the shader reads it back evenly (vertex colours are saved as sRGB).
+			const double Crumbling = FMath::Pow(FMath::Clamp(1.0 - ToEnd / CrumbleReach, 0.0, 1.0), 2.2);
+			Out.Color = FLinearColor(bMain ? 1.f : 0.f, 0.f, static_cast<float>(Crumbling), static_cast<float>(Verge.Kerb));
 			Out.UV = FVector2f(static_cast<float>(U), static_cast<float>(S));
 			Out.Data = FVector2f(static_cast<float>(FMath::Clamp(Verge.Tarmac, -20.0, 20.0)), static_cast<float>(FMath::Clamp(Relative, -60.0, 60.0)));
 			return Out;
@@ -508,6 +513,10 @@ namespace IronveilMapGroundDetail
 				};
 				const double Start = bMain ? 0.0 : OwnerHalf + PatchEnd;
 				const double End = Line.Length();
+				if (bRunsOn)
+				{
+					Marks.Append({ End - CrumbleReach, End - 0.5 * CrumbleReach });
+				}
 				constexpr double Chunk = 75.0;
 				const int32 Chunks = FMath::Max(1, FMath::RoundToInt((End - Start) / Chunk));
 				for (int32 Number = 0; Number < Chunks; ++Number)
@@ -525,7 +534,7 @@ namespace IronveilMapGroundDetail
 						const TArray<double> Rows = RowsOf(From, To, Marks, StepAt, Level > 0);
 						const TArray<double> Lanes = Level == 0 ? TArray<double>{ -1.0, -0.72, -0.38, 0.0, 0.38, 0.72, 1.0 } : TArray<double>{ -1.0, 0.0, 1.0 };
 						Ribbon(Piece.Tarmac[Level], Line, Rows, Lanes.Num(), [&](int32 Column, double S) { return Lanes[Column] * (FMath::Abs(Lanes[Column]) > 0.99 ? Half + 0.05 : Half); },
-							[&](const FVector2D& P, double U, double S) { return TarmacPoint(Geography, P, U, S, bMain ? S - MouthAt : S - OwnerHalf, bMain); }, [](double, double) { return true; });
+							[&](const FVector2D& P, double U, double S) { return TarmacPoint(Geography, P, U, S, bMain ? S - MouthAt : S - OwnerHalf, bMain, bRunsOn ? End - S : 1.0e6); }, [](double, double) { return true; });
 						const TConstArrayView<double> Shoulder = Level == 0 ? TConstArrayView<double>(ShoulderNear) : TConstArrayView<double>(ShoulderFar);
 						for (const double Side : { -1.0, 1.0 })
 						{

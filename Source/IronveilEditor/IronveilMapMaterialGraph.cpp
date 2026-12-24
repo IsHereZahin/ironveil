@@ -31,6 +31,7 @@
 #include "Materials/MaterialExpressionPerInstanceRandom.h"
 #include "Materials/MaterialExpressionPower.h"
 #include "Materials/MaterialExpressionPreSkinnedPosition.h"
+#include "Materials/MaterialExpressionQualitySwitch.h"
 #include "Materials/MaterialExpressionSaturate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionSine.h"
@@ -324,11 +325,32 @@ FIronveilMaterialPin FIronveilMaterialGraph::TextureObject(UTexture* InTexture, 
 	return { Node };
 }
 
+FIronveilMaterialPin FIronveilMaterialGraph::ByQuality(const FPin& Lowest, const FPin& Else)
+{
+	auto* Node = New<UMaterialExpressionQualitySwitch>();
+	Node->Default.Connect(Else.Output, Else.Expression);
+	Node->Inputs[EMaterialQualityLevel::Low].Connect(Lowest.Output, Lowest.Expression);
+	return { Node };
+}
+
 FIronveilMaterialPin FIronveilMaterialGraph::MacroVariation(UTexture2D* Macro, float Strength)
 {
 	const FPin UV = Div(Mask(WorldPosition(), true, true), Scalar(6400.f));
 	const FPin Value = { Texture(Macro, UV).Expression, 1 };
 	return Add(Scalar(1.f - Strength), Mul(Value, Scalar(Strength * 2.f)));
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::DeeperWithDistance(const FPin& Leaf)
+{
+	// By its red's share against the green: below 1 a green one, gold up to about 2.6, orange 4, the red maples over 10.
+	// In two steps, since past some 90 m the haze goes on lifting a crown: there a red with less than two fifths of green in
+	// it comes out salmon however dark it is, and a gold comes out cream.
+	return Custom(TEXT("float Turned = Leaf.r / max(Leaf.g, 0.002); float Away = length(Ray); float Far = smoothstep(9000.0, 17000.0, Away); ")
+		TEXT("float3 Deep = Leaf * lerp(1.0, lerp(float3(0.68, 0.57, 0.3), float3(0.44, 0.38, 0.19), Far), saturate((Turned - 1.0) / 0.8)); ")
+		TEXT("float3 Rust = dot(Leaf, float3(0.2126, 0.7152, 0.0722)) * lerp(float3(1.6, 0.58, 0.09), float3(1.12, 0.5, 0.07), Far); ")
+		TEXT("Deep = lerp(Deep, Rust, saturate((Turned - 2.4) / 1.4)); ")
+		TEXT("return lerp(Leaf, Deep, smoothstep(3500.0, 9000.0, Away));"),
+		{ { TEXT("Leaf"), Leaf }, { TEXT("Ray"), CameraRelativePosition() } }, 3);
 }
 
 FIronveilMaterialPin FIronveilMaterialGraph::Wind(const FPin& Weight, float Amplitude, float Speed, float Scale)

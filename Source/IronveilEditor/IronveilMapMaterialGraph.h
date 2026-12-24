@@ -111,9 +111,18 @@ public:
 	 * texture and NameSampler its sampler. With Parameter, instances can swap it.
 	 */
 	FPin TextureObject(UTexture* Texture, FName Parameter = NAME_None);
+	/** Lowest on the lowest detail setting (r.MaterialQualityLevel 0), Else on the others: what is left out there is not paid for. */
+	FPin ByQuality(const FPin& Lowest, const FPin& Else);
 
 	/** A slow variation in (1 - Strength)..(1 + Strength) from the macro texture, by world XY every 64 m. */
 	FPin MacroVariation(UTexture2D* Macro, float Strength);
+
+	/**
+	 * A turned leaf's colour as it is near by, and deeper from 35 to 90 m off and again to 170 m: gold toward a dull ochre, red over to a dark rust
+	 * brown, green as it was. The haze over the clear colours made far maples salmon pink and the golden trees cream. By
+	 * distance alone, so nothing shows where a tree changes its level or its cards.
+	 */
+	FPin DeeperWithDistance(const FPin& Leaf);
 	/** Sway for leaves and grass: an offset along the wind (cm), Weight 0 (rooted) to 1, Amplitude at full weight. */
 	FPin Wind(const FPin& Weight, float Amplitude, float Speed, float Scale);
 

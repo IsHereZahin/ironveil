@@ -78,6 +78,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Map")
 	float WorldSize = 200000.f;
 
+	/** The country round the map, seen from the same height about the same middle, WideScale times as wide; null without one. */
+	UPROPERTY(EditAnywhere, Category = "Map")
+	TObjectPtr<UTexture2D> WideMapTexture;
+
+	UPROPERTY(EditAnywhere, Category = "Map", meta = (ClampMin = "1"))
+	float WideScale = 1.f;
+
 	UPROPERTY(EditAnywhere, Category = "Map")
 	FText MapName;
 

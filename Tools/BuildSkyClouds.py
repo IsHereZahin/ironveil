@@ -16,6 +16,9 @@ from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
 SHADE = 1.5
+# Clouds left out, as (azimuth, elevation, radius) in degrees: a hollow ring of a wisp that the eye found again in every
+# view to the east (gate 2, 2026-12-24).
+LEFT_OUT = ((76.0, 25.6, 6.5),)
 
 
 def box(values, half, axis, wrap):
@@ -76,8 +79,12 @@ def main():
     sun_az = np.radians(azimuth[0, sun_col])
     el = np.radians(elevation)
     az = np.radians(azimuth)
-    from_sun = np.degrees(np.arccos(np.clip(
-        np.sin(el) * np.sin(sun_el) + np.cos(el) * np.cos(sun_el) * np.cos(az - sun_az), -1.0, 1.0)))
+
+    def degrees_from(center_az, center_el):
+        return np.degrees(np.arccos(np.clip(
+            np.sin(el) * np.sin(center_el) + np.cos(el) * np.cos(center_el) * np.cos(az - center_az), -1.0, 1.0)))
+
+    from_sun = degrees_from(sun_az, sun_el)
 
     # Clear sky is blue (B well over R); cloud is grey or white. A pixel nearly as blue as the bluest sky round it seeds
     # the clear sky (so the paler sky by the sun and the horizon seeds too); the seeds are then spread under the clouds
@@ -123,6 +130,8 @@ def main():
     # game's haze and far hills take over.
     cover *= smoothstep(3.0, 11.0, from_sun)
     cover *= smoothstep(0.5, 4.0, elevation)
+    for left_az, left_el, radius in LEFT_OUT:
+        cover *= smoothstep(radius * 0.75, radius, degrees_from(np.radians(left_az), np.radians(left_el)))
 
     # The cloud's own colour: the photograph with the clear sky's share taken back out, then pulled toward grey so no
     # blue tint is left. Thin edges hold too little of it to be measured: they take the colour of the cloud beside them.

@@ -48,10 +48,12 @@ namespace IronveilMapWallArtDetail
 	UTexture2D* Grit = nullptr;
 	UTexture2D* Fibre = nullptr;
 	UTexture2D* Scuff = nullptr;
+	UTexture2D* Close = nullptr;
 
 	UTexture2D* Flat = nullptr;
 	UMaterial* WallMaterial = nullptr;
 	UMaterialInterface* PaneMaterial = nullptr;
+	UMaterialInterface* ShardMaterial = nullptr;
 	TArray<FPlainLook> Plains;
 	/** The looks' finishes made so far, by look, the small parts' after the others. */
 	TMap<int32, FSkin> Skins;
@@ -390,6 +392,90 @@ namespace IronveilMapWallArtDetail
 		});
 	}
 
+	/**
+	 * T_BD_WallClose: what only shows within three metres of a wall, 32 cm a repeat, crisp where the scans have run out: a
+	 * skin's grain, specks of dirt and hairline scratches. (Slope U, slope V, tone about a half, a scratch down to what is
+	 * beneath.)
+	 */
+	void MakeClose()
+	{
+		constexpr int32 Size = 512;
+		constexpr float PerCm = Size / 32.f;
+		TArray<float> Heights;
+		TArray<float> Tones;
+		TArray<float> Cuts;
+		Heights.SetNumZeroed(Size * Size);
+		Tones.SetNumZeroed(Size * Size);
+		Cuts.SetNumZeroed(Size * Size);
+		for (int32 Y = 0; Y < Size; ++Y)
+		{
+			for (int32 X = 0; X < Size; ++X)
+			{
+				const float U = (X + 0.5f) / Size;
+				const float V = (Y + 0.5f) / Size;
+				const float Grain = Ripples(U, V, 84, 2, 1201, 0.6f);
+				const float Peel = Ripples(U, V, 40, 2, 1231, 0.5f);
+				// A few specks of one to five millimetres, in drifts, and none of them dark enough to count: evenly strewn they
+				// read as pepper.
+				const float Drift = FMath::SmoothStep(0.f, 0.5f, Ripples(U, V, 5, 3, 1259));
+				const float Speck = Drift * FMath::Max(FMath::SmoothStep(0.4f, 0.56f, Ripples(U, V, 56, 2, 1283)), 0.7f * FMath::SmoothStep(0.44f, 0.56f, Ripples(U, V, 110, 1, 1291)));
+				const float Pale = FMath::SmoothStep(0.44f, 0.54f, Ripples(U, V, 48, 2, 1307)) * (1.f - Drift);
+				const float Smudge = Ripples(U, V, 9, 4, 1319, 0.6f);
+				Heights[Y * Size + X] = 0.7f * Grain + 1.3f * Peel - 0.5f * Speck;
+				Tones[Y * Size + X] = 0.22f * Grain + 0.14f * Peel + 0.16f * Smudge - 0.4f * Speck + 0.26f * Pale;
+			}
+		}
+		FRandomStream Random(1321);
+		for (int32 Index = 0; Index < 74; ++Index)
+		{
+			// Most run a hand's breadth or less, a few longer, each fading at its ends and a little bent.
+			const FVector2f From(Random.FRandRange(0.f, Size), Random.FRandRange(0.f, Size));
+			const float Turn = Random.FRandRange(0.f, 2.f * UE_PI);
+			const float Long = PerCm * (Random.FRand() < 0.2f ? Random.FRandRange(7.f, 13.f) : Random.FRandRange(1.2f, 5.f));
+			const float Wide = Random.FRandRange(0.55f, 1.15f);
+			const float Bend = Random.FRandRange(-0.07f, 0.07f);
+			const float Deep = Random.FRandRange(0.45f, 1.f);
+			const FVector2f Along(FMath::Cos(Turn), FMath::Sin(Turn));
+			const FVector2f Side(-Along.Y, Along.X);
+			for (float At = 0.f; At <= Long; At += 0.5f)
+			{
+				const float Share = At / Long;
+				const float Fades = FMath::Min(1.f, 5.f * FMath::Min(Share, 1.f - Share));
+				const FVector2f Middle = From + Along * At + Side * (Bend * At * (1.f - Share) * 4.f);
+				for (int32 Row = -3; Row <= 3; ++Row)
+				{
+					for (int32 Column = -3; Column <= 3; ++Column)
+					{
+						const int32 X = FMath::FloorToInt(Middle.X) + Column;
+						const int32 Y = FMath::FloorToInt(Middle.Y) + Row;
+						const float Off = FVector2f(X + 0.5f - Middle.X, Y + 0.5f - Middle.Y).Size();
+						const float Cut = FMath::Clamp(Wide + 0.5f - Off, 0.f, 1.f) * Fades * Deep;
+						float& Known = Cuts[((Y % Size + Size) % Size) * Size + (X % Size + Size) % Size];
+						Known = FMath::Max(Known, Cut);
+					}
+				}
+			}
+		}
+		float Mean = 0.f;
+		for (int32 Index = 0; Index < Size * Size; ++Index)
+		{
+			Heights[Index] -= 1.1f * Cuts[Index];
+			Mean += Tones[Index];
+		}
+		Mean /= Size * Size;
+		// Its average a true half: it fades in as a player nears, and nothing may change colour on the way.
+		for (float& Tone : Tones)
+		{
+			Tone += 0.5f - Mean;
+		}
+		TArray<FColor> Bytes = ReliefOf(Heights, Size, 1.f, &Tones);
+		for (int32 Index = 0; Index < Size * Size; ++Index)
+		{
+			Bytes[Index].A = static_cast<uint8>(FMath::RoundToInt(FMath::Clamp(Cuts[Index], 0.f, 1.f) * 255.f));
+		}
+		Close = SaveBytes(TEXT("T_BD_WallClose"), Size, Size, Bytes, false, false, TC_BC7);
+	}
+
 	/** How near a point (cm) is to being inside an ellipse at Center, Long by Wide, its length turned Turn: 1 in it, 0 out. */
 	float Petal(const FVector2f& At, const FVector2f& Center, float Long, float Wide, float Turn)
 	{
@@ -695,20 +781,26 @@ namespace IronveilMapWallArtDetail
 	 * run down from one above). Where a wall loses render it loses much, and beside that little: Big, by the place. Render
 	 * and concrete go at the foot, under a ledge and at the corners, from fields of two sizes taken by turns, so that no
 	 * patch comes round again in step; and each wall has its own luck (Own, below zero for what is no wall), some none.
+	 *
+	 * How far a point lies inside a loss (inside, about in centimetres) comes from the field alone, the steepness it mostly
+	 * has: the dark under the edge is a finger wide and the pale broken lip round it (the ring over one) as wide. Anything
+	 * finer taken from how the field changes from pixel to pixel is one value for four pixels, and drew stairs and black
+	 * specks round every hole (gate 2, 2026-12-24); only the step down (Slope) still leans on it, softly, by the wide field.
 	 */
 	const TCHAR* const WearCode = TEXT(R"(
 float outside = D.x < 10000.0 ? 1.0 : 0.0;
 float low = saturate(1.0 - D.y / 65.0) * outside;
 float px = max(length(ddx(UV)), length(ddy(UV)));
 float spots = (sqrt(Near.r) - 0.3) * 0.5 + (Fine.b - 0.5) * 0.12;
-float field = Far.r + spots;
+float broad = Far.r;
 float extra = 0.0;
 if (Cracks > 0.01 && Rusting < 0.5)
 {
 	float pick = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin(UV.x / 163.0 + 2.1 * sin(UV.y / 119.0) + Own * 40.0));
-	field = lerp(Far.r, Over.r, pick) + spots;
+	broad = lerp(Far.r, Over.r, pick);
 	extra = 0.13 * exp(-D.y / 110.0) + 0.1 * exp(-D.x / 38.0) + 0.1 * Edge;
 }
+float field = broad + spots;
 float big = 0.5 + 0.5 * sin(UV.x / 290.0 + 1.7 * sin(UV.y / 170.0 + 0.6)) * sin(UV.y / 215.0 + 1.2 * sin(UV.x / 410.0) + 1.1);
 float where = 0.12 + 1.9 * big * big;
 if (Sheet > 0.5)
@@ -721,18 +813,28 @@ if (Sheet > 0.5)
 float share = Patches * outside * (Own < 0.0 ? 0.05 + 0.2 * low * low : (0.012 + 0.16 * low * low + extra) * smoothstep(0.2, 0.95, Own) * 1.7) * where;
 float cut = pow(1.0 - share, 6.0);
 float on = saturate(share * 400.0);
-float loss = on * smoothstep(cut, cut + 0.03, field);
+float2 ux = ddx(UV);
+float2 uy = ddy(UV);
+float det = ux.x * uy.y - ux.y * uy.x;
+det = abs(det) > 1e-6 ? 1.0 / det : 0.0;
+float2 df = float2(ddx(broad), ddy(broad));
+float2 inward = clamp(float2(df.x * uy.y - df.y * ux.y, df.y * ux.x - df.x * uy.x) * det / 0.05, -1.0, 1.0);
+float inside = (field - cut) / 0.06;
+float loss = on * smoothstep(-0.25 - px * 0.7, 0.25 + px * 0.7, inside);
 float ring = on * smoothstep(cut - 0.24, cut, field) * (1.0 - loss);
-float rim = loss * (1.0 - smoothstep(cut + 0.02, cut + 0.14, field)) * Depth;
+float rim = loss * (1.0 - smoothstep(0.3, 2.2, inside)) * saturate(Depth) * 0.86;
+ring += on * (1.0 - loss) * smoothstep(-1.9, -0.6, inside) * smoothstep(0.22, 0.4, Near.b) * step(0.4, Depth) * (1.0 - Rusting);
 float gate = smoothstep(0.55, 0.95, Far.b);
 float few = Chips * (0.008 + 0.05 * gate + 0.04 * low + 0.3 * Edge) * lerp(Room, 1.0, outside);
-float chip = saturate(few * 400.0) * smoothstep(1.0 - few, 1.02 - few, Near.b + (Fine.b - 0.5) * 0.03);
+float chip = saturate(few * 400.0) * smoothstep(1.0 - few, 1.025 - few + min(px, 2.0) * 0.02, Near.b + (Fine.b - 0.5) * 0.03);
+rim = max(rim, chip * (1.0 - smoothstep(0.0, 0.05, Near.b - 1.0 + few)) * saturate(Depth * 2.0) * 0.45);
 float crack = Near.g * Cracks * lerp(Room * smoothstep(0.1, 0.5, Far.r), smoothstep(0.0, 0.2, Far.r), outside) * lerp(1.0, 0.3, smoothstep(0.4, 1.5, px));
-Level = max(on * smoothstep(cut - 0.03, cut + 0.07, field), chip * 0.6);
+float t = saturate(inside / 1.4 + 0.5);
+Slope = -inward * (2.4 * t * (1.0 - t) * Depth * on * saturate(1.7 - px * 1.1));
 float lane = UV.x / 1.7 + 3.0 * sin(UV.y / 60.0) * 0.1;
 float wisp = lerp(frac(sin(floor(lane) * 12.9898) * 43758.5453), frac(sin((floor(lane) + 1.0) * 12.9898) * 43758.5453), smoothstep(0.0, 1.0, frac(lane)));
 Rusted = float2(smoothstep(cut + 0.01, cut + 0.16, field), on * smoothstep(cut - 0.1, cut + 0.12, Over.r + spots * 0.6) * (0.25 + 0.75 * wisp) * (1.0 - loss)) * Rusting;
-return float4(max(loss, chip), ring, saturate(crack * (1.0 - loss) + rim * 0.62), outside);
+return float4(max(loss, chip), ring, saturate(crack * (1.0 - loss) + rim * 0.9), outside);
 )");
 
 	/** Sheeting's own: (a screw's head, the rust run from it, a lap's shadow, the sheet's tone). */
@@ -771,17 +873,21 @@ return float2(splash, damp) * Outside;
 )");
 
 	const TCHAR* const ColorCode = TEXT(R"(
-float3 base = Finish * Tint * Tone * Sheet.w * lerp(float3(1.0, 1.0, 1.0), Halo, Wear.y) * (1.0 + (Fine.b - 0.5) * FineTone);
+float3 base = Finish * Tint * Tone * Sheet.w * lerp(float3(1.0, 1.0, 1.0), Halo, saturate(Wear.y)) * (1.0 + (Fine.b - 0.5) * FineTone);
+base = lerp(base, max(base * 1.22, float3(0.5, 0.465, 0.4)), saturate(Wear.y - 1.0) * 0.8);
+base = lerp(base, base * 1.55 + 0.035, Close.a * Scratched);
 base *= lerp(float3(1.0, 1.0, 1.0), RunTint, Rusted.y * 0.85);
 float3 c = lerp(base, Beneath * UnderTint * lerp(float3(1.0, 1.0, 1.0), float3(0.4, 0.33, 0.3), Rusted.x), Wear.x);
 c *= 1.0 - 0.62 * Wear.z;
+c *= 1.0 + Close.b * CloseTone;
+c *= 1.0 - Ribbed * lerp(0.2, 1.0, Wear.w) * saturate((1.0 - Open) * 3.6) * saturate(0.45 - Close.b * 1.8) * float3(0.42, 0.46, 0.55);
 c = lerp(c, c * float3(0.62, 0.36, 0.22), Sheet.y * 0.8);
 c = lerp(c, float3(0.2, 0.19, 0.18), Sheet.x * 0.85);
 c *= 1.0 - 0.6 * Sheet.z;
 float started = saturate(D.x / 3.0);
 float run = saturate(Leak * 1.25) * started;
 c *= lerp(float3(1.0, 1.0, 1.0), RunTint, run * Grime * Wear.w);
-float stain = smoothstep(0.66, 0.97, FarChips) * 0.2 * Wear.w;
+float stain = smoothstep(0.55, 1.0, FarChips) * 0.09 * Wear.w;
 c *= 1.0 - stain * float3(0.9, 1.0, 1.12);
 c *= 1.0 - 0.24 * saturate(1.0 - D.x / 55.0) * Wear.w;
 c *= 1.0 - Foot.y * float3(0.2, 0.22, 0.25);
@@ -789,7 +895,7 @@ c *= 1.0 - 0.3 * saturate(1.0 - D.y / 18.0) * Wear.w;
 float light = dot(c, float3(0.3, 0.59, 0.11));
 float3 earth = lerp(float3(0.15, 0.122, 0.092), float3(0.09, 0.07, 0.05), saturate((light - 0.06) / 0.15));
 c = lerp(c, earth, Foot.x);
-return c * lerp(0.3, 1.0, Open);
+return c * lerp(0.3, 1.0, Open) * lerp(1.12, 1.0, Wear.w);
 )");
 
 	const TCHAR* const RoughCode = TEXT(R"(
@@ -802,20 +908,20 @@ return clamp(r + Wear.z * 0.1, 0.12, 1.0);
 
 	/**
 	 * The relief: the finish's own, giving way to what lies beneath it, what it is made of up close, and the step down round
-	 * every loss, crack and screw, from how the height (cm) changes across the screen turned into the surface's own U and V.
-	 * That step only while a pixel is smaller than it: from further off it flecked the wall with black.
+	 * every loss, crack and screw, those two from how the height (cm) changes across the screen turned into the surface's own
+	 * U and V. That step only while a pixel is smaller than it: from further off it flecked the wall with black.
 	 */
 	const TCHAR* const NormalCode = TEXT(R"(
-float2 n = lerp(Bumps.xy * Bump * lerp(RoomBump, 1.0, Wear.w), UnderBumps.xy * 1.2, Wear.x) + (Fine.rg * 2.0 - 1.0) * FineBump;
+float2 n = lerp(Bumps.xy * Bump * lerp(RoomBump, 1.0, Wear.w), UnderBumps.xy * 1.2, Wear.x) + (Fine.rg * 2.0 - 1.0) * FineBump + Close.rg * CloseBump;
 float px = max(length(ddx(UV)), length(ddy(UV)));
-float h = -Level * Depth - Wear.z * (1.0 - Wear.x) * 0.14 + Sheet.x * 0.45 + Sheet.z * -0.25;
+float h = -Wear.z * (1.0 - Wear.x) * 0.14 + Sheet.x * 0.45 + Sheet.z * -0.25;
 float2 ux = ddx(UV);
 float2 uy = ddy(UV);
 float hx = ddx(h);
 float hy = ddy(h);
 float det = ux.x * uy.y - ux.y * uy.x;
 float2 slope = abs(det) > 1e-6 ? float2(hx * uy.y - hy * ux.y, hy * ux.x - hx * uy.x) / det : float2(0.0, 0.0);
-slope = clamp(slope, -1.2, 1.2) * saturate(1.7 - px * 1.1);
+slope = clamp(slope, -1.2, 1.2) * saturate(1.7 - px * 1.1) + Slope;
 return normalize(float3(n - slope, 1.0));
 )");
 
@@ -846,6 +952,11 @@ return normalize(float3(n - slope, 1.0));
 		const FPin Far = Graph.Texture(Wear, Graph.Div(WearUV, Graph.Scalar(640.f)));
 		const FPin Near = Graph.Texture(Wear, Graph.Add(Graph.Div(WearUV, Graph.Scalar(170.f)), Graph.Scalar(0.37f)));
 		const FPin Fine = Graph.TextureParameter(TEXT("Fine"), Grit, Graph.Div(UV, Graph.Append(Graph.ScalarParameter(TEXT("FineU"), 26.f), Graph.ScalarParameter(TEXT("FineV"), 26.f))));
+		// Within three metres: grain, specks and scratches, one read more; on the lowest setting it is left out.
+		const FPin CloseRead = Graph.Texture(Close, Graph.Div(UV, Graph.Scalar(32.f)));
+		const FPin ClosePart = Graph.ByQuality(Graph.Custom(TEXT("return float4(0.0, 0.0, 0.0, 0.0);"), {}, 4),
+			Graph.Custom(TEXT("return float4(T.rg * 2.0 - 1.0, T.b - 0.5, A) * (1.0 - smoothstep(110.0, 300.0, length(Rel)));"), { { TEXT("T"), CloseRead }, { TEXT("A"), Alpha(CloseRead) },
+				{ TEXT("Rel"), Graph.CameraRelativePosition() } }, 4));
 		// Toward the end of a ledge its run-off is shorter and its shade fainter, unevenly: as if the ledge were further up.
 		const FPin Data = Graph.Custom(TEXT("if (Cloth > 0.5) return float2(20000.0, 900.0);\nfloat r = saturate(Run + (Far.b - 0.5) * 1.6 * Run * (1.0 - Run));\n"
 			"return float2(D.x > 10000.0 ? D.x : lerp(max(D.x, 320.0), D.x, 1.0 - pow(1.0 - r, 2.5)), D.y);"), { { TEXT("D"), Graph.TexCoord(1) },
@@ -869,9 +980,9 @@ return normalize(float3(n - slope, 1.0));
 		const FPin Worn = Graph.Custom(WearCode, { { TEXT("D"), Data }, { TEXT("UV"), UV }, { TEXT("Far"), Far }, { TEXT("Near"), Near }, { TEXT("Over"), Over }, { TEXT("Edge"), Edge },
 			{ TEXT("Sheet"), Sheeted }, { TEXT("Rusting"), Rusting }, { TEXT("Own"), Own }, { TEXT("Patches"), Graph.ScalarParameter(TEXT("Patches"), 0.f) },
 			{ TEXT("Chips"), Graph.ScalarParameter(TEXT("Chips"), 0.f) }, { TEXT("Cracks"), Cracked }, { TEXT("Fine"), Fine }, { TEXT("Depth"), Depth },
-			{ TEXT("Room"), Graph.ScalarParameter(TEXT("RoomWear"), 1.f) } }, 4, { { TEXT("Rusted"), 2 }, { TEXT("Level"), 1 } });
+			{ TEXT("Room"), Graph.ScalarParameter(TEXT("RoomWear"), 1.f) } }, 4, { { TEXT("Rusted"), 2 }, { TEXT("Slope"), 2 } });
 		const FPin Rusted{ Worn.Expression, 1 };
-		const FPin Level{ Worn.Expression, 2 };
+		const FPin Slope{ Worn.Expression, 2 };
 		const FPin Sheet = Graph.Custom(SheetCode, { { TEXT("UV"), UV }, { TEXT("Sheet"), Sheeted } }, 4);
 		const FPin Foot = Graph.Custom(FootCode, { { TEXT("D"), Data }, { TEXT("Far"), Far }, { TEXT("Near"), Near },
 			{ TEXT("Outside"), Graph.Mask(Worn, false, false, false, true) } }, 2);
@@ -881,7 +992,9 @@ return normalize(float3(n - slope, 1.0));
 			{ TEXT("Halo"), Graph.Mask(Graph.ColorParameter(TEXT("Halo"), FLinearColor::White), true, true, true) },
 			{ TEXT("RunTint"), Graph.Mask(Graph.ColorParameter(TEXT("RunTint"), FLinearColor(0.45f, 0.42f, 0.38f)), true, true, true) },
 			{ TEXT("Grime"), Graph.ScalarParameter(TEXT("Grime"), 0.f) }, { TEXT("Wear"), Worn }, { TEXT("Rusted"), Rusted }, { TEXT("Sheet"), Sheet }, { TEXT("Foot"), Foot }, { TEXT("D"), Data },
-			{ TEXT("Leak"), Leak }, { TEXT("FarChips"), FPin{ Far.Expression, 3 } }, { TEXT("Fine"), Fine }, { TEXT("FineTone"), Graph.ScalarParameter(TEXT("FineTone"), 0.5f) } }, 3);
+			{ TEXT("Leak"), Leak }, { TEXT("FarChips"), FPin{ Far.Expression, 3 } }, { TEXT("Fine"), Fine }, { TEXT("FineTone"), Graph.ScalarParameter(TEXT("FineTone"), 0.5f) },
+			{ TEXT("Close"), ClosePart }, { TEXT("CloseTone"), Graph.ScalarParameter(TEXT("CloseTone"), 0.5f) }, { TEXT("Scratched"), Graph.ScalarParameter(TEXT("Scratched"), 0.f) },
+			{ TEXT("Ribbed"), Graph.ScalarParameter(TEXT("Ribbed"), 0.f) } }, 3);
 		Graph.Output(Color, MP_BaseColor);
 		// A room's walls, floor and ceiling throw the day back at each other, warmed by the lamps: nothing bounces light on
 		// the phone's renderer, and without it a furnished room reads as a grey box.
@@ -891,8 +1004,8 @@ return normalize(float3(n - slope, 1.0));
 			{ TEXT("Wear"), Worn }, { TEXT("Foot"), Foot }, { TEXT("Sheet"), Sheet } }, 1), MP_Roughness);
 		Graph.Output(Graph.Mul(Graph.ScalarParameter(TEXT("Metallic"), 0.f), Graph.OneMinus(Graph.Mask(Worn, true, false))), MP_Metallic);
 		Graph.Output(Graph.Custom(NormalCode, { { TEXT("UV"), UV }, { TEXT("Bumps"), Bumps }, { TEXT("Bump"), Graph.ScalarParameter(TEXT("Bump"), 1.f) },
-			{ TEXT("UnderBumps"), UnderBumps }, { TEXT("Wear"), Worn }, { TEXT("Sheet"), Sheet }, { TEXT("Depth"), Depth }, { TEXT("Level"), Level }, { TEXT("Fine"), Fine },
-			{ TEXT("FineBump"), Graph.ScalarParameter(TEXT("FineBump"), 0.4f) }, { TEXT("RoomBump"), Graph.ScalarParameter(TEXT("RoomBump"), 1.f) } }, 3), MP_Normal);
+			{ TEXT("UnderBumps"), UnderBumps }, { TEXT("Wear"), Worn }, { TEXT("Sheet"), Sheet }, { TEXT("Slope"), Slope }, { TEXT("Fine"), Fine }, { TEXT("Close"), ClosePart },
+			{ TEXT("CloseBump"), Graph.ScalarParameter(TEXT("CloseBump"), 0.3f) }, { TEXT("FineBump"), Graph.ScalarParameter(TEXT("FineBump"), 0.4f) }, { TEXT("RoomBump"), Graph.ScalarParameter(TEXT("RoomBump"), 1.f) } }, 3), MP_Normal);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
@@ -932,6 +1045,10 @@ return normalize(float3(n - slope, 1.0));
 		FVector2f FineTile = FVector2f(26.f, 26.f);
 		float FineBump = 0.35f;
 		float FineTone = 0.45f;
+		/** Within three metres (T_BD_WallClose): how rough to the light and to the eye, and how far its scratches go through. */
+		float CloseBump = 0.3f;
+		float CloseTone = 0.5f;
+		float Scratched = 0.f;
 		/** How far along the grain its losses are drawn out. */
 		float Stretch = 1.f;
 		/** How much of its chips and cracks, and of its relief, is left on a room's side. */
@@ -967,6 +1084,10 @@ return normalize(float3(n - slope, 1.0));
 		R.FineTile = FVector2f(40.f, 40.f);
 		R.FineBump = 0.22f;
 		R.FineTone = 0.4f;
+		// Hairlines, not creases: any deeper and in the low sun the sheet looked like crumpled paper.
+		R.CloseBump = 0.18f;
+		R.CloseTone = 0.85f;
+		R.Scratched = 0.75f;
 		return R;
 	}
 
@@ -1007,6 +1128,7 @@ return normalize(float3(n - slope, 1.0));
 		R.FineTile = FVector2f(34.f, 17.f);
 		R.FineBump = 0.4f;
 		R.FineTone = 0.3f;
+		R.Scratched = 0.35f;
 		R.Stretch = 4.f;
 		return R;
 	}
@@ -1175,6 +1297,27 @@ return normalize(float3(n - slope, 1.0));
 			R.bCloth = true;
 			R.FineBump = 0.f;
 			R.FineTone = 0.f;
+			R.CloseBump = 0.f;
+			R.CloseTone = 0.f;
+			return R;
+		}
+		case EMapSurface::CanvasRed:
+		case EMapSurface::CanvasBlue:
+		case EMapSurface::CanvasYellow:
+		case EMapSurface::CanvasCream:
+		{
+			// Stretched cloth out in the weather, its weave to be seen from a pace off and the rain's streaks down it: in
+			// render's look an awning's stripes had cracked plaster on them (gate 2, 2026-12-24).
+			FRecipe R;
+			R.Finish = &Linen;
+			R.Tile = FVector2f(25.f, 25.f);
+			R.Bump = 0.55f;
+			R.Grime = 0.5f;
+			R.FineBump = 0.1f;
+			R.FineTone = 0.12f;
+			R.CloseBump = 0.f;
+			R.CloseTone = 0.2f;
+			R.Shade = Look == EMapSurface::CanvasCream ? FLinearColor::White : FLinearColor(0.72f, 0.68f, 0.64f);
 			return R;
 		}
 		case EMapSurface::PaperSprig:
@@ -1212,10 +1355,11 @@ return normalize(float3(n - slope, 1.0));
 			R.Under = &Brick;
 			R.UnderTile = FVector2f(240.f, 120.f);
 			R.UnderTint = FLinearColor(0.56f, 0.5f, 0.56f);
-			R.Chips = 1.3f;
+			// A flake here and there, with a coat's thickness: three times as many, and flat, they were brown stickers.
+			R.Chips = 0.42f;
 			R.RoughVary = 0.6f;
 			R.Bump = 1.1f;
-			R.Depth = 0.1f;
+			R.Depth = 0.3f;
 			return R;
 		}
 		case EMapSurface::PaintGreen:
@@ -1261,7 +1405,9 @@ return normalize(float3(n - slope, 1.0));
 			R.RoughVary = 0.5f;
 			R.Bump = 1.2f;
 			// Fired red gone brown with soot and lichen: in full sun the scan's own colour washed out to salmon, joints and all.
-			R.Shade = Look == EMapSurface::BrickOld ? FLinearColor(0.5f, 0.43f, 0.43f) : FLinearColor(0.74f, 0.72f, 0.74f);
+			// The old brick in the cottages' own red, a shade darker: redder than theirs, the ruin stood out like a toy (gate 2,
+			// 2026-12-24).
+			R.Shade = Look == EMapSurface::BrickOld ? FLinearColor(0.4f, 0.485f, 0.52f) : FLinearColor(0.74f, 0.72f, 0.74f);
 			return R;
 		}
 		case EMapSurface::Rust:
@@ -1339,6 +1485,10 @@ return normalize(float3(n - slope, 1.0));
 		Scalar(TEXT("FineV"), Recipe.FineTile.Y);
 		Scalar(TEXT("FineBump"), Recipe.FineBump);
 		Scalar(TEXT("FineTone"), Recipe.FineTone);
+		Scalar(TEXT("CloseBump"), Recipe.CloseBump);
+		Scalar(TEXT("CloseTone"), Recipe.CloseTone);
+		Scalar(TEXT("Scratched"), Recipe.Scratched);
+		Scalar(TEXT("Ribbed"), Recipe.Profile == EProfile::Ribs ? 1.f : 0.f);
 		Scalar(TEXT("Stretch"), Recipe.Stretch);
 		Scalar(TEXT("RoomWear"), Recipe.RoomWear);
 		Scalar(TEXT("RoomBump"), Recipe.RoomBump);
@@ -1372,7 +1522,8 @@ float3 low = lerp(ground, trees, smoothstep(-0.12, -0.02, R.z));
 float3 seen = lerp(low, sky, smoothstep(top - 0.018, top + 0.018, R.z));
 float glance = pow(1.0 - saturate(abs(dot(N, V))), 4.0);
 float much = lerp(0.2, 0.9, glance);
-float dust = 0.1 + 0.1 * Smear;
+much *= Share;
+float dust = (0.1 + 0.1 * Smear) * Share;
 float3 dusty = float3(0.42, 0.4, 0.36);
 float opacity = saturate(much + dust);
 return float4((seen * much + dusty * dust * 0.8) / max(opacity, 0.01) * Light, opacity);
@@ -1413,10 +1564,25 @@ return float2(Turn + yaw, clamp(1.0 - up, 0.01, 0.97));
 		const FPin SmearUV = Graph.Custom(TEXT("return float2((P.x + P.y) / 210.0, -P.z / 160.0);"), { { TEXT("P"), World } }, 2);
 		const FPin Smear = { Graph.Texture(Wear, SmearUV).Expression, 1 };
 		const FPin Seen = Graph.Custom(PaneCode, { { TEXT("Rel"), Relative }, { TEXT("N"), Facing }, { TEXT("Clouds"), Clouds }, { TEXT("Cover"), Cover },
-			{ TEXT("Smear"), Smear }, { TEXT("Light"), Graph.ScalarParameter(TEXT("Light"), 0.8f) } }, 4);
+			{ TEXT("Smear"), Smear }, { TEXT("Light"), Graph.ScalarParameter(TEXT("Light"), 0.8f) }, { TEXT("Share"), Graph.ScalarParameter(TEXT("Share"), 1.f) } }, 4);
 		Graph.Output(Graph.Mask(Seen, true, true, true), MP_EmissiveColor);
 		Graph.Output(Graph.Mask(Seen, false, false, false, true), MP_Opacity);
 		return IronveilMapMaterials::Finish(Material, Graph);
+	}
+
+	UMaterialInterface* MakeShard()
+	{
+		UPackage* Package = PaneMaterial ? IronveilEditorAssets::MakeFreshPackage(IronveilMapArt::ArtRoot / TEXT("MI_BD_Shard"), FPackageName::GetAssetPackageExtension()) : nullptr;
+		if (!Package)
+		{
+			return nullptr;
+		}
+		UMaterialInstanceConstant* Instance = NewObject<UMaterialInstanceConstant>(Package, TEXT("MI_BD_Shard"), RF_Public | RF_Standalone);
+		Instance->SetParentEditorOnly(PaneMaterial);
+		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Light")), 0.62f);
+		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Share")), 0.42f);
+		Instance->PostEditChange();
+		return IronveilEditorAssets::SaveAsset(Instance) ? Instance : nullptr;
 	}
 }
 
@@ -1443,15 +1609,17 @@ bool IronveilMapWallArt::Build(TArray<FPlainLook> Looks, UTexture2D* FlatBumps, 
 	PaperStripe = MakePaper(TEXT("PaperStripe"), true);
 	MatchBoard = MakeMatchBoard();
 	MakeFineDetail();
+	MakeClose();
 	UTexture2D* const Wear = MakeWear();
-	if (!Render.Color || !Render.Normal || !Brick.Color || !Brick.Normal || !Rust.Color || !Wear || !Flat)
+	if (!Close || !Render.Color || !Render.Normal || !Brick.Color || !Brick.Normal || !Rust.Color || !Wear || !Flat)
 	{
 		UE_LOG(LogIronveilContent, Error, TEXT("Wall art: neither the scans under Local/Sources/CC0/ambientCG nor their saved copies are here."));
 		return false;
 	}
 	WallMaterial = MakeWall(Wear);
 	PaneMaterial = MakePane(Wear, SkyClouds);
-	return WallMaterial && PaneMaterial;
+	ShardMaterial = MakeShard();
+	return WallMaterial && PaneMaterial && ShardMaterial;
 }
 
 const IronveilMapWallArt::FSkin* IronveilMapWallArt::SkinOf(const UMaterialInterface* Plain, bool bSmall)
@@ -1536,6 +1704,11 @@ IronveilMapWallArt::FPlace IronveilMapWallArt::Joinery(const FIronveilMeshBuilde
 UMaterialInterface* IronveilMapWallArt::Pane()
 {
 	return IronveilMapWallArtDetail::PaneMaterial;
+}
+
+UMaterialInterface* IronveilMapWallArt::Shard()
+{
+	return IronveilMapWallArtDetail::ShardMaterial;
 }
 
 FLinearColor IronveilMapWallArt::VertexData(float Tone, float Open, float Run, bool bEdge)

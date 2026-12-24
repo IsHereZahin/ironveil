@@ -39,13 +39,11 @@ namespace IronveilMapGround
 	UStaticMesh* BuildStraw();
 	/** A stool of standing wheat, about a metre tall, with its ears seen from above. */
 	UStaticMesh* BuildWheat();
+	/** A head of greens past their picking, a foot and a half across and a foot high; and a stool of reeds, waist to chest high. */
+	UStaticMesh* BuildGreens();
+	UStaticMesh* BuildReeds();
 	/** Six tufts of cut stubble in two short rows along the mesh's X. */
 	UStaticMesh* BuildStubble();
-	/**
-	 * The roots of a tree whose trunk is TrunkRadius cm thick at its foot, running out over the ground and into it: half
-	 * round, mossy on top, in the bark named (MI_BD_Bark_<Bark>). Laid on the ground's slope round the trunk.
-	 */
-	UStaticMesh* BuildRoots(const TCHAR* Bark, float TrunkRadius, int32 Seed);
 
 	/** Fills the cover actor for a small map: grids of 0.78 m, and the kinds of BuildCover, thinned by the ground textures at DetailPackage. */
 	void BakeCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover);

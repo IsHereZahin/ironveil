@@ -149,6 +149,7 @@ namespace IronveilMapRoomsDetail
 		Room.PutOn(Sink, TEXT("WallShelf"), FVector(-20.f, 23.f, 172.f));
 		Room.PutOn(Sink, TEXT("Plates"), FVector(52.f, 4.f, 88.f), 14.f);
 		const FSpot Range = Room.Against(EWall::Left, TEXT("Range"), -130.0, 60.f, 2.f);
+		Room.PutOn(Range, TEXT("CoalScuttle"), FVector(-56.f, -58.f, 0.f), -24.f, 0.95f);
 		Room.PutOn(Range, TEXT("Kettle"), FVector(-5.f, -12.f, 90.f), 35.f);
 		Room.PutOn(Range, TEXT("Pot"), FVector(56.f, -2.f, 90.f), -20.f, 0.9f);
 		const FSpot Table = Room.Stand(TEXT("FarmTable"), -282.0, 14.0, 90.f);
@@ -395,8 +396,8 @@ namespace IronveilMapRoomsDetail
 		return true;
 	}
 
-	/** A stove against a wall, its flue on up to Top over the floor: the ceiling, or on through it and the roof. */
-	void StoveWithFlue(FIronveilMapKit& Kit, FRoomSet& Room, const FRoomSpace& Place, EWall Wall, double Along, float Top)
+	/** A stove against a wall, its flue on up to Top over the floor: the ceiling, or on through it and the roof. Fuel is what its wood is kept in. */
+	void StoveWithFlue(FIronveilMapKit& Kit, FRoomSet& Room, const FRoomSpace& Place, EWall Wall, double Along, float Top, const TCHAR* Fuel)
 	{
 		// Narrow enough for the wall between a door and a window.
 		constexpr float Scale = 0.88f;
@@ -410,7 +411,7 @@ namespace IronveilMapRoomsDetail
 		const FVector Middle = Stove.On(0.0, 6.0 * Scale, (Foot + Top) * 0.5) + FVector(0.0, 0.0, Place.FloorZ);
 		Kit.Cylinder(EMapSurface::PaintBlack, Place.Frame.World(Middle), 13.f, Top - Foot, Place.Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
 		Kit.Cylinder(EMapSurface::Galvanised, Place.Frame.World(Middle + FVector(0.0, 0.0, (Top - Foot) * 0.5 - 4.0)), 24.f, 7.f, Place.Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
-		Room.PutOn(Stove, TEXT("LogBasket"), FVector(-30.f, -66.f, 0.f), 12.f, 0.95f);
+		Room.PutOn(Stove, Fuel, FVector(-30.f, -66.f, 0.f), 12.f, 0.95f);
 		Room.PutOn(Stove, TEXT("Kettle"), FVector(9.f, -12.f, 63.4f), 60.f);
 	}
 }
@@ -428,10 +429,11 @@ bool IronveilMapRooms::Farmhouse(FIronveilMapKit& Kit, const FRoomSpace& Place)
 	// Cooking and eating at the left, sitting and sleeping at the right, the stove on the back wall between the ways in.
 	FarmKitchen(Room);
 	Crockery(Room, Room.Against(EWall::Left, TEXT("Hutch"), 188.0, 40.f, 2.f, 0.86f), 0.86f, 34);
-	Lamp(Room, Place, -300.0, 20.0, TEXT("HomeLamp"));
-	Lamp(Room, Place, 330.0, 40.0, TEXT("HomeLamp"));
+	// No two homes have the same lamp, coat rail, log basket or luggage (gate 2, 2026-12-24).
+	Lamp(Room, Place, -300.0, 20.0, TEXT("HomeLampB"));
+	Lamp(Room, Place, 330.0, 40.0, TEXT("HomeLampB"));
 	Room.PutOn(Room.Stand(TEXT("SlatCrate"), Inner.Min.X + 52.0, Inner.Min.Y + 60.0, 82.f), TEXT("Basket"), FVector(0.f, 0.f, 28.f), 20.f);
-	StoveWithFlue(Kit, Room, Place, EWall::Back, 171.0, Place.Height + 130.f);
+	StoveWithFlue(Kit, Room, Place, EWall::Back, 171.0, Place.Height + 130.f, TEXT("LogBox"));
 	Room.Stand(TEXT("Rocker"), 62.0, 158.0, 142.f, 0.94f, FLinearColor(0.9f, 0.88f, 0.84f));
 	SittingCorner(Room, 432.0, 122.0, -90.f, -1.0, FLinearColor(0.72f, 0.8f, 0.72f), false);
 	// The piano stands out in the floor, its back to the table: cover between the two halves of the room.
@@ -452,14 +454,14 @@ bool IronveilMapRooms::Farmhouse(FIronveilMapKit& Kit, const FRoomSpace& Place)
 		Room.PutOn(Books, Rows[Shelf % 3], FVector(Shelf % 3 == 1 ? 0.f : (Shelf % 2 ? 14.f : -12.f), 1.f, 62.f + 26.4f * Shelf), 0.f, 0.84f);
 	}
 	Room.Against(EWall::Front, TEXT("Clock"), 171.0, 30.f, 2.f, 0.94f);
-	Room.Stand(TEXT("Suitcases"), Inner.Max.X - 238.0, -262.0, YawTo(EWall::Front) + 6.f);
+	Room.Stand(TEXT("Trunk"), Inner.Max.X - 238.0, -262.0, YawTo(EWall::Front) + 4.f);
 	Room.Stand(TEXT("Pail"), Inner.Min.X + 112.0, Inner.Min.Y + 30.0, 200.f);
 	Room.Put(TEXT("Lantern"), FVector(-240.0, Inner.Min.Y + 20.0, 0.0), FRotator(0.f, 24.f, 0.f));
 	Room.Put(TEXT("Boots"), FVector(-206.0, Inner.Min.Y + 26.0, 0.0), FRotator(0.f, YawTo(EWall::Front) - 6.f, 0.f));
 	Room.Hang(EWall::Right, TEXT("Picture2"), 84.0, 170.f);
 	Room.Hang(EWall::Right, TEXT("Picture1"), 158.0, 166.f);
 	Room.Hang(EWall::Right, TEXT("Picture3"), -206.0, 182.f);
-	Room.Hang(EWall::Front, TEXT("CoatRail"), -171.0, 178.f);
+	Room.Hang(EWall::Front, TEXT("CoatRailB"), -181.0, 178.f);
 	Room.DirtAlongWalls(0.55f);
 	Room.Dirt(FVector2D(0.0, -210.0), FVector2D(60.0, 130.0), 0.6f, 90.f);
 	Room.Dirt(FVector2D(-430.0, -20.0), FVector2D(30.0, 170.0), 0.5f, 70.f);
@@ -482,7 +484,7 @@ bool IronveilMapRooms::Cottage(FIronveilMapKit& Kit, const FRoomSpace& Place)
 		Room.PutOn(Table, TEXT("Newspaper"), FVector(-2.f, -23.f, 80.6f), 192.f, 0.86f);
 	}
 	// The stove between the back windows, its flue into the chimney breast over the ceiling.
-	StoveWithFlue(Kit, Room, Place, EWall::Back, 0.0, Place.Height + 6.f);
+	StoveWithFlue(Kit, Room, Place, EWall::Back, 0.0, Place.Height + 6.f, TEXT("LogBasket"));
 	Room.Against(EWall::Right, TEXT("Bed"), -118.0, 30.f, 2.f, 1.f, FLinearColor(0.94f, 0.92f, 0.9f));
 	Room.PutOn(Room.Against(EWall::Right, TEXT("Nightstand"), -36.0, 30.f, 2.f, 0.9f), TEXT("TableLamp"), FVector(0.f, 4.f, 56.f), 0.f, 0.84f);
 	Room.Stand(TEXT("RugB"), Inner.Max.X - 158.0, 84.0, 90.f, 1.1f);
@@ -494,10 +496,12 @@ bool IronveilMapRooms::Cottage(FIronveilMapKit& Kit, const FRoomSpace& Place)
 	Room.Tuck(Sewing, TEXT("Stool"), FVector2D(8.0, -58.0), 12.f, 0.84f);
 	Room.Hang(EWall::Right, TEXT("Picture0"), 86.0, 172.f);
 	Room.Hang(EWall::Right, TEXT("Picture3"), -118.0, 184.f);
-	Room.Hang(EWall::Front, TEXT("CoatRail"), Inner.Min.X + 104.0, 176.f);
+	Room.Put(TEXT("CoatRailC"), FVector(Inner.Min.X + 104.0, Inner.Min.Y + 0.6, 170.0), FRotator(0.f, YawTo(EWall::Front), 0.f));
+	// At the bed's foot, its lid toward the room: the walls are taken up by windows and the way in.
+	Room.Stand(TEXT("Hamper"), Inner.Max.X - 236.0, -118.0, YawTo(EWall::Right) + 3.f, 0.94f);
 	Room.Put(TEXT("Boots"), FVector(Inner.Min.X + 66.0, Inner.Min.Y + 26.0, 0.0), FRotator(0.f, YawTo(EWall::Front) + 9.f, 0.f), 0.94f);
 	Room.Put(TEXT("Lantern"), FVector(Inner.Min.X + 98.0, Inner.Min.Y + 20.0, 0.0), FRotator(0.f, -30.f, 0.f));
-	Lamp(Room, Place, Inner.GetCenter().X, 10.0, TEXT("HomeLamp"));
+	Lamp(Room, Place, Inner.GetCenter().X, 10.0, TEXT("HomeLampC"));
 	Room.DirtAlongWalls(0.5f);
 	Room.Dirt(FVector2D(-80.0, -170.0), FVector2D(50.0, 110.0), 0.55f, 80.f);
 	Room.Finish();

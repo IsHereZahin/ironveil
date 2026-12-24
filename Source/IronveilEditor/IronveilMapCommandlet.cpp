@@ -795,8 +795,8 @@ namespace IronveilMapCommandletDetail
 		Furnish(World);
 
 		// Map metres; the lobby's camera keeps its own distance along the line between the two.
-		const FVector2D HeroSpot(712.0, 711.2);
-		const FVector2D CameraSpot(707.0, 710.7);
+		const FVector2D HeroSpot(715.0, 711.5);
+		const FVector2D CameraSpot(710.0, 711.0);
 		FActorSpawnParameters Parameters;
 		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		for (const TPair<const TCHAR*, FVector2D>& Point : { TPair<const TCHAR*, FVector2D>(TEXT("LobbyHero"), HeroSpot), TPair<const TCHAR*, FVector2D>(TEXT("LobbyCamera"), CameraSpot) })
@@ -849,7 +849,9 @@ namespace IronveilMapCommandletDetail
 		UTexture2D* Picture = IronveilMapPicture::Build(Ground, Marks, 2048, &Playable, TEXT("/Game/Maps/Slice/T_Brackenford_Map"),
 			FPaths::ProjectDir() / TEXT("Local/Sources/Slice/map_photo.png"));
 		bOk &= Picture != nullptr;
-		// The loading screen's wide view, photographed in the built map (Local/TestTools/map_photo.py).
+		// The country round the square for the full map's edges, and the loading screen's wide view: both photographed in the
+		// built map (Local/TestTools/map_photo.py).
+		UTexture2D* WidePicture = IronveilMapPhotos::ImportFile(FPaths::ProjectDir() / TEXT("Local/Sources/Slice/map_photo_wide.png"), TEXT("T_Brackenford_MapWide"), 2048, IronveilMapPhotos::EUse::Screen);
 		IronveilMapPhotos::ImportFile(FPaths::ProjectDir() / TEXT("Local/Sources/Slice/loading_photo.png"), TEXT("T_Brackenford_Loading"), 2400, IronveilMapPhotos::EUse::Screen);
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d terrain tiles, %d roads, %d paths, %d instances, %d pickups (%.1f s)."), Tiles.Num(), Roads.Num(), Paths.Num(),
 			Kit.NumInstances(), Kit.NumPickups(), FPlatformTime::Seconds() - Start);
@@ -909,6 +911,8 @@ namespace IronveilMapCommandletDetail
 		AIronveilMapInfo* Info = World.SpawnActor<AIronveilMapInfo>(AIronveilMapInfo::StaticClass(), FTransform::Identity, Parameters);
 		Info->MapName = FText::FromString(TEXT("Brackenford"));
 		Info->MapTexture = Picture;
+		Info->WideMapTexture = WidePicture;
+		Info->WideScale = 2.6f;
 		Info->WorldMin = FIronveilMapGeography::ToWorld2D(Playable.Min);
 		Info->WorldSize = static_cast<float>(Playable.GetSize().GetMax() * 100.0);
 		Info->Places = IronveilMapSlice::Places();

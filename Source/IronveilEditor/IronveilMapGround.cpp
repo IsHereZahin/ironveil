@@ -16,6 +16,7 @@
 #include "IronveilMapSlice.h"
 #include "IronveilMeshBuilder.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -297,8 +298,9 @@ float4 More = lerp(float4(Weights.g, 0.35 + 0.6 * Data.x, 0.8, 0.0), Mix.Sample(
 // In a wood's glades, where a little litter lies (Wear.b), it stays green in the shade.
 float Dry = smoothstep(0.25, 0.75, saturate(More.g + (M18 - 0.48) * 2.4 + (M3 - 0.48) * 1.5 - 0.45 * smoothstep(0.02, 0.12, Wear.b)));
 float4 DryC = 0; float4 GreenC = 0; float4 TurfR = 0;
-[branch] if (Dry > 0.02) { L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 0.0, 200.0, DryC, TurfR); }
-[branch] if (Dry < 0.98) { L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 1.0, 200.0, GreenC, TurfR); }
+// Two thirds of the size they were drawn at: their blades were thicker than those of the grass standing on them (2026-12-24).
+[branch] if (Dry > 0.02) { L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 0.0, 132.0, DryC, TurfR); }
+[branch] if (Dry < 0.98) { L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 1.0, 132.0, GreenC, TurfR); }
 // The turf darker than the bare earth, as standing blades shade one another: as scanned the two were equally bright, and no path
 // or worn patch showed past ten metres (2026-12-24).
 L.C = lerp(GreenC * float4(0.88, 0.9, 0.88, 1.0), DryC * float4(0.8, 0.84, 0.8, 1.0), Dry);
@@ -382,6 +384,8 @@ float Kerb = MainKerb.y;
 float U = Lane.x; float V = Lane.y;
 float Edge = -Verge.x;
 float Half = bMain ? 3.25 : 2.75;
+// Where a track takes over, the tarmac breaks up over its last 3 to 4 m, in tongues with gravel between them.
+Edge = min(Edge, MainKerb.z > 0.003 ? 5.0 * (1.0 - MainKerb.z) - 0.25 - 3.9 * smoothstep(0.38, 0.6, Macro.Sample(MacroSampler, P / 1500.0 + 0.27).r) : 9.0);
 
 // Cracks, stains and tyre polish, read at two places along the road so their 13 m repeat never shows.
 float2 WUV = float2(U / (2.0 * Half) + 0.5, V / 13.0);
@@ -432,6 +436,8 @@ float Dust = saturate(1.0 - (Edge + (M4 - 0.48) * 0.9) / 0.8);
 C = lerp(C, float3(0.2, 0.172, 0.118) * (0.7 + 0.6 * M4), Dust * lerp(0.42, 0.25, Kerb));
 C *= lerp(1.0, 0.74, Kerb * saturate(1.0 - Edge / 0.3));
 
+)") // In two pieces: the compiler takes no literal over 16 KB.
+			+ TEXT(R"(
 // Paint: edge lines and a broken centre line on the country road with a crossing at the shop's corner; on the side road a stop
 // line at its mouth, the lanes parted and an arrow both ways before it.
 float Line = 0.0;
@@ -492,6 +498,8 @@ N *= 1.0 - 0.8 * Metal;
 {
 	float4 GC; float4 GR;
 	L.Read(Colours, ColoursSampler, Relief, ReliefSampler, 3.0, 100.0, GC, GR);
+	// Where a track takes over, as brown with trodden earth as the ground it runs into: clean, its square end showed.
+	GC.rgb *= lerp(1.0, float3(0.7, 0.61, 0.49), smoothstep(0.0, 0.25, MainKerb.z));
 	float Gone = 0.62 * smoothstep(0.56, 0.68, Macro.Sample(MacroSampler, float2(V / 57.0, U > 0.0 ? 0.13 : 0.77)).r);
 	float Fray = saturate(1.0 - (Edge - Gone + (M4 - 0.48) * 0.8 + Grain * 0.3) / 0.32) * (1.0 - Kerb);
 	float A = saturate((Fray * 2.0 - 1.0 + (GC.a - 0.5) * 0.9) * 2.0 + 0.5) * saturate(Fray * 6.0);
@@ -505,9 +513,10 @@ return C;
 )");
 		const FPin Main = { Vertex.Expression, 1 };
 		const FPin Kerb = { Vertex.Expression, 4 };
+		const FPin Crumbling = { Vertex.Expression, 3 };
 		const FPin Out = Graph.Custom(*Code, {
 			{ TEXT("World"), Graph.WorldPosition() }, { TEXT("Eye"), Graph.CameraRelativePosition() }, { TEXT("VNormal"), Graph.VertexNormal() },
-			{ TEXT("Lane"), Graph.TexCoord(0) }, { TEXT("Verge"), Graph.TexCoord(1) }, { TEXT("MainKerb"), Graph.Append(Main, Kerb) },
+			{ TEXT("Lane"), Graph.TexCoord(0) }, { TEXT("Verge"), Graph.TexCoord(1) }, { TEXT("MainKerb"), Graph.Append(Graph.Append(Main, Kerb), Crumbling) },
 			{ TEXT("Asphalt"), TexturePin(Graph, Shared.Asphalt) }, { TEXT("AsphaltRelief"), TexturePin(Graph, Shared.AsphaltRelief) }, { TEXT("Wear"), TexturePin(Graph, Shared.RoadWear) },
 			{ TEXT("Colours"), TexturePin(Graph, Shared.Colours) }, { TEXT("Relief"), TexturePin(Graph, Shared.Relief) }, { TEXT("Macro"), TexturePin(Graph, Shared.Macro) } },
 			3, { { TEXT("OutNormal"), 3 }, { TEXT("OutRough"), 1 } });
@@ -552,6 +561,7 @@ return lerp(C, float3(0.105, 0.09, 0.062), D * 0.72);
 		const FName BlendName(TEXT("Blend"));
 		const FName ThinAtName(TEXT("ThinAt"));
 		const FName RootTintName(TEXT("RootTint"));
+		const FName TintName(TEXT("Tint"));
 
 		/**
 		 * How far from the camera (cm, at scale 1) the cards of the near level alone have shrunk into their clumps, and how
@@ -630,31 +640,44 @@ S = S * S * (3.0 - 2.0 * S) * Place.x;
 S *= OnlyNear > 0.5 ? saturate((ThinAt - FromEye / max(length(Upright), 0.01)) / (0.4 * ThinAt)) : 1.0;
 // Pressed down round the eye: a camera low among standing grain saw nothing but the stalk before it (2026-12-24).
 S *= lerp(0.3, 1.0, smoothstep(70.0, 200.0, FromEye));
+// A camera this low lies among the stalks, with a crawling player a step before it: those between the two lie flat.
+float2 Way = normalize(ResolvedView.ViewForward.xy + 0.00001);
+float Along = dot(Off.xy, Way);
+float Aside = abs(dot(Off.xy, float2(-Way.y, Way.x)));
+float Between = smoothstep(-60.0, 0.0, Along) * (1.0 - smoothstep(330.0, 430.0, Along)) * (1.0 - smoothstep(80.0, 150.0, Aside));
+S *= lerp(1.0, 0.22, Between * (1.0 - smoothstep(130.0, 175.0, -Off.z)));
 // A tile loaded in sight grows in over half a second (custom data 0; never set, it is grown).
 return Since > 0.5 ? S * saturate((Time - Since + 1.0) * 2.0) : S;
 )"), { { TEXT("FadeEnd"), Graph.ScalarParameter(FadeEndName, 4800.f) }, { TEXT("VanishFrom"), Graph.ScalarParameter(VanishFromName, 0.6f) }, { TEXT("Place"), Place }, { TEXT("Reach"), Reach },
 				{ TEXT("Since"), Since }, { TEXT("Time"), Graph.Time() }, { TEXT("OnlyNear"), FPin{ Vertex.Expression, 2 } }, { TEXT("ThinAt"), Graph.ScalarParameter(ThinAtName, 1.0e6f) },
-				{ TEXT("FromEye"), Graph.Distance(Graph.CameraPosition(), Root) }, { TEXT("Upright"), Graph.LocalToWorldVector(Graph.Color(FLinearColor(0.f, 0.f, 1.f))) } }, 1);
+				{ TEXT("FromEye"), Graph.Distance(Graph.CameraPosition(), Root) }, { TEXT("Off"), Graph.Sub(Root, Graph.CameraPosition()) }, { TEXT("Upright"), Graph.LocalToWorldVector(Graph.Color(FLinearColor(0.f, 0.f, 1.f))) } }, 1);
 			const FPin Sway = Graph.Wind(FPin{ Vertex.Expression, 4 }, 9.f, 1.9f, 3.f);
 			Graph.Output(Graph.Add(Graph.Mul(Sway, Size), Graph.Mul(Graph.Sub(Root, World), Graph.OneMinus(Size))), MP_WorldPositionOffset);
 			Graph.Output(Graph.Custom(TEXT("return float2(Place.y, Place.z * (0.8 + 0.4 * frac(Place.w * 5.3)));"), { { TEXT("Place"), Place } }, 2), MP_CustomizedUVs1);
 
 			const FPin Sheet = Graph.Texture(Shared.Grass, Graph.TexCoord(0));
+			// Near by read a size sharper than the screen asks: at its own size a blade two texels wide ran into the next one
+			// from two metres on, and a tuft was a soft dab (plant review, 2026-12-24). Eased off by 18 m, where it would sparkle.
+			UMaterialExpressionTextureSample* const Sheeted = CastChecked<UMaterialExpressionTextureSample>(Sheet.Expression);
+			Sheeted->MipValueMode = TMVM_MipBias;
+			const FPin Sharper = Graph.Custom(TEXT("return lerp(-1.2, -0.25, saturate((length(Eye) - 500.0) / 1300.0));"), { { TEXT("Eye"), Graph.CameraRelativePosition() } }, 1);
+			Sheeted->MipValue.Connect(Sharper.Output, Sharper.Expression);
 			// Tint: the greener turf's blades a little cooler and darker, the dry turf's as they were scanned; the feet of the
 			// blades in one another's shade.
 			// Blend draws the whole clump toward the turf's own mean colour, so short grass rises out of the ground instead of
 			// standing on it as dark spots; RootTint gives the feet the very colour of the ground they stand on, and the blades half of it.
 			const FPin Colour = Graph.Custom(TEXT(R"(
-float3 Blade = Sheet * lerp(float3(1.0, 1.2, 0.86), float3(1.42, 1.28, 1.06), Look.x) * lerp(0.62, 1.04, saturate(Up * 1.9));
+float3 Blade = Sheet * Tint * lerp(float3(1.0, 1.2, 0.86), float3(1.42, 1.28, 1.06), Look.x) * lerp(0.62, 1.04, saturate(Up * 1.9));
 float3 Turf = lerp(float3(0.099, 0.11, 0.028), float3(0.155, 0.126, 0.043), Look.x);
 float3 Grown = Turf * (dot(Sheet, float3(0.21, 0.72, 0.07)) / 0.1) * lerp(0.75, 1.15, saturate(Up * 1.5));
 Blade = lerp(Blade, Grown, 0.6 * RootTint);
-Blade = lerp(Blade, Turf * 0.92, RootTint * 0.85 * saturate(1.0 - Up * 2.2));
-// Blades within a few steps are seen one by one and keep their own colours.
+// Within a few steps blades are seen one by one: whatever hue the turf lends them, each keeps its own light and dark.
+float Each = lerp(pow(clamp(dot(Sheet, float3(0.21, 0.72, 0.07)) / 0.1, 0.35, 2.1), 1.25), 1.0, saturate((length(Eye) - 500.0) / 1400.0));
+Blade = lerp(Blade, Turf * 0.92 * lerp(1.0, Each, 0.8), RootTint * 0.85 * saturate(1.0 - Up * 2.2));
 float Far = Blend * lerp(0.42, 1.0, saturate((length(Eye) - 250.0) / 900.0));
-return lerp(Blade, Turf, Far * lerp(0.75, 0.3, saturate(Up * 1.4))) * lerp(Look.y, 0.5 + 0.5 * Look.y, Far);
+return lerp(Blade, Turf * Each, Far * lerp(0.75, 0.3, saturate(Up * 1.4))) * lerp(Look.y, 0.5 + 0.5 * Look.y, Far);
 )"), { { TEXT("Sheet"), Sheet }, { TEXT("Look"), Graph.TexCoord(1) }, { TEXT("Up"), FPin{ Vertex.Expression, 3 } }, { TEXT("Blend"), Graph.ScalarParameter(BlendName, 0.f) },
-					{ TEXT("RootTint"), Graph.ScalarParameter(RootTintName, 0.f) }, { TEXT("Eye"), Graph.CameraRelativePosition() } }, 3);
+					{ TEXT("RootTint"), Graph.ScalarParameter(RootTintName, 0.f) }, { TEXT("Tint"), Graph.Mask(Graph.ColorParameter(TintName, FLinearColor::White), true, true, true) }, { TEXT("Eye"), Graph.CameraRelativePosition() } }, 3);
 			Graph.Output(Colour, MP_BaseColor);
 			Graph.Output({ Sheet.Expression, 4 }, MP_OpacityMask);
 			// Lit as the ground it grows from, whichever way a card faces or leans: under a sun this low the cards turned away
@@ -665,7 +688,8 @@ return lerp(Blade, Turf, Far * lerp(0.75, 0.3, saturate(Up * 1.4))) * lerp(Look.
 			return Made.Add(IronveilMapArt::ArtRoot, IronveilMapMaterials::Finish(Material, Graph));
 		}
 
-		UMaterialInstanceConstant* GrassInstance(const FString& Package, std::initializer_list<TPair<FName, float>> Scalars, UTexture2D* Detail = nullptr, UTexture2D* Mix = nullptr)
+		UMaterialInstanceConstant* GrassInstance(const FString& Package, std::initializer_list<TPair<FName, float>> Scalars, UTexture2D* Detail = nullptr, UTexture2D* Mix = nullptr,
+			const FLinearColor& Tint = FLinearColor::White)
 		{
 			// The match's level and the lobby's lay the same cover: the looks are made for the first and used by both.
 			static TMap<FString, TWeakObjectPtr<UMaterialInstanceConstant>> Known;
@@ -684,6 +708,10 @@ return lerp(Blade, Turf, Far * lerp(0.75, 0.3, saturate(Up * 1.4))) * lerp(Look.
 			for (const TPair<FName, float>& Scalar : Scalars)
 			{
 				Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(Scalar.Key), Scalar.Value);
+			}
+			if (Tint != FLinearColor::White)
+			{
+				Instance->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(TintName), Tint);
 			}
 			if (Detail && Mix)
 			{
@@ -936,7 +964,11 @@ return lerp(Blade, Turf, Far * lerp(0.75, 0.3, saturate(Up * 1.4))) * lerp(Look.
 			}
 		}
 
-		/** What grows among the grass: a dock with its rosette flat on the ground, sprigs of clover and nettle, and last year's dead stalks. */
+		/**
+		 * What grows among the grass: docks, their leaves standing round one crown (a rosette lying in the turf, blades through it
+		 * and the turf's own colour on it, looked half transparent: gate 2, 2026-12-24), sprigs of clover and nettle, and last
+		 * year's dead stalks.
+		 */
 		void WeedPatch(FIronveilMeshBuilder& Mesh)
 		{
 			FRandomStream Random(4103);
@@ -951,10 +983,13 @@ return lerp(Blade, Turf, Far * lerp(0.75, 0.3, saturate(Up * 1.4))) * lerp(Look.
 				const float Yaw = Random.FRandRange(0.f, UE_TWO_PI);
 				if (Index % 3 == 0)
 				{
-					LyingCard(Mesh, SheetCell(ERow::Flat, Index % 2), Clump, Base + FVector3f(0.f, 0.f, 5.f), Yaw, Random.FRandRange(0.55f, 0.8f), 5.f, 0.6f);
-					for (int32 Leaf = 0; Leaf < 3; ++Leaf)
+					for (int32 Leaf = 0; Leaf < 5; ++Leaf)
 					{
-						StandingCard(Mesh, SheetCell(ERow::Low, Random.RandRange(2, 3)), Clump, Base, Yaw + Leaf * 2.1f, Random.FRandRange(0.8f, 1.15f), Random.FRandRange(18.f, 38.f), 12.f, 1);
+						const float Turn = Yaw + Leaf * 1.2566f + Random.FRandRange(-0.25f, 0.25f);
+						// The outer ones fallen open, the inner ones up.
+						const bool bOuter = Leaf % 2 == 0;
+						StandingCard(Mesh, SheetCell(ERow::Low, 2 + Leaf % 2), Clump, Base + FVector3f(FMath::Cos(Turn), FMath::Sin(Turn), 0.f) * 2.5f, Turn, Random.FRandRange(0.9f, 1.2f), bOuter ? Random.FRandRange(36.f, 52.f) : Random.FRandRange(8.f, 22.f),
+							10.f, 1);
 					}
 				}
 				else if (Index % 3 == 1)
@@ -1124,6 +1159,74 @@ UStaticMesh* IronveilMapGround::BuildWheat()
 	return SavePlant(TEXT("SM_SL_Wheat"), Near, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Wheat"), { { FadeEndName, 31800.f }, { VanishFromName, 0.94f }, { FromCameraName, 1.f } }), &Far, 0.08f, &Farthest, ScreenSizeAt(Near, 6000.f));
 }
 
+UStaticMesh* IronveilMapGround::BuildGreens()
+{
+	using namespace IronveilMapGroundDetail;
+	FRandomStream Random(4110);
+	FIronveilMeshBuilder Near;
+	FIronveilMeshBuilder Far;
+	FIronveilMeshBuilder Farthest;
+	FTuft Clump;
+	Clump.Root = FVector2f::ZeroVector;
+	Clump.Random = 0.4f;
+	Clump.Sway = 0.25f;
+	// Two rings of leaves round the crown, the outer fallen open and the inner standing.
+	for (int32 Leaf = 0; Leaf < 7; ++Leaf)
+	{
+		const bool bOuter = Leaf < 4;
+		const float Turn = (bOuter ? Leaf * UE_HALF_PI : 0.6f + (Leaf - 4) * 2.0944f) + Random.FRandRange(-0.2f, 0.2f);
+		const FVector3f Base(FMath::Cos(Turn) * 3.f, FMath::Sin(Turn) * 3.f, 0.f);
+		const float Scale = bOuter ? Random.FRandRange(1.35f, 1.6f) : Random.FRandRange(1.45f, 1.75f);
+		const float Lean = bOuter ? Random.FRandRange(38.f, 54.f) : Random.FRandRange(6.f, 20.f);
+		const FCell Cell = SheetCell(ERow::Low, Leaf % 3 == 1 ? 3 : 2);
+		StandingCard(Near, Cell, Clump, Base, Turn, Scale, Lean, 14.f, bOuter ? 2 : 1);
+		if (Leaf % 2 == 0)
+		{
+			StandingCard(Far, Cell, Clump, Base, Turn, Scale, Lean, 14.f, 1, 1.2f);
+		}
+		if (Leaf == 4 || Leaf == 5)
+		{
+			StandingCard(Farthest, Cell, Clump, FVector3f::ZeroVector, Turn, Scale, 12.f, 0.f, 1, 1.35f);
+		}
+	}
+	return SavePlant(TEXT("SM_SL_Greens"), Near, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Greens"), { { FadeEndName, 10800.f }, { VanishFromName, 0.8f }, { FromCameraName, 1.f } }, nullptr, nullptr, FLinearColor(0.72f, 1.3f, 0.86f)),
+		&Far, ScreenSizeAt(Near, 1200.f), &Farthest, ScreenSizeAt(Near, 3500.f));
+}
+
+UStaticMesh* IronveilMapGround::BuildReeds()
+{
+	using namespace IronveilMapGroundDetail;
+	FRandomStream Random(4111);
+	FIronveilMeshBuilder Near;
+	FIronveilMeshBuilder Far;
+	FIronveilMeshBuilder Farthest;
+	FTuft Clump;
+	Clump.Root = FVector2f::ZeroVector;
+	Clump.Random = 0.4f;
+	Clump.Sway = 1.f;
+	// Seed heads over dead stalks: 1.1 to 1.45 m, thinner and taller than the wheat.
+	const FCell Cells[] = { SheetCell(ERow::Tall, 6), SheetCell(ERow::Crop, 4), SheetCell(ERow::Tall, 5), SheetCell(ERow::Tall, 7), SheetCell(ERow::Crop, 5) };
+	for (int32 Card = 0; Card < 5; ++Card)
+	{
+		const float Out = Card * 2.39996f + Random.FRandRange(-0.3f, 0.3f);
+		const FVector3f Base(FMath::Cos(Out) * 13.f, FMath::Sin(Out) * 13.f, 0.f);
+		const float Scale = Random.FRandRange(1.3f, 1.62f);
+		const float Lean = Random.FRandRange(1.f, 8.f);
+		const float Curve = Random.FRandRange(6.f, 16.f);
+		StandingCard(Near, Cells[Card], Clump, Base, Out, Scale, Lean, Curve, 2, 0.95f);
+		if (Card == 0 || Card == 2)
+		{
+			StandingCard(Far, Cells[Card], Clump, Base * 0.5f, Out, Scale, Lean, Curve, 1, 1.35f);
+		}
+		if (Card == 0)
+		{
+			StandingCard(Farthest, Cells[Card], Clump, FVector3f::ZeroVector, Out + 0.8f, Scale, Lean, Curve, 1, 1.9f);
+		}
+	}
+	return SavePlant(TEXT("SM_SL_Reeds"), Near, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Reeds"), { { FadeEndName, 31800.f }, { VanishFromName, 0.94f }, { FromCameraName, 1.f } }, nullptr, nullptr, FLinearColor(1.16f, 0.98f, 0.8f)),
+		&Far, ScreenSizeAt(Near, 1600.f), &Farthest, ScreenSizeAt(Near, 5500.f));
+}
+
 UStaticMesh* IronveilMapGround::BuildStubble()
 {
 	using namespace IronveilMapGroundDetail;
@@ -1154,81 +1257,6 @@ UStaticMesh* IronveilMapGround::BuildStubble()
 	}
 	return SavePlant(TEXT("SM_SL_Stubble"), Mesh, GrassInstance(IronveilMapArt::ArtRoot / TEXT("MI_SL_Stubble"), { { FadeEndName, 3600.f }, { VanishFromName, 0.45f }, { FromCameraName, 1.f }, { ThinAtName, RoughThinAt } }), &Far,
 		ScreenSizeAt(Mesh, RoughThinAt * LevelAfter));
-}
-
-UStaticMesh* IronveilMapGround::BuildRoots(const TCHAR* Bark, float TrunkRadius, int32 Seed)
-{
-	using namespace IronveilMapGroundDetail;
-	FRandomStream Random(Seed);
-	const FLinearColor BarkTint(0.33f, 0.285f, 0.235f);
-	const FLinearColor MossTint(0.34f, 0.4f, 0.13f);
-	FIronveilMeshBuilder Near;
-	FIronveilMeshBuilder Far;
-	// One root over the ground: from Start, heading Yaw, Length cm long, Thick cm in radius where it begins and Rise cm of
-	// its middle over the ground there, gone into the earth by its end. Returns the point at Fork of its length.
-	auto Root = [&](const FVector2f& Start, float Yaw, float Length, float Thick, float Rise, float Fork)
-	{
-		const float Swing = Random.FRandRange(0.12f, 0.3f) * (Random.FRand() < 0.5f ? -1.f : 1.f);
-		const float Phase = Random.FRandRange(0.f, UE_TWO_PI);
-		auto PointAt = [&](float T)
-		{
-			const float Turned = Yaw + Swing * FMath::Sin(T * 4.4f + Phase) * T;
-			const FVector2f Flat = Start + FVector2f(FMath::Cos(Turned), FMath::Sin(Turned)) * Length * T;
-			const float Hump = 1.6f * FMath::Sin(T * 9.f + Phase * 1.7f) * (1.f - T);
-			// Half buried from a hand past the trunk on: standing clear of the floor they looked like claws.
-			return FVector3f(Flat.X, Flat.Y, Rise * FMath::Pow(1.f - T, 2.6f) + Hump - 0.35f * Thick * FMath::SmoothStep(0.f, 0.4f, T) - 7.f * FMath::SmoothStep(0.6f, 1.f, T));
-		};
-		auto Lay = [&](FIronveilMeshBuilder& Mesh, int32 Rings, int32 Sides)
-		{
-			int32 Before = INDEX_NONE;
-			for (int32 Ring = 0; Ring <= Rings; ++Ring)
-			{
-				const float T = static_cast<float>(Ring) / Rings;
-				const FVector3f Middle = PointAt(T);
-				const FVector3f Along = (PointAt(FMath::Min(T + 0.05f, 1.f)) - PointAt(FMath::Max(T - 0.05f, 0.f))).GetSafeNormal();
-				const FVector3f Side = FVector3f::CrossProduct(FVector3f::UpVector, Along).GetSafeNormal();
-				const FVector3f Over = FVector3f::CrossProduct(Along, Side);
-				const float Radius = FMath::Lerp(Thick, 0.28f * Thick, FMath::Pow(T, 0.75f)) * (1.f + 0.12f * FMath::Sin(T * 13.f + Phase));
-				int32 First = INDEX_NONE;
-				for (int32 Step = 0; Step <= Sides; ++Step)
-				{
-					// The lower third is in the ground and never seen.
-					const float Round = FMath::DegreesToRadians(FMath::Lerp(-35.f, 215.f, static_cast<float>(Step) / Sides));
-					const FVector3f Out = Side * FMath::Cos(Round) + Over * FMath::Sin(Round);
-					const float Top = FMath::Max(Out.Z, 0.f);
-					const float Mossy = FMath::SmoothStep(0.35f, 0.75f, Top * (0.45f + 0.75f * static_cast<float>(Noise(FVector2D(T * 5.0 + Phase, Yaw * 3.0), 611))));
-					const FLinearColor Tint = FMath::Lerp(BarkTint, MossTint, 0.8f * Mossy) * (0.45f + 0.55f * FMath::Max(0.35f, Top));
-					const int32 Vertex = Mesh.AddVertex(Middle + Out * Radius, Out, FLinearColor(Tint.R, Tint.G, Tint.B, 0.f), FVector2f(0.5f * Step / Sides, T * Length / 60.f));
-					Mesh.SetTangent(Vertex, FVector3f::CrossProduct(Along, Out).GetSafeNormal());
-					First = Step == 0 ? Vertex : First;
-				}
-				for (int32 Step = 0; Before != INDEX_NONE && Step < Sides; ++Step)
-				{
-					const float Round = FMath::DegreesToRadians(FMath::Lerp(-35.f, 215.f, (Step + 0.5f) / Sides));
-					Mesh.AddQuad(0, Before + Step, Before + Step + 1, First + Step + 1, First + Step, Side * FMath::Cos(Round) + Over * FMath::Sin(Round));
-				}
-				Before = First;
-			}
-		};
-		Lay(Near, FMath::Max(3, FMath::RoundToInt(Length / 30.f)), 4);
-		Lay(Far, 3, 2);
-		const FVector3f Split = PointAt(Fork);
-		return FVector2f(Split.X, Split.Y);
-	};
-	const int32 Count = Random.RandRange(5, 7);
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const float Yaw = (Index + Random.FRandRange(-0.32f, 0.32f)) * UE_TWO_PI / Count;
-		const float Length = TrunkRadius * Random.FRandRange(3.2f, 6.4f);
-		const float Thick = TrunkRadius * Random.FRandRange(0.13f, 0.21f);
-		const FVector2f Split = Root(FVector2f(FMath::Cos(Yaw), FMath::Sin(Yaw)) * TrunkRadius * 0.55f, Yaw, Length, Thick, TrunkRadius * Random.FRandRange(0.1f, 0.2f), 0.42f);
-		if (Random.FRand() < 0.6f)
-		{
-			Root(Split, Yaw + Random.FRandRange(0.45f, 0.8f) * (Random.FRand() < 0.5f ? -1.f : 1.f), Length * 0.5f, Thick * 0.55f, TrunkRadius * 0.05f, 0.5f);
-		}
-	}
-	UMaterialInterface* const Material = LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("%s/MI_BD_Bark_%s.MI_BD_Bark_%s"), *IronveilMapArt::ArtRoot, Bark, Bark));
-	return SavePlant(*FString::Printf(TEXT("SM_SL_Roots_%s"), Bark), Near, Material, &Far, 0.12f);
 }
 
 void IronveilMapGround::BakeCover(const FIronveilMapKit& Kit, const TArray<UStaticMesh*>& Meshes, AIronveilGroundCover& Cover)
@@ -1311,11 +1339,11 @@ void IronveilMapGround::BakeCover(const FIronveilMapKit& Kit, const TArray<UStat
 	};
 	// Two kinds of short grass, about 30 clumps a square metre on a good lawn: one in drifts a few metres across with gaps
 	// between them, one low and spreading through both. The rough grass makes the stands of the open land, 13 tufts a square
-	// metre and 15 to 25 cm high, and the long grass only stands out of them here and there: knee high ground hides no one.
+	// metre and 15 to 25 cm high, and the long grass stands out of them in drifts, knee high, which hides no one.
 	const FSpec Specs[] = {
 		{ TEXT("ShortA"), 0, 1.8f, 0.75f, 1.3f, 2500.f, 2000.f, 1.2f, 1.f, true, ShortThinAt },
-		{ TEXT("Tall"), 1, 0.35f, 0.6f, 1.05f, 5000.f, 2400.f, 1.2f, 0.9f, false, TallThinAt },
-		{ TEXT("Weeds"), 2, 0.4f, 0.8f, 1.3f, 2400.f, 2400.f, 1.f, 0.75f, true, ShortThinAt },
+		{ TEXT("Tall"), 1, 0.8f, 0.55f, 0.95f, 5000.f, 2400.f, 1.2f, 0.9f, false, TallThinAt },
+		{ TEXT("Weeds"), 2, 0.34f, 0.85f, 1.3f, 2800.f, 2400.f, 1.f, 0.75f, true, ShortThinAt },
 		{ TEXT("Leaves"), 3, 1.1f, 0.7f, 1.2f, 1800.f, 1800.f, 0.f, 0.f, true, ShortThinAt },
 		{ TEXT("ShortB"), 0, 1.9f, 0.7f, 1.25f, 2500.f, 2000.f, 0.f, 1.f, true, ShortThinAt },
 		{ TEXT("Rough"), 1, 2.3f, 0.75f, 1.2f, 2800.f, 2000.f, 0.4f, 1.f, true, RoughThinAt },
@@ -1328,7 +1356,7 @@ void IronveilMapGround::BakeCover(const FIronveilMapKit& Kit, const TArray<UStat
 		FIronveilGroundCoverKind& Kind = Cover.Kinds.AddDefaulted_GetRef();
 		Kind.Mesh = Meshes[Index];
 		Kind.Look = GrassInstance(FString::Printf(TEXT("/Game/Maps/Slice/MI_Brackenford_Grass%s"), Spec.Name),
-			{ { FromCameraName, 0.f }, { FadeEndName, Spec.Distance }, { VanishFromName, 0.6f }, { BareKillName, Spec.BareKill }, { BlendName, Spec.Channel == 0 ? 1.f : 0.f }, { RootTintName, Spec.Channel == 3 ? 0.f : (Spec.Channel == 1 ? 0.75f : 1.f) }, { ThinAtName, Spec.ThinAt }, { FName(IronveilMapArt::TerrainDetailOriginX), static_cast<float>(Origin.X) },
+			{ { FromCameraName, 0.f }, { FadeEndName, Spec.Distance }, { VanishFromName, 0.6f }, { BareKillName, Spec.BareKill }, { BlendName, Spec.Channel == 0 ? 1.f : 0.f }, { RootTintName, Spec.Channel == 3 ? 0.f : (Spec.Channel == 1 ? 0.75f : (Spec.Channel == 2 ? 0.12f : 1.f)) }, { ThinAtName, Spec.ThinAt }, { FName(IronveilMapArt::TerrainDetailOriginX), static_cast<float>(Origin.X) },
 				{ FName(IronveilMapArt::TerrainDetailOriginY), static_cast<float>(Origin.Y) }, { FName(IronveilMapArt::TerrainDetailSize), static_cast<float>(Playable.GetSize().GetMax() * 100.0) } }, Detail, Mix);
 		Kind.Density = Spec.Density;
 		Kind.MinScale = Spec.MinScale;

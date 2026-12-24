@@ -849,33 +849,12 @@ namespace IronveilMapBarriersDetail
 	}
 
 	/**
-	 * What a pole carries: a collar of trodden earth round its foot (section 3), the crossarm's two steel braces (section
-	 * 2), three porcelain insulators (section 1). Close to: iron steps from over a player's reach, a number plate and a
-	 * warning plate, the earth wire in its guard. With bTransformer, a steel transformer drum on two brackets below the arm.
+	 * What a pole carries: the crossarm's two steel braces (section 2), three porcelain insulators (section 1). Close to:
+	 * iron steps from over a player's reach, a number plate and a warning plate (section 3), the earth wire in its guard. With bTransformer, a steel transformer drum on two brackets below the arm.
 	 */
 	void BuildPoleIron(FIronveilMeshBuilder& Mesh, bool bNear, bool bTransformer)
 	{
 		const int32 Sides = bNear ? 10 : 5;
-		{
-			// Earth heaped and trodden round it, uneven.
-			const int32 Around = bNear ? 14 : 6;
-			for (int32 Side = 0; Side < Around; ++Side)
-			{
-				auto Rim = [&](int32 Index, float Out, float Z)
-				{
-					const float Angle = 2.f * PI * (Index % Around) / Around;
-					const float Reach = Out * (1.f + 0.24f * FMath::Sin(Angle * 3.f + 1.f) + 0.12f * FMath::Sin(Angle * 5.f));
-					return FVector3f(FMath::Cos(Angle) * Reach, FMath::Sin(Angle) * Reach, Z);
-				};
-				const FVector3f A = Rim(Side, 46.f, -5.f);
-				const FVector3f B = Rim(Side + 1, 46.f, -5.f);
-				const FVector3f C = Rim(Side + 1, 16.f, 7.f);
-				const FVector3f D = Rim(Side, 16.f, 7.f);
-				const FVector3f Normal = (FVector3f(A.X + B.X, A.Y + B.Y, 0.f).GetSafeNormal() * 0.4f + FVector3f::UpVector).GetSafeNormal();
-				Quad(Mesh, 3, A, B, C, D, Normal, Seen(0.9f));
-				Quad(Mesh, 3, D, C, FVector3f(0.f, 0.f, 8.f), FVector3f(0.f, 0.f, 8.f), FVector3f::UpVector, Seen(0.7f));
-			}
-		}
 		if (bNear)
 		{
 			for (int32 Step = 0; Step < 13; ++Step)
@@ -895,7 +874,7 @@ namespace IronveilMapBarriersDetail
 				{
 					Box(Mesh, 2, FVector3f(-4.6f + Mark * 3.4f, Way * (Out + 1.3f) - 0.3f, 190.f), FVector3f(-2.6f + Mark * 3.4f, Way * (Out + 1.3f) + 0.3f, 200.f), 0.18f);
 				}
-				Box(Mesh, 4, FVector3f(-9.f, Way * (Out + 0.7f) - 0.4f, 160.f), FVector3f(9.f, Way * (Out + 0.7f) + 0.4f, 180.f), 0.95f);
+				Box(Mesh, 3, FVector3f(-9.f, Way * (Out + 0.7f) - 0.4f, 160.f), FVector3f(9.f, Way * (Out + 0.7f) + 0.4f, 180.f), 0.95f);
 				Box(Mesh, 2, FVector3f(-1.2f, Way * (Out + 1.3f) - 0.3f, 166.f), FVector3f(1.2f, Way * (Out + 1.3f) + 0.3f, 176.f), 0.16f);
 				Box(Mesh, 2, FVector3f(-6.f, Way * (Out + 1.3f) - 0.3f, 162.6f), FVector3f(6.f, Way * (Out + 1.3f) + 0.3f, 164.f), 0.16f);
 			}
@@ -1285,7 +1264,7 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 	constexpr float Link = ChainLinkLength * 0.5f;
 	constexpr float Barrier = JerseyBarrierLength * 0.5f;
 	const TArray<UMaterialInterface*> PoleLooks = { IronveilMapWallArt::Fitted(Out, EMapSurface::WoodDark), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal),
-		Out.Surface(EMapSurface::Earth), Out.Surface(EMapSurface::CraneYellow) };
+		Out.Surface(EMapSurface::CraneYellow) };
 	const FBarrierMesh Meshes[] = {
 		{ EMapMesh::FenceBoard, TEXT("SM_BD_FenceBoard"), BuildBoardFence, { Out.Surface(EMapSurface::BoardGrey) }, 0.12f, EIronveilMeshCollision::Simple,
 		  { FBox3f(FVector3f(-Board, -1.2f, 0.f), FVector3f(Board, 10.2f, BoardFenceHeight)) } },

@@ -105,6 +105,8 @@ namespace IronveilMapWallArt
 	 * What stands behind shows through.
 	 */
 	UMaterialInterface* Pane();
+	/** The same for a splinter of one: hardly there but for its glint. As a pane it stood white against a dark room (gate 2, 2026-12-24). */
+	UMaterialInterface* Shard();
 
 	/**
 	 * A vertex's colour for M_BD_Wall: its tone, how open it lies (0 a groove's bottom), how much of the run-off from its

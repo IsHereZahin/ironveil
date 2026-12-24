@@ -1019,7 +1019,7 @@ namespace IronveilMapScansDetail
 		TArray<FPaintOut> PaintOuts;
 		/** The reduced pieces' normal map baked from the full ones; only where no two parts share a place on the texture. */
 		bool bBake = false;
-		/** One of our own (Tools/BuildVehicles.py, VehicleModels.py), not a download. */
+		/** One of our own (Tools/BuildVehicles.py, VehicleModels.py, ChurnModel.py), not a download. */
 		bool bMade = false;
 
 		FString Source() const { return (bMade ? MadeFolder() : SourceFolder()) / Folder; }
@@ -1174,6 +1174,11 @@ namespace IronveilMapScansDetail
 			Wheels.Pieces.Add({ EMapScan::Wheel, TEXT("Wheel"), {}, { 1900, 850, 300, 100 }, EStand::Mounted });
 			Wheels.Pieces.Add({ EMapScan::Rim, TEXT("Rim"), { TEXT("wheel_rim") }, { 1600, 800, 260, 80 }, EStand::Mounted });
 			Out.Add(MoveTemp(Wheels));
+			// Solid where it is placed: a row of them is one box.
+			FModel Churns{ TEXT("churn"), TEXT("Churn"), FString(), 1024, Plain, {}, {}, false, true };
+			Churns.Pieces.Add({ EMapScan::Churn, TEXT("Churn"), { TEXT("can"), TEXT("lid") }, { 900, 320, 90 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::None });
+			Churns.Pieces.Add({ EMapScan::ChurnOpen, TEXT("ChurnOpen"), { TEXT("can"), TEXT("mouth"), TEXT("lid_off") }, { 1040, 380, 110 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::None });
+			Out.Add(MoveTemp(Churns));
 			FModel Yard{ TEXT("yard"), TEXT("Yard"), FString(), 2048, Plain, {}, {}, false, true };
 			Yard.Pieces.Add({ EMapScan::Cordwood, TEXT("Cordwood"), { TEXT("cordwood") }, { 1200, 620, 260 }, EStand::Mounted });
 			Yard.Pieces.Add({ EMapScan::Firewood, TEXT("Firewood"), { TEXT("firewood") }, { 1200, 560, 200 }, EStand::Mounted });
@@ -1526,12 +1531,15 @@ namespace IronveilMapScansDetail
 		// Bracken as it goes over in October, frond by frond: a last olive, gold, straw, russet, dead brown. Any paler and
 		// the plants on a sunlit wood floor looked like white birds from 15 m off (round 14).
 		const FLinearColor Olive(0.62f, 0.6f, 0.22f);
+		// The last still green, dulled: by the scan's own green they stood out of the brown floor as the one vivid thing on it.
+		const FLinearColor Dull(0.42f, 0.47f, 0.2f);
 		const FLinearColor Gold(0.95f, 0.62f, 0.2f);
 		const FLinearColor Straw(0.74f, 0.49f, 0.21f);
 		const FLinearColor Russet(0.78f, 0.36f, 0.14f);
 		const FLinearColor Brown(0.52f, 0.31f, 0.17f);
 		Out.Add({ TEXT("fern_02"), TEXT("Fern"), 1024, Green,
-			{ { EMapScan::FernA, TEXT("FernA"), { { TEXT("_b"), FVector2f::ZeroVector, 0.f, 1.3f }, { TEXT("_d"), FVector2f(6.f, -4.f), 65.f, 1.15f } }, FLinearColor(0.7f, 0.76f, 0.6f), 11.f },
+			{ { EMapScan::FernA, TEXT("FernA"), { { TEXT("_b"), FVector2f::ZeroVector, 0.f, 1.3f }, { TEXT("_d"), FVector2f(6.f, -4.f), 65.f, 1.15f } }, FLinearColor::White, 11.f, 120, 0.25f,
+					{ Dull, Olive, Dull, Olive } },
 				{ EMapScan::FernB, TEXT("FernB"), { { TEXT("_c"), FVector2f(-14.f, 0.f), 40.f, 1.25f }, { TEXT("_b"), FVector2f(44.f, 26.f), 200.f, 1.f } }, FLinearColor::White, 11.f, 120, 0.25f,
 					{ Gold, Gold, Straw, Olive, Russet } },
 				{ EMapScan::FernBronze, TEXT("FernBronze"), { { TEXT("_c"), FVector2f::ZeroVector, 120.f, 1.3f }, { TEXT("_d"), FVector2f(-5.f, 5.f), 10.f, 1.2f } }, FLinearColor::White, 11.f, 120, 0.25f,

@@ -107,22 +107,35 @@ namespace IronveilMapTreesDetail
 		const FPin BackShade = Graph.Lerp(Graph.Scalar(0.8f), Graph.Scalar(1.f), Graph.Add(Graph.Mul(Graph.TwoSidedSign(), Graph.Scalar(0.5f)), Graph.Scalar(0.5f)));
 		// Bleached, a green fern's sheet (some 0.09 linear) is lifted to where a dry leaf lies.
 		const FPin Sheet = bTurned ? Graph.Dot(Leaves, Graph.Color(FLinearColor(0.45f, 1.5f, 0.15f))) : Leaves;
-		const FPin Albedo = Graph.Mul(Graph.Mul(Graph.Mul(Sheet, Tint), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		const FPin Near = Graph.Mul(Graph.Mul(Graph.Mul(Sheet, Tint), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		const FPin Albedo = bBroad ? Graph.DeeperWithDistance(Near) : Near;
 		Graph.Output(Graph.Mul(Albedo, BackShade), MP_BaseColor);
 		// Sunlight through the leaves, a little warmer than their colour: the shaded side of a crown glows instead of
 		// going black (the two-sided foliage model, supported on phones too).
 		const FLinearColor Through = bBroad || bTurned ? FLinearColor(1.f, 0.9f, 0.45f) : (DefaultNormal ? FLinearColor(0.62f, 0.56f, 0.3f) : FLinearColor(0.5f, 0.6f, 0.3f));
-		Graph.Output(Graph.Mul(Albedo, Graph.Color(Through)), MP_SubsurfaceColor);
+		const FPin Glow = Graph.Mul(Albedo, Graph.Color(Through));
+		Graph.Output(Glow, MP_SubsurfaceColor);
+		if (bBroad)
+		{
+			// On the PC a shadow leaves a share of the sun (SunShadowAmount), and more through a thin crown; the phone's
+			// renderer knows neither, one hard shadow takes the light on a leaf and the light through it. In their own shade
+			// the shrubs had only the sky left and stood almost black (emulator, 2026-12-24). There their leaves get back about
+			// half of what the sky gives them (at nearly all of it a maple's crown went flat), and a third of that far off, where
+			// the crowns are meant to be deep.
+			Graph.Output(Graph.Custom(TEXT("\n#if SHADING_PATH_MOBILE\nreturn Leaf * lerp(0.28, 0.1, smoothstep(4000.0, 11000.0, length(Ray)));\n#else\nreturn float3(0.0, 0.0, 0.0);\n#endif\n"),
+				{ { TEXT("Leaf"), Glow }, { TEXT("Ray"), Graph.CameraRelativePosition() } }, 3), MP_EmissiveColor);
+		}
 		// The leaf's own normal on both its faces (see BothSidesNormal), over the crown's in the vertices.
 		Graph.Output(DefaultNormal ? Graph.Mul({ Graph.TextureParameter(TEXT("LeavesNormal"), DefaultNormal, Graph.TexCoord(0), true).Expression, 0 }, Graph.TwoSidedSign())
 			: Graph.BothSidesNormal(), MP_Normal);
 		// A card turned within a few degrees of edge-on to the eye fades out: its leaves were smeared along it into one
 		// long streak. Its shadow stays whole, or it would come and go as the player moves. A bent branchlet goes sooner,
-		// since only the part of it that is edge-on goes. Leaves within two metres of the eye thin away too: in a thicket they
+		// since only the part of it that is edge-on goes, and near by sooner still, where its streaks can be seen: from some
+		// 45 m off it only keeps the crown full. Leaves within two metres of the eye thin away too: in a thicket they
 		// stood between the camera and the player.
 		const FPin FromCamera = Graph.CameraRelativePosition();
-		const FPin EdgeOn = Graph.Custom(TEXT("float Away = length(Ray); return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, Ray / Away)) - From) * 5.5) * saturate((Away - 110.0) / 230.0);"),
-			{ { TEXT("Facing"), Graph.FaceNormal(FromCamera) }, { TEXT("Ray"), FromCamera }, { TEXT("From"), Graph.Scalar(bBroad ? 0.15f : 0.07f) } }, 1);
+		const FPin EdgeOn = Graph.Custom(TEXT("float Away = length(Ray); return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, Ray / Away)) - lerp(From, min(From, 0.15), saturate((Away - 2000.0) / 2500.0))) * 5.5) * saturate((Away - 110.0) / 230.0);"),
+			{ { TEXT("Facing"), Graph.FaceNormal(FromCamera) }, { TEXT("Ray"), FromCamera }, { TEXT("From"), Graph.Scalar(bBroad ? 0.3f : 0.07f) } }, 1);
 		Graph.Output(Graph.Mul({ Leaves.Expression, 4 }, EdgeOn), MP_OpacityMask);
 		// Matte, with no specular at all: looking toward the sun, cards seen edge-on mirrored it and washed whole
 		// patches of a crown out to a milky white (any specular leaves a glancing-angle highlight); the gloss is
@@ -3250,7 +3263,7 @@ namespace IronveilMapTreesDetail
 		const TArray<float> BroadleafLODs = { 1.f, 0.5f, 0.2f, 0.09f };
 
 		// The broadleaved trees and the shrubs (IronveilMapBroadleaves), each species in more than one shape: oaks, maples (one
-		// gone deep red), birches, small thorn trees and old ashes; three shrubs, in olive and in rust.
+		// gone deep red), birches, small thorn trees and old ashes; three shrubs, in olive and in rust, a bare bush and a bramble.
 		{
 			using IronveilMapBroadleaves::EDesign;
 			const TPair<EDesign, EMapMesh> Designs[] = { { EDesign::OakA, EMapMesh::TreeRain }, { EDesign::OakB, EMapMesh::TreeRain2 }, { EDesign::OakGreat, EMapMesh::Banyan },
@@ -3258,7 +3271,7 @@ namespace IronveilMapTreesDetail
 				{ EDesign::BirchA, EMapMesh::TreeBroad3 }, { EDesign::BirchB, EMapMesh::Birch2 }, { EDesign::ThornA, EMapMesh::TreeColumn2 }, { EDesign::ThornB, EMapMesh::Thorn2 },
 				{ EDesign::AshA, EMapMesh::TreeBroad5 }, { EDesign::AshB, EMapMesh::OldAsh2 }, { EDesign::Mound, EMapMesh::Bush }, { EDesign::Vase, EMapMesh::Bush2 },
 				{ EDesign::Bramble, EMapMesh::Bramble }, { EDesign::MoundRust, EMapMesh::MoundRust }, { EDesign::VaseRust, EMapMesh::VaseRust },
-				{ EDesign::BrambleRust, EMapMesh::BrambleRust } };
+				{ EDesign::BrambleRust, EMapMesh::BrambleRust }, { EDesign::BareBush, EMapMesh::BareBush }, { EDesign::LowBramble, EMapMesh::LowBramble } };
 			static_assert(UE_ARRAY_COUNT(Designs) == static_cast<int32>(EDesign::Count), "a kind for every design");
 			// Shrubs shrink fast on screen; from their third LOD on they cast no shadow of their own.
 			const TArray<float> UndergrowthLODs = { 1.f, 0.24f, 0.08f, 0.03f };
