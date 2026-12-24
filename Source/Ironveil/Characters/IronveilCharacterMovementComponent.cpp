@@ -5,6 +5,7 @@
 #include "Characters/IronveilMovementTuning.h"
 #include "Components/CapsuleComponent.h"
 #include "Core/IronveilLog.h"
+#include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "World/IronveilMapInfo.h"
@@ -230,9 +231,11 @@ bool UIronveilCharacterMovementComponent::IsWading() const
 
 void UIronveilCharacterMovementComponent::UpdateCharacterStateBeforeMovement(float DeltaSeconds)
 {
-	// Knocked down stays down: every move (the owner's and the server's replay) lies the body down again.
+	// Knocked down stays down: every move (the owner's and the server's replay) lies the body down again. Lying is a
+	// kind of crouch (IsProne), so that has to be wanted as well.
 	if (const AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner); Owner && Owner->IsKnockedDown())
 	{
+		bWantsToCrouch = true;
 		bWantsToProne = true;
 	}
 	// Nobody lies down in waist-deep water: wading in gets the character up onto the knees. Both the owner and the

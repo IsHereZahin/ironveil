@@ -143,8 +143,15 @@ public:
 	void PlayDrawSound() const;
 	void PlayHolsterSound() const;
 
-	/** Hidden from the player controlling the owner while they look through the scope; shown in every other view. */
-	void ApplyViewpoint(bool bFirstPerson);
+	/** Hidden from the player controlling the owner while they look through a scope's lens; shown in every other view. */
+	void ApplyViewpoint(bool bHiddenFromOwner);
+	/**
+	 * Where the sight in use is on the body that holds this weapon, in that body's component space: X along the barrel,
+	 * Z up. False unless the weapon is in the hand.
+	 */
+	bool GetSightOnBody(const USkeletalMeshComponent& Body, FTransform& OutSight) const;
+	/** An optic is mounted: its window shows a dot. Without one the aim goes over the weapon's own iron sights. */
+	bool HasMountedSight() const { return bSightMounted; }
 
 	/** Called on the controlling machine. A remote client predicts locally and sends Server RPCs. */
 	void StartFire();
@@ -328,6 +335,9 @@ private:
 
 	/** The muzzle in WeaponMesh's space: the far end of the model's long axis from the grip. */
 	FVector LocalMuzzle = FVector(25.f, 0.f, 0.f);
+	/** What the eye looks over or through, in WeaponMesh's space: the mounted sight's window, or the iron sights' line. */
+	FVector LocalSight = FVector::ZeroVector;
+	bool bSightMounted = false;
 	/** The muzzle flash's resting orientation in WeaponMesh's space (its Y along the barrel); each shot spins it about the barrel. */
 	FQuat MuzzleFlashRest = FQuat::Identity;
 

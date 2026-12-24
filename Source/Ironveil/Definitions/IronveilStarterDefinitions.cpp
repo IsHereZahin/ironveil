@@ -225,6 +225,7 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Presentation.WorldMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(PistolMeshPath));
 	UseAnimationSet(Presentation, TEXT("Pistol"));
 	Presentation.HudIcon = TEXT("Pistol");
+	Presentation.SightDistance = 42.f;
 	CarryInThighHolster(Presentation);
 	UseSounds(Presentation, TEXT("S_Pistol_Fire"), TEXT("S_Pistol_Reload"));
 	Presentation.ScopeZoomLevels = { 1.2f };

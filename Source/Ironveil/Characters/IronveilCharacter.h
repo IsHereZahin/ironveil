@@ -171,6 +171,12 @@ public:
 	 * and weapon are hidden from them. Otherwise, and for everyone else (spectators included), the body is seen.
 	 */
 	bool IsViewedInFirstPerson() const { return bIsAiming && IsLocallyControlled() && IsPlayerControlled(); }
+	/** From this magnification the view is through a scope's lens; below it, over the weapon's sight in the player's own hands. */
+	static constexpr float ScopeLensMinZoom = 3.f;
+	/** Looking over the weapon itself, held up in front of the eye (this machine's player only). */
+	bool IsAimingOverSight() const { return bSightViewApplied; }
+	/** Through a lens nothing of the body or its weapon is in the way. */
+	bool IsBodyHiddenFromPlayer() const { return IsViewedInFirstPerson() && !bSightViewApplied; }
 
 	/** The camera the local player sees from now (the scope's eye camera while scoped), and the shoulder camera's boom. */
 	const UCameraComponent* GetActiveCamera() const;
@@ -201,10 +207,20 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void NotifyControllerChanged() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	/** Over the sight the weapon is nearer than the usual near plane, so that comes closer too. */
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 
 private:
-	/** Applies IsViewedInFirstPerson to the body and the held weapon on this machine. */
+	/** Applies IsBodyHiddenFromPlayer to the body and the held weapon on this machine. */
 	void ApplyViewpoint();
+	/** Starts or ends aiming over the weapon's own sight. */
+	void SetSightView(bool bShown);
+	/**
+	 * Brings the body round the eye so that the sight of the weapon in its hands stands on the view's axis. The shot and
+	 * the camera stay where they are: only the drawn body moves, right after its bones have, so nothing trails a frame.
+	 */
+	void PlaceBodyBehindSight();
 	/** The local player's cameras: third person or scope, the scope's zoom, and the view height through crouching. */
 	void UpdateLocalView(float DeltaSeconds);
 	/** Hitboxes follow the stance. They are fixed shapes, so the server never needs to animate the body. */
@@ -430,5 +446,9 @@ private:
 	/** Local player only: the cameras' height above the floor, easing toward the eyes' real height. */
 	float ViewHeight = -1.f;
 	bool bScopeViewApplied = false;
+	bool bSightViewApplied = false;
+	/** Local player only: 0 as the weapon starts to come up to the eye, 1 once it is there. */
+	float SightRaise = 0.f;
+	FDelegateHandle BonesFinalizedHandle;
 	bool bDeathPlayed = false;
 };

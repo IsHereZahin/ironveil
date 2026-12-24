@@ -15,6 +15,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Characters/IronveilCharacter.h"
 #include "UI/DeathCardWidget.h"
 #include "UI/GearWidgets.h"
 #include "UI/IronveilUIStyle.h"
@@ -46,7 +47,7 @@ namespace
 	constexpr float CallOutPunchScale = 1.18f;
 	constexpr float CallOutSweepDelay = 0.1f;
 	constexpr float CallOutSweepTime = 0.4f;
-	constexpr float CallOutTop = 78.f;
+	constexpr float CallOutTop = 88.f;
 	constexpr float CallOutStripeWidth = 120.f;
 	/** Room between the callout and the phone's Nearby list, and how quickly it slides when the list comes or goes. */
 	constexpr float CallOutListGap = 24.f;
@@ -55,9 +56,10 @@ namespace
 	constexpr float CrosshairPixelsPerDegree = 8.f;
 	constexpr float CrosshairBarLength = 11.f;
 	constexpr float CrosshairBarThickness = 2.f;
-	/** From this magnification the scope view is a full scope (lens and reticle); below it, a red dot. */
-	constexpr float ScopeLensMinZoom = 3.f;
 	constexpr float RedDotSize = 30.f;
+	/** Between iron sights it is only a painted bead, small enough to leave the target in sight. */
+	constexpr float IronSightDotScale = 0.45f;
+	constexpr float IronSightDotOpacity = 0.85f;
 	constexpr float HealthBarWidth = 360.f;
 	constexpr float HealthBarHeight = 6.f;
 	/** The gradients behind the top and bottom edges, over which every edge of the HUD reads. */
@@ -97,8 +99,12 @@ namespace
 	constexpr float DamageNumberMergeDistance = 150.f;
 	/** The spectate and knocked-down panels' ground. */
 	const FLinearColor InspectGroundColor(0.004f, 0.005f, 0.005f, 0.6f);
-	/** Where the knocked-down panel's middle stands: under the player's body, above the health and weapon cards. */
-	constexpr float StatusHeight = 0.78f;
+	/**
+	 * How far over the bottom edge the knocked-down panel's foot stands. Down, the player's own health and weapons are
+	 * gone from there, so it takes their place and leaves the body clear; reviving a teammate it stands above them.
+	 */
+	constexpr float StatusBottomDown = 26.f;
+	constexpr float StatusBottomReviving = 170.f;
 	const FLinearColor CrosshairColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.95f);
 
 	/** The body reads as plain ink, the head warmer, the last hit red. */
@@ -276,7 +282,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	StatusBarSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 8.f));
 	StatusCaption = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
 	StatusColumn->AddChildToVerticalBox(StatusCaption);
-	AddToCanvas(Root, StatusPanel, FAnchors(0.5f, StatusHeight), FVector2D(0.5f), FVector2D::ZeroVector);
+	AddToCanvas(Root, StatusPanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -StatusBottomDown));
 	StatusPanel->SetVisibility(ESlateVisibility::Collapsed);
 
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
@@ -1070,6 +1076,10 @@ void UIronveilHUDWidget::UpdateStatus(const FIronveilHUDViewData& Data)
 	{
 		return;
 	}
+	if (UCanvasPanelSlot* PanelSlot = Cast<UCanvasPanelSlot>(StatusPanel->Slot))
+	{
+		PanelSlot->SetPosition(FVector2D(0.f, Data.bKnockedDown ? -StatusBottomDown : -StatusBottomReviving));
+	}
 	// Under a revive the bar is the revive's own progress, and a number beside it would be read as that.
 	const bool bBleeding = Data.bKnockedDown && !Data.bBeingRevived;
 	StatusNumber->SetVisibility(bBleeding ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -1131,7 +1141,7 @@ void UIronveilHUDWidget::UpdateCrosshair(float SpreadDegrees, bool bVisible, boo
 void UIronveilHUDWidget::UpdateScope(const FIronveilHUDViewData& Data)
 {
 	const bool bScoped = Data.bAlive && Data.bScoped;
-	const bool bLens = bScoped && Data.ScopeZoom >= ScopeLensMinZoom;
+	const bool bLens = bScoped && Data.ScopeZoom >= AIronveilCharacter::ScopeLensMinZoom;
 	const auto Show = [](UWidget* Widget, bool bVisible)
 	{
 		if (Widget)
@@ -1141,8 +1151,16 @@ void UIronveilHUDWidget::UpdateScope(const FIronveilHUDViewData& Data)
 	};
 	Show(ScopeVignette, bScoped && !bLens);
 	Show(ScopeLensPanel, bLens);
-	Show(RedDotSight, bScoped && !bLens);
+	// Over the weapon's own sight only the dot is drawn; iron sights need none, but a phone's screen is small, so a
+	// small one stays there.
+	Show(RedDotSight, bScoped && !bLens && !Data.bOverSight);
 	Show(RedDot, bScoped && !bLens);
+	if (RedDot)
+	{
+		const bool bIronSights = Data.bOverSight && !Data.bSightMounted;
+		RedDot->SetRenderOpacity(bIronSights ? IronSightDotOpacity : 1.f);
+		RedDot->SetRenderScale(FVector2D(bIronSights ? IronSightDotScale : 1.f));
+	}
 	// The two lens scopes only: at 1x or 2x there is nothing to read off.
 	Show(ScopeZoomText, bLens);
 

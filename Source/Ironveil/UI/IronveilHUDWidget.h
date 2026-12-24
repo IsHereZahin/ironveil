@@ -123,6 +123,9 @@ struct FIronveilHUDViewData
 	/** Looking through the scope (the eye camera) at this magnification. */
 	bool bScoped = false;
 	float ScopeZoom = 1.f;
+	/** Aiming over the weapon itself: nothing of a sight is drawn, only the dot an optic shows. */
+	bool bOverSight = false;
+	bool bSightMounted = false;
 	/** The weapon in hand has more than one magnification, so Zoom does something. */
 	bool bScopeCanZoom = false;
 

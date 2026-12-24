@@ -97,6 +97,18 @@ namespace
 	/** Rapid fire adds up to at most this many full shot kicks. */
 	constexpr float MaxFireKick = 1.5f;
 
+	// Aiming over the weapon's own sight.
+	/** Hidden with everything above it: the eye looks out from inside it. */
+	const FName SightViewHiddenBone(TEXT("neck_01"));
+	constexpr float SightViewNearPlane = 3.f;
+	constexpr float SightRaiseSeconds = 0.13f;
+	/** Where the weapon comes up from, relative to the eye's axis (right, up). */
+	constexpr float SightRaiseRight = 4.f;
+	constexpr float SightRaiseUp = -7.f;
+	/** A full shot kick pushes the weapon this far back and tips its muzzle up this much. */
+	constexpr float SightKickBack = 2.2f;
+	constexpr float SightKickPitch = 0.5f;
+
 	/** Moving backwards faster than this when killed plays the backward fall. */
 	constexpr float BackwardDeathSpeed = 50.f;
 
@@ -283,13 +295,13 @@ void AIronveilCharacter::ApplyViewpoint()
 {
 	// Owner visibility follows whatever the view is attached to, and a spectator's view is attached to the character it
 	// follows. Choosing per machine keeps a spectator's view of this body (and of its weapon) intact.
-	const bool bFirstPerson = IsViewedInFirstPerson();
-	GetMesh()->SetOwnerNoSee(bFirstPerson);
+	const bool bHide = IsBodyHiddenFromPlayer();
+	GetMesh()->SetOwnerNoSee(bHide);
 	for (int32 Slot = 0; Slot < static_cast<int32>(EWeaponSlot::Count); ++Slot)
 	{
 		if (AIronveilWeapon* Weapon = Equipment->GetWeaponInSlot(static_cast<EWeaponSlot>(Slot)))
 		{
-			Weapon->ApplyViewpoint(bFirstPerson);
+			Weapon->ApplyViewpoint(bHide);
 		}
 	}
 }
@@ -376,6 +388,13 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 		ScopeFieldOfView = HipFieldOfView;
 		ApplyViewpoint();
 	}
+	// A weapon with more than one magnification can change between the two views while it aims.
+	const bool bSightView = bScoped && IsAlive() && GetScopeZoom() < ScopeLensMinZoom && Equipment->GetActiveWeapon();
+	if (bSightView != bSightViewApplied)
+	{
+		SetSightView(bSightView);
+	}
+	SightRaise = bSightView ? FMath::Min(SightRaise + DeltaSeconds / SightRaiseSeconds, 1.f) : 0.f;
 
 	// A shot's kick settles quickly; the scope feels it at half strength.
 	FireKick = FMath::FInterpTo(FireKick, 0.f, DeltaSeconds, FireKickRecovery);
@@ -387,6 +406,63 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 		ScopeFieldOfView = FMath::FInterpTo(ScopeFieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed);
 		FirstPersonCamera->SetFieldOfView(ScopeFieldOfView + FireKick * FireKickFieldOfView * 0.5f);
 	}
+}
+
+void AIronveilCharacter::SetSightView(bool bShown)
+{
+	bSightViewApplied = bShown;
+	USkeletalMeshComponent* Body = GetMesh();
+	if (bShown)
+	{
+		Body->HideBoneByName(SightViewHiddenBone, PBO_None);
+		BonesFinalizedHandle = Body->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this, &ThisClass::PlaceBodyBehindSight));
+	}
+	else
+	{
+		Body->UnHideBoneByName(SightViewHiddenBone);
+		Body->UnregisterOnBoneTransformsFinalizedDelegate(BonesFinalizedHandle);
+		BonesFinalizedHandle.Reset();
+		// Back to where the character's own stance has it.
+		Body->SetRelativeLocationAndRotation(GetBaseTranslationOffset(), GetBaseRotationOffset());
+	}
+	ApplyViewpoint();
+}
+
+void AIronveilCharacter::PlaceBodyBehindSight()
+{
+	const AIronveilWeapon* Weapon = Equipment->GetActiveWeapon();
+	const UWeaponDefinition* Definition = Weapon ? Weapon->GetDefinition() : nullptr;
+	FTransform SightOnBody;
+	if (!bSightViewApplied || !Controller || !Definition || !Weapon->GetSightOnBody(*GetMesh(), SightOnBody))
+	{
+		return;
+	}
+	const float Raised = 1.f - FMath::Square(1.f - SightRaise);
+	const FVector FromEye(Definition->Presentation.SightDistance - FireKick * SightKickBack, SightRaiseRight * (1.f - Raised), SightRaiseUp * (1.f - Raised));
+	const FQuat View = Controller->GetControlRotation().Quaternion();
+	const FTransform WantedSight(View * FRotator(FireKick * SightKickPitch, 0.f, 0.f).Quaternion(), FirstPersonCamera->GetComponentLocation() + View.RotateVector(FromEye));
+	const FTransform WantedBody = SightOnBody.Inverse() * WantedSight;
+	GetMesh()->SetWorldLocationAndRotation(WantedBody.GetLocation(), WantedBody.GetRotation());
+}
+
+void AIronveilCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	if (bSightViewApplied)
+	{
+		OutResult.PerspectiveNearClipPlane = SightViewNearPlane;
+	}
+}
+
+void AIronveilCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (BonesFinalizedHandle.IsValid())
+	{
+		GetMesh()->UnregisterOnBoneTransformsFinalizedDelegate(BonesFinalizedHandle);
+		BonesFinalizedHandle.Reset();
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AIronveilCharacter::AddFireKick(float Strength)
@@ -1143,6 +1219,7 @@ void AIronveilCharacter::HandleKnockedDownChanged(UHealthComponent* HealthCompon
 		if (bMovesThisBody && Movement)
 		{
 			Movement->SetWantsToProne(false);
+			UnCrouch();
 		}
 		UE_LOG(LogIronveil, Verbose, TEXT("%s is back up."), *GetName());
 	}
@@ -1295,6 +1372,7 @@ void AIronveilCharacter::Landed(const FHitResult& Hit)
 	{
 		if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
 		{
+			Crouch();
 			Movement->SetWantsToProne(true);
 		}
 	}
@@ -1317,6 +1395,7 @@ void AIronveilCharacter::OnRep_BlownOver()
 		if (UIronveilCharacterMovementComponent* Movement = GetIronveilMovement())
 		{
 			Movement->SetWantsToProne(false);
+			UnCrouch();
 		}
 	}
 }

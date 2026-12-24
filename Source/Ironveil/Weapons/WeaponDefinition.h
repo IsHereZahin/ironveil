@@ -261,6 +261,10 @@ struct IRONVEIL_API FWeaponPresentation
 	/** Magnifications the scope steps through with Zoom; it opens at the first. Values above 1. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TArray<float> ScopeZoomLevels = { 1.5f };
+
+	/** How far in front of the eye the sight stands while aiming over it: close for a stock at the shoulder, an arm's length for a pistol. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "8.0", Units = "cm"))
+	float SightDistance = 25.f;
 };
 
 /**

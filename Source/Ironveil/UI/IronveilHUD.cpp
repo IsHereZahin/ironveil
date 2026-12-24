@@ -1498,6 +1498,9 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		Data.bProne = Character->IsProne();
 		Data.bCrouched = Character->bIsCrouched && !Data.bProne;
 		Data.bScoped = Character->IsViewedInFirstPerson();
+		Data.bOverSight = Character->IsAimingOverSight();
+		const UEquipmentComponent* Held = Character->GetEquipment();
+		Data.bSightMounted = Held && Held->GetActiveWeapon() && Held->GetActiveWeapon()->HasMountedSight();
 		if (const UThrowComponent* Throw = Character->GetThrow())
 		{
 			Data.Throwables = Throw->GetCarriedCount();

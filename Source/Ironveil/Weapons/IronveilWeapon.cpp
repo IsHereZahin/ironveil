@@ -13,6 +13,7 @@
 #include "Core/IronveilPlaceholderArt.h"
 #include "Core/IronveilSettings.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSocket.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
@@ -94,6 +95,19 @@ namespace
 		OutBarrel = FVector::ZeroVector;
 		OutBarrel[Axis] = bPositive ? 1.0 : -1.0;
 		return Muzzle;
+	}
+
+	// Where things go on a weapon's model, and where the eye looks on it and on a sight. A model without a socket is
+	// measured by its bounds instead.
+	const FName MuzzleSocket(TEXT("Muzzle"));
+	const FName SightMountSocket(TEXT("SightMount"));
+	const FName GripSocket(TEXT("Grip"));
+	const FName SightSocket(TEXT("Sight"));
+
+	FVector SocketOr(const UStaticMesh& Mesh, FName Socket, const FVector& Fallback)
+	{
+		const UStaticMeshSocket* Found = Mesh.FindSocket(Socket);
+		return Found ? Found->RelativeLocation : Fallback;
 	}
 
 	// The muzzle flash, in the model's own size (before WorldMeshScale).
@@ -289,14 +303,17 @@ void AIronveilWeapon::ApplyAttachmentModels()
 		}
 	}
 	AttachmentMeshes.Reset();
+	bSightMounted = false;
 	const UStaticMesh* Model = WeaponMesh->GetStaticMesh();
 	if (!Model)
 	{
 		return;
 	}
-	// Mount points from the model's bounds: the barrel runs along +Y from the grip at the pivot.
+	// The barrel runs along +Y from the grip at the pivot.
 	const FBox Bounds = Model->GetBoundingBox();
 	const float Length = Bounds.Max.Y;
+	// The iron sights are the highest thing on a bare weapon; the eye looks along them, just under their tips.
+	LocalSight = SocketOr(*Model, SightSocket, FVector(0.f, Length * 0.05f, Bounds.Max.Z - 0.5f));
 	for (const TSubclassOf<UAttachmentDefinition>& Attachment : Attachments)
 	{
 		const UAttachmentDefinition* Definition = Attachment ? GetDefault<UAttachmentDefinition>(Attachment) : nullptr;
@@ -308,10 +325,18 @@ void AIronveilWeapon::ApplyAttachmentModels()
 		FVector Spot;
 		switch (Definition->Slot)
 		{
-		case EAttachmentSlot::Sight: Spot = FVector(0.f, Length * 0.3f, Bounds.Max.Z); break;
+		case EAttachmentSlot::Sight: Spot = SocketOr(*Model, SightMountSocket, FVector(0.f, Length * 0.3f, Bounds.Max.Z)); break;
 		case EAttachmentSlot::Muzzle: Spot = LocalMuzzle; break;
-		case EAttachmentSlot::Grip: Spot = FVector(0.f, Length * 0.55f, Bounds.Min.Z * 0.35f); break;
+		case EAttachmentSlot::Grip: Spot = SocketOr(*Model, GripSocket, FVector(0.f, Length * 0.55f, Bounds.Min.Z * 0.35f)); break;
 		default: continue;
+		}
+		if (Definition->Slot == EAttachmentSlot::Sight)
+		{
+			// Built along X, mounted along +Y: its own window, turned with it.
+			const FBox SightBounds = Mounted->GetBoundingBox();
+			const FVector Window = SocketOr(*Mounted, SightSocket, FVector(SightBounds.Min.X, 0.f, FMath::Lerp(SightBounds.Min.Z, SightBounds.Max.Z, 0.62)));
+			LocalSight = Spot + FRotator(0.f, 90.f, 0.f).RotateVector(Window);
+			bSightMounted = true;
 		}
 		UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(this);
 		Mesh->SetStaticMesh(Mounted);
@@ -365,8 +390,10 @@ void AIronveilWeapon::ApplyWeaponModel()
 	FVector Barrel = FVector::YAxisVector;
 	if (const UStaticMesh* Shown = WeaponMesh->GetStaticMesh())
 	{
-		LocalMuzzle = FindMuzzle(*Shown, Barrel);
+		LocalMuzzle = SocketOr(*Shown, MuzzleSocket, FindMuzzle(*Shown, Barrel));
 	}
+	// The attachments can arrive before the model does.
+	ApplyAttachmentModels();
 
 	// The flash sits on the muzzle, its Y along the barrel and its Z the model's up (or X for a model built upright).
 	UMaterialInterface* FlashLook = IronveilWeaponEffects::MuzzleFlashMaterial();
@@ -389,7 +416,7 @@ void AIronveilWeapon::AttachToOwner(AIronveilCharacter* InOwner)
 	// places it on a dedicated server, which draws no body, so there it stays at the weapon's root.
 	OwningCharacter = InOwner;
 	AttachToActor(InOwner, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-	ApplyViewpoint(InOwner->IsViewedInFirstPerson());
+	ApplyViewpoint(InOwner->IsBodyHiddenFromPlayer());
 }
 
 void AIronveilWeapon::OnHolstered(AIronveilCharacter* InOwner)
@@ -495,19 +522,32 @@ void AIronveilWeapon::SetModelShown(bool bShown)
 	}
 }
 
-void AIronveilWeapon::ApplyViewpoint(bool bFirstPerson)
+bool AIronveilWeapon::GetSightOnBody(const USkeletalMeshComponent& Body, FTransform& OutSight) const
 {
-	WeaponMesh->SetOwnerNoSee(bFirstPerson);
+	if (WeaponMesh->GetAttachParent() != &Body || WeaponMesh->GetAttachSocketName() != HandSocket)
+	{
+		return false;
+	}
+	const FTransform SightOnWeapon(FRotationMatrix::MakeFromXZ(FVector::YAxisVector, FVector::ZAxisVector).ToQuat(), LocalSight);
+	// By way of the socket: when the body asks, its bones have just moved and what hangs on them has not followed yet.
+	OutSight = SightOnWeapon * WeaponMesh->GetRelativeTransform() * Body.GetSocketTransform(HandSocket, RTS_Component);
+	OutSight.RemoveScaling();
+	return true;
+}
+
+void AIronveilWeapon::ApplyViewpoint(bool bHiddenFromOwner)
+{
+	WeaponMesh->SetOwnerNoSee(bHiddenFromOwner);
 	// What is mounted on the weapon goes with it: left in view, a sight and a suppressor hang in the air.
 	for (UStaticMeshComponent* Mesh : AttachmentMeshes)
 	{
 		if (Mesh)
 		{
-			Mesh->SetOwnerNoSee(bFirstPerson);
+			Mesh->SetOwnerNoSee(bHiddenFromOwner);
 		}
 	}
-	MuzzleFlashTop->SetOwnerNoSee(bFirstPerson);
-	MuzzleFlashSide->SetOwnerNoSee(bFirstPerson);
+	MuzzleFlashTop->SetOwnerNoSee(bHiddenFromOwner);
+	MuzzleFlashSide->SetOwnerNoSee(bHiddenFromOwner);
 }
 
 void AIronveilWeapon::OnUnequipped()
