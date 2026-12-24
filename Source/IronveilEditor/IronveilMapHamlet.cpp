@@ -3,7 +3,9 @@
 #include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
 #include "IronveilMapBarriers.h"
+#include "IronveilMapBench.h"
 #include "IronveilMapFittings.h"
+#include "IronveilMapFurniture.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
 #include "IronveilMapRooms.h"
@@ -14,68 +16,8 @@
 namespace IronveilMapHamletDetail
 {
 	using namespace IronveilMapBuild;
+	using namespace IronveilMapBench;
 	using FGeo = FIronveilMapGeography;
-
-	/** The yaw that turns a building's front (its local -Y) toward a map direction. */
-	float Facing(const FVector2D& Direction)
-	{
-		return static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Direction.Y, -Direction.X)));
-	}
-
-	FVector Ground(const FIronveilMapKit& Kit, const FVector2D& Metres, float Lift = 0.f)
-	{
-		const FVector2D World = FGeo::ToWorld2D(Metres);
-		return FVector(World.X, World.Y, Kit.Geography.HeightAt(Metres) + Lift);
-	}
-
-	/** The map point at local (X, Y) metres of a frame at Center turned by Yaw. */
-	FVector2D At(const FVector2D& Center, float Yaw, double X, double Y)
-	{
-		const double Radians = FMath::DegreesToRadians(Yaw);
-		const FVector2D AxisX(FMath::Sin(Radians), FMath::Cos(Radians));
-		return Center + AxisX * X + FVector2D(AxisX.Y, -AxisX.X) * Y;
-	}
-
-	/** Whether nothing stands on a footprint yet and no road runs over it; half sizes in metres along the frame's axes. */
-	bool Free(const FIronveilMapKit& Kit, const TCHAR* What, const FVector2D& Center, float Yaw, const FVector2D& Half)
-	{
-		for (int32 Across = -2; Across <= 2; ++Across)
-		{
-			for (int32 Along = -2; Along <= 2; ++Along)
-			{
-				const FVector2D Point = At(Center, Yaw, Half.X * Across * 0.5, Half.Y * Along * 0.5);
-				if (!Kit.IsFree(Point, 0.2) || Kit.Geography.RoadDistance(Point) < 0.6)
-				{
-					UE_LOG(LogIronveilContent, Display, TEXT("Hamlet: no room for the %s at (%.1f, %.1f)."), What, Center.X, Center.Y);
-					return false;
-				}
-			}
-		}
-		return true;
-	}
-
-	/** What every part of a builder here goes through: seen, and walked and shot through unless it says otherwise. */
-	struct FBench
-	{
-		FIronveilMapKit& Kit;
-		FMapFrame Frame;
-
-		void Box(EMapSurface Look, const FVector& Center, const FVector& Size, const FQuat& Turn = FQuat::Identity, bool bSolid = false) const
-		{
-			Kit.Box(Frame, Look, Center, Size, Turn, bSolid ? EMapCollision::Block : EMapCollision::None, EMapCull::Prop);
-		}
-		/** A straight member between two points, Width along the frame's own sideways and Depth the other way. */
-		void Beam(EMapSurface Look, const FVector& From, const FVector& To, float Width, float Depth, bool bSolid = false) const
-		{
-			Box(Look, (From + To) * 0.5f, FVector((To - From).Size(), Width, Depth), FRotationMatrix::MakeFromX(To - From).ToQuat(), bSolid);
-		}
-		void Solid(const FVector& Center, const FVector& Size) const { Kit.Solid(Frame, Center, Size); }
-		void Tube(EMapSurface Look, const FVector& From, const FVector& To, float Diameter, bool bSolid = false) const
-		{
-			Kit.Cylinder(Look, Frame.World((From + To) * 0.5f), Diameter, static_cast<float>((To - From).Size()), Frame.Rotation(FRotationMatrix::MakeFromZ(To - From).ToQuat()),
-				bSolid ? EMapCollision::Block : EMapCollision::None, EMapCull::Prop);
-		}
-	};
 
 	/** Slabs laid by hand from one point to the next, each following the ground, none quite in line or level with the last. */
 	void Slabs(FIronveilMapKit& Kit, const FVector2D& From, const FVector2D& To, float Width, float Pitch, EMapSurface Look, FRandomStream& Random)
@@ -91,19 +33,12 @@ namespace IronveilMapHamletDetail
 			const double Half = Step / 200.0;
 			const float Rise = Kit.Geography.HeightAt(Middle + Along * Half) - Kit.Geography.HeightAt(Middle - Along * Half);
 			const FMapFrame Frame(Ground(Kit, Middle), Yaw);
-			const FRotator Lie(FMath::RadiansToDegrees(FMath::Atan2(Rise, static_cast<float>(Step))) + Random.FRandRange(-0.6f, 0.6f), Random.FRandRange(-2.2f, 2.2f), Random.FRandRange(-0.9f, 0.9f));
-			Kit.Box(Frame, Look, FVector(0.f, Random.FRandRange(-2.f, 2.f), -1.5f + Random.FRandRange(-0.6f, 0.6f)), FVector(Step - Random.FRandRange(1.5f, 4.f), Width + Random.FRandRange(-3.f, 3.f), 9.f),
+			const FRotator Lie(FMath::RadiansToDegrees(FMath::Atan2(Rise, static_cast<float>(Step))) + Random.FRandRange(-0.25f, 0.25f), Random.FRandRange(-0.9f, 0.9f), Random.FRandRange(-0.35f, 0.35f));
+			// Thick, so no dip in the ground beside one shows its underside.
+			Kit.Box(Frame, Look, FVector(0.f, Random.FRandRange(-1.5f, 1.5f), -9.f + Random.FRandRange(-0.4f, 0.4f)), FVector(Step - Random.FRandRange(1.5f, 3.f), Width + Random.FRandRange(-2.f, 2.f), 24.f),
 				Lie.Quaternion(), EMapCollision::None, EMapCull::Prop);
 		}
 		Kit.Reserve((From + To) * 0.5, FVector2D(Length / 200.0, Width / 200.0), Yaw, 0.2);
-	}
-
-	/** Runs a builder inside a merge of its own. */
-	void Merged(FIronveilMapKit& Kit, const FString& Root, const TCHAR* Name, TFunctionRef<void()> Lay)
-	{
-		Kit.BeginMerge(Root, Name);
-		Lay();
-		Kit.EndMerge();
 	}
 
 	/** A pair of ledged doors shut across an opening on a wall's outer face at local Y = FaceY (facing -Y), framed, with their straps and a bar. */
@@ -121,7 +56,7 @@ namespace IronveilMapHamletDetail
 				Bench.Box(Look, FVector(Middle - Leaf * 0.5f + (Index + 0.5f) * Leaf / Boards, FaceY - 3.f, (BoardsTop + 4.f) * 0.5f), FVector(Leaf / Boards - 0.7f, 3.f, BoardsTop - 4.f));
 			}
 			// Dark behind the boards: the wall they shut off showed its brick through the gaps between them.
-			Bench.Box(EMapSurface::PaintBlack, FVector(Middle, FaceY - 3.4f, (BoardsTop + 4.f) * 0.5f), FVector(Leaf - 1.f, 1.f, BoardsTop - 5.f));
+			Bench.Box(EMapSurface::PaintBlack, FVector(Middle, FaceY - 3.9f, (BoardsTop + 4.f) * 0.5f), FVector(Leaf - 1.f, 0.7f, BoardsTop - 5.f));
 			// The leaf's own frame proud of its boards: stiles, a foot, a middle and a head rail, a brace down to the hinges.
 			for (const float Stile : { -1.f, 1.f })
 			{
@@ -156,8 +91,6 @@ namespace IronveilMapHamletDetail
 		Bench.Box(EMapSurface::Metal, FVector(X + 10.f, FaceY - 9.6f, Height * 0.46f - 6.f), FVector(5.f, 2.2f, 7.f));
 		Bench.Box(EMapSurface::Concrete, FVector(X, FaceY - 14.f, -1.f), FVector(Width + 16.f, 30.f, 7.f));
 	}
-
-	// -----------------------------------------------------------------------------------------------------------------
 
 	// -----------------------------------------------------------------------------------------------------------------
 
@@ -229,47 +162,82 @@ namespace IronveilMapHamletDetail
 	}
 
 	/**
-	 * The shop's forecourt: paving stones laid from its wall to the road, each on the ground it lies on, and what a village
-	 * shop puts out: a gas cage at one side, a chest of ices and a stand of fruit under the windows, a board by the road
-	 * and three posts that keep cars off. Door: on the shop's front wall; HalfWidth: the front's (metres).
+	 * A cast concrete forecourt, one plane from the shop's wall down to the road: bays with a dark joint between each, cast
+	 * against a dropped kerb. Stones laid one by one to the ground's every dip overlapped at angles, and one left out let
+	 * its neighbour stand alone in the gravel (gate 1, 2026-12-23).
+	 */
+	void Forecourt(FIronveilMapKit& Kit, const FBox2D& Area)
+	{
+		constexpr int32 Lines = 7;
+		const FVector2D Size = Area.GetSize();
+		// The plane that lies closest to the ground (z over east and north from the middle), then lifted clear of all of it.
+		double Mean = 0.0;
+		FVector2D Slope = FVector2D::ZeroVector;
+		FVector2D Spread = FVector2D::ZeroVector;
+		TArray<FVector> Under;
+		for (int32 I = 0; I < Lines; ++I)
+		{
+			for (int32 J = 0; J < Lines; ++J)
+			{
+				const FVector2D Off((static_cast<double>(I) / (Lines - 1) - 0.5) * Size.X, (static_cast<double>(J) / (Lines - 1) - 0.5) * Size.Y);
+				const double Z = Kit.Geography.HeightAt(Area.GetCenter() + Off);
+				Under.Add(FVector(Off, Z));
+				Mean += Z / (Lines * Lines);
+				Slope += Off * Z;
+				Spread += Off * Off;
+			}
+		}
+		Slope /= Spread;
+		double Lift = -UE_BIG_NUMBER;
+		for (const FVector& Point : Under)
+		{
+			Lift = FMath::Max(Lift, Point.Z - Mean - FVector2D::DotProduct(Slope, FVector2D(Point)));
+		}
+		Lift = FMath::Min(Lift, 7.0) + 1.5;
+		const FVector East = FVector(0.0, 100.0, Slope.X).GetSafeNormal();
+		const FVector South = FVector(-100.0, 0.0, -Slope.Y).GetSafeNormal();
+		const FQuat Lie = FRotationMatrix::MakeFromXY(East, South).ToQuat();
+		const FVector Up = Lie.GetUpVector();
+		auto On = [&](const FVector2D& Off)
+		{
+			const FVector2D World = FGeo::ToWorld2D(Area.GetCenter() + Off);
+			return FVector(World.X, World.Y, Mean + Lift + FVector2D::DotProduct(Slope, Off));
+		};
+		constexpr double Kerb = 0.14;
+		constexpr double Joint = 1.4;
+		constexpr double Thick = 34.0;
+		const int32 Across = FMath::Max(1, FMath::RoundToInt(Size.X / 2.6));
+		const int32 Deep = FMath::Max(1, FMath::RoundToInt((Size.Y - Kerb) / 2.2));
+		const FVector2D Bay(Size.X / Across, (Size.Y - Kerb) / Deep);
+		for (int32 X = 0; X < Across; ++X)
+		{
+			for (int32 Y = 0; Y < Deep; ++Y)
+			{
+				const FVector2D Middle((X + 0.5) * Bay.X - Size.X * 0.5, Kerb + (Y + 0.5) * Bay.Y - Size.Y * 0.5);
+				Kit.Box(EMapSurface::Concrete, On(Middle) - Up * (Thick * 0.5), FVector(Bay.X * 100.0 - Joint, Bay.Y * 100.0 - Joint, Thick), Lie, EMapCollision::Block, EMapCull::Prop);
+			}
+		}
+		// What lies in the joints: earth and grit, a finger down.
+		Kit.Box(EMapSurface::Earth, On(FVector2D(0.0, Kerb * 0.5)) - Up * (Thick * 0.5 + 1.1), FVector(Size.X * 100.0 - 4.0, (Size.Y - Kerb) * 100.0 - 4.0, Thick), Lie, EMapCollision::None, EMapCull::Prop);
+		const int32 Stones = FMath::Max(1, FMath::RoundToInt(Size.X / 0.915));
+		for (int32 Stone = 0; Stone < Stones; ++Stone)
+		{
+			const FVector2D Middle((Stone + 0.5) * Size.X / Stones - Size.X * 0.5, Kerb * 0.5 - Size.Y * 0.5);
+			Kit.Box(EMapSurface::Paving, On(Middle) - Up * (Thick * 0.5 - 0.3), FVector(Size.X * 100.0 / Stones - 0.8, Kerb * 100.0 - 1.0, Thick), Lie, EMapCollision::Block, EMapCull::Prop);
+		}
+	}
+
+	/**
+	 * The shop's forecourt and what a village shop puts out on it: a gas cage at one side, a chest of ices and a stand of
+	 * fruit under the windows, a board by the road and three posts that keep cars off. Door: on the shop's front wall;
+	 * HalfWidth: the front's (metres).
 	 */
 	void ShopYard(FIronveilMapKit& Kit, const FString& Root, const FVector2D& Door, double HalfWidth, double RoadEdge, FRandomStream& Random)
 	{
 		const float Yaw = Facing(FVector2D(0.0, -1.0));
 		Merged(Kit, Root, TEXT("SL_ShopYard"), [&]()
 		{
-			constexpr double Long = 1.2;
-			constexpr double Deep = 0.9;
-			const double West = Door.X - HalfWidth + 0.1;
-			const double East = Door.X + HalfWidth - 0.1;
-			const double Depth = Door.Y - 0.1 - RoadEdge;
-			const int32 Rows = FMath::Max(1, FMath::RoundToInt(Depth / Deep));
-			const double Row = Depth / Rows;
-			for (int32 R = 0; R < Rows; ++R)
-			{
-				const double Y = RoadEdge + Row * (R + 0.5);
-				for (double From = West - (R % 2 == 0 ? 0.0 : Long * 0.5); From < East - 0.05; From += Long)
-				{
-					const double X0 = FMath::Max(From, West);
-					const double X1 = FMath::Min(From + Long, East);
-					const FVector2D Middle((X0 + X1) * 0.5, Y);
-					// Under the steps nothing shows; and a stone or two along the edges has gone.
-					const bool bUnderSteps = FMath::Abs(Middle.X - Door.X) < 1.6 && Y > Door.Y - 0.6;
-					const bool bEdge = R > 0 && (From <= West || From + Long >= East - 0.05);
-					if (X1 - X0 < 0.25 || bUnderSteps || (bEdge && Random.FRand() < 0.16f))
-					{
-						continue;
-					}
-					const float Wide = static_cast<float>(X1 - X0) * 100.f;
-					const float RiseX = Kit.Geography.HeightAt(FVector2D(X1, Y)) - Kit.Geography.HeightAt(FVector2D(X0, Y));
-					const float RiseY = Kit.Geography.HeightAt(FVector2D(Middle.X, Y + Row * 0.5)) - Kit.Geography.HeightAt(FVector2D(Middle.X, Y - Row * 0.5));
-					// Local X east, local Y south.
-					const FRotator Lie(FMath::RadiansToDegrees(FMath::Atan2(RiseX, Wide)) + Random.FRandRange(-0.25f, 0.25f), Random.FRandRange(-0.35f, 0.35f),
-						FMath::RadiansToDegrees(FMath::Atan2(RiseY, static_cast<float>(Row) * 100.f)) + Random.FRandRange(-0.3f, 0.3f));
-					Kit.Box(FMapFrame(Ground(Kit, Middle), 90.f), EMapSurface::Paving, FVector(0.f, 0.f, -3.f + Random.FRandRange(-0.4f, 0.4f)), FVector(Wide - 1.6f, Row * 100.0 - 1.6, 14.f), Lie.Quaternion(),
-						EMapCollision::None, EMapCull::Prop);
-				}
-			}
+			Forecourt(Kit, FBox2D(FVector2D(Door.X - HalfWidth + 0.1, RoadEdge), FVector2D(Door.X + HalfWidth - 0.1, Door.Y - 0.1)));
 			GasCage(Kit, FVector2D(Door.X - HalfWidth + 0.55, Door.Y - 3.1), Facing(FVector2D(1.0, 0.0)), Random);
 			// The ices: a white chest on a dark foot, a blue band round it, its two glass lids in a steel rim.
 			{
@@ -305,25 +273,14 @@ namespace IronveilMapHamletDetail
 				}
 				Stand.Box(EMapSurface::Wood, FVector(0.f, 0.f, 48.f), FVector(136.f, 54.f, 4.f), FQuat::Identity, true);
 				Stand.Box(EMapSurface::PlasterCream, FVector(0.f, -27.6f, 42.f), FVector(136.f, 0.8f, 16.f));
-				IronveilMapFittings::Stock(Kit, Stand.Frame, 2, FVector(0.f, 0.f, 50.f));
+				IronveilMapFittings::Stock(Kit, Stand.Frame, IronveilMapFittings::FruitCrates, FVector(0.f, 0.f, 50.f));
 				Kit.Reserve(At, FVector2D(0.75, 0.35), 0.f, 0.2);
 			}
 			// A folding board by the way in, chalked.
 			{
 				const FVector2D At(Door.X + 2.7, RoadEdge + 1.7);
 				const FBench Board{ Kit, FMapFrame(Ground(Kit, At, 4.f), Facing(FVector2D(-0.4, -1.0).GetSafeNormal())) };
-				for (const float Side : { -1.f, 1.f })
-				{
-					const FQuat Lean(FVector::ForwardVector, Side * 0.2f);
-					const FVector Middle(0.f, Side * 11.5f, 50.f);
-					Board.Box(EMapSurface::WoodDark, Middle, FVector(62.f, 2.6f, 100.f), Lean);
-					Board.Box(EMapSurface::PaintBlack, Middle + Lean.RotateVector(FVector(0.f, Side * 1.2f, 5.f)), FVector(53.f, 1.2f, 78.f), Lean);
-					for (int32 Line = 0; Line < 5; ++Line)
-					{
-						const float Length = Line == 0 ? 40.f : Random.FRandRange(22.f, 42.f);
-						Board.Box(EMapSurface::Film, Middle + Lean.RotateVector(FVector((Length - 42.f) * 0.5f * (Line == 0 ? 0.f : 1.f), Side * 1.9f, 33.f - Line * 13.f)), FVector(Length, 0.5f, Line == 0 ? 6.f : 2.6f), Lean);
-					}
-				}
+				Kit.Clump(IronveilMapFurniture::PieceMesh(TEXT("ChalkBoard")), FTransform(Board.Frame.Rotation(), Board.Frame.World(FVector::ZeroVector)), EMapCull::Prop, true);
 				Board.Solid(FVector(0.f, 0.f, 50.f), FVector(62.f, 36.f, 100.f));
 			}
 			for (const double X : { -3.9, -2.4, 4.3 })
@@ -479,8 +436,9 @@ namespace IronveilMapHamletDetail
 		Spec.Socle = EMapSurface::BrickOld;
 		Spec.SocleHeight = 22.f;
 		Spec.StepLook = EMapSurface::Concrete;
-		Spec.FloorLook = EMapSurface::Concrete;
-		Spec.Interior = EMapSurface::PlasterWhite;
+		Spec.FloorLook = EMapSurface::ConcreteDark;
+		Spec.Interior = EMapSurface::BrickPainted;
+		Spec.OpenWindows = FBuildingSpec::EOpenWindows::Broken;
 		Spec.Plan = FBuildingSpec::EPlan::Open;
 		Spec.Use = FBuildingSpec::EUse::Store;
 		Spec.Doors = FBuildingSpec::EDoors::Plank;
@@ -603,8 +561,31 @@ namespace IronveilMapHamletDetail
 			const FVector Block(Width * 0.5f - 40.f, -Depth * 0.5f - 75.f, 0.f);
 			const float BlockZ = static_cast<float>(Ground(Kit, At(Center, Yaw, Block.X / 100.0, Block.Y / 100.0)).Z - Bench.Frame.Transform.GetLocation().Z);
 			Bench.Tube(EMapSurface::Wood, Block + FVector(0.f, 0.f, BlockZ - 8.f), Block + FVector(0.f, 0.f, BlockZ + 42.f), 46.f, true);
-			Bench.Beam(EMapSurface::BoardNatural, Block + FVector(2.f, 4.f, BlockZ + 47.f), Block + FVector(-46.f, 14.f, BlockZ + 88.f), 3.f, 3.6f);
-			Bench.Beam(EMapSurface::Metal, Block + FVector(7.f, 2.f, BlockZ + 40.f), Block + FVector(-5.f, 5.f, BlockZ + 53.f), 3.f, 12.f);
+			{
+				// The axe: a wedge whose edge runs the way its haft does, bitten into the block, its poll behind the eye.
+				const FVector Haft = FVector(-0.8f, 0.17f, 0.52f).GetSafeNormal();
+				const FVector Bite = (FVector::DownVector - Haft * FVector::DotProduct(FVector::DownVector, Haft)).GetSafeNormal();
+				const FVector Eye = Block + FVector(5.f, -3.f, BlockZ + 51.f);
+				const FQuat Lie = FRotationMatrix::MakeFromXZ(Haft, Bite).ToQuat();
+				Kit.Mesh(EMapMesh::Prism, FTransform(Bench.Frame.Rotation(Lie), Bench.Frame.World(Eye + Bite * 1.5f), FVector(11.5f, 3.2f, 11.f) / 100.f), EMapCollision::None, EMapCull::Prop,
+					Kit.Art.Surface(EMapSurface::Metal));
+				Bench.Box(EMapSurface::Metal, Eye - Bite * 1.f, FVector(7.4f, 3.4f, 5.6f), Lie);
+				Bench.Box(EMapSurface::RustDark, Eye - Bite * 4.6f, FVector(5.6f, 3.2f, 2.4f), Lie);
+				const FVector Bend = Eye + Haft * 34.f - Bite * 1.6f;
+				Bench.Beam(EMapSurface::Wood, Eye - Haft * 4.4f, Bend, 2.6f, 3.8f);
+				Bench.Beam(EMapSurface::Wood, Bend - Haft * 0.8f, Eye + Haft * 62.f + Bite * 0.6f, 2.4f, 3.4f);
+				Bench.Beam(EMapSurface::Wood, Eye + Haft * 61.f + Bite * 0.6f, Eye + Haft * 67.f + Bite * 2.4f, 2.8f, 4.6f);
+				// What it has split, lying where it fell.
+				for (int32 Split = 0; Split < 5; ++Split)
+				{
+					const float Way = 0.7f + Split * 1.25f;
+					const FVector Off(FMath::Cos(Way) * (38.f + Split * 5.f), FMath::Sin(Way) * -(36.f + (Split % 2) * 12.f), 0.f);
+					const FVector2D Spot = At(Center, Yaw, (Block.X + Off.X) / 100.0, (Block.Y + Off.Y) / 100.0);
+					const float SpotZ = static_cast<float>(Ground(Kit, Spot).Z - Bench.Frame.Transform.GetLocation().Z);
+					Kit.Mesh(EMapMesh::Prism, FTransform(Bench.Frame.Rotation(FQuat(FVector::UpVector, Way * 2.3f)), Bench.Frame.World(FVector(Block.X + Off.X, Block.Y + Off.Y, SpotZ - 0.8f)),
+						FVector(34.f, 13.f + Split, 8.5f) / 100.f), EMapCollision::None, EMapCull::Prop, Kit.Art.Surface(Split % 2 ? EMapSurface::Wood : EMapSurface::BoardNatural));
+				}
+			}
 		});
 		Kit.Reserve(Center, FVector2D(1.9, 1.4), Yaw, 0.4);
 	}
@@ -634,8 +615,10 @@ namespace IronveilMapHamletDetail
 		Spec.Socle = EMapSurface::BrickRed;
 		Spec.SocleHeight = 46.f;
 		Spec.StepLook = EMapSurface::Concrete;
-		Spec.FloorLook = EMapSurface::Concrete;
-		Spec.Interior = EMapSurface::PlasterWhite;
+		Spec.FloorLook = EMapSurface::FloorBoards;
+		// The backs of its own boards inside, as built.
+		Spec.Interior = EMapSurface::BoardNatural;
+		Spec.OpenWindows = FBuildingSpec::EOpenWindows::Swung;
 		Spec.Plan = FBuildingSpec::EPlan::Open;
 		Spec.bWorkTables = true;
 		Spec.Doors = FBuildingSpec::EDoors::Plank;
@@ -678,7 +661,7 @@ namespace IronveilMapHamletDetail
 			const float FlueY = Spec.Depth * 0.5f + 20.f;
 			Bench.Tube(EMapSurface::RustDark, FVector(180.f, Spec.Depth * 0.5f - 4.f, 128.f), FVector(180.f, FlueY, 128.f), 15.f);
 			Bench.Tube(EMapSurface::RustDark, FVector(180.f, FlueY, 112.f), FVector(180.f, FlueY, 470.f), 16.f);
-			Bench.Tube(EMapSurface::RustDark, FVector(180.f, FlueY, 478.f), FVector(180.f, FlueY, 481.f), 28.f);
+			IronveilMapFittings::FlueCap(Kit, Bench.Frame, FVector(180.f, FlueY, 470.f), 16.f, EMapSurface::RustDark);
 			for (const float Z : { 170.f, 262.f })
 			{
 				Bench.Tube(EMapSurface::Galvanised, FVector(180.f, FlueY, Z), FVector(180.f, FlueY, Z + 4.f), 18.f);

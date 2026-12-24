@@ -257,7 +257,8 @@ namespace
 		if (Kit.IsMerging())
 		{
 			Spec.Furnish = IronveilMapRooms::Cottage;
-			Spec.Interior = EMapSurface::PlasterCream;
+			Spec.Interior = EMapSurface::PaperStripe;
+			Spec.FloorLook = EMapSurface::FloorQuarry;
 		}
 		Spec.MapColor = TileMark;
 		// A brick path from the steps through the garden gate.

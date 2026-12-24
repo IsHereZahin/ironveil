@@ -202,6 +202,8 @@ public:
 		 * of its litter is needles rather than leaves, A how damp it lies. The roads add their own shoulders and ruts.
 		 */
 		TFunction<FLinearColor(const FVector2D&)> Mix;
+		/** How charred the ground lies (0 to 1): burnt black at 1. */
+		TFunction<double(const FVector2D&)> Burnt;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -325,6 +327,8 @@ public:
 	double FlatCropAt(const FVector2D& Metres) const { return FlatCrop ? FlatCrop(Metres) : 0.0; }
 	/** A small map's long grass at a point besides its meadows' (FFlatGround::Tall), 0 where it has none and on the island. */
 	double FlatTallAt(const FVector2D& Metres) const { return FlatTall ? FlatTall(Metres) : 0.0; }
+	/** How charred a small map's ground lies (0 to 1). */
+	double FlatBurntAt(const FVector2D& Metres) const { return FlatBurnt ? FlatBurnt(Metres) : 0.0; }
 	/** A small map's leaf litter at a point (FFlatGround::Litter), 0 where it has none and on the island. */
 	double FlatLitterAt(const FVector2D& Metres) const { return FlatLitter ? FlatLitter(Metres) : 0.0; }
 	/** Whether a small map's terrain carries FFlatGround::Data, and its value at a point (zero where it has none). */
@@ -429,6 +433,7 @@ private:
 	TFunction<double(const FVector2D&)> FlatCarve;
 	TFunction<double(const FVector2D&)> FlatKerb;
 	TFunction<FLinearColor(const FVector2D&)> FlatMix;
+	TFunction<double(const FVector2D&)> FlatBurnt;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 

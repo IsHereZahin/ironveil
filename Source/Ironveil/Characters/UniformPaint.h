@@ -10,7 +10,7 @@
 namespace UniformPaint
 {
 	inline const FName Tint = TEXT("Paint Tint");
-	inline const FLinearColor Friendly(0.1f, 0.14f, 0.185f);
+	inline const FLinearColor Friendly(0.08f, 0.112f, 0.148f);
 	inline const FLinearColor Hostile(0.27f, 0.075f, 0.04f);
 	inline const FLinearColor Neutral(0.16f, 0.16f, 0.15f);
 

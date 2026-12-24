@@ -149,6 +149,15 @@ void FIronveilMapKit::BeginMerge(const FString& Root, const FString& Name)
 	MergeName = Name;
 	MergePieces.Reset();
 	MergeOthers.Reset();
+	MergeRooms.Reset();
+}
+
+void FIronveilMapKit::InsideRoom(const FMapFrame& In, const FBox& Local, bool bUnderRoof)
+{
+	if (bMerging)
+	{
+		MergeRooms.Add({ In.Transform, Local, bUnderRoof });
+	}
 }
 
 void FIronveilMapKit::EndMerge()
@@ -165,6 +174,11 @@ void FIronveilMapKit::EndMerge()
 	IronveilMapMerge::FParts Scene;
 	Scene.Geography = &Geography;
 	Scene.Others = Others;
+	for (const FMergeRoom& Room : MergeRooms)
+	{
+		Scene.Rooms.Add({ Room.Frame, Room.Box, Room.bUnderRoof });
+	}
+	MergeRooms.Reset();
 	for (const FMergePiece& Piece : Pieces)
 	{
 		Scene.Pieces.Add({ Piece.Shape, Piece.Material, Piece.Transform });
@@ -1042,12 +1056,28 @@ void FIronveilMapKit::Place(UWorld& World) const
 			Component->SetHiddenInGame(true);
 			Component->SetVisibility(false);
 		}
-		Component->SetCastShadow(Key.bCastShadow);
+		UStaticMesh* const Stand = Key.bCastShadow && !Key.bHidden ? Art.ShadowCasters.FindRef(Key.Mesh) : nullptr;
+		Component->SetCastShadow(Key.bCastShadow && !Stand);
 		Component->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
 		Component->SetupAttachment(Actor->GetRootComponent());
 		Actor->AddInstanceComponent(Component);
 		Component->RegisterComponent();
 		Component->AddInstances(Group.Value, /*bShouldReturnIndices*/ false, /*bWorldSpace*/ true, /*bUpdateNavigation*/ false);
+		if (Stand)
+		{
+			// Their shadows come from plain stand-ins no view draws, as a merged building's do.
+			UInstancedStaticMeshComponent* const Caster = NewObject<UInstancedStaticMeshComponent>(Actor, NAME_None, RF_Transactional);
+			Caster->SetMobility(EComponentMobility::Static);
+			Caster->SetStaticMesh(Stand);
+			Caster->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+			Caster->SetRenderInMainPass(false);
+			Caster->SetRenderInDepthPass(false);
+			Caster->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
+			Caster->SetupAttachment(Actor->GetRootComponent());
+			Actor->AddInstanceComponent(Caster);
+			Caster->RegisterComponent();
+			Caster->AddInstances(Group.Value, /*bShouldReturnIndices*/ false, /*bWorldSpace*/ true, /*bUpdateNavigation*/ false);
+		}
 	}
 
 	// The merged buildings: drawn only (their parts' hidden boxes collide), as far as a building.
@@ -1800,37 +1830,51 @@ namespace IronveilMapKitDetail
 		// Clear of the wall's face (no flicker where they would meet it), thick enough to read from across the room.
 		const float FirstWall = Core.CenterX + (Core.bFirstOnLeft ? -1.f : 1.f) * (Core.InnerHalf() - 9.f);
 		const float SecondWall = Core.CenterX + (Core.bFirstOnLeft ? 1.f : -1.f) * (Core.InnerHalf() - 9.f);
+		if (Kit.IsMerging())
+		{
+			// Round, its ends turned into the wall on plates, and on cranked iron brackets under it: square and sawn off it
+			// read as a loose board (gate 1, 2026-12-23).
+			struct FRail
+			{
+				float X;
+				float Front;
+				float Back;
+			};
+			for (const FRail& Rail : { FRail{ FirstWall, Z0 + 90.f, Z0 + Half + 90.f }, FRail{ SecondWall, Z0 + FloorHeight + 90.f, Z0 + Half + 90.f } })
+			{
+				constexpr float Thick = 5.2f;
+				const float Toward = Rail.X < Core.CenterX ? -1.f : 1.f;
+				const float Face = Rail.X + Toward * 9.f;
+				// Down (or up) the flight, then level a hand's length over the half landing.
+				const FVector Foot(Rail.X, Core.FrontY + 5.f, FMath::Lerp(Rail.Front, Rail.Back, 5.f / Core.Run));
+				const FVector Bend(Rail.X, Core.FrontY + Core.Run, Rail.Back);
+				const FVector End(Rail.X, Core.FrontY + Core.Run + 24.f, Rail.Back);
+				IronveilMapFittings::Rod(Kit, Frame, RailLook, Foot, Bend, Thick);
+				IronveilMapFittings::Rod(Kit, Frame, RailLook, Bend - FVector(0.f, 1.2f, 0.f), End, Thick);
+				for (const FVector& Stop : { Foot, End })
+				{
+					// The turn: a short length askew, then straight into the wall.
+					const float In = Stop.Y < Core.FrontY + 50.f ? -1.f : 1.f;
+					const FVector Corner = Stop + FVector(Toward * 2.6f, In * 1.6f, 0.f);
+					IronveilMapFittings::Rod(Kit, Frame, RailLook, Stop - FVector(0.f, In * 1.5f, 0.f), Corner, Thick);
+					IronveilMapFittings::Rod(Kit, Frame, RailLook, Corner - FVector(Toward * 1.f, In * 0.4f, 0.f), FVector(Face, Corner.Y, Corner.Z), Thick);
+					Kit.Cylinder(RailLook, Frame.World(FVector(Face - Toward * 0.8f, Corner.Y, Corner.Z)), 9.f, 1.6f, Frame.Rotation(FQuat(FVector::RightVector, HALF_PI)), EMapCollision::None, EMapCull::Small);
+				}
+				for (const float Share : { 0.14f, 0.5f, 0.86f })
+				{
+					const FVector On(Rail.X, Core.FrontY + Core.Run * Share, FMath::Lerp(Rail.Front, Rail.Back, Share));
+					const FVector Elbow = On - FVector(0.f, 0.f, 6.5f);
+					IronveilMapFittings::Rod(Kit, Frame, EMapSurface::PaintBlack, On - FVector(0.f, 0.f, 1.5f), Elbow, 1.6f);
+					IronveilMapFittings::Rod(Kit, Frame, EMapSurface::PaintBlack, Elbow, FVector(Face, Elbow.Y, Elbow.Z - 1.5f), 1.6f);
+					Kit.Cylinder(EMapSurface::PaintBlack, Frame.World(FVector(Face - Toward * 0.5f, Elbow.Y, Elbow.Z - 1.5f)), 6.5f, 1.f, Frame.Rotation(FQuat(FVector::RightVector, HALF_PI)),
+						EMapCollision::None, EMapCull::Small);
+				}
+			}
+			return;
+		}
 		Beam(Kit, Frame, RailLook, FVector(FirstWall, Core.FrontY, Z0 + 90.f), FVector(FirstWall, Core.FrontY + Core.Run, Z0 + Half + 90.f), 7.f, 7.f, EMapCollision::None, EMapCull::Prop);
 		Beam(Kit, Frame, RailLook, FVector(SecondWall, Core.FrontY + Core.Run, Z0 + Half + 90.f), FVector(SecondWall, Core.FrontY, Z0 + FloorHeight + 90.f), 7.f, 7.f, EMapCollision::None,
 			EMapCull::Prop);
-		if (Kit.IsMerging())
-		{
-			// Each rail turned in to the wall at both ends, and on iron brackets off it: without them it hung in the air like a
-			// loose board.
-			for (const float Share : { 0.f, 1.f })
-			{
-				const float Y = FMath::Lerp(Core.FrontY + 2.f, Core.FrontY + Core.Run - 2.f, Share);
-				const TPair<float, float> Ends[] = { { FirstWall, Z0 + Half * Share + 90.f }, { SecondWall, Z0 + FloorHeight - Half * Share + 90.f } };
-				for (const TPair<float, float>& End : Ends)
-				{
-					const float Toward = End.Key < Core.CenterX ? -1.f : 1.f;
-					Kit.Box(Frame, RailLook, FVector(End.Key + Toward * 3.f, Y, End.Value), FVector(13.f, 6.f, 7.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-				}
-			}
-			for (const float Share : { 0.12f, 0.5f, 0.88f })
-			{
-				const float Y = Core.FrontY + Core.Run * Share;
-				const float FirstZ = Z0 + Half * Share + 90.f;
-				const float SecondZ = Z0 + FloorHeight - Half * Share + 90.f;
-				const TPair<float, float> Rails[] = { { FirstWall, FirstZ }, { SecondWall, SecondZ } };
-				for (const TPair<float, float>& Rail : Rails)
-				{
-					const float Toward = Rail.Key < Core.CenterX ? -1.f : 1.f;
-					Kit.Box(Frame, EMapSurface::PaintBlack, FVector(Rail.Key + Toward * 3.f, Y, Rail.Value - 6.f), FVector(8.f, 3.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-					Kit.Box(Frame, EMapSurface::PaintBlack, FVector(Rail.Key + Toward * 7.f, Y, Rail.Value - 8.f), FVector(2.f, 6.f, 12.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
-				}
-			}
-		}
 	}
 
 	/** A piece of furniture's spot against a wall: its middle and turn (local), and its footprint. */
@@ -2856,6 +2900,8 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	const EMapSurface BandLook = Or(Spec.BandLook, Spec.Trim);
 	const EMapSurface CornerLook = Or(Spec.CornerLook, Spec.Trim);
 	const EMapSurface Interior = Or(Spec.Interior, ShowsInside(Spec.Wall) ? Spec.Wall : EMapSurface::PlasterWhite);
+	auto InteriorAt = [&Spec, Interior](int32 Floor) { return Floor > 0 && Spec.UpperInterior != EMapSurface::Count ? Spec.UpperInterior : Interior; };
+	auto Papered = [](EMapSurface Look) { return Look == EMapSurface::PaperSprig || Look == EMapSurface::PaperStripe; };
 	const FBuildingSpec::EWindows WindowKind = Spec.Use == FBuildingSpec::EUse::Store ? FBuildingSpec::EWindows::None : Spec.Windows;
 	// Rough sheds and huts show their boards or thatch overhead instead of a plastered ceiling.
 	const bool bRough = Spec.FloorLook == EMapSurface::Wood || Spec.FloorLook == EMapSurface::WoodDark || Spec.FloorLook == EMapSurface::Earth
@@ -2941,7 +2987,6 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	const int32 StairFloors = bStairs ? (bRoofHut ? Spec.Floors : Spec.Floors - 1) : 0;
 	const EMapSurface RailLook = Kit.IsMerging() || Spec.FloorLook == EMapSurface::Wood || Spec.FloorLook == EMapSurface::WoodDark || Spec.FloorLook == EMapSurface::FloorBoards ? EMapSurface::WoodDark
 		: EMapSurface::Metal;
-	const EMapSurface CoreLook = Interior;
 
 	// Every floor's plan: rooms, the inner walls between them and their doorways, a great hall's void.
 	FPlanInputs PlanIn;
@@ -3020,7 +3065,6 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	}
 	// One finish inside a building: the inner walls and the stair core in the rooms' finish (the outer walls lined with it),
 	// the doors framed in the trim like the windows, the stair's treads in the floor's.
-	const EMapSurface Inside = Interior;
 	const EMapSurface Fabric = FabricFor(Spec.Wall);
 
 	// The doors' steps down to the ground in front of them.
@@ -3701,6 +3745,13 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			break;
 		}
 		default:
+			if (!bGlazed && Kit.IsMerging() && Height >= 90.f)
+			{
+				using EOpen = FBuildingSpec::EOpenWindows;
+				const int32 Turn = Face + FMath::RoundToInt(O.Center / 90.f);
+				const EOpen As = Spec.OpenWindows != EOpen::Mixed ? Spec.OpenWindows : (Turn % 2 == 0 ? EOpen::Propped : EOpen::Broken);
+				IronveilMapFittings::OpenWindow(Kit, In, { FrameLook, 2, 1, false }, As, (L + R) * 0.5f, O.Width, Z0 + O.Bottom, Z0 + O.Top, OuterY, Out, T, 7001 + Turn * 13 + Floor * 101);
+			}
 			break;
 		}
 		if (bGlazed)
@@ -3735,7 +3786,14 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				{
 					continue;
 				}
-				Hinged(In, EMapMesh::Curtain, FVector(SideSign < 0.f ? Edge - 4.f - CurtainWidth : Edge + 4.f, Y, Rail), 0.f, FVector::OneVector, CurtainLook);
+				if (Kit.IsMerging())
+				{
+					IronveilMapFittings::Curtain(Kit, In, FVector(Edge + SideSign * (4.f + CurtainWidth * 0.5f), Y, Rail), SideSign < 0.f, CurtainLook, Spec.bTiedCurtains);
+				}
+				else
+				{
+					Hinged(In, EMapMesh::Curtain, FVector(SideSign < 0.f ? Edge - 4.f - CurtainWidth : Edge + 4.f, Y, Rail), 0.f, FVector::OneVector, CurtainLook);
+				}
 				bAny = true;
 			}
 			if (bAny)
@@ -3751,7 +3809,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			{
 				const float Y = InnerY - Out * 4.f;
 				// Plain linen in a finished house: a strong colour behind glass reads as a painted panel.
-				const EMapSurface BlindLook = Kit.IsMerging() ? EMapSurface::PlasterCream : CurtainLook;
+				const EMapSurface BlindLook = Kit.IsMerging() ? EMapSurface::Linen : CurtainLook;
 				Kit.Box(In, BlindLook, FVector((L + R) * 0.5f, Y, Z0 + O.Top - Drop * 0.5f), FVector(O.Width - 6.f, 1.5f, Drop), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
 				Kit.Box(In, EMapSurface::Metal, FVector((L + R) * 0.5f, Y, Z0 + O.Top - Drop - 1.5f), FVector(O.Width - 6.f, 3.f, 3.f), FQuat::Identity, EMapCollision::None,
 					EMapCull::Small);
@@ -3838,7 +3896,6 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			KeepZones[Floor].Add(ToPlan(Face, FBox2D(TArray<FVector2D>{ From, To }).ExpandBy(8.f)));
 		}
 	};
-	const bool bDado = Spec.Dado != EMapSurface::Count;
 	const bool bSkirting = Spec.Skirting != EMapSurface::Count;
 	/**
 	 * The rooms' finish along one face of a wall in a frame, from X0 to X1, the face at FaceY with the room toward Into:
@@ -3847,6 +3904,9 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 	 */
 	auto LineFace = [&](const FMapFrame& In, float X0, float X1, float FaceY, float Into, float Z0, float Height, TArray<FOpening> Openings, float OpeningStart, bool bLining)
 	{
+		const bool bUpper = Z0 > 1.f && Spec.UpperInterior != EMapSurface::Count;
+		const bool bDado = Spec.Dado != EMapSurface::Count && !bUpper;
+		const EMapSurface Lining = bUpper ? Spec.UpperInterior : Interior;
 		if (!bLining && !bDado && !bSkirting)
 		{
 			return;
@@ -3866,9 +3926,20 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			{
 				Strip(Spec.Dado, A, B, Bottom, Split, 0.3f, 1.f);
 			}
-			if (bLining)
+			if (bLining && Papered(Lining))
 			{
-				Strip(Interior, A, B, Split, Top, 0.3f, 1.f);
+				// Paper up to a picture rail over the windows' heads, distemper above it.
+				const float Rail = FMath::Clamp(FMath::Min(Height - 56.f, 254.f), Split, Top);
+				Strip(Lining, A, B, Split, Rail, 0.3f, 1.f);
+				Strip(EMapSurface::PlasterCream, A, B, Rail, Top, 0.3f, 1.f);
+				if (Rail > Split + 2.f && Rail < Top - 2.f)
+				{
+					Strip(Spec.Skirting, A, B, Rail - 2.f, Rail + 2.f, 1.3f, 2.f);
+				}
+			}
+			else if (bLining)
+			{
+				Strip(Lining, A, B, Split, Top, 0.3f, 1.f);
 			}
 			if (bDado && Spec.DadoHeight > Bottom + 2.f && Spec.DadoHeight < Top - 2.f)
 			{
@@ -3898,6 +3969,15 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		Piece(Cursor, X1, 0.f, Height, true);
 	};
 
+	if (Spec.bEnterable)
+	{
+		// The rooms, and under a pitched roof what of its gables shows inside, for the merge to tell in from out.
+		Kit.InsideRoom(Frame, FBox(FVector(InnerMin, -3.0), FVector(InnerMax, Spec.Floors * FH)));
+		if (!bFlatRoof)
+		{
+			Kit.InsideRoom(Frame, FBox(FVector(InnerMin, Spec.Floors * FH), FVector(InnerMax, Spec.Floors * FH + 500.0)), true);
+		}
+	}
 	for (int32 Floor = 0; Floor < Spec.Floors; ++Floor)
 	{
 		const float Z0 = Floor * FH;
@@ -3916,7 +3996,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		{
 			const FFace& F = Faces[Face];
 			const TArray<FVector2D> InsideBlocks = InnerBlocks(Floor, Face);
-			LineFace(*F.In, F.InnerLo, F.InnerHi, F.WallY - F.Outward * T * 0.5f, -F.Outward, Z0, FH, FaceOpenings(Floor, Face), F.Start, Interior != Outer);
+			LineFace(*F.In, F.InnerLo, F.InnerHi, F.WallY - F.Outward * T * 0.5f, -F.Outward, Z0, FH, FaceOpenings(Floor, Face), F.Start, InteriorAt(Floor) != Outer);
 			for (const FOpening& O : FaceOpenings(Floor, Face))
 			{
 				const bool bFrontDoor = Face == 0 && Floor == 0 && !O.bWindow && O.Bottom < 1.f;
@@ -4090,10 +4170,10 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 				// Along Y it is built turned (the side frame's X is the building's Y, its Y the building's -X).
 				const FMapFrame& In = Inner.bAlongX ? Frame : Side;
 				const float At = Inner.bAlongX ? Inner.At : -Inner.At;
-				Wall(Kit, In, Inside, Spec.Trim, Inner.Start, Inner.End - Inner.Start, At, Z0, FH - 20.f, Openings, 1.f, InnerWallThickness);
+				Wall(Kit, In, InteriorAt(Floor), Spec.Trim, Inner.Start, Inner.End - Inner.Start, At, Z0, FH - 20.f, Openings, 1.f, InnerWallThickness);
 				for (const float Into : { -1.f, 1.f })
 				{
-					LineFace(In, Inner.Start, Inner.End, At + Into * InnerWallThickness * 0.5f, Into, Z0, FH - 20.f, Openings, Inner.Start, false);
+					LineFace(In, Inner.Start, Inner.End, At + Into * InnerWallThickness * 0.5f, Into, Z0, FH - 20.f, Openings, Inner.Start, Papered(InteriorAt(Floor)));
 				}
 			}
 			if (Plans[Floor].Void.bIsValid)
@@ -4114,6 +4194,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 		const bool bClimb = Floor < StairFloors;
 		if (bStairs)
 		{
+			const EMapSurface CoreLook = InteriorAt(Floor);
 			BuildStairCoreStorey(Kit, Frame, Core, Z0, FH, bClimb, CoreLook, Spec.StairLook == EMapSurface::Count ? Spec.FloorLook : Spec.StairLook, RailLook);
 			if (Floor == 0 && bClimb)
 			{
@@ -4735,6 +4816,7 @@ void IronveilMapBuild::Building(FIronveilMapKit& Kit, const FBuildingSpec& InSpe
 			const float MinX = Core.CenterX - Core.OuterHalf();
 			const float MaxX = Core.CenterX + Core.OuterHalf();
 			Hut = FBox2D(FVector2D(MinX, HutFront - T * 0.5f), FVector2D(MaxX, Core.BackY + T));
+			Kit.InsideRoom(Frame, FBox(FVector(Core.CenterX - Core.InnerHalf(), HutFront + FStairCore::SideWall * 0.5f, Top - 3.f), FVector(Core.CenterX + Core.InnerHalf(), Core.BackY, Top + HutHeight)));
 			BuildStairCoreStorey(Kit, Frame, Core, Top, HutHeight, false, TopWall, Spec.FloorLook, RailLook);
 			for (const float SideSign : { -1.f, 1.f })
 			{

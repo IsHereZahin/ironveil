@@ -24,9 +24,20 @@ namespace IronveilMapMerge
 		FTransform Transform;
 	};
 
+	/** A room, or the space under a roof, inside a building: its box in the building's frame. */
+	struct FRoom
+	{
+		FTransform Frame;
+		FBox Box = FBox(ForceInit);
+		/** Only what a roof or a ceiling really lies over: the box of a gable reaches out over its slopes. */
+		bool bUnderRoof = false;
+	};
+
 	struct FParts
 	{
 		TArray<FPiece> Pieces;
+		/** The rooms among the parts: what faces into one is indoors. Without any, what lies overhead tells. */
+		TArray<FRoom> Rooms;
 		/** Boxes of what stands among the parts but is not drawn here (roof sheets, a sill's own mesh): ledges and shelter. */
 		TArray<FBox> Others;
 		/** The ground they stand on; without it, level ground at height 0 (a mesh placed many times). */

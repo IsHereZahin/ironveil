@@ -1,6 +1,6 @@
 """Packs the rooms' furniture, scanned and our own, on to two shared sheets: `home` (houses) and `work` (shop, barn, sheds).
 
-    python -E -P Tools/BuildFurniture.py [home|work ...] [--preview <folder>]
+    python -E -P Tools/BuildFurniture.py [home|work|goods ...] [--preview <folder>]
 
 Writes Local/Sources/Made/furniture/<sheet>.bin (every piece's triangles, in centimetres, standing on its origin with
 its front to -Y) with <sheet>_color.png (colour, roughness in the alpha) and <sheet>_normal.png, which
@@ -612,6 +612,99 @@ def notices(size):
     return resized(color, size), 0.85, relief(noise(size, 8, 3) * 0.2, 1.0)
 
 
+def wicker(size):
+    """Willow woven round upright stakes: each strand over one stake and under the next, no two of one colour."""
+    y, x = np.mgrid[0:size, 0:size] / size
+    rows, stakes = 14, 10
+    row = np.floor(y * rows)
+    over = 0.5 + 0.5 * np.cos((x * stakes + row) * math.pi)
+    strand = np.sqrt(np.clip(1 - (2 * (y * rows - row) - 1) ** 2, 0, 1))
+    height = strand * (0.45 + 0.55 * over)
+    tone = RNG.uniform(0.78, 1.18, rows + 1)[row.astype(int)] * (0.86 + 0.28 * noise(size, 6, 4, 0.6, (1, 6)))
+    color = np.array([0.5, 0.36, 0.2]) * (tone * (0.2 + 0.86 * height))[..., None]
+    return color, 0.78, relief(height * 0.6, 2.6)
+
+
+def crust(size):
+    """A loaf's crust: brown where it stood proud, pale in the slashes, dusted with flour."""
+    y, x = np.mgrid[0:size, 0:size] / size
+    slash = np.clip(1 - np.abs(((y * 5 + x * 0.8) % 1) - 0.5) / 0.13, 0, 1) * (np.abs(x - 0.35) < 0.26)
+    tone = noise(size, 5, 5, 0.6)[..., None]
+    color = np.array([0.5, 0.29, 0.12]) * (0.62 + 0.7 * tone) * (1 - slash[..., None]) + np.array([0.76, 0.6, 0.38]) * slash[..., None]
+    flour = np.clip((noise(size, 16, 4) - 0.6) / 0.1, 0, 1)[..., None] * 0.4
+    return color * (1 - flour) + np.array([0.82, 0.77, 0.68]) * flour, 0.85, relief(noise(size, 14, 4) * 0.5 - slash * 0.3, 1.2)
+
+
+def newsprint(size):
+    """A page set in columns of lines under a heavier head, with a grey picture: nothing on it can be read."""
+    image = Image.new('RGB', (512, 512), (206, 199, 180))
+    d = ImageDraw.Draw(image)
+    ink = (74, 70, 64)
+    d.rectangle([24, 20, 488, 24], fill=ink)
+    for k in range(9):
+        d.rectangle([40 + k * 48, 36, 40 + k * 48 + int(RNG.integers(24, 42)), 68], fill=ink)
+    d.rectangle([24, 80, 488, 83], fill=ink)
+    d.rectangle([184, 104, 488, 262], fill=(140, 134, 122))
+    for k in range(60):
+        x, y = RNG.integers(188, 470), RNG.integers(108, 250)
+        d.ellipse([x, y, x + int(RNG.integers(8, 44)), y + int(RNG.integers(5, 14))], fill=tuple(int(v) for v in np.array([140, 134, 122]) * RNG.uniform(0.6, 1.25)))
+    for column in range(3):
+        x0 = 24 + column * 158
+        for line in range(48):
+            y = 104 + line * 8.4
+            if column and y < 276 or y > 494 or RNG.random() < 0.05:
+                continue
+            d.line([(x0, y), (x0 + (146 if RNG.random() < 0.85 else int(RNG.integers(40, 120))), y)], fill=(112, 106, 96), width=3)
+    color = np.asarray(image, float) / 255 * (0.9 + 0.18 * noise(512, 5, 4)[..., None])
+    return resized(color, size), 0.9, relief(noise(size, 5, 4) * 0.4, 1.0)
+
+
+def octave(size):
+    """Seven ivory keys, yellowed a little, the joints between them dark; the black ones are modelled."""
+    y, x = np.mgrid[0:size, 0:size] / size
+    joint = np.clip(1 - np.abs(((x * 7 + 0.5) % 1) - 0.5) / 0.05, 0, 1)
+    color = np.array([0.8, 0.77, 0.68]) * (0.92 + 0.14 * noise(size, 4, 4)[..., None]) * RNG.uniform(0.93, 1.03, 8)[(x * 7).astype(int)][..., None] * (1 - 0.86 * joint[..., None]) * (1 - 0.45 * np.clip(1 - y * 6, 0, 1)[..., None])
+    return color, 0.3, relief(-joint, 0.8)
+
+
+def patchwork(size):
+    """A quilt of cotton squares, some plain, some checked or striped, puffed between their seams."""
+    shades = [(0.52, 0.2, 0.17), (0.28, 0.34, 0.42), (0.7, 0.62, 0.47), (0.36, 0.4, 0.27), (0.62, 0.45, 0.24), (0.76, 0.72, 0.62), (0.42, 0.28, 0.32), (0.5, 0.52, 0.5)]
+    y, x = np.mgrid[0:size, 0:size] / size * 8
+    j, i = y.astype(int), x.astype(int)
+    pick = np.array([[(3 * a + 5 * b + int(RNG.integers(0, 3))) % 8 for a in range(8)] for b in range(8)])[j, i]
+    kind = RNG.integers(0, 4, (8, 8))[j, i]
+    color = np.asarray(shades)[pick]
+    stripe = ((x * 5) % 1 < 0.36).astype(float)
+    square = stripe * 0.5 + ((y * 5) % 1 < 0.36) * 0.5
+    mark = np.where(kind == 1, stripe, np.where(kind == 2, square, 0))[..., None]
+    color = color * (1 - 0.45 * mark) + np.array([0.78, 0.74, 0.64]) * 0.45 * mark
+    puff = (np.sin((x % 1) * math.pi) * np.sin((y % 1) * math.pi)) ** 0.35
+    return color * (0.6 + 0.4 * puff[..., None]) * (0.88 + 0.22 * noise(size, 9, 4)[..., None]), 0.95, relief(puff * 0.8 + weave(size, 80) * 0.2, 1.6)
+
+
+SWATCHES = {'red': (0.4, 0.13, 0.1), 'green': (0.2, 0.27, 0.19), 'navy': (0.13, 0.17, 0.25), 'ochre': (0.56, 0.42, 0.2), 'rubber': (0.11, 0.13, 0.1), 'leather': (0.27, 0.16, 0.1),
+            'paper': (0.76, 0.72, 0.61), 'felt': (0.34, 0.34, 0.31), 'rust': (0.42, 0.24, 0.14), 'teal': (0.18, 0.31, 0.31), 'mustard': (0.52, 0.41, 0.17), 'plum': (0.3, 0.17, 0.2),
+            'china': (0.8, 0.79, 0.74), 'terracotta': (0.55, 0.31, 0.21), 'duck': (0.46, 0.55, 0.55), 'coal': (0.055, 0.053, 0.05)}
+GLOSS = {'rubber': 0.42, 'leather': 0.55, 'china': 0.22, 'duck': 0.25, 'coal': 0.5}
+
+
+def swatches(sheet, size=256):
+    """Sixteen plain stuffs for small things on one square of the sheet, each a tile by its own name."""
+    each, inner = 128, size - 2 * PAD
+    color, rough = np.zeros((each * 4, each * 4, 3)), np.zeros((each * 4, each * 4))
+    for k, (name, shade) in enumerate(SWATCHES.items()):
+        y, x = k // 4 * each, k % 4 * each
+        body = noise(each, 5, 5, 0.6)
+        hard = name in GLOSS
+        color[y:y + each, x:x + each] = np.asarray(shade) * ((0.88 + 0.24 * body) if hard else (0.8 + 0.4 * body) * (0.84 + 0.3 * weave(each, 30)))[..., None]
+        rough[y:y + each, x:x + each] = GLOSS.get(name, 0.92) + 0.12 * (body - 0.5)
+    sheet.place('swatches', size, color, rough, relief(noise(512, 30, 3) * 0.25, 1.0))
+    x, y, _ = sheet.tiles['swatches']
+    for k, name in enumerate(SWATCHES):
+        sheet.tiles[name] = (x + PAD + k % 4 * inner // 4, y + PAD + k // 4 * inner // 4, inner // 4)
+
+
 def pegboard(size):
     color, rough, normal = planks(size, (0.92, 0.84, 0.68), 0.5, (0.02, 0.02, 0.12, 0.12))
     y, x = np.mgrid[0:size, 0:size] / size * 32
@@ -740,7 +833,7 @@ def stove(sheet, flue=230.0):
     return k
 
 
-def bedding(sheet, width=88.0, length=192.0, height=46.0):
+def bedding(sheet, width=88.0, length=192.0, height=46.0, cover='blanket'):
     """What lies on the iron bed: a ticking mattress, a pillow, a sheet turned down over a wool blanket that hangs over the sides."""
     k = Piece(sheet)
     k.box((0, 0, height + 9), (width, length, 18), 'ticking', 190, 5.0, along=1)
@@ -769,9 +862,9 @@ def bedding(sheet, width=88.0, length=192.0, height=46.0):
     x = np.sign(s) * (np.minimum(np.abs(s), half) + np.minimum(over, 5) * 0.5 + (over > 2) * (1.5 + fold * over / hang))
     z = top + 1.4 - np.maximum(over - 2, 0) * (1 + 0.05 * np.sin(b * 9)) - (over > 0) * 1.0 + (over <= 0) * 0.7 * (np.sin(a * 9 + b * 5) + np.sin(b * 17))
     y = -length / 2 - 1 + b * (length * 0.7)
-    k.cloth(np.stack([x, y, z], -1), 'blanket')
+    k.cloth(np.stack([x, y, z], -1), cover)
     foot = np.stack([x[0:1].repeat(3, 0), np.stack([y[0], y[0] - 1.5, y[0] - 1.5]), np.stack([z[0], z[0] - 3, np.minimum(z[0], top) - 20])], -1)
-    k.cloth(foot[::-1], 'blanket', np.stack(np.meshgrid(np.linspace(0, 1, 19), np.linspace(0.12, 0, 3)), -1))
+    k.cloth(foot[::-1], cover, np.stack(np.meshgrid(np.linspace(0, 1, 19), np.linspace(0.12, 0, 3)), -1))
     # The sheet turned down at its head.
     a, b = np.meshgrid(across, np.linspace(0, 1, 5))
     s = a * (half + 21)
@@ -780,6 +873,351 @@ def bedding(sheet, width=88.0, length=192.0, height=46.0):
     z = top + 2.6 - np.maximum(over - 2, 0) + (over <= 0) * 0.5 * np.sin(a * 7 + b * 3) + 0.8 * np.sin(b * math.pi)
     k.cloth(np.stack([x, -length / 2 - 1 + length * (0.68 + 0.09 * b), z], -1), 'linen')
     return k
+
+
+def surface(piece, grid, tile, out, uv=None, around=True):
+    """A smooth skin through grid[row, column], its normals turned to the side `out` points; `around`: its columns close on themselves."""
+    grid = np.asarray(grid, float)
+    rows, cols = grid.shape[:2]
+    if around:
+        wide = np.concatenate([grid[:, -2:-1], grid, grid[:, 1:2]], 1)
+        du = (wide[:, 2:] - wide[:, :-2]) / 2
+    else:
+        du = np.gradient(grid, axis=1)
+    n = np.cross(du, np.gradient(grid, axis=0))
+    n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
+    n = np.where(((n * out).sum(-1, keepdims=True)) < 0, -n, n)
+    if uv is None:
+        uv = np.stack(np.meshgrid(np.linspace(0, 1, cols), np.linspace(0, 1, rows)), -1)
+    t = piece.sheet.uv(tile, uv)
+    a, b, c, d = (slice(None, -1), slice(None, -1)), (slice(None, -1), slice(1, None)), (slice(1, None), slice(1, None)), (slice(1, None), slice(None, -1))
+    for tri in ((a, b, c), (a, c, d)):
+        piece.add(np.stack([grid[k] for k in tri], 2), np.stack([n[k] for k in tri], 2), np.stack([t[k] for k in tri], 2))
+    return piece
+
+
+def tube(piece, path, radii, tile, sides=8, flat=1.0, uv=(1.0, 1.0)):
+    """A bent tube through the points of `path`; `flat` presses it thinner across X."""
+    path = np.asarray(path, float)
+    along = np.gradient(path, axis=0)
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    side = np.cross(along, [1.0, 0.0, 0.0])
+    side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9)
+    other = np.cross(along, side)
+    angle = np.linspace(0, 2 * math.pi, sides + 1)
+    out = np.cos(angle)[None, :, None] * side[:, None] + np.sin(angle)[None, :, None] * other[:, None]
+    grid = path[:, None] + out * np.asarray(radii, float)[:, None, None] * [flat, 1, 1]
+    u, v = np.meshgrid(np.linspace(0, uv[0], sides + 1), np.linspace(0, uv[1], len(path)))
+    return surface(piece, grid, tile, out, np.stack([u, v], -1))
+
+
+def volume(sheet, x, z, wide, drop, deep, tile, rows, phase=0.0, folds=0.09):
+    """A garment hanging from a hook at (x, z): rows of (share of the drop, half width, depth), its back against the wall."""
+    k = Piece(sheet)
+    angle = np.linspace(0, 2 * math.pi, 21)
+    grid, out = [], []
+    for share, half, thick in rows:
+        ring = 1 + folds * share * (np.sin(5 * angle + phase) + 0.6 * np.sin(8 * angle + 2.1 * phase)) * (np.sin(angle) < 0.3)
+        px, py = np.cos(angle) * half * wide / 2 * ring, np.sin(angle) * thick * deep / 2 * ring
+        grid.append(np.stack([x + px, np.minimum(py - thick * deep / 2 * 0.8, -0.6), z - share * drop + 0.8 * np.sin(3 * angle + phase) * share], -1))
+        out.append(np.stack([np.cos(angle), np.sin(angle), np.zeros_like(angle)], -1))
+    return surface(k, grid, tile, np.array(out))
+
+
+def loaf(piece, at, length, radius, yaw):
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    piece.turned(np.asarray(at, float) - np.array([c, s, 0]) * length / 2, [(0.3, 0), (radius * 0.72, length * 0.05), (radius, length * 0.22), (radius * 1.04, length * 0.5), (radius, length * 0.78), (radius * 0.72, length * 0.95), (0.3, length)],
+                 'bread', 9, 40, axis=(c, s, 0), cap=False)
+
+
+def basket(sheet, load=None):
+    """A round willow basket woven close, its rim bound, a bent handle over it: solid, since loose wicker thins to wire far off."""
+    k = Piece(sheet)
+    k.turned((0, 0, 0), [(13, 0), (15.6, 4), (17.4, 9), (18.2, 14)], 'wicker', 18, 58, cap=False)
+    k.turned((0, 0, 0), [(17.2, 14), (16.2, 8), (13, 2), (0.4, 1.6)], 'wicker', 18, 58, cap=False)
+    k.turned((0, 0, 13), [(17.0, 0.2), (18.9, 0), (19.3, 1.1), (18.6, 2.1), (17.0, 1.7)], 'wicker', 18, 58, cap=False)
+    turn = np.linspace(0.02, math.pi - 0.02, 11)
+    tube(k, np.stack([np.cos(turn) * 17.6, np.zeros_like(turn), 10 + np.sin(turn) * 23], -1), np.full(11, 1.05), 'wicker', 6, uv=(0.2, 1.0))
+    if load == 'bread':
+        u, v = np.meshgrid(np.linspace(-1, 1, 11), np.linspace(-1, 1, 11))
+        r = np.maximum(np.abs(u), np.abs(v))
+        z = 9.5 + 1.4 * np.sin(u * 5) * np.cos(v * 4) + np.where(r > 0.72, 5.2 - np.maximum(r - 0.86, 0) * 46, 0)
+        reach = np.hypot(u, v)
+        c = 1 / np.maximum(reach, 1)
+        k.cloth(np.stack([u * c * 19.8, v * c * 19.8, z], -1), 'check', np.stack([(u + 1) / 2 * 0.8, (v + 1) / 2 * 0.8], -1))
+        loaf(k, (-2, -4, 15), 23, 5.2, 20)
+        loaf(k, (3, 6, 14.6), 21, 4.8, -14)
+    elif load == 'apples':
+        for i in range(11):
+            a, r = i * 2.4, 11.5 * math.sqrt((i + 0.4) / 11)
+            k.turned((math.cos(a) * r, math.sin(a) * r, 8 + 2.5 * (1 - r / 12) + RNG.uniform(-0.6, 1.2)), [(0.4, 0), (3.1, 1.5), (4.0, 3.8), (3.2, 6.3), (1.1, 7.2), (0.3, 6.6)], 'apple' if i % 4 else 'pear', 10, 26, cap=False)
+    return k
+
+
+def book(sheet, wide, deep, thick, cover):
+    """A book lying flat, its spine to the front: two boards, a rounded back and the pages a little in from them."""
+    k = Piece(sheet)
+    k.box((0, 0.4, thick / 2), (wide - 0.8, deep - 1.2, thick - 0.5), 'paper', 30, 0)
+    for z in (0.15, thick - 0.15):
+        k.box((0, 0, z), (wide, deep, 0.35), cover, 30, 0.08)
+    k.box((0, -deep / 2 + 0.1, thick / 2), (wide, 0.5, thick), cover, 30, 0.12)
+    return k
+
+
+def book_pile(sheet):
+    k = Piece(sheet)
+    z = 0.0
+    for wide, deep, thick, cover, yaw in ((25, 18, 3.2, 'navy', 4), (23, 16, 2.4, 'red', -9), (20, 14, 2.8, 'ochre', 14)):
+        k.join(book(sheet, wide, deep, thick, cover), (RNG.uniform(-1, 1), RNG.uniform(-1, 1), z), yaw)
+        z += thick
+    return k
+
+
+def newspaper(sheet):
+    """A paper folded once and put down, its upper half lifting a little, a letter opened on it."""
+    k = Piece(sheet)
+    for level, (w, d) in enumerate(((31, 22), (30.4, 21.4))):
+        u, v = np.meshgrid(np.linspace(0, 1, 7), np.linspace(0, 1, 5))
+        z = 0.35 + level * 0.5 + (0.9 * level + 0.2) * u ** 3 + 0.15 * np.sin(u * 7 + level) * v
+        k.cloth(np.stack([(0.5 - u) * w + level * 0.3, (0.5 - v) * d, z], -1), 'newsprint')
+    k.box((0, 0, 0.3), (30, 21, 0.4), 'paper', 40, 0)
+    k.quad((9, 9, 1.9), (-4, 6, 1.7), (0, -11, 1.7), (13, -8, 2.1), 'paper', out=(0, 0, 1))
+    return k
+
+
+def cushion(sheet, wide, deep, thick, tile):
+    k = Piece(sheet)
+    u, v = np.meshgrid(np.linspace(-1, 1, 9), np.linspace(-1, 1, 9))
+    puff = ((1 - np.abs(u) ** 3) * (1 - np.abs(v) ** 3)) ** 0.55
+    px, py = u * wide / 2 * (1 - 0.07 * v * v), v * deep / 2 * (1 - 0.07 * u * u)
+    for way in (1, -1):
+        grid = np.stack([px, py, thick / 2 + way * thick / 2 * puff * (1 + 0.1 * np.sin(u * 6) * np.cos(v * 5))], -1)
+        surface(k, grid, tile, np.array([0.0, 0.0, way]), around=False)
+    return k
+
+
+def boots(sheet):
+    """A pair of rubber boots kicked off by the door, one fallen half over."""
+    k = Piece(sheet)
+    for side, lean in ((-1, 0), (1, 13)):
+        one = Piece(sheet)
+        tube(one, [(0, 0, 34), (0, 0.2, 26), (0, 0.6, 16), (0, 0, 10), (0, -4, 6.2), (0, -10, 4.8), (0, -16, 4.2), (0, -20, 3.6)], [6.4, 6.2, 5.4, 5.6, 5.4, 4.8, 4.2, 1.2], 'rubber', 9)
+        one.turned((0, 0, 33), [(6.4, 1), (6.9, 1.2), (6.9, 2.4), (6.0, 2.6), (5.6, -8)], 'rubber', 9, cap=False)
+        one.box((0, -7, 1), (9, 26, 2), 'coal', 60, 0.6)
+        k.join(one, (side * 7.5, side * 1.5, lean * 0.3), side * 7 + 4, tip=lean)
+    return k
+
+
+def radio(sheet):
+    """A table wireless: a cased box with a cloth front, a dial and two knobs."""
+    k = Piece(sheet)
+    k.box((0, 0, 10), (34, 13, 19), 'oak', 70, 1.4)
+    k.quad((-15, -6.7, 17.5), (4, -6.7, 17.5), (4, -6.7, 3), (-15, -6.7, 3), 'linen', ((0, 0), (0.7, 0), (0.7, 0.6), (0, 0.6)), (0, -1, 0))
+    k.box((10, -6.6, 14.4), (9, 0.6, 5), 'paper', 40, 0.2)
+    k.box((-5.5, -6.9, 17.8), (20, 0.8, 0.8), 'gilt', 60, 0.2)
+    k.box((-5.5, -6.9, 2.8), (20, 0.8, 0.8), 'gilt', 60, 0.2)
+    for x in (7.4, 12.6):
+        k.turned((x, -6.6, 6.4), [(1.9, 0), (1.7, 1.6), (0.8, 1.9)], 'coal', 10, axis=(0, -1, 0))
+    k.rod((14, 5, 19), (19, 5, 44), 0.25, 'steel', 5)
+    return k
+
+
+def crocks(sheet):
+    """Storage crocks with their lids and a jug, as they stand at the back of a worktop."""
+    k = Piece(sheet)
+    for x, r, h, tile in ((-15, 6.4, 17, 'crock'), (0, 5.6, 14, 'crock'), (12.5, 4.8, 11.5, 'china')):
+        k.turned((x, 0, 0), [(r * 0.86, 0), (r, 1.4), (r * 1.02, h * 0.7), (r * 0.9, h), (r * 0.96, h + 0.3), (r * 0.96, h + 1.3), (r * 0.4, h + 2.2), (1.1, h + 2.4), (1.5, h + 3.6), (0.6, h + 4.4)], tile, 14, 40, cap=False)
+    k.turned((26, 2, 0), [(4.2, 0), (5.6, 3), (5.4, 8), (3.6, 12), (4.4, 15), (3.8, 15), (3.0, 12)], 'duck', 14, 40, cap=False)
+    tube(k, [(30, 2, 12.6), (33.4, 2, 12), (34, 2, 8.5), (31.4, 2, 4.6)], [0.6] * 4, 'duck', 5, uv=(0.4, 0.4))
+    return k
+
+
+def plates(sheet):
+    """Plates stacked to be put away, two cups and a glass beside them."""
+    k = Piece(sheet)
+    for i in range(5):
+        k.turned((RNG.uniform(-0.4, 0.4), RNG.uniform(-0.4, 0.4), i * 1.1), [(5.5, 0), (8, 0.6), (12.4, 1.9), (12.6, 2.2), (8, 1.1), (0.3, 0.9)], 'china', 18, 50, cap=False)
+    for x, y, turn in ((19, 3, 0.6), (21, -7, 2.4)):
+        k.turned((x, y, 0), [(2.4, 0), (3.6, 2), (4.1, 7.6), (3.8, 7.6), (3.3, 2.4), (0.3, 1.4)], 'duck' if y > 0 else 'china', 14, 40, cap=False)
+        c, s = math.cos(turn), math.sin(turn)
+        tube(k, [(x + c * 3.8, y + s * 3.8, 6.4), (x + c * 6.4, y + s * 6.4, 5.6), (x + c * 6, y + s * 6, 3.2), (x + c * 3.4, y + s * 3.4, 2.2)], [0.45] * 4, 'china', 5, uv=(0.3, 0.3))
+    return k
+
+
+def cooking_range(sheet):
+    """A farm kitchen's range: enamelled iron, two hot plates under their domed lids, four oven doors behind a towel rail, its flue into the wall."""
+    k = Piece(sheet)
+    w, d, h = 142.0, 62.0, 90.0
+    k.box((0, 3, 4), (w - 6, d - 12, 8), 'dark', 60, 0)
+    k.box((0, 1, 8 + (h - 13) / 2), (w, d - 3, h - 13), 'shade', 120, 2.0)
+    k.box((0, 0, h - 2.6), (w + 3, d + 2, 5.2), 'iron', 80, 1.2)
+    for i, (x, width) in enumerate(((-51, 34), (-14, 34), (26, 40), (57, 18))):
+        for z, tall in ((62, 28), (28, 32)):
+            if i == 3 and z > 50:
+                k.box((x, -d / 2 + 1.6, z), (width, 2.4, tall), 'iron', 80, 0.8)
+                continue
+            k.box((x, -d / 2 + 1.4, z), (width, 3.2, tall), 'shade', 90, 1.4)
+            k.rod((x - width * 0.32, -d / 2 - 2.6, z + tall * 0.36), (x + width * 0.32, -d / 2 - 2.6, z + tall * 0.36), 0.8, 'steel', 8)
+            for s in (-1, 1):
+                k.rod((x + s * width * 0.28, -d / 2 - 2.6, z + tall * 0.36), (x + s * width * 0.28, -d / 2 + 0.4, z + tall * 0.36), 0.6, 'steel', 6)
+    k.turned((57, -d / 2 + 0.6, 66), [(4.2, 0), (4.2, 0.8), (3.6, 1.0)], 'china', 14, axis=(0, -1, 0))
+    k.rod((-w / 2 + 3, -d / 2 - 7, h - 8), (w / 2 - 3, -d / 2 - 7, h - 8), 1.1, 'steel', 8)
+    for x in (-w / 2 + 6, 6, w / 2 - 6):
+        k.rod((x, -d / 2 - 7, h - 8), (x, -d / 2 + 1, h - 8), 0.9, 'steel', 6)
+    for x in (-34, 26):
+        k.turned((x, -4, h), [(19, 0), (19, 1.2), (17.4, 3.6), (12, 6), (4, 7.2), (0.4, 7.4)], 'steel', 18, 60, cap=False)
+        k.rod((x - 7, -21, h + 3.4), (x + 7, -21, h + 3.4), 0.8, 'dark', 6)
+    u, v = np.meshgrid(np.linspace(-1, 1, 6), np.linspace(0, 1, 5))
+    k.cloth(np.stack([-58 + u * 11, -d / 2 - 8.6 - 0.8 * np.sin(u * 5) * v, h - 6.6 - v * 34 + (v == 0) * -0.2], -1), 'check')
+    k.cloth(np.stack([-58 + u * 11, -d / 2 - 5.4 + 0.3 * np.sin(u * 5) * v, h - 6.6 - v * 22], -1), 'check')
+    k.box((0, d / 2 - 1.2, h + 26), (w, 1.8, 52), 'tiles', 90, 0.3)
+    k.turned((-4, 16, h), [(8.4, 0), (8.4, 2), (6.8, 2.6), (6.8, 40)], 'iron', 12, 60)
+    k.turned((-4, 16, h + 34), [(6.8, 0), (6.8, 14)], 'iron', 12, 60, axis=(0, 1, 0))
+    k.turned((-4, d / 2 - 2.6, h + 34), [(10, 0), (10, 0.8)], 'iron', 14, 60, axis=(0, 1, 0))
+    return k
+
+
+def farm_table(sheet, length=206.0, deep=84.0, height=76.0):
+    """A long scrubbed table: five boards between breadboard ends on turned legs."""
+    k = Piece(sheet)
+    for i in range(5):
+        k.box((0, -deep / 2 + (i + 0.5) * deep / 5, height - 2), (length - 22, deep / 5 - 0.35, 4), 'pine', 200, 0.5)
+    for x in (-length / 2 + 5.5, length / 2 - 5.5):
+        k.box((x, 0, height - 2), (10.6, deep, 4.1), 'pine', 120, 0.6)
+    for y in (-deep / 2 + 9, deep / 2 - 9):
+        k.box((0, y, height - 9.5), (length - 34, 2.6, 11), 'pine', 200, 0.4)
+    for x in (-length / 2 + 14, length / 2 - 14):
+        k.box((x, 0, height - 9.5), (2.6, deep - 24, 11), 'pine', 120, 0.4)
+        for y in (-deep / 2 + 9, deep / 2 - 9):
+            k.box((x, y, height - 11), (8.4, 8.4, 14), 'pine', 100, 0.6)
+            k.turned((x, y, 0), [(2.4, 0), (3.2, 2), (2.6, 5), (3.4, 9), (4.3, 30), (3.9, 48), (2.9, 52), (4.2, 54.5), (4.2, height - 18)], 'pine', 12, 90, cap=False)
+    return k
+
+
+def farm_bench(sheet, length=176.0, deep=29.0, height=45.0):
+    k = Piece(sheet)
+    k.box((0, 0, height - 2), (length, deep, 4), 'pine', 200, 0.9)
+    for x in (-length / 2 + 20, length / 2 - 20):
+        k.box((x, 0, (height - 4) / 2), (4, deep - 3, height - 4), 'pine', 90, 0.5)
+    k.box((0, 0, height - 9), (length - 44, 3, 8), 'pine', 200, 0.4)
+    return k
+
+
+def piano(sheet):
+    """An upright piano: the case, its keys an octave at a time, a music desk with a sheet on it, pedals; its back framed as it is made."""
+    k = Piece(sheet)
+    w, h = 148.0, 124.0
+    for x in (-w / 2 + 2.4, w / 2 - 2.4):
+        k.box((x, 10, h / 2 - 1), (4.8, 38, h - 2), 'walnut', 120, 0.8)
+        k.box((x, -17, 66), (4.8, 30, 6), 'walnut', 90, 1.4)
+        k.box((x, -26, 34), (6, 6.5, 60), 'walnut', 90, 1.0)
+        k.box((x, -12, 3), (6, 42, 6), 'walnut', 90, 1.2)
+    k.box((0, 9, h), (w + 5, 42, 3.4), 'walnut', 160, 1.0)
+    k.box((0, -9.4, 97), (w - 9, 2.4, 46), 'walnut', 160, 0.4)
+    for x in (-47, 0, 47):
+        k.box((x, -10.9, 98), (38, 1.2, 34), 'walnut', 90, 0.5)
+    k.box((0, -8, 34), (w - 9, 2.4, 52), 'walnut', 160, 0.4)
+    k.box((0, -17, 61.6), (w - 9, 30, 3), 'walnut', 160, 0.5)
+    k.box((0, -8.8, 71), (w - 9, 2.4, 7), 'walnut', 160, 0.4)
+    k.box((0, -31.4, 64.6), (w - 9, 2.2, 5), 'walnut', 160, 0.6)
+    for x in (-w / 2 + 9, w / 2 - 9):
+        k.box((x, -20, 65.4), (8.6, 21, 4.6), 'walnut', 90, 0.6)
+    each = (w - 27.4) / 7
+    for i in range(7):
+        x = -(w - 27.4) / 2 + i * each
+        k.quad((x, -30.2, 66.2), (x + each, -30.2, 66.2), (x + each, -10, 66.2), (x, -10, 66.2), 'keys', out=(0, 0, 1))
+        k.quad((x, -30.2, 66.2), (x + each, -30.2, 66.2), (x + each, -30.2, 63.4), (x, -30.2, 63.4), 'keys', ((0, 0.9), (1, 0.9), (1, 1), (0, 1)), (0, -1, 0))
+        for at in (0.115, 0.27, 0.545, 0.69, 0.84):
+            k.box((x + at * each, -16.4, 67), (1.15, 12.6, 1.8), 'coal', 40, 0)
+    k.box((0, -13.2, 83), (62, 2, 2.4), 'walnut', 90, 0.4)
+    for side in (-1, 1):
+        k.quad((side * 15.6 - 14, -12.4, 110), (side * 15.6 + 14, -12.4, 110), (side * 15.6 + 14, -14, 84.2), (side * 15.6 - 14, -14, 84.2), 'newsprint', out=(0, -1, 0))
+    for x in (-10, 0, 10):
+        k.box((x, -19, 6.4), (3, 13, 1.1), 'gilt', 50, 0.5)
+    # Its back: posts and a pale sounding board, for the side of it that stands to the room.
+    k.box((0, 24, 62), (w - 10, 1.4, 108), 'pine', 200, 0)
+    for x in (-56, -19, 19, 56):
+        k.box((x, 27, 60), (7, 5, 112), 'walnut', 120, 0.4)
+    for z in (6, 114):
+        k.box((0, 27, z), (w - 10, 5, 9), 'walnut', 160, 0.4)
+    return k
+
+
+def piano_stool(sheet):
+    k = Piece(sheet)
+    k.turned((0, 0, 46), [(17, 0), (18, 1), (18, 4), (15.6, 6.4), (0.4, 7.2)], 'leather', 18, 60, cap=False)
+    k.turned((0, 0, 14), [(2.4, 0), (4.6, 3), (4.4, 12), (2.4, 15), (2.4, 32)], 'walnut', 12, 60)
+    for a in range(3):
+        c, s = math.cos(a * 2.0944 + 0.4), math.sin(a * 2.0944 + 0.4)
+        tube(k, [(c * 2, s * 2, 20), (c * 9, s * 9, 17), (c * 15, s * 15, 9), (c * 19, s * 19, 1.6)], [2.4, 2.2, 1.9, 1.7], 'walnut', 6)
+    return k
+
+
+def sewing_table(sheet):
+    """A treadle sewing machine on its iron stand, the cloth it was left at falling off the front of the table."""
+    k = Piece(sheet)
+    w, d, h = 96.0, 46.0, 75.0
+    k.box((0, 0, h - 1.6), (w, d, 3.2), 'walnut', 120, 0.7)
+    k.box((-35, -2, h - 9), (20, d - 8, 11), 'walnut', 90, 0.6)
+    k.box((-35, -d / 2 + 3.4, h - 9), (17, 1, 8), 'walnut', 90, 0.4)
+    k.turned((-35, -d / 2 + 2.8, h - 9), [(0.7, 0), (1.5, 1.4), (0.8, 2.4)], 'gilt', 8, axis=(0, -1, 0))
+    for x in (-34, 34):
+        for a, b in (((x, -18, 1), (x, 13, h - 4)), ((x, 18, 1), (x, -13, h - 4)), ((x, -20, 2.4), (x, 20, 2.4)), ((x, -15, h - 5), (x, 15, h - 5)), ((x, -10, 38), (x, 10, 38))):
+            k.rod(a, b, 1.2, 'iron', 6)
+        for y in (-19, 19):
+            k.turned((x, y, 0), [(2.6, 0), (2.2, 2.4)], 'iron', 8)
+    k.rod((-34, 0, 36), (34, 0, 36), 0.9, 'iron', 6)
+    k.rod((-34, 14, 14), (34, 14, 14), 1.0, 'iron', 6)
+    k.box((-4, -1, 11), (34, 24, 1.4), 'iron', 80, 0.4, tip=9)
+    turn = np.linspace(0, 2 * math.pi, 19)
+    tube(k, np.stack([np.full(19, 29.0), np.cos(turn) * 15, 40 + np.sin(turn) * 15], -1), np.full(19, 1.2), 'iron', 6)
+    for a in range(3):
+        c, s = math.cos(a * 1.0472), math.sin(a * 1.0472)
+        k.rod((29, -c * 15, 40 - s * 15), (29, c * 15, 40 + s * 15), 0.7, 'iron', 5)
+    # The machine: a bed, a pillar, the arm reaching over to its head and needle, a hand wheel at the end.
+    k.box((8, 2, h + 2.4), (42, 18, 4.8), 'walnut', 90, 0.8)
+    k.box((8, 2, h + 5.4), (39, 15, 1.4), 'iron', 80, 0.5)
+    tube(k, [(22, 2, h + 5), (22, 2, h + 13), (21, 2, h + 21), (14, 2, h + 25), (4, 2, h + 25.4), (-6, 2, h + 25)], [5.2, 4.2, 4.2, 4.0, 3.4, 3.4], 'iron', 10)
+    k.box((-7, 2, h + 20), (6.4, 7, 15), 'iron', 80, 1.4)
+    k.rod((-7, 2, h + 7), (-7, 2, h + 14), 0.5, 'steel', 6)
+    k.turned((25.6, 2, h + 19), [(6.8, 0), (7.4, 0.8), (7.4, 2), (6.4, 2.6), (2, 2.8), (2, 4)], 'steel', 16, axis=(1, 0, 0))
+    k.turned((6, 2, h + 28.6), [(1.7, 0), (1.7, 0.5), (1.2, 0.6), (1.2, 4), (1.7, 4.1), (1.7, 4.6)], 'red', 10)
+    u, v = np.meshgrid(np.linspace(-1, 1, 9), np.linspace(0, 1, 11))
+    hang = np.clip((v - 0.62) / 0.38, 0, 1)
+    top = v < 0.62
+    yy = np.where(top, 12 - v / 0.62 * (12 + d / 2 + 0.8), -d / 2 - 1.0 - 1.4 * np.sin(u * 7) * hang - 1.5 * hang)
+    zz = np.where(top, np.interp(v / 0.62, [0, 0.42, 0.62, 1], [h + 6.8, h + 6.6, h + 0.8, h + 0.9]) + 0.4 * np.sin(u * 6 + v * 9), h + 0.6 - 40 * hang)
+    k.cloth(np.stack([-10 + u * (17 + 3 * hang), yy, zz], -1), 'mustard')
+    return k
+
+
+def timber_bed(sheet):
+    """A plain wooden bed, its head and foot panelled, under a patchwork quilt."""
+    k = Piece(sheet)
+    for y, high in ((99, 104), (-99, 66)):
+        for x in (-48, 48):
+            k.box((x, y, high / 2), (7, 7, high), 'walnut', 120, 0.8)
+            k.turned((x, y, high), [(2.4, 0), (4, 2), (4, 4.6), (1.4, 6.8)], 'walnut', 10)
+        k.box((0, y, high - 7), (90, 4.4, 11), 'walnut', 120, 0.8)
+        k.box((0, y, high * 0.42), (90, 4.4, 9), 'walnut', 120, 0.8)
+        k.box((0, y, high * 0.66), (90, 2, high * 0.44), 'walnut', 90, 0.2)
+    for x in (-46, 46):
+        k.box((x, 0, 36), (3.6, 192, 17), 'walnut', 200, 0.6)
+    return k.join(bedding(sheet, 86.0, 188.0, 40.0, 'quilt'))
+
+
+def divan(sheet):
+    """A divan: a sprung base in ticking on castors, a buttoned headboard, a wool cover."""
+    k = Piece(sheet)
+    k.box((0, 0, 24), (94, 192, 30), 'felt', 190, 1.6)
+    for x in (-38, 38):
+        for y in (-84, 84):
+            k.turned((x, y, 0), [(2.6, 0), (2.6, 4), (1.4, 5), (1.4, 9)], 'coal', 8)
+    k.box((0, 99, 62), (100, 7, 74), 'plum', 60, 2.6)
+    for i in range(5):
+        for z in (72, 86):
+            k.turned(((i - 2) * 18, 95.4, z), [(1.4, 0), (1.0, 0.8)], 'plum', 8, axis=(0, -1, 0))
+    return k.join(bedding(sheet, 92.0, 190.0, 36.0, 'coverlet'))
 
 
 def framed(sheet, tile, width, height, mould='gilt'):
@@ -854,16 +1292,190 @@ def coat_rail(sheet):
         k.rod((x, -2, 1), (x, -8, 2), 0.6, 'dark', 5)
         k.rod((x, -8, 2), (x, -9, 5), 0.6, 'dark', 5)
 
-    def hung(x, w, drop, tile, deep):
-        u, v = np.meshgrid(np.linspace(-1, 1, 11), np.linspace(0, 1, 9))
-        spread = 0.24 + 0.76 * np.minimum(1, v * 5.0) ** 0.6
-        fold = np.cos(u * 7.5) * 1.6 * (0.3 + v)
-        px = x + u * w / 2 * spread * (1 + 0.1 * v)
-        py = -3 - deep * (1 - u * u) ** 0.7 * (0.55 + 0.45 * v) - fold
-        k.cloth(np.stack([px, py, 3 - v * drop - 6 * np.abs(u) * (v < 0.3)], -1), tile)
-    hung(-11, 44, 96, 'wool', 11)
-    hung(24, 16, 78, 'check', 4)
+    def coat(x, wide, drop, deep, tile, collar, sleeve, phase):
+        # Hung by its neck: narrow at the hook, out over the shoulders, straight down and a little fuller at the hem.
+        k.join(volume(sheet, x, 4, wide, drop, deep, tile, ((0, 0.2, 0.34), (0.035, 0.42, 0.7), (0.1, 0.86, 0.92), (0.17, 0.98, 1.0), (0.4, 0.9, 1.0), (0.62, 0.93, 1.06), (0.84, 1.02, 1.14), (1, 1.06, 1.16), (0.985, 0.6, 0.6)), phase))
+        for side in (-1, 1):
+            edge = x + side * wide * 0.46
+            tube(k, [(edge - side * 3, -6, 4 - drop * 0.1), (edge + side * 2.4, -7, 4 - drop * 0.17), (edge + side * 4.6, -7.6, 4 - sleeve * 0.55), (edge + side * 4.2, -9.4, 4 - sleeve * 0.8), (edge + side * 2.6, -12, 4 - sleeve), (edge + side * 2.4, -11.6, 6 - sleeve)],
+                 [3.4, 5.4, 5.2, 4.9, 4.8, 3.4], tile, 9, 0.86, (0.4, 0.8))
+        for side in (-1, 1):
+            tube(k, [(x + side * 1.4, -deep * 0.2, 4.4), (x + side * 7.4, -deep * 0.52, 2.2), (x + side * 5.4, -deep * 0.86, -5), (x + side * 1.6, -deep * 1.02, -15)], [1.8, 2.6, 2.5, 0.7], collar, 7, uv=(0.4, 0.4))
+        k.box((x + 1.2, -deep * 1.0 - 0.7, 2 - drop * 0.55), (2.6, 0.9, drop * 0.72), tile, 90, 0.4)
+        for i in range(4):
+            k.turned((x + 1.2, -deep * 1.0 - 1.0, -drop * (0.24 + 0.17 * i)), [(1.2, 0), (1.0, 0.5)], 'coal', 8, axis=(0, -1, 0))
+    coat(-13, 45, 104, 15, 'wool', 'leather', 60, 0.4)
+    coat(27, 41, 74, 14, 'mustard', 'felt', 56, 2.2)
+    # A flat cap over the end hook, a scarf let down from the other.
+    k.turned((-40, -6.5, 3.4), [(11.4, 0), (12, 1.4), (10.4, 4), (5, 5.8), (0.4, 6.2)], 'felt', 14, 40, axis=(0.1, -0.45, 1), cap=False)
+    k.box((-40, -16.4, 0.2), (13, 7, 1), 'felt', 40, 0.4, tip=24)
+    tube(k, [(6.6, -5, 5.6), (5.4, -7.4, 2), (5.2, -6.6, -14), (5.8, -6, -34), (5.4, -6.4, -52)], [2.6, 2.4, 2.6, 2.9, 3.1], 'red', 7, 1.5, (0.6, 1.0))
     return k
+
+
+def plant_pot(sheet):
+    """A geranium in a clay pot on its saucer: round leaves on their stalks, three heads of flower."""
+    k = Piece(sheet)
+    k.turned((0, 0, 0), [(7.6, 0), (8.4, 0.6), (8.6, 1.8), (8.0, 1.8), (7.4, 1.0)], 'terracotta', 14, 40, cap=False)
+    k.turned((0, 0, 1), [(5.6, 0), (7.6, 9.4), (8.6, 9.6), (8.8, 12.4), (8.0, 12.6), (7.4, 11.0), (0.3, 11.2)], 'terracotta', 14, 40, cap=False)
+    for i in range(30):
+        turn, reach = i * 2.4, 3.0 + 9.5 * math.sqrt((i + 0.5) / 30) * RNG.uniform(0.8, 1.1)
+        top = 17 + 13 * (1 - (reach / 14) ** 2) + RNG.uniform(-2.5, 2.5)
+        way = np.array([math.cos(turn), math.sin(turn), 0])
+        middle = way * reach + [0, 0, top]
+        tube(k, [way * 1.5 + [0, 0, 11.6], way * reach * 0.6 + [0, 0, top - 4], middle], [0.28, 0.24, 0.2], 'green', 3, uv=(0.2, 0.2))
+        size, fall = RNG.uniform(2.6, 4.0), RNG.uniform(0.15, 0.7)
+        side = np.array([-way[1], way[0], 0])
+        out = way * math.cos(fall) - np.array([0, 0, math.sin(fall)])
+        grid = [[middle + out * size * a * math.cos(b) + side * size * a * math.sin(b) + [0, 0, 0.55 * a * a * size * (0.4 + 0.2 * math.sin(5 * b))] for b in np.linspace(0, 2 * math.pi, 9)] for a in (0.05, 0.6, 1.0)]
+        k.cloth(grid, 'green')
+    for x, y, z in ((3, -4, 37), (-5, 1, 35), (2, 5, 34)):
+        tube(k, [(x * 0.3, y * 0.3, 14), (x * 0.8, y * 0.8, z - 8), (x, y, z)], [0.3, 0.26, 0.22], 'green', 3, uv=(0.2, 0.2))
+        for i in range(9):
+            a, e = i * 2.4, 0.3 + 1.1 * (i / 9)
+            at = np.array([x, y, z]) + 2.1 * np.array([math.cos(a) * math.sin(e), math.sin(a) * math.sin(e), math.cos(e)])
+            k.turned(at, [(0.2, -0.5), (1.15, 0.1), (0.8, 0.7), (0.1, 0.9)], 'red', 6, 20, cap=False)
+    return k
+
+
+def suitcases(sheet):
+    """Two cases one on the other, the small one askew: capped corners, straps, a handle and its catches."""
+    k = Piece(sheet)
+    for wide, deep, tall, at, yaw, tile in ((66, 42, 19, 0, 0, 'leather'), (52, 34, 15, 19.4, 9, 'rust')):
+        c = Piece(sheet)
+        c.box((0, 0, tall / 2), (wide, deep, tall), tile, 70, 2.0)
+        c.box((0, 0, tall * 0.62), (wide + 0.5, deep + 0.5, 0.9), 'gilt', 60, 0.2)
+        for x in (-wide * 0.29, wide * 0.29):
+            c.box((x, 0, tall / 2), (3.2, deep + 0.9, tall + 0.9), 'coal', 50, 0.4)
+            c.box((x, -deep / 2 - 0.7, tall * 0.66), (4.4, 0.8, 3.0), 'gilt', 40, 0.2)
+        for x in (-1, 1):
+            for y in (-1, 1):
+                for z in (1.6, tall - 1.6):
+                    c.box((x * (wide / 2 - 1.8), y * (deep / 2 - 1.8), z), (4.6, 4.6, 4.2), 'coal', 40, 0.9)
+        tube(c, [(-7, -deep / 2 - 0.4, tall * 0.5), (-6, -deep / 2 - 3.0, tall * 0.42), (6, -deep / 2 - 3.0, tall * 0.42), (7, -deep / 2 - 0.4, tall * 0.5)], [0.9, 1.1, 1.1, 0.9], 'coal', 6, uv=(0.5, 0.5))
+        k.join(c, (1.5 if at else 0, 0, at), yaw)
+    return k
+
+
+def chalk_board(sheet, width=62.0, height=104.0):
+    """A folding board for the pavement, chalked on both its faces."""
+    k = Piece(sheet)
+    lean = math.radians(10)
+    for side in (-1, 1):
+        def at(x, z, proud=0.0):
+            return np.array([x, side * ((height - z) * math.sin(lean) + 1.4 + proud * math.cos(lean)), z * math.cos(lean) + proud * math.sin(lean)])
+        for x in (-1, 1):
+            k.rod(at(x * (width / 2 - 2.4), 0), at(x * (width / 2 - 2.4), height), 2.3, 'pine', 4)
+        for z in (15, height - 3):
+            k.box(at(0, z), (width - 4, 2.4, 5.4), 'pine', 160, 0.4, pitch=0)
+        a, b, c, d = at(-width / 2 + 4, height - 5, 0.4), at(width / 2 - 4, height - 5, 0.4), at(width / 2 - 4, 17, 0.4), at(-width / 2 + 4, 17, 0.4)
+        k.quad(a, b, c, d, 'chalk', out=(0, side, 0.2))
+        k.quad(a - [0, side * 1.2, 0], b - [0, side * 1.2, 0], c - [0, side * 1.2, 0], d - [0, side * 1.2, 0], 'dark', out=(0, -side, 0))
+    for x in (-1, 1):
+        k.rod((x * (width / 2 - 2.4), -11, 34), (x * (width / 2 - 2.4), 11, 34), 0.35, 'steel', 4)
+    return k
+
+
+def paint_tins(sheet):
+    """Tins of paint left from the last job: two stacked, one open with the brush across it, drips down their sides."""
+    k = Piece(sheet)
+    def tin(x, y, z, colour, lid):
+        k.turned((x, y, z), [(8.4, 0), (8.8, 0.3), (8.6, 0.9), (8.6, 17.6), (8.9, 18.0), (8.6, 18.4)], 'greysteel', 16, 40, cap=False)
+        k.turned((x, y, z + 4.2), [(8.72, 0), (8.72, 9.6)], 'paper', 16, 40, cap=False)
+        k.turned((x, y, z + 9.6), [(8.8, 0), (8.8, 3.4)], colour, 16, 40, cap=False)
+        if lid:
+            k.turned((x, y, z + 17.8), [(8.4, 0), (8.2, 0.6), (6.8, 0.5), (6.6, -0.3), (0.2, -0.3)], 'greysteel', 16, 40, cap=False)
+        else:
+            k.turned((x, y, z + 15.4), [(8.4, 0), (0.2, 0.05)], colour, 16, 40, cap=False)
+        for i in range(4):
+            a, drop = i * 1.9 + x, RNG.uniform(3, 9)
+            p = np.array([x + math.cos(a) * 8.9, y + math.sin(a) * 8.9, z + 18.2])
+            k.rod(p, p - [0, 0, drop], 0.55, colour, 4)
+    tin(-10, 2, 0, 'teal', True)
+    tin(-9, 1, 18.6, 'ochre', True)
+    tin(9.6, -2, 0, 'china', False)
+    k.box((9.6, -4, 19.0), (22, 2.6, 1.2), 'pine', 60, 0.5, yaw=24)
+    k.box((-0.2, -8.4, 19.0), (6.4, 5.2, 1.5), 'coal', 40, 0.4, yaw=24)
+    return k
+
+
+def rope_coil(sheet):
+    """A rope laid down in a coil, its end across it."""
+    k = Piece(sheet)
+    angle = np.linspace(0, 2 * math.pi * 5.2, 5 * 14 + 4)
+    turn = angle / (2 * math.pi)
+    reach = 17 - 0.6 * turn + 1.2 * np.sin(angle * 1.03 + 0.6)
+    path = np.stack([np.cos(angle) * reach, np.sin(angle) * reach, 1.3 + turn * 1.75 + 0.35 * np.sin(angle * 2.3)], -1)
+    end = [(10, -4, 11.6), (0, 3, 11.9), (-13, 7, 11.2), (-24, 4, 1.4), (-31, -6, 1.2)]
+    path = np.concatenate([path, np.asarray(end, float)])
+    along = np.gradient(path, axis=0)
+    along /= np.linalg.norm(along, axis=1, keepdims=True)
+    side = np.cross(along, [0.0, 0.0, 1.0])
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    up = np.cross(side, along)
+    ring = np.linspace(0, 2 * math.pi, 6)
+    out = np.cos(ring)[None, :, None] * side[:, None] + np.sin(ring)[None, :, None] * up[:, None]
+    u, v = np.meshgrid(np.linspace(0, 0.5, 6), np.linspace(0, 1, len(path)))
+    return surface(k, path[:, None] + out * 1.15, 'twine', out, np.stack([u, v], -1))
+
+
+def lantern(sheet):
+    """A paraffin lantern: its tank, chimney glass between wire guards, a hood and a bail to carry it by."""
+    k = Piece(sheet)
+    k.turned((0, 0, 0), [(6.4, 0), (7.4, 0.6), (7.4, 4.0), (6.2, 5.2), (3.6, 6.0), (3.6, 7.4), (4.6, 7.8)], 'red', 16, 40, cap=False)
+    k.turned((0, 0, 7.8), [(3.6, 0), (5.2, 4.4), (5.0, 9.0), (3.4, 13.4)], 'china', 14, 40, cap=False)
+    k.turned((0, 0, 21), [(5.4, 0), (5.6, 1.0), (3.4, 3.4), (3.4, 5.4), (4.6, 5.8), (3.2, 8.0), (0.2, 8.4)], 'red', 14, 40, cap=False)
+    for side in (-1, 1):
+        tube(k, [(side * 6.6, 0, 3), (side * 8.6, 0, 9), (side * 8.2, 0, 18), (side * 4.0, 0, 26)], [0.8] * 4, 'red', 6, uv=(0.4, 0.4))
+    for a in (0.8, 2.4, 3.9, 5.5):
+        c, s = math.cos(a) * 5.6, math.sin(a) * 5.6
+        k.rod((c, s, 8), (c, s, 21), 0.16, 'greysteel', 4)
+    tube(k, [(-8.2, 0, 18), (-8.6, 1, 27), (-4.8, 1.6, 34), (0, 1.8, 36), (4.8, 1.6, 34), (8.6, 1, 27), (8.2, 0, 18)], [0.25] * 7, 'greysteel', 4, uv=(0.4, 0.4))
+    return k
+
+
+def screw_jars(sheet):
+    """Jam jars of screws and nails in a row, and a tobacco tin of washers."""
+    k = Piece(sheet)
+    for i, (fill, tile, lid) in enumerate(((8.0, 'rust', 'coal'), (6.2, 'greysteel', 'red'), (9.0, 'ochre', 'coal'), (4.8, 'greysteel', 'teal'), (7.0, 'rust', 'coal'))):
+        x, y = -21 + i * 9.4, RNG.uniform(-1, 1)
+        k.turned((x, y, 0), [(3.4, 0), (3.9, 0.6), (3.9, fill)], tile, 12, 12, cap=False)
+        k.turned((x, y, fill), [(3.9, 0), (3.9, 10.6 - fill), (3.3, 11.6 - fill)], 'duck', 12, 40, cap=False)
+        k.turned((x, y, 11.4), [(3.6, 0), (3.6, 1.3), (0.2, 1.4)], lid, 12, 30, cap=False)
+    k.box((26, 0.5, 1.4), (10, 7, 2.8), 'mustard', 40, 0.6, yaw=14)
+    return k
+
+
+def pail(sheet):
+    """A galvanised pail with its rolled rim, its bail fallen to one side."""
+    k = Piece(sheet)
+    k.turned((0, 0, 0), [(9.6, 0), (10.0, 0.8), (10.2, 1.4), (14.2, 27.0), (14.9, 27.6), (14.3, 28.2), (13.7, 27.2), (9.9, 2.2), (0.3, 2.0)], 'steel', 20, 60, cap=False)
+    for z, r in ((8, 11.3), (19, 13.0)):
+        k.turned((0, 0, z), [(r, 0), (r + 0.4, 0.5), (r + 0.16, 1.0)], 'steel', 20, 60, cap=False)
+    tube(k, [(-14.4, 0, 25), (-14.0, -7, 27.2), (-8, -14.4, 29), (0, -16.6, 29.6), (8, -14.4, 29), (14.0, -7, 27.2), (14.4, 0, 25)], [0.4] * 7, 'dark', 5, uv=(0.5, 0.5))
+    k.rod((-4.6, -16.6, 29.6), (4.6, -16.6, 29.6), 1.3, 'pine', 8)
+    return k
+
+
+def chalked(size):
+    """The day's board as the shop chalks it: letters with the grain of the slate showing through, old ones rubbed out behind."""
+    page = Image.new('L', (768, 1152), 0)
+    d = ImageDraw.Draw(page)
+    def put(text, x, y, size, anchor='lm', ink=235):
+        d.text((x, y), text, font=ImageFont.truetype(os.path.join(ROOT, 'Content', 'UI', 'Fonts', 'BarlowSemiCondensed-SemiBold.ttf'), size), fill=ink, anchor=anchor)
+    put('TODAY', 384, 104, 150, 'mm')
+    d.line([(150, 196), (620, 188)], fill=210, width=9)
+    for row, (what, price) in enumerate((('Brown eggs', '1.20'), ('New potatoes', '.85'), ('Bread', '.95'), ('Apples, lb', '.60'), ('Paraffin', '2.10'))):
+        put(what, 70, 300 + row * 132, 84)
+        put(price, 706, 304 + row * 132, 84, 'rm')
+    put('Logs by the load', 384, 1024, 78, 'mm')
+    d.line([(120, 1084), (640, 1090)], fill=170, width=7)
+    page = page.rotate(0.9, resample=Image.BICUBIC)
+    marks = np.asarray(page.resize((512, 512), Image.LANCZOS), float) / 255
+    grain = np.clip(0.35 + 1.1 * noise(512, 90, 3), 0, 1)
+    smear = np.clip(noise(512, 3, 5, stretch=(1, 3)) - 0.42, 0, 1) * 0.5
+    slate = np.array([0.07, 0.078, 0.076]) * (0.85 + 0.4 * noise(512, 8, 4)[..., None])
+    return resized(slate + (marks * grain * 0.78)[..., None] * np.array([1.0, 0.98, 0.92]) + smear[..., None] * 0.16, size), 0.92, relief(noise(size, 40, 3) * 0.2, 0.8)
 
 
 def slat_crate(sheet, width=52.0, depth=36.0, height=30.0, load=None):
@@ -885,7 +1497,7 @@ def slat_crate(sheet, width=52.0, depth=36.0, height=30.0, load=None):
         for i in range(6):
             for j in range(4):
                 x, y = -width / 2 + 7 + i * (width - 14) / 5 + RNG.uniform(-1, 1), -depth / 2 + 6 + j * (depth - 12) / 3 + RNG.uniform(-1, 1)
-                k.turned((x, y, height - 9 + RNG.uniform(-1, 1.6)), [(0.4, 0), (3.2, 1.6), (4.1, 4), (3.2, 6.6), (0.6, 7.2)], 'apple' if RNG.random() < 0.7 else 'pear', 6, 12, cap=False)
+                k.turned((x, y, height - 9 + RNG.uniform(-1, 1.6)), [(0.4, 0), (2.6, 0.7), (3.9, 2.6), (4.1, 4.4), (3.3, 6.5), (1.7, 7.4), (0.3, 6.7)], 'apple' if RNG.random() < 0.7 else 'pear', 9, 12, cap=False)
     elif load == 'papers':
         k.box((-6, 0, height * 0.42), (34, 27, height * 0.7), 'notices', 90, 0.4)
     return k
@@ -977,7 +1589,7 @@ def gondola(sheet, length=120.0, sided=False, height=147.0):
     """Shop shelving: a foot, pressed backs and four shelves with price rails; goods go on it as pieces of their own."""
     k = Piece(sheet)
     deep = 42.0
-    k.box((0, deep / 2 - 1.5, height / 2), (length, 3, height), 'shopback', 100, 0.3)
+    k.box((0, deep / 2 - 1.5, height / 2), (length, 3, height), 'shopback', 55, 0.3)
     for x in (-length / 2, length / 2):
         k.box((x, deep / 2 - 1.5, height / 2), (4, 5, height + 2), 'shopframe', 90, 0.5)
     k.box((0, 0, 7), (length, deep, 12), 'shopframe', 90, 0.8)
@@ -1073,7 +1685,6 @@ def make_home(sheet):
     out['BookCase'] = scan(sheet, 'BookCase', 'Shelf_01', 256, 182, tint=(0.82, 0.76, 0.66))
     out['RoundTable'] = scan(sheet, 'RoundTable', 'round_wooden_table_02', 256, 700)
     out['Clock'] = scan(sheet, 'Clock', 'vintage_grandfather_clock_01', 256, 1200)
-    out['Basket'] = scan(sheet, 'Basket', 'wicker_basket_01', 128, 480)
     out['Pot'] = scan(sheet, 'Pot', 'brass_pot_01', 128, 400, tint=(0.58, 0.5, 0.4), gray=0.3)
     out['Kettle'] = scan(sheet, 'Kettle', 'vintage_electric_kettle', 128, 560)
     out['OilLamp'] = scan(sheet, 'OilLamp', 'vintage_oil_lamp', 128, 500)
@@ -1106,6 +1717,17 @@ def make_home(sheet):
     place('books', 256, *books(512))
     for k in range(4):
         place('picture%d' % k, 128, *painting(256, k))
+    place('wicker', 128, *wicker(256))
+    place('bread', 128, *crust(128))
+    place('newsprint', 128, *newsprint(256))
+    place('keys', 128, *octave(128))
+    place('quilt', 256, *patchwork(256))
+    place('coverlet', 128, *fabric(256, (0.36, 0.3, 0.27), [(0.12, 0.16, (0.62, 0.55, 0.42)), (0.2, 0.22, (0.62, 0.55, 0.42)), (0.8, 0.82, (0.62, 0.55, 0.42)), (0.86, 0.9, (0.62, 0.55, 0.42))], threads=50))
+    place('walnut', 256, *planks(256, (0.42, 0.27, 0.17), 0.62, (0.5, 0.0, 0.84, 0.34)))
+    place('pine', 256, *planks(256, (0.78, 0.68, 0.52), 0.6, (0.0, 0.5, 0.4, 0.9)))
+    place('apple', 128, *metal(128, (0.46, 0.13, 0.08), 0.0, 0.4))
+    place('pear', 128, *metal(128, (0.46, 0.44, 0.17), 0.0, 0.45))
+    swatches(sheet)
 
     out['Bed'] = (bed.join(bedding(sheet)), 2900)
     out['Sink'] = (sink(sheet), 1800)
@@ -1122,11 +1744,31 @@ def make_home(sheet):
     out['RugB'] = (rug_piece(sheet, 'rugB', 160, 100), 400)
     for k, (w, h) in enumerate(((62, 44), (40, 50), (52, 38), (30, 38))):
         out['Picture%d' % k] = (framed(sheet, 'picture%d' % k, w, h, 'gilt' if k % 2 == 0 else 'dark'), 200)
-    out['CoatRail'] = (coat_rail(sheet), 700)
-    logs = Piece(sheet).join(out['Basket'][0], scale=1.35)
-    for k in range(5):
-        logs.rod((-17 + k * 8, -15 + (k % 2) * 3, 11 + (k % 2) * 7), (-15 + k * 8, 14, 13 + (k % 2) * 7), 4.2, 'oak', 8)
-    out['LogBasket'] = (logs, 800)
+    out['CoatRail'] = (coat_rail(sheet), 2000)
+    out['Basket'] = (basket(sheet, 'bread'), 1300)
+    out['AppleBasket'] = (basket(sheet, 'apples'), 1500)
+    logs = Piece(sheet).join(basket(sheet), scale=1.4)
+    for k in range(6):
+        logs.rod((-16 + k * 6.4, -17 + (k % 2) * 3, 11 + (k % 3) * 6), (-14 + k * 6, 16, 13 + (k % 3) * 6.4), 4.0 - 0.5 * (k % 2), 'oak', 10)
+    out['LogBasket'] = (logs, 1200)
+    out['BookPile'] = (book_pile(sheet), 440)
+    out['Newspaper'] = (newspaper(sheet), 200)
+    out['CushionRed'] = (cushion(sheet, 42, 42, 13, 'rust'), 260)
+    out['CushionTeal'] = (cushion(sheet, 40, 40, 12, 'teal'), 260)
+    out['Boots'] = (boots(sheet), 500)
+    out['Radio'] = (radio(sheet), 300)
+    out['Crocks'] = (crocks(sheet), 1000)
+    out['Plates'] = (plates(sheet), 1300)
+    out['Range'] = (cooking_range(sheet), 2200)
+    out['FarmTable'] = (farm_table(sheet), 1300)
+    out['FarmBench'] = (farm_bench(sheet), 200)
+    out['Piano'] = (piano(sheet), 2100)
+    out['PianoStool'] = (piano_stool(sheet), 600)
+    out['SewingTable'] = (sewing_table(sheet), 2200)
+    out['TimberBed'] = (timber_bed(sheet), 3000)
+    out['Divan'] = (divan(sheet), 2600)
+    out['PlantPot'] = (plant_pot(sheet), 1300)
+    out['Suitcases'] = (suitcases(sheet), 700)
     return out
 
 
@@ -1190,10 +1832,12 @@ def make_work(sheet):
     f = ImageDraw.Draw(face)
     f.text((512, 128), 'COLD DRINKS', font=font(150), fill=(214, 220, 214), anchor='mm')
     sign = face.resize((512, 512), Image.LANCZOS)
+    place('chalk', 512, *chalked(504))
+    swatches(sheet)
     place('coolsign', 256, np.asarray(sign, float) / 255, 0.4, np.zeros((512, 512, 3)) + [0.5, 0.5, 1])
 
     out['SlatCrate'] = (slat_crate(sheet), 520)
-    out['AppleCrate'] = (slat_crate(sheet, load='apples'), 1300)
+    out['AppleCrate'] = (slat_crate(sheet, load='apples'), 2100)
     out['PaperCrate'] = (slat_crate(sheet, load='papers'), 700)
     out['WorkBench'] = (workbench(sheet), 1700)
     out['StrawBale'] = (straw_bale(sheet), 320)
@@ -1204,6 +1848,12 @@ def make_work(sheet):
     out['Pallet'] = (pallet(sheet), 700)
     out['ShopLamp'] = (pendant(sheet, 'lampgreen'), 340)
     out['DoorMat'] = (door_mat(sheet), 60)
+    out['ChalkBoard'] = (chalk_board(sheet), 290)
+    out['PaintTins'] = (paint_tins(sheet), 800)
+    out['RopeCoil'] = (rope_coil(sheet), 700)
+    out['Lantern'] = (lantern(sheet), 700)
+    out['ScrewJars'] = (screw_jars(sheet), 500)
+    out['Pail'] = (pail(sheet), 500)
     for k, cell in enumerate((0, 3, 5, 12, 8, 13)):
         card = Piece(sheet)
         u, v = cell % 4 / 4, cell // 4 / 4
@@ -1211,6 +1861,250 @@ def make_work(sheet):
         card.quad((-w / 2, -0.5, h / 2), (w / 2, -0.5, h / 2), (w / 2, -0.5, -h / 2), (-w / 2, -0.5, -h / 2), 'notices', ((u, v), (u + 0.25, v), (u + 0.25, v + 0.25), (u, v + 0.25)), (0, -1, 0))
         out['Notice%d' % k] = (card, 2)
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The shop's goods: their labels, wrappers and skins, four by four cells on one sheet (IronveilMapFittings.cpp models them).
+
+CELL = 512
+
+
+def label(paint):
+    """A cell drawn large by paint(draw, image), to be brought down with the sheet; worn a little, as printed paper is."""
+    image = Image.new('RGB', (CELL, CELL), (220, 214, 196))
+    paint(ImageDraw.Draw(image), image)
+    return np.asarray(image, float) / 255 * (0.93 + 0.12 * noise(CELL, 5, 4)[..., None])
+
+
+def words(d, at, text, size, ink, wide=None, face='BarlowSemiCondensed-Bold.ttf', tilt=0, image=None):
+    path = os.path.join(ROOT, 'Content', 'UI', 'Fonts', face)
+    type_face = ImageFont.truetype(path, size)
+    while wide and d.textbbox((0, 0), text, font=type_face)[2] > wide:
+        size -= 2
+        type_face = ImageFont.truetype(path, size)
+    if tilt and image is not None:
+        x0, y0, x1, y1 = d.textbbox((0, 0), text, font=type_face)
+        patch = Image.new('RGBA', (int(x1) + 20, int(y1) + 20), (0, 0, 0, 0))
+        ImageDraw.Draw(patch).text((10, 6), text, font=type_face, fill=ink)
+        patch = patch.rotate(tilt, expand=True, resample=Image.BICUBIC)
+        image.paste(patch, (int(at[0] - patch.width / 2), int(at[1] - patch.height / 2)), patch)
+        return
+    d.text(at, text, font=type_face, fill=ink, anchor='mm')
+
+
+def small_print(d, x0, x1, y0, rows, ink, step=11):
+    for r in range(rows):
+        d.line([(x0, y0 + r * step), (x1 if r + 1 < rows else x0 + (x1 - x0) * 0.6, y0 + r * step)], fill=ink, width=4)
+
+
+def fruit(d, x, y, r, skin, leaf=(74, 108, 48)):
+    """A round fruit as a printer draws one: a dark edge, a lit side, a leaf."""
+    dark = tuple(int(v * 0.62) for v in skin)
+    light = tuple(int(min(255, v * 1.22 + 22)) for v in skin)
+    d.ellipse([x - r, y - r, x + r, y + r], fill=dark)
+    d.ellipse([x - r * 0.94, y - r * 0.96, x + r * 0.86, y + r * 0.84], fill=skin)
+    d.ellipse([x - r * 0.62, y - r * 0.66, x - r * 0.1, y - r * 0.2], fill=light)
+    d.polygon([(x, y - r * 0.9), (x + r * 0.7, y - r * 1.36), (x + r * 0.5, y - r * 0.84)], fill=leaf)
+
+
+def goods_labels():
+    """Sixteen cells: thirteen made-up packs with plain names, two of fruit and leaves, one of glass, foil and caps."""
+    cream, ink = (232, 222, 196), (44, 38, 34)
+
+    def tomato(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(158, 34, 26))
+        d.rectangle([0, 214, 512, 330], fill=cream)
+        d.rectangle([0, 206, 512, 214], fill=(196, 152, 66))
+        d.rectangle([0, 330, 512, 338], fill=(196, 152, 66))
+        words(d, (256, 100), 'TOMATO', 112, cream, 440)
+        words(d, (256, 272), 'SOUP', 104, (158, 34, 26), 300)
+        fruit(d, 110, 412, 56, (206, 54, 34))
+        fruit(d, 206, 430, 46, (206, 54, 34))
+        small_print(d, 300, 460, 384, 7, (226, 170, 150))
+
+    def beans(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(24, 92, 98))
+        d.ellipse([56, 70, 456, 330], fill=cream)
+        d.ellipse([72, 84, 440, 316], outline=(24, 92, 98), width=6)
+        words(d, (256, 170), 'BAKED', 70, (24, 92, 98), 300)
+        words(d, (256, 238), 'BEANS', 96, (172, 74, 26), 320)
+        for k in range(26):
+            x, y = 40 + (k * 83) % 440, 380 + (k * 47) % 110
+            d.ellipse([x, y, x + 46, y + 28], fill=(196, 104 + k % 4 * 8, 44))
+            d.arc([x + 6, y + 4, x + 34, y + 20], 190, 300, fill=(238, 176, 112), width=4)
+
+    def peaches(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(226, 172, 62))
+        d.rectangle([0, 0, 512, 60], fill=(70, 98, 54))
+        d.rectangle([0, 452, 512, 512], fill=(70, 98, 54))
+        fruit(d, 176, 356, 82, (232, 140, 70))
+        fruit(d, 324, 366, 74, (236, 158, 84))
+        words(d, (256, 124), 'PEACHES', 112, (112, 44, 28), 460)
+        words(d, (256, 200), 'IN SYRUP', 44, (70, 98, 54), 300)
+
+    def oats(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(206, 180, 130))
+        d.rectangle([28, 28, 484, 484], outline=(94, 58, 34), width=10)
+        words(d, (256, 118), 'ROLLED', 72, (94, 58, 34), 400)
+        words(d, (256, 200), 'OATS', 132, (94, 58, 34), 400)
+        for s in range(-3, 4):
+            x1, y1 = 256 + s * 44, 300 + abs(s) * 14
+            d.line([(256, 470), (x1, y1)], fill=(150, 104, 46), width=6)
+            for k in range(6):
+                x, y = x1 + (256 - x1) * k * 0.07, y1 + (470 - y1) * k * 0.07
+                d.ellipse([x - 13, y - 10, x + 3, y + 10], fill=(176, 124, 52))
+                d.ellipse([x - 1, y - 14, x + 15, y + 6], fill=(192, 142, 66))
+
+    def tea(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(28, 62, 46))
+        for inset in (24, 40):
+            d.rectangle([inset, inset, 512 - inset, 512 - inset], outline=(190, 152, 76), width=5)
+        words(d, (256, 190), 'TEA', 190, (218, 186, 112), 380)
+        d.line([(120, 296), (392, 296)], fill=(190, 152, 76), width=5)
+        words(d, (256, 338), 'BLACK LEAF', 50, (218, 186, 112), 380)
+        for s in (-1, 1):
+            d.polygon([(256, 448), (256 + s * 40, 400), (256 + s * 96, 406), (256 + s * 50, 448)], fill=(104, 140, 78))
+
+    def sugar(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(226, 224, 214))
+        d.polygon([(0, 0), (512, 0), (512, 150), (0, 230)], fill=(40, 74, 132))
+        d.polygon([(0, 250), (512, 170), (512, 188), (0, 268)], fill=(40, 74, 132))
+        words(d, (256, 90), 'SUGAR', 128, (232, 230, 220), 430, tilt=9, image=im)
+        words(d, (256, 330), 'GRANULATED', 58, (40, 74, 132), 400)
+        words(d, (256, 420), '1 KG', 84, (40, 74, 132), 300)
+
+    def powder(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(30, 96, 150))
+        points = []
+        for k in range(32):
+            r = 226 if k % 2 == 0 else 168
+            points.append((256 + math.cos(k * math.pi / 16) * r, 230 + math.sin(k * math.pi / 16) * r))
+        d.polygon(points, fill=(238, 200, 66))
+        d.ellipse([110, 84, 402, 376], fill=(234, 234, 228))
+        words(d, (256, 200), 'SOAP', 118, (174, 38, 36), 260)
+        words(d, (256, 280), 'POWDER', 60, (30, 96, 150), 230)
+        for k in range(9):
+            r = 12 + k * 7 % 22
+            x, y = 40 + k * 54, 450 + (k * 31) % 34
+            d.ellipse([x - r, y - r, x + r, y + r], outline=(196, 220, 232), width=5)
+
+    def biscuits(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(142, 34, 42))
+        d.rectangle([0, 330, 512, 512], fill=(230, 212, 172))
+        for k in range(6):
+            x = 40 + k * 78
+            d.ellipse([x, 250, x + 118, 420], fill=(132, 82, 38))
+            d.ellipse([x + 5, 252, x + 113, 408], fill=(206, 152, 84))
+            for a in range(8):
+                px, py = x + 59 + math.cos(a * 0.785) * 32, 330 + math.sin(a * 0.785) * 44
+                d.ellipse([px - 4, py - 5, px + 4, py + 5], fill=(150, 98, 48))
+        words(d, (256, 90), 'SHORT', 92, (236, 216, 170), 420)
+        words(d, (256, 178), 'BISCUITS', 84, (236, 216, 170), 440)
+
+    def lemonade(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(232, 224, 190))
+        d.rectangle([0, 0, 512, 40], fill=(60, 112, 58))
+        d.rectangle([0, 472, 512, 512], fill=(60, 112, 58))
+        for x, y in ((130, 130), (388, 116), (258, 420)):
+            d.ellipse([x - 78, y - 52, x + 78, y + 52], fill=(222, 186, 44))
+            d.ellipse([x - 62, y - 42, x + 20, y + 4], fill=(240, 214, 96))
+        d.rectangle([20, 206, 492, 330], fill=(60, 112, 58))
+        words(d, (256, 270), 'LEMONADE', 108, (240, 232, 200), 440)
+
+    def cordial(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(228, 218, 204))
+        d.rectangle([30, 30, 482, 482], outline=(74, 34, 84), width=8)
+        words(d, (256, 100), 'BLACKCURRANT', 74, (74, 34, 84), 420)
+        words(d, (256, 172), 'CORDIAL', 62, (146, 40, 60), 380)
+        for k in range(13):
+            x, y = 190 + (k % 5) * 34 + (k // 5 % 2) * 16, 260 + k // 5 * 50 + (k % 2) * 12
+            d.ellipse([x - 24, y - 24, x + 24, y + 24], fill=(48, 24, 58))
+            d.ellipse([x - 14, y - 16, x - 2, y - 5], fill=(142, 110, 154))
+        d.polygon([(330, 230), (430, 206), (408, 296)], fill=(84, 122, 60))
+        small_print(d, 90, 420, 432, 3, (150, 130, 140))
+
+    def ginger(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(92, 52, 30))
+        d.ellipse([36, 56, 476, 456], fill=(222, 196, 140))
+        d.ellipse([54, 74, 458, 438], outline=(92, 52, 30), width=7)
+        words(d, (256, 190), 'GINGER', 104, (92, 52, 30), 340)
+        words(d, (256, 292), 'BEER', 110, (164, 62, 28), 300)
+        d.line([(130, 354), (382, 354)], fill=(92, 52, 30), width=6)
+
+    def honey(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(214, 144, 38))
+        for row in range(7):
+            for col in range(7):
+                x, y = col * 88 + (row % 2) * 44 - 10, row * 76 + 20
+                d.polygon([(x + 48 * math.cos(math.radians(60 * k + 30)), y + 48 * math.sin(math.radians(60 * k + 30))) for k in range(6)], outline=(176, 104, 20), fill=(226, 162, 54) if (row + col) % 3 else (206, 132, 32))
+        d.rectangle([40, 160, 472, 350], fill=(238, 224, 186))
+        d.rectangle([52, 172, 460, 338], outline=(110, 62, 20), width=5)
+        words(d, (256, 256), 'HONEY', 132, (110, 62, 20), 380)
+
+    def jam(d, im):
+        d.rectangle([0, 0, 512, 512], fill=(236, 226, 206))
+        for k in range(0, 512, 48):
+            d.rectangle([k, 0, k + 24, 104], fill=(196, 96, 92))
+        for k in range(0, 104, 48):
+            d.rectangle([0, k, 512, k + 24], fill=(182, 62, 62))
+        words(d, (256, 200), 'STRAWBERRY', 82, (158, 30, 42), 440)
+        words(d, (256, 288), 'JAM', 104, (158, 30, 42), 300)
+        for x in (150, 256, 362):
+            d.polygon([(x - 44, 380), (x + 44, 380), (x, 480)], fill=(190, 36, 44))
+            d.ellipse([x - 46, 354, x + 46, 420], fill=(190, 36, 44))
+            d.polygon([(x - 40, 362), (x - 14, 372), (x, 344), (x + 14, 372), (x + 40, 362), (x, 392)], fill=(78, 116, 52))
+
+    cells = [label(p) for p in (tomato, beans, peaches, oats, tea, sugar, powder, biscuits, lemonade, cordial, ginger, honey, jam)]
+    rough = [np.full((CELL, CELL), r) for r in (0.42, 0.42, 0.42, 0.8, 0.6, 0.85, 0.7, 0.45, 0.6, 0.6, 0.6, 0.55, 0.6)]
+    bumps = [np.zeros((CELL, CELL)) for _ in cells]
+
+    # Skins, two halves a cell across: an apple's and an orange's; a potato's and a cabbage leaf's.
+    half = CELL // 2
+    y, x = np.mgrid[0:CELL, 0:half] / CELL
+    x = x * 2
+    streak = noise(CELL, 3, 5, 0.62, (9, 1))[:, :half, None]
+    blush = np.clip(noise(CELL, 2, 3)[:, :half, None] * 1.7 - 0.35 + 0.35 * (streak - 0.5), 0, 1)
+    apple = np.array([0.62, 0.55, 0.2]) * (1 - blush) + np.array([0.52, 0.1, 0.07]) * (0.72 + 0.6 * streak) * blush
+    apple *= 1 - 0.5 * np.clip(1 - y * 7, 0, 1)[..., None]
+    pores = noise(CELL, 60, 2)[:, :half]
+    orange = np.array([0.8, 0.39, 0.09]) * (0.84 + 0.26 * noise(CELL, 5, 4)[:, :half, None]) * (0.86 + 0.24 * pores[..., None])
+    cells.append(np.concatenate([apple, orange], 1))
+    rough.append(np.concatenate([np.full((CELL, half), 0.32), np.full((CELL, half), 0.5)], 1))
+    bumps.append(np.concatenate([np.zeros((CELL, half)), pores * 0.5], 1))
+    earth = noise(CELL, 5, 6, 0.62)[:, :half, None]
+    eyes = np.clip((noise(CELL, 11, 3)[:, :half, None] - 0.68) / 0.06, 0, 1)
+    potato = np.array([0.6, 0.45, 0.27]) * (0.62 + 0.66 * earth) * (1 - 0.45 * eyes)
+    rib = np.abs(((x - 0.5) * (1.3 + y) * 7) % 1 - 0.5) * 2
+    vein = np.clip((rib - 0.84) / 0.12, 0, 1)
+    middle = np.clip((0.045 - np.abs(x - 0.5)) / 0.02, 0, 1)
+    leaf = np.array([0.34, 0.47, 0.2]) * (0.72 + 0.5 * noise(CELL, 7, 4)[:, :half, None])
+    leaf = leaf * (1 - 0.5 * np.maximum(vein, middle)[..., None]) + np.array([0.66, 0.72, 0.46]) * 0.5 * np.maximum(vein, middle)[..., None]
+    cells.append(np.concatenate([potato, leaf], 1))
+    rough.append(np.full((CELL, CELL), 0.72))
+    bumps.append(np.concatenate([earth[..., 0] * 0.5 - eyes[..., 0] * 0.4, np.maximum(vein, middle) * 0.8], 1))
+
+    # Plain stuffs, four by four: green, brown, clear and blue glass; gold and red foil, tin, white cap; black, red, cream lids, honey; juice, jam, card, crate wood.
+    plain = [((0.07, 0.15, 0.08), 0.1), ((0.2, 0.09, 0.03), 0.1), ((0.5, 0.56, 0.54), 0.08), ((0.1, 0.2, 0.32), 0.1), ((0.62, 0.45, 0.17), 0.24), ((0.5, 0.09, 0.07), 0.24), ((0.58, 0.58, 0.56), 0.26), ((0.8, 0.8, 0.76), 0.3),
+             ((0.05, 0.05, 0.05), 0.35), ((0.55, 0.08, 0.06), 0.3), ((0.74, 0.67, 0.5), 0.45), ((0.62, 0.34, 0.06), 0.1), ((0.74, 0.62, 0.22), 0.12), ((0.36, 0.04, 0.05), 0.12), ((0.45, 0.34, 0.22), 0.85), ((0.58, 0.44, 0.28), 0.85)]
+    color, shine = np.zeros((CELL, CELL, 3)), np.zeros((CELL, CELL))
+    each = CELL // 4
+    grain = noise(each, 3, 5, 0.6, (1, 9))
+    for k, (tone, smooth) in enumerate(plain):
+        at = np.s_[k // 4 * each:(k // 4 + 1) * each, k % 4 * each:(k % 4 + 1) * each]
+        color[at] = np.asarray(tone) * (0.7 + 0.6 * grain if k > 13 else 0.94 + 0.12 * noise(each, 4, 3))[..., None]
+        shine[at] = smooth
+    cells.append(color)
+    rough.append(shine)
+    bumps.append(np.zeros((CELL, CELL)))
+    side = CELL * 4
+    whole = np.zeros((side, side, 5))
+    for k in range(16):
+        at = np.s_[k // 4 * CELL:(k // 4 + 1) * CELL, k % 4 * CELL:(k % 4 + 1) * CELL]
+        whole[at] = np.dstack([cells[k], rough[k], bumps[k]])
+    small = resized(whole, 1024)
+    Image.fromarray((np.clip(small[..., :4], 0.0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA').save(os.path.join(OUT, 'goods_color.png'))
+    Image.fromarray((np.clip(relief(small[..., 4], 1.4), 0, 1) * 255 + 0.5).astype(np.uint8), 'RGB').save(os.path.join(OUT, 'goods_normal.png'))
+    return small
 
 
 def write(sheet_name, pieces):
@@ -1270,7 +2164,12 @@ if __name__ == '__main__':
         folder = arguments[at + 1]
         del arguments[at:at + 2]
     os.makedirs(OUT, exist_ok=True)
-    for which in arguments or ['home', 'work']:
+    for which in arguments or ['home', 'work', 'goods']:
+        if which == 'goods':
+            labels = goods_labels()
+            if folder:
+                Image.fromarray((np.clip(labels[..., :3], 0, 1) * 255).astype(np.uint8)).save(os.path.join(folder, 'goods.jpg'), quality=90)
+            continue
         sheet = Sheet()
         pieces = {'home': make_home, 'work': make_work}[which](sheet)
         sheet.save(which)

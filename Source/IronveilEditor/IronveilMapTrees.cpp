@@ -71,8 +71,10 @@ namespace IronveilMapTreesDetail
 	 * times the vertex tint and shade and a shade of its own per planted tree. M_BD_ScanLeaves reads the sheet's normal
 	 * map as well, so every scanned leaf catches the light its own way; M_BD_Leaves is for the painted sheets.
 	 * bBroad: M_BD_BroadLeaves, for the broadleaves' bent branchlets, whose thin leaves let more of the sun through.
+	 * bTurned: M_BD_TurnedLeaves, whose sheet is bleached to its light and dark alone, so the vertex tint decides the colour:
+	 * a green sheet times any tint is still green or dark, never the gold or the russet of a fern gone over.
 	 */
-	UMaterial* MakeLeavesMaterial(const TCHAR* Name, UTexture2D* DefaultSheet, UTexture2D* DefaultNormal, UTexture2D* Macro, bool bBroad = false)
+	UMaterial* MakeLeavesMaterial(const TCHAR* Name, UTexture2D* DefaultSheet, UTexture2D* DefaultNormal, UTexture2D* Macro, bool bBroad = false, bool bTurned = false)
 	{
 		UMaterial* Material = IronveilMapMaterials::New(IronveilMapArt::ArtRoot, Name);
 		if (!Material)
@@ -103,20 +105,23 @@ namespace IronveilMapTreesDetail
 		// The broadleaves' leaves lighter: their sheets are painted as scanned, a shade darker than sunlit leaves look.
 		const FPin Light = Graph.Lerp(Graph.Scalar(bBroad ? 0.96f : 0.84f), Graph.Scalar(bBroad ? 1.26f : 1.12f), Graph.Frac(Graph.Mul(Random, Graph.Scalar(7.13f))));
 		const FPin BackShade = Graph.Lerp(Graph.Scalar(0.8f), Graph.Scalar(1.f), Graph.Add(Graph.Mul(Graph.TwoSidedSign(), Graph.Scalar(0.5f)), Graph.Scalar(0.5f)));
-		const FPin Albedo = Graph.Mul(Graph.Mul(Graph.Mul(Leaves, Tint), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		// Bleached, a green fern's sheet (some 0.09 linear) is lifted to where a dry leaf lies.
+		const FPin Sheet = bTurned ? Graph.Dot(Leaves, Graph.Color(FLinearColor(0.45f, 1.5f, 0.15f))) : Leaves;
+		const FPin Albedo = Graph.Mul(Graph.Mul(Graph.Mul(Sheet, Tint), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
 		Graph.Output(Graph.Mul(Albedo, BackShade), MP_BaseColor);
 		// Sunlight through the leaves, a little warmer than their colour: the shaded side of a crown glows instead of
 		// going black (the two-sided foliage model, supported on phones too).
-		const FLinearColor Through = bBroad ? FLinearColor(1.f, 0.9f, 0.45f) : (DefaultNormal ? FLinearColor(0.62f, 0.56f, 0.3f) : FLinearColor(0.5f, 0.6f, 0.3f));
+		const FLinearColor Through = bBroad || bTurned ? FLinearColor(1.f, 0.9f, 0.45f) : (DefaultNormal ? FLinearColor(0.62f, 0.56f, 0.3f) : FLinearColor(0.5f, 0.6f, 0.3f));
 		Graph.Output(Graph.Mul(Albedo, Graph.Color(Through)), MP_SubsurfaceColor);
 		// The leaf's own normal on both its faces (see BothSidesNormal), over the crown's in the vertices.
 		Graph.Output(DefaultNormal ? Graph.Mul({ Graph.TextureParameter(TEXT("LeavesNormal"), DefaultNormal, Graph.TexCoord(0), true).Expression, 0 }, Graph.TwoSidedSign())
 			: Graph.BothSidesNormal(), MP_Normal);
 		// A card turned within a few degrees of edge-on to the eye fades out: its leaves were smeared along it into one
 		// long streak. Its shadow stays whole, or it would come and go as the player moves. A bent branchlet goes sooner,
-		// since only the part of it that is edge-on goes.
+		// since only the part of it that is edge-on goes. Leaves within two metres of the eye thin away too: in a thicket they
+		// stood between the camera and the player.
 		const FPin FromCamera = Graph.CameraRelativePosition();
-		const FPin EdgeOn = Graph.Custom(TEXT("return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, normalize(Ray))) - From) * 5.5);"),
+		const FPin EdgeOn = Graph.Custom(TEXT("float Away = length(Ray); return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, Ray / Away)) - From) * 5.5) * saturate((Away - 110.0) / 230.0);"),
 			{ { TEXT("Facing"), Graph.FaceNormal(FromCamera) }, { TEXT("Ray"), FromCamera }, { TEXT("From"), Graph.Scalar(bBroad ? 0.15f : 0.07f) } }, 1);
 		Graph.Output(Graph.Mul({ Leaves.Expression, 4 }, EdgeOn), MP_OpacityMask);
 		// Matte, with no specular at all: looking toward the sun, cards seen edge-on mirrored it and washed whole
@@ -146,7 +151,8 @@ namespace IronveilMapTreesDetail
 		const FPin Light = Graph.Lerp(Graph.Scalar(0.9f), Graph.Scalar(1.06f), Graph.PerInstanceRandom());
 		Graph.Output(Graph.Mul(Graph.Mul(Graph.Mul({ Bark.Expression, 0 }, Tint), Light), Graph.MacroVariation(Macro, 0.1f)), MP_BaseColor);
 		Graph.Output({ Bark.Expression, 4 }, MP_Roughness);
-		Graph.Output(Graph.Scalar(0.35f), MP_Specular);
+		// No specular: at a glancing angle it mirrored the sky in a pale line down the trunk's edge.
+		Graph.Output(Graph.Scalar(0.f), MP_Specular);
 		Graph.Output({ BarkNormal.Expression, 0 }, MP_Normal);
 		Graph.Output(Graph.Wind({ Vertex.Expression, 4 }, TreeWindAmplitude, TreeWindSpeed, 1.f), MP_WorldPositionOffset);
 		return IronveilMapMaterials::Finish(Material, Graph);
@@ -3159,10 +3165,12 @@ namespace IronveilMapTreesDetail
 		UMaterial* LeafParent = MakeLeavesMaterial(TEXT("M_BD_Leaves"), PalmSheet.Texture, nullptr, Macro);
 		UMaterial* ScanParent = MakeLeavesMaterial(TEXT("M_BD_ScanLeaves"), FirSheet.Texture, FirSheet.Normal, Macro);
 		UMaterial* BroadParent = MakeLeavesMaterial(TEXT("M_BD_BroadLeaves"), FirSheet.Texture, FirSheet.Normal, Macro, true);
+		// The scans' ferns look theirs up by name (IronveilMapScans).
+		UMaterial* TurnedParent = MakeLeavesMaterial(TEXT("M_BD_TurnedLeaves"), FirSheet.Texture, FirSheet.Normal, Macro, false, true);
 		UMaterial* BarkParent = MakeBarkMaterial(Barks[0].Albedo, Barks[0].Normal, Macro);
 		UMaterialInterface* LeafMaterials[static_cast<int32>(ESheet::Count)] = {};
 		UMaterialInterface* BarkMaterials[static_cast<int32>(EBark::Count)] = {};
-		bool bOk = LeafParent && ScanParent && BroadParent && BarkParent;
+		bool bOk = LeafParent && ScanParent && BroadParent && TurnedParent && BarkParent;
 		for (int32 Index = 0; Index < static_cast<int32>(ESheet::Count) && bOk; ++Index)
 		{
 			const FString Name = FString::Printf(TEXT("MI_BD_Leaves_%s"), Textures::SheetName(static_cast<ESheet>(Index)));
@@ -3242,7 +3250,7 @@ namespace IronveilMapTreesDetail
 		const TArray<float> BroadleafLODs = { 1.f, 0.5f, 0.2f, 0.09f };
 
 		// The broadleaved trees and the shrubs (IronveilMapBroadleaves), each species in more than one shape: oaks, maples (one
-		// gone deep red), birches, small thorn trees and half-bare old ashes; three shrubs, in olive and in rust.
+		// gone deep red), birches, small thorn trees and old ashes; three shrubs, in olive and in rust.
 		{
 			using IronveilMapBroadleaves::EDesign;
 			const TPair<EDesign, EMapMesh> Designs[] = { { EDesign::OakA, EMapMesh::TreeRain }, { EDesign::OakB, EMapMesh::TreeRain2 }, { EDesign::OakGreat, EMapMesh::Banyan },
@@ -3263,6 +3271,23 @@ namespace IronveilMapTreesDetail
 				const bool bShrub = Design.Key >= EDesign::Mound;
 				Save(Design.Value, FPlant::AssetName(Design.Key), Bark, Sheet, [&Plant](FIronveilMeshBuilder& Mesh, int32 LOD) { Plant.Build(Mesh, LOD); }, Plant.Collision(),
 					bShrub ? UndergrowthLODs : BroadleafLODs, true, {}, bShrub ? 2 : 3);
+				UStaticMesh* const Drawn = Out.Meshes[static_cast<int32>(Design.Value)];
+				// The low mound's own shadow is cheap enough.
+				if (Drawn && Design.Key != EDesign::Mound && Design.Key != EDesign::MoundRust)
+				{
+					// Its shadow took as many triangles as the plant, once for every cascade: a plain stand-in casts it, as far as the plant did.
+					FIronveilMeshBuilder Shadows[] = { FIronveilMeshBuilder(2), FIronveilMeshBuilder(2), FIronveilMeshBuilder(2) };
+					for (int32 LOD = 0; LOD < UE_ARRAY_COUNT(Shadows); ++LOD)
+					{
+						Plant.BuildShadow(Shadows[LOD], LOD);
+					}
+					UStaticMesh* const Caster = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / (FString(FPlant::AssetName(Design.Key)) + TEXT("_Shadow")),
+						{ &Shadows[0], &Shadows[1], &Shadows[2] }, bShrub ? TArray<float>{ 1.f, UndergrowthLODs[1], UndergrowthLODs[2] } : TArray<float>{ 1.f, 0.3f, BroadleafLODs[3] }, { BarkMaterials[static_cast<int32>(Bark)], LeafMaterials[static_cast<int32>(Sheet)] },
+						EIronveilMeshCollision::None, {}, -1, false, 2);
+					bOk &= Caster != nullptr;
+					Out.ShadowCasters.Add(Drawn, Caster);
+					UE_LOG(LogIronveilContent, Display, TEXT("Vegetation shadow|%s|%d|%d"), FPlant::AssetName(Design.Key), Shadows[0].NumTriangles(), Shadows[1].NumTriangles());
+				}
 			}
 		}
 		Tree(EMapMesh::Pine, TEXT("SM_BD_Pine"), Pine(), TrunkShape(22.f, 480.f), TreeLODs);
@@ -3370,14 +3395,14 @@ double IronveilMapFoliage::CrownRadius(EMapMesh Kind)
 	}
 	switch (Kind)
 	{
-	case EMapMesh::TreeBroad: return 4.6;
+	case EMapMesh::TreeBroad: return 4.5;
 	case EMapMesh::Maple: return 3.5;
-	case EMapMesh::TreeBroad2: return 3.9;
-	case EMapMesh::TreeBroad4: return 4.5;
-	case EMapMesh::TreeBroad5: return 5.0;
-	case EMapMesh::OldAsh2: return 4.6;
+	case EMapMesh::TreeBroad2: return 4.5;
+	case EMapMesh::TreeBroad4: return 4.2;
+	case EMapMesh::TreeBroad5: return 4.9;
+	case EMapMesh::OldAsh2: return 4.9;
 	case EMapMesh::TreeBroad3: return 2.6;
-	case EMapMesh::Birch2: return 2.4;
+	case EMapMesh::Birch2: return 2.8;
 	case EMapMesh::TreeColumn2: return 2.9;
 	case EMapMesh::Thorn2: return 3.3;
 	case EMapMesh::Mangrove:
@@ -3385,7 +3410,7 @@ double IronveilMapFoliage::CrownRadius(EMapMesh Kind)
 	case EMapMesh::TreeRain: return 5.9;
 	case EMapMesh::Cherry: return 4.4;
 	case EMapMesh::TreeRain2: return 5.4;
-	case EMapMesh::Banyan: return 7.6;
+	case EMapMesh::Banyan: return 6.9;
 	case EMapMesh::Pine: return 2.5;
 	case EMapMesh::Fir: return 3.4;
 	case EMapMesh::Fir2: return 2.9;

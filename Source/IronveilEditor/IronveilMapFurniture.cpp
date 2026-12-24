@@ -35,7 +35,7 @@ namespace IronveilMapFurnitureDetail
 	/** The share of a piece's near triangles its middle and far levels keep. */
 	constexpr float Keep[LODCount] = { 1.f, 0.36f, 0.12f };
 	/** Raise it when the import below changes, so saved pieces are made again. */
-	constexpr int32 ImportVersion = 1;
+	constexpr int32 ImportVersion = 2;
 
 	FString ArtFolder() { return IronveilMapArt::ArtRoot / TEXT("Furniture"); }
 
@@ -258,8 +258,9 @@ namespace IronveilMapFurnitureDetail
 		Graph.Output(Shaded, MP_BaseColor);
 		const FPin Glow = Graph.OneMinus(FPin{ Vertex.Expression, 4 });
 		Graph.Output(Graph.Mul(Shaded, Graph.Add(Graph.Color(FLinearColor(0.13f, 0.108f, 0.078f)), Graph.Mul(Glow, Graph.Color(FLinearColor(1.5f, 1.05f, 0.6f))))), MP_EmissiveColor);
-		Graph.Output(Graph.Max(FPin{ Painted.Expression, 4 }, Graph.Scalar(0.32f)), MP_Roughness);
-		Graph.Output(Graph.Scalar(0.4f), MP_Specular);
+		// Kept dull: indoors the only thing a gloss finds to mirror is the open sky, and edges in deep shade shone white.
+		Graph.Output(Graph.Max(FPin{ Painted.Expression, 4 }, Graph.Scalar(0.42f)), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.26f), MP_Specular);
 		Graph.Output(Graph.TextureParameter(TEXT("Normal"), Normal, UV, true), MP_Normal);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
@@ -523,6 +524,19 @@ namespace IronveilMapFurnitureDetail
 	}
 }
 
+UStaticMesh* IronveilMapFurniture::PieceMesh(const TCHAR* Piece)
+{
+	using namespace IronveilMapFurnitureDetail;
+	return Find(Piece) ? LoadSaved<UStaticMesh>(FString(TEXT("SM_FN_")) + Piece) : nullptr;
+}
+
+UTexture2D* IronveilMapFurniture::SheetTexture(const TCHAR* File, const TCHAR* Asset, bool bNormal)
+{
+	using namespace IronveilMapFurnitureDetail;
+	const FString Source = FPaths::ProjectDir() / TEXT("Local/Sources/Made/furniture") / File;
+	return FPaths::FileExists(Source) ? SaveSheet(Source, Asset, bNormal) : LoadSaved<UTexture2D>(Asset);
+}
+
 float IronveilMapFurniture::YawTo(EWall Wall)
 {
 	switch (Wall)
@@ -649,6 +663,13 @@ void IronveilMapFurniture::FRoomSet::MakeSolid(const FString& Piece, const FBox3
 	const FVector Low = FVector(Box.Min) * Scale;
 	const FVector High = FVector(Box.Max) * Scale;
 	auto Fill = [&](const FVector& Min, const FVector& Max) { Kit.Solid(In, (Min + Max) * 0.5, Max - Min, FQuat::Identity, EMapCull::Small); };
+	if (Piece == TEXT("SewingTable"))
+	{
+		// Its top and iron stand; the machine on it is too small to stop a shot.
+		Fill(FVector(Low.X, Low.Y, 58.0 * Scale), FVector(High.X, High.Y, 75.0 * Scale));
+		Fill(FVector(Low.X + 8.0, Low.Y + 4.0, 0.0), FVector(High.X - 8.0, High.Y - 4.0, 58.0 * Scale));
+		return;
+	}
 	if ((Piece.Contains(TEXT("Table")) && !Piece.Contains(TEXT("Round"))) || Piece == TEXT("WorkBench") || Piece == TEXT("ToolCart"))
 	{
 		// A top to crouch behind and shoot under, and its two ends.
@@ -666,13 +687,13 @@ void IronveilMapFurniture::FRoomSet::MakeSolid(const FString& Piece, const FBox3
 		Fill(FVector(Low.X + 2.0, FMath::Lerp(Low.Y, High.Y, 0.72), Seat), FVector(High.X - 2.0, High.Y, High.Z - 4.0));
 		return;
 	}
-	if (Piece == TEXT("Bed"))
+	if (Piece == TEXT("Bed") || Piece == TEXT("TimberBed") || Piece == TEXT("Divan"))
 	{
 		Fill(FVector(Low.X, Low.Y, 0.0), FVector(High.X, High.Y, 58.0));
 		Fill(FVector(Low.X, High.Y - 12.0, 58.0), High);
 		return;
 	}
-	if (Piece == TEXT("Sink") || Piece == TEXT("Worktop"))
+	if (Piece == TEXT("Sink") || Piece == TEXT("Worktop") || Piece == TEXT("Range"))
 	{
 		// To the worktop: what stands above it is the splashback on the wall.
 		Fill(Low, FVector(High.X, High.Y, 89.0));

@@ -21,7 +21,7 @@ namespace IronveilMapGroundDetail
 		UTexture2DArray* Colours = nullptr;
 		UTexture2DArray* Relief = nullptr;
 		UTexture2D* Grass = nullptr;
-		/** R patches, G cracks, B stains, A how much paint is left: 6.5 m across and 13 m along a road. */
+		/** R tone, G cracks, B stains, A how much paint is left: 6.5 m across and 13 m along a road. */
 		UTexture2D* RoadWear = nullptr;
 		UTexture2D* Asphalt = nullptr;
 		UTexture2D* AsphaltRelief = nullptr;

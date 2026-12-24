@@ -67,6 +67,16 @@ namespace IronveilMapMergeDetail
 		TFunction<double(double)> Low;
 		TFunction<double(double)> High;
 		TArray<double> Breaks;
+		/** How far in from S0 and S1 the run-off and the shade of the ledge over it thin out (FeatherEnds). */
+		double Feather[2] = { 0.0, 0.0 };
+		/** Which of its edges meet something standing out of it (S0, S1, Low, High): a room's corners, where less light comes. */
+		bool bMeets[4] = {};
+
+		float RunAt(double Along) const
+		{
+			const double In = FMath::Min(Feather[0] > 0.0 ? (Along - S0) / Feather[0] : 1.0, Feather[1] > 0.0 ? (S1 - Along) / Feather[1] : 1.0);
+			return static_cast<float>(FMath::Clamp(In, 0.0, 1.0));
+		}
 	};
 
 	/** A line up a face where its relief turns: how deep it lies there, how open it is and which board it belongs to. */
@@ -263,25 +273,131 @@ namespace IronveilMapMergeDetail
 		}
 
 		/**
-		 * M_BD_Wall's (cm below the ledge the rain falls from, cm over the ground). A wall facing a sheltered point a metre
-		 * out faces into the building or under a porch, and a floor under a roof lies indoors: no rain or splashed earth.
+		 * Whether a part's face looks into a room. Asked once for the whole face: asked point by point, the few that lay
+		 * under a door's canopy came out as indoors, a hard bright patch on the shaded wall beside it (gate 1, 2026-12-23).
 		 */
+		bool Indoors(int32 Self, const FVector& Normal) const
+		{
+			if (Normal.Z < -0.7)
+			{
+				return true;
+			}
+			const TPair<int32, FIntVector> Key(Self, FIntVector(FMath::RoundToInt(Normal.X * 16.0), FMath::RoundToInt(Normal.Y * 16.0), FMath::RoundToInt(Normal.Z * 16.0)));
+			if (const bool* Known = Inside.Find(Key))
+			{
+				return *Known;
+			}
+			const FPiece& Piece = Scene.Pieces[Self];
+			const FVector Half = Piece.Transform.GetScale3D().GetAbs() * 50.0;
+			const FQuat Rotation = Piece.Transform.GetRotation();
+			const FVector Local = Rotation.UnrotateVector(Normal);
+			const FVector Size = Local.GetAbs();
+			const int32 Axis = Size.X >= Size.Y && Size.X >= Size.Z ? 0 : (Size.Y >= Size.Z ? 1 : 2);
+			// A post and a gable are asked from their middles: what they stand in, they stand in all round.
+			const bool bRound = Piece.Shape == EMapMesh::Cylinder && Axis != 2;
+			FVector Middle = Piece.Transform.GetLocation() + (Piece.Shape == EMapMesh::Prism ? Rotation.RotateVector(FVector(0.0, 0.0, Half.Z * 0.6)) : FVector::ZeroVector);
+			if (!bRound)
+			{
+				FVector Up = FVector::ZeroVector;
+				Up[Axis] = Local[Axis] > 0.0 ? Half[Axis] : -Half[Axis];
+				Middle += Rotation.RotateVector(Up);
+			}
+			TArray<FVector, TInlineAllocator<5>> Samples = { Middle };
+			for (int32 Other = 0; Other < 3; ++Other)
+			{
+				if (Other != Axis && !bRound && Piece.Shape != EMapMesh::Prism)
+				{
+					FVector Along3 = FVector::ZeroVector;
+					Along3[Other] = Half[Other] * 0.6;
+					Samples.Add(Middle + Rotation.RotateVector(Along3));
+					Samples.Add(Middle - Rotation.RotateVector(Along3));
+				}
+			}
+			const bool bWall = Normal.Z < 0.7;
+			const FVector Facing = FVector(Normal.X, Normal.Y, 0.0).GetSafeNormal();
+			int32 Within = 0;
+			for (const FVector& Sample : Samples)
+			{
+				if (Scene.Rooms.Num() > 0)
+				{
+					const FVector Seen = Sample + Normal * 5.0;
+					Within += Scene.Rooms.ContainsByPredicate([&](const FRoom& Room)
+					{
+						return Room.Box.IsInsideOrOn(Room.Frame.InverseTransformPosition(Seen)) && (!Room.bUnderRoof || Sheltered(Seen + FVector(0.0, 0.0, 4.0)));
+					}) ? 1 : 0;
+					continue;
+				}
+				// A room's wall runs up behind its ceiling, where nothing lies over it any more: asked from lower down, and from
+				// far enough into the room that an awning or a porch outside does not pass for one.
+				const FVector Lower = Sample - FVector(0.0, 0.0, 80.0);
+				Within += (bWall ? Sheltered(Sample + Facing * 100.0) || (Sheltered(Lower + Facing * 100.0) && Sheltered(Lower + Facing * 250.0)) : Sheltered(Sample + FVector(0.0, 0.0, 4.0))) ? 1 : 0;
+			}
+			// Nothing outside lies within a hand of a room; without rooms to ask, most of the face decides.
+			return Inside.Add(Key, Scene.Rooms.Num() > 0 ? Within > 0 : Within * 2 > Samples.Num());
+		}
+
+		/** M_BD_Wall's (cm below the ledge the rain falls from, cm over the ground); indoors neither rain nor splashed earth. */
 		FVector2f WeatherAt(int32 Self, const FVector& Point, const FVector& Normal) const
 		{
 			const bool bWall = FMath::Abs(Normal.Z) < 0.7;
-			const FVector Facing = FVector(Normal.X, Normal.Y, 0.0).GetSafeNormal();
-			// A room's wall runs up behind its ceiling, where nothing lies over it any more: asked from lower down, and from
-			// far enough into the room that an awning or a porch outside does not pass for one.
-			auto InRoom = [&]() { return Sheltered(Point + Facing * 100.0 - FVector(0.0, 0.0, 80.0)) && Sheltered(Point + Facing * 250.0 - FVector(0.0, 0.0, 80.0)); };
-			const bool bIndoors = bWall ? Sheltered(Point + Facing * 100.0) || InRoom() : (Normal.Z < 0.0 || Sheltered(Point + FVector(0.0, 0.0, 4.0)));
-			if (bIndoors)
+			if (Indoors(Self, Normal))
 			{
 				return FVector2f(20000.f, 900.f);
 			}
 			// Below the ground too (a plinth's buried foot), so the height runs true up the face between its corners.
-			const double OverGround = FMath::Clamp(Point.Z - GroundUnder(Point), -400.0, 900.0);
+			// A split log lies loose on the ground, wetted at most where it touches: it is no wall's foot.
+			const double Loose = Scene.Pieces[Self].Shape == EMapMesh::Prism ? 16.0 : 0.0;
+			const double OverGround = FMath::Clamp(Point.Z - GroundUnder(Point) + Loose, -400.0, 900.0);
 			return bWall ? FVector2f(static_cast<float>(FMath::Max(RunsFrom(Self, Point, Normal) - Point.Z, 0.0)), static_cast<float>(OverGround))
 				: FVector2f(300.f, static_cast<float>(OverGround + 14.0));
+		}
+
+		/**
+		 * Where a wall goes on flush beside a face but the rain falls on it from higher up (either side of a window, over and
+		 * under it), the face's streaks and shade thin out toward it: ended at the joint they drew a panel with ruled
+		 * edges under every window (gate 1, 2026-12-23).
+		 */
+		void FeatherEnds(int32 Self, FFace& Face) const
+		{
+			if (FMath::Abs(Face.N.Z) > 0.3 || Finishes[Self].bPlain || Indoors(Self, Face.N))
+			{
+				return;
+			}
+			const double Middle = (Face.S0 + Face.S1) * 0.5;
+			const double Top = Face.High(Middle);
+			const double Own = RunsFrom(Self, Face.Base + Face.S * Middle + Face.R * Top, Face.N);
+			for (int32 End = 0; End < 2; ++End)
+			{
+				const double S = End ? Face.S1 + 3.0 : Face.S0 - 3.0;
+				const FVector Beside = Face.Base + Face.S * S + Face.R * FMath::Max(Top - 6.0, (Top + Face.Low(Middle)) * 0.5) - Face.N;
+				const int32 Next = PartAt(Beside, Self, 0.0);
+				if (Next != INDEX_NONE && FMath::Abs(RunsFrom(Next, Beside, Face.N) - Own) > 10.0)
+				{
+					Face.Feather[End] = FMath::Min((Face.S1 - Face.S0) * 0.45, 15.0 + 16.0 * Chance(Self * 2 + End, 31));
+				}
+			}
+		}
+
+		/** Which edges of an indoor face meet a wall, a floor or a ceiling standing out of it. */
+		void FindCorners(int32 Self, FFace& Face) const
+		{
+			if (Finishes[Self].bPlain || !Indoors(Self, Face.N))
+			{
+				return;
+			}
+			const double Low = Face.Low(0.0);
+			const double High = Face.High(0.0);
+			for (int32 Edge = 0; Edge < 4; ++Edge)
+			{
+				int32 Met = 0;
+				for (const double Share : { 0.12, 0.5, 0.88 })
+				{
+					const double S = Edge == 0 ? Face.S0 - 2.5 : (Edge == 1 ? Face.S1 + 2.5 : FMath::Lerp(Face.S0, Face.S1, Share));
+					const double R = Edge == 2 ? Low - 2.5 : (Edge == 3 ? High + 2.5 : FMath::Lerp(Low, High, Share));
+					Met += PartAt(Face.Base + Face.S * S + Face.R * R + Face.N * 6.0, Self, 0.0) != INDEX_NONE ? 1 : 0;
+				}
+				Face.bMeets[Edge] = Met > 1;
+			}
 		}
 
 		/** The plain surfaces' own data, for a look the finished material does not take over: see M_BD_Surface. */
@@ -338,12 +454,12 @@ namespace IronveilMapMergeDetail
 		// Faces.
 
 		int32 Point(FIronveilMeshBuilder& Into, int32 Self, const FVector& Position, const FVector& Weathered, const FVector& FaceNormal, const FVector& Normal, const FLay& Lay,
-			float Tone, float Open, bool bEdge) const
+			float Tone, float Open, bool bEdge, float Run = 1.f) const
 		{
 			const FFinish& Finish = Finishes[Self];
 			const FVector2f UV = Lay.At(Position);
 			const int32 Added = Into.AddVertex(FVector3f(Position - Out.Origin), FVector3f(Normal),
-				Finish.bPlain ? FLinearColor::White : IronveilMapWallArt::VertexData(Tone, Open, Chance(Self, 5), bEdge), UV);
+				Finish.bPlain ? FLinearColor::White : IronveilMapWallArt::VertexData(Tone, Open, Run, bEdge), UV);
 			const FVector Tangent = (Lay.DU - Normal * FVector::DotProduct(Lay.DU, Normal)).GetSafeNormal();
 			if (!Tangent.IsNearlyZero())
 			{
@@ -542,7 +658,16 @@ namespace IronveilMapMergeDetail
 				}
 				TArray<double> Cuts = { Face.S0, Face.S1 };
 				Cuts.Append(Face.Breaks);
-				if (Detail != EDetail::Flat)
+				if (Face.Feather[0] > 0.0)
+				{
+					Cuts.Add(Face.S0 + Face.Feather[0]);
+				}
+				if (Face.Feather[1] > 0.0)
+				{
+					Cuts.Add(Face.S1 - Face.Feather[1]);
+				}
+				const bool bInside = Detail != EDetail::Flat && (Face.bMeets[0] || Face.bMeets[1] || Face.bMeets[2] || Face.bMeets[3]);
+				if (Detail == EDetail::Full || (Detail != EDetail::Flat && !bInside))
 				{
 					const double Length = Face.S1 - Face.S0;
 					const int32 Metres = FMath::Clamp(FMath::RoundToInt(Length / 200.0), 1, 12);
@@ -550,6 +675,11 @@ namespace IronveilMapMergeDetail
 					{
 						Cuts.Add(Face.S0 + Length * Cut / Metres);
 					}
+				}
+				if (bInside)
+				{
+					DrawInside(Into, Self, Face, Flat, Tone, Cuts, Detail == EDetail::Full);
+					return;
 				}
 				Cuts.Sort();
 				int32 Before[2] = { INDEX_NONE, INDEX_NONE };
@@ -562,7 +692,8 @@ namespace IronveilMapMergeDetail
 					}
 					const FVector Low = Place(S, Face.Low(S), 0.0);
 					const FVector High = Place(S, Face.High(S), 0.0);
-					const int32 Here[2] = { Point(Into, Self, Low, Low, Face.N, Face.N, Flat, Tone, 1.f, false), Point(Into, Self, High, High, Face.N, Face.N, Flat, Tone, 1.f, false) };
+					const float Run = Face.RunAt(S);
+					const int32 Here[2] = { Point(Into, Self, Low, Low, Face.N, Face.N, Flat, Tone, 1.f, false, Run), Point(Into, Self, High, High, Face.N, Face.N, Flat, Tone, 1.f, false, Run) };
 					if (Before[0] != INDEX_NONE)
 					{
 						Into.AddQuad(Finish.Section, Before[0], Here[0], Here[1], Before[1], FVector3f(Face.N));
@@ -605,7 +736,7 @@ namespace IronveilMapMergeDetail
 				}
 				auto Corner = [&](const FStation& Station, double R, const FVector& Bent)
 				{
-					return Point(Into, Self, Place(Station.S, R, Station.Depth), Place(Station.S, R, 0.0), Face.N, Bent, Here, BoardTone, Station.Open, false);
+					return Point(Into, Self, Place(Station.S, R, Station.Depth), Place(Station.S, R, 0.0), Face.N, Bent, Here, BoardTone, Station.Open, false, Face.RunAt(Station.S));
 				};
 				Into.AddQuad(Finish.Section, Corner(A, LowA, NormalA), Corner(B, LowB, NormalB), Corner(B, HighB, NormalB), Corner(A, HighA, NormalA), FVector3f(Normal));
 				if (Detail != EDetail::Full || (A.Depth < 0.6 && B.Depth < 0.6))
@@ -626,6 +757,87 @@ namespace IronveilMapMergeDetail
 					}
 					auto Lip = [&](double S, double R, double Depth) { return Point(Into, Self, Place(S, R, Depth), Place(S, R, 0.0), Face.N, Facing, Here, BoardTone, 0.5f, false); };
 					Into.AddQuad(Finish.Section, Lip(A.S, EndA, 0.0), Lip(B.S, EndB, 0.0), Lip(B.S, EndB, B.Depth), Lip(A.S, EndA, A.Depth), FVector3f(Facing));
+				}
+			}
+		}
+
+		/**
+		 * A room's wall, floor or ceiling: cut near the edges it meets another at, and darker toward them, as the corners of
+		 * a room see less of its windows. Nothing on the phone draws that; flat to its edges a room read as a paper box.
+		 */
+		void DrawInside(FIronveilMeshBuilder& Into, int32 Self, const FFace& Face, const FLay& Lay, float Tone, TArray<double> Cuts, bool bClose) const
+		{
+			// From across the street one step of shade does for a corner; the second costs as many triangles again.
+			constexpr double Near = 11.0;
+			constexpr double Reach = 48.0;
+			const double Low = Face.Low(0.0);
+			const double High = Face.High(0.0);
+			auto Shaded = [bClose](TArray<double>& Lines, double From, double To, bool bFrom, bool bTo)
+			{
+				for (const double In : { Near, Reach })
+				{
+					if (In == Near && !bClose)
+					{
+						continue;
+					}
+					if (bFrom && From + In < To - 4.0)
+					{
+						Lines.Add(From + In);
+					}
+					if (bTo && To - In > From + 4.0)
+					{
+						Lines.Add(To - In);
+					}
+				}
+				Lines.Sort();
+				for (int32 Line = Lines.Num() - 1; Line > 0; --Line)
+				{
+					if (Lines[Line] - Lines[Line - 1] < 4.0)
+					{
+						// The face's own edges stay; what falls beside them goes.
+						Lines.RemoveAt(Line == Lines.Num() - 1 ? Line - 1 : Line);
+					}
+				}
+			};
+			TArray<double> Rows = { Low, High };
+			Shaded(Cuts, Face.S0, Face.S1, Face.bMeets[0], Face.bMeets[1]);
+			Shaded(Rows, Low, High, Face.bMeets[2], Face.bMeets[3]);
+			if (Cuts.Num() < 2 || Rows.Num() < 2)
+			{
+				return;
+			}
+			Cuts[0] = Face.S0;
+			Rows[0] = Low;
+			auto Light = [bClose](double Away)
+			{
+				if (!bClose)
+				{
+					return FMath::Lerp(0.62, 1.0, FMath::Min(Away / Reach, 1.0));
+				}
+				return Away < Near ? FMath::Lerp(0.52, 0.74, Away / Near) : FMath::Lerp(0.74, 1.0, FMath::Min((Away - Near) / (Reach - Near), 1.0));
+			};
+			TArray<int32> Points;
+			for (const double S : Cuts)
+			{
+				for (const double R : Rows)
+				{
+					double Open = 1.0;
+					const double Away[4] = { S - Face.S0, Face.S1 - S, R - Low, High - R };
+					for (int32 Edge = 0; Edge < 4; ++Edge)
+					{
+						Open *= Face.bMeets[Edge] ? Light(FMath::Max(Away[Edge], 0.0)) : 1.0;
+					}
+					const FVector At = Face.Base + Face.S * S + Face.R * R;
+					Points.Add(Point(Into, Self, At, At, Face.N, Face.N, Lay, Tone, static_cast<float>(FMath::Max(Open, 0.36)), false));
+				}
+			}
+			const int32 Across = Rows.Num();
+			for (int32 Column = 0; Column + 1 < Cuts.Num(); ++Column)
+			{
+				for (int32 Row = 0; Row + 1 < Across; ++Row)
+				{
+					const int32 From = Column * Across + Row;
+					Into.AddQuad(Finishes[Self].Section, Points[From], Points[From + Across], Points[From + Across + 1], Points[From + 1], FVector3f(Face.N));
 				}
 			}
 		}
@@ -765,6 +977,8 @@ namespace IronveilMapMergeDetail
 							continue;
 						}
 						const bool bProfiled = Profiled(Self, Face);
+						FeatherEnds(Self, Face);
+						FindCorners(Self, Face);
 						if (bTopped && FMath::Abs(Face.N.Z) < 0.3 && LOD < 2)
 						{
 							for (double At = Face.S0 + 100.0; At < Face.S1 - 50.0; At += 100.0)
@@ -966,7 +1180,7 @@ namespace IronveilMapMergeDetail
 					continue;
 				}
 				FIronveilMeshBuilder& Into = Out.LODs[LOD];
-				const int32 Sides = LOD == 0 ? (Radius < 2.0 ? 6 : (Radius < 8.0 ? (bAlong && Radius > 4.0 ? 11 : 8) : (Radius < 25.0 ? 14 : 22))) : (LOD == 1 ? (Radius < 25.0 ? 6 : 12) : 5);
+				const int32 Sides = LOD == 0 ? (Radius < 2.0 ? 6 : (Radius < 8.0 ? (bAlong && Radius > 4.0 ? 14 : 8) : (Radius < 25.0 ? 18 : 24))) : (LOD == 1 ? (Radius < 25.0 ? 8 : 12) : 5);
 				int32 Before[2] = { INDEX_NONE, INDEX_NONE };
 				FVector Last = FVector::ZeroVector;
 				for (int32 Side = 0; Side <= Sides; ++Side)
@@ -1061,6 +1275,8 @@ namespace IronveilMapMergeDetail
 		TArray<bool> Covers;
 		TMap<FIntVector, TArray<int32>> Grid;
 		TMap<FIntPoint, TArray<int32>> Plan;
+		/** The faces asked for so far, by part and the way they look (Indoors). */
+		mutable TMap<TPair<int32, FIntVector>, bool> Inside;
 		/** The way the building lies: its largest part's length. */
 		FVector Along = FVector::ForwardVector;
 	};

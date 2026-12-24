@@ -39,7 +39,7 @@ namespace IronveilMapGround
 	UStaticMesh* BuildStraw();
 	/** A stool of standing wheat, about a metre tall, with its ears seen from above. */
 	UStaticMesh* BuildWheat();
-	/** Three short rows of cut stubble, along the mesh's X. */
+	/** Six tufts of cut stubble in two short rows along the mesh's X. */
 	UStaticMesh* BuildStubble();
 	/**
 	 * The roots of a tree whose trunk is TrunkRadius cm thick at its foot, running out over the ground and into it: half

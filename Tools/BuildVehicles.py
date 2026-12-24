@@ -1,25 +1,20 @@
-"""Models the farm pickup, its trailer, the burnt-out saloon and their wheel, all of original design, the straw bale and the yard's stacks, skip and gravel heap, and paints their sheets.
+"""Models the vehicles' wheel, the straw bale and the yard's things (the farm trailer, pallets, cordwood, firewood, the shop's skip, a tipped gravel heap, a ladder), and paints their sheets.
 
-    python -E -P Tools/BuildVehicles.py [vehicles|wheel|bale|yard ...]
+    python -E -P Tools/BuildVehicles.py [wheel|bale|yard ...]
 
-Writes Local/Sources/Made/<Name>/<Name>.gltf with its .bin and textures/ (diff, arm, nor_gl), which
-IronveilMapScans.cpp imports like the downloaded scans: `vehicles` holds the pickup, the wreck
-and the farm trailer on one sheet. The panels' paint, rust and scratches come from CC0 scans under
-Local/Sources/CC0 (ambientCG PaintedMetal004 and Rust009), the wheel is the scanned tyre on the scanned rim (Poly Haven
-old_tyre, rusted_wheel_rim_01), and the yard's bark, sawn wood and stone from ambientCG Bark001, Bark014, Planks023A,
-Planks037A and Gravel022; Local/Sources/fetch_models.py downloads them.
+Writes Local/Sources/Made/<name>/<name>.gltf with its .bin and textures/ (diff, arm, nor_gl), which IronveilMapScans.cpp
+imports like the downloaded scans. The vehicles themselves are VehicleModels.py's. The wheel is the scanned tyre on the
+scanned rim (Poly Haven old_tyre, rusted_wheel_rim_01), the rust, bark, sawn wood and stone come from ambientCG Rust009,
+Bark001, Bark014, Planks023A, Planks037A and Gravel022; Local/Sources/fetch_models.py downloads them.
 
-Built in centimetres, x forward, y to the left, z up, one half and its mirror. A body is one skin swept round the car's
-plan: every upright station runs from the sill (or the wheel arch's edge, so an arch is cut as a true curve) over the
-shoulder to the bonnet.
+Built in centimetres, x forward, y to the left, z up.
 """
 import json
 import os
-import struct
 import sys
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 CC0 = os.path.join(ROOT, 'Local', 'Sources', 'CC0')
@@ -181,49 +176,12 @@ class Patch:
         return np.stack(np.broadcast_arrays((x + 3 + np.clip(u, 0, 1) * (width - 6)) / SHEET, (y + 3 + np.clip(v, 0, 1) * (height - 6)) / SHEET), -1)
 
 
-class Flat:
-    """A body's flat drawing from the sheet's row `row` down: side over top, front over back at the right; both sides share one."""
-
-    def __init__(self, tail, nose, top, low, row=0):
-        self.row = row
-        self.tail, self.nose, self.top, self.low = tail - 4.0, nose + 4.0, top + 2.0, low - 4.0
-        self.width = (self.nose - self.tail) * DENSITY
-        self.height = (self.top - self.low) * DENSITY
-        self.half = 100.0 * DENSITY
-
-    def side(self, p):
-        return np.stack([(p[..., 0] - self.tail) * DENSITY, self.row + (self.top - p[..., 2]) * DENSITY], -1) / SHEET
-
-    def over(self, p):
-        return np.stack([(p[..., 0] - self.tail) * DENSITY, self.row + self.height + np.abs(p[..., 1]) * DENSITY], -1) / SHEET
-
-    def front(self, p):
-        return np.stack([self.width + np.abs(p[..., 1]) * DENSITY, self.row + (self.top - p[..., 2]) * DENSITY], -1) / SHEET
-
-    def back(self, p):
-        return np.stack([self.width + (self.top - p[..., 2]) * DENSITY, self.row + self.height + np.abs(p[..., 1]) * DENSITY], -1) / SHEET
-
-
-PATCHES_Y = 1470
-STEEL = Patch(0, PATCHES_Y, 256, 256)
-RUBBER = Patch(256, PATCHES_Y, 128, 128)
-UNDER = Patch(384, PATCHES_Y, 128, 128)
-PLASTIC = Patch(256, PATCHES_Y + 128, 128, 128)
-LAMP = Patch(384, PATCHES_Y + 128, 128, 128)
-SEAT = Patch(512, PATCHES_Y, 256, 256)
-TAIL = Patch(768, PATCHES_Y, 64, 128)
-AMBER = Patch(832, PATCHES_Y, 64, 64)
-PLATE = Patch(768, PATCHES_Y + 128, 128, 64)
-LINING = Patch(896, PATCHES_Y, 128, 256)
-WOOD = Patch(1024, PATCHES_Y, 640, 512)
-PAINT = Patch(1664, PATCHES_Y, 256, 256)
-BURNT = Patch(1664, PATCHES_Y + 256, 384, 256)
-BOARDS = Patch(0, PATCHES_Y + 256, 1024, 256)
+#: The trailer's and the pallets' part of the yard's sheet: weathered boards, black iron gone to rust, the dark under them, a tail lamp.
+BOARDS = Patch(1024, 1280, 1024, 256)
+BURNT = Patch(1024, 1536, 384, 256)
+UNDER = Patch(1408, 1536, 128, 128)
+TAIL = Patch(1536, 1536, 64, 128)
 BOARD_ROWS = 5
-
-
-def shrink(image, width, height):
-    return np.asarray(Image.fromarray(image).resize((width, height), Image.LANCZOS), float) / 255.0
 
 
 def scan(folder, name, size, mode='RGB'):
@@ -258,10 +216,6 @@ def step(low, high, value):
 
 def mix(a, b, share):
     return a + (np.asarray(b) - a) * share[..., None]
-
-
-def blurred(mask, radius):
-    return np.asarray(Image.fromarray((np.clip(mask, 0, 1) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius)), float) / 255.0
 
 
 def smeared(mask, length):
@@ -302,456 +256,6 @@ class Canvas:
         down, right = np.gradient(self.height * DENSITY)
         normal = np.stack([-right, down, np.ones_like(down)], -1)
         write(normal / np.linalg.norm(normal, axis=-1, keepdims=True) * 0.5 + 0.5, 'nor_gl')
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# A car's body.
-
-def arch_floor(x, arches, sill):
-    """The body's lower edge over x: the sill, or a wheel arch's curve."""
-    floor = np.full(np.shape(x), float(sill))
-    for center, middle, radius in arches:
-        inside = np.abs(x - center) < radius
-        rise = middle + np.sqrt(np.maximum(radius ** 2 - (x - center) ** 2, 0))
-        floor = np.where(inside, np.maximum(floor, rise), floor)
-    return floor
-
-
-def arch_gap(x, z, arches):
-    """How far (cm) a point lies outside the nearest arch's edge."""
-    gap = np.full(np.broadcast(x, z).shape, 1e3)
-    for center, middle, radius in arches:
-        gap = np.minimum(gap, np.hypot(x - center, z - middle) - radius)
-    return gap
-
-
-class Skin:
-    """
-    The skin from tail to nose along one side and round both ends to the middle: `stations` along x between the corners,
-    `rows` heights, `width(z)` half the car's breadth, `deck(x)` the shoulder's height, `lean_nose(z)` and `lean_tail(z)`
-    how far the ends stand back at a height.
-    """
-
-    def __init__(self, tail, nose, stations, across, rows, width, taper, deck, arches, sill, lean_nose=lambda z: 0 * z, lean_tail=lambda z: 0 * z, corner=8.0, front_low=None, back_low=None):
-        self.tail, self.nose, self.corner = tail, nose, corner
-        turns = np.radians([22.5, 45.0, 67.5])
-        # A station: its x, how much of the breadth it has, how far round the corner, and whether it is an end's face.
-        plan = [('back', f, 0) for f in across] + [('back turn', 0, a) for a in turns[::-1]] + [('side', x, 0) for x in [tail + corner] + list(stations) + [nose - corner]] \
-            + [('front turn', 0, a) for a in turns] + [('front', f, 0) for f in across[::-1]]
-        self.plan = plan
-        self.kinds = np.array([p[0] for p in plan])
-        shoulder = [(0.0, -4.5), (0.6, -2.3), (2.2, -0.6), (4.5, 0.0)]
-        heights = [('row', z) for z in rows] + [('shoulder', s) for s in shoulder]
-        self.points = np.zeros((len(plan), len(heights), 3))
-        top_row = rows[-1]
-        for i, (kind, value, angle) in enumerate(plan):
-            for j, (what, amount) in enumerate(heights):
-                x_here = {'back': tail, 'back turn': tail + corner * (1 - np.sin(angle)), 'front turn': nose - corner * (1 - np.sin(angle)), 'front': nose}.get(kind, value)
-                top = deck(x_here)
-                inset = 0.0
-                if what == 'row':
-                    # Rows above the last fixed one are squeezed under the shoulder where the deck falls.
-                    z = min(amount, top - 5.0 - 0.4 * (top_row - amount)) if amount > top - 5.0 - 0.4 * (top_row - amount) else amount
-                else:
-                    inset, drop = amount
-                    z = top + drop
-                low = sill
-                if kind == 'side':
-                    low = float(arch_floor(np.array(x_here), arches, sill))
-                elif kind.startswith('front'):
-                    low = front_low or sill
-                else:
-                    low = back_low or sill
-                z = max(z, low)
-                half = float(width(z)) * float(taper(x_here)) - inset
-                front_x, back_x = nose - lean_nose(z) - inset, tail + lean_tail(z) + inset
-                round_ = max(corner - inset, 0.5)
-                if kind == 'side':
-                    x, y = value, half
-                    # The ends' lean fades in over the last 40 cm.
-                    x = x - lean_nose(z) * step(nose - 48.0, nose - corner, value) + lean_tail(z) * step(tail + 48.0, tail + corner, value) * (value < 0)
-                elif kind == 'front':
-                    x, y = front_x, value * (half - round_)
-                elif kind == 'back':
-                    x, y = back_x, value * (half - round_)
-                elif kind == 'front turn':
-                    x, y = front_x - round_ * (1 - np.sin(angle)), half - round_ * (1 - np.cos(angle))
-                else:
-                    x, y = back_x + round_ * (1 - np.sin(angle)), half - round_ * (1 - np.cos(angle))
-                self.points[i, j] = x, y, z
-        # The arches' lips stand out a little.
-        gap = arch_gap(self.points[..., 0], self.points[..., 2], arches)
-        side = self.kinds == 'side'
-        self.points[side, :, 1] += (2.4 * np.exp(-np.maximum(gap, 0) ** 2 / 45.0))[side]
-        self.rim = self.points[:, -1]
-
-    def draw(self, shape, flat, keep):
-        """The skin's faces where keep(kind, middle of the face) holds."""
-        points = self.points
-        middle = (points[:-1, :-1] + points[1:, 1:]) / 2
-        half = len(self.kinds) - 1
-        faces = np.array(['back' if self.kinds[i].startswith('back') and self.kinds[i + 1] != 'side' else 'front' if self.kinds[i + 1].startswith('front') and self.kinds[i] != 'side'
-                          else 'side' for i in range(half)])
-        kept = np.array([[keep(faces[i], middle[i, j]) for j in range(middle.shape[1])] for i in range(half)])
-        for face, project in (('back', flat.back), ('side', flat.side), ('front', flat.front)):
-            rows = np.nonzero(faces == face)[0]
-            if len(rows) == 0:
-                continue
-            block = points[rows[0]:rows[-1] + 2]
-            out = {'back': [-1.0, 0.3, 0.2], 'front': [1.0, 0.3, 0.2], 'side': [0.0, 1.0, 0.2]}[face]
-            shape.grid(block, project(block), out, kept[rows[0]:rows[-1] + 1])
-
-    def deck(self, shape, flat, low, high, columns, height):
-        """The top between two x, from the shoulder in to the middle: height(x, share of the breadth) over the shoulder's."""
-        rim = self.rim
-        side = [i for i, kind in enumerate(self.kinds) if low - 0.1 <= rim[i, 0] <= high + 0.1 and kind in ('side', 'front turn', 'back turn')]
-        ends = [i for i, kind in enumerate(self.kinds) if kind in ('front', 'back') and low - 0.1 <= rim[i, 0] <= high + 0.1 and abs(self.plan[i][1] - max(columns)) < 1e-6]
-        rows = sorted(side + ends, key=lambda i: rim[i, 0])
-        points = np.zeros((len(rows), len(columns), 3))
-        for r, i in enumerate(rows):
-            for c, share in enumerate(columns):
-                points[r, c] = rim[i, 0], rim[i, 1] * share / max(columns), rim[i, 2] + height(rim[i, 0], share)
-        shape.grid(points, flat.over(points), [0.0, 0.0, 1.0])
-
-    def underside(self, shape, arches, sill, depth=34.0):
-        """The sill turned in under the body and the wheel wells' dark shells."""
-        side = np.nonzero(self.kinds == 'side')[0]
-        edge = self.points[side, 0]
-        turned = edge - [0.0, 3.5, 0.0]
-        strip = np.stack([edge, turned], 1)
-        shape.grid(strip, UNDER.spread(np.linspace(0, 1, len(edge))[:, None] * np.ones(2), np.array([[0.1, 0.4]]) * np.ones((len(edge), 1))), [0.0, 0.0, -1.0])
-        for center, middle, radius in arches:
-            # From just under the sill, over the wheel.
-            foot = np.arcsin(np.clip((sill - 3.0 - middle) / (radius + 1.5), -1, 1))
-            turn = np.linspace(foot, np.pi - foot, 15)
-            curve = np.stack([center + (radius + 1.5) * np.cos(turn), np.zeros(15), middle + (radius + 1.5) * np.sin(turn)], -1)
-            outer = float(np.interp(center, edge[:, 0], edge[:, 1])) - 3.0
-            rows = np.stack([curve + [0.0, outer, 0.0], curve + [0.0, outer - depth, 0.0], curve * [0.0, 0.0, 0.0] + [center, outer - depth, middle]], 0)
-            uv = UNDER.spread(np.linspace(0, 1, 15)[None] * np.ones((3, 1)), np.array([[0.0], [0.6], [1.0]]) * np.ones((1, 15)))
-            shape.grid(rows[:2], uv[:2], np.array([center, 0.0, middle]) * [1, 0, 1] - (curve[:-1] + curve[1:])[None] / 2)
-            shape.grid(rows[1:], uv[1:], [0.0, 1.0, 0.0])
-
-
-class Cabin:
-    """The glasshouse: a ring of pillars between the belt and the roof, its windows cut out, glazed and lined, and the roof."""
-
-    def __init__(self, low, high, low_z, high_z, bulge=1.5):
-        # Each ring: nose x at the middle, its bow, half breadth, front corner radius, back x, back corner radius.
-        self.low, self.high, self.low_z, self.high_z, self.bulge = low, high, low_z, high_z, bulge
-        seam = 0.022
-        self.front = [0.0, 0.35, 0.7, 0.93, 0.93 + seam]
-        self.side = [0.055 - seam, 0.055, 0.35, 0.65, 0.87, 0.87 + seam]
-        self.back = [0.86 + seam, 0.86, 0.5, 0.0]
-        self.levels = [0.0, 0.055, 0.085, 0.3, 0.6, 0.885, 0.915, 1.0]
-
-    def ring(self, spec, inset=0.0):
-        nose, bow, half, front_round, tail, back_round = spec
-        nose, half, tail = nose - inset, half - inset, tail + inset
-        points = []
-        wide = half - front_round
-        for share in self.front:
-            points.append((nose - bow * share ** 2, wide * share))
-        corner = np.array([nose - bow - front_round, wide])
-        for angle in np.radians([67.5, 45, 22.5]):
-            points.append(tuple(corner + front_round * np.array([np.sin(angle), np.cos(angle)])))
-        start, end = corner[0], tail + back_round
-        for share in self.side:
-            points.append((start + (end - start) * share, half))
-        for angle in np.radians([22.5, 45, 67.5]):
-            points.append((end - back_round * np.sin(angle), half - back_round * (1 - np.cos(angle))))
-        for share in self.back:
-            points.append((tail, (half - back_round) * share))
-        return np.array(points)
-
-    def wall(self, inset):
-        low, high = self.ring(self.low, inset), self.ring(self.high, inset)
-        rows = []
-        for level in self.levels:
-            flat_ring = low + (high - low) * level
-            swell = 1.0 + self.bulge / 80.0 * np.sin(np.pi * level)
-            rows.append(np.column_stack([flat_ring[:, 0], flat_ring[:, 1] * swell, np.full(len(low), self.low_z + (self.high_z - self.low_z) * level)]))
-        return np.array(rows).transpose(1, 0, 2)
-
-    def draw(self, shape, flat, glazed, lining, seal=RUBBER):
-        front, side, back = len(self.front), len(self.side), len(self.back)
-        outer, inner, pane = self.wall(0.0), self.wall(4.0), self.wall(1.6)
-        first_side = front + 3
-        first_back = first_side + side + 3
-        columns = {'front': (0, 3), 'side': (first_side + 1, first_side + 4), 'back': (first_back + 1, first_back + 3)}
-        hole = np.zeros((len(outer) - 1, len(self.levels) - 1), bool)
-        for low, high in columns.values():
-            hole[low:high, 2:5] = True
-        frame = np.zeros_like(hole)
-        for low, high in columns.values():
-            frame[max(low - 1, 0):high + 1, 1:6] = True
-        frame &= ~hole
-        place = np.arange(len(outer) - 1)
-        for project, chosen, out in ((flat.front, place < front + 1, [1.0, 0.2, 0.1]), (flat.side, (place >= front + 1) & (place < first_back - 2), [0.0, 1.0, 0.1]), (flat.back, place >= first_back - 2, [-1.0, 0.2, 0.1])):
-            shape.grid(outer, project(outer), out, ~hole & ~frame & chosen[:, None])
-            shape.grid(outer, seal.spread(np.full(outer.shape[:2], 0.5), np.full(outer.shape[:2], 0.5)), out, frame & chosen[:, None])
-            shape.grid(inner, lining.spread(np.linspace(0, 1, len(inner))[:, None] * np.ones(len(self.levels)), np.linspace(1, 0, len(self.levels))[None] * np.ones((len(inner), 1))), -np.array(out), ~hole & chosen[:, None])
-        for name, (low, high) in columns.items():
-            # The reveal round each opening, from the skin in to the lining, and the pane set in it.
-            loop = [(low, j) for j in range(2, 6)] + [(i, 5) for i in range(low + 1, high + 1)] + [(high, j) for j in range(4, 1, -1)] + [(i, 2) for i in range(high - 1, low - 1, -1)]
-            if name in ('front', 'back'):
-                # The half's edge at the middle has no reveal: the other half carries on.
-                loop = [(i, 2) for i in range(low, high + 1)] + [(high, j) for j in range(3, 6)] + [(i, 5) for i in range(high - 1, low - 1, -1)] if name == 'front' else \
-                    [(i, 2) for i in range(high, low - 1, -1)] + [(low, j) for j in range(3, 6)] + [(i, 5) for i in range(low + 1, high + 1)]
-            edge = np.array([[outer[i, j], inner[i, j]] for i, j in loop])
-            middle = outer[low:high + 1, 2:6].reshape(-1, 3).mean(0) * ([1, 0, 1] if name != 'side' else [1, 1, 1])
-            spot = np.full(edge.shape[:2], 0.5)
-            shape.grid(edge, seal.spread(spot, spot), middle - (edge[:-1, :-1] + edge[1:, 1:]) / 2)
-            if glazed.get(name):
-                sheet = pane[low:high + 1, 2:6]
-                u = np.linspace(0, 1, high - low + 1)[:, None] * np.ones(4)
-                v = np.array([1.0, 1 - 0.35, 1 - 0.7, 0.0])[None] * np.ones((high - low + 1, 1))
-                corner_u, corner_v, width, height = glazed[name]
-                shape.grid(sheet, np.stack([corner_u + u * width, corner_v + v * height], -1), {'front': [1.0, 0.0, 0.4], 'side': [0.0, 1.0, 0.1], 'back': [-1.0, 0.0, 0.1]}[name], glass=True)
-        # The roof: the ring drawn in to the middle line over a rounded edge, a rain gutter's lip along its foot.
-        top = outer[:, -1]
-        middle_x = (self.high[0] + self.high[4]) / 2
-        steps = [(0.0, 0.0), (-0.012, 0.8), (-0.004, 2.4), (0.03, 4.4), (0.08, 5.8), (0.2, 7.2), (0.5, 8.6), (0.8, 9.2), (1.0, 9.4)]
-        roof = np.array([np.column_stack([top[:, 0] + (middle_x - top[:, 0]) * share, top[:, 1] * (1 - share), top[:, 2] + rise]) for share, rise in steps])
-        shape.grid(roof, flat.over(roof), [0.0, 0.0, 1.0])
-        under = inner[:, -1]
-        ceiling = np.array([under, np.column_stack([np.full(len(under), middle_x), under[:, 1] * 0, under[:, 2] + 2.0])])
-        shape.grid(ceiling, lining.spread(np.linspace(0, 1, len(under))[None] * np.ones((2, 1)), np.array([[0.1], [0.4]]) * np.ones((1, len(under)))), [0.0, 0.0, -1.0])
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# The pickup.
-
-PICKUP_ARCHES = ((148.0, 35.0, 44.0), (-146.0, 35.0, 44.0))
-PICKUP_FLAT = Flat(-262.0, 246.0, 180.0, 40.0)
-GLASS_FRONT = (0.0, 0.0, 0.5, 0.5)
-GLASS_SIDE = (0.5, 0.0, 0.5, 0.5)
-GLASS_BACK = (0.0, 0.5, 0.5, 0.5)
-
-
-def arch_stations(center, radius, sill, middle):
-    """Columns round an arch, closest where its edge is steepest."""
-    reach = np.sqrt(radius ** 2 - (sill - middle) ** 2)
-    turn = np.linspace(0, np.pi, 17)
-    return [center - reach * np.cos(a) for a in turn]
-
-
-def pickup():
-    flat = PICKUP_FLAT
-    sill = 44.0
-    half = Shape()
-    rows = [44.0, 50.0, 58.0, 66.0, 74.0, 82.0, 86.5, 88.0, 94.0, 95.5]
-    width = lambda z: np.interp(z, [44.0, 50.0, 60.0, 75.0, 86.5, 88.0, 94.0, 95.5, 106.0], [90.0, 92.0, 93.3, 94.2, 94.5, 93.1, 93.1, 94.2, 91.8])
-    front_arch, back_arch = PICKUP_ARCHES
-    # Cab and front end.
-    taper = lambda x: 1.0 - 0.035 * step(110.0, 236.0, x)
-    deck = lambda x: 106.0 - 5.0 * step(60.0, 236.0, x)
-    across = [0.0, 0.3, 0.56, 0.6, 0.66, 0.8, 0.94, 1.0]
-    stations = [-60.0, -30.0, 0.0, 30.0, 52.0, 58.0, 72.0, 90.0] + arch_stations(front_arch[0], front_arch[2], sill, front_arch[1]) + [204.0, 214.0]
-    lean = lambda z: np.interp(z, [44.0, 60.0, 90.0, 106.0], [3.0, 0.5, 0.0, 2.5])
-    body = Skin(-83.0, 234.0, stations, across, rows, width, taper, deck, (front_arch,), sill, lean_nose=lean, corner=9.0, front_low=52.0)
-    grille = lambda kind, p: not (kind == 'front' and 66.0 < p[2] < 91.0 and p[1] < 0.96 * 81.0)
-    body.draw(half, flat, lambda kind, p: grille(kind, p) and not (kind == 'back' and p[2] > 100.0))
-    bonnet = lambda x, share: (4.2 * (1 - share ** 2) + 1.8 * step(0.64, 0.56, share)) * step(226.0, 196.0, x)
-    body.deck(half, flat, 52.0, 226.0, across, bonnet)
-    body.underside(half, (front_arch,), sill)
-    # The cab's top behind the bonnet, seen only as a rim round the glasshouse.
-    body.deck(half, flat, -80.0, 52.5, [0.93, 0.97, 1.0], lambda x, share: 0.0 * share)
-    # The grille: a recess, its bars and frame, a round lamp in its own panel, a sidelight in the valance.
-    face = 234.0
-    deep = 226.5
-    corners = np.array([[[face - 0.5, 0.0, 91.0], [deep, 0.0, 91.0]], [[face - 0.5, 80.5, 91.0], [deep, 80.5, 91.0]]])
-    half.grid(corners, PLASTIC.spread(corners[..., 1] / 90, (corners[..., 0] - 220) / 20), [0.0, 0.0, -1.0])
-    half.grid(corners - [0.0, 0.0, 25.0], PLASTIC.spread(corners[..., 1] / 90, (corners[..., 0] - 220) / 20), [0.0, 0.0, 1.0])
-    ends = np.array([[[face - 1.0, 80.5, 66.0], [deep, 80.5, 66.0]], [[face - 1.0, 80.5, 91.0], [deep, 80.5, 91.0]]])
-    half.grid(ends, PLASTIC.spread(ends[..., 2] / 100, (ends[..., 0] - 220) / 20), [0.0, -1.0, 0.0])
-    plate = np.array([[[deep, 0.0, 66.0], [deep, 81.0, 66.0]], [[deep, 0.0, 91.0], [deep, 81.0, 91.0]]])
-    half.grid(plate, UNDER.spread(plate[..., 1] / 90, (plate[..., 2] - 60) / 40), [1.0, 0.0, 0.0])
-    for z in np.linspace(69.0, 88.0, 6):
-        box(half, [face - 2.2, 26.5, z], [1.6, 26.5, 0.75], STEEL)
-    for y in (18.0, 36.0, 53.5):
-        box(half, [face - 2.6, y, 78.5], [1.6, 0.7, 12.0], STEEL)
-    lamp = np.array([face - 2.0, 68.0, 78.5])
-    box(half, lamp - [1.6, 0.0, 0.0], [1.4, 13.0, 12.2], STEEL, 0.6)
-    lathe(half, lamp, [1.0, 0.0, 0.0], [(3.0, 8.7), (3.6, 10.2), (2.8, 11.4), (-1.0, 11.6)], 20, STEEL)
-    lathe(half, lamp, [1.0, 0.0, 0.0], [(4.2, 0.0), (3.8, 4.0), (3.0, 7.0), (1.6, 9.0)], 20, LAMP)
-    box(half, [face - 1.0, 68.0, 60.0], [1.4, 9.0, 2.6], AMBER, 0.5)
-    # Bumpers: a bent steel section wrapping the corners, on two irons.
-    bumper(half, [(244.0, 0.0), (244.0, 40.0), (242.5, 72.0), (239.0, 88.0), (233.0, 95.0), (218.0, 97.0)], 48.5, 61.5)
-    bumper(half, [(-264.0, 0.0), (-264.0, 60.0), (-262.5, 84.0), (-257.0, 93.0), (-246.0, 95.5)], 50.0, 61.0)
-    box(half, [238.0, 38.0, 54.0], [6.0, 3.0, 4.0], UNDER)
-    box(half, [-258.0, 38.0, 55.0], [6.0, 3.0, 4.0], UNDER)
-
-    # The glasshouse.
-    cabin = Cabin((62.0, 9.0, 85.5, 9.0, -80.0, 6.0), (24.0, 5.0, 73.0, 8.0, -74.0, 6.0), 105.5, 168.0)
-    cabin.draw(half, flat, {'front': GLASS_FRONT, 'side': GLASS_SIDE, 'back': GLASS_BACK}, LINING)
-    # Inside: floor, the wall under each window, the bulkhead, the dash, the bench.
-    floor = np.array([[[-78.0, 0.0, 60.0], [-78.0, 86.0, 60.0]], [[52.0, 0.0, 60.0], [52.0, 86.0, 60.0]]])
-    half.grid(floor, UNDER.spread(floor[..., 0] / 140 + 0.5, floor[..., 1] / 90), [0.0, 0.0, 1.0])
-    door = np.array([[[-78.0, 86.5, 60.0], [-78.0, 84.0, 107.0]], [[52.0, 86.5, 60.0], [52.0, 84.0, 107.0]]])
-    half.grid(door, LINING.spread(door[..., 0] / 140 + 0.5, 1 - (door[..., 2] - 60) / 48), [0.0, -1.0, 0.0])
-    for x, out in ((-78.0, 1.0), (52.0, -1.0)):
-        wall = np.array([[[x, 0.0, 60.0], [x, 87.0, 60.0]], [[x, 0.0, 107.0], [x, 87.0, 107.0]]])
-        half.grid(wall, LINING.spread(wall[..., 1] / 90, 1 - (wall[..., 2] - 60) / 48), [out, 0.0, 0.0])
-    box(half, [44.0, 41.0, 98.0], [14.0, 42.0, 9.0], PLASTIC, 3.0)
-    box(half, [-40.0, 36.0, 74.0], [25.0, 36.5, 9.0], SEAT, 4.0)
-    box(half, [-66.0, 36.0, 101.0], [7.0, 36.5, 24.0], SEAT, 4.0, tilt('y', -12.0))
-    # A mirror on its arm, the door handle, a wiper.
-    sweep(half, [(43.0, 91.0, 105.0), (45.0, 99.0, 109.0), (46.0, 104.0, 114.0)], 0.9, 6, STEEL)
-    box(half, [45.5, 105.0, 122.0], [2.6, 7.0, 9.5], PLASTIC, 1.5, tilt('z', -8.0))
-    box(half, [-46.0, 95.6, 98.6], [7.0, 1.1, 1.3], STEEL, 0.5)
-    sweep(half, [(60.0, 12.0, 108.0), (47.0, 40.0, 126.0)], 0.6, 5, PLASTIC)
-
-    # The bed: its skin, the rolled top edge, the inside, the wheel boxes, the plank floor, the tailgate's lamps.
-    bed_stations = [-240.0, -222.0, -206.0] + arch_stations(back_arch[0], back_arch[2], sill + 4.0, back_arch[1]) + [-96.0]
-    bed = Skin(-252.0, -87.0, bed_stations, across, [48.0] + rows[1:], width, lambda x: 1.0 + 0.0 * x, lambda x: 106.0 + 0.0 * x, (back_arch,), 48.0, corner=5.0)
-    bed.draw(half, flat, lambda kind, p: True)
-    bed.underside(half, (back_arch,), 48.0)
-    inward = np.array([[np.clip(p[0], -246.0, -93.0), min(p[1], 84.0), 106.4] for p in bed.rim])
-    lip = np.array([bed.rim, inward])
-    half.grid(lip, flat.over(lip), [0.0, 0.0, 1.0])
-    down = np.array([inward, inward * [1, 1, 0] + [0.0, 0.0, 66.0]])
-    along = np.linspace(0, 1, len(inward))
-    half.grid(down, PAINT.spread(along[None] * np.ones((2, 1)), np.array([[0.05], [0.95]]) * np.ones((1, len(inward)))),
-              np.array([-170.0, 0.0, 86.0]) - (down[:-1, :-1] + down[1:, 1:]) / 2)
-    planks = np.array([[[x, y, 66.0] for y in (0.0, 42.0, 84.0)] for x in (-246.0, -170.0, -93.0)])
-    half.grid(planks, WOOD.spread((planks[..., 0] + 246.0) / 153.0, planks[..., 1] / 168.0), [0.0, 0.0, 1.0])
-    box(half, [-146.0, 73.0, 75.0], [43.0, 11.5, 10.0], PAINT, 3.0)
-    box(half, [-251.5, 88.3, 84.0], [2.0, 4.0, 10.0], TAIL, 0.6)
-    # Under it: the frame's rails, the axles.
-    box(half, [-10.0, 40.0, 45.0], [236.0, 4.0, 5.0], UNDER)
-    tray = np.array([[[-250.0, 0.0, 50.0], [-250.0, 58.0, 50.0]], [[228.0, 0.0, 50.0], [228.0, 58.0, 50.0]]])
-    half.grid(tray, UNDER.spread(tray[..., 0] / 500 + 0.5, tray[..., 1] / 60), [0.0, 0.0, -1.0])
-    for x in (148.0, -146.0):
-        sweep(half, [(x, 0.0, 35.0), (x, 70.0, 35.0)], 4.5, 8, UNDER)
-
-    car = Shape()
-    car.append(half)
-    car.append(half, mirrored=True)
-    # What there is one of: the wheel, its column, the number plates, the filler cap, the exhaust.
-    hub = np.array([22.0, 38.0, 112.0])
-    lean_back = tilt('y', 28.0)
-    ring = np.array([hub + lean_back @ np.array([0.0, 18.5 * np.cos(a), 18.5 * np.sin(a)]) for a in np.linspace(0, 2 * np.pi, 17)[:-1]])
-    sweep(car, ring, 1.3, 6, PLASTIC, closed=True)
-    sweep(car, [hub, hub + [22.0, 0.0, -14.0]], 2.4, 6, PLASTIC)
-    for a in np.radians([90.0, 210.0, 330.0]):
-        sweep(car, [hub, hub + lean_back @ np.array([0.0, 18.0 * np.cos(a), 18.0 * np.sin(a)])], 0.9, 5, PLASTIC)
-    box(car, [246.0, 0.0, 55.0], [0.5, 20.0, 5.0], PLATE)
-    box(car, [-266.0, 0.0, 55.5], [0.5, 20.0, 5.0], PLATE)
-    lathe(car, [-100.0, 93.6, 92.0], [0.0, 1.0, 0.0], [(1.2, 0.0), (1.2, 4.2), (0.6, 5.0), (-0.6, 5.2)], 14, STEEL)
-    sweep(car, [(-60.0, -30.0, 42.0), (-200.0, -34.0, 42.0), (-262.0, -52.0, 40.0)], 2.6, 7, UNDER)
-    return car
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# The burnt-out saloon.
-
-WRECK_ARCHES = ((130.0, 23.0, 36.0), (-126.0, 23.0, 36.0))
-WRECK_FLAT = Flat(-224.0, 220.0, 134.0, 18.0, row=775)
-
-
-def wreck():
-    flat = WRECK_FLAT
-    sill = 20.0
-    half = Shape()
-    front_arch, back_arch = WRECK_ARCHES
-    rows = [20.0, 26.0, 34.0, 44.0, 52.0, 60.0, 67.0, 68.5, 74.0, 75.5]
-    width = lambda z: np.interp(z, [20.0, 28.0, 45.0, 60.0, 67.0, 68.5, 74.0, 75.5, 86.0], [77.5, 80.0, 82.6, 83.6, 83.4, 82.0, 82.0, 82.8, 79.5])
-    taper = lambda x: 1.0 - 0.05 * step(100.0, 214.0, x) - 0.04 * step(-120.0, -218.0, x)
-    deck = lambda x: 84.5 - 7.0 * step(55.0, 214.0, x) - 2.5 * step(-125.0, -218.0, x)
-    across = [0.0, 0.3, 0.56, 0.62, 0.8, 0.94, 1.0]
-    lean_nose = lambda z: np.interp(z, [20.0, 34.0, 62.0, 78.0], [5.0, 0.0, 0.5, 4.5])
-    lean_tail = lambda z: np.interp(z, [20.0, 40.0, 66.0, 84.0], [6.0, 0.5, 0.0, 5.0])
-    stations = [-206.0, -188.0, -170.0] + arch_stations(back_arch[0], back_arch[2], sill, back_arch[1]) + [-80.0, -50.0, -26.0, 5.0, 35.0, 57.0, 74.0, 88.0] \
-        + arch_stations(front_arch[0], front_arch[2], sill, front_arch[1]) + [178.0, 192.0]
-    body = Skin(-218.0, 214.0, stations, across, rows, width, taper, deck, WRECK_ARCHES, sill, lean_nose, lean_tail, corner=11.0, front_low=26.0, back_low=28.0)
-
-    def solid(kind, p):
-        lamps = 52.0 < p[2] < 67.0
-        return not (lamps and ((kind == 'front' and p[1] < 66.0) or (kind == 'back' and 38.0 < p[1] < 66.0)))
-    body.draw(half, flat, solid)
-    body.underside(half, WRECK_ARCHES, sill, 30.0)
-    # The bonnet sprung from its catch and lying a hand open; under it the black of the engine's bay.
-    ajar = lambda x: 0.10 * np.maximum(x - 62.0, 0.0)
-    body.deck(half, flat, 55.0, 204.0, across[:-2], lambda x, share: 3.4 * (1 - share ** 2) * step(206.0, 170.0, x) + ajar(x))
-    rim = body.rim[(body.kinds == 'side') & (body.rim[:, 0] > 55.0)]
-    gutter = np.array([rim, rim * [1.0, 0.0, 1.0] + np.column_stack([np.zeros(len(rim)), rim[:, 1] * 0.86, np.full(len(rim), -1.0)])])
-    half.grid(gutter, flat.over(gutter), [0.0, 0.0, 1.0])
-    bay = np.array([[[x, y, 64.0] for y in (0.0, 70.0)] for x in (58.0, 206.0)])
-    half.grid(bay, BURNT.spread((bay[..., 0] - 50) / 170, bay[..., 1] / 90), [0.0, 0.0, 1.0])
-    walls = np.array([gutter[1], gutter[1] * [1.0, 1.0, 0.0] + [0.0, 0.0, 64.0]])
-    half.grid(walls, BURNT.spread(np.linspace(0, 1, len(rim))[None] * np.ones((2, 1)), np.array([[0.0], [0.2]]) * np.ones((1, len(rim)))), [0.0, -1.0, 0.0])
-    skirt = [[x, 0.86 * float(np.interp(x, rim[:, 0], rim[:, 1])), float(np.interp(x, rim[:, 0], rim[:, 2])) + ajar(x)] for x in np.linspace(62.0, 203.0, 8)]
-    skirt = np.array([skirt, np.array(skirt) - [0.0, 1.5, 3.5]])
-    half.grid(skirt, BURNT.spread(np.linspace(0, 1, 8)[None] * np.ones((2, 1)), np.array([[0.3], [0.4]]) * np.ones((1, 8))), [0.0, 1.0, 0.0])
-    lip = np.array([[[203.0, y, 0.0] for y in (0.0, 35.0, 64.0)]] * 2) + np.array([[[0.0, 0.0, float(deck(203.0)) + ajar(203.0)]], [[-1.0, 0.0, float(deck(203.0)) + ajar(203.0) - 3.5]]])
-    half.grid(lip, BURNT.spread(lip[..., 1] / 80, np.array([[0.5], [0.6]]) * np.ones((1, 3))), [1.0, 0.0, 0.0])
-    # The engine's top, a block and its cover, low in the bay.
-    box(half, [128.0, 9.0, 68.0], [26.0, 11.0, 7.0], BURNT, 2.0)
-    body.deck(half, flat, -216.0, -118.0, across, lambda x, share: 2.6 * (1 - share ** 2) * step(-214.0, -190.0, x))
-    body.deck(half, flat, -122.0, 57.5, [0.92, 0.96, 1.0], lambda x, share: 0.0 * share)
-    # Where the lamps and the grille were: dark holes with a rusted sheet at their back.
-    for x, low, high, out in ((205.0, 0.0, 66.0, 1.0), (-209.0, 38.0, 66.0, -1.0)):
-        sheet = np.array([[[x, low, 52.0], [x, high, 52.0]], [[x, low, 67.0], [x, high, 67.0]]])
-        half.grid(sheet, BURNT.spread(sheet[..., 1] / 80, (sheet[..., 2] - 50) / 20), [out, 0.0, 0.0])
-        for z, up in ((52.0, 1.0), (67.0, -1.0)):
-            shelf = np.array([[[x, low, z], [x, high, z]], [[x + out * 8.5, low, z], [x + out * 8.5, high, z]]])
-            half.grid(shelf, BURNT.spread(shelf[..., 1] / 80, (shelf[..., 0] - x) / 20 + 0.5), [0.0, 0.0, up])
-    lathe(half, [207.0, 54.0, 59.5], [1.0, 0.0, 0.0], [(-1.0, 2.0), (0.0, 6.0), (4.5, 7.4), (5.2, 7.9), (4.0, 8.2), (-1.5, 8.2)], 14, BURNT)
-    for z in (55.5, 59.5, 63.5):
-        box(half, [210.5, 21.0, z], [0.8, 21.5, 0.6], BURNT)
-    bumper(half, [(221.0, 0.0), (221.0, 40.0), (218.0, 66.0), (211.0, 78.0), (196.0, 82.0)], 32.0, 43.0, BURNT)
-    bumper(half, [(-226.0, 0.0), (-226.0, 45.0), (-223.0, 68.0), (-215.0, 78.0), (-198.0, 82.0)], 34.0, 45.0, BURNT)
-
-    cabin = Cabin((62.0, 8.0, 76.0, 8.0, -121.0, 8.0), (14.0, 5.0, 62.0, 8.0, -78.0, 8.0), 84.0, 126.0, bulge=1.2)
-    cabin.draw(half, flat, {}, BURNT, seal=BURNT)
-    # The post between the doors.
-    sweep(half, [(-26.0, 75.0, 84.0), (-26.5, 70.0, 106.0), (-27.0, 63.0, 127.0)], 3.2, 6, BURNT)
-    floor = np.array([[[-118.0, 0.0, 30.0], [-118.0, 77.0, 30.0]], [[58.0, 0.0, 30.0], [58.0, 77.0, 30.0]]])
-    half.grid(floor, BURNT.spread(floor[..., 0] / 190 + 0.62, floor[..., 1] / 80), [0.0, 0.0, 1.0])
-    door = np.array([[[-118.0, 77.0, 30.0], [-118.0, 75.0, 85.0]], [[58.0, 77.0, 30.0], [58.0, 75.0, 85.0]]])
-    half.grid(door, BURNT.spread(door[..., 0] / 190 + 0.62, 1 - (door[..., 2] - 30) / 56), [0.0, -1.0, 0.0])
-    for x, out in ((-118.0, 1.0), (58.0, -1.0)):
-        wall = np.array([[[x, 0.0, 30.0], [x, 78.0, 30.0]], [[x, 0.0, 85.0], [x, 78.0, 85.0]]])
-        half.grid(wall, BURNT.spread(wall[..., 1] / 80, 1 - (wall[..., 2] - 30) / 56), [out, 0.0, 0.0])
-    box(half, [48.0, 37.0, 76.0], [10.0, 38.0, 7.0], BURNT, 3.0)
-    # Seats burnt to their frames: a bent tube, a few springs across it, the pan under it.
-    for x, middle, breadth in ((-6.0, 36.0, 22.0), (-92.0, 34.0, 34.0)):
-        back = [(x, middle - breadth, 42.0), (x - 9.0, middle - breadth, 72.0), (x - 13.0, middle - breadth + 5.0, 92.0), (x - 13.0, middle + breadth - 5.0, 92.0), (x - 9.0, middle + breadth, 72.0), (x, middle + breadth, 42.0)]
-        sweep(half, back, 1.5, 5, BURNT)
-        for z, lean in ((52.0, 3.0), (61.0, 6.0), (70.0, 8.5), (79.0, 10.5)):
-            box(half, [x - lean, middle, z], [0.5, breadth - 1.0, 0.5], BURNT)
-        box(half, [x + 24.0, middle, 46.0], [24.0, breadth, 3.0], BURNT, 1.0)
-    tray = np.array([[[-214.0, 0.0, 26.0], [-214.0, 48.0, 26.0]], [[206.0, 0.0, 26.0], [206.0, 48.0, 26.0]]])
-    half.grid(tray, UNDER.spread(tray[..., 0] / 440 + 0.5, tray[..., 1] / 60), [0.0, 0.0, -1.0])
-    for x in (130.0, -126.0):
-        sweep(half, [(x, 0.0, 21.5), (x, 60.0, 21.5)], 4.0, 7, UNDER)
-
-    car = Shape()
-    car.append(half)
-    car.append(half, mirrored=True)
-    hub = np.array([26.0, 36.0, 88.0])
-    lean_back = tilt('y', 26.0)
-    ring = np.array([hub + lean_back @ np.array([0.0, 17.5 * np.cos(a), 17.5 * np.sin(a)]) for a in np.linspace(0, 2 * np.pi, 15)[:-1]])
-    sweep(car, ring, 0.9, 5, BURNT, closed=True)
-    sweep(car, [hub, hub + [20.0, 0.0, -10.0]], 2.0, 6, BURNT)
-    for a in np.radians([90.0, 210.0, 330.0]):
-        sweep(car, [hub, hub + lean_back @ np.array([0.0, 17.0 * np.cos(a), 17.0 * np.sin(a)])], 0.7, 4, BURNT)
-
-    def bent(p):
-        """What heat and a shunt did to it: sheets buckled a finger's breadth, the roof sagging, the near front corner pushed in."""
-        p = p.copy()
-        x, y, z = p[:, 0], p[:, 1], p[:, 2]
-        high = step(28.0, 60.0, z)
-        p[:, 1] += high * (0.8 * np.sin(x / 17.0 + 1.0) * np.cos(z / 13.0) + 0.5 * np.sin(x / 8.3 + z / 9.0)) * np.sign(y)
-        p[:, 2] += high * (0.9 * np.sin(x / 23.0 + 0.7) * np.sin(y / 19.0 + 0.4) + 0.4 * np.sin(x / 9.0 + y / 11.0))
-        p[:, 2] -= 6.5 * step(110.0, 126.0, z) * np.exp(-((x + 34.0) / 34.0) ** 2 - ((y - 14.0) / 36.0) ** 2)
-        push = np.exp(-((x - 216.0) / 40.0) ** 2 - ((y - 74.0) / 34.0) ** 2) * high
-        p[:, 0] -= 17.0 * push
-        p[:, 1] -= 7.0 * push
-        p[:, 2] += 3.0 * push * np.sin(y / 7.0)
-        return p
-    car.move(bent)
-    return car
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1201,8 +705,38 @@ def ladder():
     return out
 
 
+def paint_farm(canvas, rust_scan):
+    """The boards and irons of the trailer and the pallets."""
+    mud = np.array([124.0, 106.0, 82.0]) / 255.0
+
+    def patch(where, color, rough, height=0.0):
+        x, y, width, high = where.box
+        canvas.lay(x, y, np.clip(np.broadcast_to(color, (high, width, 3)), 0, 1), rough, 1.0, height)
+
+    def noise(where, size, seed):
+        return clouds(where.box[3], where.box[2], size, seed)
+    n = noise(UNDER, 30, 64)
+    patch(UNDER, mix(np.array([30.0, 27.0, 24.0]) / 255.0 * (0.7 + 0.6 * n)[..., None], mud * 0.6, 0.35 * step(0.5, 0.9, n)), 0.95)
+    v, _ = np.mgrid[0:128, 0:64] / 127.0
+    glow = np.where((v < 0.7)[..., None], np.array([112.0, 20.0, 16.0]) / 255.0, np.array([150.0, 146.0, 136.0]) / 255.0) * (0.75 + 0.35 * np.abs(((v * 14) % 1) - 0.5) * 2)[..., None]
+    patch(TAIL, mix(glow, mud, 0.12 + 0.2 * v), 0.3)
+    # Boards along U: weathered grey, their edges dark, earth trodden into them.
+    _, _, width, high = BOARDS.box
+    wood = Image.open(os.path.join(CC0, 'ambientCG', 'Planks023A', 'Planks023A_2K-JPG_Color.jpg')).convert('RGB')
+    wood = np.asarray(wood.crop((0, 171, 2048, 171 + 171 * BOARD_ROWS)).resize((width, high), Image.LANCZOS), float) / 255.0
+    n, m = noise(BOARDS, 30, 77), noise(BOARDS, 170, 78)
+    wood = np.clip((wood - 0.35) * 1.45 + 0.42, 0, 1) * (0.82 + 0.4 * m)[..., None]
+    rows = (np.arange(high) + 0.5) / (high / BOARD_ROWS) % 1.0
+    worn = np.exp(-np.minimum(rows, 1 - rows) / 0.05)[:, None] * np.ones(width)
+    wood = mix(mix(wood, np.array([44.0, 38.0, 32.0]) / 255.0, 0.6 * worn), mud * 0.9, 0.35 * step(0.5, 0.9, n))
+    patch(BOARDS, wood, 0.88, 0.25 * (wood.mean(-1) - 0.4))
+    n, m = noise(BURNT, 18, 75), noise(BURNT, 80, 76)
+    patch(BURNT, mix(tiled(rust_scan, 256, 384, (300, 200)) * 0.5, np.array([28.0, 25.0, 23.0]) / 255.0, step(0.35, 0.75, 0.5 * n + 0.5 * m) * 0.85), 0.95)
+
+
 def paint_yard(canvas):
     rust_scan = scan('Rust009', 'Color', 512)
+    paint_farm(canvas, scan('Rust009', 'Color', 640))
     mud = np.array([116.0, 100.0, 78.0]) / 255.0
 
     def patch(where, color, rough, height=0.0, shade=1.0):
@@ -1350,250 +884,14 @@ def wheel(folder):
     return parts
 
 
-def bumper(shape, path, low, high, patch=STEEL):
-    """A pressed bar along a plan path: (height share, how far it stands out) up its face."""
-    path = np.asarray(path, float)
-    along = np.gradient(path, axis=0)
-    along /= np.linalg.norm(along, axis=1, keepdims=True)
-    out = np.column_stack([along[:, 1], -along[:, 0]])
-    if (out[0] * path[0]).sum() < 0:
-        out = -out
-    face = [(0.0, -2.5), (0.0, 0.0), (0.12, 1.4), (0.36, 1.6), (0.44, 0.7), (0.56, 0.7), (0.64, 1.6), (0.88, 1.4), (1.0, 0.0), (1.0, -2.5)]
-    points = np.array([[np.r_[p + n * stand, low + (high - low) * share] for share, stand in face] for p, n in zip(path, out)])
-    uv = patch.spread(np.linspace(0, 1, len(path))[:, None] * np.ones(len(face)), np.linspace(1, 0, len(face))[None] * np.ones((len(path), 1)))
-    shape.grid(points, uv, np.r_[out.mean(0), 0.0])
-    back = np.array([[np.r_[p - n * 2.5, low], np.r_[p - n * 2.5, high]] for p, n in zip(path, out)])
-    shape.grid(back, UNDER.spread(np.linspace(0, 1, len(path))[:, None] * np.ones(2), np.array([[1.0, 0.0]]) * np.ones((len(path), 1))), -np.r_[out.mean(0), 0.0])
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# Paint.
-
-def positions(flat):
-    """What each pixel of the flat drawing shows: (kind, x, y, z) for the side, the top, the front and the back."""
-    rows, columns = int(flat.height), int(flat.width)
-    half = int(flat.half)
-    x = flat.tail + (np.arange(columns) + 0.5) / DENSITY
-    z = flat.top - (np.arange(rows) + 0.5) / DENSITY
-    y = (np.arange(half) + 0.5) / DENSITY
-    row = flat.row
-    return {'side': (0, row, *np.broadcast_arrays(x[None], 92.0, z[:, None])), 'over': (0, row + rows, *np.broadcast_arrays(x[None], y[:, None], 106.0)),
-            'front': (columns, row, *np.broadcast_arrays(flat.nose, y[None], z[:, None])), 'back': (columns, row + rows, *np.broadcast_arrays(flat.tail, y[:, None], z[None]))}
-
-
-def lines_gap(value, places):
-    return np.min([np.abs(value - place) for place in places], axis=0)
-
-
-def paint_pickup(canvas):
-    """Faded slate-blue enamel: chalked on top, scratched to primer, rusting along its lower edges, seams and arches, mud up its flanks."""
-    rust_scan = scan('Rust009', 'Color', 640)
-    chipped = scan('PaintedMetal004', 'Metalness', 900, 'L')
-    base = np.array([84.0, 101.0, 109.0]) / 255.0
-    chalk = np.array([139.0, 150.0, 152.0]) / 255.0
-    primer = np.array([128.0, 108.0, 92.0]) / 255.0
-    mud = np.array([124.0, 106.0, 82.0]) / 255.0
-    for index, (kind, (left, top, x, y, z)) in enumerate(positions(PICKUP_FLAT).items()):
-        rows, columns = x.shape
-        small, large, wide = clouds(rows, columns, 26, 11 + index), clouds(rows, columns, 120, 21 + index), clouds(rows, columns, 420, 31 + index)
-        if kind == 'over':
-            # Bonnet and roof: the bonnet's edges and creases, the cowl's slots, the roof's rim.
-            seam = np.minimum(np.where((x > 52) & (x < 228), np.abs(y - 79.0), 99), np.where(y < 79.5, np.abs(x - 58.0), 99))
-            seam = np.minimum(seam, np.where(y < 79.5, np.abs(x - 224.5), 99))
-            crease = np.where((x > 60) & (x < 224), np.abs(y - 50.0), 99.0)
-            roof = (x < 26) & (y < 74)
-            edge = np.where(roof, np.minimum(np.minimum(np.abs(y - 72.0), np.abs(x - 22.0)), np.abs(x + 73.0)), seam)
-            foot = 0.0 * x
-            sun = 0.55 + 0.45 * large
-        else:
-            if kind == 'side':
-                in_door = (z > 50) & (z < 106.5)
-                seam = np.where(in_door, lines_gap(x, [54.0, -62.0]), 99.0)
-                seam = np.minimum(seam, np.where((x < 54) & (x > -62), np.abs(z - 50.0), 99.0))
-                seam = np.minimum(seam, np.where(z < 106, np.abs(x + 84.5), 99.0))
-                # The window frame's joint with the door above the belt.
-                seam = np.minimum(seam, np.where((z > 106) & (z < 170), np.abs(x + 62.0), 99.0))
-            else:
-                seam = np.where((kind == 'back') & (z < 106) & (z > 64), np.abs(y - 80.5), 99.0)
-                seam = np.minimum(seam, np.where((kind == 'back') & (y < 80.5), np.abs(z - 64.0), 99.0))
-            crease = np.where(z < 106, np.minimum(np.abs(z - 87.2), np.abs(z - 94.8)), 99.0)
-            low = 44.0 if kind == 'side' else 50.0
-            foot = np.clip(1 - (z - low) / 62.0, 0, 1)
-            gap = arch_gap(x, z, PICKUP_ARCHES) if kind == 'side' else 99.0
-            edge = np.minimum(np.minimum(seam * 1.6, z - low), np.where(gap > -2, gap, 99.0))
-            sun = 0.35 * step(95, 175, z) + 0.25 * large
-        enamel = np.broadcast_to(base, (rows, columns, 3)) * (0.9 + 0.2 * wide)[..., None]
-        enamel = mix(enamel, chalk, np.clip(sun, 0, 1) * 0.42 * (0.4 + 0.6 * small))
-        # Chips and scratches down to primer and metal, thicker near edges.
-        chips = tiled(chipped, rows, columns, (index * 137, index * 411))
-        chips = step(0.35, 0.75, chips) * step(0.3, 0.62, large + 0.25 * np.exp(-edge / 8.0))
-        color = mix(enamel, primer, chips * 0.75)
-        # Rust starts where water sits (seams, sills, arches, the roof's rim); in the open only as pinholes and small scabs.
-        fine = clouds(rows, columns, 9, 61 + index, 4)
-        open_ = step(0.62, 0.95, wide) * 0.12
-        rust = step(0.58, 0.70, 0.30 * small + 0.28 * fine + 0.12 * large + 0.40 * np.exp(-np.maximum(edge, 0) / 4.0) + 0.10 * foot + open_ + 0.12 * chips)
-        stain = smeared(rust * 0.8, 26.0) if kind != 'over' else blurred(rust, 5)
-        color = mix(color, np.array([104.0, 74.0, 52.0]) / 255.0, np.clip(stain - rust, 0, 1) * 0.55)
-        rusted = tiled(rust_scan, rows, columns, (index * 97, index * 211)) * 0.62
-        color = mix(color, rusted, rust)
-        # Mud thrown up behind the wheels, dust settled on the flat.
-        if kind == 'over':
-            dirt = 0.28 * step(0.35, 0.8, large) + 0.12
-            splash = 0.0
-        else:
-            behind = np.max([np.exp(-((x - (center - 62.0)) / 34.0) ** 2) for center, _, _ in PICKUP_ARCHES], axis=0) if kind == 'side' else 0.35
-            dirt = np.clip(foot * (0.45 + 0.9 * small) + 0.45 * behind * step(98, 56, z) * (0.4 + small) - 0.12, 0, 0.86) + 0.05
-            splash = step(0.72, 0.8, clouds(rows, columns, 6, 51 + index, 3)) * foot * 0.6
-        color = mix(color, mud * (0.86 + 0.28 * small)[..., None], np.clip(dirt + splash, 0, 0.88))
-        dark = np.exp(-(seam / 0.55) ** 2)
-        soft = np.exp(-seam / 2.2)
-        color = color * (1 - 0.82 * dark)[..., None]
-        shade = 1 - 0.35 * soft - 0.12 * np.exp(-crease / 1.5)
-        if kind != 'over':
-            shade = shade * (1 - 0.35 * step(56, 42, z))
-        rough = 0.5 + 0.1 * small + 0.36 * rust + 0.3 * np.clip(dirt, 0, 1) + 0.12 * chips
-        height = -0.5 * np.exp(-(seam / 0.5) ** 2) + 0.05 * rust * (small - 0.3) - 0.02 * chips + 0.012 * (small - 0.5) * dirt + 0.35 * (wide - 0.5) + 0.06 * (large - 0.5)
-        canvas.lay(left, top, color, np.clip(rough, 0, 1), np.clip(shade, 0, 1), height)
-    paint_patches(canvas, rust_scan, base, mud)
-
-
-def paint_patches(canvas, rust_scan, base, mud):
-    def patch(where, color, rough, height=0.0, shade=1.0):
-        x, y, width, height_px = where.box
-        canvas.lay(x, y, np.clip(np.broadcast_to(color, (height_px, width, 3)), 0, 1), rough, shade, height)
-
-    def noise(where, size, seed):
-        return clouds(where.box[3], where.box[2], size, seed)
-    # Bright steel gone dull, pitted with rust.
-    n, m = noise(STEEL, 20, 61), noise(STEEL, 90, 62)
-    steel = np.array([146.0, 147.0, 146.0]) / 255.0 * (0.72 + 0.4 * m)[..., None]
-    pits = 0.8 * step(0.60, 0.92, 0.6 * n + 0.45 * m)
-    scale = tiled(rust_scan, 256, 256)
-    scale = (scale * 0.55 + scale.mean(-1, keepdims=True) * 0.45) * 0.62
-    patch(STEEL, mix(mix(steel * 0.82, scale, pits), mud, 0.25 + 0.25 * n), 0.36 + 0.5 * pits + 0.15 * n)
-    n = noise(RUBBER, 24, 63)
-    patch(RUBBER, np.array([33.0, 32.0, 31.0]) / 255.0 * (0.8 + 0.5 * n)[..., None], 0.8)
-    n = noise(UNDER, 30, 64)
-    patch(UNDER, mix(np.array([30.0, 27.0, 24.0]) / 255.0 * (0.7 + 0.6 * n)[..., None], mud * 0.6, 0.35 * step(0.5, 0.9, n)), 0.95)
-    n = noise(PLASTIC, 30, 65)
-    patch(PLASTIC, mix(np.array([44.0, 43.0, 42.0]) / 255.0 * (0.85 + 0.3 * n)[..., None], mud, 0.18 * n), 0.62 + 0.2 * n)
-    # A lamp's glass: a silvered bowl behind fluted, dusty glass.
-    v, u = np.mgrid[0:128, 0:128] / 127.0 - 0.5
-    radius = np.hypot(u, v) * 2
-    flutes = 0.5 + 0.5 * np.cos(u * 128 * 0.9)
-    bowl = 0.42 + 0.34 * step(0.9, 0.1, radius) + 0.1 * flutes - 0.22 * step(0.32, 0.05, radius)
-    lamp = np.stack([bowl * 0.98, bowl * 0.97, bowl * 0.92], -1)
-    patch(LAMP, mix(lamp, mud, 0.15 + 0.35 * step(-0.1, 0.5, v)), 0.25 + 0.2 * step(0, 0.5, v), 0.1 * flutes)
-    # Ribbed brown vinyl, split and worn pale along the top.
-    v, u = np.mgrid[0:256, 0:256] / 255.0
-    ribs = np.abs(((u * 9) % 1) - 0.5) * 2
-    n, m = noise(SEAT, 26, 66), noise(SEAT, 110, 67)
-    vinyl = np.array([92.0, 72.0, 54.0]) / 255.0 * (0.75 + 0.4 * m)[..., None]
-    split = step(0.8, 0.86, n)
-    patch(SEAT, mix(vinyl, np.array([168.0, 150.0, 116.0]) / 255.0, split * 0.7) * (0.55 + 0.45 * step(0.0, 0.22, 1 - ribs))[..., None], 0.62, 0.6 * np.sqrt(np.clip(1 - ribs ** 4, 0, 1)))
-    # Tail lamps: red over a clear reversing light; ambers; plates with nothing left to read.
-    v, u = np.mgrid[0:128, 0:64] / 127.0
-    glow = np.where((v < 0.7)[..., None], np.array([112.0, 20.0, 16.0]) / 255.0, np.array([150.0, 146.0, 136.0]) / 255.0) * (0.75 + 0.35 * np.abs(((v * 14) % 1) - 0.5) * 2)[..., None]
-    patch(TAIL, mix(glow, mud, 0.12 + 0.2 * v), 0.3)
-    n = noise(AMBER, 16, 68)
-    patch(AMBER, mix(np.broadcast_to(np.array([166.0, 92.0, 26.0]) / 255.0, (64, 64, 3)), mud, 0.15 + 0.25 * n), 0.3)
-    v, u = np.mgrid[0:64, 0:128]
-    n = noise(PLATE, 14, 69)
-    rim = (np.minimum(np.minimum(v, 63 - v), np.minimum(u, 127 - u)) < 4) * 1.0
-    patch(PLATE, mix(mix(np.broadcast_to(np.array([158.0, 152.0, 134.0]) / 255.0, (64, 128, 3)), tiled(rust_scan, 64, 128) * 0.6, step(0.45, 0.7, n)), mud, 0.25 + 0.2 * rim), 0.6)
-    n, m = noise(LINING, 24, 70), noise(LINING, 70, 71)
-    patch(LINING, np.array([72.0, 68.0, 61.0]) / 255.0 * (0.7 + 0.45 * m)[..., None] * (0.9 + 0.15 * n)[..., None], 0.85)
-    # The load bed's boards along U, grey with weather, steel strips between them.
-    boards = np.asarray(Image.open(os.path.join(CC0, 'ambientCG', 'Planks037A', 'Planks037A_2K-JPG_Color.jpg')).convert('RGB').resize((640, 512), Image.LANCZOS), float) / 255.0
-    n = noise(WOOD, 60, 72)
-    grey = boards.mean(-1, keepdims=True)
-    boards = (boards * 0.55 + grey * np.array([1.0, 0.95, 0.88]) * 0.45) * (0.72 + 0.3 * n)[..., None]
-    patch(WOOD, mix(boards, mud * 0.8, 0.35 * step(0.45, 0.85, n)), 0.85)
-    n, m = noise(PAINT, 22, 73), noise(PAINT, 90, 74)
-    worn = np.broadcast_to(base * 0.9, (256, 256, 3)) * (0.85 + 0.25 * m)[..., None]
-    bare = step(0.5, 0.66, 0.55 * n + 0.5 * m)
-    patch(PAINT, mix(mix(worn, tiled(rust_scan, 256, 256, (90, 40)) * 0.6, bare), mud, 0.25 * n), 0.6 + 0.3 * bare)
-    # The trailer's boards, along U: weathered grey, their edges dark, earth trodden into them.
-    x, y, width, high = BOARDS.box
-    wood = Image.open(os.path.join(CC0, 'ambientCG', 'Planks023A', 'Planks023A_2K-JPG_Color.jpg')).convert('RGB')
-    wood = np.asarray(wood.crop((0, 171, 2048, 171 + 171 * BOARD_ROWS)).resize((width, high), Image.LANCZOS), float) / 255.0
-    n, m = noise(BOARDS, 30, 77), noise(BOARDS, 170, 78)
-    wood = np.clip((wood - 0.35) * 1.45 + 0.42, 0, 1) * (0.82 + 0.4 * m)[..., None]
-    rows = (np.arange(high) + 0.5) / (high / BOARD_ROWS) % 1.0
-    worn = np.exp(-np.minimum(rows, 1 - rows) / 0.05)[:, None] * np.ones(width)
-    wood = mix(mix(wood, np.array([44.0, 38.0, 32.0]) / 255.0, 0.6 * worn), mud * 0.9, 0.35 * step(0.5, 0.9, n))
-    patch(BOARDS, wood, 0.88, 0.25 * (wood.mean(-1) - 0.4))
-    n, m = noise(BURNT, 18, 75), noise(BURNT, 80, 76)
-    patch(BURNT, mix(tiled(rust_scan, 256, 384, (300, 200)) * 0.5, np.array([28.0, 25.0, 23.0]) / 255.0, step(0.35, 0.75, 0.5 * n + 0.5 * m) * 0.85), 0.95)
-
-
-def paint_wreck(canvas):
-    """Burnt to bare steel and rusted since: bonnet and roof bleached to grey scale by the heat, soot round every opening, earth washed up its foot."""
-    rust_scan = scan('Rust009', 'Color', 640)
-    mud = np.array([124.0, 106.0, 82.0]) / 255.0
-    ash = np.array([136.0, 122.0, 112.0]) / 255.0
-    soot = np.array([33.0, 29.0, 27.0]) / 255.0
-    for index, (kind, (left, top, x, y, z)) in enumerate(positions(WRECK_FLAT).items()):
-        rows, columns = x.shape
-        small, large, wide = clouds(rows, columns, 24, 111 + index), clouds(rows, columns, 110, 121 + index), clouds(rows, columns, 380, 131 + index)
-        fine = clouds(rows, columns, 7, 141 + index, 3)
-        seam = np.full(x.shape, 99.0)
-        if kind == 'over':
-            seam = np.minimum(np.where((x > 60) & (x < 206), np.abs(y - 70.5), 99), np.where((x < -128) & (x > -208), np.abs(y - 68.0), 99))
-            seam = np.minimum(seam, np.where(y < 71, np.minimum(np.abs(x - 63.0), np.abs(x + 126.0)), 99))
-            foot = 0.0 * x
-            burnt = np.exp(-((x - 64.0) / 26.0) ** 2) * 0.8 + np.exp(-((x + 118.0) / 22.0) ** 2) * 0.6 + 0.25 * step(0.5, 0.9, large)
-            bleached = 0.75 * step(0.32, 0.72, 0.6 * wide + 0.4 * large)
-        elif kind == 'side':
-            seam = np.where((z > 26) & (z < 84), lines_gap(x, [57.0, -26.0, -106.0]), 99.0)
-            seam = np.minimum(seam, np.where((x < 57) & (x > -106), np.abs(z - 26.0), 99.0))
-            foot = np.clip(1 - (z - 20.0) / 44.0, 0, 1)
-            burnt = np.exp(-(np.abs(z - 96.0) / 17.0) ** 2) * 0.9 + 0.75 * np.exp(-np.maximum(arch_gap(x, z, WRECK_ARCHES), 0) / 9.0)
-            bleached = 0.6 * step(0.42, 0.78, 0.5 * wide + 0.5 * large)
-        else:
-            seam = np.where((kind == 'back') & (z > 48) & (z < 82), np.abs(y - 68.0), 99.0)
-            seam = np.minimum(seam, np.where((kind == 'back') & (y < 68), np.abs(z - 48.0), 99.0))
-            foot = np.clip(1 - (z - 20.0) / 44.0, 0, 1)
-            burnt = np.exp(-(np.abs(z - 60.0) / 13.0) ** 2) * 0.7
-            bleached = 0.5 * step(0.45, 0.8, large)
-        rust = tiled(rust_scan, rows, columns, (index * 157, index * 301)) * (0.62 + 0.26 * large)[..., None]
-        grey = rust.mean(-1, keepdims=True)
-        rust = rust * 0.72 + grey * np.array([1.12, 0.98, 0.86]) * 0.28
-        color = mix(rust, ash * (0.8 + 0.4 * small)[..., None], np.clip(bleached * (0.35 + 0.8 * small), 0, 0.85))
-        color = mix(color, soot, np.clip(burnt * (0.5 + 0.7 * small), 0, 0.86))
-        color = mix(color, np.array([88.0, 50.0, 32.0]) / 255.0, 0.55 * step(0.66, 0.8, fine) * (0.4 + 0.6 * large))
-        color = mix(color, mud * (0.85 + 0.3 * small)[..., None], np.clip(foot * (0.35 + 0.8 * small) - 0.06, 0, 0.8) if kind != 'over' else 0.10 + 0.25 * step(0.4, 0.8, large) * small)
-        dark = np.exp(-(seam / 0.6) ** 2)
-        color = color * (1 - 0.8 * dark)[..., None]
-        shade = 1 - 0.35 * np.exp(-seam / 2.4)
-        height = -0.5 * dark + 0.07 * (small - 0.5) + 0.05 * (fine - 0.5) + 0.6 * (wide - 0.5) + 0.25 * (large - 0.5)
-        canvas.lay(left, top, np.clip(color, 0, 1), np.clip(0.82 + 0.16 * small, 0, 1), np.clip(shade, 0, 1), height)
-
-
-def paint_glass(folder):
-    """The panes: how dusty each part is (alpha) over a colour the light gives the dust; the wiper's sweep on the screen."""
-    size = 512
-    v, u = np.mgrid[0:size // 2, 0:size // 2] / (size / 2 - 1.0)
-    out = np.zeros((size, size, 4))
-    for index, (left, top) in enumerate(((0, 0), (256, 0), (0, 256), (256, 256))):
-        n, m = clouds(256, 256, 40, 81 + index), clouds(256, 256, 8, 91 + index, 3)
-        dust = 0.10 + 0.5 * step(0.55, 1.0, v) * (0.5 + 0.6 * n) + 0.32 * step(0.8, 1.0, u) * n + 0.16 * n + 0.08 * m
-        if index == 0:
-            # Each blade's fan about its foot; the half pane's u runs from the middle out.
-            reach = np.hypot((u - 0.2) * 1.5, 1.05 - v)
-            wiped = step(0.98, 0.93, reach) * step(0.2, 0.26, reach)
-            dust *= 1 - 0.72 * wiped
-        dust += 0.3 * step(0.97, 1.0, np.maximum(np.abs(v - 0.5) * 2, u))
-        out[top:top + 256, left:left + 256] = np.dstack([np.full_like(n, 0.60) + 0.05 * n, np.full_like(n, 0.55) + 0.05 * n, np.full_like(n, 0.46) + 0.05 * n, np.clip(dust, 0.06, 0.85)])
-    os.makedirs(os.path.join(folder, 'textures'), exist_ok=True)
-    Image.fromarray((out * 255).astype(np.uint8)).save(os.path.join(folder, 'textures', 'glass.png'))
-
-
 # ---------------------------------------------------------------------------------------------------------------------
 # glTF.
 
 def write_gltf(name, shapes, folder):
-    """One model holding a node for each shape, its panes in a node of their own named <node>_glass."""
+    """
+    One model holding a node for each shape, its panes in a node of their own named <node>_glass. A shape is one of ours
+    (y to the left) or the modeller's (points, normals, uv, glass) in the engine's axes (y to the right).
+    """
     chunks, views, accessors, meshes, nodes = [], [], [], [], []
 
     def add(values, target, kind, component):
@@ -1606,14 +904,17 @@ def write_gltf(name, shapes, folder):
         accessors.append(entry)
         return len(accessors) - 1
     for node, shape in shapes.items():
-        points, uvs, glass = shape.merged()
-        normals = smooth_normals(points)
+        if isinstance(shape, tuple):
+            (points, normals, uvs, glass), right = shape, 1.0
+        else:
+            points, uvs, glass = shape.merged()
+            normals, right = smooth_normals(points), -1.0
         for part, chosen in ((node, ~glass), (node + '_glass', glass)):
             if not chosen.any():
                 continue
             # To metres, Y up.
-            corners = points[chosen].reshape(-1, 3)[:, [0, 2, 1]] * [0.01, 0.01, -0.01]
-            turned = normals[chosen].reshape(-1, 3)[:, [0, 2, 1]] * [1.0, 1.0, -1.0]
+            corners = points[chosen].reshape(-1, 3)[:, [0, 2, 1]] * [0.01, 0.01, 0.01 * right]
+            turned = normals[chosen].reshape(-1, 3)[:, [0, 2, 1]] * [1.0, 1.0, right]
             joined = np.concatenate([np.round(corners, 5), np.round(turned, 3), np.round(uvs[chosen].reshape(-1, 2), 5)], 1)
             unique, index = np.unique(joined, axis=0, return_inverse=True)
             unique = unique.astype(np.float32)
@@ -1637,20 +938,13 @@ def build(name):
     if name == 'wheel':
         write_gltf(name, wheel(folder), folder)
         return
-    if name in ('bale', 'yard'):
-        write_gltf(name, {'bale': bale()} if name == 'bale' else {'cordwood': cordwood(), 'firewood': firewood(), 'skip': skip(), 'heap': heap(), 'ladder': ladder()}, folder)
-        canvas = Canvas()
-        (paint_bale if name == 'bale' else paint_yard)(canvas)
-        canvas.save(folder, name)
-        return
-    write_gltf(name, {'pickup': pickup(), 'wreck': wreck(), 'trailer': trailer(), 'pallet': pallets(1), 'stack': pallets(6)}, folder)
+    shapes = {'bale': bale()} if name == 'bale' else {'cordwood': cordwood(), 'firewood': firewood(), 'skip': skip(), 'heap': heap(), 'ladder': ladder(), 'trailer': trailer(), 'pallet': pallets(1), 'stack': pallets(6)}
+    write_gltf(name, shapes, folder)
     canvas = Canvas()
-    paint_pickup(canvas)
-    paint_wreck(canvas)
+    (paint_bale if name == 'bale' else paint_yard)(canvas)
     canvas.save(folder, name)
-    paint_glass(folder)
 
 
 if __name__ == '__main__':
-    for wanted in sys.argv[1:] or ['vehicles', 'wheel', 'bale', 'yard']:
+    for wanted in sys.argv[1:] or ['wheel', 'bale', 'yard']:
         build(wanted)

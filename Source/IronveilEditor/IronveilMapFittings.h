@@ -12,7 +12,7 @@
  */
 namespace IronveilMapFittings
 {
-	/** Saves the shop's stock (SM_BD_Stock_*) and its material. */
+	/** Saves the shop's stock (SM_BD_Stock_*, SM_BD_Goods_*), the curtains (SM_SL_Curtain_*) and their materials. */
 	bool Build();
 
 	/** A window's build: its frame's paint, how many lights across, and its glazing bars (0: one clear light each). */
@@ -31,6 +31,14 @@ namespace IronveilMapFittings
 	 * clear panes behind them (M_BD_Pane). Players are stopped, sight and shots are not.
 	 */
 	void Window(FIronveilMapKit& Kit, const FMapFrame& In, const FWindow& Kind, float X, float Width, float Bottom, float Top, float FaceY, float Outward, float SetBack = 10.f);
+
+	/**
+	 * What stands in a window left open to climb through (FBuildingSpec::EOpenWindows but Mixed), T the wall's thickness:
+	 * a frame with its sashes swung out, one with its glass broken out, or a propped plank shutter. No collision, and the
+	 * middle of the opening stays clear; Seed sets which panes went and how far each leaf stands open.
+	 */
+	void OpenWindow(FIronveilMapKit& Kit, const FMapFrame& In, const FWindow& Kind, FBuildingSpec::EOpenWindows As, float X, float Width, float Bottom, float Top, float FaceY, float Outward, float T,
+		int32 Seed);
 
 	/** A window fixed on a closed building's face (nothing behind it but the wall): a deep surround and a drawn room. */
 	void BlindWindow(FIronveilMapKit& Kit, const FMapFrame& In, const FWindow& Kind, float X, float Width, float Bottom, float Top, float FaceY, float Outward);
@@ -89,7 +97,18 @@ namespace IronveilMapFittings
 	 */
 	void StairHouse(FIronveilMapKit& Kit, const FMapFrame& In, const FBox2D& Walls, float Foot, float Height, float DoorX, float DoorWidth, float DoorTop, EMapSurface Band, EMapSurface DoorLook);
 
-	/** A row of the shop's stock on a shelf, Kind 0 to 2, 120 cm across and 45 deep about Local, its face toward -Y. */
+	/** The rain cap over a stove pipe Diameter wide whose mouth is at Mouth: a shallow cone on three straps. */
+	void FlueCap(FIronveilMapKit& Kit, const FMapFrame& In, const FVector& Mouth, float Diameter, EMapSurface Look);
+
+	/** A round bar between two points of a frame (no collision). */
+	void Rod(FIronveilMapKit& Kit, const FMapFrame& In, EMapSurface Look, const FVector& A, const FVector& B, float Diameter);
+
+	/** A curtain hanging inside a window from Rail, a point of its rail over the curtain's middle; bLeft the one toward the frame's -X, bTied held back by a band. */
+	void Curtain(FIronveilMapKit& Kit, const FMapFrame& In, const FVector& Rail, bool bLeft, EMapSurface Look, bool bTied);
+
+	/** Stock's crates of fruit without the shelf of packs behind them: for a stand out of doors. */
+	constexpr int32 FruitCrates = 3;
+	/** A row of the shop's stock on a shelf, Kind 0 to 3, 120 cm across and 45 deep about Local, its face toward -Y. */
 	void Stock(FIronveilMapKit& Kit, const FMapFrame& In, int32 Kind, const FVector& Local, float Yaw = 0.f, float Scale = 1.f);
 	/** The goods for one bay of the shop's shelving, 0 to 3, each stocked its own way; and for a drinks cooler. */
 	constexpr int32 CoolerGoods = 4;

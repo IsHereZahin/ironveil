@@ -15,7 +15,7 @@ class UTexture2D;
  *
  * Only meshes built for it can wear it: IronveilMapMerge's buildings and the fences and walls of IronveilMapBarriers.
  * Each gives, per vertex: UV0 the place on the surface (cm, U along the grain or the wall, V down), UV1 how far below
- * the ledge the rain falls from and how high over the ground (cm), and a colour of (tone, openness, chance, 1 - edge).
+ * the ledge the rain falls from and how high over the ground (cm), and a colour of (tone, openness, run, 1 - edge).
  */
 namespace IronveilMapWallArt
 {
@@ -106,6 +106,9 @@ namespace IronveilMapWallArt
 	 */
 	UMaterialInterface* Pane();
 
-	/** A vertex's colour for M_BD_Wall: its tone, how open it lies (0 a groove's bottom), a chance of its own and whether it is an edge. */
-	FLinearColor VertexData(float Tone, float Open, float Chance, bool bEdge);
+	/**
+	 * A vertex's colour for M_BD_Wall: its tone, how open it lies (0 a groove's bottom), how much of the run-off from its
+	 * ledge reaches it (0 at the end of a ledge whose wall goes on beside it) and whether it is an edge.
+	 */
+	FLinearColor VertexData(float Tone, float Open, float Run, bool bEdge);
 }

@@ -845,6 +845,90 @@ namespace
 		return FLinearColor(Shade, Shade, Shade * 1.02f, Mask);
 	}
 
+	/**
+	 * The far skyline's steelwork, side on: a power pylon in the left half and a radio mast with its stays in the right,
+	 * each as high as the image and half as wide (IronveilMapArt::SkylineArm and the others say where its parts are); in
+	 * the top left corner a solid patch the pylons' cables are drawn from. The alpha is how much of each pixel is steel.
+	 */
+	FLinearColor SkylinePixel(float U, float V)
+	{
+		constexpr float Texel = 1.f / 512.f;
+		const bool bMast = U >= 0.5f;
+		const FVector2f P(((bMast ? U - 0.5f : U) - 0.25f), 1.f - V);
+		if (!bMast && P.X < -0.225f && P.Y > 0.95f)
+		{
+			return FLinearColor(0.1f, 0.1f, 0.11f, 0.8f);
+		}
+		float Steel = 0.f;
+		// Both sides of the tower at once: it is the same left and right.
+		const FVector2f Q(FMath::Abs(P.X), P.Y);
+		auto Bar = [&Steel](const FVector2f& At, const FVector2f& A, const FVector2f& B, float Width, float Strength = 1.f)
+		{
+			const FVector2f Run = B - A;
+			const float T = FMath::Clamp(FVector2f::DotProduct(At - A, Run) / FMath::Max(Run.SizeSquared(), 1e-8f), 0.f, 1.f);
+			const float Off = (At - (A + Run * T)).Size();
+			Steel = FMath::Max(Steel, Strength * (1.f - FMath::SmoothStep(Width * 0.5f, Width * 0.5f + Texel, Off)));
+		};
+		if (bMast)
+		{
+			constexpr float Half = 0.011f;
+			Bar(Q, FVector2f(Half, 0.f), FVector2f(Half, 0.96f), 0.0035f);
+			Bar(Q, FVector2f(0.f, 0.95f), FVector2f(0.f, 1.f), 0.002f);
+			constexpr float Panel = 0.024f;
+			const float Foot = FMath::FloorToFloat(P.Y / Panel) * Panel;
+			if (P.Y < 0.96f)
+			{
+				Bar(P, FVector2f(-Half, Foot), FVector2f(Half, Foot + Panel), 0.0016f);
+				Bar(P, FVector2f(Half, Foot), FVector2f(-Half, Foot + Panel), 0.0016f);
+			}
+			for (const float Stay : { 0.9f, 0.62f, 0.34f })
+			{
+				Bar(Q, FVector2f(Half, Stay), FVector2f(0.1f + 0.14f * Stay, 0.f), 0.0008f, 0.5f);
+			}
+			for (const FVector2f& Dish : { FVector2f(0.02f, 0.8f), FVector2f(-0.021f, 0.73f), FVector2f(0.019f, 0.55f) })
+			{
+				Bar(P, Dish - FVector2f(0.f, 0.006f), Dish + FVector2f(0.f, 0.006f), 0.014f);
+			}
+			// Painted in bands for the airmen, the red weathered to brick.
+			const bool bRed = FMath::FloorToInt32(P.Y * 7.f) % 2 == 0;
+			const FLinearColor Paint = bRed ? FLinearColor(0.32f, 0.07f, 0.045f) : FLinearColor(0.5f, 0.49f, 0.46f);
+			return FLinearColor(Paint.R, Paint.G, Paint.B, Steel);
+		}
+		auto HalfAt = [](float Y) { return Y < 0.58f ? FMath::Lerp(0.085f, 0.027f, Y / 0.58f) : FMath::Lerp(0.027f, 0.014f, (Y - 0.58f) / 0.36f); };
+		Bar(Q, FVector2f(0.085f, 0.f), FVector2f(0.027f, 0.58f), 0.005f);
+		Bar(Q, FVector2f(0.027f, 0.58f), FVector2f(0.014f, 0.94f), 0.0045f);
+		Bar(Q, FVector2f(0.014f, 0.94f), FVector2f(0.f, 1.f), 0.004f);
+		const float Levels[] = { 0.f, 0.15f, 0.28f, 0.39f, 0.48f, 0.55f, 0.61f, 0.67f, 0.73f, 0.79f, 0.85f, 0.9f, 0.94f };
+		for (int32 Level = 0; Level + 1 < UE_ARRAY_COUNT(Levels); ++Level)
+		{
+			const float Low = Levels[Level];
+			const float High = Levels[Level + 1];
+			if (P.Y < Low - 0.01f || P.Y > High + 0.01f)
+			{
+				continue;
+			}
+			Bar(P, FVector2f(-HalfAt(Low), Low), FVector2f(HalfAt(High), High), 0.0024f);
+			Bar(P, FVector2f(HalfAt(Low), Low), FVector2f(-HalfAt(High), High), 0.0024f);
+			Bar(Q, FVector2f(0.f, High), FVector2f(HalfAt(High), High), 0.0024f);
+		}
+		for (int32 Arm = 0; Arm < IronveilMapArt::SkylineArms; ++Arm)
+		{
+			const FVector2f Tip = IronveilMapArt::SkylineArm(Arm);
+			const float Root = HalfAt(Tip.Y);
+			Bar(Q, FVector2f(Root, Tip.Y - 0.012f), Tip, 0.0032f);
+			Bar(Q, FVector2f(Root, Tip.Y + 0.034f), Tip, 0.0028f);
+			for (const float Along : { 0.3f, 0.6f })
+			{
+				const float X = FMath::Lerp(Root, Tip.X, Along);
+				Bar(Q, FVector2f(X, FMath::Lerp(Tip.Y - 0.012f, Tip.Y, Along)), FVector2f(X, FMath::Lerp(Tip.Y + 0.034f, Tip.Y, Along)), 0.0018f);
+			}
+			// The strings of insulators the cables hang from.
+			Bar(Q, Tip, Tip - FVector2f(0.f, IronveilMapArt::SkylineInsulator), 0.0036f);
+		}
+		const float Shade = 0.24f + 0.05f * TileNoise(U * 40.f, V * 20.f, 40, 961);
+		return FLinearColor(Shade, Shade * 1.01f, Shade * 1.03f, Steel);
+	}
+
 	/** 4 m: a ship's steel, its dark paint mostly rusted through, streaked downward. */
 	FLinearColor RustPixel(float U, float V)
 	{
@@ -1990,8 +2074,10 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	}
 
 	/**
-	 * M_BD_ChainLink: the wire pattern along the mesh's UVs, masked and two-sided, galvanised (a dull metal), so a run
-	 * of chain-link stops players but not eyes or shots.
+	 * M_BD_ChainLink: the wire pattern along the mesh's UVs, see-through between the wires and two-sided, so a run of
+	 * chain-link stops players but not eyes or shots. Blended, not cut out (gate 1, 2026-12-23): cut out, wire thinner
+	 * than a pixel broke into black and white specks from 10 m on. Blended, the texture's smaller levels average it into
+	 * the smooth grey veil a far mesh fence is, thickened a little with distance so the fence never looks passable.
 	 */
 	UMaterial* MakeChainLinkMaterial(UTexture2D* Pattern)
 	{
@@ -2001,27 +2087,42 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			return nullptr;
 		}
 		UseOnInstances(Material);
-		Material->BlendMode = BLEND_Masked;
+		Material->BlendMode = BLEND_Translucent;
+		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
 		Material->TwoSided = true;
-		Material->OpacityMaskClipValue = 0.4f;
 		FGraph Graph(*Material);
 		const FPin Wire = Graph.Texture(Pattern, Graph.TexCoord(0));
-		// Weathered zinc: brighter, a run of it stood out from its posts and the grass behind like a white sheet.
-		Graph.Output(Graph.Color(FLinearColor(0.3f, 0.31f, 0.32f)), MP_BaseColor);
-		// Boosted, so the wire still shows where the mips have blurred it to a pixel. Further off, where it averages out
-		// to a fifth and would drop away (leaving bare posts that look passable), a fixed stipple of 2.5 cm cells in the
-		// fence's plane takes over from 10 m to 19 m: about a third of them drawn, the grey haze a far mesh fence makes.
-		const FPin Near = Graph.Saturate(Graph.Mul({ Wire.Expression, 4 }, Graph.Scalar(1.6f)));
-		const FPin World = Graph.WorldPosition();
-		const FPin Cells = Graph.Mul(World, Graph.Scalar(0.4f));
-		const FPin Cell = Graph.Sub(Cells, Graph.Frac(Cells));
-		const FPin Spread = Graph.Mask(Graph.Color(FLinearColor(0.1031f, 0.11369f, 0.13787f)), true, true, true);
-		const FPin Noise = Graph.Frac(Graph.Mul(Graph.Sin(Graph.Dot(Cell, Spread)), Graph.Scalar(43758.5453f)));
-		const FPin Far = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Distance(Graph.CameraPosition(), World), Graph.Scalar(1000.f)), Graph.Scalar(1.f / 900.f)));
-		const FPin Haze = Graph.Step(Noise, Graph.Mul(Far, Graph.Scalar(0.32f)));
-		Graph.Output(Graph.Max(Near, Haze), MP_OpacityMask);
-		Graph.Output(Graph.Scalar(0.55f), MP_Roughness);
-		Graph.Output(Graph.Scalar(0.6f), MP_Metallic);
+		// Weathered zinc. At two thirds of this it was as bright as the grass behind it, and the fence was bare posts from
+		// 10 m on; at half as much again, a white film.
+		Graph.Output(Graph.Mul(Wire, Graph.Color(FLinearColor(0.24f, 0.245f, 0.25f))), MP_BaseColor);
+		const FPin Far = Graph.Saturate(Graph.Mul(Graph.Sub(Graph.Distance(Graph.CameraPosition(), Graph.WorldPosition()), Graph.Scalar(500.f)), Graph.Scalar(1.f / 1000.f)));
+		Graph.Output(Graph.Saturate(Graph.Mul({ Wire.Expression, 4 }, Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(1.6f), Far))), MP_Opacity);
+		Graph.Output(Graph.Scalar(0.6f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.3f), MP_Specular);
+		return FinishMaterial(Material, Graph);
+	}
+
+	/**
+	 * M_BD_Skyline: the far steelwork's picture (SkylinePixel), blended like the chain-link: bars thinner than a pixel stay
+	 * a steady grey instead of crawling as real ones that far off would.
+	 */
+	UMaterial* MakeSkylineMaterial(UTexture2D* Steelwork)
+	{
+		UMaterial* Material = NewMaterial(TEXT("M_BD_Skyline"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		UseOnInstances(Material);
+		Material->BlendMode = BLEND_Translucent;
+		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
+		Material->TwoSided = true;
+		FGraph Graph(*Material);
+		const FPin Sample = Graph.Texture(Steelwork, Graph.TexCoord(0));
+		Graph.Output(Sample, MP_BaseColor);
+		Graph.Output({ Sample.Expression, 4 }, MP_Opacity);
+		Graph.Output(Graph.Scalar(0.8f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.1f), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
 
@@ -2120,13 +2221,22 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	 * its glare left out): where they are on this machine, and the share of the way across the image (from its left
 	 * edge, turning right) at which the photograph's sun stood, 43 degrees up.
 	 */
-	const TCHAR* SkyCloudsFile = TEXT("Local/Sources/CC0/PolyHaven/sunflowers_puresky/sky_clouds.png");
+	const TCHAR* SkyCloudsFile = TEXT("Local/Sources/CC0/PolyHaven/sunflowers_puresky/sky_clouds_8k.png");
 	constexpr float SkyCloudsSunU = 217.2f / 360.f;
 
 	/**
-	 * M_BD_SkyClouds: the photographed clouds over the game's own blue sky and sun, lit by the sun and the sky like any
-	 * surface (as the drawn dome's, so they follow the scene's exposure on PC and phones alike); still, so the clear sky
-	 * round the photograph's sun stays round the game's. Faded out at the horizon by the dome's vertex alpha.
+	 * How brightly the photographed clouds shine: their sunlit tops (white in the image) come out at about sRGB 240 under
+	 * Brackenford's grade, their undersides between 150 and 200.
+	 */
+	constexpr float SkyCloudsLight = 1.95f;
+	/** As wide as the photograph: at half of it the clouds' edges were soft beside the trees in front of them. */
+	constexpr int32 SkyCloudsWidth = 8192;
+
+	/**
+	 * M_BD_SkyClouds: the photographed clouds over the game's own blue sky and sun, shining with the light the photograph
+	 * caught (the sun never moves here, and it is cheaper on a phone than lighting them); still, so the clear sky round the
+	 * photograph's sun stays round the game's. No fog on them: 40 km of it turned every cloud blue-grey (gate 1,
+	 * 2026-12-23). They sink into the horizon's haze by the dome's vertex alpha instead.
 	 */
 	UMaterial* MakeSkyCloudMaterial(UTexture2D* Clouds)
 	{
@@ -2136,13 +2246,12 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 			return nullptr;
 		}
 		Material->BlendMode = BLEND_Translucent;
-		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
+		Material->SetShadingModel(MSM_Unlit);
+		Material->bUseTranslucencyVertexFog = false;
 		FGraph Graph(*Material);
 		const FPin Sample = Graph.Texture(Clouds, Graph.TexCoord(0));
-		Graph.Output(Sample, MP_BaseColor);
+		Graph.Output(Graph.Mul(Sample, Graph.Scalar(SkyCloudsLight)), MP_EmissiveColor);
 		Graph.Output(Graph.Mul({ Sample.Expression, 4 }, { Graph.VertexColor().Expression, 4 }), MP_Opacity);
-		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
-		Graph.Output(Graph.Scalar(0.f), MP_Specular);
 		return FinishMaterial(Material, Graph);
 	}
 
@@ -2150,8 +2259,7 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 	 * SM_BD_SkyDome: a hemisphere 40 km out round the map's middle, its faces turned in, carrying the photographed clouds
 	 * from the horizon to the zenith (V down from the zenith, U round with the yaw), turned so the photograph's sun stands
 	 * at the map's sun's bearing (SunRotation). Rings close together low down, where the clouds crowd, and the vertex
-	 * alpha fading them out over the lowest 3 degrees into the haze and the far hills. Normals up, so the sun lights the
-	 * clouds as it did the drawn dome's.
+	 * alpha sinking them into the haze and the far hills over the lowest 14 degrees.
 	 */
 	UStaticMesh* BuildSkyDome(UMaterialInterface* Material)
 	{
@@ -2167,7 +2275,7 @@ return color * lerp(1.0, 0.45, depth) * lerp(0.75, 1.0, saturate(corner / 40.0))
 		for (int32 Ring = 0; Ring < Rings; ++Ring)
 		{
 			const float Elevation = FMath::DegreesToRadians(Elevations[Ring]);
-			const float Alpha = FMath::SmoothStep(0.f, 3.f, Elevations[Ring]);
+			const float Alpha = FMath::SmoothStep(0.f, 3.f, Elevations[Ring]) * FMath::Lerp(0.45f, 1.f, FMath::SmoothStep(2.f, 14.f, Elevations[Ring]));
 			// One more column than sides: the seam's two columns share a place but not a U.
 			for (int32 Side = 0; Side <= Sides; ++Side)
 			{
@@ -3704,7 +3812,7 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	// The sky's big white clouds (2026-12-21, the owner's gameplay reference) on a dome, so phones, which draw no
 	// volumetric clouds, show the same sky as PC: photographed cumulus (slice reviews 4 to 6, 2026-12-22: the drawn dome
 	// read as thin streaks), or drawn ones with a side-on band round the horizon where the project has no panorama.
-	UTexture2D* PhotoClouds = IronveilMapPhotos::ImportFile(FPaths::ProjectDir() / SkyCloudsFile, TEXT("T_BD_Photo_SkyClouds"), 4096, IronveilMapPhotos::EUse::Sky);
+	UTexture2D* PhotoClouds = IronveilMapPhotos::ImportFile(FPaths::ProjectDir() / SkyCloudsFile, TEXT("T_BD_Photo_SkyClouds"), SkyCloudsWidth, IronveilMapPhotos::EUse::Sky);
 	if (UMaterial* SkyClouds = PhotoClouds ? MakeSkyCloudMaterial(PhotoClouds) : nullptr)
 	{
 		Out.CloudDome = BuildSkyDome(SkyClouds);
@@ -3733,6 +3841,12 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	UMaterial* ChainLink = ChainLinkWire ? MakeChainLinkMaterial(ChainLinkWire) : nullptr;
 	Out.ChainLink = ChainLink;
 	if (!Out.ChainLink)
+	{
+		return false;
+	}
+	UTexture2D* Steelwork = SaveTexture(TEXT("T_BD_Skyline"), 1024, Draw(1024, SkylinePixel), true, false, true);
+	Out.Skyline = Steelwork ? MakeSkylineMaterial(Steelwork) : nullptr;
+	if (!Out.Skyline)
 	{
 		return false;
 	}
@@ -3894,8 +4008,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// The temperate countryside's (2026-12-21): pine boards weathered silver-grey, galvanised steel (lighter and duller
 		// than Metal, its zinc gone matt), a greenhouse's milky film (short of full white, as the plasters are) and a roller door's slats.
 		{ EMapSurface::BoardGrey, TEXT("BoardGrey"), WeatheredWood, FLinearColor(0.6f, 0.58f, 0.55f), 120.f, 0.9f, 0.f },
-		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.5f, 0.52f, 0.54f), 300.f, 0.5f, 0.25f },
-		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.68f, 0.7f, 0.67f), 300.f, 0.75f, 0.f },
+		{ EMapSurface::Galvanised, TEXT("Galvanised"), Concrete, FLinearColor(0.255f, 0.262f, 0.272f), 300.f, 0.5f, 0.25f },
+		{ EMapSurface::Film, TEXT("Film"), Plaster, FLinearColor(0.5f, 0.525f, 0.475f), 300.f, 0.75f, 0.f },
 		// Weathered steel, not white (slice review 4, 2026-12-22: the barn's roller door was the whitest thing in view).
 		// A roller door's slats weathered dark, streaked from the box down (slice review 7, 2026-12-22: it read clean white).
 		{ EMapSurface::Shutter, TEXT("Shutter"), Shutter, FLinearColor(0.2f, 0.205f, 0.215f), 100.f, 0.5f, 0.2f },
@@ -3918,6 +4032,12 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// Panes with a room behind them (M_BD_Interior): a shop's, and a closed building's.
 		{ EMapSurface::ShopWindow, TEXT("ShopWindow"), Concrete, FLinearColor::White, 200.f, 0.06f, 0.f },
 		{ EMapSurface::RoomWindow, TEXT("RoomWindow"), Concrete, FLinearColor::White, 200.f, 0.06f, 0.f },
+		// The homes' insides, drawn finely on a merged building only (IronveilMapWallArt); anywhere else their colours.
+		{ EMapSurface::Linen, TEXT("Linen"), Plaster, FLinearColor(0.64f, 0.59f, 0.48f), 100.f, 0.95f, 0.f },
+		{ EMapSurface::PaperSprig, TEXT("PaperSprig"), Plaster, FLinearColor(0.42f, 0.35f, 0.22f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::PaperStripe, TEXT("PaperStripe"), Plaster, FLinearColor(0.46f, 0.45f, 0.37f), 200.f, 0.9f, 0.f },
+		{ EMapSurface::MatchBoard, TEXT("MatchBoard"), Plaster, FLinearColor(0.4f, 0.46f, 0.45f), 200.f, 0.5f, 0.f },
+		{ EMapSurface::BrickPainted, TEXT("BrickPainted"), Plaster, FLinearColor(0.68f, 0.66f, 0.6f), 200.f, 0.8f, 0.f },
 	};
 	static_assert(UE_ARRAY_COUNT(Looks) == static_cast<int32>(EMapSurface::Count), "Every surface needs a look.");
 	UMaterial* Glass = MakeGlassMaterial();

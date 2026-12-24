@@ -183,14 +183,15 @@ namespace IronveilMapCommandletDetail
 	};
 
 	/**
-	 * Brackenford's: brighter than the island's by a third of a stop, so sunlit walls and clouds come near white and the shade
-	 * stays readable, and hardly any vignette (gate 0, 2026-12-23: the picture was dull and its corners black).
+	 * Brackenford's: brighter than the island's by two thirds of a stop, so sunlit walls come near white and the shade stays
+	 * readable, and hardly any vignette (gate 0, 2026-12-23: the picture was dull and its corners black; gate 1: still a
+	 * third of a stop short. Tried in steps of 0.3: at 0.6 more the ground washed out).
 	 */
 	FGrade SliceGrade()
 	{
 		FGrade Grade;
-		Grade.Contrast = 1.1f;
-		Grade.Exposure = 0.1f;
+		Grade.Contrast = 1.13f;
+		Grade.Exposure = 0.45f;
 		Grade.Vignette = 0.08f;
 		// Measured there: 0 to 0.4 on the road and by the shop, -1.1 facing the sun, -2 in the wood, where the picture
 		// burnt out to pale trunks and a yellow floor.
@@ -834,7 +835,7 @@ namespace IronveilMapCommandletDetail
 			const double Trunk = Kit.DistanceToTree(Metres, 7.0, &Crown, &Kind);
 			const double Light = 1.0 - 0.35 * (1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Trunk));
 			// A dead snag has no leaves to drop.
-			const double Fallen = Crown > 0.0 && Kind != EMapMesh::Snag ? 0.75 * (1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Trunk)) * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres)) : 0.0;
+			const double Fallen = Crown > 0.0 && Kind != EMapMesh::Snag && Kind != EMapMesh::Snag2 && Kind != EMapMesh::Snag3 ? 0.75 * (1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Trunk)) * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres)) : 0.0;
 			return FVector2D(Light, Fallen);
 		};
 		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Playable, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"), UnderTrees);

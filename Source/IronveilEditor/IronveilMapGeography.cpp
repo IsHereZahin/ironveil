@@ -822,6 +822,7 @@ FIronveilMapGeography::FIronveilMapGeography(const FFlatGround& Flat) : bFlat(tr
 		FlatCarve = Flat.Carve;
 		FlatKerb = Flat.Kerb;
 		FlatMix = Flat.Mix;
+		FlatBurnt = Flat.Burnt;
 		Levelled = Flat.Levelled;
 		BuildHeights();
 		return;
@@ -2317,12 +2318,44 @@ void FIronveilMapGeography::BuildFineLand()
 {
 	FineLand.SetNumUninitialized(FinePoints * FinePoints);
 	FineMesh.SetNumUninitialized(FinePoints * FinePoints);
-	ParallelFor(FinePoints, [this](int32 IY)
+	// Along the playable square's edge the land comes down to the straight 12.5 m sides of the scenery tiles beside it, over
+	// 9 m: where it stood higher, the hanging skirt of its tile showed as a strip of stretched turf across the grass
+	// (2026-12-24, taken for a row of stubble among the firs). Not by a road, whose own mesh crosses the edge.
+	constexpr int32 SceneryStride = 4;
+	constexpr int32 Outside = 2;
+	auto ToScenery = [this](const FVector2D& P)
+	{
+		constexpr double Low = FineMin + Outside * FineSpacing;
+		constexpr double High = FineMin + (FinePoints - 1 - Outside) * FineSpacing;
+		const double ToSide[] = { P.X - Low, High - P.X, P.Y - Low, High - P.Y };
+		int32 Side = 0;
+		for (int32 Index = 1; Index < 4; ++Index)
+		{
+			Side = ToSide[Index] < ToSide[Side] ? Index : Side;
+		}
+		double Edge = 0.0;
+		double T = 0.0;
+		const double Share = (1.0 - SmoothStep(0.0, 9.0, ToSide[Side])) * (RoadIndex.Nearest(P, Edge, T) ? SmoothStep(13.0, 18.0, Edge) : 1.0);
+		if (Share <= 0.0)
+		{
+			return 0.f;
+		}
+		FVector2D At(FMath::Clamp(P.X, Low, High), FMath::Clamp(P.Y, Low, High));
+		(Side < 2 ? At.X : At.Y) = Side % 2 == 0 ? Low : High;
+		constexpr double Step = GridSpacing * SceneryStride;
+		const double Along = ((Side < 2 ? At.Y : At.X) + Margin) / Step;
+		const int32 First = FMath::FloorToInt(Along + 1.0e-6);
+		const int32 Across = FMath::RoundToInt(((Side < 2 ? At.X : At.Y) + Margin) / GridSpacing);
+		auto Corner = [&](int32 Index) { return Side < 2 ? GridHeight(Across, Index * SceneryStride) : GridHeight(Index * SceneryStride, Across); };
+		const float Straight = FMath::Lerp(Corner(First), Corner(First + 1), static_cast<float>(Along - First));
+		return static_cast<float>(Share) * (Straight - SmallMapLand(At));
+	};
+	ParallelFor(FinePoints, [this, &ToScenery](int32 IY)
 	{
 		for (int32 IX = 0; IX < FinePoints; ++IX)
 		{
 			const FVector2D P(FineMin + IX * FineSpacing, FineMin + IY * FineSpacing);
-			const float Land = SmallMapLand(P);
+			const float Land = SmallMapLand(P) + ToScenery(P);
 			FineLand[IY * FinePoints + IX] = Land;
 			// Under the roads' own meshes, far enough in from their outer edges that no triangle with a sunk corner reaches
 			// past them (a cell's diagonal is 2.2 m).
@@ -2550,11 +2583,12 @@ FLinearColor FIronveilMapGeography::FineMix(const FVector2D& P) const
 	if (Verge.Trace > 0.0 && Verge.Track < 4.0)
 	{
 		// Loose stone dropped at a track's mouth, and some rolled into its ruts.
-		const double Mouth = (1.0 - SmoothStep(2.5, 6.5, Verge.Tarmac + 3.0 * Ragged)) * (1.0 - SmoothStep(1.3, 2.6, Verge.Track + 1.2 * Ragged));
-		const double Stones = (1.0 - SmoothStep(0.2, 0.55, FMath::Abs(Verge.Track - 0.8))) * 0.6 * SmoothStep(0.45, 0.7, ValueNoise(P.X / 1.7, P.Y / 1.7, 324));
+		const double Mouth = (1.0 - SmoothStep(1.5, 8.0, Verge.Tarmac + 3.0 * Ragged)) * (1.0 - SmoothStep(1.3, 2.6, Verge.Track + 1.2 * Ragged));
+		// It comes and goes over several metres, thinning out stone by stone, never as a band laid across the rut.
+		const double Stones = (1.0 - SmoothStep(0.2, 0.55, FMath::Abs(Verge.Track - 0.8))) * 0.58 * SmoothStep(0.25, 0.9, 0.7 * ValueNoise(P.X / 7.5, P.Y / 7.5, 324) + 0.3 * ValueNoise(P.X / 2.9, P.Y / 2.9, 326));
 		Gravel = FMath::Max3(Gravel, Mouth * Verge.Trace, Stones * Verge.Trace);
 		// Rain stands in the ruts longest.
-		Mix.A = FMath::Max(Mix.A, static_cast<float>(0.55 * Verge.Trace * (1.0 - SmoothStep(0.1, 0.35, FMath::Abs(Verge.Track - 0.8))) * SmoothStep(0.4, 0.7, ValueNoise(P.X / 4.0, P.Y / 4.0, 325))));
+		Mix.A = FMath::Max(Mix.A, static_cast<float>(0.55 * Verge.Trace * (1.0 - SmoothStep(0.1, 0.35, FMath::Abs(Verge.Track - 0.8))) * SmoothStep(0.35, 0.85, ValueNoise(P.X / 6.0, P.Y / 6.0, 325))));
 	}
 	Mix.R = static_cast<float>(FMath::Clamp(Gravel, 0.0, 1.0));
 	return Mix;
@@ -2659,7 +2693,8 @@ FLinearColor FIronveilMapGeography::WeightsAt(const FVector2D& P, float Height) 
 		if (Road && RoadEdge < 9.0)
 		{
 			const double Apron = RectangleWeight(P, Area.Center, Area.HalfSize, 5.0) * (1.0 - SmoothStep(3.0, 9.0, RoadEdge));
-			Dirt = FMath::Max(Dirt, Apron * SmoothStep(0.35, 0.6, Fbm(P.X / 9.0, P.Y / 9.0, 2, 89)) * 0.6);
+			// A small map wears its own gates and paths (its Weights): there the apron laid a brown strip along every yard's whole front.
+			Dirt = FMath::Max(Dirt, Apron * SmoothStep(0.35, 0.6, Fbm(P.X / 9.0, P.Y / 9.0, 2, 89)) * (bFlat ? 0.15 : 0.6));
 		}
 	}
 	if (Road)
@@ -2864,7 +2899,13 @@ namespace
 		const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres) - CenterWorld;
 		// UVs and tangent along world X and Y (the material samples by world position), so ground normal maps light the right
 		// way; the UVs stay small for precision and only steer the tangents.
-		const int32 Vertex = Mesh.AddVertex(FVector3f(World.X, World.Y, Height), FVector3f(-DNorth, -DEast, 1.f), Geography.GroundWeights(Metres),
+		FLinearColor Ground = Geography.GroundWeights(Metres);
+		if (Geography.HasFlatData())
+		{
+			// A small map has no mud: past its square, where the wear texture ends, that channel carries the woods' litter.
+			Ground.B = static_cast<float>(Geography.FlatLitterAt(Metres));
+		}
+		const int32 Vertex = Mesh.AddVertex(FVector3f(World.X, World.Y, Height), FVector3f(-DNorth, -DEast, 1.f), Ground,
 			FVector2f(static_cast<float>(World.X / 10000.0), static_cast<float>(World.Y / 10000.0)));
 		Mesh.SetTangent(Vertex, FVector3f::ForwardVector);
 		if (Geography.HasFlatData())
@@ -3267,7 +3308,8 @@ UTexture2D* IronveilMapTerrain::BuildGroundDetail(const FIronveilMapGeography& G
 			const double Blown = 0.6 * ValueNoise(Metres.X / 1.3, Metres.Y / 1.3, 501) + 0.4 * ValueNoise(Metres.X / 0.45, Metres.Y / 0.45, 502);
 			const double Fallen = Trees.Y > 0.02 ? FMath::SmoothStep(0.35, 0.8, Trees.Y + 1.1 * (Blown - 0.5)) : 0.0;
 			const float Litter = static_cast<float>(FMath::Clamp(FMath::Max(Geography.FlatLitterAt(Metres), Fallen), 0.0, 1.0));
-			const float Light = static_cast<float>(FMath::Clamp(Trees.X, 0.0, 1.0));
+			// Rank grass shades its own foot: kept in the ground, so a stand reads as one past where its blades are drawn.
+			const float Light = static_cast<float>(FMath::Clamp(Trees.X, 0.0, 1.0) * (1.0 - 0.24 * Geography.FlatTallAt(Metres)) * (1.0 - 0.95 * Geography.FlatBurntAt(Metres)));
 			Bytes[V * Size + U] = FLinearColor(Weights.R, Weights.A, Litter, Light).ToFColor(false);
 		}
 	});

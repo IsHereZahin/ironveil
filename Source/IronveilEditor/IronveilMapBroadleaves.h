@@ -8,7 +8,7 @@ struct FIronveilMeshCollisionShapes;
 
 /**
  * The broadleaved trees and shrubs of the temperate set (2026-12-23), each species with a habit of its own: a spreading
- * oak, an upright maple, a slender birch, a small thorn, a half-bare old ash, and three shrubs. IronveilMapTrees saves
+ * oak, an upright maple, a slender birch, a small thorn, an old ash, and three shrubs. IronveilMapTrees saves
  * them with the barks and leaf sheets of IronveilMapPlantTextures.
  *
  * How one is made:
@@ -39,7 +39,7 @@ namespace IronveilMapBroadleaves
 		BirchB,
 		ThornA,
 		ThornB,
-		/** An old ash, its top gone, half its limbs bare. */
+		/** An old ash: a great burred trunk, an open crown of light yellow leaf. */
 		AshA,
 		AshB,
 		/** Shrubs: a low spreading mound (0.7 m), an upright vase of many stems (1.9 m), a rounded thorn bush (1.2 m); in olive, then in rust. */
@@ -66,6 +66,8 @@ namespace IronveilMapBroadleaves
 
 		/** Bark into section 0, leaves into section 1. */
 		void Build(FIronveilMeshBuilder& Mesh, int32 LOD) const;
+		/** What casts its shadow in its stead (FLibrary::ShadowCasters), LODs 0 to 2: its stems, its main limbs and some of its branchlets, plain and grown. */
+		void BuildShadow(FIronveilMeshBuilder& Mesh, int32 LOD) const;
 		/** The trunk as upright capsules; none on a shrub. */
 		FIronveilMeshCollisionShapes Collision() const;
 

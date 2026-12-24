@@ -4,6 +4,7 @@
 #include "Engine/Texture2D.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapArt.h"
+#include "IronveilMapFurniture.h"
 #include "IronveilMapMaterialGraph.h"
 #include "IronveilMapWallArt.h"
 #include "IronveilMeshBuilder.h"
@@ -15,7 +16,7 @@ namespace IronveilMapFittingsDetail
 {
 	using namespace IronveilMapFittings;
 
-	constexpr int32 StockKinds = 3;
+	constexpr int32 StockKinds = 4;
 	UStaticMesh* StockMeshes[StockKinds] = {};
 	constexpr int32 GoodsKinds = IronveilMapFittings::CoolerGoods + 1;
 	UStaticMesh* GoodsMeshes[GoodsKinds] = {};
@@ -206,85 +207,67 @@ namespace IronveilMapFittingsDetail
 	// ---------------------------------------------------------------------------------------------------------------
 	// Stock.
 
+	/** The goods' sheet (Tools/BuildFurniture.py goods): four by four cells, thirteen labels, two of skins and one of plain stuffs. */
 	constexpr int32 LabelCells = 4;
-	constexpr int32 LabelSize = 128;
+	constexpr int32 SkinCell = 13;
+	constexpr int32 PlainCell = 15;
 
-	/** T_BD_StockLabels: sixteen made-up packs, no names: bands, seals, a fruit's shape and lines where print would be. */
-	UTexture2D* DrawLabels()
+	/** The plain stuffs of the last cell, in its order. */
+	enum class EStuff : uint8
 	{
-		constexpr int32 Size = LabelCells * LabelSize;
-		const FLinearColor Inks[] = { FLinearColor(0.55f, 0.06f, 0.04f), FLinearColor(0.05f, 0.16f, 0.42f), FLinearColor(0.72f, 0.42f, 0.04f), FLinearColor(0.07f, 0.28f, 0.12f),
-			FLinearColor(0.7f, 0.66f, 0.54f), FLinearColor(0.32f, 0.12f, 0.05f), FLinearColor(0.04f, 0.3f, 0.32f), FLinearColor(0.62f, 0.2f, 0.05f) };
-		const FLinearColor Papers[] = { FLinearColor(0.72f, 0.68f, 0.56f), FLinearColor(0.78f, 0.78f, 0.74f), FLinearColor(0.68f, 0.56f, 0.3f), FLinearColor(0.6f, 0.68f, 0.6f) };
-		TArray<FLinearColor> Pixels;
-		Pixels.SetNum(Size * Size);
-		FRandomStream Random(88);
-		for (int32 Cell = 0; Cell < LabelCells * LabelCells; ++Cell)
-		{
-			const FLinearColor Ink = Inks[Cell % 8];
-			const FLinearColor Second = Inks[(Cell * 3 + 2) % 8];
-			const FLinearColor Paper = Papers[(Cell * 5) % 4];
-			const int32 Style = Cell % 4;
-			const float Seal = Random.FRandRange(0.16f, 0.22f);
-			const int32 Lines = Random.RandRange(3, 5);
-			for (int32 Y = 0; Y < LabelSize; ++Y)
-			{
-				for (int32 X = 0; X < LabelSize; ++X)
-				{
-					const float U = (X + 0.5f) / LabelSize;
-					const float V = (Y + 0.5f) / LabelSize;
-					FLinearColor Color = Style == 1 ? Paper : Ink;
-					if (Style == 0 && V > 0.3f && V < 0.72f)
-					{
-						Color = Paper;
-					}
-					if (Style == 1 && (V < 0.16f || V > 0.88f))
-					{
-						Color = Ink;
-					}
-					if (Style == 2 && FMath::Abs(U - 0.5f) + FMath::Abs(V - 0.45f) < 0.36f)
-					{
-						Color = Paper;
-					}
-					if (Style == 3 && FMath::Frac(U * 2.f + V * 2.f) < 0.18f && V > 0.7f)
-					{
-						Color = Second;
-					}
-					const float Round = FVector2f(U - 0.5f, (V - (Style == 1 ? 0.4f : 0.48f)) * 1.05f).Size();
-					if (Round < Seal)
-					{
-						Color = Second;
-					}
-					if (Round < Seal * 0.78f)
-					{
-						Color = Round < Seal * 0.4f ? Ink : Paper;
-					}
-					// Short bars where a name and its small print would run.
-					for (int32 Line = 0; Line < Lines; ++Line)
-					{
-						const float Top = 0.76f + Line * 0.045f;
-						const float Reach = 0.34f - 0.05f * ((Line * 7 + Cell) % 4);
-						if (V > Top && V < Top + 0.018f && FMath::Abs(U - 0.5f) < Reach && FMath::Frac(U * (17.f + Line * 5.f)) > 0.22f)
-						{
-							Color = Style == 1 ? Second : Paper;
-						}
-					}
-					if (V > 0.1f && V < 0.19f && FMath::Abs(U - 0.5f) < 0.36f && FMath::Frac(U * 9.f + Cell * 0.3f) > 0.24f && Style != 3)
-					{
-						Color = Paper;
-					}
-					const float Rim = FMath::Min(FMath::Min(U, 1.f - U), FMath::Min(V, 1.f - V));
-					Color *= Rim < 0.012f ? 0.6f : 1.f;
-					Pixels[(Cell / LabelCells * LabelSize + Y) * Size + Cell % LabelCells * LabelSize + X] = Color;
-				}
-			}
-		}
-		return IronveilMapArt::SaveTexture(TEXT("T_BD_StockLabels"), Size, Pixels, true, false, false);
-	}
+		GreenGlass, BrownGlass, ClearGlass, BlueGlass,
+		GoldFoil, RedFoil, Tinplate, WhiteCap,
+		BlackCap, RedCap, CreamCap, Honey,
+		Lemon, Jam, Card, CrateWood,
+	};
+
+	enum class EForm : uint8 { Tin, Bottle, Jar, Pack, Bag };
+
+	/** What the shop sells: a label, how it is packed and its real size (cm): a turned thing's Wide is its diameter. */
+	struct FProduct
+	{
+		EForm Form = EForm::Pack;
+		float Wide = 10.f;
+		float Deep = 6.f;
+		float Tall = 15.f;
+		EStuff Body = EStuff::Card;
+		EStuff Cap = EStuff::Tinplate;
+	};
+
+	/** By their labels' cells. */
+	const FProduct Products[] = {
+		{ EForm::Tin, 7.4f, 7.4f, 10.8f, EStuff::Tinplate, EStuff::Tinplate },
+		{ EForm::Tin, 7.4f, 7.4f, 10.8f, EStuff::Tinplate, EStuff::Tinplate },
+		{ EForm::Tin, 9.8f, 9.8f, 11.8f, EStuff::Tinplate, EStuff::Tinplate },
+		{ EForm::Pack, 13.f, 6.5f, 20.f, EStuff::Card, EStuff::Card },
+		{ EForm::Pack, 10.f, 7.f, 11.5f, EStuff::Card, EStuff::Card },
+		{ EForm::Bag, 10.f, 6.5f, 15.f, EStuff::CreamCap, EStuff::CreamCap },
+		{ EForm::Pack, 15.f, 6.f, 22.f, EStuff::Card, EStuff::Card },
+		{ EForm::Pack, 17.f, 6.f, 11.f, EStuff::Card, EStuff::Card },
+		{ EForm::Bottle, 6.8f, 6.8f, 25.f, EStuff::Lemon, EStuff::RedCap },
+		{ EForm::Bottle, 7.2f, 7.2f, 24.f, EStuff::Jam, EStuff::WhiteCap },
+		{ EForm::Bottle, 6.2f, 6.2f, 20.f, EStuff::BrownGlass, EStuff::GoldFoil },
+		{ EForm::Jar, 7.6f, 7.6f, 10.5f, EStuff::Honey, EStuff::GoldFoil },
+		{ EForm::Jar, 7.f, 7.f, 11.5f, EStuff::Jam, EStuff::RedCap },
+	};
+
+	/** How finely shelf goods are modelled: each thing turned and labelled, each thing plainly, or each run of them one block. */
+	enum class EGoods : uint8
+	{
+		Near,
+		Middle,
+		Far,
+	};
 
 	FVector2f LabelAt(int32 Cell, float U, float V)
 	{
 		return FVector2f((Cell % LabelCells + FMath::Lerp(0.01f, 0.99f, U)) / LabelCells, (Cell / LabelCells + FMath::Lerp(0.01f, 0.99f, V)) / LabelCells);
+	}
+
+	FVector2f StuffAt(EStuff Stuff, float U = 0.5f, float V = 0.5f)
+	{
+		const int32 Index = static_cast<int32>(Stuff);
+		return LabelAt(PlainCell, (Index % 4 + FMath::Lerp(0.08f, 0.92f, U)) * 0.25f, (Index / 4 + FMath::Lerp(0.08f, 0.92f, V)) * 0.25f);
 	}
 
 	FLinearColor Shade(float Tone)
@@ -292,74 +275,141 @@ namespace IronveilMapFittingsDetail
 		return FLinearColor(FVector(FMath::Pow(Tone, 2.2f)));
 	}
 
-	/** A pack: its label on its front (-Y) and back, its sides the label's edge colours; darker toward its foot. */
-	void Pack(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, const FVector3f& Size, int32 Cell, float Turn, float Tone)
+	void Face(FIronveilMeshBuilder& Mesh, const FVector3f& Middle, const FVector3f& Right, const FVector3f& Up, const FVector3f& Normal, float ToneLow, float ToneHigh, TFunctionRef<FVector2f(float, float)> UVAt)
+	{
+		int32 Corners[4];
+		for (int32 Corner = 0; Corner < 4; ++Corner)
+		{
+			const float A = Corner == 1 || Corner == 2 ? 1.f : -1.f;
+			const float B = Corner >= 2 ? 1.f : -1.f;
+			Corners[Corner] = Mesh.AddVertex(Middle + Right * A + Up * B, Normal, Shade(B < 0.f ? ToneLow : ToneHigh), UVAt((A + 1.f) * 0.5f, (1.f - B) * 0.5f));
+			Mesh.SetTangent(Corners[Corner], Right.GetSafeNormal());
+		}
+		Mesh.AddQuad(0, Corners[0], Corners[1], Corners[2], Corners[3], Normal);
+	}
+
+	/** A pack: its label on its front (-Y) and back, its ends the same print drawn narrow, its top plain; Repeat labels side by side stand for a run of them. */
+	void Pack(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, const FVector3f& Size, int32 Cell, float Turn, float Tone, int32 Repeat = 1, bool bFrontOnly = false)
 	{
 		const FQuat4f Rotation(FVector3f::UpVector, FMath::DegreesToRadians(Turn));
 		const FVector3f Half = Size * 0.5f;
-		for (int32 Side = 0; Side < 5; ++Side)
+		const FVector3f Centre(0.f, 0.f, Half.Z);
+		for (int32 Side = 0; Side < 4; ++Side)
 		{
-			const FVector3f Normal = Side == 4 ? FVector3f::UpVector : FQuat4f(FVector3f::UpVector, HALF_PI * Side).RotateVector(FVector3f(0.f, -1.f, 0.f));
-			const FVector3f Right = Side == 4 ? FVector3f(1.f, 0.f, 0.f) : FQuat4f(FVector3f::UpVector, HALF_PI * Side).RotateVector(FVector3f(1.f, 0.f, 0.f));
-			const FVector3f Up = Side == 4 ? FVector3f(0.f, 1.f, 0.f) : FVector3f::UpVector;
-			const bool bEnd = Side == 1 || Side == 3;
-			int32 Corners[4];
-			for (int32 Corner = 0; Corner < 4; ++Corner)
+			if (bFrontOnly && Side > 0)
 			{
-				const float A = Corner == 1 || Corner == 2 ? 1.f : -1.f;
-				const float B = Corner >= 2 ? 1.f : -1.f;
-				const FVector3f Local = FVector3f(0.f, 0.f, Half.Z) + (Normal + Right * A + Up * B) * Half;
-				const float U = bEnd || Side == 4 ? 0.03f + 0.03f * (A + 1.f) : (A + 1.f) * 0.5f;
-				const float V = Side == 4 ? 0.03f : (1.f - B) * 0.5f;
-				Corners[Corner] = Mesh.AddVertex(Foot + Rotation.RotateVector(Local), Rotation.RotateVector(Normal), Shade(Tone * (B < 0.f && Side != 4 ? 0.6f : 1.f) * (bEnd ? 0.85f : 1.f)),
-					LabelAt(Cell, U, V));
+				break;
 			}
-			Mesh.AddQuad(0, Corners[0], Corners[1], Corners[2], Corners[3], Rotation.RotateVector(Normal));
+			const FQuat4f Quarter(FVector3f::UpVector, HALF_PI * Side);
+			const FVector3f Normal = Quarter.RotateVector(FVector3f(0.f, -1.f, 0.f));
+			// The engine's X runs from right to left as a face is looked at, so print set out along it reads mirrored.
+			const FVector3f Right = Quarter.RotateVector(FVector3f(-1.f, 0.f, 0.f));
+			const bool bEnd = Side == 1 || Side == 3;
+			const float Out = bEnd ? Half.X : Half.Y;
+			const float Across = bEnd ? Half.Y : Half.X;
+			const int32 Count = bEnd ? 1 : Repeat;
+			for (int32 Part = 0; Part < Count; ++Part)
+			{
+				const float Wide = Across / Count;
+				const FVector3f Middle = Centre + Normal * Out + Right * (Wide * (2 * Part + 1) - Across);
+				Face(Mesh, Foot + Rotation.RotateVector(Middle), Rotation.RotateVector(Right * (Wide - (Count > 1 ? 0.2f : 0.f))), FVector3f::UpVector * Half.Z, Rotation.RotateVector(Normal), Tone * (bEnd ? 0.5f : 0.62f),
+					Tone * (bEnd ? 0.84f : 1.f), [&](float U, float V) { return LabelAt(Cell, bEnd ? 0.02f + 0.05f * U : U, V); });
+			}
 		}
+		Face(Mesh, Foot + FVector3f(0.f, 0.f, Size.Z), Rotation.RotateVector(FVector3f(-Half.X, 0.f, 0.f)), Rotation.RotateVector(FVector3f(0.f, Half.Y, 0.f)), FVector3f::UpVector, Tone * 0.9f, Tone * 0.7f,
+			[&](float U, float V) { return LabelAt(Cell, 0.03f + 0.04f * U, 0.03f + 0.03f * V); });
 	}
 
-	/** A tin, a jar or a bottle turned about its foot: rings of (radius, height, 1 where the label is, shade). */
-	void Turned(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, TConstArrayView<FVector4f> Rings, int32 Cell, int32 Sides, float Turn, float Tone)
+	/** A paper bag: its sides drawn in to a folded top. */
+	void Bag(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, const FVector3f& Size, int32 Cell, float Turn, float Tone)
 	{
-		for (int32 Ring = 0; Ring + 1 < Rings.Num(); ++Ring)
+		const FQuat4f Rotation(FVector3f::UpVector, FMath::DegreesToRadians(Turn));
+		struct FRow { float X, Y, Z, V, Shade; };
+		const FRow Rows[] = { { 0.48f, 0.46f, 0.f, 1.f, 0.55f }, { 0.5f, 0.5f, 0.3f, 0.7f, 0.85f }, { 0.49f, 0.46f, 0.8f, 0.24f, 1.f }, { 0.47f, 0.12f, 1.f, 0.05f, 1.f } };
+		for (int32 Side = 0; Side < 4; ++Side)
 		{
-			const FVector4f& A = Rings[Ring];
-			const FVector4f& B = Rings[Ring + 1];
-			const bool bLabel = A.Z > 0.5f && B.Z > 0.5f;
-			const FVector2f Lean = FVector2f(B.Y - A.Y, A.X - B.X).GetSafeNormal();
-			int32 Before[2] = { INDEX_NONE, INDEX_NONE };
-			for (int32 Side = 0; Side <= Sides; ++Side)
+			const FQuat4f Quarter(FVector3f::UpVector, HALF_PI * Side);
+			const bool bEnd = Side == 1 || Side == 3;
+			for (int32 Row = 0; Row < 3; ++Row)
 			{
-				const float Angle = 2.f * PI * Side / Sides + Turn;
-				const FVector3f Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
-				const FVector3f Normal = (Out * Lean.X + FVector3f::UpVector * Lean.Y).GetSafeNormal();
-				const float U = FMath::Frac(static_cast<float>(Side) / Sides * 2.f);
-				const float Wrap = Side % (Sides / 2) == 0 && Side > 0 ? 1.f : U;
-				const int32 Here[2] = { Mesh.AddVertex(Foot + Out * A.X + FVector3f(0.f, 0.f, A.Y), Normal, Shade(Tone * A.W), bLabel ? LabelAt(Cell, Wrap, 0.95f) : LabelAt(Cell, 0.05f, 0.04f)),
-					Mesh.AddVertex(Foot + Out * B.X + FVector3f(0.f, 0.f, B.Y), Normal, Shade(Tone * B.W), bLabel ? LabelAt(Cell, Wrap, 0.05f) : LabelAt(Cell, 0.05f, 0.04f)) };
-				if (Before[0] != INDEX_NONE)
+				int32 Corners[4];
+				FVector3f Points[4];
+				for (int32 Corner = 0; Corner < 4; ++Corner)
 				{
-					Mesh.AddQuad(0, Before[0], Here[0], Here[1], Before[1], Normal);
+					const FRow& At = Rows[Row + (Corner >= 2 ? 1 : 0)];
+					const float Out = bEnd ? At.X * Size.X : At.Y * Size.Y;
+					const float Across = bEnd ? At.Y * Size.Y : At.X * Size.X;
+					Points[Corner] = Rotation.RotateVector(Quarter.RotateVector(FVector3f((Corner == 1 || Corner == 2 ? -1.f : 1.f) * Across, -Out, 0.f))) + FVector3f(0.f, 0.f, At.Z * Size.Z);
 				}
-				Before[0] = Here[0];
-				Before[1] = Here[1];
-				if (bLabel && Side > 0 && Side < Sides && Side % (Sides / 2) == 0)
+				const FVector3f Facing = Rotation.RotateVector(Quarter.RotateVector(FVector3f(0.f, -1.f, 0.f)));
+				FVector3f Normal = FVector3f::CrossProduct(Points[1] - Points[0], Points[2] - Points[0]).GetSafeNormal();
+				Normal = FVector3f::DotProduct(Normal, Facing) < 0.f ? -Normal : Normal;
+				for (int32 Corner = 0; Corner < 4; ++Corner)
 				{
-					// The label starts again half way round.
-					Before[0] = Mesh.AddVertex(Foot + Out * A.X + FVector3f(0.f, 0.f, A.Y), Normal, Shade(Tone * A.W), LabelAt(Cell, 0.f, 0.95f));
-					Before[1] = Mesh.AddVertex(Foot + Out * B.X + FVector3f(0.f, 0.f, B.Y), Normal, Shade(Tone * B.W), LabelAt(Cell, 0.f, 0.05f));
+					const FRow& At = Rows[Row + (Corner >= 2 ? 1 : 0)];
+					const float U = Corner == 1 || Corner == 2 ? 1.f : 0.f;
+					Corners[Corner] = Mesh.AddVertex(Foot + Points[Corner], Normal, Shade(Tone * At.Shade * (bEnd ? 0.8f : 1.f)), LabelAt(Cell, bEnd ? 0.02f + 0.05f * U : U, At.V));
+					Mesh.SetTangent(Corners[Corner], (Points[1] - Points[0]).GetSafeNormal());
 				}
+				Mesh.AddQuad(0, Corners[0], Corners[1], Corners[2], Corners[3], Normal);
 			}
 		}
-		const FVector4f& Top = Rings.Last();
-		if (Top.X > 0.4f)
+		Face(Mesh, Foot + FVector3f(0.f, 0.f, Size.Z), Rotation.RotateVector(FVector3f(-Size.X * 0.47f, 0.f, 0.f)), Rotation.RotateVector(FVector3f(0.f, Size.Y * 0.12f, 0.f)), FVector3f::UpVector, Tone, Tone,
+			[&](float U, float V) { return LabelAt(Cell, 0.4f + 0.04f * U, 0.72f); });
+	}
+
+	/** A turned thing's ring: its radius, height, shade and what it is made of; Label over 0 to 1 is where the paper runs from this ring up to the next. */
+	struct FRing
+	{
+		float R = 1.f;
+		float Z = 0.f;
+		float Tone = 1.f;
+		EStuff Stuff = EStuff::Tinplate;
+		bool bLabel = false;
+		/** The bend at this ring is a corner, not a curve. */
+		bool bHard = false;
+	};
+
+	/** A tin, a jar or a bottle turned about its foot; the label goes round it twice, once to the front. */
+	void Turned(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, TConstArrayView<FRing> Rings, int32 Cell, int32 Sides, float Turn, float Tone)
+	{
+		auto Lean = [&Rings](int32 Ring) { return FVector2f(Rings[Ring + 1].Z - Rings[Ring].Z, Rings[Ring].R - Rings[Ring + 1].R).GetSafeNormal(); };
+		for (int32 Ring = 0; Ring + 1 < Rings.Num(); ++Ring)
 		{
-			const int32 Hub = Mesh.AddVertex(Foot + FVector3f(0.f, 0.f, Top.Y), FVector3f::UpVector, Shade(Tone * Top.W), LabelAt(Cell, 0.05f, 0.04f));
+			const FVector2f Own = Lean(Ring);
+			const FVector2f Slopes[2] = { Ring > 0 && !Rings[Ring].bHard ? (Own + Lean(Ring - 1)).GetSafeNormal() : Own,
+				Ring + 2 < Rings.Num() && !Rings[Ring + 1].bHard ? (Own + Lean(Ring + 1)).GetSafeNormal() : Own };
+			const bool bLabel = Rings[Ring].bLabel;
+			for (int32 Side = 0; Side < Sides; ++Side)
+			{
+				int32 Corners[4];
+				FVector3f Facing = FVector3f::ZeroVector;
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					const int32 End = Corner >= 2 ? 1 : 0;
+					const int32 Step = Side + (Corner == 1 || Corner == 2 ? 1 : 0);
+					const float Angle = 2.f * PI * Step / Sides + Turn;
+					const FVector3f Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+					const FVector3f Normal = (Out * Slopes[End].X + FVector3f::UpVector * Slopes[End].Y).GetSafeNormal();
+					const FRing& At = Rings[Ring + End];
+					// Half round is one label; its middle to the front and to the back. Mirrored: see Pack.
+					const float U = static_cast<float>(Step - (Side >= Sides / 2 ? Sides / 2 : 0)) / (Sides / 2);
+					Corners[Corner] = Mesh.AddVertex(Foot + Out * At.R + FVector3f(0.f, 0.f, At.Z), Normal, Shade(Tone * At.Tone), bLabel ? LabelAt(Cell, 1.f - U, 1.f - End) : StuffAt(Rings[Ring].Stuff, 0.5f, 0.5f));
+					Mesh.SetTangent(Corners[Corner], FVector3f(Out.Y, -Out.X, 0.f));
+					Facing += Normal;
+				}
+				Mesh.AddQuad(0, Corners[0], Corners[1], Corners[2], Corners[3], Facing);
+			}
+		}
+		const FRing& Top = Rings.Last();
+		if (Top.R > 0.4f)
+		{
+			const int32 Hub = Mesh.AddVertex(Foot + FVector3f(0.f, 0.f, Top.Z), FVector3f::UpVector, Shade(Tone * Top.Tone * 0.9f), StuffAt(Top.Stuff));
 			int32 Rim = INDEX_NONE;
 			for (int32 Side = 0; Side <= Sides; ++Side)
 			{
-				const float Angle = 2.f * PI * Side / Sides;
-				const int32 Next = Mesh.AddVertex(Foot + FVector3f(FMath::Cos(Angle) * Top.X, FMath::Sin(Angle) * Top.X, Top.Y), FVector3f::UpVector, Shade(Tone * Top.W), LabelAt(Cell, 0.05f, 0.04f));
+				const float Angle = 2.f * PI * Side / Sides + Turn;
+				const int32 Next = Mesh.AddVertex(Foot + FVector3f(FMath::Cos(Angle) * Top.R, FMath::Sin(Angle) * Top.R, Top.Z), FVector3f::UpVector, Shade(Tone * Top.Tone), StuffAt(Top.Stuff));
 				if (Rim != INDEX_NONE)
 				{
 					Mesh.AddTriangle(0, Hub, Rim, Next, FVector3f::UpVector);
@@ -369,29 +419,221 @@ namespace IronveilMapFittingsDetail
 		}
 	}
 
-	void Tin(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, float Radius, float Height, int32 Cell, int32 Sides, float Turn, float Tone)
+	/** One of a product, its foot at Foot and its label to -Y. */
+	void Sell(FIronveilMeshBuilder& Mesh, int32 Cell, const FVector3f& Foot, bool bNear, float Turn, float Tone)
 	{
-		const FVector4f Rings[] = { FVector4f(Radius, 0.f, 1.f, 0.6f), FVector4f(Radius, Height - 0.8f, 1.f, 1.f), FVector4f(Radius * 1.03f, Height - 0.8f, 0.f, 0.9f), FVector4f(Radius * 1.03f, Height, 0.f, 1.f) };
-		Turned(Mesh, Foot, Rings, Cell, Sides, Turn, Tone);
+		const FProduct& Of = Products[Cell];
+		const float R = Of.Wide * 0.5f;
+		const float H = Of.Tall;
+		// A label's middle falls a quarter round from where its half begins.
+		const float Round = Turn * 0.35f;
+		const int32 Sides = bNear ? 16 : 8;
+		switch (Of.Form)
+		{
+		case EForm::Tin:
+		{
+			if (bNear)
+			{
+				const FRing Rings[] = { { R * 1.02f, 0.f, 0.5f, Of.Body, false, true }, { R * 1.02f, 0.45f, 0.55f, Of.Body, false, true }, { R, 0.5f, 0.62f, Of.Body, true, true }, { R, H - 0.5f, 1.f, Of.Body, false, true },
+					{ R * 1.02f, H - 0.45f, 0.9f, Of.Cap, false, true }, { R * 1.02f, H, 1.f, Of.Cap, false, true }, { R * 0.94f, H, 1.f, Of.Cap, false, true }, { R * 0.92f, H - 0.35f, 0.8f, Of.Cap, false, true } };
+				Turned(Mesh, Foot, Rings, Cell, Sides, Round, Tone);
+				return;
+			}
+			const FRing Rings[] = { { R, 0.f, 0.6f, Of.Body, true, true }, { R, H, 1.f, Of.Cap, false, true } };
+			Turned(Mesh, Foot, Rings, Cell, Sides, Round, Tone);
+			return;
+		}
+		case EForm::Jar:
+		{
+			if (bNear)
+			{
+				const FRing Rings[] = { { R * 0.9f, 0.f, 0.5f, Of.Body, false, true }, { R, H * 0.07f, 0.6f, Of.Body, false, false }, { R, H * 0.18f, 0.75f, Of.Body, true, true }, { R, H * 0.64f, 1.f, Of.Body, false, true },
+					{ R * 0.97f, H * 0.74f, 0.9f, Of.Body, false, false }, { R * 0.84f, H * 0.82f, 0.8f, Of.Body, false, false }, { R * 0.9f, H * 0.83f, 0.7f, Of.Cap, false, true }, { R * 0.9f, H * 0.98f, 1.f, Of.Cap, false, true },
+					{ R * 0.84f, H, 1.f, Of.Cap, false, true } };
+				Turned(Mesh, Foot, Rings, Cell, Sides, Round, Tone);
+				return;
+			}
+			const FRing Rings[] = { { R, 0.f, 0.55f, Of.Body, false, true }, { R, H * 0.18f, 0.75f, Of.Body, true, true }, { R, H * 0.64f, 1.f, Of.Body, false, true }, { R * 0.88f, H * 0.83f, 0.8f, Of.Cap, false, true },
+				{ R * 0.88f, H, 1.f, Of.Cap, false, true } };
+			Turned(Mesh, Foot, Rings, Cell, Sides, Round, Tone);
+			return;
+		}
+		case EForm::Bottle:
+		{
+			if (bNear)
+			{
+				const FRing Rings[] = { { R * 0.88f, 0.f, 0.4f, Of.Body, false, true }, { R, H * 0.04f, 0.5f, Of.Body, false, false }, { R, H * 0.15f, 0.7f, Of.Body, true, true }, { R, H * 0.49f, 1.f, Of.Body, false, true },
+					{ R * 0.98f, H * 0.56f, 0.95f, Of.Body, false, false }, { R * 0.82f, H * 0.65f, 1.f, Of.Body, false, false }, { R * 0.5f, H * 0.75f, 1.f, Of.Body, false, false }, { R * 0.38f, H * 0.84f, 0.95f, Of.Body, false, true },
+					{ R * 0.42f, H * 0.84f, 0.8f, Of.Cap, false, true }, { R * 0.4f, H * 0.985f, 1.f, Of.Cap, false, true }, { R * 0.33f, H, 1.f, Of.Cap, false, true } };
+				Turned(Mesh, Foot, Rings, Cell, Sides, Round, Tone);
+				return;
+			}
+			const FRing Rings[] = { { R, 0.f, 0.5f, Of.Body, false, true }, { R, H * 0.15f, 0.7f, Of.Body, true, true }, { R, H * 0.49f, 1.f, Of.Body, false, true }, { R * 0.92f, H * 0.6f, 0.95f, Of.Body, false, false },
+				{ R * 0.4f, H * 0.78f, 1.f, Of.Body, false, false }, { R * 0.4f, H * 0.84f, 0.95f, Of.Cap, false, true }, { R * 0.4f, H, 1.f, Of.Cap, false, true } };
+			Turned(Mesh, Foot, Rings, Cell, 6, Round, Tone);
+			return;
+		}
+		case EForm::Bag:
+			if (bNear)
+			{
+				Bag(Mesh, Foot, FVector3f(Of.Wide, Of.Deep, H), Cell, Turn * 5.f, Tone);
+				return;
+			}
+			Pack(Mesh, Foot, FVector3f(Of.Wide, Of.Deep, H), Cell, Turn * 5.f, Tone);
+			return;
+		default:
+			Pack(Mesh, Foot, FVector3f(Of.Wide, Of.Deep, H), Cell, Turn * 3.f, Tone);
+		}
 	}
 
-	void Bottle(FIronveilMeshBuilder& Mesh, const FVector3f& Foot, float Radius, float Height, int32 Cell, int32 Sides, float Turn, float Tone)
+	/** A plain board of the shelving or a crate, its grain along its longest side. */
+	void PlainBoard(FIronveilMeshBuilder& Mesh, const FVector3f& Center, const FVector3f& Half, float Tone, EStuff Stuff = EStuff::CrateWood)
 	{
-		const FVector4f Rings[] = { FVector4f(Radius * 0.94f, 0.f, 0.f, 0.35f), FVector4f(Radius, Height * 0.12f, 1.f, 0.7f), FVector4f(Radius, Height * 0.5f, 1.f, 1.f), FVector4f(Radius * 0.98f, Height * 0.6f, 0.f, 0.5f),
-			FVector4f(Radius * 0.36f, Height * 0.8f, 0.f, 0.5f), FVector4f(Radius * 0.34f, Height * 0.93f, 0.f, 0.5f), FVector4f(Radius * 0.42f, Height * 0.93f, 0.f, 1.f), FVector4f(Radius * 0.42f, Height, 0.f, 1.f) };
-		Turned(Mesh, Foot, Rings, Cell, Sides, Turn, Tone);
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			for (const float Sign : { -1.f, 1.f })
+			{
+				FVector3f Normal = FVector3f::ZeroVector;
+				Normal[Axis] = Sign;
+				const int32 One = (Axis + 1) % 3;
+				const int32 Two = (Axis + 2) % 3;
+				const int32 Long = Half[One] > Half[Two] ? One : Two;
+				const int32 Short = Long == One ? Two : One;
+				FVector3f Right = FVector3f::ZeroVector;
+				FVector3f Up = FVector3f::ZeroVector;
+				Right[Long] = Half[Long];
+				Up[Short] = Half[Short];
+				const float Lit = Tone * (Axis == 2 ? (Sign > 0.f ? 1.f : 0.5f) : 0.85f);
+				Face(Mesh, Center + Normal * Half, Right, Up, Normal, Lit, Lit, [Stuff](float U, float V) { return StuffAt(Stuff, U, V); });
+			}
+		}
 	}
 
-	void PlainBoard(FIronveilMeshBuilder& Mesh, const FVector3f& Center, const FVector3f& Half, float Tone)
+	/** Skins of the sheet's fourteenth and fifteenth cells. */
+	enum class ESkin : uint8 { Apple, Orange, Potato, Leaf };
+
+	/** A fruit or a root: a ball a little out of round, drawn in at its stalk, its skin wrapped round it. */
+	void Fruit(FIronveilMeshBuilder& Mesh, const FVector3f& Center, float Radius, ESkin Skin, const FQuat4f& Turn, bool bNear, float Tone)
 	{
-		Mesh.AddBox(1, Center, Half, FQuat4f::Identity, Shade(Tone));
+		const int32 Around = bNear ? 9 : 5;
+		const int32 Rows = bNear ? 6 : 3;
+		const FVector3f Stretch = Skin == ESkin::Potato ? FVector3f(1.35f, 0.92f, 0.84f) : (Skin == ESkin::Apple ? FVector3f(1.f, 1.f, 0.9f) : FVector3f(1.f, 1.f, 0.96f));
+		const int32 Which = static_cast<int32>(Skin);
+		TArray<int32> Grid;
+		TArray<FVector3f> Points;
+		for (int32 Row = 0; Row <= Rows; ++Row)
+		{
+			const float Down = PI * Row / Rows;
+			for (int32 Step = 0; Step <= Around; ++Step)
+			{
+				const float Angle = 2.f * PI * Step / Around;
+				FVector3f Way(FMath::Sin(Down) * FMath::Cos(Angle), FMath::Sin(Down) * FMath::Sin(Angle), FMath::Cos(Down));
+				FVector3f Point = Way * Stretch * Radius;
+				Point.Z -= Skin == ESkin::Apple ? Radius * 0.24f * FMath::Exp(-FMath::Square(Down / 0.42f)) : 0.f;
+				Way = Turn.RotateVector((Way / Stretch).GetSafeNormal());
+				Point = Turn.RotateVector(Point);
+				// Darker toward its underside, where its neighbours stand round it.
+				const float Lit = Tone * FMath::Lerp(0.42f, 1.f, FMath::SmoothStep(-0.7f, 0.5f, Point.Z / Radius));
+				Points.Add(Point);
+				Grid.Add(Mesh.AddVertex(Center + Point, Way, Shade(Lit), LabelAt(SkinCell + Which / 2, (Which % 2 + FMath::Lerp(0.04f, 0.96f, static_cast<float>(Step) / Around)) * 0.5f, FMath::Lerp(0.03f, 0.97f, static_cast<float>(Row) / Rows))));
+			}
+		}
+		for (int32 Row = 0; Row < Rows; ++Row)
+		{
+			for (int32 Step = 0; Step < Around; ++Step)
+			{
+				const int32 A = Row * (Around + 1) + Step;
+				const int32 B = A + Around + 1;
+				const FVector3f Facing = Points[A] + Points[B + 1];
+				if (Row > 0)
+				{
+					Mesh.AddTriangle(0, Grid[A], Grid[A + 1], Grid[B + 1], Facing);
+				}
+				if (Row + 1 < Rows)
+				{
+					Mesh.AddTriangle(0, Grid[A], Grid[B + 1], Grid[B], Facing);
+				}
+			}
+		}
 	}
 
-	/** One 120 cm bay: Kind 0 a stand of tins and packs in steps, 1 shelves of bottles, jars and packs, 2 crates of fruit under a shelf. */
+	/** One shelf of goods from X0 to X1, its front row at Front, up to Gap tall: runs of one product each, tins and packets two high. */
+	void ShelfRow(FIronveilMeshBuilder& Mesh, FRandomStream& Random, EGoods Detail, float X0, float X1, float Front, float Z, float Gap, float BottleShare, int32 LeastRun)
+	{
+		static const int32 Glasses[] = { 8, 9, 10, 11, 12, 8 };
+		static const int32 Tins[] = { 0, 1, 2 };
+		static const int32 Packets[] = { 3, 4, 5, 6, 7 };
+		float X = X0;
+		int32 Last = INDEX_NONE;
+		while (X < X1 - 7.f)
+		{
+			// The same draws whatever the level, so nothing changes as a player nears.
+			const int32 Run = Random.RandRange(LeastRun, LeastRun + 3);
+			const float Sort = Random.FRand();
+			const int32 Pick = Random.RandRange(0, 59);
+			const float Spare = Random.FRand();
+			const float Stack = Random.FRand();
+			const bool bGlass = Sort < BottleShare;
+			const bool bTins = !bGlass && Sort < BottleShare + (1.f - BottleShare) * 0.5f;
+			int32 Cell = bGlass ? Glasses[Pick % UE_ARRAY_COUNT(Glasses)] : (bTins ? Tins[Pick % UE_ARRAY_COUNT(Tins)] : Packets[Pick % UE_ARRAY_COUNT(Packets)]);
+			if (Cell == Last)
+			{
+				Cell = bGlass ? (Cell == 12 ? 8 : Cell + 1) : (bTins ? (Cell + 1) % 3 : (Cell == 7 ? 3 : Cell + 1));
+			}
+			Last = Cell;
+			const FProduct& Of = Products[Cell];
+			const float Wide = Of.Wide + 0.7f;
+			const bool bTwoHigh = Of.Tall * 2.f < Gap - 2.f && Of.Form != EForm::Bag && Stack < 0.8f;
+			const int32 Fits = FMath::Min(Run, FMath::FloorToInt((X1 - X) / Wide));
+			float Tones[8];
+			float Turns[8];
+			bool bSold[8];
+			for (int32 Item = 0; Item < 8; ++Item)
+			{
+				Tones[Item] = Random.FRandRange(0.86f, 1.f);
+				Turns[Item] = Random.FRandRange(-1.f, 1.f);
+				bSold[Item] = Random.FRand() < 0.07f;
+			}
+			if (Fits > 0)
+			{
+				const float RunWide = Wide * Fits;
+				if (Detail == EGoods::Far)
+				{
+					Pack(Mesh, FVector3f(X + RunWide * 0.5f, Front + 6.f, Z), FVector3f(RunWide - 1.f, 16.f, (bTwoHigh ? 2.f : (Of.Form == EForm::Bottle ? 0.72f : 1.f)) * Of.Tall), Cell, 0.f, 0.86f, Fits, true);
+				}
+				else
+				{
+					// What stands behind the front row, as one darker block: only its top and the gaps show.
+					Pack(Mesh, FVector3f(X + RunWide * 0.5f, Front + 12.f, Z), FVector3f(RunWide - 1.f, 11.f, (bTwoHigh ? 2.f : (Of.Form == EForm::Bottle ? 0.5f : 0.96f)) * Of.Tall), Cell, 0.f, 0.5f, Fits, true);
+				}
+				for (int32 Item = 0; Item < Fits && Detail != EGoods::Far; ++Item)
+				{
+					const FVector3f Foot(X + Wide * (Item + 0.5f), Front + 1.2f * Turns[(Item + 3) % 8], Z);
+					const bool bLow = !bSold[Item] || bTwoHigh;
+					if (bLow)
+					{
+						Sell(Mesh, Cell, Foot, Detail == EGoods::Near, Turns[Item], Tones[Item]);
+					}
+					if (bTwoHigh && !bSold[Item])
+					{
+						Sell(Mesh, Cell, Foot + FVector3f(0.4f * Turns[(Item + 5) % 8], 0.3f, Of.Tall), Detail == EGoods::Near, Turns[(Item + 1) % 8], Tones[(Item + 1) % 8]);
+					}
+				}
+				X += RunWide;
+			}
+			else
+			{
+				X += 4.f;
+			}
+			X += 1.2f + 5.f * FMath::Max(Spare - 0.7f, 0.f);
+		}
+	}
+
+	/** One 120 cm bay: Kind 0 a stand of tins and packs in steps, 1 shelves of bottles and jars, 2 crates of fruit under a shelf of packets, 3 the crates alone. */
 	void BuildStock(FIronveilMeshBuilder& Mesh, int32 Kind, bool bNear)
 	{
+		const EGoods Detail = bNear ? EGoods::Near : EGoods::Middle;
 		FRandomStream Random(400 + Kind);
-		const int32 Sides = bNear ? 10 : 6;
 		if (Kind == 0)
 		{
 			for (int32 Step = 0; Step < 3; ++Step)
@@ -400,35 +642,9 @@ namespace IronveilMapFittingsDetail
 				const float Z = Step * 15.f;
 				if (Step > 0)
 				{
-					PlainBoard(Mesh, FVector3f(0.f, Y, Z * 0.5f), FVector3f(58.f, 7.f, Z * 0.5f), 0.8f);
+					PlainBoard(Mesh, FVector3f(0.f, Y + 1.f, Z * 0.5f), FVector3f(58.f, 7.5f, Z * 0.5f), 0.8f);
 				}
-				float X = -54.f;
-				while (X < 50.f)
-				{
-					const int32 Cell = Random.RandRange(0, 15);
-					const int32 Row = Random.RandRange(2, 4);
-					const bool bTins = Random.FRand() < 0.55f;
-					const float Wide = bTins ? 8.6f : Random.FRandRange(9.f, 15.f);
-					const float Tall = bTins ? 11.f : Random.FRandRange(16.f, 25.f);
-					for (int32 Item = 0; Item < Row && X + Wide < 58.f; ++Item)
-					{
-						const float Tone = Random.FRandRange(0.85f, 1.f);
-						if (bTins)
-						{
-							Tin(Mesh, FVector3f(X + Wide * 0.5f, Y, Z), 4.f, Tall, Cell, Sides, Random.FRandRange(-0.6f, 0.6f), Tone);
-							if (Item + 1 < Row && Step == 2)
-							{
-								Tin(Mesh, FVector3f(X + Wide, Y + 0.5f, Z + Tall), 4.f, Tall, Cell, Sides, Random.FRandRange(-0.6f, 0.6f), Tone);
-							}
-						}
-						else
-						{
-							Pack(Mesh, FVector3f(X + Wide * 0.5f, Y, Z), FVector3f(Wide - 0.6f, 6.f, Tall), Cell, Random.FRandRange(-4.f, 4.f), Tone);
-						}
-						X += Wide;
-					}
-					X += 1.5f;
-				}
+				ShelfRow(Mesh, Random, Detail, -56.f, 56.f, Y - 2.f, Z, Step == 2 ? 30.f : 24.f, 0.12f, 3);
 			}
 			return;
 		}
@@ -440,158 +656,53 @@ namespace IronveilMapFittingsDetail
 			}
 			for (int32 Shelf = 0; Shelf < 3; ++Shelf)
 			{
-				const float Z = Shelf * 36.f;
-				PlainBoard(Mesh, FVector3f(0.f, 0.f, Z + 1.f), FVector3f(58.f, 16.f, 1.f), 0.85f);
-				float X = -55.f;
-				while (X < 50.f)
-				{
-					const int32 Cell = Random.RandRange(0, 15);
-					const int32 Row = Random.RandRange(2, 5);
-					const bool bBottles = Shelf == 1 ? Random.FRand() < 0.8f : Random.FRand() < 0.3f;
-					const float Wide = bBottles ? 7.8f : Random.FRandRange(10.f, 16.f);
-					const float Tall = bBottles ? 27.f : Random.FRandRange(15.f, 26.f);
-					for (int32 Item = 0; Item < Row && X + Wide < 58.f; ++Item)
-					{
-						for (int32 Behind = 0; Behind < 2; ++Behind)
-						{
-							// Every level draws the same numbers, seen or not, so the goods stay what they are as a player nears.
-							const bool bSold = Random.FRand() < 0.1f;
-							const float Tone = Random.FRandRange(0.8f, 1.f) * (Behind ? 0.7f : 1.f);
-							const float Turn = Random.FRandRange(-1.f, 1.f);
-							if (bSold || (Behind && !bNear))
-							{
-								continue;
-							}
-							const FVector3f Foot(X + Wide * 0.5f, -8.f + Behind * 11.f, Z + 2.f);
-							if (bBottles)
-							{
-								Bottle(Mesh, Foot, 3.5f, Tall, Cell, Sides, Turn * 0.4f, Tone);
-							}
-							else
-							{
-								Pack(Mesh, Foot, FVector3f(Wide - 0.7f, 6.f, Tall), Cell, Turn * 3.f, Tone);
-							}
-						}
-						X += Wide;
-					}
-					X += 1.f;
-				}
+				PlainBoard(Mesh, FVector3f(0.f, 0.f, Shelf * 36.f + 1.f), FVector3f(58.f, 16.f, 1.f), 0.9f);
+				ShelfRow(Mesh, Random, Detail, -56.f, 56.f, -9.f, Shelf * 36.f + 2.f, 33.f, Shelf == 1 ? 0.9f : 0.6f, 3);
 			}
 			return;
 		}
-		// Slatted crates, tilted to the glass, heaped with fruit.
+		// Slatted crates heaped with fruit and roots, set a little askew.
 		for (int32 Crate = 0; Crate < 3; ++Crate)
 		{
 			const float X = -39.f + Crate * 39.f;
 			for (const float Side : { -1.f, 1.f })
 			{
-				for (const float Z : { 5.f, 12.f })
+				for (const float Z : { 4.f, 9.4f })
 				{
-					PlainBoard(Mesh, FVector3f(X, Side * 16.f, Z), FVector3f(18.f, 0.7f, 2.8f), 0.9f);
+					PlainBoard(Mesh, FVector3f(X, Side * 16.f, Z), FVector3f(18.f, 0.6f, 2.3f), 0.95f);
 				}
-				PlainBoard(Mesh, FVector3f(X + Side * 17.5f, 0.f, 8.f), FVector3f(0.8f, 16.f, 7.f), 0.8f);
+				PlainBoard(Mesh, FVector3f(X + Side * 17.6f, 0.f, 6.6f), FVector3f(0.7f, 15.6f, 5.6f), 0.85f);
+				for (const float End : { -1.f, 1.f })
+				{
+					PlainBoard(Mesh, FVector3f(X + Side * 16.f, End * 14.4f, 7.f), FVector3f(1.1f, 1.1f, 7.f), 0.9f);
+				}
 			}
-			const FLinearColor Fruits[] = { FLinearColor(0.42f, 0.05f, 0.03f), FLinearColor(0.6f, 0.25f, 0.03f), FLinearColor(0.16f, 0.3f, 0.05f) };
-			const FLinearColor Fruit = Fruits[Crate];
-			const int32 Columns = bNear ? 5 : 3;
-			for (int32 Column = 0; Column < Columns; ++Column)
+			PlainBoard(Mesh, FVector3f(X, 0.f, 7.f), FVector3f(17.f, 15.f, 0.5f), 0.3f);
+			const ESkin Skin = Crate == 0 ? ESkin::Apple : (Crate == 1 ? ESkin::Orange : ESkin::Potato);
+			const float Radius = Crate == 1 ? 3.9f : 3.7f;
+			constexpr int32 Columns = 5;
+			for (int32 Row = 0; Row < 4; ++Row)
 			{
-				for (int32 Row = 0; Row < Columns - 1; ++Row)
+				for (int32 Column = 0; Column < Columns - Row % 2; ++Column)
 				{
-					const FVector3f Center(X - 14.f + 28.f * Column / (Columns - 1), -12.f + 24.f * Row / (Columns - 2), 13.f + 3.f * Random.FRand() + 2.5f * (Column % 2));
-					const float Tone = Random.FRandRange(0.75f, 1.1f);
-					Mesh.AddBlob(2, Center, FVector3f(4.f), 1, 0.05f, Random.RandRange(0, 900), [&](const FVector3f& Direction) { return Fruit * Tone * (0.55f + 0.45f * FMath::Max(Direction.Z, 0.f)); });
+					const FVector3f Center(X - 13.6f + 6.8f * Column + 3.4f * (Row % 2) + Random.FRandRange(-0.6f, 0.6f), -11.4f + 7.4f * Row + Random.FRandRange(-0.5f, 0.5f), 11.f + Random.FRandRange(-0.6f, 1.6f));
+					const FQuat4f Turn(FRotator3f(Random.FRandRange(-40.f, 40.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-40.f, 40.f)));
+					Fruit(Mesh, Center, Radius * Random.FRandRange(0.9f, 1.06f), Skin, Turn, bNear, Random.FRandRange(0.82f, 1.f));
 				}
+			}
+			for (int32 Extra = 0; Extra < 5; ++Extra)
+			{
+				const FVector3f Center(X + Random.FRandRange(-9.f, 9.f), Random.FRandRange(-8.f, 8.f), 16.6f + Random.FRandRange(-0.6f, 0.8f));
+				const FQuat4f Turn(FRotator3f(Random.FRandRange(-60.f, 60.f), Random.FRandRange(0.f, 360.f), Random.FRandRange(-60.f, 60.f)));
+				Fruit(Mesh, Center, Radius * Random.FRandRange(0.9f, 1.04f), Skin, Turn, bNear, Random.FRandRange(0.9f, 1.f));
 			}
 		}
-		PlainBoard(Mesh, FVector3f(0.f, 14.f, 46.f), FVector3f(58.f, 8.f, 1.f), 0.85f);
-		// Its own numbers: how much fruit was drawn above differs from level to level.
-		FRandomStream Packs(440);
-		for (int32 Item = 0; Item < 9; ++Item)
+		if (Kind == FruitCrates)
 		{
-			const float Tall = 17.f + 6.f * Packs.FRand();
-			const int32 Cell = Packs.RandRange(0, 15);
-			const float Turn = Packs.FRandRange(-5.f, 5.f);
-			const float Tone = Packs.FRandRange(0.8f, 1.f);
-			Pack(Mesh, FVector3f(-50.f + Item * 12.5f, 13.f, 47.f), FVector3f(11.f, 6.f, Tall), Cell, Turn, Tone);
+			return;
 		}
-	}
-
-	/** How finely shelf goods are modelled: each thing turned and labelled, each thing plainly, or each run of them one block. */
-	enum class EGoods : uint8
-	{
-		Near,
-		Middle,
-		Far,
-	};
-
-	/** One shelf of goods from X0 to X1, its front row at Front, up to Gap tall: runs of tins two high, bottles, jars and packs. */
-	void ShelfRow(FIronveilMeshBuilder& Mesh, FRandomStream& Random, EGoods Detail, float X0, float X1, float Front, float Z, float Gap, float BottleShare, int32 LeastRun)
-	{
-		const int32 Sides = Detail == EGoods::Near ? 8 : 6;
-		float X = X0;
-		while (X < X1 - 7.f)
-		{
-			// The same draws whatever the level, so nothing changes as a player nears.
-			const int32 Cell = Random.RandRange(0, 15);
-			const int32 Run = Random.RandRange(LeastRun, LeastRun + 3);
-			const float Sort = Random.FRand();
-			const float WideDraw = Random.FRand();
-			const float TallDraw = Random.FRand();
-			const bool bBottles = Sort < BottleShare;
-			const bool bTins = !bBottles && Sort < BottleShare + (1.f - BottleShare) * 0.45f;
-			const float Wide = bBottles ? 8.f : (bTins ? 8.6f : 9.f + 8.f * WideDraw);
-			const float Tall = bBottles ? FMath::Min(24.f + 6.f * TallDraw, Gap - 3.f) : (bTins ? 11.f : FMath::Min(14.f + 14.f * TallDraw, Gap - 3.f));
-			const bool bTwoHigh = bTins && Gap > 25.f && WideDraw < 0.75f;
-			const int32 Fits = FMath::Min(Run, FMath::FloorToInt((X1 - X) / Wide));
-			float Tones[8];
-			float Turns[8];
-			bool bSold[8];
-			for (int32 Item = 0; Item < 8; ++Item)
-			{
-				Tones[Item] = Random.FRandRange(0.8f, 1.f);
-				Turns[Item] = Random.FRandRange(-1.f, 1.f);
-				bSold[Item] = Random.FRand() < 0.07f;
-			}
-			if (Fits > 0)
-			{
-				const float RunWide = Wide * Fits;
-				// What stands behind the front row, as one darker block: only its top and the gaps show.
-				if (Detail != EGoods::Far)
-				{
-					Pack(Mesh, FVector3f(X + RunWide * 0.5f, Front + 12.f, Z), FVector3f(RunWide - 1.f, 12.f, (bTwoHigh ? 2.f : (bBottles ? 0.62f : 0.96f)) * Tall), Cell, 0.f, 0.55f);
-				}
-				else
-				{
-					Pack(Mesh, FVector3f(X + RunWide * 0.5f, Front + 6.f, Z), FVector3f(RunWide - 1.f, 16.f, (bTwoHigh ? 2.f : (bBottles ? 0.72f : 1.f)) * Tall), Cell, 0.f, 0.86f);
-				}
-				for (int32 Item = 0; Item < Fits && Detail != EGoods::Far; ++Item)
-				{
-					const FVector3f Foot(X + Wide * (Item + 0.5f), Front + 1.5f * Turns[(Item + 3) % 8], Z);
-					if (bBottles)
-					{
-						if (!bSold[Item])
-						{
-							Bottle(Mesh, Foot, 3.5f, Tall, Cell, Sides, Turns[Item] * 0.4f, Tones[Item]);
-						}
-					}
-					else if (bTins)
-					{
-						Tin(Mesh, Foot, 4.f, Tall, Cell, Sides, Turns[Item] * 0.6f, Tones[Item]);
-						if (bTwoHigh && !bSold[Item])
-						{
-							Tin(Mesh, Foot + FVector3f(0.4f * Turns[Item], 0.4f, Tall), 4.f, Tall, Cell, Sides, Turns[(Item + 1) % 8] * 0.6f, Tones[(Item + 1) % 8]);
-						}
-					}
-					else if (!bSold[Item])
-					{
-						Pack(Mesh, Foot, FVector3f(Wide - 0.7f, 7.f, Tall), Cell, Turns[Item] * 3.f, Tones[Item]);
-					}
-				}
-				X += RunWide;
-			}
-			X += 1.2f + 5.f * FMath::Max(TallDraw - 0.7f, 0.f);
-		}
+		PlainBoard(Mesh, FVector3f(0.f, 14.f, 46.f), FVector3f(58.f, 8.f, 1.f), 0.9f);
+		ShelfRow(Mesh, Random, Detail, -56.f, 56.f, 10.f, 47.f, 24.f, 0.f, 3);
 	}
 
 	/** The goods on a gondola's four shelves (Tools/BuildFurniture.py), or on a drinks cooler's three. */
@@ -602,14 +713,118 @@ namespace IronveilMapFittingsDetail
 		{
 			for (const float Z : { 21.8f, 66.8f, 111.8f })
 			{
-				ShelfRow(Mesh, Random, Detail, -34.f, 34.f, -19.f, Z, 42.f, 0.85f, 2);
+				ShelfRow(Mesh, Random, Detail, -34.f, 34.f, -19.f, Z, 42.f, 1.f, 3);
 			}
 			return;
 		}
 		constexpr float Tops[] = { 14.4f, 51.f, 86.f, 119.f };
 		for (int32 Shelf = 0; Shelf < 4; ++Shelf)
 		{
-			ShelfRow(Mesh, Random, Detail, -57.f, 57.f, Shelf == 0 ? -14.f : -8.f, Tops[Shelf], 33.f, Shelf == 3 ? 0.5f : (Shelf == 0 ? 0.15f : 0.3f), 2);
+			ShelfRow(Mesh, Random, Detail, -57.f, 57.f, Shelf == 0 ? -14.f : -8.f, Tops[Shelf], 33.f, Shelf == 3 ? 0.55f : (Shelf == 0 ? 0.1f : 0.35f), 3);
+		}
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Curtains.
+
+	constexpr float CurtainWide = 33.f;
+	constexpr float CurtainFall = 196.f;
+
+	/** The cloths a home's curtains are cut from, by the look its building names. */
+	struct FCurtainCloth
+	{
+		EMapSurface Look = EMapSurface::PlasterCream;
+		FLinearColor Dye = FLinearColor::White;
+	};
+	const FCurtainCloth CurtainCloths[] = {
+		{ EMapSurface::PlasterCream, FLinearColor(0.52f, 0.47f, 0.37f) },
+		{ EMapSurface::CanvasRed, FLinearColor(0.27f, 0.075f, 0.05f) },
+		{ EMapSurface::CanvasBlue, FLinearColor(0.085f, 0.13f, 0.2f) },
+		{ EMapSurface::CanvasYellow, FLinearColor(0.46f, 0.31f, 0.12f) },
+	};
+	/** Held back by a band, or hanging free. */
+	constexpr int32 CurtainCuts = 2;
+	UStaticMesh* CurtainMeshes[UE_ARRAY_COUNT(CurtainCloths)][CurtainCuts] = {};
+
+	/**
+	 * A curtain gathered at a window's left-hand side, its rail at Z = 0 and its middle at X = 0: pinched pleats at the
+	 * head, folds that widen and wander as they fall, and in one cut drawn to the jamb by a band at two thirds of its height.
+	 */
+	void BuildCurtain(FIronveilMeshBuilder& Mesh, const FLinearColor& Dye, int32 Cut, bool bNear)
+	{
+		const int32 Columns = bNear ? 34 : 12;
+		const int32 Rows = bNear ? 16 : 5;
+		constexpr float Tie = 0.62f;
+		auto Point = [Cut](float S, float T)
+		{
+			const float ToTie = FMath::Abs(T - Tie);
+			const float Held = Cut == 0 ? FMath::Exp(-FMath::Square(ToTie / (T < Tie ? 0.2f : 0.13f))) : 0.f;
+			const float Wide = FMath::Lerp(CurtainWide * (Cut == 0 ? 1.f : 0.9f + 0.16f * T), 11.f, Held);
+			const float Middle = Cut == 0 ? -FMath::SmoothStep(0.f, Tie, T) * 10.f + FMath::Max(T - Tie, 0.f) * 8.f : 1.4f * FMath::Sin(T * 2.6f);
+			// Five folds, none the same width; they drift as they fall and run together at the band.
+			const float Bent = S + 0.028f * FMath::Sin(S * 9.f + 1.f) + 0.022f * FMath::Sin(T * 3.4f + S * 5.f);
+			const float Phase = 2.f * PI * 5.f * Bent;
+			const float Deep = FMath::Lerp(FMath::Lerp(1.6f, 4.4f, FMath::Pow(T, 0.6f)), 2.4f, Held) * (0.78f + 0.22f * FMath::Sin(S * 14.f + 2.f));
+			const float Fold = FMath::Sin(Phase) + 0.28f * FMath::Sin(2.f * Phase + 0.7f + T);
+			const float Hem = T > 0.99f ? 1.4f * FMath::Sin(S * 11.f + 1.f) : 0.f;
+			return FVector3f(Middle + (S - 0.5f) * Wide + 1.1f * FMath::Cos(Phase) * T, Deep * Fold + 0.8f * FMath::Sin(T * 5.f + S * 3.f) * T, -CurtainFall * T + Hem);
+		};
+		TArray<int32> Grid;
+		for (int32 Row = 0; Row <= Rows; ++Row)
+		{
+			const float T = static_cast<float>(Row) / Rows;
+			for (int32 Column = 0; Column <= Columns; ++Column)
+			{
+				const float S = static_cast<float>(Column) / Columns;
+				constexpr float Step = 0.006f;
+				const FVector3f Here = Point(S, T);
+				const FVector3f Across = Point(S + Step, T) - Point(S - Step, T);
+				const FVector3f Down = Point(S, FMath::Min(T + Step, 0.989f)) - Point(S, FMath::Min(T, 0.989f) - Step);
+				const FVector3f Normal = FVector3f::CrossProduct(Down, Across).GetSafeNormal(UE_SMALL_NUMBER, FVector3f(0.f, -1.f, 0.f));
+				// Darker in the hollows, seen from either side, and up under the rail.
+				const float Hollow = FMath::Clamp(0.5f - Here.Y / 9.f, 0.f, 1.f);
+				const float Lit = FMath::Lerp(0.5f, 1.f, FMath::Pow(Hollow, 0.8f)) * FMath::Lerp(0.8f, 1.f, FMath::SmoothStep(0.f, 0.12f, T));
+				// The cloth is two and a half times as wide as it hangs.
+				const int32 Vertex = Mesh.AddVertex(Here, FVector3f::DotProduct(Normal, FVector3f(0.f, -1.f, 0.f)) < 0.f ? -Normal : Normal, Dye * Lit, FVector2f(S * CurtainWide * 2.5f, CurtainFall * T) / 25.f);
+				Mesh.SetTangent(Vertex, Across.GetSafeNormal());
+				Grid.Add(Vertex);
+			}
+		}
+		for (int32 Row = 0; Row < Rows; ++Row)
+		{
+			for (int32 Column = 0; Column < Columns; ++Column)
+			{
+				const int32 A = Row * (Columns + 1) + Column;
+				const int32 B = A + Columns + 1;
+				Mesh.AddQuad(0, Grid[A], Grid[A + 1], Grid[B + 1], Grid[B], Mesh.GetVertices()[Grid[A]].Normal + Mesh.GetVertices()[Grid[B + 1]].Normal);
+			}
+		}
+		if (Cut == 0)
+		{
+			// The band, tied off to the jamb.
+			const FVector3f At = (Point(0.f, Tie) + Point(1.f, Tie)) * 0.5f;
+			constexpr int32 Sides = 12;
+			for (int32 Side = 0; Side < Sides; ++Side)
+			{
+				int32 Corners[4];
+				FVector3f Facing = FVector3f::ZeroVector;
+				for (int32 Corner = 0; Corner < 4; ++Corner)
+				{
+					const float Angle = 2.f * PI * (Side + (Corner == 1 || Corner == 2 ? 1 : 0)) / Sides;
+					const FVector3f Out(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+					Corners[Corner] = Mesh.AddVertex(At + Out * FVector3f(7.2f, 4.6f, 0.f) + FVector3f(0.f, 0.f, (Corner >= 2 ? 3.4f : -3.4f) - Out.X * 2.6f), Out, Dye * 0.72f, FVector2f(Angle * 0.3f, Corner >= 2 ? 0.f : 0.27f));
+					Mesh.SetTangent(Corners[Corner], FVector3f(-Out.Y, Out.X, 0.f));
+					Facing += Out;
+				}
+				Mesh.AddQuad(0, Corners[0], Corners[1], Corners[2], Corners[3], Facing);
+			}
+			Mesh.AddBox(0, At + FVector3f(-9.4f, 1.4f, 2.8f), FVector3f(4.4f, 0.5f, 2.2f), FQuat4f::Identity, Dye * 0.66f);
+		}
+		for (int32 Ring = 0; Ring < 6 && bNear; ++Ring)
+		{
+			// The hooks it hangs from.
+			const FVector3f At = Point((Ring + 0.5f) / 6.f, 0.f);
+			Mesh.AddBox(0, FVector3f(At.X, 0.f, 1.4f), FVector3f(0.35f, 1.3f, 1.8f), FQuat4f::Identity, FLinearColor(0.12f, 0.11f, 0.1f));
 		}
 	}
 }
@@ -617,39 +832,35 @@ namespace IronveilMapFittingsDetail
 bool IronveilMapFittings::Build()
 {
 	using namespace IronveilMapFittingsDetail;
-	UTexture2D* const Labels = DrawLabels();
+	UTexture2D* const Labels = IronveilMapFurniture::SheetTexture(TEXT("goods_color.png"), TEXT("T_FN_Goods"), false);
+	UTexture2D* const Bumps = IronveilMapFurniture::SheetTexture(TEXT("goods_normal.png"), TEXT("T_FN_GoodsNormal"), true);
 	UMaterial* const Print = IronveilMapMaterials::New(IronveilMapArt::ArtRoot, TEXT("M_BD_Stock"));
-	UMaterial* const Bare = IronveilMapMaterials::New(IronveilMapArt::ArtRoot, TEXT("M_BD_StockPlain"));
-	if (!Labels || !Print || !Bare)
+	if (!Labels || !Bumps || !Print)
 	{
 		return false;
 	}
-	for (UMaterial* Material : { Print, Bare })
 	{
-		IronveilMapMaterials::UseOnInstances(Material);
-		FIronveilMaterialGraph Graph(*Material);
-		const FIronveilMaterialPin Vertex = Graph.VertexColor();
-		FIronveilMaterialPin Color = Vertex;
-		if (Material == Print)
-		{
-			Color = Graph.Mul(Graph.Texture(Labels, Graph.TexCoord(0)), Vertex);
-		}
+		IronveilMapMaterials::UseOnInstances(Print);
+		FIronveilMaterialGraph Graph(*Print);
+		const FIronveilMaterialPin Printed = Graph.Texture(Labels, Graph.TexCoord(0));
+		const FIronveilMaterialPin Color = Graph.Mul(Graph.Mask(Printed, true, true, true), Graph.Mask(Graph.VertexColor(), true, true, true));
 		Graph.Output(Color, MP_BaseColor);
 		// The window's own lights: a display is lit from over it, so it reads through the glass by day.
-		Graph.Output(Graph.Mul(Color, Graph.Color(FLinearColor(0.3f, 0.27f, 0.22f))), MP_EmissiveColor);
-		Graph.Output(Graph.Scalar(0.45f), MP_Roughness);
-		if (!IronveilMapMaterials::Finish(Material, Graph))
+		Graph.Output(Graph.Mul(Color, Graph.Color(FLinearColor(0.24f, 0.215f, 0.175f))), MP_EmissiveColor);
+		Graph.Output(FIronveilMaterialPin{ Printed.Expression, 4 }, MP_Roughness);
+		Graph.Output(Graph.Texture(Bumps, Graph.TexCoord(0), true), MP_Normal);
+		if (!IronveilMapMaterials::Finish(Print, Graph))
 		{
 			return false;
 		}
 	}
 	for (int32 Kind = 0; Kind < StockKinds; ++Kind)
 	{
-		FIronveilMeshBuilder Near(3);
+		FIronveilMeshBuilder Near;
 		BuildStock(Near, Kind, true);
-		FIronveilMeshBuilder Far(3);
+		FIronveilMeshBuilder Far;
 		BuildStock(Far, Kind, false);
-		StockMeshes[Kind] = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / FString::Printf(TEXT("SM_BD_Stock_%d"), Kind), { &Near, &Far }, { 1.f, 0.24f }, { Print, Bare, Bare },
+		StockMeshes[Kind] = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / FString::Printf(TEXT("SM_BD_Stock_%d"), Kind), { &Near, &Far }, { 1.f, 0.4f }, { Print },
 			EIronveilMeshCollision::None);
 		if (!StockMeshes[Kind])
 		{
@@ -665,8 +876,8 @@ bool IronveilMapFittings::Build()
 		BuildGoods(Middle, Variant, EGoods::Middle);
 		FIronveilMeshBuilder Far;
 		BuildGoods(Far, Variant, EGoods::Far);
-		// Plainer from four metres, whole runs as blocks from ten.
-		GoodsMeshes[Variant] = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / FString::Printf(TEXT("SM_BD_Goods_%d"), Variant), { &Near, &Middle, &Far }, { 1.f, 0.44f, 0.17f }, { Print },
+		// Round and lipped within arm's reach, plainer from two and a half metres, whole runs as blocks from ten.
+		GoodsMeshes[Variant] = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / FString::Printf(TEXT("SM_BD_Goods_%d"), Variant), { &Near, &Middle, &Far }, { 1.f, 0.7f, 0.17f }, { Print },
 			EIronveilMeshCollision::None);
 		if (!GoodsMeshes[Variant])
 		{
@@ -674,7 +885,58 @@ bool IronveilMapFittings::Build()
 		}
 		UE_LOG(LogIronveilContent, Display, TEXT("Fittings|Goods %d|%d|%d|%d triangles"), Variant, Near.NumTriangles(), Middle.NumTriangles(), Far.NumTriangles());
 	}
+
+	auto Woven = [](const TCHAR* Name) { return LoadObject<UTexture2D>(nullptr, *FString::Printf(TEXT("%s/Photo/%s.%s"), *IronveilMapArt::ArtRoot, Name, Name)); };
+	UTexture2D* const Weave = Woven(TEXT("T_BD_Wall_Linen"));
+	UTexture2D* const Threads = Woven(TEXT("T_BD_Wall_LinenNormal"));
+	UMaterial* const Cloth = Weave && Threads ? IronveilMapMaterials::New(IronveilMapArt::ArtRoot, TEXT("M_SL_Curtain")) : nullptr;
+	if (!Cloth)
+	{
+		return false;
+	}
+	{
+		IronveilMapMaterials::UseOnInstances(Cloth);
+		Cloth->TwoSided = true;
+		FIronveilMaterialGraph Graph(*Cloth);
+		const FIronveilMaterialPin Dyed = Graph.Mul(Graph.Mask(Graph.Texture(Weave, Graph.TexCoord(0)), true, true, true), Graph.Mask(Graph.VertexColor(), true, true, true));
+		// The weave's own tone is about a fifth in light.
+		const FIronveilMaterialPin Color = Graph.Mul(Dyed, Graph.Scalar(4.6f));
+		Graph.Output(Color, MP_BaseColor);
+		// The room's own light, as its walls and furniture have it.
+		Graph.Output(Graph.Mul(Color, Graph.Color(FLinearColor(0.13f, 0.108f, 0.078f))), MP_EmissiveColor);
+		Graph.Output(Graph.Scalar(0.95f), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.2f), MP_Specular);
+		Graph.Output(Graph.Texture(Threads, Graph.TexCoord(0), true), MP_Normal);
+		if (!IronveilMapMaterials::Finish(Cloth, Graph))
+		{
+			return false;
+		}
+	}
+	for (int32 Kind = 0; Kind < UE_ARRAY_COUNT(CurtainCloths); ++Kind)
+	{
+		for (int32 Cut = 0; Cut < CurtainCuts; ++Cut)
+		{
+			FIronveilMeshBuilder Near;
+			BuildCurtain(Near, CurtainCloths[Kind].Dye, Cut, true);
+			FIronveilMeshBuilder Far;
+			BuildCurtain(Far, CurtainCloths[Kind].Dye, Cut, false);
+			CurtainMeshes[Kind][Cut] = IronveilMeshAssets::SaveStaticMesh(IronveilMapArt::ArtRoot / FString::Printf(TEXT("SM_SL_Curtain_%d%d"), Kind, Cut), { &Near, &Far }, { 1.f, 0.3f }, { Cloth },
+				EIronveilMeshCollision::None);
+			if (!CurtainMeshes[Kind][Cut])
+			{
+				return false;
+			}
+		}
+	}
 	return true;
+}
+
+void IronveilMapFittings::Curtain(FIronveilMapKit& Kit, const FMapFrame& In, const FVector& Rail, bool bLeft, EMapSurface Look, bool bTied)
+{
+	using namespace IronveilMapFittingsDetail;
+	const int32 Kind = FMath::Max(0, static_cast<int32>(TArrayView<const FCurtainCloth>(CurtainCloths).IndexOfByPredicate([Look](const FCurtainCloth& Each) { return Each.Look == Look; })));
+	// The right-hand one is the same turned about, so its band draws it to its own jamb.
+	Kit.Clump(CurtainMeshes[Kind][bTied ? 0 : 1], FTransform(In.Rotation(FQuat(FVector::UpVector, bLeft ? 0.0 : UE_DOUBLE_PI)), In.World(Rail)), EMapCull::Prop, false);
 }
 
 void IronveilMapFittings::Window(FIronveilMapKit& Kit, const FMapFrame& In, const FWindow& Kind, float X, float Width, float Bottom, float Top, float FaceY, float Outward, float SetBack)
@@ -739,6 +1001,199 @@ void IronveilMapFittings::Window(FIronveilMapKit& Kit, const FMapFrame& In, cons
 		}
 	}
 	Kit.Box(In, Kind.Frame, FVector((Left + Right) * 0.5f, FrameY, (Low + High) * 0.5f), FVector(Right - Left, 6.f, High - Low), FQuat::Identity, EMapCollision::Railing, EMapCull::Prop);
+}
+
+void IronveilMapFittings::Rod(FIronveilMapKit& Kit, const FMapFrame& In, EMapSurface Look, const FVector& A, const FVector& B, float Diameter)
+{
+	const FVector Along = B - A;
+	if (!Along.IsNearlyZero())
+	{
+		Kit.Cylinder(Look, In.World((A + B) * 0.5), Diameter, static_cast<float>(Along.Size()), In.Rotation(FQuat::FindBetweenNormals(FVector::UpVector, Along.GetSafeNormal())), EMapCollision::None,
+			EMapCull::Prop);
+	}
+}
+
+void IronveilMapFittings::FlueCap(FIronveilMapKit& Kit, const FMapFrame& In, const FVector& Mouth, float Diameter, EMapSurface Look)
+{
+	const float Gap = Diameter * 0.62f;
+	for (int32 Strap = 0; Strap < 3; ++Strap)
+	{
+		// Riveted to the pipe a little way down, and bent in under the cap's rim.
+		const float Yaw = Strap * 120.f + 20.f;
+		const FMapFrame Side = In.Child(Mouth, Yaw);
+		Kit.Box(Side, Look, FVector(Diameter * 0.5f + 0.6f, 0.f, (Gap - 9.f) * 0.5f), FVector(1.f, 3.4f, Gap + 9.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+		Kit.Box(Side, Look, FVector(Diameter * 0.5f + 1.4f, 0.f, -5.f), FVector(1.2f, 1.6f, 1.6f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+	}
+	// The cone in three steps, each narrower: from the ground its rim and its slope are all that shows.
+	Kit.Cylinder(Look, In.World(Mouth + FVector(0.0, 0.0, Gap + 0.9)), Diameter * 1.85f, 1.8f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
+	Kit.Cylinder(Look, In.World(Mouth + FVector(0.0, 0.0, Gap + 3.0)), Diameter * 1.25f, 2.6f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
+	Kit.Cylinder(Look, In.World(Mouth + FVector(0.0, 0.0, Gap + 5.4)), Diameter * 0.55f, 2.6f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
+	// Its collar, where the pipe's last length is pushed over the one below.
+	Kit.Cylinder(Look, In.World(Mouth - FVector(0.0, 0.0, 1.5)), Diameter + 1.6f, 3.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
+}
+
+void IronveilMapFittings::OpenWindow(FIronveilMapKit& Kit, const FMapFrame& In, const FWindow& Kind, FBuildingSpec::EOpenWindows As, float X, float Width, float Bottom, float Top, float FaceY,
+	float Outward, float T, int32 Seed)
+{
+	using EOpen = FBuildingSpec::EOpenWindows;
+	FRandomStream Own(Seed);
+	const bool bShutter = As == EOpen::Propped;
+	auto Part = [&](const FMapFrame& Frame, const FVector& At, const FVector& Size, EMapSurface Look)
+	{
+		Kit.Box(Frame, Look, At, Size, FQuat::Identity, EMapCollision::None, EMapCull::Prop);
+	};
+	// A splinter of glass or a whole pane: Kit's boxes in the clear glass, which are not merged into the walls.
+	auto Glass = [&](const FMapFrame& Frame, const FVector& At, const FVector& Size, const FQuat& Turn)
+	{
+		Kit.Mesh(EMapMesh::Cube, FTransform(Frame.Rotation(Turn), Frame.World(At), Size / 100.f), EMapCollision::None, EMapCull::Prop, IronveilMapWallArt::Pane(), false);
+	};
+	// Teeth left in a light from (A, Z0) to (B, Z1), in the plane Y: squares on their corners, half sunk in its edges.
+	auto Teeth = [&](const FMapFrame& Frame, float A, float B, float Z0, float Z1, float Y)
+	{
+		for (const float Side : { 0.f, 1.f })
+		{
+			for (const float Up : { 0.f, 1.f })
+			{
+				// One in each corner, now and then none.
+				if (Own.FRand() < 0.85f)
+				{
+					const float Size = Own.FRandRange(12.f, 24.f);
+					Glass(Frame, FVector(FMath::Lerp(A, B, Side), Y, FMath::Lerp(Z0, Z1, Up)), FVector(Size, 0.6f, Size), FQuat(FVector::RightVector, FMath::DegreesToRadians(Own.FRandRange(24.f, 66.f))));
+				}
+			}
+		}
+		for (int32 Tooth = 0; Tooth < 5; ++Tooth)
+		{
+			const bool bSide = Tooth % 2 == 0;
+			const float Share = Own.FRandRange(0.18f, 0.82f);
+			const float Long = Own.FRandRange(9.f, 17.f);
+			const FVector At = bSide ? FVector(Own.FRand() < 0.5f ? A : B, Y, FMath::Lerp(Z0, Z1, Share)) : FVector(FMath::Lerp(A, B, Share), Y, Own.FRand() < 0.6f ? Z0 : Z1);
+			Glass(Frame, At, FVector(Long, 0.6f, Long * 0.62f), FQuat(FVector::RightVector, FMath::DegreesToRadians(Own.FRandRange(30.f, 75.f))));
+		}
+	};
+
+	constexpr float Stile = 7.f;
+	const EMapSurface FrameLook = bShutter ? EMapSurface::BoardGrey : Kind.Frame;
+	const float Left = X - Width * 0.5f + 1.f;
+	const float Right = X + Width * 0.5f - 1.f;
+	const float Low = Bottom + 1.f;
+	const float High = Top - 1.f;
+	// Hung near the outer face, so a leaf swings clear of the wall; broken out, set back in it as its neighbours are.
+	const float FrameY = FaceY - Outward * (As == EOpen::Broken ? 13.f : 5.f);
+	Part(In, FVector(Left + Stile * 0.5f, FrameY, (Low + High) * 0.5f), FVector(Stile, 7.f, High - Low), FrameLook);
+	Part(In, FVector(Right - Stile * 0.5f, FrameY, (Low + High) * 0.5f), FVector(Stile, 7.f, High - Low), FrameLook);
+	Part(In, FVector((Left + Right) * 0.5f, FrameY, High - Stile * 0.5f), FVector(Right - Left - 2.f * Stile, 6.6f, Stile), FrameLook);
+	Part(In, FVector((Left + Right) * 0.5f, FrameY, Low + 2.5f), FVector(Right - Left - 2.f * Stile, 8.f, 5.f), FrameLook);
+	// A board over the wall's own top inside, as a glazed window has one.
+	Part(In, FVector(X, FaceY - Outward * (T + 3.f), Bottom + 1.5f), FVector(Width + 14.f, 14.f, 3.f), FrameLook);
+	const float A = Left + Stile;
+	const float B = Right - Stile;
+	const float Z0 = Low + 5.f;
+	const float Z1 = High - Stile;
+
+	if (As == EOpen::Broken)
+	{
+		// Its top lights still stand, one pane whole and one gone: under their rail a grown man climbs through.
+		const float Rail = Z1 - Z0 > 120.f ? Z1 - 36.f : Z1;
+		if (Rail < Z1)
+		{
+			const float Middle = (A + B) * 0.5f;
+			const float Whole = Own.FRand() < 0.5f ? -1.f : 1.f;
+			Part(In, FVector(Middle, FrameY, Rail), FVector(B - A, 5.6f, 5.f), FrameLook);
+			Part(In, FVector(Middle, FrameY, (Rail + Z1) * 0.5f + 1.f), FVector(4.6f, 4.8f, Z1 - Rail), FrameLook);
+			Glass(In, FVector(Middle + Whole * (B - A) * 0.25f, FrameY - Outward * 0.5f, (Rail + Z1) * 0.5f + 1.f), FVector((B - A) * 0.5f - 3.f, 0.8f, Z1 - Rail - 3.f), FQuat::Identity);
+			Teeth(In, Whole > 0.f ? A : Middle + 2.f, Whole > 0.f ? Middle - 2.f : B, Rail + 2.f, Z1, FrameY - Outward * 0.5f);
+			// What is left of the bar between the two lights below, splintered off.
+			const float Stump = Own.FRandRange(13.f, 22.f);
+			Kit.Box(In, FrameLook, FVector(Middle + 0.8f, FrameY, Rail - 2.f - Stump * 0.5f), FVector(3.4f, 3.2f, Stump), FQuat(FVector::RightVector, 0.07f), EMapCollision::None, EMapCull::Prop);
+		}
+		Teeth(In, A, B, Z0, Rail - 2.f, FrameY - Outward * 0.5f);
+		// The stubs of its glazing bars, snapped off, one hanging.
+		for (const float Side : { -1.f, 1.f })
+		{
+			const float Stub = Own.FRandRange(9.f, 19.f);
+			const float Edge = Side < 0.f ? A : B;
+			Kit.Box(In, FrameLook, FVector(Edge - Side * Stub * 0.48f, FrameY, FMath::Lerp(Z0, Rail, 0.52f) + (Side < 0.f ? -0.8f : -2.6f)), FVector(Stub, 3.2f, 2.6f),
+				FQuat(FVector::RightVector, FMath::DegreesToRadians(Side < 0.f ? 3.f : -14.f)), EMapCollision::None, EMapCull::Prop);
+		}
+		// What fell, on the sill and the board inside.
+		for (int32 Shard = 0; Shard < 5; ++Shard)
+		{
+			const float Size = Own.FRandRange(5.f, 12.f);
+			const float Off = Shard < 2 ? FaceY - Outward * (T + 3.f) : FaceY - Outward * 4.f;
+			Glass(In, FVector(FMath::Lerp(A, B, Own.FRand()), Off, Bottom + (Shard < 2 ? 3.4f : 1.4f)), FVector(Size, Size * 0.6f, 0.5f), FQuat(FVector::UpVector, Own.FRandRange(0.f, 3.f)));
+		}
+		return;
+	}
+	if (As == EOpen::Swung)
+	{
+		const float Leaf = (B - A) * 0.5f;
+		for (int32 Side = 0; Side < 2; ++Side)
+		{
+			const float Angle = Side == 0 ? Own.FRandRange(98.f, 122.f) : Own.FRandRange(76.f, 104.f);
+			const FMapFrame Sash = In.Child(FVector(Side == 0 ? A - 1.f : B + 1.f, FaceY + Outward * 1.f, 0.f), Side == 0 ? Outward * Angle : 180.f - Outward * Angle);
+			constexpr float Rail = 4.4f;
+			Part(Sash, FVector(Rail * 0.5f, 0.f, (Z0 + Z1) * 0.5f), FVector(Rail, 4.f, Z1 - Z0), Kind.Frame);
+			Part(Sash, FVector(Leaf - Rail * 0.5f, 0.f, (Z0 + Z1) * 0.5f), FVector(Rail, 4.f, Z1 - Z0), Kind.Frame);
+			Part(Sash, FVector(Leaf * 0.5f, 0.f, Z0 + Rail * 0.5f), FVector(Leaf - 2.f * Rail, 4.f, Rail), Kind.Frame);
+			Part(Sash, FVector(Leaf * 0.5f, 0.f, Z1 - Rail * 0.5f), FVector(Leaf - 2.f * Rail, 4.f, Rail), Kind.Frame);
+			const int32 Rows = FMath::Max(Kind.Bars, 1) + 1;
+			for (int32 Bar = 1; Bar < Rows; ++Bar)
+			{
+				Part(Sash, FVector(Leaf * 0.5f, 0.f, FMath::Lerp(Z0, Z1, static_cast<float>(Bar) / Rows)), FVector(Leaf - 2.f * Rail, 3.f, 2.4f), Kind.Frame);
+			}
+			// A pane to each light; one of the second leaf's is out, its splinters in the putty.
+			const int32 Gone = Side == 1 ? Own.RandRange(0, Rows - 1) : INDEX_NONE;
+			for (int32 Row = 0; Row < Rows; ++Row)
+			{
+				const float From = FMath::Lerp(Z0, Z1, static_cast<float>(Row) / Rows) + (Row == 0 ? 3.f : 0.f);
+				const float To = FMath::Lerp(Z0, Z1, static_cast<float>(Row + 1) / Rows) - (Row + 1 == Rows ? 3.f : 0.f);
+				if (Row == Gone)
+				{
+					Teeth(Sash, Rail, Leaf - Rail, From + 1.f, To - 1.f, 0.f);
+					continue;
+				}
+				Glass(Sash, FVector(Leaf * 0.5f, 0.f, (From + To) * 0.5f), FVector(Leaf - 6.f, 0.8f, To - From), FQuat::Identity);
+			}
+			// Hinges, the fastener on the free stile and the stay along the foot that holds the leaf open.
+			for (const float Share : { 0.14f, 0.86f })
+			{
+				Part(Sash, FVector(1.f, 0.f, FMath::Lerp(Z0, Z1, Share)), FVector(5.f, 5.2f, 7.f), EMapSurface::Metal);
+			}
+			Part(Sash, FVector(Leaf - Rail * 0.5f, (Side == 0 ? -1.f : 1.f) * Outward * 3.f, FMath::Lerp(Z0, Z1, 0.45f)), FVector(1.8f, 2.6f, 10.f), EMapSurface::Metal);
+			const FVector Held = In.Local(Sash.World(FVector(Leaf * 0.42f, 0.f, Z0 + 2.f)));
+			Rod(Kit, In, EMapSurface::Metal, FVector(FMath::Lerp(A, B, Side == 0 ? 0.3f : 0.7f), FrameY, Z0 + 0.6f), Held, 1.3f);
+		}
+		return;
+	}
+
+	// The shutter: planks on two ledges, hung from the head on straps, held out by a stick from the sill at each side.
+	const float Tall = Top - Bottom + 6.f;
+	const float Wide = Width + 10.f;
+	const float Raised = FMath::DegreesToRadians(Own.FRandRange(72.f, 79.f));
+	const FVector Hinge(X, FaceY + Outward * 4.f, Top + 5.f);
+	const FQuat Turn(FVector::ForwardVector, Outward * Raised);
+	auto OnShutter = [&](float Along, float Down, float Off) { return Hinge + Turn.RotateVector(FVector(Along, Outward * Off, -Down)); };
+	constexpr int32 Planks = 6;
+	for (int32 Plank = 0; Plank < Planks; ++Plank)
+	{
+		const float Each = Wide / Planks;
+		const float Short = Own.FRandRange(0.f, 3.f);
+		Kit.Box(In, EMapSurface::BoardGrey, OnShutter(-Wide * 0.5f + (Plank + 0.5f) * Each, (Tall - Short) * 0.5f, 0.f), FVector(Each - 0.6f, 2.6f, Tall - Short), Turn, EMapCollision::None, EMapCull::Prop);
+	}
+	for (const float Share : { 0.16f, 0.82f })
+	{
+		Kit.Box(In, EMapSurface::BoardGrey, OnShutter(0.f, Tall * Share, -2.8f), FVector(Wide - 8.f, 3.f, 10.f), Turn, EMapCollision::None, EMapCull::Prop);
+	}
+	for (const float Side : { -1.f, 1.f })
+	{
+		const float Along = Side * (Wide * 0.5f - 16.f);
+		Kit.Box(In, EMapSurface::RustDark, OnShutter(Along, 15.f, 1.7f), FVector(4.f, 0.8f, 32.f), Turn, EMapCollision::None, EMapCull::Prop);
+		Rod(Kit, In, EMapSurface::Metal, FVector(Along - 3.f, Hinge.Y, Hinge.Z), FVector(Along + 3.f, Hinge.Y, Hinge.Z), 2.6f);
+		const float Prop = Side * (Width * 0.5f - 4.f);
+		Kit.Box(In, EMapSurface::Metal, FVector(X + Prop, FaceY + Outward * 1.5f, Bottom + 3.f), FVector(4.f, 3.f, 6.f), FQuat::Identity, EMapCollision::None, EMapCull::Small);
+		Rod(Kit, In, EMapSurface::BoardGrey, FVector(X + Prop, FaceY + Outward * 2.5f, Bottom + 4.f), OnShutter(Prop, Tall * 0.82f, -4.5f), 3.2f);
+	}
 }
 
 void IronveilMapFittings::BlindWindow(FIronveilMapKit& Kit, const FMapFrame& In, const FWindow& Kind, float X, float Width, float Bottom, float Top, float FaceY, float Outward)
@@ -1147,8 +1602,7 @@ void IronveilMapFittings::StairHouse(FIronveilMapKit& Kit, const FMapFrame& In, 
 	const FVector2D Stack(FMath::Lerp(Walls.Min.X, Walls.Max.X, 0.24), Walls.Max.Y - 70.0);
 	Kit.Cylinder(EMapSurface::ConcreteDark, In.World(FVector(Stack, Slab + 5.0)), 34.f, 10.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
 	Kit.Cylinder(EMapSurface::Galvanised, In.World(FVector(Stack, Slab + 48.0)), 17.f, 90.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
-	Kit.Cylinder(EMapSurface::PaintBlack, In.World(FVector(Stack, Slab + 104.0)), 28.f, 5.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
-	Kit.Cylinder(EMapSurface::PaintBlack, In.World(FVector(Stack, Slab + 97.0)), 11.f, 12.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
+	FlueCap(Kit, In, FVector(Stack, Slab + 93.0), 17.f, EMapSurface::Galvanised);
 	const FVector Mast(Walls.Max.X - 34.0, Walls.Max.Y - 40.0, Slab);
 	Kit.Cylinder(EMapSurface::Galvanised, In.World(Mast + FVector(0.0, 0.0, 115.0)), 5.f, 230.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
 	const FMapFrame Aerial = In.Child(Mast + FVector(0.0, 0.0, 218.0), 24.f);

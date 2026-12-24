@@ -139,6 +139,15 @@ enum class EMapSurface : uint8
 	 */
 	ShopWindow,
 	RoomWindow,
+	/**
+	 * The insides of the hamlet's homes (gate 1, 2026-12-23: every room was the same plaster): a roller blind's linen, a
+	 * sprigged and a striped wallpaper, tongue-and-groove boarding under pale gloss, brickwork under whitewash.
+	 */
+	Linen,
+	PaperSprig,
+	PaperStripe,
+	MatchBoard,
+	BrickPainted,
 	Count
 };
 
@@ -379,7 +388,7 @@ enum class EMapMesh : uint8
 	ArchHut,
 	Greenhouse,
 	/**
-	 * A concrete power pole 9.4 m tall with its steel crossarm and insulators (another with a transformer on it), and the three
+	 * A tarred timber power pole 9.4 m tall with its crossarm and insulators (another with a transformer on it), and the three
 	 * wires of one span, a metre long, stretched from pole to pole (IronveilMapBarriers::PowerLines).
 	 */
 	PowerPole,
@@ -447,6 +456,8 @@ enum class EMapMesh : uint8
 	FirSapling2,
 	FirSapling3,
 	PineSapling,
+	/** Dead trunks beside Snag and Snag2: a tall one, leaning. */
+	Snag3,
 	Count
 };
 
@@ -472,6 +483,8 @@ namespace IronveilMapArt
 	{
 		UMaterialInterface* Surfaces[static_cast<int32>(EMapSurface::Count)] = {};
 		UStaticMesh* Meshes[static_cast<int32>(EMapMesh::Count)] = {};
+		/** What casts a mesh's shadow in its stead: a plain stand-in placed with every instance of it, which no view draws. */
+		TMap<const UStaticMesh*, UStaticMesh*> ShadowCasters;
 		UMaterialInterface* Terrain = nullptr;
 		/** M_BD_TerrainDetail: a small map's terrain, its wear read from a ground texture (MakeGroundDetailInstance). */
 		UMaterialInterface* TerrainDetail = nullptr;
@@ -504,8 +517,10 @@ namespace IronveilMapArt
 		UStaticMesh* CloudBand = nullptr;
 		/** The far shore (SM_BD_FarHills): two ranges of hazy hills round the sea, past the map's edge. */
 		UStaticMesh* FarHills = nullptr;
-		/** M_BD_ChainLink: galvanised wire in a diamond mesh, masked and two-sided, along a mesh's UVs. */
+		/** M_BD_ChainLink: galvanised wire in a diamond mesh, blended and two-sided, along a mesh's UVs. */
 		UMaterialInterface* ChainLink = nullptr;
+		/** M_BD_Skyline: pictures of a power pylon (U 0 to 0.5) and a radio mast (0.5 to 1), for the far skyline. */
+		UMaterialInterface* Skyline = nullptr;
 
 		UMaterialInterface* Surface(EMapSurface Look) const { return Surfaces[static_cast<int32>(Look)]; }
 		UStaticMesh* Mesh(EMapMesh Kind) const { return Meshes[static_cast<int32>(Kind)]; }
@@ -517,6 +532,14 @@ namespace IronveilMapArt
 	 */
 	extern FString ArtRoot;
 	extern const TCHAR* const SliceArtRoot;
+
+	/**
+	 * Where the pictured pylon's (FLibrary::Skyline) three pairs of arms end, in heights of the pylon out from its middle
+	 * and up from its foot, and how far below an arm's end its cable hangs.
+	 */
+	inline constexpr int32 SkylineArms = 3;
+	inline FVector2f SkylineArm(int32 Arm) { return Arm == 0 ? FVector2f(0.165f, 0.68f) : Arm == 1 ? FVector2f(0.21f, 0.79f) : FVector2f(0.145f, 0.9f); }
+	inline constexpr float SkylineInsulator = 0.035f;
 
 	/**
 	 * The maps' sun as its light points (pitch, yaw): 27 degrees up in the south-west, low for long shadows. The sky

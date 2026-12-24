@@ -1003,6 +1003,8 @@ namespace IronveilMapScansDetail
 		bool bLaid = false;
 		/** The node with its window panes, drawn in M_SC_Glass and never solid; null where it has none. */
 		const TCHAR* Panes = nullptr;
+		/** What a Simple collision is made of (cm, on its origin); empty for the box round the whole piece. */
+		TArray<FBox3f> Solids;
 	};
 
 	struct FModel
@@ -1017,7 +1019,7 @@ namespace IronveilMapScansDetail
 		TArray<FPaintOut> PaintOuts;
 		/** The reduced pieces' normal map baked from the full ones; only where no two parts share a place on the texture. */
 		bool bBake = false;
-		/** One of our own (Tools/BuildVehicles.py), not a download. */
+		/** One of our own (Tools/BuildVehicles.py, VehicleModels.py), not a download. */
 		bool bMade = false;
 
 		FString Source() const { return (bMade ? MadeFolder() : SourceFolder()) / Folder; }
@@ -1127,19 +1129,49 @@ namespace IronveilMapScansDetail
 		Out.Add({ TEXT("wooden_ladder"), TEXT("Ladder"), FString(), 512, Plain, { { EMapScan::Ladder, TEXT("Ladder"), {}, { 1300, 420, 130 }, EStand::Foot, 0.f, FVector3f::ZeroVector, ECollide::Exact } } });
 		Out.Add({ TEXT("covered_car"), TEXT("CoveredCar"), FString(), 1024, Plain, { { EMapScan::CoveredCar, TEXT("CoveredCar"), {}, { 6500, 2200, 650, 200 }, EStand::Foot, -90.f, FVector3f::ZeroVector, ECollide::Exact } } });
 		{
-			// The vehicles as modelled, on one sheet between them (their full mesh is the near LOD, so nothing is baked); solid
-			// but for the panes, so a shot goes in at one window and out at the other.
-			FModel Vehicles{ TEXT("vehicles"), TEXT("Vehicles"), FString(), 2048, Plain, {}, {}, false, true };
-			FPiece Pickup{ EMapScan::Pickup, TEXT("Pickup"), { TEXT("pickup") }, { 12000, 3800, 1100, 320 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact };
-			Pickup.Panes = TEXT("pickup_glass");
-			Vehicles.Pieces.Add(Pickup);
-			Vehicles.Pieces.Add({ EMapScan::Wreck, TEXT("Wreck"), { TEXT("wreck") }, { 10000, 3200, 950, 280 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact });
-			Vehicles.Pieces.Add({ EMapScan::Trailer, TEXT("Trailer"), { TEXT("trailer") }, { 5000, 1700, 520, 150 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact });
-			Vehicles.Pieces.Add({ EMapScan::Pallet, TEXT("Pallet"), { TEXT("pallet") }, { 400, 200, 60 }, EStand::Mounted });
-			Vehicles.Pieces.Add({ EMapScan::PalletStack, TEXT("PalletStack"), { TEXT("stack") }, { 2200, 1100, 760 }, EStand::Mounted });
-			Out.Add(MoveTemp(Vehicles));
+			// The vehicles as modelled, each on a sheet of its own (their full mesh is the near LOD, so nothing is baked).
+			// Enamel and chrome are smoother than any scan.
+			FGrade Enamel;
+			Enamel.LeastRoughness = 0.26f;
+			auto Vehicle = [&](EMapScan Kind, const TCHAR* Folder, const TCHAR* Name, const TCHAR* Panes, const TArray<int32>& Triangles, TArray<FBox3f> Solids)
+			{
+				FModel Model{ Folder, Name, FString(), 1024, Enamel, {}, {}, false, true };
+				FPiece Piece{ Kind, Name, { Folder }, Triangles, EStand::Mounted };
+				Piece.Panes = Panes;
+				Piece.Solids = MoveTemp(Solids);
+				Model.Pieces.Add(MoveTemp(Piece));
+				Out.Add(MoveTemp(Model));
+			};
+			auto Solid = [](float X0, float Y0, float Z0, float X1, float Y1, float Z1) { return FBox3f(FVector3f(X0, Y0, Z0), FVector3f(X1, Y1, Z1)); };
+			auto Both = [](TArray<FBox3f> Boxes, const TArray<FBox3f>& Sides)
+			{
+				for (const FBox3f& Side : Sides)
+				{
+					Boxes.Add(Side);
+					Boxes.Add(FBox3f(FVector3f(Side.Min.X, -Side.Max.Y, Side.Min.Z), FVector3f(Side.Max.X, -Side.Min.Y, Side.Max.Z)));
+				}
+				return Boxes;
+			};
+			// The cabs are solid, glass and all: cover is cover. The beds are open boxes, to be climbed into.
+			Vehicle(EMapScan::Pickup, TEXT("pickup"), TEXT("Pickup"), TEXT("pickup_glass"), { 12400, 4200, 1300, 380 },
+				Both({ Solid(-83.f, -96.f, 34.f, 246.f, 96.f, 107.f), Solid(-81.f, -80.f, 107.f, 26.f, 80.f, 176.f), Solid(26.f, -84.f, 107.f, 52.f, 84.f, 138.f), Solid(-266.f, -95.f, 38.f, -83.f, 95.f, 66.f),
+					Solid(-253.f, -95.f, 66.f, -245.f, 95.f, 106.f) }, { Solid(-253.f, 84.f, 66.f, -83.f, 96.f, 106.f) }));
+			Vehicle(EMapScan::Lorry, TEXT("lorry"), TEXT("Lorry"), TEXT("lorry_glass"), { 13000, 4400, 1350, 390 },
+				Both({ Solid(104.f, -98.f, 46.f, 276.f, 98.f, 127.f), Solid(105.f, -91.f, 127.f, 245.f, 91.f, 212.f), Solid(-291.f, -105.f, 86.f, 93.f, 105.f, 100.f), Solid(-290.f, -46.f, 62.f, 104.f, 46.f, 86.f),
+					Solid(-293.f, -104.f, 100.f, -286.f, 104.f, 145.f), Solid(87.f, -104.f, 100.f, 96.f, 104.f, 194.f), Solid(-9.f, -94.f, 47.f, 57.f, 96.f, 86.f) },
+					{ Solid(-291.f, 100.f, 100.f, 93.f, 107.f, 145.f) }));
+			// Its cab is open at the sides: only its posts and roof stop a shot.
+			Vehicle(EMapScan::Tractor, TEXT("tractor"), TEXT("Tractor"), TEXT("tractor_glass"), { 15200, 5000, 1550, 440 },
+				Both({ Solid(12.f, -30.f, 56.f, 184.f, 30.f, 142.f), Solid(184.f, -23.f, 50.f, 208.f, 23.f, 77.f), Solid(-125.f, -52.f, 56.f, 12.f, 52.f, 101.f), Solid(-96.f, -23.f, 101.f, -46.f, 23.f, 146.f),
+					Solid(0.f, -49.f, 96.f, 13.f, 49.f, 143.f), Solid(-115.f, -57.f, 236.f, 28.f, 57.f, 253.f) },
+					{ Solid(76.f, 51.f, 0.f, 168.f, 77.f, 92.f), Solid(-175.f, 53.f, 0.f, -15.f, 99.f, 166.f), Solid(-106.f, 44.f, 118.f, -94.f, 53.f, 238.f), Solid(0.f, 43.f, 143.f, 12.f, 52.f, 238.f) }));
+			// Nothing in its windows; its bonnet stands open in three steps and its right door hangs out, a run of boxes along it.
+			Vehicle(EMapScan::Wreck, TEXT("wreck"), TEXT("Wreck"), nullptr, { 10700, 3600, 1100, 320 },
+				Both({ Solid(-224.f, -80.f, 11.f, 214.f, 80.f, 75.f), Solid(-88.f, -60.f, 107.f, 26.f, 60.f, 123.f), Solid(76.f, -66.f, 75.f, 108.f, 66.f, 128.f), Solid(102.f, -65.f, 124.f, 134.f, 65.f, 156.f),
+					Solid(128.f, -64.f, 146.f, 158.f, 64.f, 174.f), Solid(38.f, 78.f, 19.f, 60.f, 100.f, 77.f), Solid(22.f, 100.f, 19.f, 44.f, 124.f, 77.f), Solid(4.f, 124.f, 19.f, 26.f, 150.f, 77.f) },
+					{ Solid(38.f, 58.f, 75.f, 62.f, 74.f, 97.f), Solid(16.f, 54.f, 95.f, 40.f, 68.f, 111.f), Solid(-110.f, 54.f, 75.f, -84.f, 74.f, 111.f) }));
 			FModel Wheels{ TEXT("wheel"), TEXT("Wheel"), FString(), 1024, Plain, {}, {}, false, true };
-			Wheels.Pieces.Add({ EMapScan::Wheel, TEXT("Wheel"), {}, { 2600, 1000, 320, 100 }, EStand::Mounted });
+			Wheels.Pieces.Add({ EMapScan::Wheel, TEXT("Wheel"), {}, { 1900, 850, 300, 100 }, EStand::Mounted });
 			Wheels.Pieces.Add({ EMapScan::Rim, TEXT("Rim"), { TEXT("wheel_rim") }, { 1600, 800, 260, 80 }, EStand::Mounted });
 			Out.Add(MoveTemp(Wheels));
 			FModel Yard{ TEXT("yard"), TEXT("Yard"), FString(), 2048, Plain, {}, {}, false, true };
@@ -1148,6 +1180,9 @@ namespace IronveilMapScansDetail
 			Yard.Pieces.Add({ EMapScan::Skip, TEXT("Skip"), { TEXT("skip") }, { 2700, 900, 260 }, EStand::Mounted });
 			Yard.Pieces.Add({ EMapScan::GravelHeap, TEXT("GravelHeap"), { TEXT("heap") }, { 1200, 420, 130 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact });
 			Yard.Pieces.Add({ EMapScan::LeaningLadder, TEXT("LeaningLadder"), { TEXT("ladder") }, { 700, 240, 60 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact });
+			Yard.Pieces.Add({ EMapScan::Trailer, TEXT("Trailer"), { TEXT("trailer") }, { 5000, 1700, 520, 150 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact });
+			Yard.Pieces.Add({ EMapScan::Pallet, TEXT("Pallet"), { TEXT("pallet") }, { 400, 200, 60 }, EStand::Mounted });
+			Yard.Pieces.Add({ EMapScan::PalletStack, TEXT("PalletStack"), { TEXT("stack") }, { 2200, 1100, 760 }, EStand::Mounted });
 			Out.Add(MoveTemp(Yard));
 			Out.Add({ TEXT("bale"), TEXT("Bale"), FString(), 1024, Plain, { { EMapScan::Bale, TEXT("Bale"), {}, { 720, 360, 120 }, EStand::Mounted, 0.f, FVector3f::ZeroVector, ECollide::Exact } }, {}, false, true });
 		}
@@ -1235,7 +1270,7 @@ namespace IronveilMapScansDetail
 	}
 
 	UStaticMesh* SavePiece(const TCHAR* Name, const TArray<FIronveilMeshBuilder>& LODs, const TArray<UMaterialInterface*>& Materials, EIronveilMeshCollision Collision, int32 CollisionSections = -1,
-		int32 ShadowLODs = -1)
+		int32 ShadowLODs = -1, const TArray<FBox3f>& Solids = {})
 	{
 		TArray<const FIronveilMeshBuilder*> Pointers;
 		for (const FIronveilMeshBuilder& LOD : LODs)
@@ -1245,7 +1280,7 @@ namespace IronveilMapScansDetail
 		FIronveilMeshCollisionShapes Shapes;
 		if (Collision == EIronveilMeshCollision::Simple)
 		{
-			Shapes.Boxes.Add(LODs[0].GetBounds());
+			Shapes.Boxes = Solids.IsEmpty() ? TArray<FBox3f>{ LODs[0].GetBounds() } : Solids;
 		}
 		LogMade(Name, LODs);
 		return IronveilMeshAssets::SaveStaticMesh(PackageOf(MeshName(Name)), Pointers, ScreenSizesFor(LODs.Num()), Materials, Collision, Shapes, CollisionSections, /*bFullPrecisionUVs*/ true, ShadowLODs);
@@ -1265,6 +1300,10 @@ namespace IronveilMapScansDetail
 				Out += FString::Printf(TEXT(" %d"), Count);
 			}
 			Out += Piece.Panes ? TEXT(" panes") : TEXT("");
+			for (const FBox3f& Box : Piece.Solids)
+			{
+				Out += FString::Printf(TEXT(" [%s %s]"), *Box.Min.ToCompactString(), *Box.Max.ToCompactString());
+			}
 		}
 		for (const FPaintOut& Mark : Model.PaintOuts)
 		{
@@ -1274,15 +1313,23 @@ namespace IronveilMapScansDetail
 	}
 
 	/**
-	 * M_SC_Glass: a vehicle's dusty panes: the sheet's dust (its amount in alpha), nearly clear between, brighter and
-	 * closing up where one looks along the glass, as the sky's reflection does.
+	 * M_SC_Glass: the vehicles' panes, one look for all (Tools/VehicleModels.py paints its dust, the amount in alpha):
+	 * dark glass over a dark cab, about two thirds closed, which lets the seats and the wheel show and still reads as
+	 * glass from across the yard; it closes up toward the sky's grey where one looks along it. One texture, one layer.
 	 */
-	UMaterialInterface* PaneLook(const FString& Folder)
+	UMaterialInterface* PaneLook()
 	{
+		const FString Folder = MadeFolder() / TEXT("glass");
+		const FString Name = TEXT("M_SC_Glass");
+		const FString Recipe = Name + TEXT("|2");
+		if (IsCurrent(Name, Recipe, { Name, TEXT("T_SC_Glass") }, Folder))
+		{
+			return LoadScanAsset<UMaterial>(Name);
+		}
 		TArray<FLinearColor> Dust;
 		constexpr int32 Size = 512;
 		UTexture2D* const Sheet = LoadSquare(Folder / TEXT("textures/glass.png"), Size, true, {}, Dust) ? SaveTexture(TEXT("T_SC_Glass"), Size, Dust, false, false) : nullptr;
-		UMaterial* Material = Sheet ? IronveilMapMaterials::New(ScanRoot, TEXT("M_SC_Glass")) : nullptr;
+		UMaterial* Material = Sheet ? IronveilMapMaterials::New(ScanRoot, Name) : nullptr;
 		if (!Material)
 		{
 			return nullptr;
@@ -1292,12 +1339,19 @@ namespace IronveilMapScansDetail
 		Material->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
 		FIronveilMaterialGraph Graph(*Material);
 		const FIronveilMaterialPin Sample = Graph.Texture(Sheet, Graph.TexCoord(0));
-		const FIronveilMaterialPin Along = Graph.Fresnel(3.f);
-		Graph.Output(Graph.Lerp(Sample, Graph.Color(FLinearColor(0.5f, 0.58f, 0.66f)), Along), MP_BaseColor);
-		Graph.Output(Graph.Saturate(Graph.Add({ Sample.Expression, 4 }, Graph.Add(Graph.Scalar(0.14f), Graph.Mul(Along, Graph.Scalar(0.45f))))), MP_Opacity);
-		Graph.Output(Graph.Lerp(Graph.Scalar(0.08f), Graph.Scalar(0.8f), { Sample.Expression, 4 }), MP_Roughness);
-		Graph.Output(Graph.Scalar(0.5f), MP_Specular);
-		return IronveilMapMaterials::Finish(Material, Graph);
+		const FIronveilMaterialPin Amount = { Sample.Expression, 4 };
+		const FIronveilMaterialPin Along = Graph.Fresnel(4.f);
+		const FIronveilMaterialPin Tint = Graph.Lerp(Graph.Color(FLinearColor(0.012f, 0.016f, 0.017f)), Graph.Color(FLinearColor(0.20f, 0.24f, 0.27f)), Along);
+		Graph.Output(Graph.Lerp(Tint, Sample, Amount), MP_BaseColor);
+		Graph.Output(Graph.Saturate(Graph.Add(Graph.Scalar(0.60f), Graph.Add(Graph.Mul(Amount, Graph.Scalar(0.35f)), Graph.Mul(Along, Graph.Scalar(0.35f))))), MP_Opacity);
+		Graph.Output(Graph.Lerp(Graph.Scalar(0.07f), Graph.Scalar(0.75f), Amount), MP_Roughness);
+		Graph.Output(Graph.Scalar(0.6f), MP_Specular);
+		Material = IronveilMapMaterials::Finish(Material, Graph);
+		if (Material)
+		{
+			RememberRecipe(Name, Recipe);
+		}
+		return Material;
 	}
 
 	bool MakeModel(const FModel& Model, UMaterial* Master, const FString& Recipe, IronveilMapScans::FLibrary& Library)
@@ -1390,7 +1444,7 @@ namespace IronveilMapScansDetail
 			TArray<UMaterialInterface*> Looks = { Look };
 			if (Piece.Panes && File.Append(Piece.Panes, Panes))
 			{
-				if (UMaterialInterface* const PanesLook = PaneLook(Folder))
+				if (UMaterialInterface* const PanesLook = PaneLook())
 				{
 					Settle(Panes, Piece);
 					ComputeTangents(Panes);
@@ -1408,7 +1462,7 @@ namespace IronveilMapScansDetail
 					ToBuilder(Panes, Piece, Into, 1);
 				}
 			}
-			UStaticMesh* const Mesh = SavePiece(Piece.Name, LODs, Looks, Piece.Collision, 1);
+			UStaticMesh* const Mesh = SavePiece(Piece.Name, LODs, Looks, Piece.Collision, 1, -1, Piece.Solids);
 			Library.Meshes[static_cast<int32>(Piece.Kind)] = Mesh;
 			bOk &= Mesh != nullptr;
 		}
@@ -1444,6 +1498,12 @@ namespace IronveilMapScansDetail
 		int32 StemTriangles = 120;
 		/** How far its tips sway against a tree's (16 cm). */
 		float Sway = 0.25f;
+		/**
+		 * The colours its leaves have turned, one or another taken leaf by leaf (some listed more than once, to weigh them), in
+		 * Tint's place; none for a green one. A tint can only darken the scan's green, so these leaves wear their sheet bleached
+		 * (M_BD_TurnedLeaves).
+		 */
+		TArray<FLinearColor> Turned;
 	};
 
 	struct FPlantSheet
@@ -1453,6 +1513,8 @@ namespace IronveilMapScansDetail
 		int32 TextureSize = 1024;
 		FGrade Grade;
 		TArray<FPlant> Plants;
+		/** The leaves' colour times this, where the scan is darker than its plant. */
+		float Lift = 1.f;
 	};
 
 	TArray<FPlantSheet> PlantSheets()
@@ -1461,24 +1523,32 @@ namespace IronveilMapScansDetail
 		FGrade Green;
 		Green.Shade = 0.35f;
 		Green.Desaturate = 0.12f;
+		// Bracken as it goes over in October, frond by frond: a last olive, gold, straw, russet, dead brown. Any paler and
+		// the plants on a sunlit wood floor looked like white birds from 15 m off (round 14).
+		const FLinearColor Olive(0.62f, 0.6f, 0.22f);
+		const FLinearColor Gold(0.95f, 0.62f, 0.2f);
+		const FLinearColor Straw(0.74f, 0.49f, 0.21f);
+		const FLinearColor Russet(0.78f, 0.36f, 0.14f);
+		const FLinearColor Brown(0.52f, 0.31f, 0.17f);
 		Out.Add({ TEXT("fern_02"), TEXT("Fern"), 1024, Green,
 			{ { EMapScan::FernA, TEXT("FernA"), { { TEXT("_b"), FVector2f::ZeroVector, 0.f, 1.3f }, { TEXT("_d"), FVector2f(6.f, -4.f), 65.f, 1.15f } }, FLinearColor(0.7f, 0.76f, 0.6f), 11.f },
-				{ EMapScan::FernB, TEXT("FernB"), { { TEXT("_c"), FVector2f(-14.f, 0.f), 40.f, 1.25f }, { TEXT("_b"), FVector2f(44.f, 26.f), 200.f, 1.f } }, FLinearColor(0.8f, 0.8f, 0.55f), 11.f },
-				{ EMapScan::FernBronze, TEXT("FernBronze"), { { TEXT("_c"), FVector2f::ZeroVector, 120.f, 1.3f }, { TEXT("_d"), FVector2f(-5.f, 5.f), 10.f, 1.2f } }, FLinearColor(0.88f, 0.6f, 0.34f), 11.f } } });
+				{ EMapScan::FernB, TEXT("FernB"), { { TEXT("_c"), FVector2f(-14.f, 0.f), 40.f, 1.25f }, { TEXT("_b"), FVector2f(44.f, 26.f), 200.f, 1.f } }, FLinearColor::White, 11.f, 120, 0.25f,
+					{ Gold, Gold, Straw, Olive, Russet } },
+				{ EMapScan::FernBronze, TEXT("FernBronze"), { { TEXT("_c"), FVector2f::ZeroVector, 120.f, 1.3f }, { TEXT("_d"), FVector2f(-5.f, 5.f), 10.f, 1.2f } }, FLinearColor::White, 11.f, 120, 0.25f,
+					{ Russet, Brown, Russet, Straw, Brown } } } });
 		FGrade Nettle = Green;
 		Nettle.Desaturate = 0.2f;
 		Out.Add({ TEXT("nettle_plant"), TEXT("Nettles"), 1024, Nettle,
 			{ { EMapScan::Nettles, TEXT("Nettles"),
 				{ { TEXT("tall_a"), FVector2f(0.f, 0.f), 0.f, 3.4f }, { TEXT("tall_b"), FVector2f(24.f, 12.f), 90.f, 3.1f }, { TEXT("medium_a"), FVector2f(-20.f, 18.f), 200.f, 3.8f },
 					{ TEXT("tall_b"), FVector2f(-14.f, -24.f), 250.f, 2.8f }, { TEXT("medium_b"), FVector2f(18.f, -20.f), 140.f, 4.2f } },
-				FLinearColor(0.9f, 0.86f, 0.74f), 12.f, 70 } } });
-		Out.Add({ TEXT("weed_plant_02"), TEXT("Dock"), 1024, Nettle,
-			{ { EMapScan::Dock, TEXT("Dock"), { { TEXT("_a"), FVector2f::ZeroVector, 0.f, 1.3f }, { TEXT("_b"), FVector2f(14.f, -10.f), 80.f, 1.15f } }, FLinearColor(0.95f, 0.86f, 0.68f), 9.f, 60 } } });
+				FLinearColor(0.96f, 0.9f, 0.7f), 12.f, 70 } }, 1.4f });
 		Out.Add({ TEXT("shrub_03"), TEXT("SeedHeads"), 1024, Nettle,
 			{ { EMapScan::SeedHeads, TEXT("SeedHeads"),
 				{ { TEXT("_a"), FVector2f(0.f, 0.f), 0.f, 1.7f }, { TEXT("_b"), FVector2f(20.f, 10.f), 70.f, 1.6f }, { TEXT("_c"), FVector2f(-18.f, 14.f), 160.f, 1.8f },
 					{ TEXT("_a"), FVector2f(-6.f, -22.f), 230.f, 1.5f }, { TEXT("_d"), FVector2f(16.f, -16.f), 300.f, 1.7f } },
-				FLinearColor(0.98f, 0.82f, 0.58f), 9.f, 60 } } });
+				// Going over with the grass round them: as scanned they stood in it as bright lime discs.
+				FLinearColor(0.68f, 0.55f, 0.36f), 9.f, 60 } } });
 		Out.Add({ TEXT("shrub_02"), TEXT("Willow"), 1024, Nettle,
 			{ { EMapScan::WillowA, TEXT("WillowA"), { { TEXT("_b"), FVector2f::ZeroVector, 0.f, 0.75f } }, FLinearColor(0.95f, 0.84f, 0.62f), 14.f, 420 },
 				{ EMapScan::WillowB, TEXT("WillowB"), { { TEXT("_d"), FVector2f::ZeroVector, 0.f, 0.8f } }, FLinearColor(1.f, 0.8f, 0.52f), 14.f, 420 } } });
@@ -1539,6 +1609,29 @@ namespace IronveilMapScansDetail
 		FVector3f Middle = FVector3f::ZeroVector;
 		float Length = 0.f;
 	};
+
+	/**
+	 * A row as wide as the widest of the rows From to To, its middle kept. Cut to its own width alone a round leaf of three
+	 * rows, two of them at its very ends, came out a dark kite (round 14).
+	 */
+	FLeafRow WidestRow(TConstArrayView<FLeafRow> Rows, int32 Row, int32 From, int32 To)
+	{
+		FLeafRow Out = Rows[Row];
+		for (int32 Other = FMath::Max(From, 0); Other <= FMath::Min(To, Rows.Num() - 1); ++Other)
+		{
+			const FLeafRow& Beside = Rows[Other];
+			for (const int32 Edge : { 0, 2 })
+			{
+				const FVector2f Reach = Beside.UV[Edge] - Beside.UV[1];
+				if (Reach.SizeSquared() > (Out.UV[Edge] - Out.UV[1]).SizeSquared())
+				{
+					Out.UV[Edge] = Out.UV[1] + Reach;
+					Out.Position[Edge] = Out.Position[1] + (Beside.Position[Edge] - Beside.Position[1]);
+				}
+			}
+		}
+		return Out;
+	}
 
 	/** The patch cut into strips; false for one that closes on itself (a stem's tube) or is too small to be a leaf. */
 	bool CutStrip(const FSoup& Mesh, TConstArrayView<int32> Patch, float RowEvery, FLeafStrip& Out)
@@ -1647,16 +1740,20 @@ namespace IronveilMapScansDetail
 			Out.Length += Last.IsZero() ? 0.f : FVector3f::Distance(Last, Here);
 			Last = Here;
 		}
+		// Cut four times as finely as it is laid, so each row laid is as wide as the leaf anywhere near it.
 		const int32 Rows = FMath::Clamp(1 + FMath::RoundToInt(Out.Length / RowEvery), 3, 7);
-		for (int32 Row = 0; Row < Rows; ++Row)
+		constexpr int32 Finer = 4;
+		const int32 FineRows = (Rows - 1) * Finer + 1;
+		TArray<FLeafRow> Fine;
+		for (int32 Row = 0; Row < FineRows; ++Row)
 		{
-			const float S = FMath::Lerp(Low, High, FMath::Lerp(0.015f, 0.985f, static_cast<float>(Row) / (Rows - 1)));
+			const float S = FMath::Lerp(Low, High, FMath::Lerp(0.015f, 0.985f, static_cast<float>(Row) / (FineRows - 1)));
 			const TArray<FCross> Cut = CrossAt(S);
 			if (Cut.Num() < 2)
 			{
 				continue;
 			}
-			FLeafRow& Strip = Out.Rows.AddDefaulted_GetRef();
+			FLeafRow& Strip = Fine.AddDefaulted_GetRef();
 			for (int32 Column = 0; Column < 3; ++Column)
 			{
 				const float T = FMath::Lerp(Cut[0].T, Cut.Last().T, Column * 0.5f);
@@ -1671,7 +1768,16 @@ namespace IronveilMapScansDetail
 				Strip.UV[Column] = Mean + Along * S + Across * T;
 			}
 		}
-		return Out.Rows.Num() >= 2;
+		if (Fine.Num() < Finer)
+		{
+			return false;
+		}
+		for (int32 Row = 0; Row < Rows; ++Row)
+		{
+			const int32 At = Row * (Fine.Num() - 1) / (Rows - 1);
+			Out.Rows.Add(WidestRow(Fine, At, At - Finer / 2, At + Finer / 2));
+		}
+		return true;
 	}
 
 	/** A plant's leaf or stem vertex: lit half by its own facing and half by the plant's rounded mass, swaying with its height. */
@@ -1699,24 +1805,30 @@ namespace IronveilMapScansDetail
 		}
 	};
 
-	/** The strip in a mesh, Grow times its size about its middle; every other row and its middle left out when bFar. */
+	/**
+	 * The strip in a mesh, Grow times its size about its middle; when bFar three of its rows, as wide as those left out, and
+	 * no middle.
+	 */
 	void AddStrip(FIronveilMeshBuilder& Mesh, const FLeafStrip& Strip, const FPlantLight& Light, float Grow, bool bFar)
 	{
-		TArray<const FLeafRow*> Rows;
-		for (int32 Row = 0; Row < Strip.Rows.Num(); ++Row)
+		TArray<FLeafRow> Rows;
+		const int32 Final = Strip.Rows.Num() - 1;
+		if (bFar && Final > 1)
 		{
-			if (!bFar || Row == 0 || Row + 1 == Strip.Rows.Num() || Row == Strip.Rows.Num() / 2)
-			{
-				Rows.Add(&Strip.Rows[Row]);
-			}
+			const int32 Half = Strip.Rows.Num() / 2;
+			Rows = { WidestRow(Strip.Rows, 0, 0, Half - 1), WidestRow(Strip.Rows, Half, 1, Final - 1), WidestRow(Strip.Rows, Final, Half + 1, Final) };
+		}
+		else
+		{
+			Rows = Strip.Rows;
 		}
 		const TArray<int32> Columns = bFar ? TArray<int32>{ 0, 2 } : TArray<int32>{ 0, 1, 2 };
 		TArray<int32> Before;
 		for (int32 Row = 0; Row < Rows.Num(); ++Row)
 		{
-			const FLeafRow& Here = *Rows[Row];
-			const FLeafRow& Next = *Rows[FMath::Min(Row + 1, Rows.Num() - 1)];
-			const FLeafRow& Last = *Rows[FMath::Max(Row - 1, 0)];
+			const FLeafRow& Here = Rows[Row];
+			const FLeafRow& Next = Rows[FMath::Min(Row + 1, Rows.Num() - 1)];
+			const FLeafRow& Last = Rows[FMath::Max(Row - 1, 0)];
 			const FVector3f Down = Next.Position[1] - Last.Position[1];
 			TArray<int32> Now;
 			for (const int32 Column : Columns)
@@ -1813,12 +1925,13 @@ namespace IronveilMapScansDetail
 		FPlantLight Light;
 		Light.Height = FMath::Max(Box.Max.Z, 10.f);
 		Light.Radius = FMath::Max(FMath::Max(Box.GetSize().X, Box.GetSize().Y) * 0.5f, 10.f);
-		Light.Tint = Plant.Tint;
+		// Its stems straw where its leaves have turned.
+		Light.Tint = Plant.Turned.Num() > 0 ? FLinearColor(0.55f, 0.38f, 0.2f) : Plant.Tint;
 		Light.Sway = Plant.Sway;
 		Weld(Stems, false);
 		// Every leaf close by; farther off a half, then a fifth of them, each grown to cover for those left out.
-		const float Shares[] = { 1.f, 0.55f, 0.21f };
-		const float Grows[] = { 1.f, 1.26f, 1.9f };
+		const float Shares[] = { 1.f, 0.55f, 0.26f };
+		const float Grows[] = { 1.f, 1.26f, 1.65f };
 		TArray<FIronveilMeshBuilder> LODs;
 		LODs.Reserve(UE_ARRAY_COUNT(Shares));
 		for (int32 LOD = 0; LOD < UE_ARRAY_COUNT(Shares); ++LOD)
@@ -1829,14 +1942,20 @@ namespace IronveilMapScansDetail
 				// Spread evenly through the plant whatever order the scan lists its leaves in.
 				if (FMath::Frac(Index * 0.618034f) < Shares[LOD])
 				{
-					AddStrip(Mesh, Leaves[Index], Light, Grows[LOD], LOD > 0);
+					FPlantLight Leaf = Light;
+					if (Plant.Turned.Num() > 0)
+					{
+						Leaf.Tint = Plant.Turned[FMath::FloorToInt(FMath::Frac(Index * 0.754878f + 0.31f) * Plant.Turned.Num()) % Plant.Turned.Num()];
+					}
+					AddStrip(Mesh, Leaves[Index], Leaf, Grows[LOD], LOD > 0);
 				}
 			}
-			if (Stems.NumTriangles() == 0 || LOD > 1)
+			if (Stems.NumTriangles() == 0)
 			{
 				continue;
 			}
-			FSoup Stem = Reduce(Stems, LOD == 0 ? FMath::Max(Plant.StemTriangles, 66) : FMath::Max(Plant.StemTriangles / 2, 66));
+			// At every LOD: the last one shows from some 5 m on, where leaves without a stem still hung in the air.
+			FSoup Stem = Reduce(Stems, FMath::Max(Plant.StemTriangles >> LOD, 66));
 			Weld(Stem, false);
 			SmoothNormals(Stem);
 			ComputeTangents(Stem);
@@ -1859,10 +1978,14 @@ namespace IronveilMapScansDetail
 
 	FString RecipeOf(const FPlantSheet& Sheet)
 	{
-		FString Out = FString::Printf(TEXT("v%d|2|%s|%d|%.3f %.3f %.3f"), RecipeVersion, Sheet.Folder, Sheet.TextureSize, Sheet.Grade.Desaturate, Sheet.Grade.Match, Sheet.Grade.Shade);
+		FString Out = FString::Printf(TEXT("v%d|4|%s|%d|%.3f %.3f %.3f %.2f"), RecipeVersion, Sheet.Folder, Sheet.TextureSize, Sheet.Grade.Desaturate, Sheet.Grade.Match, Sheet.Grade.Shade, Sheet.Lift);
 		for (const FPlant& Plant : Sheet.Plants)
 		{
 			Out += FString::Printf(TEXT("|%s %s %.1f %d %.2f"), Plant.Name, *Plant.Tint.ToString(), Plant.RowEvery, Plant.StemTriangles, Plant.Sway);
+			for (const FLinearColor& Turned : Plant.Turned)
+			{
+				Out += TEXT(" ") + Turned.ToString();
+			}
 			for (const FSprig& Sprig : Plant.Sprigs)
 			{
 				Out += FString::Printf(TEXT(" %s %s %.0f %.2f"), Sprig.Node, *Sprig.At.ToString(), Sprig.Yaw, Sprig.Scale);
@@ -1885,6 +2008,91 @@ namespace IronveilMapScansDetail
 		return nullptr;
 	}
 
+	/**
+	 * A plant sheet's cut (in Color's alpha) kept to what the scan's own leaves and stems cover, and their colour spread past
+	 * their edges. The photos' cut-outs run on into streaks and black wedges between the leaves, which a strip laid wider than
+	 * its leaf picked up: nettles stood in the grass as black kites on stems (round 14).
+	 */
+	void CutToLeaves(const FGltf& File, const FPlantSheet& Sheet, TArray<FLinearColor>& Color)
+	{
+		const int32 Size = Sheet.TextureSize;
+		TArray<uint8> Covered;
+		Covered.Init(0, Color.Num());
+		TSet<FString> Seen;
+		for (const FPlant& Plant : Sheet.Plants)
+		{
+			for (const FSprig& Sprig : Plant.Sprigs)
+			{
+				bool bSeen = false;
+				Seen.Add(Sprig.Node, &bSeen);
+				FSoup Mesh;
+				if (!bSeen && File.Append(Sprig.Node, Mesh))
+				{
+					ForTexels(Mesh, Size, 0.6f, [&Covered](int32 Texel, const int32*, const FVector3f&) { Covered[Texel] = 1; });
+				}
+			}
+		}
+		// The photo's rim, near black, takes the leaf's colour too.
+		constexpr float Black = 0.009f;
+		FLinearColor Sum = FLinearColor::Transparent;
+		int32 Count = 0;
+		TArray<uint8> Known;
+		Known.Init(0, Color.Num());
+		for (int32 Texel = 0; Texel < Color.Num(); ++Texel)
+		{
+			FLinearColor& Pixel = Color[Texel];
+			Pixel.A = Covered[Texel] ? Pixel.A : 0.f;
+			if (Pixel.A > 0.42f && FMath::Max3(Pixel.R, Pixel.G, Pixel.B) > Black)
+			{
+				Pixel = FLinearColor(Pixel.R * Sheet.Lift, Pixel.G * Sheet.Lift, Pixel.B * Sheet.Lift, Pixel.A);
+				Known[Texel] = 1;
+				Sum += Pixel;
+				++Count;
+			}
+		}
+		if (Count == 0)
+		{
+			return;
+		}
+		auto Wear = [&Color](int32 Texel, const FLinearColor& Worn) { Color[Texel] = FLinearColor(Worn.R, Worn.G, Worn.B, Color[Texel].A); };
+		for (int32 Step = 0; Step < 10; ++Step)
+		{
+			const TArray<uint8> Had = Known;
+			for (int32 Texel = 0; Texel < Color.Num(); ++Texel)
+			{
+				if (Had[Texel])
+				{
+					continue;
+				}
+				const int32 X = Texel % Size;
+				const int32 Y = Texel / Size;
+				FLinearColor Near = FLinearColor::Transparent;
+				int32 Sides = 0;
+				for (const FIntPoint Side : { FIntPoint(-1, 0), FIntPoint(1, 0), FIntPoint(0, -1), FIntPoint(0, 1) })
+				{
+					const int32 Next = ((Y + Side.Y + Size) % Size) * Size + (X + Side.X + Size) % Size;
+					if (Had[Next])
+					{
+						Near += Color[Next];
+						++Sides;
+					}
+				}
+				if (Sides > 0)
+				{
+					Wear(Texel, Near / static_cast<float>(Sides));
+					Known[Texel] = 1;
+				}
+			}
+		}
+		for (int32 Texel = 0; Texel < Color.Num(); ++Texel)
+		{
+			if (!Known[Texel])
+			{
+				Wear(Texel, Sum / static_cast<float>(Count));
+			}
+		}
+	}
+
 	bool MakePlants(const FPlantSheet& Sheet, const FString& Recipe, IronveilMapScans::FLibrary& Library)
 	{
 		const FString Folder = SourceFolder() / Sheet.Folder;
@@ -1904,13 +2112,20 @@ namespace IronveilMapScansDetail
 		{
 			Color[Index].A = Cut[Index].R;
 		}
+		CutToLeaves(File, Sheet, Color);
 		UTexture2D* const ColorMap = SaveTexture(FString(TEXT("T_SC_")) + Sheet.Name, Sheet.TextureSize, Color, false, true);
 		UTexture2D* const NormalMap = SaveTexture(FString(TEXT("T_SC_")) + Sheet.Name + TEXT("_N"), Sheet.TextureSize, EncodeNormals(Normals), true, false);
 		UMaterialInterface* const Look = SaveInstance(TreeArt<UMaterial>(TEXT("M_BD_ScanLeaves")), FString(TEXT("MI_SC_")) + Sheet.Name, TEXT("Leaves"), ColorMap, TEXT("LeavesNormal"), NormalMap);
+		UMaterialInterface* TurnedLook = nullptr;
+		if (Sheet.Plants.ContainsByPredicate([](const FPlant& Plant) { return Plant.Turned.Num() > 0; }))
+		{
+			TurnedLook = SaveInstance(TreeArt<UMaterial>(TEXT("M_BD_TurnedLeaves")), FString(TEXT("MI_SC_")) + Sheet.Name + TEXT("Turned"), TEXT("Leaves"), ColorMap, TEXT("LeavesNormal"), NormalMap);
+		}
 		bool bOk = Look != nullptr;
 		for (const FPlant& Plant : Sheet.Plants)
 		{
-			bOk = bOk && MakePlant(File, Plant, Look, Library);
+			UMaterialInterface* const Worn = Plant.Turned.Num() > 0 ? TurnedLook : Look;
+			bOk = bOk && Worn && MakePlant(File, Plant, Worn, Library);
 		}
 		if (bOk)
 		{

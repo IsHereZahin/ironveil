@@ -35,10 +35,13 @@ enum class EMapScan : uint8
 	BranchB,
 	BranchC,
 	/**
-	 * The farm's pickup, the burnt-out saloon (front to +X) and the farm trailer (its drawbar to -X), of our own design
-	 * (Tools/BuildVehicles.py), standing on the ground but for their wheels: Wheel and its bare Rim are centred on the hub, their outer face to +Y.
+	 * The farm's pickup, the shop's flatbed lorry, the burnt-out saloon (Tools/VehicleModels.py, front to +X) and the farm
+	 * trailer (Tools/BuildVehicles.py, its drawbar to -X), of our own design, standing on the ground but for their wheels:
+	 * Wheel and its bare Rim are centred on the hub, their outer face to +Y. The tractor stands on its own wheels.
 	 */
 	Pickup,
+	Lorry,
+	Tractor,
 	Wreck,
 	Trailer,
 	Wheel,
@@ -77,12 +80,11 @@ enum class EMapScan : uint8
 	Generator,
 	JerryCan,
 	Ladder,
-	/** Scanned plants: ferns green and bronzed, a nettle patch, a dock, a stand of yellowed seed-heads, thin willow. */
+	/** Scanned plants: ferns green, half gone to gold and dead russet, a nettle patch, a stand of yellowed seed-heads, thin willow. */
 	FernA,
 	FernB,
 	FernBronze,
 	Nettles,
-	Dock,
 	SeedHeads,
 	WillowA,
 	WillowB,

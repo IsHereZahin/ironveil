@@ -48,6 +48,8 @@ namespace IronveilMapTreeCards
 		/** How far left and right of the trunk the tree reaches at the foot, at Waist of the way up and at the top: a card cut to this holds all of it. */
 		FVector2f Reach[3] = { FVector2f::ZeroVector, FVector2f::ZeroVector, FVector2f::ZeroVector };
 		static constexpr float Waist = 0.4f;
+		/** How far toward the viewer the trunk stands from the card's plane at the same three heights: the card bends there with it. */
+		float Forward[3] = { 0.f, 0.f, 0.f };
 	};
 
 	class FAtlas
@@ -76,7 +78,7 @@ namespace IronveilMapTreeCards
 	/**
 	 * Adds a tree's picture as an upright card through Foot at Yaw, cut to the tree's outline in two pieces, drawn at
 	 * Scale. bMirror swaps its left and right. Tint is over the picture's colour (linear). Climb: how far the ground rises
-	 * along the card's right, a share of the way, so a long stand keeps to a slope.
+	 * along the card's right, a share of the way, so a long stand keeps to a slope. Wide: how much broader than its picture.
 	 */
-	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb = 0.f);
+	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb = 0.f, float Wide = 1.f);
 }

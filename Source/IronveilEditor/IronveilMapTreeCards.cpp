@@ -235,6 +235,49 @@ namespace IronveilMapTreeCards
 			return Out;
 		}
 
+		/**
+		 * Brings back what the averaging took: light needles against the dark between them. Without it a picture is a smooth
+		 * cushion where the near tree, at the same size on screen, is all fine contrast. Bark hardly any: it is smooth from there.
+		 */
+		void Crisp(FPicture& Picture)
+		{
+			constexpr int32 Radius = 2;
+			auto Brightness = [](const FLinearColor& Value) { return Value.R * 0.3f + Value.G * 0.6f + Value.B * 0.1f; };
+			TArray<float> Bright;
+			Bright.SetNumUninitialized(Picture.Colour.Num());
+			for (int32 Index = 0; Index < Bright.Num(); ++Index)
+			{
+				Bright[Index] = Picture.Colour[Index].A > 0.f ? Brightness(Picture.Colour[Index]) : -1.f;
+			}
+			for (int32 Y = 0; Y < Picture.High; ++Y)
+			{
+				for (int32 X = 0; X < Picture.Wide; ++X)
+				{
+					const int32 Index = Y * Picture.Wide + X;
+					if (Bright[Index] < 0.f)
+					{
+						continue;
+					}
+					float Sum = 0.f;
+					int32 Count = 0;
+					for (int32 NY = FMath::Max(Y - Radius, 0); NY <= FMath::Min(Y + Radius, Picture.High - 1); ++NY)
+					{
+						for (int32 NX = FMath::Max(X - Radius, 0); NX <= FMath::Min(X + Radius, Picture.Wide - 1); ++NX)
+						{
+							const float Near = Bright[NY * Picture.Wide + NX];
+							Sum += FMath::Max(Near, 0.f);
+							Count += Near >= 0.f ? 1 : 0;
+						}
+					}
+					const float Over = Bright[Index] / FMath::Max(Sum / Count, 0.0001f) - 1.f;
+					FLinearColor& Colour = Picture.Colour[Index];
+					const bool bBark = Colour.R > Colour.G && Colour.B > 0.2f * Colour.R;
+					const float Gain = FMath::Clamp(1.f + (bBark ? 0.15f : 0.9f) * Over, 0.5f, 1.7f);
+					Colour = FLinearColor(Colour.R * Gain, Colour.G * Gain, Colour.B * Gain, Colour.A);
+				}
+			}
+		}
+
 		/** At each of the outline's heights as wide as it takes for the straight edges between them to hold every row. */
 		void Outline(const FPicture& Picture, float PerCmX, FCell& Cell)
 		{
@@ -442,6 +485,7 @@ namespace IronveilMapTreeCards
 		}
 		ShadeHollows(Canvas, 130.f);
 		FPicture Picture = Shrink(Canvas);
+		Crisp(Picture);
 		const FVector2f Texel(1.f / Size, 1.f / Size);
 		Cell.UV = FBox2f(FVector2f(Box.Min.X + Padding, Box.Min.Y + Padding) * Texel, FVector2f(Box.Max.X - Padding, Box.Max.Y - Padding) * Texel);
 		Outline(Picture, PerCm.X, Cell);
@@ -508,9 +552,15 @@ namespace IronveilMapTreeCards
 		// The near boughs' own variation (IronveilMapConifers), so a tree keeps its colour where its cards take over.
 		const FPin Hue = Graph.Lerp(Graph.Color(FLinearColor(1.05f, 0.99f, 0.9f)), Graph.Color(FLinearColor(0.94f, 1.01f, 0.98f)), Random);
 		const FPin Light = Graph.Lerp(Graph.Scalar(0.86f), Graph.Scalar(1.12f), Graph.Frac(Graph.Mul(Random, Graph.Scalar(7.13f))));
-		const FPin Albedo = Graph.Mul(Graph.Mul(Graph.Mul({ Picture.Expression, 0 }, Graph.Power({ Vertex.Expression, 0 }, 2.2f)), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		// Needles and leaves from bark, by colour: greener than they are red, or with next to no blue in them. Light comes
+		// through the first only (the trunks glowed orange with it), and their picture lacks the shade the near tree's boughs
+		// throw on each other, so it is drawn darker.
+		const FPin Painted{ Picture.Expression, 0 };
+		const FPin Leafy = Graph.Custom(TEXT("float3 C = max(Shown, 0.0001); return saturate(max((C.g - C.r) / C.g * 6.0 + 0.6, (0.2 - C.b / C.r) * 10.0));"), { { TEXT("Shown"), Painted } }, 1);
+		const FPin Shown = Graph.Mul(Painted, Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(0.8f), Leafy));
+		const FPin Albedo = Graph.Mul(Graph.Mul(Graph.Mul(Shown, Graph.Power({ Vertex.Expression, 0 }, 2.2f)), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
 		Graph.Output(Albedo, MP_BaseColor);
-		Graph.Output(Graph.Mul(Albedo, Graph.Color(FLinearColor(0.72f, 0.78f, 0.4f))), MP_SubsurfaceColor);
+		Graph.Output(Graph.Mul(Albedo, Graph.Mul(Graph.Color(FLinearColor(0.8f, 0.8f, 0.38f)), Leafy)), MP_SubsurfaceColor);
 		// Seen from behind, the picture is its mirror image: left stays left and up stays up, only toward the eye turns
 		// (the engine turns the whole normal over on a back face, so the first two are turned here to stay).
 		const FPin Bump = Graph.Texture(NormalAtlas, UV, true);
@@ -525,7 +575,7 @@ namespace IronveilMapTreeCards
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
-	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb)
+	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb, float Wide)
 	{
 		const FVector3f Right(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
 		const FVector3f Facing(-Right.Y, Right.X, 0.f);
@@ -542,7 +592,7 @@ namespace IronveilMapTreeCards
 				// A little outside the outline, for the finest needles it left out.
 				const float Across = (Edge == 0 ? -1.f : 1.f) * FMath::Min(Cell.Reach[Row][Edge] * 1.03f + 3.f, Cell.HalfWidth);
 				const FVector2f UV(Cell.UV.Min.X + Size.X * (Across / Cell.HalfWidth * 0.5f + 0.5f), Cell.UV.Max.Y - Size.Y * Height);
-				const FVector3f At = Foot + Along * (Across * Scale) + FVector3f(0.f, 0.f, FMath::Lerp(Cell.Foot, Cell.Top, Height) * Scale + Climb * FVector3f::DotProduct(Along, Right) * Across * Scale);
+				const FVector3f At = Foot + Along * (Across * Scale * Wide) + Facing * ((bMirror ? -1.f : 1.f) * Cell.Forward[Row] * Scale * Wide) + FVector3f(0.f, 0.f, FMath::Lerp(Cell.Foot, Cell.Top, Height) * Scale + Climb * FVector3f::DotProduct(Along, Right) * Across * Scale * Wide);
 				Rows[Row][Edge] = Mesh.AddVertex(At, Facing, FLinearColor(Tint.R, Tint.G, Tint.B, 0.f), UV);
 				Mesh.SetTangent(Rows[Row][Edge], Along, BinormalSign);
 			}

@@ -14,7 +14,7 @@ struct FIronveilShowcaseItem;
 /**
  * The walls, fences, huts and power lines of the temperate countryside (2026-12-21, the owner's gameplay reference): a
  * weathered board fence, a precast concrete wall with razor wire along its top, chain-link, concrete jersey barriers, an
- * arched corrugated hut, a greenhouse tunnel, and concrete power poles with their wires. Each is a modelled mesh at its
+ * arched corrugated hut, a greenhouse tunnel, and timber power poles with their wires. Each is a modelled mesh at its
  * true size (EMapMesh::FenceBoard and the kinds after it), shaded in its vertex colours over the surface it is drawn in,
  * with a plainer stand-in for far off; the runs, huts and lines below set them out on the ground.
  */
@@ -102,7 +102,7 @@ namespace IronveilMapBarriers
 	void WaterTower(FIronveilMapKit& Kit, const FVector2D& Center, float Yaw, int32 Seed);
 
 	/**
-	 * Power lines along the paved roads between places: concrete poles 40 m apart beyond one verge (every seventh with a
+	 * Power lines along the paved roads between places: timber poles 40 m apart beyond one verge (every seventh with a
 	 * transformer), three wires sagging between them; a line breaks where a pole would stand on something built, in a
 	 * doorway's way or in water, and no span runs over a building or across a road.
 	 */

@@ -559,7 +559,7 @@ namespace IronveilMapBarriersDetail
 				const float Bay = FMath::Fmod(X + Half, HoopSpacing) / HoopSpacing;
 				In = Sag * FMath::Sin(PI * Bay);
 				Slope = -Sag * PI / HoopSpacing * FMath::Cos(PI * Bay);
-				HoopShade = 0.8f + 0.2f * FMath::Sin(PI * Bay);
+				HoopShade = 0.7f + 0.3f * FMath::Sin(PI * Bay);
 			}
 			const float Foot = bInside ? 0.85f : (Sag > 0.f ? 0.55f : 0.66f);
 			const float Fade = Sag > 0.f ? 110.f : 70.f;
@@ -827,17 +827,86 @@ namespace IronveilMapBarriersDetail
 	/** How far a wire hangs below its ends at a span's middle. */
 	constexpr float WireSag = 55.f;
 
+	/** A pole's radius at a height over its foot. */
+	float PoleRadius(float Z)
+	{
+		return FMath::Lerp(14.f, 9.5f, FMath::Clamp(Z / PolePowerHeight, 0.f, 1.f));
+	}
+
+	/** A tarred timber pole gone grey, its foot 60 cm in the ground, and its crossarm across the line (local Y). */
+	void BuildPoleTimber(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		const int32 Sides = bNear ? 14 : 6;
+		constexpr float Cuts[] = { -60.f, 0.f, 40.f, 220.f, 560.f, PolePowerHeight };
+		for (int32 Cut = 0; Cut + 1 < UE_ARRAY_COUNT(Cuts); ++Cut)
+		{
+			// The tar has stayed darkest at its foot and washed out over the top metres.
+			auto Tone = [](float Z) { return Seen(FMath::Lerp(0.5f, 0.92f, FMath::SmoothStep(0.f, 600.f, Z))); };
+			const FLinearColor High = Tone(Cuts[Cut + 1]);
+			Mesh.AddTube(0, FVector3f(0.f, 0.f, Cuts[Cut]), FVector3f::UpVector, Cuts[Cut + 1] - Cuts[Cut], PoleRadius(Cuts[Cut]), PoleRadius(Cuts[Cut + 1]), Sides, Tone(Cuts[Cut]), Cut + 2 == UE_ARRAY_COUNT(Cuts), &High);
+		}
+		Box(Mesh, 0, FVector3f(-6.f, -SideReach - 15.f, ArmTop - 13.f), FVector3f(6.f, SideReach + 15.f, ArmTop), 0.75f);
+	}
+
 	/**
-	 * A slim spun-concrete pole (its foot 60 cm in the ground, stained darker low down where rain splashes it), a steel
-	 * crossarm across the line (local Y) on two braces (section 2), three porcelain insulators (section 1); with
-	 * bTransformer, a steel transformer drum on two brackets below the arm (section 2).
+	 * What a pole carries: a collar of trodden earth round its foot (section 3), the crossarm's two steel braces (section
+	 * 2), three porcelain insulators (section 1). Close to: iron steps from over a player's reach, a number plate and a
+	 * warning plate, the earth wire in its guard. With bTransformer, a steel transformer drum on two brackets below the arm.
 	 */
-	void BuildPole(FIronveilMeshBuilder& Mesh, bool bNear, bool bTransformer)
+	void BuildPoleIron(FIronveilMeshBuilder& Mesh, bool bNear, bool bTransformer)
 	{
 		const int32 Sides = bNear ? 10 : 5;
-		const FLinearColor Top = Seen(0.97f);
-		Mesh.AddTube(0, FVector3f(0.f, 0.f, -60.f), FVector3f::UpVector, PolePowerHeight + 60.f, 13.f, 8.5f, Sides, Seen(0.74f), true, &Top);
-		Box(Mesh, 2, FVector3f(-5.f, -SideReach - 15.f, ArmTop - 9.f), FVector3f(5.f, SideReach + 15.f, ArmTop), 0.75f);
+		{
+			// Earth heaped and trodden round it, uneven.
+			const int32 Around = bNear ? 14 : 6;
+			for (int32 Side = 0; Side < Around; ++Side)
+			{
+				auto Rim = [&](int32 Index, float Out, float Z)
+				{
+					const float Angle = 2.f * PI * (Index % Around) / Around;
+					const float Reach = Out * (1.f + 0.24f * FMath::Sin(Angle * 3.f + 1.f) + 0.12f * FMath::Sin(Angle * 5.f));
+					return FVector3f(FMath::Cos(Angle) * Reach, FMath::Sin(Angle) * Reach, Z);
+				};
+				const FVector3f A = Rim(Side, 46.f, -5.f);
+				const FVector3f B = Rim(Side + 1, 46.f, -5.f);
+				const FVector3f C = Rim(Side + 1, 16.f, 7.f);
+				const FVector3f D = Rim(Side, 16.f, 7.f);
+				const FVector3f Normal = (FVector3f(A.X + B.X, A.Y + B.Y, 0.f).GetSafeNormal() * 0.4f + FVector3f::UpVector).GetSafeNormal();
+				Quad(Mesh, 3, A, B, C, D, Normal, Seen(0.9f));
+				Quad(Mesh, 3, D, C, FVector3f(0.f, 0.f, 8.f), FVector3f(0.f, 0.f, 8.f), FVector3f::UpVector, Seen(0.7f));
+			}
+		}
+		if (bNear)
+		{
+			for (int32 Step = 0; Step < 13; ++Step)
+			{
+				const float Z = 300.f + Step * 42.f;
+				const float Way = Step % 2 ? 1.f : -1.f;
+				const float From = PoleRadius(Z) - 1.f;
+				Mesh.AddTube(2, FVector3f(Way * From, 0.f, Z), FVector3f(Way, 0.f, 0.f), 15.f, 1.f, 1.f, 5, Seen(0.7f), true);
+				Mesh.AddTube(2, FVector3f(Way * (From + 14.4f), 0.f, Z), FVector3f::UpVector, 3.4f, 1.f, 1.f, 5, Seen(0.7f), true);
+			}
+			// Toward the road (local Y either side, whichever that is): the number over the warning.
+			for (const float Way : { -1.f, 1.f })
+			{
+				const float Out = PoleRadius(190.f);
+				Box(Mesh, 1, FVector3f(-7.f, Way * (Out + 0.7f) - 0.4f, 186.f), FVector3f(7.f, Way * (Out + 0.7f) + 0.4f, 204.f), 0.86f);
+				for (int32 Mark = 0; Mark < 3; ++Mark)
+				{
+					Box(Mesh, 2, FVector3f(-4.6f + Mark * 3.4f, Way * (Out + 1.3f) - 0.3f, 190.f), FVector3f(-2.6f + Mark * 3.4f, Way * (Out + 1.3f) + 0.3f, 200.f), 0.18f);
+				}
+				Box(Mesh, 4, FVector3f(-9.f, Way * (Out + 0.7f) - 0.4f, 160.f), FVector3f(9.f, Way * (Out + 0.7f) + 0.4f, 180.f), 0.95f);
+				Box(Mesh, 2, FVector3f(-1.2f, Way * (Out + 1.3f) - 0.3f, 166.f), FVector3f(1.2f, Way * (Out + 1.3f) + 0.3f, 176.f), 0.16f);
+				Box(Mesh, 2, FVector3f(-6.f, Way * (Out + 1.3f) - 0.3f, 162.6f), FVector3f(6.f, Way * (Out + 1.3f) + 0.3f, 164.f), 0.16f);
+			}
+			// Bands that hold the plates, and the earth wire down one side in its guard.
+			for (const float Z : { 183.f, 206.f, 157.f })
+			{
+				Mesh.AddTube(2, FVector3f(0.f, 0.f, Z), FVector3f::UpVector, 1.4f, PoleRadius(Z) + 0.5f, PoleRadius(Z) + 0.5f, 14, Seen(0.6f), true);
+			}
+			Mesh.AddTube(2, FVector3f(9.6f, 9.6f, -10.f), FVector3f(-0.0036f, -0.0036f, 1.f).GetSafeNormal(), 250.f, 2.2f, 2.2f, 6, Seen(0.55f), true);
+			Mesh.AddTube(2, FVector3f(8.8f, 8.8f, 238.f), FVector3f(-0.0036f, -0.0036f, 1.f).GetSafeNormal(), 600.f, 0.6f, 0.6f, 4, Seen(0.45f), false);
+		}
 		for (const float Side : { -1.f, 1.f })
 		{
 			// A flat brace from the pole up to the arm, 50 cm out.
@@ -905,6 +974,28 @@ namespace IronveilMapBarriersDetail
 		Kit.Mesh(EMapMesh::PowerWire, FTransform(Turn, A, FVector(Span.Size() / 100.f, 1.f, 1.f)), EMapCollision::None, EMapCull::Building, nullptr, false);
 	}
 
+	/** A pole's grain: upright, and along the crossarm, which lies across the line. */
+	IronveilMapWallArt::FPlace PolePlace(const FIronveilMeshBuilder::FVertex& Vertex)
+	{
+		const FVector3f& P = Vertex.Position;
+		if (P.Z > ArmTop - 20.f && P.Z < ArmTop + 1.f && FMath::Abs(P.X) < 6.5f && (FMath::Abs(P.Y) > 60.f))
+		{
+			IronveilMapWallArt::FPlace Place;
+			Place.UV = FVector2f(P.Y, FMath::Abs(Vertex.Normal.Z) > 0.7f ? P.X : -P.Z);
+			Place.U = FVector3f::RightVector;
+			Place.V = FMath::Abs(Vertex.Normal.Z) > 0.7f ? FVector3f::ForwardVector : FVector3f(0.f, 0.f, -1.f);
+			Place.Above = P.Z;
+			return Place;
+		}
+		IronveilMapWallArt::FPlace Place;
+		// Round it, so its checks run up the whole of it.
+		Place.UV = FVector2f(-P.Z, 13.f * FMath::Atan2(P.Y, P.X));
+		Place.U = FVector3f(0.f, 0.f, -1.f);
+		Place.V = FVector3f(-Vertex.Normal.Y, Vertex.Normal.X, 0.f);
+		Place.Above = FMath::Max(P.Z, 0.f);
+		return Place;
+	}
+
 	/** One of the meshes this file saves: how to build it, its materials, when it drops to its far detail, its collision. */
 	/** The hut's sheets as M_BD_Wall wears them: along its length and round its arch, or across and down its ends. */
 	IronveilMapWallArt::FPlace HutPlace(const FIronveilMeshBuilder::FVertex& Vertex, float Radius)
@@ -944,6 +1035,8 @@ namespace IronveilMapBarriersDetail
 		int32 CollisionSections = -1;
 		/** The arch's radius of a hut finished as the walls are (IronveilMapWallArt); 0 for what keeps the plain looks. */
 		float FinishedRadius = 0.f;
+		/** What is added to a pole once its timber is dressed for the finish (PolePlace): it keeps the plain looks. */
+		TFunction<void(FIronveilMeshBuilder&, bool)> Iron = nullptr;
 	};
 
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1191,6 +1284,8 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 	constexpr float Wall = PrecastWallLength * 0.5f;
 	constexpr float Link = ChainLinkLength * 0.5f;
 	constexpr float Barrier = JerseyBarrierLength * 0.5f;
+	const TArray<UMaterialInterface*> PoleLooks = { IronveilMapWallArt::Fitted(Out, EMapSurface::WoodDark), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal),
+		Out.Surface(EMapSurface::Earth), Out.Surface(EMapSurface::CraneYellow) };
 	const FBarrierMesh Meshes[] = {
 		{ EMapMesh::FenceBoard, TEXT("SM_BD_FenceBoard"), BuildBoardFence, { Out.Surface(EMapSurface::BoardGrey) }, 0.12f, EIronveilMeshCollision::Simple,
 		  { FBox3f(FVector3f(-Board, -1.2f, 0.f), FVector3f(Board, 10.2f, BoardFenceHeight)) } },
@@ -1207,10 +1302,10 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 		{ EMapMesh::ArchHut, TEXT("SM_BD_ArchHut"), BuildArchHut,
 		  { IronveilMapWallArt::Sheeting(EMapSurface::Galvanised), IronveilMapWallArt::Sheeting(EMapSurface::CladOlive), IronveilMapWallArt::Pane(),
 			IronveilMapWallArt::Fitted(Out, EMapSurface::ConcreteDark) }, 0.25f, EIronveilMeshCollision::Exact, {}, -1, ArchHutRadius },
-		{ EMapMesh::PowerPole, TEXT("SM_BD_PowerPole"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPole(Mesh, bNear, false); },
-		  { Out.Surface(EMapSurface::Precast), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal) }, 0.04f, EIronveilMeshCollision::Simple, {} },
-		{ EMapMesh::PowerPoleTransformer, TEXT("SM_BD_PowerPoleTransformer"), [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPole(Mesh, bNear, true); },
-		  { Out.Surface(EMapSurface::Precast), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal) }, 0.04f, EIronveilMeshCollision::Simple, {} },
+		{ EMapMesh::PowerPole, TEXT("SM_BD_PowerPole"), BuildPoleTimber, PoleLooks, 0.16f, EIronveilMeshCollision::Simple, {}, -1, 0.f,
+		  [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPoleIron(Mesh, bNear, false); } },
+		{ EMapMesh::PowerPoleTransformer, TEXT("SM_BD_PowerPoleTransformer"), BuildPoleTimber, PoleLooks, 0.16f, EIronveilMeshCollision::Simple, {}, -1, 0.f,
+		  [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPoleIron(Mesh, bNear, true); } },
 		{ EMapMesh::PowerWire, TEXT("SM_BD_PowerWire"), BuildWires, { Out.Surface(EMapSurface::PaintBlack) }, 0.02f, EIronveilMeshCollision::None, {} },
 		// Only the film collides: the hoops and boards lie inside it.
 		{ EMapMesh::Greenhouse, TEXT("SM_BD_Greenhouse"), BuildGreenhouse, { Out.Surface(EMapSurface::Film), Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::Wood) },
@@ -1229,6 +1324,17 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 			auto Place = [&Part](const FIronveilMeshBuilder::FVertex& Vertex) { return HutPlace(Vertex, Part.FinishedRadius); };
 			Near = IronveilMapWallArt::Dressed(Near, Sections, Place);
 			Far = IronveilMapWallArt::Dressed(Far, Sections, Place);
+		}
+		if (Part.Iron)
+		{
+			FIronveilMeshBuilder* const Levels[] = { &Near, &Far };
+			for (FIronveilMeshBuilder* const Level : Levels)
+			{
+				*Level = IronveilMapWallArt::Dressed(*Level, Sections, PolePlace);
+				FIronveilMeshBuilder Iron(Sections);
+				Part.Iron(Iron, Level == &Near);
+				Level->Append(Iron, FTransform3f::Identity);
+			}
 		}
 		FIronveilMeshCollisionShapes Shapes;
 		Shapes.Boxes = Part.Solid;
@@ -1502,7 +1608,7 @@ void IronveilMapBarriers::ArchHut(FIronveilMapKit& Kit, const FVector2D& Center,
 		Kit.Cylinder(EMapSurface::RustDark, Frame.World(Flue + FVector(0.f, 0.f, Shell + 28.f)), 17.f, 130.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
 		Kit.Cylinder(EMapSurface::Galvanised, Frame.World(Flue + FVector(0.f, 0.f, Shell + 5.f)), 34.f, 12.f, Frame.Rotation(FQuat(FVector::ForwardVector, 0.4f)), EMapCollision::None,
 			EMapCull::Prop);
-		Kit.Cylinder(EMapSurface::RustDark, Frame.World(Flue + FVector(0.f, 0.f, Shell + 100.f)), 28.f, 3.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);
+		IronveilMapFittings::FlueCap(Kit, Frame, Flue + FVector(0.f, 0.f, Shell + 93.f), 17.f, EMapSurface::RustDark);
 		for (const float X : { -120.f, 220.f })
 		{
 			Kit.Cylinder(EMapSurface::Galvanised, Frame.World(FVector(X, 0.f, R + 10.f)), 30.f, 26.f, Frame.Rotation(), EMapCollision::None, EMapCull::Prop);

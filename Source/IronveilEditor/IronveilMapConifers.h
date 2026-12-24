@@ -23,6 +23,7 @@ class UTexture2D;
  *   trunk, grey below and orange above.
  * - Far off (LOD 2 and 3) a tree is pictures of its own near mesh on two crossed cards (IronveilMapTreeCards), at LOD 2
  *   with its largest boughs still standing out of them.
+ * - Its shadow is cast by a stand-in of a few hundred triangles (FLibrary::ShadowCasters).
  */
 namespace IronveilMapConifers
 {

@@ -3,6 +3,9 @@
 #include "CoreMinimal.h"
 #include "IronveilMapKit.h"
 
+class UStaticMesh;
+class UTexture2D;
+
 /**
  * The slice's rooms, furnished piece by piece with what people live and work with (interior review, 2026-12-23: three
  * bare tables and a red sofa read as a blockout). The pieces are made by Tools/BuildFurniture.py from CC0 scans and our
@@ -110,4 +113,10 @@ namespace IronveilMapFurniture
 
 	/** The turn that puts a piece's back to a wall. */
 	float YawTo(EWall Wall);
+
+	/** A piece as its own mesh, for one that stands out of doors; null when it was never made. */
+	UStaticMesh* PieceMesh(const TCHAR* Piece);
+
+	/** One of Tools/BuildFurniture.py's sheets as a texture: imported from its folder when it is there, else the one saved before. */
+	UTexture2D* SheetTexture(const TCHAR* File, const TCHAR* Asset, bool bNormal);
 }

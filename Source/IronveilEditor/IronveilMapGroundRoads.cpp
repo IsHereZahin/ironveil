@@ -233,6 +233,8 @@ namespace IronveilMapGroundDetail
 			Out.Color = Geography.GroundWeights(P);
 			// The terrain has no sand on a small map: that channel carries the gravel past the reach of the mix texture.
 			Out.Color.G = Geography.FineMix(P).R;
+			// Nor mud: the woods' litter, as the terrain has it (AddLandVertex).
+			Out.Color.B = static_cast<float>(Geography.FlatLitterAt(P));
 			Out.Data = FVector2f(Geography.FlatDataAt(P));
 			FGeo::FVerge Verge;
 			if (Geography.VergeAt(P, Verge))

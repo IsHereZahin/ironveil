@@ -255,6 +255,8 @@ public:
 	void BeginMerge(const FString& Root, const FString& Name);
 	/** Saves the merged mesh (and a plain far version) and starts placing parts one by one again. */
 	void EndMerge();
+	/** A room inside the building being merged (its box in In), so its walls are finished as a room's and the outer ones never are. */
+	void InsideRoom(const FMapFrame& In, const FBox& Local, bool bUnderRoof = false);
 	/** Whether parts laid now go into one mesh, so small ones (a rafter's end, a fence's every board) cost no instance each. */
 	bool IsMerging() const { return bMerging; }
 
@@ -304,6 +306,14 @@ private:
 	 * shell): ledges the rain drips from, and shelter over the walls under them.
 	 */
 	TArray<FBox> MergeOthers;
+	struct FMergeRoom
+	{
+		FTransform Frame;
+		FBox Box;
+		bool bUnderRoof = false;
+	};
+	/** The rooms of what is being merged (InsideRoom). */
+	TArray<FMergeRoom> MergeRooms;
 	/** The meshes from outside the library that may be solid (Prop), and what stands in for a library mesh (Substitute). */
 	TSet<UStaticMesh*> SolidProps;
 	TMap<EMapMesh, UStaticMesh*> StandIns;
@@ -453,6 +463,8 @@ struct FBuildingSpec
 	 * where it is tin, timber, bamboo or earth, which show inside too).
 	 */
 	EMapSurface Interior = EMapSurface::Count;
+	/** The rooms over the ground floor's, without the dado (Count: as on the ground floor): a flat papered over a shop. */
+	EMapSurface UpperInterior = EMapSurface::Count;
 	/** A dado up the rooms' walls to DadoHeight (Count: none), and the skirting along their foot (Count: none). */
 	EMapSurface Dado = EMapSurface::Count;
 	float DadoHeight = 110.f;
@@ -479,12 +491,30 @@ struct FBuildingSpec
 	 * not climb them. One window on each floor, at the back where there is one, stays open as the way in and out.
 	 */
 	bool bGlazed = false;
+	/**
+	 * What stands in the windows left open to climb through, in a merged building whose windows have no leaves of their own
+	 * (EWindows::None): never a bare hole (gate 1, 2026-12-23).
+	 */
+	enum class EOpenWindows : uint8
+	{
+		/** Its two sashes swung out on their hinges. */
+		Swung,
+		/** Its glazing broken out, splinters left in the frame. */
+		Broken,
+		/** A plank shutter hinged at the head, propped out on a stick. */
+		Propped,
+		/** A barn's: propped shutters and broken windows by turns. */
+		Mixed
+	};
+	EOpenWindows OpenWindows = EOpenWindows::Swung;
 	/** Meters, pipes, vents, lamps and cables on its outer walls (IronveilMapFittings), by what it is used for. */
 	bool bFittings = false;
 	/** A striped awning over a shop front (Count: none). */
 	EMapSurface AwningLook = EMapSurface::Count;
 	/** Curtains drawn back beside each window inside (CurtainLook; Count: the furniture's fabric). */
 	bool bCurtains = false;
+	/** Held back by a band at two thirds of their height (a merged building's); else they hang free. */
+	bool bTiedCurtains = true;
 	EMapSurface CurtainLook = EMapSurface::Count;
 	/** A roller blind in CurtainLook pulled part way down inside each window, its foot over a standing player's head. */
 	bool bBlinds = false;

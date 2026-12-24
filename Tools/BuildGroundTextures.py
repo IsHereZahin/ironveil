@@ -7,7 +7,7 @@ With no argument everything is built. Written to Local/Sources/Ground, from wher
 ground_<layer>_c.png   sRGB colour, height in alpha (for blending one ground into the next by what stands higher)
 ground_<layer>_n.png   linear: normal X, normal Y, roughness, ambient occlusion
 grass_sheet.png        cut-out grass, crop, weeds and fallen leaves (cells listed in SHEET below)
-road_wear.png          linear: repairs, cracks and holes, stains, paint wear, over 6.5 m by 13 m of carriageway
+road_wear.png          linear: tone, cracks and holes, stains, paint wear, over 6.5 m by 13 m of carriageway
 Every ground layer tiles. Sizes in metres are given beside each layer; the material repeats them at those sizes.
 """
 import math
@@ -565,7 +565,7 @@ SHEET = {
     'tall': (320, 256, 512, 0.50),
     'crop': (832, 256, 512, 0.50),
     'flat': (1344, 256, 256, 0.45),
-    'stubble': (1600, 1024, 160, 1.60),
+    'stubble': (1600, 256, 160, 0.40),
     'fringe': (1760, 256, 144, 0.30),
 }
 
@@ -795,35 +795,42 @@ def grass():
                      rng.uniform(-0.3, 0.3), 7), 0.0042 * per_metre, tone * 0.85, tone, 1.0, taper=0.15, root_width=1.0)
     placed(sheet, 'flat', 7, canvas)
 
-    # Cut rows: short square-ended stalks in bunches with loose straw at their feet.
-    for column in range(2):
+    # Stubble, a tuft to a cell: two to five stools of square-cut stalks, the tallest near the middle and the outer ones short and
+    # few, splayed a little every way, with a few loose straws. Cells of 1.6 m of solid row stood in the field as strips with cut ends
+    # (2026-12-24).
+    for column in range(8):
         canvas, per_metre = cell('stubble')
-        bunches = np.sort(rng.uniform(0, 1, 26))
-        for depth in np.sort(rng.random(300)):
-            x = (bunches[rng.integers(26)] + rng.normal(0, 0.009)) * canvas.width
-            canvas.blade(blades[4 + rng.integers(4)], curve(x, canvas.height - 1, rng.normal(0, 0.16), rng.uniform(0.09, 0.2) * per_metre, rng.normal(0, 0.12), 6), 0.0042 * per_metre,
-                         DRY_ROOT, pick(rng, GOLD_TIPS[:1] + DRY_TIPS) * 0.95, 0.6 + 0.45 * depth, taper=0.05, root_width=1.0)
-        for _ in range(150):
-            x = rng.uniform(0.01, 0.99) * canvas.width
-            way = np.sign(rng.normal()) * rng.uniform(1.1, 1.6)
-            canvas.blade(blades[rng.integers(8)], curve(x, canvas.height - rng.uniform(1, 0.045 * per_metre), way, rng.uniform(0.05, 0.14) * per_metre, rng.normal(0, 0.3), 7), 0.0042 * per_metre,
+        middle = 0.5 * canvas.width
+        stools = np.clip(rng.normal(0.0, 0.42, 2 + column % 4), -0.8, 0.8)
+        tall = rng.uniform(0.75, 1.0, len(stools)) * (1.0 - 0.35 * np.abs(stools))
+        for depth in np.sort(rng.random(16 * len(stools) + 14)):
+            stool = rng.integers(len(stools))
+            x = middle + (stools[stool] * 0.44 + rng.normal(0, 0.035)) * canvas.width
+            length = rng.uniform(0.55, 1.0) * tall[stool] * 0.2 * per_metre
+            spine = curve(x, canvas.height - 1, 0.35 * stools[stool] + rng.normal(0, 0.24), length, rng.normal(0, 0.14), 6)
+            spine[:, 0] = np.clip(spine[:, 0], 0.02 * canvas.width, 0.98 * canvas.width)
+            canvas.blade(blades[4 + rng.integers(4)], spine, 0.0042 * per_metre, DRY_ROOT, pick(rng, GOLD_TIPS[:1] + DRY_TIPS) * 0.95, 0.6 + 0.45 * depth, taper=0.05, root_width=1.0)
+        for _ in range(9):
+            x = middle + np.clip(rng.normal(0, 0.2), -0.3, 0.3) * canvas.width
+            way = np.sign(rng.normal()) * rng.uniform(0.9, 1.45)
+            canvas.blade(blades[rng.integers(8)], curve(x, canvas.height - rng.uniform(1, 0.04 * per_metre), way, rng.uniform(0.04, 0.075) * per_metre, rng.normal(0, 0.3), 7), 0.0042 * per_metre,
                          GOLD_ROOT, pick(rng, DRY_TIPS), rng.uniform(0.7, 1.05), taper=0.2)
         placed(sheet, 'stubble', column, canvas)
 
-    # Wide low growth, four dry and four greener. The blades root over the middle of the cell, thinning outward and set
-    # higher toward its sides, and lean the way they lie: a run cut into cells stood on the ground as strips with straight
-    # ends and a straight foot (2026-12-23).
+    # Thick upright growth for the stands of rank grass, four dry and four greener: most blades within twenty degrees of upright,
+    # shorter and fewer toward the cell's sides so that neighbours run into one another. Low and spreading, they lay on the ground
+    # like combs (2026-12-24).
     for column in range(8):
         greens = 0.1 if column < 4 else 0.45
         canvas, per_metre = cell('fringe')
         middle = 0.5 * canvas.width
-        for depth in np.sort(rng.random(135)):
+        for depth in np.sort(rng.random(95)):
             side = np.clip(rng.normal(0.0, 0.42), -1.0, 1.0)
-            x = middle + side * 0.36 * canvas.width
-            foot = canvas.height - 1 - (0.03 + 0.2 * side * side) * rng.random() * canvas.height
-            angle = np.clip(0.75 * side + rng.normal(0, 0.42), -1.35, 1.35)
-            length = rng.uniform(0.05, 0.15) * per_metre * (1.0 - 0.35 * abs(side))
-            spine = curve(x, foot, angle, length, np.sign(angle) * rng.uniform(0.3, 1.1), 9)
+            x = middle + side * 0.34 * canvas.width
+            foot = canvas.height - 1 - 0.06 * side * side * rng.random() * canvas.height
+            angle = np.clip(0.3 * side + rng.normal(0, 0.24), -0.9, 0.9)
+            length = rng.uniform(0.07, 0.17) * per_metre * (1.0 - 0.4 * abs(side))
+            spine = curve(x, foot, angle, length, np.sign(angle) * rng.uniform(0.15, 0.95), 9, (rng.uniform(0.5, 0.8), np.sign(angle) * rng.uniform(0.8, 1.5)) if rng.random() < 0.12 else None)
             # Kept inside the cell, as in a tuft.
             over = max(np.abs(spine[:, 0] - middle).max() / (0.485 * canvas.width), (foot - spine[:, 1].min()) / (0.96 * foot), 1.0)
             spine = np.stack([middle + (spine[:, 0] - middle) / over, foot + (spine[:, 1] - foot) / over], -1)
@@ -839,8 +846,9 @@ def grass():
 
 def road():
     """
-    What time has done to 6.5 m by 13 m of carriageway (1024 by 2048, 6.35 mm a pixel): R repairs (0.5 untouched, darker
-    or paler patches either side of it), G cracks and broken ground, B stains and tyre polish, A how much paint is left.
+    What time has done to 6.5 m by 13 m of carriageway (1024 by 2048, 6.35 mm a pixel): R its tone (0.5 the mean), G
+    cracks and broken ground, B stains and tyre polish, A how much paint is left. The repairs are the material's own
+    (M_SL_Road), each in one place only: four here came round every 13 m, a chequerboard from the air (2026-12-24).
     """
     width, height = 1024, 2048
     per_metre = width / 6.5
@@ -864,14 +872,6 @@ def road():
         for off in np.linspace(-wide, wide, max(int(wide * 3) | 1, 3)):
             ix, iy = (np.round(x + wander + off).astype(int)) % width, np.round(y + off * 0.3 + wander * 0.4).astype(int) % height
             crack[iy, ix] = np.maximum(crack[iy, ix], strength * fade)
-
-    # Trench repairs and square patches: darker, newer tarmac with a sealed joint round each.
-    for cx, cy, half_x, half_y, change in ((1.45, 2.6, 0.62, 1.15, -0.30), (4.9, 6.9, 0.85, 0.6, -0.22), (2.3, 10.4, 0.45, 0.8, 0.16), (5.3, 11.7, 0.5, 0.42, -0.32)):
-        dx, dy = np.abs(xx / per_metre - cx) - half_x + ragged * 0.08, np.abs(yy / per_metre - cy) - half_y + ragged * 0.08
-        inside = smooth(0.02, -0.02, np.maximum(dx, dy))
-        tone += change * inside
-        joint = np.exp(-(np.maximum(dx, dy) / 0.018) ** 2)
-        crack = np.maximum(crack, joint * (0.55 + 0.45 * (noise(width, 40, 65, height) > 0.5)))
 
     # Long cracks along the wheel tracks and the middle joint, short ones across, and a web where the edge gives way.
     for x0 in (1.0, 3.28, 5.1):
