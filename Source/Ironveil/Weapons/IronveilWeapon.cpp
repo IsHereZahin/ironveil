@@ -35,6 +35,13 @@
 
 namespace
 {
+	/** Further off the aim than this the barrel, as drawn, is not where the shot goes. */
+	constexpr float PointsAlongDegrees = 15.f;
+	/** How long the body and the weapon take to come round to the aim. */
+	constexpr float LateShotSeconds = 0.05f;
+	/** The grip of a weapon held up to the eye, from there: along the aim, to its right and up (cm). */
+	const FVector UnseenMuzzle(28.0, 8.0, -8.0);
+
 	/** A shot's view kick (AIronveilCharacter::AddFireKick) per degree of its recoil climb. */
 	constexpr float FireKickPerRecoilDegree = 2.f;
 
@@ -698,6 +705,7 @@ void AIronveilWeapon::FireShot()
 	// A remote client sends the aim as it was, so the server decides any assistance itself.
 	const FVector UnassistedAim = Context.AimDirection;
 	Context.AimDirection = AssistAim(Context.ViewOrigin, UnassistedAim);
+	Context.MuzzleLocation = GetShotStart(Context.AimDirection);
 	if (HasAuthority())
 	{
 		ServerAmmo.LastProcessedShotId = ShotCounter;
@@ -721,7 +729,7 @@ void AIronveilWeapon::FireShot()
 	AddBloom();
 	ApplyRecoil();
 	PlayFireSound();
-	PlayFireMotion();
+	PlayFireMotion(Context.AimDirection);
 }
 
 bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
@@ -741,7 +749,6 @@ bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
 	const FVector Eyes = Character->GetPawnViewLocation();
 	OutContext.ViewOrigin = Eyes;
 	OutContext.AimDirection = GetAimDirectionFromEyes(Eyes, ViewLocation, ViewRotation.Vector());
-	OutContext.MuzzleLocation = GetMuzzleLocation();
 	OutContext.SpreadDegrees = GetCurrentSpread();
 	return true;
 }
@@ -786,16 +793,34 @@ FVector AIronveilWeapon::AssistAim(const FVector& Origin, const FVector& Aim)
 	return IronveilShotAssist::BendAim(*Character, Origin, Aim, Definition->Firing.MaxRange, Definition->Accuracy.ShotAssistScale, ShotAssistMemory);
 }
 
-void AIronveilWeapon::PlayFireMotion()
+void AIronveilWeapon::PlayFireMotion(const FVector& Aim)
 {
 	const UWeaponDefinition* Definition = GetDefinition();
 	AIronveilCharacter* Character = OwningCharacter.Get();
+	if (Character)
+	{
+		// On the server too: the head hitbox turns with the body.
+		Character->NoteShotFired();
+	}
 	if (Definition && Character && ShouldPlayCosmetics())
 	{
 		Character->PlayWeaponMontage(Definition->Presentation.FireMontage);
-		ShowMuzzleFlash();
-		EjectCase();
+		if (PointsAlong(Aim))
+		{
+			ShowShotAtWeapon();
+		}
+		else
+		{
+			// The first shot of a runner: the round is away at once, the flash a moment later, on the barrel come round to it.
+			GetWorldTimerManager().SetTimer(LateShotTimer, this, &ThisClass::ShowShotAtWeapon, LateShotSeconds, false);
+		}
 	}
+}
+
+void AIronveilWeapon::ShowShotAtWeapon()
+{
+	ShowMuzzleFlash();
+	EjectCase();
 }
 
 void AIronveilWeapon::ShowMuzzleFlash()
@@ -909,7 +934,7 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	FWeaponFireContext Context;
 	Context.ViewOrigin = Request.ViewOrigin;
 	Context.AimDirection = Request.AimDirection.GetSafeNormal();
-	Context.MuzzleLocation = GetMuzzleLocation();
+	Context.MuzzleLocation = GetShotStart(Context.AimDirection);
 	Context.SpreadDegrees = FMath::Clamp(ClaimedSpread, ServerSpread * MinTrustedSpreadFraction, MaxClaimedSpreadDegrees);
 	Context.Seed = MakeShotSeed(Request.ShotId);
 	{
@@ -925,7 +950,7 @@ void AIronveilWeapon::ServerFireShot_Implementation(const FWeaponShotRequest& Re
 	AddBloom();
 	PlayFireSound();
 	// A listen-server host sees the remote shooter's motion from here.
-	PlayFireMotion();
+	PlayFireMotion(Context.AimDirection);
 }
 
 double AIronveilWeapon::GetLagCompensationSeconds() const
@@ -1010,14 +1035,14 @@ void AIronveilWeapon::MulticastShotCosmetics_Implementation(FVector_NetQuantize1
 	FWeaponFireContext Context;
 	Context.ViewOrigin = ViewOrigin;
 	Context.AimDirection = AimDirection;
-	Context.MuzzleLocation = GetMuzzleLocation();
+	Context.MuzzleLocation = GetShotStart(Context.AimDirection);
 	Context.SpreadDegrees = SpreadDegrees;
 	Context.Seed = Seed;
 	// Without authority this only traces for cosmetics; no damage is applied.
 	ExecuteShot(Context);
 
 	PlayFireSound();
-	PlayFireMotion();
+	PlayFireMotion(Context.AimDirection);
 }
 
 void AIronveilWeapon::OnRep_WeaponState()
@@ -1396,6 +1421,31 @@ FVector AIronveilWeapon::GetMuzzleLocation() const
 	return WeaponMesh->GetComponentTransform().TransformPosition(LocalMuzzle);
 }
 
+bool AIronveilWeapon::PointsAlong(const FVector& Aim) const
+{
+	const FVector Barrel = WeaponMesh->GetComponentQuat().RotateVector(MuzzleFlashRest.GetAxisY());
+	return (Barrel | Aim) >= FMath::Cos(FMath::DegreesToRadians(PointsAlongDegrees));
+}
+
+FVector AIronveilWeapon::GetShotStart(const FVector& Aim)
+{
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	const FVector Muzzle = GetMuzzleLocation();
+	if (!Character)
+	{
+		return Muzzle;
+	}
+	const FQuat Along = FRotationMatrix::MakeFromX(Aim).ToQuat();
+	const FVector Eyes = Character->GetPawnViewLocation();
+	if (PointsAlong(Aim))
+	{
+		AimedMuzzle = Along.UnrotateVector(Muzzle - Eyes);
+		return Muzzle;
+	}
+	const FVector Expected = AimedMuzzle.IsZero() ? UnseenMuzzle + FVector(LocalMuzzle.Size(), 0.0, 0.0) : AimedMuzzle;
+	return Eyes + Along.RotateVector(Expected);
+}
+
 UEquipmentComponent* AIronveilWeapon::GetEquipment() const
 {
 	const AIronveilCharacter* Character = OwningCharacter.Get();
@@ -1410,5 +1460,6 @@ void AIronveilWeapon::ClearTimers()
 		TimerManager.ClearTimer(RefireTimer);
 		TimerManager.ClearTimer(ReloadTimer);
 		TimerManager.ClearTimer(EquipTimer);
+		TimerManager.ClearTimer(LateShotTimer);
 	}
 }

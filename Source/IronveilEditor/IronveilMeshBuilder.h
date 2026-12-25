@@ -34,6 +34,9 @@ public:
 	void SetTangent(int32 Vertex, const FVector3f& Tangent, float BinormalSign = -1.f);
 	/** Sets a vertex's data (see FVertex::Data); a mesh with any written gets a second UV channel. */
 	void SetData(int32 Vertex, const FVector2f& Data);
+	/** A direction as two numbers from -1 to 1 (octahedral), for SetData; UnpackDirection is the HLSL that turns "Packed" back into it. */
+	static FVector2f PackDirection(const FVector3f& Direction);
+	static const TCHAR* const UnpackDirection;
 	/** A triangle seen from the side Facing points to (its winding is chosen to match). */
 	void AddTriangle(int32 Section, int32 A, int32 B, int32 C, const FVector3f& Facing);
 	/** A quad A-B-C-D (in order round its edge) seen from Facing. */

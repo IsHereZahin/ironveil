@@ -11,6 +11,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameState.h"
 #include "GameFramework/PlayerState.h"
+#include "GameModes/IronveilGameState.h"
 #include "Inventory/InventoryComponent.h"
 #include "Items/AmmoDefinition.h"
 #include "Items/HealingDefinition.h"
@@ -56,6 +57,9 @@ namespace
 
 	/** Being shot lets a bot fight back for this long, even when the player already has one attacker. */
 	constexpr double BotProvokedSeconds = 6.0;
+
+	/** A bot leaves the plane up to this long before or after it passes the spot, so they do not all jump in a row. */
+	constexpr float BotJumpSpreadSeconds = 1.f;
 
 	/** Gunfire is heard this far away, through walls. */
 	constexpr float BotHearingRange = 5000.f;
@@ -250,6 +254,11 @@ void AIronveilBotController::Tick(float DeltaSeconds)
 
 	AIronveilCharacter* Bot = GetBotCharacter();
 	const bool bPlaying = Bot && Bot->IsAlive() && IsMatchInProgress();
+	if (bPlaying && bDropping)
+	{
+		UpdateDrop(*Bot);
+		return;
+	}
 	SetTarget(bPlaying ? SelectTarget() : nullptr);
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (CurrentTarget.IsValid())
@@ -275,6 +284,26 @@ void AIronveilBotController::Tick(float DeltaSeconds)
 		ClearFocus(EAIFocusPriority::Gameplay);
 		ThreatFocusUntil = 0.0;
 	}
+}
+
+void AIronveilBotController::PlanDrop(const FVector& Spot)
+{
+	StopBrain(TEXT("In the plane"));
+	DropPilot.Plan(Spot, FMath::FRandRange(-BotJumpSpreadSeconds, BotJumpSpreadSeconds));
+	bDropping = true;
+}
+
+void AIronveilBotController::UpdateDrop(AIronveilCharacter& Bot)
+{
+	const AIronveilGameState* State = GetWorld()->GetGameState<AIronveilGameState>();
+	if (State && Bot.GetDropStage() != EIronveilDropStage::None)
+	{
+		DropPilot.Tick(Bot, State->GetFlight(), State->GetServerWorldTimeSeconds());
+		return;
+	}
+	bDropping = false;
+	LastEnemyContactTime = GetWorld()->GetTimeSeconds();
+	UE_LOG(LogIronveil, Log, TEXT("Drop|landed|%s|%s|%.0f"), *GetName(), *Bot.GetActorLocation().ToCompactString(), FVector::Dist2D(Bot.GetActorLocation(), DropPilot.GetSpot()));
 }
 
 void AIronveilBotController::UpdateBrain(float DeltaSeconds)

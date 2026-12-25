@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-class UAnimSequence;
 class USkeleton;
 
 /**
@@ -16,18 +15,4 @@ class USkeleton;
 namespace IronveilProceduralAnimations
 {
 	bool Build(USkeleton* Skeleton);
-
-	/** One hold style lying down: still (breathing), and crawling (one cycle, for every direction). */
-	struct FProneClips
-	{
-		UAnimSequence* Idle = nullptr;
-		UAnimSequence* Crawl = nullptr;
-	};
-
-	/**
-	 * Lying face down for one hold style (A_<Style>_Prone_Idle, A_<Style>_Prone_Crawl). Base is the style's standing
-	 * pose: with a weapon, the hands hold it as Base does, level at the eye; with free hands the forearms rest on the
-	 * ground. The fingers keep Base's grip. The crawl draws each knee up in turn with the hips rolling toward it.
-	 */
-	FProneClips BuildProne(USkeleton* Skeleton, const FString& StyleName, const UAnimSequence& Base, bool bArmed);
 }

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Drop/IronveilFlight.h"
 #include "GameFramework/GameState.h"
 #include "GameplayTagContainer.h"
 #include "IronveilGameState.generated.h"
 
+class AIronveilDropPlane;
 class AIronveilPlayerState;
 class UItemDefinition;
 
@@ -102,6 +104,11 @@ public:
 	/** Bots the server will add when the match starts, for the lobby's "bots will fill" line. */
 	int32 GetPlannedBotCount() const { return PlannedBotCount; }
 
+	/** The plane's way over the map in a match that starts with a drop; not set in the others. */
+	const FIronveilFlight& GetFlight() const { return Flight; }
+	/** How many are still in it. */
+	int32 GetAboardCount() const { return AboardCount; }
+
 	/** True when the match lets teammates hurt each other (the server URL option ?FriendlyFire). */
 	bool IsFriendlyFireOn() const { return bFriendlyFire; }
 
@@ -122,6 +129,8 @@ public:
 	void SetPlayersNeededToStart(int32 Count);
 	void SetPlannedBotCount(int32 Count);
 	void SetFriendlyFire(bool bOn);
+	void SetFlight(const FIronveilFlight& NewFlight);
+	void SetAboardCount(int32 Count);
 
 	/** Server: announces an elimination on every machine, for the kill feed and "Eliminated by" messages. */
 	void ReportElimination(const FEliminationReport& Report);
@@ -137,6 +146,10 @@ private:
 	/** Reliable: eliminations are rare, and a dropped one would lose the victim's "Eliminated by" message. */
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastElimination(const FEliminationReport& Report);
+
+	/** Every machine that draws: the plane itself, flying by the clock. */
+	UFUNCTION()
+	void OnRep_Flight();
 
 	/** Seconds from now until a replicated server time (never below 0), or -1 when that time is unset (0). */
 	float GetSecondsUntil(double ServerTimeSeconds) const;
@@ -167,4 +180,13 @@ private:
 
 	UPROPERTY(Replicated)
 	bool bFriendlyFire = false;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Flight)
+	FIronveilFlight Flight;
+
+	UPROPERTY(Replicated)
+	int32 AboardCount = 0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AIronveilDropPlane> DropPlane;
 };

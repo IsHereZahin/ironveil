@@ -4,6 +4,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
+#include "Characters/IronveilCameraArm.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
 #include "Characters/UniformPaint.h"
 #include "Combat/ArmorComponent.h"
@@ -56,12 +57,21 @@ namespace
 
 	constexpr float CapsuleRadius = 34.f;
 	constexpr float StandingHalfHeight = 88.f;
+	/** The movement keeps the capsule this far over the ground (between its MIN_FLOOR_DIST and MAX_FLOOR_DIST): the feet stand on it. */
+	constexpr float CapsuleOverGround = 2.15f;
 
-	// The third-person camera: behind and over the right shoulder, the battle-royale framing.
-	constexpr float CameraArmLength = 260.f;
-	const FVector CameraShoulderOffset(0.f, 50.f, 35.f);
+	// The third-person camera: behind and over the right shoulder, the battle-royale framing. Far enough back to show
+	// the whole body down to the running feet: closer, the legs are out of the picture and a run looks like a glide.
+	constexpr float CameraArmLength = 350.f;
+	const FVector CameraShoulderOffset(0.f, 55.f, 30.f);
+	/** Nearer than the first (a wall behind) the body would fill the view, so it is not drawn until past the second. */
+	constexpr float CameraInBodyOn = 80.f;
+	constexpr float CameraInBodyOff = 100.f;
 	/** The arm pivots a little below the eyes, so the view clears the head without looking down on it. */
 	constexpr float CameraPivotBelowEyes = 5.f;
+	/** The view follows the feet up and down this quickly (per second), and is never further from them than this. */
+	constexpr float ViewRiseInterpSpeed = 11.f;
+	constexpr float ViewRiseMostBehind = 30.f;
 
 	// After the player's death the camera draws back over the body, steeply enough to see it among standing grain.
 	constexpr float DeathViewSeconds = 0.9f;
@@ -79,17 +89,59 @@ namespace
 	constexpr float TorsoLowShare = 0.1f;
 	constexpr float TorsoHighShare = 0.75f;
 
+	/**
+	 * Where the two sit in one stance, before the lean of the whole body: fitted to the averages of the drawn head, chest and
+	 * hips (ironveil.DrawHitboxes 2).
+	 */
 	struct FHitboxStance
 	{
 		float HeadHeight;
-		/** The head sits ahead of the hips, and leans toward the right shoulder, while the weapon is held up. */
 		float HeadForward;
 		float HeadRight;
 		float BodyCentreHeight;
+		/** How far ahead of the feet the torso is. */
+		float BodyForward;
 	};
-	constexpr FHitboxStance StandingHitboxes{ 163.f, 4.f, 6.f, 75.f };
+	/** The weapon held up, standing and at a run: the head leans to the right shoulder, over the stock. */
+	constexpr FHitboxStance StandingHitboxes{ 162.f, 10.f, 5.f, 75.f, 0.f };
+	constexpr FHitboxStance FightingRunHitboxes{ 158.f, 17.f, 4.5f, 72.f, 4.f };
+	/** The weapon carried low, standing, at a run, at a sprint and in the leap of a running jump. */
+	constexpr FHitboxStance RestingHitboxes{ 164.f, 8.f, 0.f, 75.f, 1.f };
+	constexpr FHitboxStance RunningHitboxes{ 157.f, 12.f, 2.5f, 70.f, -7.f };
+	constexpr FHitboxStance SprintingHitboxes{ 156.f, 2.f, 1.5f, 67.f, -15.f };
+	constexpr FHitboxStance LeapingHitboxes{ 169.f, -5.f, 0.f, 80.f, -12.f };
 	/** The crouched body keeps its shape and sinks into the floor, which stops any shot before it reaches that part. */
-	constexpr FHitboxStance CrouchedHitboxes{ 118.f, 12.f, 6.f, 35.f };
+	constexpr FHitboxStance CrouchedHitboxes{ 120.f, 15.f, 4.f, 33.f, 3.f };
+
+	FHitboxStance Between(const FHitboxStance& From, const FHitboxStance& To, float Share)
+	{
+		return { FMath::Lerp(From.HeadHeight, To.HeadHeight, Share), FMath::Lerp(From.HeadForward, To.HeadForward, Share), FMath::Lerp(From.HeadRight, To.HeadRight, Share),
+			FMath::Lerp(From.BodyCentreHeight, To.BodyCentreHeight, Share), FMath::Lerp(From.BodyForward, To.BodyForward, Share) };
+	}
+
+	/** How the drawn body holds itself now, by what the server knows of it too. */
+	FHitboxStance GetHitboxStance(const AIronveilCharacter& Character)
+	{
+		const FIronveilBodyFacing& Facing = Character.GetBodyFacing();
+		const float Speed = Character.GetVelocity().Size2D();
+		if (Character.bIsCrouched)
+		{
+			return CrouchedHitboxes;
+		}
+		const UIronveilCharacterMovementComponent* Movement = Character.GetIronveilMovement();
+		const float RunSpeed = Movement ? Movement->MaxWalkSpeed : 1.f;
+		if (!Facing.IsRunningFree())
+		{
+			return Facing.IsFacingView() ? Between(StandingHitboxes, FightingRunHitboxes, FMath::Clamp(Speed / RunSpeed, 0.f, 1.f)) : RestingHitboxes;
+		}
+		if (!Movement || Movement->IsFalling())
+		{
+			return LeapingHitboxes;
+		}
+		return Speed <= RunSpeed ? Between(RestingHitboxes, RunningHitboxes, FMath::Clamp(Speed / RunSpeed, 0.f, 1.f))
+			: Between(RunningHitboxes, SprintingHitboxes, FMath::Clamp((Speed - RunSpeed) / FMath::Max(Movement->SprintSpeed - RunSpeed, 1.f), 0.f, 1.f));
+	}
+
 	/**
 	 * Lying down (fitted to the prone clips: the head bone at 71 cm ahead of the capsule's middle and 30 cm up, the
 	 * shoulders at 55 cm ahead, the feet 90 cm behind): the body hitbox lies along the ground from the shoulders to the
@@ -126,6 +178,11 @@ namespace
 	constexpr float SightKickBack = 2.2f;
 	constexpr float SightKickPitch = 0.5f;
 
+	/** After a shot the body keeps facing the view this long, moving and standing, so a burst or a duel never swings it back and forth nor drops the weapon. */
+	constexpr double FaceViewAfterShotSeconds = 0.8;
+	constexpr double StandAfterShotSeconds = 1.2;
+	constexpr double StandingSpeed = 20.0;
+
 	/** Moving backwards faster than this when killed plays the backward fall. */
 	constexpr float BackwardDeathSpeed = 50.f;
 
@@ -139,7 +196,7 @@ namespace
 	TAutoConsoleVariable<int32> CVarDrawHitboxes(
 		TEXT("ironveil.DrawHitboxes"),
 		0,
-		TEXT("1: draw every character's hitboxes (for fitting them to the body)."),
+		TEXT("1: draw every character's hitboxes (for fitting them to the body). 2: also log where the player's drawn head, chest and hips are."),
 		ECVF_Cheat);
 
 	TAutoConsoleVariable<float> CVarCameraOrbit(
@@ -197,7 +254,7 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Body->SetGenerateOverlapEvents(false);
 	Body->SetCanEverAffectNavigation(false);
-	Body->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -StandingHalfHeight), FRotator(0.f, -90.f, 0.f));
+	Body->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -StandingHalfHeight - CapsuleOverGround), FRotator(0.f, -90.f, 0.f));
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 
 	bUseControllerRotationYaw = true;
@@ -207,7 +264,7 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 	BaseEyeHeight = 72.f;
 	CrouchedEyeHeight = 50.f;
 
-	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+	CameraBoom = CreateDefaultSubobject<UIronveilCameraArm>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(GetCapsuleComponent());
 	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight - CameraPivotBelowEyes));
 	CameraBoom->TargetArmLength = CameraArmLength;
@@ -267,6 +324,7 @@ void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(AIronveilCharacter, ReviveTarget);
 	DOREPLIFETIME(AIronveilCharacter, ReviveStartTime);
 	DOREPLIFETIME(AIronveilCharacter, bBlownOver);
+	DOREPLIFETIME_CONDITION(AIronveilCharacter, bStartsAboard, COND_OwnerOnly);
 }
 
 void AIronveilCharacter::BeginPlay()
@@ -371,8 +429,88 @@ void AIronveilCharacter::Tick(float DeltaSeconds)
 		DrawDebugCapsule(GetWorld(), BodyHitbox->GetComponentLocation(), BodyHitbox->GetScaledCapsuleHalfHeight(), BodyHitbox->GetScaledCapsuleRadius(),
 			BodyHitbox->GetComponentQuat(), Color, false, -1.f, 0, 1.f);
 		DrawDebugSphere(GetWorld(), HeadHitbox->GetComponentLocation(), HeadHitbox->GetScaledSphereRadius(), 12, FColor::Red, false, -1.f, 0, 1.f);
+		if (CVarDrawHitboxes.GetValueOnGameThread() == 2 && IsPlayerControlled())
+		{
+			// Where the drawn head, chest and hips are over the feet, with the body's turn and lean taken out: what the
+			// stances' numbers above are fitted to.
+			const FVector Feet = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			const FRotator Standing = BodyFacing.GetRotation();
+			const FVector Head = Standing.UnrotateVector(GetMesh()->GetBoneLocation(TEXT("head")) - Feet);
+			const FVector Chest = Standing.UnrotateVector(GetMesh()->GetBoneLocation(TEXT("spine_05")) - Feet);
+			const FVector Hips = Standing.UnrotateVector(GetMesh()->GetBoneLocation(HipsBone) - Feet);
+			UE_LOG(LogIronveil, Log, TEXT("BodyFit|%.2f|%.0f|%s|%s|%s|%s|%s"), GetWorld()->GetTimeSeconds(), GetVelocity().Size2D(), bIsCrouched ? TEXT("crouch") : TEXT("stand"),
+				BodyFacing.IsFacingView() ? TEXT("view") : TEXT("free"), *Head.ToCompactString(), *Chest.ToCompactString(), *Hips.ToCompactString());
+		}
 	}
 #endif
+}
+
+void AIronveilCharacter::NoteShotFired()
+{
+	LastShotFiredTime = GetWorld()->GetTimeSeconds();
+}
+
+bool AIronveilCharacter::ShouldBodyFaceView() const
+{
+	const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	const double AfterShotSeconds = GetVelocity().SizeSquared2D() > FMath::Square(StandingSpeed) ? FaceViewAfterShotSeconds : StandAfterShotSeconds;
+	return !Movement || bIsAiming || IsProne() || bBlownOver || IsKnockedDown() || IsReviving()
+		|| Throw->IsThrowPoseActive() || GetWorld()->GetTimeSeconds() - LastShotFiredTime < AfterShotSeconds;
+}
+
+void AIronveilCharacter::UpdateBodyFacing(float DeltaSeconds)
+{
+	const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	if (!Movement || bDeathPlayed)
+	{
+		return;
+	}
+	FIronveilBodyFacing::FInput Input;
+	Input.ViewYaw = GetActorRotation().Yaw;
+	Input.Velocity = GetVelocity();
+	Input.bDropping = Movement->GetDropStage() != EIronveilDropStage::None;
+	Input.bInAir = Movement->IsFalling() || Input.bDropping;
+	// In the air the stick turns the flight only slowly, and the body stays with the flight.
+	Input.Steering = Input.bInAir ? FVector::ZeroVector : Movement->GetCurrentAcceleration();
+	Input.RunSpeed = Movement->MaxWalkSpeed;
+	Input.SprintSpeed = Movement->SprintSpeed;
+	Input.bFaceView = ShouldBodyFaceView() || UpdateFlare();
+	Input.bGoingOver = Movement->IsGoingOver();
+	Input.OverYaw = static_cast<float>(Movement->GetVaultState().Way.ToOrientationRotator().Yaw);
+	BodyFacing.Update(Input, DeltaSeconds);
+
+	PlaceHitboxes();
+	// Behind the sight the body is placed by the eye (PlaceBodyBehindSight).
+	if (GetNetMode() != NM_DedicatedServer && !bSightViewApplied)
+	{
+		// Written whole each frame, over the engine's own smoothing of another machine's player: that one eases the
+		// capsule's turns, which the body no longer follows.
+		const FQuat Facing = BodyFacing.GetRotation().Quaternion() * UpdateDropPose(DeltaSeconds) * GetBaseRotationOffset();
+		GetMesh()->SetRelativeRotation(GetActorQuat().Inverse() * Facing);
+	}
+#if !UE_BUILD_SHIPPING
+	// MoveLog|proxy|frame|time|name|speed2D|velocityYaw|bodyYaw|viewYaw|meshX|meshY|meshZ: another machine's player as drawn here.
+	if (GetLocalRole() == ROLE_SimulatedProxy && UIronveilCharacterMovementComponent::IsMoveLogOn())
+	{
+		const FVector Drawn = GetMesh()->GetComponentLocation();
+		UE_LOG(LogIronveil, Log, TEXT("MoveLog|proxy|%llu|%.4f|%s|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f|%.1f"), static_cast<uint64>(GFrameCounter), GetWorld()->GetTimeSeconds(),
+			*GetName(), Input.Velocity.Size2D(), Input.Velocity.ToOrientationRotator().Yaw, BodyFacing.GetYaw(), Input.ViewYaw, Drawn.X, Drawn.Y, Drawn.Z);
+	}
+#endif
+}
+
+void AIronveilCharacter::PlaceHitboxes()
+{
+	if (bProneApplied)
+	{
+		return;
+	}
+	const FHitboxStance Stance = GetHitboxStance(*this);
+	const FVector Floor(0.f, 0.f, -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight());
+	// As the drawn body holds itself: turned with it, and leaning over its feet.
+	const FQuat Turn = GetActorQuat().Inverse() * BodyFacing.GetRotation().Quaternion();
+	HeadHitbox->SetRelativeLocation(Floor + Turn.RotateVector(FVector(Stance.HeadForward, Stance.HeadRight, Stance.HeadHeight)));
+	BodyHitbox->SetRelativeLocationAndRotation(Floor + Turn.RotateVector(FVector(Stance.BodyForward, 0.f, Stance.BodyCentreHeight)), Turn);
 }
 
 void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
@@ -383,7 +521,7 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 	ViewHeight = ViewHeight < 0.f ? TargetViewHeight : FMath::FInterpTo(ViewHeight, TargetViewHeight, DeltaSeconds, ViewHeightInterpSpeed);
 	const float EyeOffset = ViewHeight - HalfHeight;
 	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, EyeOffset));
-	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, EyeOffset - CameraPivotBelowEyes));
+	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, EyeOffset - CameraPivotBelowEyes + UpdateViewRise(DeltaSeconds)));
 
 #if !UE_BUILD_SHIPPING
 	// Test only: look at the character from the side or front while it keeps facing the view direction.
@@ -397,6 +535,12 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 	if (!IsAlive())
 	{
 		UpdateDeathView(DeltaSeconds);
+		// Shot on the way down: the air goes with the drop's view.
+		UpdateDropAir(DeltaSeconds);
+	}
+	else
+	{
+		UpdateDropView(DeltaSeconds);
 	}
 
 	const bool bScoped = IsViewedInFirstPerson();
@@ -417,16 +561,39 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 	}
 	SightRaise = bSightView ? FMath::Min(SightRaise + DeltaSeconds / SightRaiseSeconds, 1.f) : 0.f;
 
+	const float CameraDistance = FVector::Dist(CameraBoom->GetComponentLocation(), CameraBoom->GetSocketLocation(USpringArmComponent::SocketName));
+	const bool bNowInBody = !bScoped && IsAlive() && CameraDistance < (bCameraInBody ? CameraInBodyOff : CameraInBodyOn);
+	if (bNowInBody != bCameraInBody)
+	{
+		bCameraInBody = bNowInBody;
+		ApplyViewpoint();
+	}
+
 	// A shot's kick settles quickly; the scope feels it at half strength.
 	FireKick = FMath::FInterpTo(FireKick, 0.f, DeltaSeconds, FireKickRecovery);
 	ThirdPersonCamera->SetRelativeLocation(FVector(-FireKick * FireKickPullback, 0.f, 0.f));
-	ThirdPersonCamera->SetFieldOfView(HipFieldOfView + FireKick * FireKickFieldOfView);
+	if (!bDropView)
+	{
+		ThirdPersonCamera->SetFieldOfView(HipFieldOfView + FireKick * FireKickFieldOfView);
+	}
 	if (bScoped)
 	{
 		const float TargetFieldOfView = GetZoomedFieldOfView(HipFieldOfView, GetScopeZoom());
 		ScopeFieldOfView = FMath::FInterpTo(ScopeFieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed);
 		FirstPersonCamera->SetFieldOfView(ScopeFieldOfView + FireKick * FireKickFieldOfView * 0.5f);
 	}
+}
+
+float AIronveilCharacter::UpdateViewRise(float DeltaSeconds)
+{
+	const float Feet = static_cast<float>(GetActorLocation().Z) - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
+	const float Behind = ViewFeet.IsSet() ? ViewFeet.GetValue() - Feet : 0.f;
+	// On the way down from the plane the drop's own view follows the body; put somewhere else, the view goes along.
+	const bool bFollows = Movement && Movement->GetDropStage() == EIronveilDropStage::None && FMath::Abs(Behind) < ViewRiseMostBehind * 4.f;
+	const float Rise = bFollows ? FMath::Clamp(FMath::FInterpTo(Behind, 0.f, DeltaSeconds, ViewRiseInterpSpeed), -ViewRiseMostBehind, ViewRiseMostBehind) : 0.f;
+	ViewFeet = Feet + Rise;
+	return Rise;
 }
 
 void AIronveilCharacter::UpdateDeathView(float DeltaSeconds)
@@ -553,10 +720,8 @@ void AIronveilCharacter::ApplyHitboxStance()
 		BaseEyeHeight = FloorOffset + ProneEyeHeightAboveFloor;
 		return;
 	}
-	const FHitboxStance& Stance = bIsCrouched ? CrouchedHitboxes : StandingHitboxes;
-	HeadHitbox->SetRelativeLocation(FVector(Stance.HeadForward, Stance.HeadRight, FloorOffset + Stance.HeadHeight));
 	BodyHitbox->SetCapsuleSize(BodyHitboxRadius, BodyHitboxHalfHeight);
-	BodyHitbox->SetRelativeLocationAndRotation(FVector(0.f, 0.f, FloorOffset + Stance.BodyCentreHeight), FRotator::ZeroRotator);
+	PlaceHitboxes();
 	RecalculateBaseEyeHeight();
 }
 
@@ -580,10 +745,16 @@ void AIronveilCharacter::ToggleProne()
 	// Prone travels in the saved moves like crouch, so the owner predicts it and the server replays it.
 	if (Movement->WantsToProne())
 	{
+		// Back to how the player was: the same button never leaves someone who stood on their knees.
 		Movement->SetWantsToProne(false);
+		if (!bLayDownCrouched)
+		{
+			UnCrouch();
+		}
 		return;
 	}
 	StopSprint();
+	bLayDownCrouched = bIsCrouched;
 	if (!bIsCrouched)
 	{
 		Crouch();
@@ -646,6 +817,11 @@ void AIronveilCharacter::MoveInput(const FVector2D& Input)
 		return;
 	}
 
+	if (GetDropStage() == EIronveilDropStage::Canopy)
+	{
+		AddMovementInput(GetCanopySteering(Input));
+		return;
+	}
 	const FRotator YawRotation(0.f, Controller->GetControlRotation().Yaw, 0.f);
 	const FRotationMatrix YawMatrix(YawRotation);
 	AddMovementInput(YawMatrix.GetUnitAxis(EAxis::X), Input.Y);
@@ -704,6 +880,12 @@ void AIronveilCharacter::ToggleCrouch()
 
 void AIronveilCharacter::Jump()
 {
+	if (GetDropStage() != EIronveilDropStage::None)
+	{
+		// Out of the plane, down, open: the movement knows which.
+		Super::Jump();
+		return;
+	}
 	if (!CanAct())
 	{
 		return;
@@ -799,7 +981,7 @@ void AIronveilCharacter::EquipNextWeapon()
 void AIronveilCharacter::Interact()
 {
 	// On the server (bots, the host) the RPC simply runs here.
-	if (IsAlive() && !IsKnockedDown() && !bBlownOver)
+	if (IsAlive() && !IsKnockedDown() && !bBlownOver && GetDropStage() == EIronveilDropStage::None)
 	{
 		ServerInteract();
 	}
@@ -1129,7 +1311,8 @@ void AIronveilCharacter::PlayDeath()
 	{
 		return;
 	}
-	const bool bMovingBackward = FVector::DotProduct(GetVelocity(), GetActorForwardVector()) < -BackwardDeathSpeed;
+	const FVector BodyForward = FRotator(0.f, BodyFacing.GetYaw(), 0.f).Vector();
+	const bool bMovingBackward = FVector::DotProduct(GetVelocity(), BodyForward) < -BackwardDeathSpeed;
 
 	StopSprint();
 	SetAiming(false);
@@ -1173,7 +1356,7 @@ void AIronveilCharacter::FallLimp(float Push)
 	Body->SetLinearDamping(FallDamping);
 	Body->SetAngularDamping(FallTurnDamping);
 	// Pushed at the chest alone it folded at the waist and sank down in a heap.
-	const FVector Way = GetActorForwardVector() * Push;
+	const FVector Way = FRotator(0.f, BodyFacing.GetYaw(), 0.f).Vector() * Push;
 	const double Feet = Body->GetComponentLocation().Z;
 	for (FBodyInstance* Part : Body->Bodies)
 	{
@@ -1244,7 +1427,7 @@ void AIronveilCharacter::ApplyAppearance()
 
 bool AIronveilCharacter::CanAct() const
 {
-	return IsAlive() && !IsKnockedDown() && !bBlownOver && !ReviveTarget;
+	return IsAlive() && !IsKnockedDown() && !bBlownOver && !ReviveTarget && GetDropStage() == EIronveilDropStage::None;
 }
 
 bool AIronveilCharacter::IsKnockedDown() const
@@ -1486,19 +1669,6 @@ void AIronveilCharacter::ServerTakeLoot_Implementation(AIronveilLootBox* Box, in
 		return;
 	}
 	Box->GiveEntry(*this, Index);
-}
-
-void AIronveilCharacter::PlayVaultAnimation()
-{
-	if (GetNetMode() == NM_DedicatedServer)
-	{
-		return;
-	}
-	UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-	if (UAnimMontage* Montage = VaultMontage.LoadSynchronous(); Montage && Anim)
-	{
-		Anim->Montage_Play(Montage);
-	}
 }
 
 void AIronveilCharacter::UpdateWaterRipples(float DeltaSeconds)

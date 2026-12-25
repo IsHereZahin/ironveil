@@ -45,6 +45,8 @@ enum class EIronveilUITexture : uint8
 	TouchDiscPressed,
 	/** The fire button's size of TouchDisc: the line stays as fine on a button twice as wide. */
 	TouchDiscLarge,
+	/** A large button whose press is wanted now: a solid face to tint, with a fine dark line just inside its edge. */
+	TouchDiscFilled,
 	/** The toggle's or the fire button's coloured line, laid over TouchDisc or TouchDiscLarge. */
 	RingLarge,
 	TouchStickBase,
@@ -165,6 +167,13 @@ namespace IronveilIcons
 	inline constexpr TCHAR Sound = 0xF35E;       // a speaker
 	inline constexpr TCHAR Display = 0xF35F;     // a screen
 	inline constexpr TCHAR Layout = 0xF360;      // a control between the screen's corners
+	inline constexpr TCHAR Canopy = 0xF361;      // an open parachute and its player
+	inline constexpr TCHAR Descend = 0xF362;     // two chevrons, down
+	inline constexpr TCHAR Aircraft = 0xF363;    // the transport from above, nose up
+	inline constexpr TCHAR Warning = 0xF364;     // a solid triangle, its mark cut out
+	inline constexpr TCHAR Skydive = 0xF365;     // a body falling flat on the air, arms and legs apart
+	inline constexpr TCHAR WayTo = 0xF366;       // a solid arrow, up: turned to where the way goes
+	inline constexpr TCHAR Landing = 0xF367;     // a ring with its middle marked: where the player will come down
 
 	/** The wordmark: IRONVEIL in the font's own letters. */
 	inline const TCHAR Wordmark[] = { 0xF3E0, 0xF3E1, 0xF3E2, 0xF3E3, 0xF3E4, 0xF3E5, 0xF3E0, 0xF3E6, 0 };

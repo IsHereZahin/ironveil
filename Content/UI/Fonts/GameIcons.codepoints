@@ -95,6 +95,13 @@ revive f35d
 sound f35e
 display f35f
 layout f360
+canopy f361
+descend f362
+aircraft f363
+warning f364
+skydive f365
+way_to f366
+landing f367
 letter_i f3e0
 letter_r f3e1
 letter_o f3e2

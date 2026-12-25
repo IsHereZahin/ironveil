@@ -112,14 +112,14 @@ namespace
 		}
 		return Names;
 	}
+}
 
-	FItemGrant MakeGrant(TSubclassOf<UItemDefinition> Item, int32 Count)
-	{
-		FItemGrant Grant;
-		Grant.Item = Item;
-		Grant.Count = Count;
-		return Grant;
-	}
+FItemGrant AIronveilGameMode::MakeGrant(TSubclassOf<UItemDefinition> Item, int32 Count)
+{
+	FItemGrant Grant;
+	Grant.Item = Item;
+	Grant.Count = Count;
+	return Grant;
 }
 
 AIronveilGameMode::AIronveilGameMode()
@@ -346,16 +346,7 @@ void AIronveilGameMode::HandleMatchHasStarted()
 	Super::HandleMatchHasStarted();
 	SpawnBots();
 	bInitialSpawnsDone = true;
-
-	AIronveilGameState* IronveilGameState = GetIronveilGameState();
-	if (TimeLimit > 0.f)
-	{
-		if (IronveilGameState)
-		{
-			IronveilGameState->SetMatchEndTime(IronveilGameState->GetServerWorldTimeSeconds() + TimeLimit);
-		}
-		GetWorldTimerManager().SetTimer(TimeLimitTimer, this, &ThisClass::HandleTimeLimitReached, TimeLimit, false);
-	}
+	StartTimeLimit();
 
 	if (GetNetMode() != NM_Standalone)
 	{
@@ -363,6 +354,19 @@ void AIronveilGameMode::HandleMatchHasStarted()
 		UE_LOG(LogIronveil, Log, TEXT("Match started: %s, %d participants (%d humans, %d bots)."),
 			IronveilTeamMode::ToString(TeamMode), Participants.Num(), Humans, Participants.Num() - Humans);
 	}
+}
+
+void AIronveilGameMode::StartTimeLimit()
+{
+	if (TimeLimit <= 0.f)
+	{
+		return;
+	}
+	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
+	{
+		IronveilGameState->SetMatchEndTime(IronveilGameState->GetServerWorldTimeSeconds() + TimeLimit);
+	}
+	GetWorldTimerManager().SetTimer(TimeLimitTimer, this, &ThisClass::HandleTimeLimitReached, TimeLimit, false);
 }
 
 bool AIronveilGameMode::PlayerCanRestart_Implementation(APlayerController* Player)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Drop/IronveilDropStage.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "IronveilCharacterMovementComponent.generated.h"
 
@@ -13,10 +14,13 @@ class AIronveilMapInfo;
  * applies while crouched. In a map's water (AIronveilMapInfo) the character wades: slower, with no sprint and no
  * lying down. The water is part of the map, so the owner and the server agree on it without sending anything.
  *
- * Vaulting: a jump while running at a low wall, a fence or a window opening climbs over or through it instead. The
- * character rises beside it, tucks into the crouched capsule, passes over the top and drops on the far side (a custom
- * movement mode). Both the owner and the server find the same obstacle from the same move, so it needs no message of
+ * Vaulting: a jump while running at a low wall, a fence or a window opening climbs over or through it instead. Tucked
+ * into the crouched capsule, the character rises while it runs on, passes over the top without stopping and is put down
+ * on the far side, still running (a custom movement mode). Both the owner and the server find the same obstacle from the same move, so it needs no message of
  * its own; the saved moves carry its progress for replays.
+ *
+ * The jump from the plane (IronveilCharacterMovementDrop.cpp) is three more custom modes: aboard, where the body rides
+ * the match's flight, free fall and canopy. The jump button leaves the plane, takes the body down and opens the canopy.
  *
  * Speeds, acceleration, friction and the jump come from UIronveilMovementTuning (DefaultGame.ini). Development builds
  * log the local player's every move with ironveil.MoveLog 1, to measure the feel (see OnMovementUpdated).
@@ -37,6 +41,8 @@ public:
 	/** Stronger on the way down (FallGravityScale). A pure function of the move's own state, so replays match. */
 	virtual float GetGravityZ() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
+	/** After the frame's move (and the smoothing of another machine's player), turns the drawn body to suit it. */
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	void SetWantsToSprint(bool bNewWantsToSprint) { bWantsToSprint = bNewWantsToSprint; }
 	bool WantsToSprint() const { return bWantsToSprint; }
@@ -62,20 +68,65 @@ public:
 	/** Climbing over or through something (see the class comment). */
 	bool IsVaulting() const;
 
-	/** Where a vault goes and how far along it is, for saved moves. */
+	/** Where a vault goes, worked out as it begins, and how far along it is, for saved moves. */
 	struct FVaultState
 	{
-		FVector Start = FVector::ZeroVector;
-		/** Risen beside the obstacle, high enough for the tucked body to pass over its top. */
-		FVector Top = FVector::ZeroVector;
-		/** Past the far side, where the character drops. */
-		FVector End = FVector::ZeroVector;
+		/** The feet as it began. */
+		FVector From = FVector::ZeroVector;
+		/** From there to straight in front of the opening, made up on the way up. */
+		FVector Aside = FVector::ZeroVector;
+		/** Level, straight over. */
+		FVector Way = FVector::ForwardVector;
+		/** On the top, where the left palm goes; zero for none. */
+		FVector Palm = FVector::ZeroVector;
+		/** How far the feet go up to pass over the top. */
+		float Rise = 0.f;
+		/** Along the way: the near face, and where the body is clear of the far one. */
+		float Face = 0.f;
+		float Past = 0.f;
+		/** How much further off a face that is not square to the way keeps a round body (1 for square). */
+		float Slant = 1.f;
 		float Elapsed = 0.f;
+		/** How far along the way the body was once it had risen. */
+		float RisenAt = 0.f;
 		/** Tucked into the crouched capsule until the feet touch the ground again. */
 		bool bTuck = false;
 	};
 	const FVaultState& GetVaultState() const { return Vault; }
 	void SetVaultState(const FVaultState& State) { Vault = State; }
+	/** 0 to 1 while the body rises, 1 to 2 while it passes over the top. */
+	float GetVaultProgress() const;
+	/** Vaulting, or coming down from it: until the feet are on the ground again. */
+	bool IsGoingOver() const { return bGoingOver; }
+
+	/** Where this body is on its way down from the plane; None on its feet. */
+	EIronveilDropStage GetDropStage() const;
+	/** Puts the body in the plane, wherever it is. The server's and the owner's machines both do it. */
+	void BoardPlane();
+	/** Aboard with the door open: a jump now leaves the plane. */
+	bool MayJumpFromPlane() const;
+	/** From the feet to whatever is straight below: ground, a roof, a tree's trunk. NothingBelow past the land's edge. */
+	float GetHeightAboveGround() const;
+	/** Where nothing is found below, the ground counts as this far down (cm): high enough that nothing opens. */
+	static constexpr float NothingBelow = 100000.f;
+	/** Coming down, the player steers out over the land's edge, where the wind holds the body back. */
+	bool IsSteeringOverBorder() const;
+	/** The land a body may come down on, in world X and Y (cm); an invalid box without a map. */
+	FBox2D GetLand() const;
+	/** In the air the jump button is held, not only pressed: it stays down until the player lets go of it. */
+	bool IsJumpHeldInDrop() const;
+
+	/** What the way down needs besides the engine's own state, for saved moves. */
+	struct FDropState
+	{
+		/** Where the body went out of the door. */
+		FVector LeftAt = FVector::ZeroVector;
+		/** The button, as the last move had it, and whether that press has done its work (jumped, opened). */
+		bool bHeld = false;
+		bool bSpent = false;
+	};
+	const FDropState& GetDropState() const { return Drop; }
+	void SetDropState(const FDropState& State) { Drop = State; }
 
 	/** How hard a landing was, from the height the character fell (see GetLandingTier). */
 	enum class ELandingTier : uint8
@@ -134,6 +185,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
 	float VaultReach = 80.f;
 
+	/** ...and this much farther for each cm/s toward it: the body is up by the time a run has taken it there, and a jump a step early is still the vault that was meant. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "s"))
+	float VaultReachPerSpeed = 0.1f;
+
 	/**
 	 * Standing beside a window rather than square in front of it still offers the vault: the opening may be this far
 	 * to either side, along the wall, and the vault slides the body across to it as it rises.
@@ -149,11 +204,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0", Units = "cm"))
 	float VaultClearance = 12.f;
 
+	/** Up onto the top: this long, and longer the higher it is. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.05", Units = "s"))
-	float VaultRiseTime = 0.2f;
+	float VaultRiseTime = 0.1f;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "0.0"))
+	float VaultRiseTimePerCm = 0.0009f;
+
+	/** The speed over the ground, from the first moment to the far side. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement|Vault", meta = (ClampMin = "1.0", Units = "cm/s"))
-	float VaultCrossSpeed = 430.f;
+	float VaultSpeed = 600.f;
 
 protected:
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
@@ -167,17 +227,36 @@ protected:
 	virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
 
 private:
+	/** The custom movement modes. */
+	static constexpr uint8 CustomMoveVault = 1;
+	static constexpr uint8 CustomMoveAboard = 2;
+	static constexpr uint8 CustomMoveFreeFall = 3;
+	static constexpr uint8 CustomMoveCanopy = 4;
+
+	/** The player's stick in the world, 0 to 1 far out. */
+	FVector2D GetDropStick() const;
+	/** Out of the door, if it is open. The server takes where the player's own machine had the plane, within reason. */
+	bool LeavePlane(bool bReplayingMoves, float DeltaTime);
+	/** The player's own machine: whoever is still aboard when the door shuts jumps, as if they had pressed the button. */
+	void JumpWhenDoorShuts();
+	void PhysAboard(float DeltaTime);
+	void PhysDrop(float DeltaTime, int32 Iterations);
+
 	/** Starts a vault if there is something to vault right in front; false leaves the jump a plain jump. */
 	bool TryStartVault();
 	/**
 	 * The obstacle in front and the way over it, from the current position and facing: straight ahead, or (beside a
 	 * window, or facing a wall at an angle) through the nearest opening along the wall within VaultSideReach.
 	 */
-	bool FindVault(FVector& OutTop, FVector& OutEnd) const;
+	bool FindVault(FVaultState& Out) const;
 	/** Whether a body at From can vault along Direction (level): over what it finds within reach, with room to pass. */
-	bool ProbeVault(const FVector& From, const FVector& Direction, FVector& OutTop, FVector& OutEnd) const;
+	bool ProbeVault(const FVector& From, const FVector& Direction, FVaultState& Out) const;
+
+	/** VaultReach at the speed the body now goes toward Forward. */
+	float GetVaultReach(const FVector& Forward) const;
 	void PhysVault(float DeltaTime);
 	void EndVault();
+	float GetVaultRiseSeconds() const { return VaultRiseTime + VaultRiseTimePerCm * Vault.Rise; }
 
 	/** The speed for the stance (sprint, prone, aim, crouch or walk), before water slows it. */
 	float GetStanceSpeed() const;
@@ -194,6 +273,8 @@ private:
 	bool bWantsToProne = false;
 
 	FVaultState Vault;
+	bool bGoingOver = false;
+	FDropState Drop;
 
 	/**
 	 * The highest the body (the capsule's centre) has been since it left the ground: a fall's height is measured from
@@ -201,7 +282,8 @@ private:
 	 */
 	float FallTopZ = 0.f;
 
-	/** The map's info, looked up once (its water level). */
+	/** The map's info, looked up once (its water level, its borders). */
+	const AIronveilMapInfo* GetMapInfo() const;
 	mutable TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
 	mutable bool bMapInfoLookedUp = false;
 };

@@ -807,6 +807,52 @@ def down():
     return d
 
 
+def canopy():
+    # The parachute from the front: a full wing, its lines, and the player hanging in them.
+    d = Drawing().fill(*(arc_points(12, 13.4, 11.4, -168, -12, ry=11.6) + arc_points(12, 14.6, 9.0, -24, -156, ry=7.4)))
+    for degrees in (-134, -105, -75, -46):
+        a = math.radians(degrees)
+        d.line((12 + 6.0 * math.cos(a), 13.4 + 6.0 * math.sin(a)), (12 + 13.0 * math.cos(a), 13.4 + 13.0 * math.sin(a)), w=0.9, cut=True)
+    d.line((2.6, 10.2), (11.2, 16.2), w=1.4).line((21.4, 10.2), (12.8, 16.2), w=1.4).line((8.6, 7.4), (11.6, 15.6), w=1.2).line((15.4, 7.4), (12.4, 15.6), w=1.2)
+    return d.disc(12, 16.4, 1.9).limb(((12, 18.6), 3.4), ((12, 21.4), 2.6))
+
+
+def descend():
+    # Down, fast: two solid chevrons.
+    return Drawing().line((4.4, 4.6), (12, 11.6), (19.6, 4.6), w=3.4).line((4.4, 12.4), (12, 19.4), (19.6, 12.4), w=3.4)
+
+
+def aircraft():
+    # The transport from above, nose up: high straight wings with an engine on each, and a wide tail.
+    d = Drawing().limb(((12, 3.4), 2.6), ((12, 8.0), 3.4), ((12, 15.0), 3.0), ((12, 21.0), 1.6))
+    d.fill((12, 7.6), (22.8, 9.4), (22.8, 11.6), (12, 12.6), (1.2, 11.6), (1.2, 9.4))
+    d.limb(((7.0, 6.4), 2.0), ((7.0, 11.4), 1.8)).limb(((17.0, 6.4), 2.0), ((17.0, 11.4), 1.8))
+    return d.fill((12, 18.2), (17.4, 19.6), (17.4, 21.4), (12, 21.8), (6.6, 21.4), (6.6, 19.6))
+
+
+def warning():
+    # A solid triangle with its corners cut, the mark cut out of it.
+    d = Drawing().fill((10.6, 2.6), (13.4, 2.6), (23.0, 19.2), (21.6, 21.6), (2.4, 21.6), (1.0, 19.2))
+    return d.fill((10.7, 8.0), (13.3, 8.0), (12.8, 15.0), (11.2, 15.0), cut=True).disc(12, 17.9, 1.35, cut=True)
+
+
+def skydive():
+    # Out of the plane's door, head first into the air.
+    d = Drawing().line((7.4, 2.2), (2.2, 2.2), (2.2, 21.8), (7.4, 21.8), w=2.8)
+    d.disc(19.4, 13.0, 2.7).limb(((15.8, 10.6), 5.0), ((11.8, 9.2), 4.2))
+    d.limb(((15.6, 11.4), 2.9), ((15.6, 16.6), 2.5), ((19.8, 18.6), 2.1)).limb(((16.0, 9.8), 2.9), ((18.6, 6.2), 2.5), ((22.4, 5.0), 2.1))
+    return d.limb(((11.8, 8.6), 3.4), ((8.4, 5.8), 2.8), ((5.6, 7.4), 2.2)).limb(((11.4, 9.8), 3.4), ((9.0, 13.6), 2.8), ((5.8, 15.6), 2.2))
+
+
+def way_to():
+    return Drawing().fill((12, 1.6), (21.6, 12.4), (15.4, 12.4), (15.4, 22.2), (8.6, 22.2), (8.6, 12.4), (2.4, 12.4))
+
+
+def landing():
+    # The ring on the ground under the canopy, as the picture shows it.
+    return Drawing().ring(12, 12, 9.2, w=3.4).disc(12, 12, 2.7)
+
+
 def bolt():
     return Drawing().fill((13.8, 2), (5, 13.4), (11, 13.4), (9.6, 22), (19, 10), (12.8, 10))
 
@@ -893,6 +939,8 @@ ICONS = [
     ("arrow_right", pointer(90)), ("add", add), ("close", close), ("check", check), ("leave", leave),
     ("distance", distance), ("world", world), ("map", map_sheet), ("heading", heading), ("pin", pin), ("down", down),
     ("bolt", bolt), ("revive", revive), ("sound", sound), ("display", display), ("layout", layout),
+    ("canopy", canopy), ("descend", descend), ("aircraft", aircraft), ("warning", warning),
+    ("skydive", skydive), ("way_to", way_to), ("landing", landing),
 ]
 
 # The wordmark's letters have codepoints of their own, clear of the icons, and their own widths.

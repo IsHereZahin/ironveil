@@ -16,15 +16,27 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Characters/IronveilCharacter.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UI/DeathCardWidget.h"
+#include "UI/DropHeightWidget.h"
 #include "UI/GearWidgets.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/LandingMarkWidget.h"
 #include "UI/ScoreboardWidget.h"
+#include "UObject/SoftObjectPath.h"
 
 #define LOCTEXT_NAMESPACE "IronveilHUD"
 
 namespace
 {
+	void ShowIf(UWidget* Widget, bool bShown)
+	{
+		if (Widget)
+		{
+			Widget->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	}
+
 	constexpr int32 MaxFeedLines = 5;
 	/** Under a squad panel the feed is shorter, so the two together stay clear of the left fire button. */
 	constexpr int32 MaxFeedLinesWithSquad = 3;
@@ -83,6 +95,20 @@ namespace
 	constexpr int32 TimerWarningSeconds = 15;
 	/** Under the compass (UMapHUDWidget: at 14, 44 tall). */
 	constexpr float DeathCardTop = 82.f;
+	/** The drop's one line, close under the compass and over the open canopy; and under the marker's distance when that hangs there. */
+	constexpr float DropNoteTop = 78.f;
+	constexpr float DropNoteTopMarked = 114.f;
+	constexpr float DropNoteFontSize = 26.f;
+	constexpr float DropNoteIconSize = 26.f;
+	constexpr float DropNotePlate = 0.45f;
+	/** A thin pale line round it, or the plate is lost over dark trees. It takes its share of the plate's own strength. */
+	const FLinearColor DropNoteLine(0.5f, 0.52f, 0.5f);
+	/** The edge's line stays this long after the player has steered away, and fades over the last of it. */
+	constexpr float DropEdgeStays = 1.2f;
+	constexpr float DropEdgeFades = 0.2f;
+	/** Its whole sentence is read by then; after it the arrow says enough. */
+	constexpr float DropEdgeWordsFor = 3.f;
+	constexpr float DropHeightEases = 0.3f;
 	constexpr float ScoreboardTop = 80.f;
 	/** Weapon silhouettes are wide and short in their square, so they need more size than a pictogram to read. */
 	constexpr float FeedCauseGlyphSize = 34.f;
@@ -225,6 +251,13 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
 	WidgetTree->RootWidget = Root;
 
+	// The cloud a falling player passes through lies on the picture itself, under every word.
+	DropCloud = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+	AddFullScreen(Root, DropCloud);
+	DropCloud->SetVisibility(ESlateVisibility::Collapsed);
+	LandingMark = WidgetTree->ConstructWidget<ULandingMarkWidget>(ULandingMarkWidget::StaticClass());
+	AddFullScreen(Root, LandingMark);
+
 	// Behind everything: the picture darkens a little towards the top and bottom edges, where the HUD's words are.
 	UImage* TopScrim = MakeImage(WidgetTree, EIronveilUITexture::VerticalFade, FVector2D(256.f), ScrimColor);
 	TopScrim->SetRenderScale(FVector2D(1.f, -1.f));
@@ -265,6 +298,22 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	PickupPromptPanel = PromptRow;
 	AddToCanvas(Root, PromptRow, FAnchors(0.5f), FVector2D(0.5f, 1.f), FVector2D(0.f, -64.f));
 	PromptRow->SetVisibility(ESlateVisibility::Collapsed);
+
+	// Left of the falling body, clear of the open canopy and of the stick.
+	DropHeight = WidgetTree->ConstructWidget<UDropHeightWidget>(UDropHeightWidget::StaticClass());
+	AddToCanvas(Root, DropHeight, FAnchors(0.5f), FVector2D(1.f, 0.5f), FVector2D(-480.f, -30.f));
+	DropHeight->SetVisibility(ESlateVisibility::Collapsed);
+	// Under the compass and the marker's line below it.
+	UVerticalBox* Notes = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	UWidget* NotePlate = nullptr;
+	DropNoteText = AddDropNote(Notes, nullptr, TextColor, NotePlate);
+	DropNotePanel = NotePlate;
+	UWidget* EdgePlate = nullptr;
+	DropEdgeArrow = MakeHudIcon(WidgetTree, IronveilIcons::WayTo, DropNoteIconSize, CriticalColor);
+	DropEdgeText = AddDropNote(Notes, DropEdgeArrow, CriticalColor, EdgePlate);
+	DropEdgePanel = EdgePlate;
+	AddToCanvas(Root, Notes, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DropNoteTop));
+	DropNotes = Notes;
 
 	// Knocked down, or reviving: a title with the knock health left, a bar and a line under it, below the player's own
 	// body and on the spectate panel's dark ground, since what lies behind it is as often bright grass as shade.
@@ -380,6 +429,13 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	UTextBlock* NewKillsText = nullptr;
 	KillsCaption = AddUnit(AddStat(IronveilIcons::Kill, NewKillsText, 24.f), LOCTEXT("Kills", "kills"));
 	KillsText = NewKillsText;
+	// After what stays, so nothing moves up when the last player has jumped.
+	UTextBlock* NewAboardText = nullptr;
+	UHorizontalBox* AboardStat = AddStat(IronveilIcons::Aircraft, NewAboardText, 24.f);
+	AddUnit(AboardStat, LOCTEXT("Aboard", "aboard"));
+	AboardText = NewAboardText;
+	AboardGroup = AboardStat;
+	AboardGroup->SetVisibility(ESlateVisibility::Collapsed);
 	UTextBlock* NewTimerText = nullptr;
 	UHorizontalBox* TimerStat = AddStat(IronveilIcons::Timer, NewTimerText, 24.f);
 	AddUnit(TimerStat, LOCTEXT("TimeLeft", "left"));
@@ -806,6 +862,7 @@ void UIronveilHUDWidget::Refresh(const FIronveilHUDViewData& Data, float DeltaSe
 
 	UpdateHealth(Data, DeltaSeconds);
 	UpdateItems(Data);
+	UpdateDrop(Data, DeltaSeconds);
 	UpdateAmmo(Data);
 	if (MatchLine)
 	{
@@ -877,14 +934,6 @@ void UIronveilHUDWidget::UpdateHealth(const FIronveilHUDViewData& Data, float De
 
 void UIronveilHUDWidget::UpdateItems(const FIronveilHUDViewData& Data)
 {
-	auto ShowIf = [](UWidget* Widget, bool bShown)
-	{
-		if (Widget)
-		{
-			Widget->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		}
-	};
-
 	if (GearStatus)
 	{
 		GearStatus->SetView(Data.HelmetLevel, Data.HelmetLeft, Data.VestLevel, Data.VestLeft, Data.BagLevel);
@@ -927,6 +976,97 @@ void UIronveilHUDWidget::UpdateItems(const FIronveilHUDViewData& Data)
 	if (PickupPromptText)
 	{
 		IronveilUIStyle::SetTextIfNew(PickupPromptText, Data.PickupPrompt);
+	}
+}
+
+UTextBlock* UIronveilHUDWidget::AddDropNote(UVerticalBox* Column, UTextBlock* Icon, const FLinearColor& Color, UWidget*& OutPlate)
+{
+	using namespace IronveilUIStyle;
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	if (Icon)
+	{
+		UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(Icon);
+		IconSlot->SetVerticalAlignment(VAlign_Center);
+		IconSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+	}
+	UTextBlock* Words = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, Color);
+	FSlateFontInfo Font = Words->GetFont();
+	Font.Size = DropNoteFontSize;
+	Words->SetFont(Font);
+	ApplyHudEdge(Words);
+	Row->AddChildToHorizontalBox(Words)->SetVerticalAlignment(VAlign_Center);
+	UBorder* Plate = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Plate->SetBrush(MakeRoundedBrush(FLinearColor(0.f, 0.f, 0.f, DropNotePlate), SmallCornerRadius, DropNoteLine, 1.5f));
+	Plate->SetPadding(FMargin(20.f, 9.f, 20.f, 10.f));
+	Plate->SetContent(Row);
+	Plate->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* PlateSlot = Column->AddChildToVerticalBox(Plate);
+	PlateSlot->SetHorizontalAlignment(HAlign_Center);
+	PlateSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+	OutPlate = Plate;
+	return Words;
+}
+
+void UIronveilHUDWidget::ShowLanding(const FIronveilLandingView& View)
+{
+	if (LandingMark)
+	{
+		LandingMark->Show(View);
+	}
+}
+
+void UIronveilHUDWidget::UpdateDrop(const FIronveilHUDViewData& Data, float DeltaSeconds)
+{
+	const bool bInTheAir = Data.bAlive && Data.DropStage != EIronveilDropStage::None;
+	ShowIf(DropHeight, bInTheAir && !Data.bViewCovered);
+	if (bInTheAir && DropHeight)
+	{
+		DropHeightEase = Data.DropStage == EIronveilDropStage::Aboard ? DropHeightEases : FMath::Max(DropHeightEase - DeltaSeconds, 0.f);
+		const int32 Height = FMath::RoundToInt(FMath::Lerp(static_cast<float>(Data.DropHeight), static_cast<float>(Data.DropTop), DropHeightEase / DropHeightEases));
+		DropHeight->SetHeights(Height, Data.DropTop, Data.DropOpenFrom, Data.DropOpensAt, Data.DropStage == EIronveilDropStage::Canopy);
+	}
+	DropEdgeLeft = !bInTheAir ? 0.f : Data.bDropAtEdge ? DropEdgeStays : FMath::Max(DropEdgeLeft - DeltaSeconds, 0.f);
+	const bool bEdge = DropEdgeLeft > 0.f;
+	DropEdgeFor = bEdge ? DropEdgeFor + DeltaSeconds : 0.f;
+	// One call at a time: turning back comes first.
+	ShowIf(DropNotePanel, bInTheAir && !bEdge && !Data.DropNote.IsEmpty() && !Data.bViewCovered);
+	if (DropNoteText)
+	{
+		IronveilUIStyle::SetTextIfNew(DropNoteText, Data.DropNote);
+		IronveilUIStyle::SetColorIfNew(DropNoteText, Data.bDropNoteUrgent ? IronveilUIStyle::CriticalColor : IronveilUIStyle::TextColor);
+	}
+	ShowIf(DropEdgePanel, bEdge && !Data.bViewCovered);
+	if (DropEdgePanel && bEdge)
+	{
+		DropEdgeArrow->SetRenderTransformAngle(Data.DropWayBack);
+		IronveilUIStyle::SetTextIfNew(DropEdgeText, DropEdgeFor < DropEdgeWordsFor ? LOCTEXT("DropEdge", "Edge of the map: turn back") : LOCTEXT("DropEdgeShort", "Map edge"));
+		DropEdgePanel->SetRenderOpacity(FMath::Min(DropEdgeLeft / DropEdgeFades, 1.f));
+	}
+	if (UCanvasPanelSlot* NotesSlot = bInTheAir && DropNotes ? Cast<UCanvasPanelSlot>(DropNotes->Slot) : nullptr)
+	{
+		NotesSlot->SetPosition(FVector2D(0.f, Data.bMapMarked ? DropNoteTopMarked : DropNoteTop));
+	}
+	ShowIf(AboardGroup, Data.DropAboard > 0);
+	if (AboardText)
+	{
+		IronveilUIStyle::SetTextIfNew(AboardText, FText::AsNumber(Data.DropAboard));
+	}
+	if (bInTheAir && DropCloud && !DropCloudLook)
+	{
+		// Loaded aboard the plane, where a moment's work is not felt.
+		if (UMaterialInterface* const Cloud = Cast<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Items/Sheets/M_DropCloud.M_DropCloud")).TryLoad()))
+		{
+			DropCloudLook = UMaterialInstanceDynamic::Create(Cloud, this);
+			DropCloud->SetBrushFromMaterial(DropCloudLook);
+		}
+	}
+	const bool bCloud = bInTheAir && DropCloudLook && !Data.bViewCovered && Data.CloudEdge > 0.01f;
+	ShowIf(DropCloud, bCloud);
+	if (bCloud)
+	{
+		DropCloudLook->SetScalarParameterValue(TEXT("Edge"), Data.CloudEdge);
+		DropCloudLook->SetScalarParameterValue(TEXT("DriftX"), Data.CloudDrift.X);
+		DropCloudLook->SetScalarParameterValue(TEXT("DriftY"), Data.CloudDrift.Y);
 	}
 }
 

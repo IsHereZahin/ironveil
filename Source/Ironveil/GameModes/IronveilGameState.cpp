@@ -1,5 +1,6 @@
 #include "GameModes/IronveilGameState.h"
 
+#include "Drop/IronveilDropPlane.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
@@ -48,6 +49,8 @@ void AIronveilGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(AIronveilGameState, PlayersNeededToStart);
 	DOREPLIFETIME(AIronveilGameState, PlannedBotCount);
 	DOREPLIFETIME(AIronveilGameState, bFriendlyFire);
+	DOREPLIFETIME(AIronveilGameState, Flight);
+	DOREPLIFETIME(AIronveilGameState, AboardCount);
 }
 
 void AIronveilGameState::OnRep_MatchState()
@@ -157,6 +160,42 @@ void AIronveilGameState::SetFriendlyFire(bool bOn)
 	if (HasAuthority())
 	{
 		bFriendlyFire = bOn;
+	}
+}
+
+void AIronveilGameState::SetFlight(const FIronveilFlight& NewFlight)
+{
+	if (HasAuthority())
+	{
+		Flight = NewFlight;
+		OnRep_Flight();
+	}
+}
+
+void AIronveilGameState::SetAboardCount(int32 Count)
+{
+	if (HasAuthority())
+	{
+		AboardCount = Count;
+	}
+}
+
+void AIronveilGameState::OnRep_Flight()
+{
+	if (GetNetMode() == NM_DedicatedServer || !Flight.IsSet())
+	{
+		return;
+	}
+	if (!DropPlane)
+	{
+		FActorSpawnParameters Parameters;
+		Parameters.ObjectFlags |= RF_Transient;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		DropPlane = GetWorld()->SpawnActor<AIronveilDropPlane>(Parameters);
+	}
+	if (DropPlane)
+	{
+		DropPlane->Fly(Flight);
 	}
 }
 

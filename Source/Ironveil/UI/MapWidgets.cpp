@@ -22,6 +22,7 @@
 #include "Rendering/SlateRenderer.h"
 #include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/TouchHUDWidget.h"
 #include "Widgets/SLeafWidget.h"
 #include "World/IronveilMapInfo.h"
 
@@ -40,7 +41,7 @@ namespace
 	/** The country beyond the map's edge: there to see, plainly not to go to. */
 	const FLinearColor WideMapTint(0.17f, 0.165f, 0.175f);
 	/** The player's arrow stays this far inside the minimap's edge. */
-	constexpr float MinimapArrowInset = 12.f;
+	constexpr float MinimapArrowInset = 17.f;
 	const FLinearColor MapFrameColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.4f);
 	/** The map's side in the full map's own units, in which its names are laid out: about the size it opens at. */
 	constexpr float FullMapSize = 990.f;
@@ -76,9 +77,25 @@ namespace
 	constexpr float MinimapPointerSize = 28.f;
 	constexpr double MinimapPointerInset = 17.0;
 	const FVector2D MinimapPointerShape(0.66, 1.2);
+	constexpr float MinimapPlaneSize = 30.f;
+	constexpr float FullMapPlaneSize = 44.f;
+	/** The ring where the player will come down: about 12 and 20 pixels across on a 720-tall phone picture. */
+	constexpr float MinimapLandingSize = 16.f;
+	constexpr float FullMapLandingSize = 27.f;
+	/** On touching down the small map closes in over this long (seconds). */
+	constexpr float MinimapEaseSeconds = 0.4f;
+	constexpr float MapDropFontSize = 26.f;
+	/** The plane's way, in layout units: 2 pixels wide on a 576-tall phone picture, with a dark edge of one more. */
+	constexpr float FlightLineWidth = 4.f;
+	constexpr float FlightLineEdge = 2.f;
+	constexpr float FlightLineShutOpacity = 0.35f;
 	/** The N gives way to a pointer standing in its place. */
 	constexpr double MinimapNorthHalfWidth = 26.0;
 	constexpr float FullMapPinSize = 40.f;
+	/** Over the picture, its grid and the plane's line: the places' names, then the others, then the player's own marks. */
+	constexpr int32 FullMapNameLayer = 1;
+	constexpr int32 FullMapPeopleLayer = 2;
+	constexpr int32 FullMapOwnLayer = 3;
 	/** The pin's tip is its foot; the glyph's square has this share of room under it. */
 	constexpr float PinFoot = 0.94f;
 	/** A press this near the pin takes it away rather than moving it. */
@@ -286,7 +303,8 @@ public:
 				PaintBox(OutDrawElements, LayerId + 1, AllottedGeometry, X - 1.f, TickTop, 2.f, TickHeight,
 					Tint * Ink.CopyWithNewOpacity((bLabelled ? 0.95f : 0.6f) * TickStrength));
 			}
-			const float LabelStrength = EndFade * FMath::SmoothStep(8.f, 13.f, FMath::Abs(Delta));
+			// Nearer than this a label crowds the bearing in the middle.
+			const float LabelStrength = EndFade * FMath::SmoothStep(LabelClearFrom, LabelClearTo, FMath::Abs(Delta));
 			if (bLabelled && LabelStrength > 0.02f)
 			{
 				const FMark& Mark = Marks[Wrapped / LabelStep];
@@ -318,6 +336,9 @@ private:
 	static constexpr float DegreesShown = 120.f;
 	static constexpr int32 TickStep = 5;
 	static constexpr int32 LabelStep = 15;
+	/** Degrees from the middle: 72 units, about 48 pixels on a 720-tall phone picture. */
+	static constexpr float LabelClearFrom = 12.f;
+	static constexpr float LabelClearTo = 14.f;
 	static constexpr float TickTop = 2.f;
 	static constexpr float LabelTop = 16.f;
 	static constexpr float NotchHeight = 8.f;
@@ -423,6 +444,168 @@ void UCompassWidget::ClearMarker()
 
 // -------------------------------------------------------------------------------------------------------------------
 
+/** UFlightLineWidget's drawing. */
+class SIronveilFlightLine : public SLeafWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SIronveilFlightLine) {}
+	SLATE_END_ARGS()
+
+	void Construct(const FArguments& InArgs)
+	{
+		SetCanTick(false);
+	}
+
+	void Set(const TStaticArray<FVector2f, 5>& InSpots)
+	{
+		// Half a unit is about a quarter of a pixel: less than that is not worth painting again.
+		for (int32 Index = 0; Index < Spots.Num(); ++Index)
+		{
+			if (!Spots[Index].Equals(InSpots[Index], 0.5f))
+			{
+				Spots = InSpots;
+				Invalidate(EInvalidateWidgetReason::Paint);
+				return;
+			}
+		}
+	}
+
+	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
+
+	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Culling, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const override
+	{
+		const FLinearColor Tint = Style.GetColorAndOpacityTint();
+		const FVector2f Way = Spots[3] - Spots[0];
+		const auto ShareOf = [&](int32 Index) { return FMath::Clamp(((Spots[Index] - Spots[0]) | Way) / FMath::Max(Way.SizeSquared(), 1.f), 0.f, 1.f); };
+		const auto Stretch = [&](float From, float To, float Opacity)
+		{
+			if (To <= From)
+			{
+				return;
+			}
+			// Thickness is in screen pixels.
+			const TArray<FVector2f> Ends = { Spots[0] + Way * From, Spots[0] + Way * To };
+			FSlateDrawElement::MakeLines(Out, Layer, Geometry.ToPaintGeometry(), Ends, ESlateDrawEffect::None, Tint * FLinearColor(0.f, 0.f, 0.f, 0.5f * Opacity), true, (FlightLineWidth + 2.f * FlightLineEdge) * Geometry.Scale);
+			FSlateDrawElement::MakeLines(Out, Layer + 1, Geometry.ToPaintGeometry(), Ends, ESlateDrawEffect::None, Tint * FLinearColor(1.f, 1.f, 1.f, Opacity), true, FlightLineWidth * Geometry.Scale);
+		};
+		// Bright is where a jump is still to be had: what the plane has behind it is as faint as what the shut door has.
+		const float Shuts = ShareOf(2);
+		const float Opens = FMath::Min(FMath::Max(ShareOf(1), ShareOf(4)), Shuts);
+		Stretch(0.f, Opens, FlightLineShutOpacity);
+		Stretch(Opens, Shuts, 1.f);
+		Stretch(Shuts, 1.f, FlightLineShutOpacity);
+		return Layer + 1;
+	}
+
+private:
+	/** The start, where the door opens, where it shuts, the end, and the plane. */
+	TStaticArray<FVector2f, 5> Spots{ InPlace, FVector2f::ZeroVector };
+};
+
+TSharedRef<SWidget> UFlightLineWidget::RebuildWidget()
+{
+	Line = SNew(SIronveilFlightLine);
+	return Line.ToSharedRef();
+}
+
+void UFlightLineWidget::ReleaseSlateResources(bool bReleaseChildren)
+{
+	Super::ReleaseSlateResources(bReleaseChildren);
+	Line.Reset();
+}
+
+void UFlightLineWidget::SetLine(const FVector2D& Start, const FVector2D& DoorOpens, const FVector2D& DoorCloses, const FVector2D& End, const FVector2D& Plane)
+{
+	if (Line)
+	{
+		TStaticArray<FVector2f, 5> Spots;
+		Spots[0] = FVector2f(Start);
+		Spots[1] = FVector2f(DoorOpens);
+		Spots[2] = FVector2f(DoorCloses);
+		Spots[3] = FVector2f(End);
+		Spots[4] = FVector2f(Plane);
+		Line->Set(Spots);
+	}
+}
+
+namespace
+{
+	/** Spot, or, while it is outside Room, where the straight line through it along Way enters or leaves Room. */
+	FVector2D KeepOnLine(const FVector2D& Spot, const FVector2D& Way, const FBox2D& Room)
+	{
+		const FVector2D Along = Way.GetSafeNormal();
+		double Enters = -UE_DOUBLE_BIG_NUMBER;
+		double Leaves = UE_DOUBLE_BIG_NUMBER;
+		for (int32 Axis = 0; Axis < 2; ++Axis)
+		{
+			if (FMath::IsNearlyZero(Along[Axis]))
+			{
+				continue;
+			}
+			const double ToMin = (Room.Min[Axis] - Spot[Axis]) / Along[Axis];
+			const double ToMax = (Room.Max[Axis] - Spot[Axis]) / Along[Axis];
+			Enters = FMath::Max(Enters, FMath::Min(ToMin, ToMax));
+			Leaves = FMath::Min(Leaves, FMath::Max(ToMin, ToMax));
+		}
+		const FVector2D Kept = Enters <= Leaves ? Spot + Along * FMath::Clamp(0.0, Enters, Leaves) : Spot;
+		return FVector2D(FMath::Clamp(Kept.X, Room.Min.X, Room.Max.X), FMath::Clamp(Kept.Y, Room.Min.Y, Room.Max.Y));
+	}
+
+	/** Shows the flight on a map, or takes it away. ToSpot turns a world place into the map widget's own units; the plane waits on its line at the edge of Room while it is beyond it. */
+	void ShowFlight(const TOptional<FMapFlight>& Flight, UFlightLineWidget* Line, UTextBlock* Plane, const FBox2D& Room, TFunctionRef<FVector2D(const FVector2D&)> ToSpot)
+	{
+		Line->SetVisibility(Flight.IsSet() && Flight->Opacity > 0.f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		Plane->SetVisibility(Flight.IsSet() && Flight->bPlaneThere ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (!Flight.IsSet())
+		{
+			return;
+		}
+		const FVector2D LastStretch = Flight->DoorCloses + (Flight->DoorOpens - Flight->Start);
+		Line->SetLine(ToSpot(Flight->Start), ToSpot(Flight->DoorOpens), ToSpot(Flight->DoorCloses), ToSpot(LastStretch), ToSpot(Flight->Plane));
+		Line->SetRenderOpacity(Flight->Opacity);
+		if (UCanvasPanelSlot* PlaneSlot = Cast<UCanvasPanelSlot>(Plane->Slot))
+		{
+			PlaneSlot->SetPosition(KeepOnLine(ToSpot(Flight->Plane), ToSpot(LastStretch) - ToSpot(Flight->Start), Room));
+		}
+		Plane->SetRenderTransformAngle(Flight->Heading);
+	}
+
+	UFlightLineWidget* AddFlightLine(UWidgetTree* Tree, UCanvasPanel* Canvas)
+	{
+		UFlightLineWidget* Line = Tree->ConstructWidget<UFlightLineWidget>(UFlightLineWidget::StaticClass());
+		IronveilUIStyle::AddFullScreen(Canvas, Line);
+		Line->SetVisibility(ESlateVisibility::Collapsed);
+		return Line;
+	}
+
+	UTextBlock* AddPlaneMark(UWidgetTree* Tree, UCanvasPanel* Canvas, float Size)
+	{
+		UTextBlock* Mark = IronveilUIStyle::MakeHudIcon(Tree, IronveilIcons::Aircraft, Size, IronveilUIStyle::TextColor);
+		UCanvasPanelSlot* MarkSlot = Canvas->AddChildToCanvas(Mark);
+		MarkSlot->SetAutoSize(true);
+		MarkSlot->SetAlignment(FVector2D(0.5f));
+		Mark->SetVisibility(ESlateVisibility::Collapsed);
+		return Mark;
+	}
+
+	UTextBlock* AddLandingRing(UWidgetTree* Tree, UCanvasPanel* Canvas, float Size)
+	{
+		UTextBlock* Ring = IronveilUIStyle::MakeHudIcon(Tree, IronveilIcons::Landing, Size, IronveilUIStyle::AccentColor);
+		UCanvasPanelSlot* RingSlot = Canvas->AddChildToCanvas(Ring);
+		RingSlot->SetAutoSize(true);
+		RingSlot->SetAlignment(FVector2D(0.5f));
+		Ring->SetVisibility(ESlateVisibility::Collapsed);
+		return Ring;
+	}
+
+	/** In the colour of the mark over the picture. */
+	void ShowLanding(const FMapView& View, UTextBlock* Ring)
+	{
+		Ring->SetVisibility(View.Landing.IsSet() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		IronveilUIStyle::SetColorIfNew(Ring, View.bLandingAtBorder ? IronveilUIStyle::CriticalColor : IronveilUIStyle::AccentColor);
+	}
+}
+
 void UMapHUDWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
@@ -454,6 +637,9 @@ void UMapHUDWidget::BuildLayout()
 	UOverlaySlot* MarkersSlot = Window->AddChildToOverlay(Markers);
 	MarkersSlot->SetHorizontalAlignment(HAlign_Fill);
 	MarkersSlot->SetVerticalAlignment(VAlign_Fill);
+	FlightLine = AddFlightLine(WidgetTree, Markers);
+	PlaneMark = AddPlaneMark(WidgetTree, Markers, MinimapPlaneSize);
+	LandingRing = AddLandingRing(WidgetTree, Markers, MinimapLandingSize);
 	for (int32 Index = 0; Index < MaxTeammateDots; ++Index)
 	{
 		const FNumberBadge Badge = MakeNumberBadge(WidgetTree, MinimapBadgeSize);
@@ -517,28 +703,42 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 	// The window over the picture, centred on the player; at the map's edge it stops and the arrow walks on inside it, so
 	// the window never shows what is not on the map.
 	const FVector2f Player((View.PlayerLocation.Y - WorldMin.Y) / WorldSize, 1.f - (View.PlayerLocation.X - WorldMin.X) / WorldSize);
-	const float Half = FMath::Min(MinimapMetres * 100.f / WorldSize, MinimapLargestShare) * 0.5f;
+	// In the air the whole map is the choice to be made; on the ground, what is near.
+	const float WantedHalf = View.Flight.IsSet() ? 0.5f : FMath::Min(MinimapMetres * 100.f / WorldSize, MinimapLargestShare) * 0.5f;
+	if (WantedHalf != HalfTo)
+	{
+		// Only coming down closes in slowly: everything else begins with the map it needs.
+		HalfEase = ShownHalf > WantedHalf ? 0.f : 1.f;
+		HalfFrom = ShownHalf;
+		HalfTo = WantedHalf;
+	}
+	else if (HalfEase < 1.f)
+	{
+		HalfEase = FMath::Min(HalfEase + (GetWorld() ? GetWorld()->GetDeltaSeconds() : MinimapEaseSeconds) / MinimapEaseSeconds, 1.f);
+	}
+	const float Half = HalfEase < 1.f ? FMath::InterpEaseInOut(HalfFrom, HalfTo, HalfEase, 2.f) : HalfTo;
 	const FVector2f Center(FMath::Clamp(Player.X, Half, 1.f - Half), FMath::Clamp(Player.Y, Half, 1.f - Half));
 	// A quarter of a screen pixel is the least anyone could see.
-	if (!Center.Equals(ShownCenter, 0.25f * 2.f * Half / Inner))
+	if (Half != ShownHalf || !Center.Equals(ShownCenter, 0.25f * 2.f * Half / Inner))
 	{
+		ShownHalf = Half;
 		ShownCenter = Center;
 		FSlateBrush Brush = MapImage->GetBrush();
 		Brush.SetUVRegion(FBox2f(Center - FVector2f(Half), Center + FVector2f(Half)));
 		MapImage->SetBrush(Brush);
 	}
 	const float EdgeRoom = Inner * 0.5f - MinimapArrowInset;
-	const FVector2D FromMiddle(FMath::Clamp((Player.X - Center.X) * Inner / (2.f * Half), -EdgeRoom, EdgeRoom),
-		FMath::Clamp((Player.Y - Center.Y) * Inner / (2.f * Half), -EdgeRoom, EdgeRoom));
+	const FVector2D OnPicture((Player.X - Center.X) * Inner / (2.f * Half), (Player.Y - Center.Y) * Inner / (2.f * Half));
+	const FVector2D FromMiddle(FMath::Clamp(OnPicture.X, -EdgeRoom, EdgeRoom), FMath::Clamp(OnPicture.Y, -EdgeRoom, EdgeRoom));
 	PlayerArrow->SetRenderTranslation(FromMiddle);
 	PlayerArrow->SetRenderTransformAngle(View.PlayerYaw);
 
 	const float PixelsPerCm = Inner / (2.f * Half * WorldSize);
 	const FVector2D PlayerSpot = FVector2D(Inner * 0.5f) + FromMiddle;
-	// East is right, north up.
+	// East is right, north up. From where the player really is, not from the arrow, which stops at the edge.
 	const auto ToWindow = [&](const FVector2D& Offset)
 	{
-		return PlayerSpot + FVector2D(Offset.Y, -Offset.X) * PixelsPerCm;
+		return FVector2D(Inner * 0.5f) + OnPicture + FVector2D(Offset.Y, -Offset.X) * PixelsPerCm;
 	};
 	const auto Place = [](UWidget* Widget, const FVector2D& Spot)
 	{
@@ -551,6 +751,15 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 	{
 		Widget->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	};
+	const double PlaneRoom = MinimapPlaneSize * 0.5 + 2.0;
+	ShowFlight(View.Flight, FlightLine, PlaneMark, FBox2D(FVector2D(PlaneRoom), FVector2D(Inner - PlaneRoom)),
+		[&](const FVector2D& World) { return ToWindow(World - FVector2D(View.PlayerLocation)); });
+	Show(PlayerArrow, !View.Flight.IsSet() || !View.Flight->bAboard);
+	ShowLanding(View, LandingRing);
+	if (View.Landing.IsSet())
+	{
+		Place(LandingRing, ToWindow(View.Landing.GetValue() - FVector2D(View.PlayerLocation)));
+	}
 	bool bPin = false;
 	bool bPointer = false;
 	bool bNorth = true;
@@ -866,7 +1075,7 @@ void UFullMapWidget::BuildLayout()
 		UCanvasPanelSlot* BadgeSlot = Board->AddChildToCanvas(Badge.Root);
 		BadgeSlot->SetAutoSize(true);
 		BadgeSlot->SetAlignment(FVector2D(0.5f));
-		BadgeSlot->SetZOrder(1);
+		BadgeSlot->SetZOrder(FullMapPeopleLayer);
 		Badge.Root->SetVisibility(ESlateVisibility::Collapsed);
 		TeammateBadges.Add(Badge.Root);
 		TeammatePlates.Add(Badge.Plate);
@@ -877,18 +1086,24 @@ void UFullMapWidget::BuildLayout()
 		UCanvasPanelSlot* NameSlot = Board->AddChildToCanvas(Name);
 		NameSlot->SetAutoSize(true);
 		NameSlot->SetAlignment(FVector2D(0.f, 0.5f));
-		NameSlot->SetZOrder(1);
+		NameSlot->SetZOrder(FullMapPeopleLayer);
 		TeammateNames.Add(Name);
 	}
+	FlightLine = AddFlightLine(WidgetTree, Board);
+	PlaneMark = AddPlaneMark(WidgetTree, Board, FullMapPlaneSize);
+	CastChecked<UCanvasPanelSlot>(PlaneMark->Slot)->SetZOrder(FullMapPeopleLayer);
+	LandingRing = AddLandingRing(WidgetTree, Board, FullMapLandingSize);
+	CastChecked<UCanvasPanelSlot>(LandingRing->Slot)->SetZOrder(FullMapOwnLayer);
 	MarkerPin = MakeMapPin(WidgetTree, Board, FullMapPinSize);
-	CastChecked<UCanvasPanelSlot>(MarkerPin->Slot)->SetZOrder(2);
+	CastChecked<UCanvasPanelSlot>(MarkerPin->Slot)->SetZOrder(FullMapOwnLayer);
 	PlayerArrow = MakeHudIcon(WidgetTree, IronveilIcons::Heading, 34.f, AccentColor);
 	UCanvasPanelSlot* ArrowSlot = Board->AddChildToCanvas(PlayerArrow);
 	ArrowSlot->SetAutoSize(true);
 	ArrowSlot->SetAlignment(FVector2D(0.5f));
-	ArrowSlot->SetZOrder(2);
+	ArrowSlot->SetZOrder(FullMapOwnLayer);
 
 	UCanvasPanel* Safe = AddSafeCanvas(WidgetTree, Root);
+	SafeCanvas = Safe;
 	const auto AddPanel = [this, Safe](UWidget* Content, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
 	{
 		UBorder* Panel = MakePanel(WidgetTree);
@@ -908,6 +1123,18 @@ void UFullMapWidget::BuildLayout()
 	Side->AddChildToVerticalBox(TitleText);
 	WhereText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Body, MutedTextColor);
 	Side->AddChildToVerticalBox(WhereText)->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+	const auto AddDropLine = [this, Side](float Gap)
+	{
+		UTextBlock* Line = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, TextColor);
+		FSlateFontInfo Font = Line->GetFont();
+		Font.Size = MapDropFontSize;
+		Line->SetFont(Font);
+		Side->AddChildToVerticalBox(Line)->SetPadding(FMargin(0.f, Gap, 0.f, 0.f));
+		Line->SetVisibility(ESlateVisibility::Collapsed);
+		return Line;
+	};
+	DropText = AddDropLine(14.f);
+	AboardText = AddDropLine(4.f);
 	AddPanel(Side, FAnchors(0.f, 0.f), FVector2D(0.f, 0.f), FVector2D(36.f, 45.f));
 
 	UVerticalBox* Legend = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -925,10 +1152,14 @@ void UFullMapWidget::BuildLayout()
 		Legend->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 6.f));
 		return Text;
 	};
-	AddLegend(MakeIcon(WidgetTree, IronveilIcons::Heading, 24.f, AccentColor), LOCTEXT("LegendYou", "You"));
+	YouLegend = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Heading, 24.f, AccentColor), LOCTEXT("LegendYou", "You"))->GetParent();
 	// An empty plate: each teammate's own carries their number and colour.
 	TeamLegend = AddLegend(MakeNumberBadge(WidgetTree, 22.f).Root, LOCTEXT("LegendTeam", "Teammates"))->GetParent();
 	TeamLegend->SetVisibility(ESlateVisibility::Collapsed);
+	FlightLegend = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Aircraft, 26.f, TextColor), LOCTEXT("LegendFlight", "Jump while the plane is on the bright line"))->GetParent();
+	FlightLegend->SetVisibility(ESlateVisibility::Collapsed);
+	LandingLegend = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Landing, 22.f, AccentColor), LOCTEXT("LegendLanding", "Where you will land"))->GetParent();
+	LandingLegend->SetVisibility(ESlateVisibility::Collapsed);
 	MarkerText = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Pin, 26.f, MarkerColor), FText::GetEmpty());
 	// A square of the map's grid: the number beside it is one square's side.
 	UBorder* GridSquare = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
@@ -1060,6 +1291,7 @@ void UFullMapWidget::AddPlaceLabel(const FIronveilMapPlace& Place, TArray<FBox2D
 	UCanvasPanelSlot* NameSlot = Board->AddChildToCanvas(Name);
 	NameSlot->SetAutoSize(true);
 	NameSlot->SetAlignment(FVector2D(0.5f));
+	NameSlot->SetZOrder(FullMapNameLayer);
 	Names.Add({ NameSlot, UV, Chosen.GetValue() - Anchor });
 }
 
@@ -1175,6 +1407,13 @@ void UFullMapWidget::PlacePeople()
 	{
 		Move(MarkerPin, Shown.Marker.GetValue());
 	}
+	if (Shown.Landing.IsSet())
+	{
+		Move(LandingRing, Shown.Landing.GetValue());
+	}
+	const double PlaneRoom = FullMapPlaneSize * 0.5;
+	ShowFlight(Shown.Flight, FlightLine, PlaneMark, FBox2D(FVector2D(PlaneRoom), BoardSize - FVector2D(PlaneRoom)),
+		[this](const FVector2D& World) { return ToBoard(ToUV(World)); });
 }
 
 void UFullMapWidget::Refresh(const FMapView& View)
@@ -1184,7 +1423,13 @@ void UFullMapWidget::Refresh(const FMapView& View)
 		return;
 	}
 	Shown = View;
-	PlayerArrow->SetVisibility(View.bHasPlayer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	// In the plane its mark stands for the player.
+	const bool bArrow = View.bHasPlayer && !(View.Flight.IsSet() && View.Flight->bAboard);
+	PlayerArrow->SetVisibility(bArrow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	YouLegend->SetVisibility(bArrow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	FlightLegend->SetVisibility(View.Flight.IsSet() && View.Flight->bPlaneThere ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	ShowLanding(View, LandingRing);
+	LandingLegend->SetVisibility(View.Landing.IsSet() ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	PlayerArrow->SetRenderTransformAngle(View.PlayerYaw);
 	for (int32 Index = 0; Index < TeammateBadges.Num(); ++Index)
 	{
@@ -1214,6 +1459,45 @@ void UFullMapWidget::Refresh(const FMapView& View)
 		? FText::Format(LOCTEXT("WhereGrid", "Grid {0}"), Grid)
 		: FText::Format(LOCTEXT("WherePlace", "{0}, grid {1}"), View.PlaceName, Grid));
 	PlacePeople();
+}
+
+void UFullMapWidget::ShowDrop(const FIronveilHUDViewData& Data, bool bTouch)
+{
+	const bool bInTheAir = Data.bAlive && Data.DropStage != EIronveilDropStage::None;
+	const auto ShowLine = [](UTextBlock* Line, bool bShown, const FText& Words)
+	{
+		Line->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (bShown)
+		{
+			IronveilUIStyle::SetTextIfNew(Line, Words);
+		}
+	};
+	ShowLine(DropText, bInTheAir && !Data.DropNote.IsEmpty(), Data.DropNote);
+	IronveilUIStyle::SetColorIfNew(DropText, Data.bDropNoteUrgent ? IronveilUIStyle::CriticalColor : IronveilUIStyle::TextColor);
+	ShowLine(AboardText, bInTheAir && Data.DropAboard > 0, FText::Format(LOCTEXT("MapAboard", "{0} aboard"), Data.DropAboard));
+	// Down is held, which the map cannot be left open for; a press that jumps or opens closes it.
+	const bool bButton = bTouch && bInTheAir && (Data.bDropCalls || Data.DropWait > 0);
+	if (bButton && !DropButton)
+	{
+		DropButton = UTouchDropButtonWidget::Add(WidgetTree, SafeCanvas);
+		DropButton->OnPressChanged = [this](bool bPressed)
+		{
+			if (bPressed && OnDropPressed)
+			{
+				OnDropPressed();
+				// It has gone with the map, and hears nothing of the finger's lift.
+				DropButton->SetShown(false);
+			}
+		};
+	}
+	if (bButton)
+	{
+		DropButton->ShowDrop(Data);
+	}
+	else if (DropButton)
+	{
+		DropButton->SetShown(false);
+	}
 }
 
 void UFullMapWidget::HandleZoomInClicked()

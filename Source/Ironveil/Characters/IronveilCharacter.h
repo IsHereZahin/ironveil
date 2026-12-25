@@ -1,6 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Characters/IronveilBodyFacing.h"
+#include "Drop/IronveilDropPoses.h"
+#include "Drop/IronveilDropStage.h"
+#include "Drop/IronveilLandingSpot.h"
 #include "GameFramework/Character.h"
 #include "IronveilCharacter.generated.h"
 
@@ -17,7 +21,9 @@ class UEquipmentComponent;
 class AIronveilItemPickup;
 class UHealingDefinition;
 class UHealthComponent;
+class UIronveilCanopyComponent;
 class UIronveilCharacterMovementComponent;
+class UIronveilDropAir;
 class ULagCompensationComponent;
 class UMaterialInstanceDynamic;
 class USkeletalMesh;
@@ -113,6 +119,17 @@ public:
 	/** Down, crawling and bleeding out until a teammate revives them (UHealthComponent::IsKnockedDown). */
 	bool IsKnockedDown() const;
 
+	/** Where this character is on the way down from the plane; None on their feet. */
+	EIronveilDropStage GetDropStage() const;
+	/** The local player's, under their canopy: where they will come down. */
+	const FIronveilLandingSpot& GetLandingSpot() const { return LandingSpot; }
+	/** Server: starts this life in the plane (AIronveilBattleRoyaleGameMode). */
+	void BoardPlane();
+	/** Every machine: shows and collides as the way down now asks. The movement calls it when its mode changes. */
+	void HandleDropStageChanged();
+	/** The haze, cloud and wind of the local player's way down; null before the first jump. */
+	const UIronveilDropAir* GetDropAir() const { return DropAir; }
+
 	/** Thrown by a blast and not yet back on their feet. */
 	bool IsBlownOver() const { return bBlownOver; }
 
@@ -140,9 +157,6 @@ public:
 	/** Asks the server for entry Index of a loot box in reach. */
 	void TakeLoot(AIronveilLootBox* Box, int32 Index);
 
-	/** Cosmetic: both hands planted and pushing through, as the vault carries the body over. */
-	void PlayVaultAnimation();
-
 	/**
 	 * The torso as a line from the hips to the top of the chest, along the body hitbox: where shot assistance bends
 	 * shots toward. It follows the stance with the hitbox, and the server's lag-compensation rewind moves it too.
@@ -152,6 +166,13 @@ public:
 	FVector GetHeadCentre() const;
 	bool IsAiming() const { return bIsAiming; }
 	bool IsSprinting() const;
+
+	/** Where the drawn body faces, and whether it runs that way with the weapon carried (FIronveilBodyFacing). */
+	const FIronveilBodyFacing& GetBodyFacing() const { return BodyFacing; }
+	/** Turns the body for this frame. The movement component calls it once the frame's move is done, on every machine. */
+	void UpdateBodyFacing(float DeltaSeconds);
+	/** A shot was fired from this body's hands (on whichever machine sees it): it faces the view for a moment. */
+	void NoteShotFired();
 	/** Lying down. The owner and the server know it from the moves; other machines from bIsProneReplicated. */
 	bool IsProne() const;
 
@@ -177,8 +198,8 @@ public:
 	static constexpr float ScopeLensMinZoom = 3.f;
 	/** Looking over the weapon itself, held up in front of the eye (this machine's player only). */
 	bool IsAimingOverSight() const { return bSightViewApplied; }
-	/** Through a lens nothing of the body or its weapon is in the way. */
-	bool IsBodyHiddenFromPlayer() const { return IsViewedInFirstPerson() && !bSightViewApplied; }
+	/** Through a lens nothing of the body or its weapon is in the way, nor with a wall pushing the camera into its back. */
+	bool IsBodyHiddenFromPlayer() const { return (IsViewedInFirstPerson() || bCameraInBody) && !bSightViewApplied; }
 
 	/** The camera the local player sees from now (the scope's eye camera while scoped), and the shoulder camera's boom. */
 	const UCameraComponent* GetActiveCamera() const;
@@ -195,6 +216,9 @@ public:
 
 	/** Jumping while crouched stands up instead. */
 	virtual void Jump() override;
+	/** On the way down the button works while it is held, so it is not let go after a single move. */
+	virtual void ClearJumpInput(float DeltaTime) override;
+	virtual void Restart() override;
 	virtual void Landed(const FHitResult& Hit) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -225,8 +249,31 @@ private:
 	void PlaceBodyBehindSight();
 	/** The local player's cameras: third person or scope, the scope's zoom, and the view height through crouching. */
 	void UpdateLocalView(float DeltaSeconds);
+	/** The local player's shoulder camera on the way down: round the plane, behind the falling body, under the canopy. */
+	void UpdateDropView(float DeltaSeconds);
+	/** Turns the local player's view down to what matters as each stage begins, until they look round themselves. */
+	void UpdateDropLook(float DeltaSeconds);
+	/** The stick under the canopy as a way to fly: ahead where the player looks, to a side a turn, back the brakes. */
+	FVector GetCanopySteering(const FVector2D& Stick) const;
+	/** The haze, cloud and wind the local player falls through. */
+	void UpdateDropAir(float DeltaSeconds);
+	/** Lays the drawn body flat in free fall and turns the canopy with it. Returns the tilt over its facing. */
+	FQuat UpdateDropPose(float DeltaSeconds);
+	/** Whether the body now falls against its view (bFlaring). */
+	bool UpdateFlare();
+	/** The owner's machine: gets aboard once it knows that this life starts there. */
+	void BoardIfStartingAboard();
+
+	UFUNCTION()
+	void OnRep_StartsAboard();
+
 	/** Dead: draws the camera back and over the body. */
 	void UpdateDeathView(float DeltaSeconds);
+	/**
+	 * How far the shoulder camera is still under or over where the feet have come to: it follows them up and down a
+	 * moment late, so that a jump lifts the body in the picture and not the whole view, and steps do not shake it.
+	 */
+	float UpdateViewRise(float DeltaSeconds);
 	/** Hitboxes follow the stance. They are fixed shapes, so the server never needs to animate the body. */
 	void ApplyHitboxStance();
 	void HandleDeath(const FDamageResult& KillingBlow);
@@ -396,9 +443,6 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Knockdown", meta = (ClampMin = "0.2", Units = "s"))
 	float BlastGetUpSeconds = 1.4f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Animation")
-	TSoftObjectPtr<UAnimMontage> VaultMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/Characters/Animations/AM_Vault.AM_Vault")));
-
 	/** Seconds until the next ring on the water. */
 	float RippleClock = 0.f;
 
@@ -440,6 +484,54 @@ private:
 	float HealOverTimeCap = 0.f;
 	FTimerHandle HealOverTimeTimer;
 
+	/** Aiming, just after a shot, throwing, or in a stance that follows the view: the body faces where the player looks. */
+	bool ShouldBodyFaceView() const;
+	/** Puts the hitboxes over the body as it is turned and leaning, standing or crouched; prone has its own (ApplyHitboxStance). */
+	void PlaceHitboxes();
+
+	FIronveilBodyFacing BodyFacing;
+	/** Whether the player crouched when they last lay down by the button; the owner's machine only. */
+	bool bLayDownCrouched = false;
+	/** World seconds of the last shot this machine saw from this character. */
+	double LastShotFiredTime = -100.0;
+
+	/** This life starts in the plane. The owner's machine is told; the others see it by the replicated movement mode. */
+	UPROPERTY(ReplicatedUsing = OnRep_StartsAboard)
+	bool bStartsAboard = false;
+	/** The stage this machine last dressed the body for. */
+	EIronveilDropStage ShownDropStage = EIronveilDropStage::None;
+	UPROPERTY(Transient)
+	TObjectPtr<UIronveilDropAir> DropAir;
+	/** The move the drawn body makes in the air, how far it leans into its steering, and where it last faced. */
+	UPROPERTY(Transient)
+	FIronveilDropPoses DropPoses;
+	FRotator DropLean = FRotator::ZeroRotator;
+	float DropYaw = 0.f;
+	/** Seconds in this stage, and whether it began at the plane's ramp. */
+	float DropStageFor = 0.f;
+	bool bOffTheRamp = false;
+	/** Falling back over the ground against its view, chest up, rather than turned round to face the camera. */
+	bool bFlaring = false;
+	/** Local player only: the camera is on its way between the drop's views and the shoulder's. */
+	bool bDropView = false;
+	/** Local player only: seconds since the landing, and where the camera then was. */
+	float LandedFor = 0.f;
+	float LandedArm = 0.f;
+	FVector LandedOffset = FVector::ZeroVector;
+	/** Local player only: the stage the view was last turned for, whether it still is, where to, and how it was left. */
+	EIronveilDropStage LookStage = EIronveilDropStage::None;
+	bool bTurningLook = false;
+	float LookTarget = 0.f;
+	FRotator LastLook = FRotator::ZeroRotator;
+	/** Local player only: seconds the player has left the view alone, and whether it comes round after the canopy. */
+	float LookLeftFor = 0.f;
+	bool bLookFollows = false;
+	/** Made aboard the plane. */
+	UPROPERTY(Transient)
+	TObjectPtr<UIronveilCanopyComponent> Canopy;
+	/** Local player only. */
+	FIronveilLandingSpot LandingSpot;
+
 	/** One per mannequin material, carrying the team colour. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMaterials;
@@ -451,9 +543,13 @@ private:
 	float ScopeFieldOfView = 0.f;
 	/** Local player only: the cameras' height above the floor, easing toward the eyes' real height. */
 	float ViewHeight = -1.f;
+	/** Local player only: the height in the world the shoulder camera takes the feet to be at (see UpdateViewRise). */
+	TOptional<float> ViewFeet;
 	/** Local player only: how far the camera has drawn back over the player's own body, 0 to 1. */
 	float DeathView = 0.f;
 	bool bScopeViewApplied = false;
+	/** Local player only: a wall behind has pushed the shoulder camera so near that the body would fill the view. */
+	bool bCameraInBody = false;
 	bool bSightViewApplied = false;
 	/** Local player only: 0 as the weapon starts to come up to the eye, 1 once it is there. */
 	float SightRaise = 0.f;

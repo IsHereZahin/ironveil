@@ -23,6 +23,24 @@ struct FMapMate
 	int32 Number = 0;
 };
 
+/** The match's plane, for as long as the player is in it or on the way down from it. All in world X and Y. */
+struct FMapFlight
+{
+	FVector2D Start = FVector2D::ZeroVector;
+	/** Between these two places the door is open. */
+	FVector2D DoorOpens = FVector2D::ZeroVector;
+	FVector2D DoorCloses = FVector2D::ZeroVector;
+	FVector2D Plane = FVector2D::ZeroVector;
+	/** Degrees; 0 is north, 90 east. */
+	float Heading = 0.f;
+	/** The player is in it: the plane's mark stands for them. */
+	bool bAboard = false;
+	/** It has not flown off yet. */
+	bool bPlaneThere = false;
+	/** Its way fades from the maps once it has. */
+	float Opacity = 1.f;
+};
+
 /** Where the local player and their teammates are, for the minimap, compass and full map (gathered by AIronveilHUD). */
 struct FMapView
 {
@@ -38,6 +56,10 @@ struct FMapView
 	FText MapName;
 	/** The spot the player marked on the full map, if any (world X and Y). */
 	TOptional<FVector2D> Marker;
+	TOptional<FMapFlight> Flight;
+	/** Under the canopy: where the player will come down as they fly now (world X and Y), and whether only the land's edge keeps them there. */
+	TOptional<FVector2D> Landing;
+	bool bLandingAtBorder = false;
 	/** Something stands right under the compass (a callout, the death card): the marker's distance steps out of its way. */
 	bool bUnderCompassTaken = false;
 
@@ -75,9 +97,28 @@ private:
 	int32 MarkerMetres = INDEX_NONE;
 };
 
+/** The plane's way over a map: a line across it, solid where players may still jump, faint before, after and behind the plane. */
+UCLASS()
+class IRONVEIL_API UFlightLineWidget : public UWidget
+{
+	GENERATED_BODY()
+
+public:
+	/** All in the widget's own units, from its top left corner. */
+	void SetLine(const FVector2D& Start, const FVector2D& DoorOpens, const FVector2D& DoorCloses, const FVector2D& End, const FVector2D& Plane);
+
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
+
+protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+
+private:
+	TSharedPtr<class SIronveilFlightLine> Line;
+};
+
 /**
  * The HUD's map layer, drawn only on maps with an AIronveilMapInfo: a square minimap in the top right corner, north
- * up, about 320 m across, with the player's arrow in the middle, teammates by number and the place name under it;
+ * up, about 320 m across (the whole map on the way down from the plane), with the player's arrow in the middle, teammates by number and the place name under it;
  * and a compass along the top with the heading. It takes no input: on touch, a tap on the minimap reaches the touch
  * layer's map button.
  */
@@ -121,6 +162,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> NorthText;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UFlightLineWidget> FlightLine;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> PlaneMark;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> LandingRing;
+
 	/** The teammates' number badges, and the two parts of each that change. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UWidget>> TeammateBadges;
@@ -136,6 +186,11 @@ private:
 
 	/** Where the map picture's window was last centred, so it is set again only once the player has moved. */
 	FVector2f ShownCenter = FVector2f(-1.f);
+	/** Half the window's side, as a share of the map picture's; on touching down it closes in from the whole map to what is near. */
+	float ShownHalf = 0.f;
+	float HalfFrom = 0.f;
+	float HalfTo = 0.f;
+	float HalfEase = 1.f;
 	FVector2D WorldMin = FVector2D::ZeroVector;
 	float WorldSize = 1.f;
 };
@@ -156,8 +211,12 @@ class IRONVEIL_API UFullMapWidget : public UUserWidget
 public:
 	void SetMap(const AIronveilMapInfo* Info);
 	void Refresh(const FMapView& View);
+	/** On the way down the map stands over the game, so it carries what may not be missed: the door's time, who is still aboard and, on touch, the button. */
+	void ShowDrop(const struct FIronveilHUDViewData& Data, bool bTouch);
 
 	TFunction<void()> OnClosed;
+	/** Its drop button was pressed. */
+	TFunction<void()> OnDropPressed;
 	/** The player set their marker (world X and Y), or took it away (unset). */
 	TFunction<void(const TOptional<FVector2D>&)> OnMarkerChanged;
 
@@ -271,6 +330,40 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> PlayerArrow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UFlightLineWidget> FlightLine;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> PlaneMark;
+
+	/** Where the player will come down, and its entry in the legend. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> LandingRing;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> LandingLegend;
+
+	/** The legend's entries for the plane's way, shown only with it, and for the player's arrow, which the plane's mark stands for in it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> FlightLegend;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> YouLegend;
+
+	/** Under the grid's line on the way down. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DropText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AboardText;
+
+	/** Made with the first drop on touch. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UTouchDropButtonWidget> DropButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanel> SafeCanvas;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> TitleText;

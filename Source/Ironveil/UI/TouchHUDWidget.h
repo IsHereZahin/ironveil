@@ -87,8 +87,16 @@ public:
 	void Setup(TCHAR Icon, float Diameter, bool bWithCaption = false);
 	void SetLabel(const FText& Label);
 	void SetCaption(const FText& Caption);
+	/** The caption's size in points, where the usual one is too small for what it says. */
+	void SetCaptionSize(float Points);
+	/** A solid accent disc under a dark icon: the one moment a press must not be missed. */
+	void SetFilled(bool bInFilled);
 	/** The accent ring and icon, for toggles that are on (scope, crouch) and uses in progress (healing). */
 	void SetToggled(bool bOn);
+	/** Seconds until a press does anything, in place of the icon: the button is pale and lets touches through. 0 ends it. */
+	void SetWait(int32 Seconds);
+	/** The icon's share of the button, where the usual one does not suit it. */
+	void SetIconShare(float Share);
 	/** Zero or less hides it. */
 	void SetBadge(int32 Count);
 	/** Changes the pictogram (the heal button shows the item a press would use). */
@@ -139,6 +147,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CaptionText;
 
+	/** Made with the first SetWait. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> WaitText;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Badge;
 
@@ -150,12 +162,33 @@ private:
 	float Diameter = 100.f;
 	float PressScale = 1.f;
 	int32 ShownBadge = INDEX_NONE;
+	int32 ShownWait = 0;
+	/** 0: the usual share for its size. */
+	float IconShare = 0.f;
 	TCHAR ShownIcon = 0;
 	bool bToggled = false;
+	bool bFilled = false;
 	bool bPrimary = false;
 	bool bBare = false;
 	bool bWarning = false;
 	TOptional<FLinearColor> IconColor;
+};
+
+/** The drop's one button, half as large again as the jump button whose place it takes: jump, down or open, as the moment has it. */
+UCLASS()
+class IRONVEIL_API UTouchDropButtonWidget : public UTouchButtonWidget
+{
+	GENERATED_BODY()
+
+public:
+	/** At the jump button's place on a safe-area canvas: the touch layer's, or the whole map's over it. */
+	static UTouchDropButtonWidget* Add(UWidgetTree* Tree, UCanvasPanel* Canvas);
+	void ShowDrop(const struct FIronveilHUDViewData& Data);
+
+private:
+	FText ShownCaption;
+	bool bCalled = false;
+	float CalledAt = 0.f;
 };
 
 /**
@@ -330,6 +363,8 @@ private:
 	void BuildLayout();
 	void BuildWeaponBar(UCanvasPanel* Canvas);
 	void UpdateVitals(const FIronveilHUDViewData& Data);
+	/** The drop's button and the stick while in the air. Pulse: this frame's size of a button that asks for a press. */
+	void UpdateDrop(const FIronveilHUDViewData& Data);
 	void BuildHealPicker(UCanvasPanel* Canvas);
 	/** Opens the picker once the heal button has been held long enough, keeps it beside the button and lets it go again. */
 	void UpdateHealPicker(const FIronveilHUDViewData& Data, float DeltaSeconds);
@@ -414,6 +449,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> VaultButton;
 
+	/** There too, and larger, on the way down from the plane: jump, then the canopy, then faster down. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchDropButtonWidget> DropButton;
+
+	/** How much of the stick shows: none in the plane, where it steers nothing yet; it comes up with the jump. */
+	float StickShare = 1.f;
+	/** And of everything else a finger uses, which comes up as the feet touch the ground. */
+	float ControlsShare = 1.f;
+	void ApplyControlOpacity();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTouchButtonWidget> SettingsButton;
 
@@ -477,6 +522,10 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTouchControlWidget>> AllControls;
+
+	/** Those the player may move and fade in the settings. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTouchControlWidget>> PlacedControls;
 
 	/** The settings' revision the controls were laid out by. */
 	int32 ShownInterfaceRevision = INDEX_NONE;

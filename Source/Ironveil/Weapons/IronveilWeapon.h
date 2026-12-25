@@ -261,7 +261,9 @@ private:
 	/** A human player's aim bent by shot assistance (IronveilShotAssist); bots aim with their own error and are never assisted. */
 	FVector AssistAim(const FVector& Origin, const FVector& Aim);
 	/** Cosmetic: the owner's fire motion, the muzzle flash and the spent case, on every machine that draws the shot. */
-	void PlayFireMotion();
+	void PlayFireMotion(const FVector& Aim);
+	/** The flash and the spent case of a shot. */
+	void ShowShotAtWeapon();
 	void ShowMuzzleFlash();
 	void HideMuzzleFlash();
 	void EjectCase() const;
@@ -293,6 +295,10 @@ private:
 	bool RunsWeaponStateLocally() const;
 	double GetServerTime() const;
 	FVector GetMuzzleLocation() const;
+	/** The barrel, as drawn, points along Aim: it does not yet when the first shot turns the shooter to fight. */
+	bool PointsAlong(const FVector& Aim) const;
+	/** Where a shot along Aim is seen to leave from: the drawn muzzle, or where it will be once the weapon points there. */
+	FVector GetShotStart(const FVector& Aim);
 	UEquipmentComponent* GetEquipment() const;
 
 	UFUNCTION(Server, Reliable, WithValidation)
@@ -348,6 +354,10 @@ private:
 	bool bSightMounted = false;
 	/** The muzzle flash's resting orientation in WeaponMesh's space (its Y along the barrel); each shot spins it about the barrel. */
 	FQuat MuzzleFlashRest = FQuat::Identity;
+
+	/** The muzzle from the shooter's eyes, along the aim, to its right and up, as the last shot had it; zero before the first. */
+	FVector AimedMuzzle = FVector::ZeroVector;
+	FTimerHandle LateShotTimer;
 
 	TWeakObjectPtr<AIronveilCharacter> OwningCharacter;
 

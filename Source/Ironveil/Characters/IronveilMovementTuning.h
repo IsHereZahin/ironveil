@@ -17,28 +17,28 @@ class IRONVEIL_API UIronveilMovementTuning : public UDeveloperSettings
 
 public:
 	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float RunSpeed = 500.f;
+	float RunSpeed = 600.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float SprintSpeed = 680.f;
+	float SprintSpeed = 800.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float AimWalkSpeed = 300.f;
+	float AimWalkSpeed = 380.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float CrouchSpeed = 250.f;
+	float CrouchSpeed = 330.f;
 
 	/** Crawling, whether aiming or not. */
 	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
-	float ProneSpeed = 100.f;
+	float ProneSpeed = 130.f;
 
 	/** Starting, turning and every stance but prone: high, so the body answers the stick at once. */
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "1.0", Units = "cm/s^2"))
-	float RunAcceleration = 3400.f;
+	float RunAcceleration = 5000.f;
 
 	/** From run speed up to sprint speed: a short build-up rather than a jump in speed. */
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "1.0", Units = "cm/s^2"))
-	float SprintRampAcceleration = 900.f;
+	float SprintRampAcceleration = 2500.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "1.0", Units = "cm/s^2"))
 	float ProneAcceleration = 900.f;
@@ -48,7 +48,7 @@ public:
 	float GroundFriction = 12.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "0.0", Units = "cm/s^2"))
-	float BrakingDecelerationWalking = 2000.f;
+	float BrakingDecelerationWalking = 3000.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Jump", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float JumpZVelocity = 430.f;
@@ -58,9 +58,9 @@ public:
 	float FallGravityScale = 1.2f;
 
 	/**
-	 * How much of RunAcceleration steers in the air. 0.18 x 3400 is about 612 cm/s^2, the same air steering as before
-	 * the ground acceleration was raised (0.3 x 2048), so a jump still commits the player to its direction.
+	 * How much of RunAcceleration steers in the air. 0.15 x 5000 is 750 cm/s^2, in step with the run speed: about as
+	 * much of the run can be turned round in one jump as at the older, slower tunings, so a jump still commits.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Jump", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float AirControl = 0.18f;
+	float AirControl = 0.15f;
 };

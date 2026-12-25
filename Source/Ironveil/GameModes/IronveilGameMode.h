@@ -14,7 +14,7 @@ struct FDamageSpec;
 /**
  * Server-only match rules for an elimination match: last side standing wins and nobody respawns. The sides come
  * from the team mode (co-op against bots, two teams, or free-for-all). This is the battle-royale rule set minus the
- * BR-specific phases (drop, zone), which a subclass adds as extra MatchStates.
+ * BR-specific phases: AIronveilBattleRoyaleGameMode begins it with a drop.
  *
  *   WaitingToStart (lobby, pre-match countdown) -> InProgress (spawn, fight, eliminate, spectate) -> WaitingPostMatch (results)
  */
@@ -70,6 +70,17 @@ protected:
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	virtual void RestartPlayer(AController* NewPlayer) override;
 	virtual void RestartPlayerAtPlayerStart(AController* NewPlayer, AActor* StartSpot) override;
+
+	/** The match's clock starts, if it has one: at once here, or when a subclass's opening is over. */
+	virtual void StartTimeLimit();
+	static FItemGrant MakeGrant(TSubclassOf<UItemDefinition> Item, int32 Count);
+
+	/** Items granted on spawn. */
+	UPROPERTY(EditDefaultsOnly, Category = "Loadout")
+	TArray<FItemGrant> HumanLoadout;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Loadout")
+	TArray<FItemGrant> BotLoadout;
 
 private:
 	AIronveilGameState* GetIronveilGameState() const;
@@ -207,13 +218,6 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Spawning")
 	FName FreeForAllSpawnTag = TEXT("FFA");
-
-	/** Items granted on spawn. A battle-royale mode leaves these empty and relies on loot. */
-	UPROPERTY(EditDefaultsOnly, Category = "Loadout")
-	TArray<FItemGrant> HumanLoadout;
-
-	UPROPERTY(EditDefaultsOnly, Category = "Loadout")
-	TArray<FItemGrant> BotLoadout;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AActor>> UsedSpawnPoints;

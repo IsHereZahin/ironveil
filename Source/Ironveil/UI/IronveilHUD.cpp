@@ -12,6 +12,8 @@
 #include "Core/IronveilLog.h"
 #include "Core/IronveilSettings.h"
 #include "Core/IronveilTestCommands.h"
+#include "Drop/IronveilDropAir.h"
+#include "Drop/IronveilDropTuning.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -41,6 +43,7 @@
 #include "UI/InterfaceSettings.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/ItemPresentation.h"
+#include "UI/LandingMarkWidget.h"
 #include "UI/LootBoxWidget.h"
 #include "UI/LootHUDWidget.h"
 #include "UI/MapWidgets.h"
@@ -103,6 +106,29 @@ namespace
 	const FLinearColor ThrowArcColor = IronveilUIStyle::TextColor.CopyWithNewOpacity(0.92f);
 	constexpr int32 ThrowRingSegments = 40;
 	const FLinearColor ThrowRingColor = IronveilUIStyle::DangerColor.CopyWithNewOpacity(0.9f);
+
+	/** The door shuts in this many seconds or fewer: the note says so in amber. */
+	constexpr int32 DropUrgentSeconds = 3;
+	/** The plane's way leaves the maps in this time once it has flown off. */
+	constexpr float FlightLineFadeSeconds = 0.5f;
+	/** A press on the whole map's drop button lasts this long. */
+	constexpr float MapPressSeconds = 0.1f;
+
+	// The landing ring over the picture. The pointer to one that is out of it keeps this far from the picture's edge (in
+	// pixels at 1080 lines) and between these shares of its height, clear of the notes over it and of the thumbs.
+	constexpr int32 LandingRingSegments = 48;
+	/** Over the ground, so its line does not sink into a slope (cm). */
+	constexpr float LandingRingClearance = 18.f;
+	constexpr float LandingEdgeRoom = 60.f;
+	constexpr float LandingPointerLowest = 0.86f;
+	constexpr float LandingPointerHighest = 0.26f;
+	/** In the picture's lower half, between the stick and the button. */
+	constexpr float LandingPointerLeftmost = 0.24f;
+	constexpr float LandingPointerRightmost = 0.86f;
+	/** Nearer to the ground than this (metres) nobody can turn back any more. */
+	constexpr int32 EdgeCallLowest = 10;
+	/** Half as wide as the hanging body's legs, with a little air (cm). */
+	constexpr float LandingBodyWidth = 34.f;
 
 	FText GetModeDisplayName(EIronveilTeamMode Mode)
 	{
@@ -550,6 +576,76 @@ void AIronveilHUD::DrawHUD()
 	Super::DrawHUD();
 	DrawWorldTags();
 	DrawThrowArc();
+	ShowLandingSpot();
+}
+
+void AIronveilHUD::ShowLandingSpot()
+{
+	const APlayerController* Viewer = GetOwningPlayerController();
+	const AIronveilCharacter* Character = Viewer ? Cast<AIronveilCharacter>(Viewer->GetPawn()) : nullptr;
+	if (!Canvas || !HUDWidget)
+	{
+		return;
+	}
+	FIronveilLandingView View;
+	if (Character && Character->IsAlive() && Character->GetLandingSpot().IsShown() && Viewer->GetViewTarget() == Character && !IsFullMapOpen())
+	{
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		GatherLandingView(*Character, ViewLocation, ViewRotation, View);
+	}
+	HUDWidget->ShowLanding(View);
+}
+
+void AIronveilHUD::GatherLandingView(const AIronveilCharacter& Character, const FVector& ViewLocation, const FRotator& ViewRotation, FIronveilLandingView& OutView) const
+{
+	const FIronveilLandingSpot& Spot = Character.GetLandingSpot();
+	OutView.Strength = Spot.Strength;
+	OutView.bAtBorder = Spot.bAtBorder;
+	const FVector2f Screen(Canvas->ClipX, Canvas->ClipY);
+	const FVector Seen = ViewRotation.UnrotateVector(Spot.Place - ViewLocation);
+	const auto OnScreen = [&](const FVector& World)
+	{
+		const FVector Projected = Canvas->Project(World);
+		return FVector2f(Projected.X, Projected.Y) / Screen;
+	};
+	// Nearer to the picture's edge than this and it is as good as lost.
+	const FVector2f Room = FVector2f(LandingEdgeRoom * Screen.Y / 1080.f) / Screen;
+	const FVector2f Middle = Seen.X > 10.0 ? OnScreen(Spot.Place) : FVector2f(-1.f);
+	if (Middle.X < Room.X || Middle.X > 1.f - Room.X || Middle.Y < Room.Y || Middle.Y > 1.f - Room.Y)
+	{
+		// From the middle of the picture the way the head would turn to it, as far as the pointer may stand.
+		const FVector2f Turn(Seen.Y, -Seen.Z);
+		const FVector2f Way = Turn.IsNearlyZero() ? FVector2f(0.f, 1.f) : Turn.GetSafeNormal();
+		const FVector2f Reach((0.5f - Room.X) * Screen.X, (Way.Y > 0.f ? LandingPointerLowest - 0.5f : 0.5f - LandingPointerHighest) * Screen.Y);
+		const float Along = FMath::Min(FMath::IsNearlyZero(Way.X) ? UE_BIG_NUMBER : Reach.X / FMath::Abs(Way.X), FMath::IsNearlyZero(Way.Y) ? UE_BIG_NUMBER : Reach.Y / FMath::Abs(Way.Y));
+		OutView.bPointer = true;
+		OutView.PointerAt = FVector2f(0.5f) + Way * Along / Screen;
+		if (OutView.PointerAt.Y > 0.5f)
+		{
+			OutView.PointerAt.X = FMath::Clamp(OutView.PointerAt.X, LandingPointerLeftmost, LandingPointerRightmost);
+		}
+		OutView.PointerWay = Way;
+		OutView.Metres = FMath::RoundToInt(Spot.Distance / 100.f);
+		return;
+	}
+	const FVector AxisA = FVector::CrossProduct(Spot.Up, FMath::Abs(Spot.Up.Z) < 0.9f ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+	const FVector AxisB = FVector::CrossProduct(Spot.Up, AxisA);
+	// The body stands in front of it: a limb's width round the line from its hips to its feet, on the screen.
+	const FVector Body = Character.GetActorLocation();
+	const float HalfHeight = Character.GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector2f Hips = OnScreen(Body + FVector(0.0, 0.0, HalfHeight * 0.6)) * Screen;
+	const FVector2f Feet = OnScreen(Body - FVector(0.0, 0.0, HalfHeight)) * Screen;
+	const float LimbWidth = LandingBodyWidth * FVector2f::Distance(Hips, Feet) / (HalfHeight * 1.6f);
+	for (int32 Segment = 0; Segment <= LandingRingSegments; ++Segment)
+	{
+		const float Angle = UE_TWO_PI * Segment / LandingRingSegments;
+		const FVector2f Point = OnScreen(Spot.Place + Spot.Up * LandingRingClearance + (AxisA * FMath::Cos(Angle) + AxisB * FMath::Sin(Angle)) * Spot.Width * 0.5f);
+		const FVector2f OnLimb = FVector2f(FMath::ClosestPointOnSegment2D(FVector2D(Point * Screen), FVector2D(Hips), FVector2D(Feet)));
+		OutView.Ring.Add(Point);
+		OutView.Behind.Add(FVector2f::Distance(OnLimb, Point * Screen) < LimbWidth);
+	}
 }
 
 void AIronveilHUD::DrawThrowArc()
@@ -961,6 +1057,7 @@ void AIronveilHUD::Tick(float DeltaSeconds)
 			else
 			{
 				FullMapWidget->Refresh(View);
+				FullMapWidget->ShowDrop(Data, TouchWidget != nullptr);
 			}
 		}
 	}
@@ -1060,6 +1157,17 @@ void AIronveilHUD::ToggleFullMap()
 	{
 		FullMapWidget = CreateWidget<UFullMapWidget>(PlayerController, UFullMapWidget::StaticClass());
 		FullMapWidget->OnClosed = [this]() { CloseFullMap(); };
+		FullMapWidget->OnDropPressed = [this]()
+		{
+			CloseFullMap();
+			if (AIronveilPlayerController* Controller = GetIronveilController())
+			{
+				// The map has gone from under the finger, so its lift is not heard: let go once the press has been used.
+				Controller->HandleTouchAction(EIronveilTouchAction::Jump, true);
+				FTimerHandle LetGo;
+				GetWorldTimerManager().SetTimer(LetGo, FTimerDelegate::CreateWeakLambda(Controller, [Controller]() { Controller->HandleTouchAction(EIronveilTouchAction::Jump, false); }), MapPressSeconds, /*bLoop*/ false);
+			}
+		};
 		FullMapWidget->OnMarkerChanged = [this](const TOptional<FVector2D>& Marker)
 		{
 			SetMapMarker(Marker);
@@ -1124,19 +1232,41 @@ FMapView AIronveilHUD::GatherMapView() const
 	Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
 	View.ViewYaw = ViewRotation.Yaw;
 	View.Marker = MapMarker;
+	const AIronveilGameState* GameState = GetWorld()->GetGameState<AIronveilGameState>();
+	const AIronveilCharacter* WatchedCharacter = Cast<AIronveilCharacter>(Watched);
+	const EIronveilDropStage DropStage = WatchedCharacter && WatchedCharacter->IsAlive() ? WatchedCharacter->GetDropStage() : EIronveilDropStage::None;
+	if (GameState && GameState->GetFlight().IsSet() && DropStage != EIronveilDropStage::None)
+	{
+		const FIronveilFlight Flight = GameState->GetFlight();
+		const double Now = GameState->GetServerWorldTimeSeconds();
+		FMapFlight& Line = View.Flight.Emplace();
+		Line.Start = FVector2D(Flight.Start);
+		Line.DoorOpens = FVector2D(Flight.GetLocation(Flight.StartTime + Flight.DoorOpens));
+		Line.DoorCloses = FVector2D(Flight.GetLocation(Flight.StartTime + Flight.DoorCloses));
+		Line.Plane = FVector2D(Flight.GetLocation(Now));
+		Line.Heading = Flight.Heading;
+		Line.bAboard = DropStage == EIronveilDropStage::Aboard;
+		Line.bPlaneThere = Line.bAboard || !Flight.IsOver(Now);
+		Line.Opacity = Line.bAboard ? 1.f : FMath::Clamp(1.f - static_cast<float>(Now - Flight.StartTime - Flight.DoorCloses) / FlightLineFadeSeconds, 0.f, 1.f);
+	}
+	if (WatchedCharacter && WatchedCharacter->GetLandingSpot().IsShown())
+	{
+		View.Landing = FVector2D(WatchedCharacter->GetLandingSpot().Place);
+		View.bLandingAtBorder = WatchedCharacter->GetLandingSpot().bAtBorder;
+	}
 	const AIronveilCharacter* Own = Cast<AIronveilCharacter>(Viewer->GetPawn());
 	View.bUnderCompassTaken = !Own || !Own->IsAlive() || (HUDWidget && HUDWidget->IsCalloutShowing());
 	if (const AIronveilMapInfo* Info = MapInfo.Get())
 	{
 		View.MapName = Info->MapName;
-		if (const FIronveilMapPlace* Place = Info->FindPlaceAt(View.PlayerLocation))
+		// Coming down, every place on the way would call its name.
+		if (const FIronveilMapPlace* Place = DropStage == EIronveilDropStage::None ? Info->FindPlaceAt(View.PlayerLocation) : nullptr)
 		{
 			View.PlaceName = Place->Name;
 		}
 	}
 
 	// Teammates (teams and co-op), as on the in-world markers.
-	const AIronveilGameState* GameState = GetWorld()->GetGameState<AIronveilGameState>();
 	const AIronveilPlayerState* ViewerState = Viewer->GetPlayerState<AIronveilPlayerState>();
 	if (GameState && ViewerState && GameState->GetTeamMode() != EIronveilTeamMode::FreeForAll && ViewerState->GetTeamId() != INDEX_NONE)
 	{
@@ -1772,6 +1902,62 @@ bool AIronveilHUD::CanRequestRestart() const
 	return NetMode == NM_Standalone || NetMode == NM_ListenServer;
 }
 
+void AIronveilHUD::GatherDropData(const UIronveilCharacterMovementComponent& Movement, FIronveilHUDViewData& Data) const
+{
+	const UIronveilDropTuning& Tuning = *GetDefault<UIronveilDropTuning>();
+	const AIronveilGameState* GameState = GetWorld()->GetGameState<AIronveilGameState>();
+	const FIronveilFlight Flight = GameState ? GameState->GetFlight() : FIronveilFlight();
+	const APawn* Pawn = Movement.GetPawnOwner();
+	// Past the land's edge there is nothing below to measure to: over the land's lowest ground, as the plane's height is.
+	const float Below = Movement.GetHeightAboveGround();
+	const float Height = Below < UIronveilCharacterMovementComponent::NothingBelow || !Pawn ? Below : FMath::Max(Flight.Height - static_cast<float>(Flight.Start.Z - Pawn->GetActorLocation().Z), 0.f);
+	Data.DropTop = FMath::RoundToInt(Flight.Height / 100.f);
+	// In the plane its own height: over hill and valley the ground's would only wander up and down.
+	Data.DropHeight = Data.DropStage == EIronveilDropStage::Aboard ? Data.DropTop : FMath::RoundToInt(Height / 100.f);
+	Data.DropOpenFrom = FMath::RoundToInt(Tuning.HandOpenHeight / 100.f);
+	Data.DropOpensAt = FMath::RoundToInt(Tuning.AutoOpenHeight / 100.f);
+	Data.bDropHeld = Movement.GetDropState().bHeld;
+	Data.DropCaption = LOCTEXT("DropDown", "Down");
+	Data.DropGlyph = IronveilIcons::Descend;
+	Data.PickupPrompt = LOCTEXT("DropPromptDown", "Space: down");
+	if (Data.DropStage == EIronveilDropStage::Aboard)
+	{
+		const double Flown = GameState ? GameState->GetServerWorldTimeSeconds() - Flight.StartTime : 0.0;
+		const bool bDoorOpen = Movement.MayJumpFromPlane();
+		Data.DropCaption = LOCTEXT("DropJump", "Jump");
+		Data.DropGlyph = IronveilIcons::Skydive;
+		Data.PickupPrompt = bDoorOpen ? LOCTEXT("DropPromptJump", "Space: jump") : FText::GetEmpty();
+		const int32 Left = FMath::Max(FMath::CeilToInt((bDoorOpen ? Flight.DoorCloses : Flight.DoorOpens) - Flown), 0);
+		Data.bDropCalls = bDoorOpen;
+		Data.DropWait = bDoorOpen ? 0 : FMath::Max(Left, 1);
+		if (Left > 0)
+		{
+			Data.DropNote = FText::Format(bDoorOpen ? LOCTEXT("DropDoorShuts", "Auto-jump in {0} s") : LOCTEXT("DropDoorOpens", "Door opens in {0} s"), Left);
+			Data.bDropNoteUrgent = bDoorOpen && Left <= DropUrgentSeconds;
+		}
+	}
+	else if (Data.DropStage == EIronveilDropStage::FreeFall && Height <= Tuning.HandOpenHeight)
+	{
+		Data.DropNote = FText::Format(LOCTEXT("DropOpensItself", "Parachute auto-opens at {0} m"), Data.DropOpensAt);
+		// A finger that is already down goes on diving, so the button says so until it is let go.
+		if (!Data.bDropHeld)
+		{
+			Data.bDropCalls = true;
+			Data.DropCaption = LOCTEXT("DropOpen", "Open");
+			Data.DropGlyph = IronveilIcons::Canopy;
+			Data.PickupPrompt = LOCTEXT("DropPromptOpen", "Space: open");
+		}
+	}
+	Data.bDropAtEdge = Data.DropHeight >= EdgeCallLowest && Movement.IsSteeringOverBorder();
+	if (const FBox2D Land = Movement.GetLand(); Land.bIsValid && Pawn)
+	{
+		const FVector2D Back = Land.GetCenter() - FVector2D(Pawn->GetActorLocation());
+		const APlayerController* Viewer = GetOwningPlayerController();
+		Data.DropWayBack = FMath::FindDeltaAngleDegrees(Viewer ? static_cast<float>(Viewer->GetControlRotation().Yaw) : 0.f, static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Back.Y, Back.X))));
+	}
+	Data.bMapMarked = MapMarker.IsSet();
+}
+
 FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilHUD_GatherViewData);
@@ -1889,6 +2075,16 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 		// reviving, where a tap on the wrong one of the two buttons would cost them.
 		const UIronveilCharacterMovementComponent* Movement = Character->GetIronveilMovement();
 		const bool bRescue = Interaction == EInteraction::Revive || Interaction == EInteraction::StopRevive;
+		Data.DropStage = Character->GetDropStage();
+		if (Data.DropStage != EIronveilDropStage::None)
+		{
+			GatherDropData(*Movement, Data);
+			if (const UIronveilDropAir* const Air = Character->GetDropAir())
+			{
+				Data.CloudEdge = Air->GetCloud().Edge;
+				Data.CloudDrift = Air->GetCloud().Drift;
+			}
+		}
 		Data.bCanVault = !bRescue && Character->CanAct() && Movement && Movement->CanVaultNow();
 		if (Data.bCanVault && Data.PickupPrompt.IsEmpty())
 		{
@@ -1998,6 +2194,7 @@ FIronveilHUDViewData AIronveilHUD::GatherViewData() const
 	if (GameState)
 	{
 		Data.AliveParticipants = GameState->CountAliveParticipants();
+		Data.DropAboard = GameState->GetAboardCount();
 		Data.MatchSecondsRemaining = GameState->IsMatchInProgress() ? GameState->GetMatchSecondsRemaining() : -1.f;
 	}
 

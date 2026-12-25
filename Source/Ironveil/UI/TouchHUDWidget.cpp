@@ -129,6 +129,21 @@ namespace
 	/** Half its height, to keep it on the screen beside a button near the edge. */
 	constexpr float TouchHealPickerHalfHeight = 84.f;
 	constexpr float TouchUselessOpacity = 0.45f;
+	/** The drop's one button, half as large again as the jump button whose place it takes, and further in for it. */
+	constexpr float TouchDropDiameter = 172.f;
+	constexpr float TouchDropCaptionSize = 24.f;
+	constexpr float TouchDropInset = 40.f;
+	constexpr float TouchDropIconShare = 0.49f;
+	/** While the door is shut, and how the button comes up when it opens. */
+	constexpr float TouchWaitOpacity = 0.4f;
+	constexpr float TouchDropPopSeconds = 0.25f;
+	constexpr float TouchDropPopFrom = 0.9f;
+	/** A solid face held down: about 15 % darker to the eye. */
+	constexpr float TouchFilledPressed = 0.7f;
+	/** The fine line round a bare button's shade, which is lost over dark trees without it. */
+	const FLinearColor BareLineColor(1.f, 1.f, 1.f, 0.25f);
+	constexpr float TouchStickFadeSeconds = 0.25f;
+	constexpr float TouchControlsFadeSeconds = 0.2f;
 	/** The middle of the map, as much of it as the match's minimap has room for. */
 	const FBox2f TouchMapSample(FVector2f(0.3f, 0.3f), FVector2f(0.7f, 0.7f));
 	/** The stick's line at rest, against full strength under a thumb. */
@@ -437,7 +452,7 @@ void UTouchButtonWidget::SetSizeFactor(float Factor)
 	if (IconText)
 	{
 		FSlateFontInfo IconFont = IconText->GetFont();
-		IconFont.Size = Diameter * (IsLarge() ? TouchLargeIconFraction : TouchIconFraction) * TouchPointsPerUnit;
+		IconFont.Size = Diameter * (IconShare > 0.f ? IconShare : IsLarge() ? TouchLargeIconFraction : TouchIconFraction) * TouchPointsPerUnit;
 		IconText->SetFont(IconFont);
 		ShiftIconForBadge(IconText, Diameter, ShownBadge > 0);
 	}
@@ -460,6 +475,50 @@ void UTouchButtonWidget::SetCaption(const FText& Caption)
 	if (CaptionText)
 	{
 		CaptionText->SetText(Caption);
+	}
+}
+
+void UTouchButtonWidget::SetCaptionSize(float Points)
+{
+	if (CaptionText)
+	{
+		FSlateFontInfo Font = CaptionText->GetFont();
+		Font.Size = Points;
+		CaptionText->SetFont(Font);
+	}
+}
+
+void UTouchButtonWidget::SetIconShare(float Share)
+{
+	IconShare = Share;
+	SetSizeFactor(Diameter / BaseDiameter);
+}
+
+void UTouchButtonWidget::SetWait(int32 Seconds)
+{
+	if (Seconds == ShownWait || !IconText)
+	{
+		return;
+	}
+	ShownWait = Seconds;
+	if (!WaitText)
+	{
+		WaitText = IronveilUIStyle::MakeHudText(WidgetTree, FText::GetEmpty(), IronveilUIStyle::ETextStyle::Number);
+		AddCentredToOverlay(CastChecked<UOverlay>(IconText->GetParent()), WaitText);
+	}
+	WaitText->SetText(FText::AsNumber(Seconds));
+	SetWidgetShown(WaitText, Seconds > 0);
+	SetWidgetShown(IconText, Seconds <= 0);
+	// Only the face is pale: the seconds and what it will do stay easy to read.
+	Disc->SetRenderOpacity(Seconds > 0 ? TouchWaitOpacity : 1.f);
+}
+
+void UTouchButtonWidget::SetFilled(bool bInFilled)
+{
+	if (bInFilled != bFilled)
+	{
+		bFilled = bInFilled;
+		ApplyLook();
 	}
 }
 
@@ -509,7 +568,7 @@ bool UTouchButtonWidget::AcceptsTouchAt(const FVector2D& LocalPosition, const FV
 {
 	// Round: the disc is centred across the top of the widget (a caption may sit under it).
 	const FVector2D Centre(LocalSize.X * 0.5f, Diameter * 0.5f);
-	return FVector2D::Distance(LocalPosition, Centre) <= Diameter * 0.5f * TouchHitSlop;
+	return ShownWait <= 0 && FVector2D::Distance(LocalPosition, Centre) <= Diameter * 0.5f * TouchHitSlop;
 }
 
 void UTouchButtonWidget::OnFingerDown(const FVector2D& LocalPosition, const FVector2D& LocalSize)
@@ -599,13 +658,23 @@ void UTouchButtonWidget::ApplyLook()
 			}
 			Disc->SetColorAndOpacity(bRests ? BareShadeColor : FLinearColor::White);
 		}
+		else
+		{
+			if (bFilled)
+			{
+				Disc->SetBrushFromTexture(UIronveilUIResources::GetTexture(EIronveilUITexture::TouchDiscFilled));
+			}
+			const float Tone = IsHeld() ? TouchFilledPressed : 1.f;
+			Disc->SetColorAndOpacity(bFilled ? AccentColor * FLinearColor(Tone, Tone, Tone) : FLinearColor::White);
+		}
 	}
-	SetWidgetShown(ToggleRing, bWarning || bPrimary || (bToggled && !bBare));
-	ToggleRing->SetColorAndOpacity(bWarning ? CriticalColor : AccentColor);
+	const bool bBareLine = bBare && !bWarning && !bPrimary;
+	SetWidgetShown(ToggleRing, bWarning || bPrimary || bBareLine || (bToggled && !bFilled));
+	ToggleRing->SetColorAndOpacity(bWarning ? CriticalColor : bBareLine ? BareLineColor : AccentColor);
 	const FSlateColor ContentColor(bWarning ? CriticalColor : bToggled ? AccentColor : TextColor);
 	if (IconText)
 	{
-		IconText->SetColorAndOpacity(bWarning || bToggled ? ContentColor : FSlateColor(IconColor.Get(TextColor)));
+		IconText->SetColorAndOpacity(bFilled ? FSlateColor(OnAccentColor) : bWarning || bToggled ? ContentColor : FSlateColor(IconColor.Get(TextColor)));
 	}
 	if (LabelText)
 	{
@@ -952,10 +1021,11 @@ void UTouchHUDWidget::ApplyInterfaceSettings()
 	const FMovable Movable[] = {
 		{ EIronveilTouchSpot::Stick, Stick.Get() }, { EIronveilTouchSpot::Fire, FireButton.Get() }, { EIronveilTouchSpot::LeftFire, LeftFireButton.Get() },
 		{ EIronveilTouchSpot::Sprint, SprintButton.Get() }, { EIronveilTouchSpot::Scope, ScopeButton.Get() }, { EIronveilTouchSpot::Jump, JumpButton.Get() },
-		{ EIronveilTouchSpot::Jump, VaultButton.Get() }, { EIronveilTouchSpot::Crouch, CrouchButton.Get() }, { EIronveilTouchSpot::Prone, ProneButton.Get() },
+		{ EIronveilTouchSpot::Jump, VaultButton.Get() }, { EIronveilTouchSpot::Jump, DropButton.Get() }, { EIronveilTouchSpot::Crouch, CrouchButton.Get() }, { EIronveilTouchSpot::Prone, ProneButton.Get() },
 		{ EIronveilTouchSpot::Zoom, ZoomButton.Get() }, { EIronveilTouchSpot::Reload, ReloadButton.Get() }, { EIronveilTouchSpot::Heal, HealButton.Get() },
 		{ EIronveilTouchSpot::Grenade, GrenadeSlot.Get() }, { EIronveilTouchSpot::PickUp, PickUpButton.Get() }, { EIronveilTouchSpot::Backpack, BackpackButton.Get() },
 	};
+	PlacedControls.Reset();
 	for (const FMovable& Entry : Movable)
 	{
 		UTouchControlWidget* Control = Entry.Control;
@@ -964,12 +1034,26 @@ void UTouchHUDWidget::ApplyInterfaceSettings()
 			const FVector2D Anchor = IronveilTouchControls::GetSpotAnchor(Settings, Entry.Spot);
 			ControlSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
 			Control->SetSizeFactor(Settings.ControlSize);
-			Control->SetRenderOpacity(Settings.ControlOpacity);
+			PlacedControls.Add(Control);
 		}
 	}
+	ApplyControlOpacity();
 	if (UCanvasPanelSlot* LeaveSlot = LeaveButton ? Cast<UCanvasPanelSlot>(LeaveButton->Slot) : nullptr)
 	{
 		LeaveSlot->SetPosition(Settings.bPerformanceReadout ? TouchLeaveButtonInsetOverReadout : TouchLeaveButtonInset);
+	}
+}
+
+void UTouchHUDWidget::ApplyControlOpacity()
+{
+	const float Opacity = UIronveilInterfaceSettings::Get().ControlOpacity;
+	for (UTouchControlWidget* Control : PlacedControls)
+	{
+		Control->SetRenderOpacity(Opacity * (Control == Stick ? StickShare : Control == DropButton ? 1.f : ControlsShare));
+	}
+	if (WeaponBar)
+	{
+		WeaponBar->SetRenderOpacity(ControlsShare);
 	}
 }
 
@@ -1127,8 +1211,11 @@ void UTouchHUDWidget::BuildLayout()
 	BindAction(InspectNextButton, EIronveilTouchAction::InspectNext);
 	VaultButton = AddButton(Canvas, EIronveilTouchSpot::Jump, /*bWithCaption*/ true);
 	BindAction(VaultButton, EIronveilTouchAction::Jump);
-	VaultButton->SetCaption(LOCTEXT("VaultCaption", "Vault"));
 	VaultButton->SetToggled(true);
+	VaultButton->SetCaption(LOCTEXT("VaultCaption", "Vault"));
+	DropButton = UTouchDropButtonWidget::Add(WidgetTree, Canvas);
+	AllControls.Add(DropButton);
+	BindAction(DropButton, EIronveilTouchAction::Jump);
 	CrouchButton = AddButton(Canvas, EIronveilTouchSpot::Crouch);
 	BindAction(CrouchButton, EIronveilTouchAction::Crouch);
 	ProneButton = AddButton(Canvas, EIronveilTouchSpot::Prone);
@@ -1423,7 +1510,9 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	// Aiming, what a fight behind cover needs stays: the stick, fire, scope, zoom, reload, the stances, jump, and the weapon
 	// in hand with its rounds. The rest makes way for the view.
 	// Knocked down, only the stick is left: no weapon, no stance, nothing to pick up.
-	const bool bArmed = bAlive && !Data.bKnockedDown;
+	// On the way down from the plane, only the stick and the one big button.
+	const bool bDropping = Data.DropStage != EIronveilDropStage::None;
+	const bool bArmed = bAlive && !Data.bKnockedDown && !bDropping;
 	const bool bFullSet = bArmed && !bScoped;
 	// The scoreboard covers the middle: what stands there waits until it closes.
 	const bool bMiddleFree = !Data.bScoreboardShown;
@@ -1464,12 +1553,13 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	InspectPreviousButton->SetShown(Data.bSpectating && Data.SpectateCount > 1);
 	InspectNextButton->SetShown(Data.bSpectating && Data.SpectateCount > 1);
 	// The vault button breathes a little, so the chance to vault catches the eye without shouting.
+	const float Pulse = 1.f + 0.06f * FMath::Sin((GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f) * 6.f);
 	VaultButton->SetShown(bArmed && Data.bCanVault);
-	if (Data.bCanVault && GetWorld())
+	if (Data.bCanVault)
 	{
-		const float Pulse = 1.f + 0.06f * FMath::Sin(GetWorld()->GetRealTimeSeconds() * 6.f);
 		VaultButton->SetRenderScale(FVector2D(Pulse));
 	}
+	UpdateDrop(Data);
 	CrouchButton->SetShown(bArmed);
 	ProneButton->SetShown(bArmed);
 	BackpackButton->SetShown(bFullSet);
@@ -1533,6 +1623,72 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 		// The touch events already sent the finger; once a frame again, so a lost event can never leave the stick stuck.
 		Controller->SetTouchStick(Stick->GetSample());
 		ShowTouchSprint(*Controller);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// UTouchDropButtonWidget
+
+UTouchDropButtonWidget* UTouchDropButtonWidget::Add(UWidgetTree* Tree, UCanvasPanel* Canvas)
+{
+	const IronveilTouchControls::FSpot Spot = IronveilTouchControls::GetSpot(EIronveilTouchSpot::Jump);
+	UTouchDropButtonWidget* Button = Tree->ConstructWidget<UTouchDropButtonWidget>(UTouchDropButtonWidget::StaticClass());
+	Button->Setup(Spot.Icon, TouchDropDiameter, /*bWithCaption*/ true);
+	Button->SetIconShare(TouchDropIconShare);
+	Button->SetCaptionSize(TouchDropCaptionSize);
+	const FVector2D Anchor = IronveilTouchControls::GetSpotAnchor(UIronveilInterfaceSettings::Get(), EIronveilTouchSpot::Jump);
+	// A caption hangs under the disc, so the disc's centre sits higher in the widget.
+	IronveilUIStyle::AddToCanvas(Canvas, Button, FAnchors(Anchor.X, Anchor.Y), FVector2D(0.5f, 0.36f), FVector2D(-TouchDropInset, 0.f));
+	Button->SetShown(false);
+	return Button;
+}
+
+void UTouchDropButtonWidget::ShowDrop(const FIronveilHUDViewData& Data)
+{
+	const bool bShown = Data.bAlive && Data.DropStage != EIronveilDropStage::None && !Data.DropCaption.IsEmpty();
+	SetShown(bShown);
+	if (!bShown)
+	{
+		return;
+	}
+	if (!Data.DropCaption.EqualTo(ShownCaption))
+	{
+		ShownCaption = Data.DropCaption;
+		SetCaption(Data.DropCaption);
+	}
+	SetIcon(Data.DropGlyph);
+	SetWait(Data.DropWait);
+	SetFilled(Data.bDropCalls);
+	SetToggled(Data.bDropHeld);
+	// It comes up once as its moment begins; for the canopy, which has a last moment, it goes on beating.
+	const float Now = GetWorld() ? GetWorld()->GetRealTimeSeconds() : 0.f;
+	if (Data.bDropCalls && !bCalled)
+	{
+		CalledAt = Now;
+	}
+	bCalled = Data.bDropCalls;
+	const float Popped = FMath::Clamp((Now - CalledAt) / TouchDropPopSeconds, 0.f, 1.f);
+	const bool bBeats = bCalled && Data.DropStage == EIronveilDropStage::FreeFall;
+	const float Beat = bBeats ? 1.f + 0.06f * FMath::Sin((Now - CalledAt) * 6.f) : 1.f;
+	SetRenderScale(FVector2D(bCalled ? FMath::Lerp(TouchDropPopFrom, 1.f, FMath::InterpEaseOut(0.f, 1.f, Popped, 2.f)) * Beat : 1.f));
+}
+
+void UTouchHUDWidget::UpdateDrop(const FIronveilHUDViewData& Data)
+{
+	const bool bInTheAir = Data.bAlive && Data.DropStage != EIronveilDropStage::None;
+	DropButton->ShowDrop(Data);
+
+	// Still there to be touched in the plane, so a thumb already pushing steers from the first moment of the jump.
+	const bool bHidden = bInTheAir && Data.DropStage == EIronveilDropStage::Aboard && !Stick->IsHeld();
+	const float DeltaSeconds = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f;
+	const float NewStickShare = FMath::FInterpConstantTo(StickShare, bHidden ? 0.f : 1.f, DeltaSeconds, 1.f / TouchStickFadeSeconds);
+	// They take a touch from the first moment on the ground: only the eye gets them softly.
+	const float NewControlsShare = bInTheAir ? 0.f : FMath::FInterpConstantTo(ControlsShare, 1.f, DeltaSeconds, 1.f / TouchControlsFadeSeconds);
+	if (NewStickShare != StickShare || NewControlsShare != ControlsShare)
+	{
+		StickShare = NewStickShare;
+		ControlsShare = NewControlsShare;
+		ApplyControlOpacity();
 	}
 }
 

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "AIController.h"
 #include "Combat/CombatFeedback.h"
+#include "Drop/IronveilDropPilot.h"
 #include "Perception/AIPerceptionTypes.h"
 #include "IronveilBotController.generated.h"
 
@@ -61,6 +62,9 @@ public:
 	 */
 	void SetSkill(float InSkill);
 
+	/** This life starts in the plane: come down on Spot, and think of nothing else until then. */
+	void PlanDrop(const FVector& Spot);
+
 	// The activity interface the StateTree nodes use.
 	bool CanStartActivity(EIronveilBotActivity Activity) const;
 	/** False when it cannot start now. */
@@ -91,6 +95,8 @@ private:
 	bool MayAttack(const APawn& Target) const;
 	/** Gives back the attack slot this bot holds, if any. */
 	void ReleaseAttackSlot();
+	/** On the way down from the plane: steers, and logs how near the spot it landed. */
+	void UpdateDrop(AIronveilCharacter& Bot);
 	/** Starts or stops the StateTree with the match and the bot's life; runs the built-in choice when there is none. */
 	void UpdateBrain(float DeltaSeconds);
 	void StopBrain(const TCHAR* Reason);
@@ -278,6 +284,9 @@ private:
 	mutable double NextCoverSearchTime = 0.0;
 	/** Pickups a bot recently failed to reach, ignored for a while. */
 	TMap<TWeakObjectPtr<AIronveilItemPickup>, double> IgnoredPickups;
+	FIronveilDropPilot DropPilot;
+	bool bDropping = false;
+
 	TWeakObjectPtr<UHealthComponent> WatchedHealth;
 	FDelegateHandle PawnDeathHandle;
 	bool bHasBrainTree = false;

@@ -62,6 +62,22 @@ void FIronveilMeshBuilder::SetData(int32 Vertex, const FVector2f& Data)
 	bHasData = true;
 }
 
+FVector2f FIronveilMeshBuilder::PackDirection(const FVector3f& Direction)
+{
+	const FVector3f On = Direction / FMath::Max(FMath::Abs(Direction.X) + FMath::Abs(Direction.Y) + FMath::Abs(Direction.Z), UE_SMALL_NUMBER);
+	return On.Z >= 0.f ? FVector2f(On.X, On.Y)
+		: FVector2f((1.f - FMath::Abs(On.Y)) * (On.X >= 0.f ? 1.f : -1.f), (1.f - FMath::Abs(On.X)) * (On.Y >= 0.f ? 1.f : -1.f));
+}
+
+const TCHAR* const FIronveilMeshBuilder::UnpackDirection = TEXT(R"(
+	float3 Way = float3(Packed, 1.0 - abs(Packed.x) - abs(Packed.y));
+	if (Way.z < 0.0)
+	{
+		Way.xy = (1.0 - abs(Packed.yx)) * float2(Packed.x >= 0.0 ? 1.0 : -1.0, Packed.y >= 0.0 ? 1.0 : -1.0);
+	}
+	return normalize(Way);
+)");
+
 void FIronveilMeshBuilder::AddTriangle(int32 Section, int32 A, int32 B, int32 C, const FVector3f& Facing)
 {
 	// The engine takes (C - A) x (B - A) as a triangle's front.

@@ -28,14 +28,22 @@ namespace
 	constexpr uint8 FlagAiming = FSavedMove_Character::FLAG_Custom_1;
 	constexpr uint8 FlagWantsToProne = FSavedMove_Character::FLAG_Custom_2;
 
-	/** The custom movement mode a vault runs in. */
-	constexpr uint8 CustomMoveVault = 1;
 	/** A vault never lasts longer than this, whatever happens (it ends in a fall). */
 	constexpr float VaultMaxSeconds = 1.2f;
 	/** How deep an obstacle may be (a wall, a sill, a row of sandbags) for the far side to be within one vault. */
 	constexpr float VaultObstacleDepth = 45.f;
-	/** Leaving the far side, the character keeps this much forward speed as it drops. */
-	constexpr float VaultExitSpeed = 260.f;
+	/** Leaving the far side with the stick let go, the character keeps this much forward speed as it comes down. */
+	constexpr float VaultExitSpeed = 380.f;
+	/** Down on the far side in about this long, pushed down at no more than this speed, from no higher than this. */
+	constexpr float VaultDownSeconds = 0.19f;
+	constexpr float VaultDownSpeed = 450.f;
+	constexpr float VaultPutDownFrom = 180.f;
+	/** What a vault is taken for whose wall another machine cannot find: a waist-high one. */
+	constexpr float VaultUnseenRise = 105.f;
+	constexpr float VaultUnseenPast = 130.f;
+	/** The left palm on the top: beside the way, and no further in from the near edge. */
+	constexpr float VaultPalmLeft = 25.f;
+	constexpr float VaultPalmIn = 12.f;
 
 	/** For finding what to vault: nobody is a low wall, least of all a knocked-down teammate waiting to be revived. */
 	FCollisionResponseParams WithoutCharacters(FCollisionResponseParams Response)
@@ -57,6 +65,7 @@ namespace
 			bSavedAiming = false;
 			bSavedWantsToProne = false;
 			SavedVault = UIronveilCharacterMovementComponent::FVaultState();
+			SavedDrop = UIronveilCharacterMovementComponent::FDropState();
 		}
 
 		virtual void SetMoveFor(ACharacter* Character, float InDeltaTime, FVector const& NewAccel, FNetworkPredictionData_Client_Character& ClientData) override
@@ -68,6 +77,7 @@ namespace
 				bSavedAiming = Movement->IsAiming();
 				bSavedWantsToProne = Movement->WantsToProne();
 				SavedVault = Movement->GetVaultState();
+				SavedDrop = Movement->GetDropState();
 			}
 		}
 
@@ -80,6 +90,7 @@ namespace
 				Movement->SetAiming(bSavedAiming);
 				Movement->SetWantsToProne(bSavedWantsToProne);
 				Movement->SetVaultState(SavedVault);
+				Movement->SetDropState(SavedDrop);
 			}
 		}
 
@@ -87,7 +98,7 @@ namespace
 		{
 			const FSavedMove_Ironveil* Other = static_cast<const FSavedMove_Ironveil*>(NewMove.Get());
 			if (bSavedWantsToSprint != Other->bSavedWantsToSprint || bSavedAiming != Other->bSavedAiming || bSavedWantsToProne != Other->bSavedWantsToProne
-				|| SavedVault.bTuck || Other->SavedVault.bTuck)
+				|| SavedVault.bTuck || Other->SavedVault.bTuck || SavedDrop.bHeld != Other->SavedDrop.bHeld || SavedDrop.bSpent != Other->SavedDrop.bSpent)
 			{
 				return false;
 			}
@@ -117,6 +128,7 @@ namespace
 		bool bSavedAiming = false;
 		bool bSavedWantsToProne = false;
 		UIronveilCharacterMovementComponent::FVaultState SavedVault;
+		UIronveilCharacterMovementComponent::FDropState SavedDrop;
 	};
 
 	class FNetworkPredictionData_Client_Ironveil : public FNetworkPredictionData_Client_Character
@@ -156,6 +168,16 @@ UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 	GetNavAgentPropertiesRef().bCanCrouch = true;
 	SetCrouchedHalfHeight(60.f);
 	bCanWalkOffLedgesWhenCrouching = true;
+}
+
+void UIronveilCharacterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	JumpWhenDoorShuts();
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner))
+	{
+		Owner->UpdateBodyFacing(DeltaTime);
+	}
 }
 
 float UIronveilCharacterMovementComponent::GetMaxAcceleration() const
@@ -217,7 +239,7 @@ bool UIronveilCharacterMovementComponent::IsSprinting() const
 	return bWantsToSprint && !bIsAiming && !IsCrouching() && IsMovingOnGround() && !IsWading();
 }
 
-bool UIronveilCharacterMovementComponent::IsWading() const
+const AIronveilMapInfo* UIronveilCharacterMovementComponent::GetMapInfo() const
 {
 	// Looked up once the level is playing (movement asks for its speed while the character is still being set up).
 	const UWorld* World = GetWorld();
@@ -227,7 +249,12 @@ bool UIronveilCharacterMovementComponent::IsWading() const
 		MapInfo = AIronveilMapInfo::Find(World);
 		UE_LOG(LogIronveil, Verbose, TEXT("%s: map water %s."), *GetNameSafe(CharacterOwner), MapInfo.IsValid() && MapInfo->bHasWater ? *FString::Printf(TEXT("at %.0f cm"), MapInfo->WaterHeight) : TEXT("none"));
 	}
-	const AIronveilMapInfo* Info = MapInfo.Get();
+	return MapInfo.Get();
+}
+
+bool UIronveilCharacterMovementComponent::IsWading() const
+{
+	const AIronveilMapInfo* Info = GetMapInfo();
 	if (!Info || !Info->bHasWater || !UpdatedComponent || !CharacterOwner || !IsMovingOnGround())
 	{
 		return false;
@@ -268,6 +295,10 @@ bool UIronveilCharacterMovementComponent::IsVaulting() const
 
 bool UIronveilCharacterMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime)
 {
+	if (GetDropStage() != EIronveilDropStage::None)
+	{
+		return GetDropStage() == EIronveilDropStage::Aboard && LeavePlane(bReplayingMoves, DeltaTime);
+	}
 	return TryStartVault() || Super::DoJump(bReplayingMoves, DeltaTime);
 }
 
@@ -277,25 +308,23 @@ bool UIronveilCharacterMovementComponent::TryStartVault()
 	{
 		return false;
 	}
-	FVector Top;
-	FVector End;
-	if (!FindVault(Top, End))
+	FVaultState Found;
+	if (!FindVault(Found))
 	{
 		return false;
 	}
-	Vault.Start = UpdatedComponent->GetComponentLocation();
-	Vault.Top = Top;
-	Vault.End = End;
-	Vault.Elapsed = 0.f;
+	Vault = Found;
 	Vault.bTuck = true;
-	Velocity = FVector::ZeroVector;
 	SetMovementMode(MOVE_Custom, CustomMoveVault);
-	UE_LOG(LogIronveil, Verbose, TEXT("%s vaults: over the top at %.0f cm, %.0f cm across."), *GetNameSafe(CharacterOwner),
-		Top.Z - GetCrouchedHalfHeight() - VaultClearance - (Vault.Start.Z - CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), FVector::Dist2D(Top, End));
+	// The engine drops the press with any change of mode but a fall, before the owner's move is saved: the server would
+	// never hear of the jump and would leave the body in front of the wall. The press still ends with this move.
+	CharacterOwner->bPressedJump = true;
+	UE_LOG(LogIronveil, Verbose, TEXT("%s vaults: over the top at %.0f cm, from %.0f cm before it to %.0f cm."), *GetNameSafe(CharacterOwner),
+		Vault.Rise - VaultClearance, Vault.Face, Vault.Past);
 	return true;
 }
 
-bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& OutEnd) const
+bool UIronveilCharacterMovementComponent::FindVault(FVaultState& Out) const
 {
 	const FVector Forward = UpdatedComponent->GetForwardVector().GetSafeNormal2D();
 	// Facing it is enough: the HUD shows the vault icon whenever this finds something, and Jump then takes it.
@@ -304,7 +333,7 @@ bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& Ou
 		return false;
 	}
 	const FVector Location = UpdatedComponent->GetComponentLocation();
-	if (ProbeVault(Location, Forward, OutTop, OutEnd))
+	if (ProbeVault(Location, Forward, Out))
 	{
 		return true;
 	}
@@ -326,7 +355,7 @@ bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& Ou
 	for (const float Height : { VaultMinHeight - 5.f, 130.f })
 	{
 		const FVector Start = Feet + FVector(0.f, 0.f, Height);
-		if (World->LineTraceSingleByChannel(Wall, Start, Start + Forward * (Radius + VaultReach + 20.f), Channel, Params, ObstaclesOnly) && !Wall.bStartPenetrating)
+		if (World->LineTraceSingleByChannel(Wall, Start, Start + Forward * (Radius + GetVaultReach(Forward) + 20.f), Channel, Params, ObstaclesOnly) && !Wall.bStartPenetrating)
 		{
 			bWall = true;
 			break;
@@ -353,15 +382,22 @@ bool UIronveilCharacterMovementComponent::FindVault(FVector& OutTop, FVector& Ou
 		{
 			continue;
 		}
-		if (ProbeVault(From, Through, OutTop, OutEnd))
+		if (ProbeVault(From, Through, Out))
 		{
+			Out.From -= Along * Offset;
+			Out.Aside = Along * Offset;
 			return true;
 		}
 	}
 	return false;
 }
 
-bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, const FVector& Forward, FVector& OutTop, FVector& OutEnd) const
+float UIronveilCharacterMovementComponent::GetVaultReach(const FVector& Forward) const
+{
+	return VaultReach + VaultReachPerSpeed * FMath::Max(static_cast<float>(Velocity | Forward), 0.f);
+}
+
+bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, const FVector& Forward, FVaultState& Out) const
 {
 	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
 	const float Radius = Capsule->GetScaledCapsuleRadius();
@@ -378,7 +414,7 @@ bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, co
 	// Something solid in front at knee height, within reach.
 	FHitResult Wall;
 	const FVector Knee = Feet + FVector(0.f, 0.f, VaultMinHeight - 5.f);
-	if (!World->LineTraceSingleByChannel(Wall, Knee, Knee + Forward * (Radius + VaultReach), Channel, Params, ObstaclesOnly) || Wall.bStartPenetrating)
+	if (!World->LineTraceSingleByChannel(Wall, Knee, Knee + Forward * (Radius + GetVaultReach(Forward)), Channel, Params, ObstaclesOnly) || Wall.bStartPenetrating)
 	{
 		return false;
 	}
@@ -391,25 +427,50 @@ bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, co
 	{
 		return false;
 	}
-	const float SillHeight = Sill.ImpactPoint.Z - Feet.Z;
+	const float SillHeight = static_cast<float>(Sill.ImpactPoint.Z - Feet.Z);
 	if (SillHeight < VaultMinHeight || SillHeight > VaultMaxHeight)
 	{
 		return false;
 	}
 
+	// Its near face where it stands out most (a coping, a rail), and how deep it is, from behind.
+	const float KneeFace = static_cast<float>(FVector::DotProduct(Wall.ImpactPoint - Feet, Forward));
+	float Face = KneeFace;
+	float Back = KneeFace;
+	for (const float Height : { VaultMinHeight - 5.f, SillHeight * 0.6f, SillHeight - 4.f })
+	{
+		const FVector Front = Feet + FVector(0.f, 0.f, Height);
+		const FVector Behind = Front + Forward * (KneeFace + VaultObstacleDepth);
+		FHitResult Side;
+		if (World->LineTraceSingleByChannel(Side, Front, Behind, Channel, Params, ObstaclesOnly))
+		{
+			Face = FMath::Min(Face, static_cast<float>(FVector::DotProduct(Side.ImpactPoint - Feet, Forward)));
+			// Deeper than a wall: it is come down on instead.
+			const bool bClear = World->LineTraceSingleByChannel(Side, Behind, Front, Channel, Params, ObstaclesOnly) && !Side.bStartPenetrating;
+			Back = FMath::Max(Back, bClear ? static_cast<float>(FVector::DotProduct(Side.ImpactPoint - Feet, Forward)) : KneeFace + VaultObstacleDepth);
+		}
+	}
+
+	Out = FVaultState();
+	Out.From = Feet;
+	Out.Way = Forward;
+	Out.Slant = 1.f / FMath::Max(static_cast<float>(FMath::Abs(Forward | Wall.ImpactNormal.GetSafeNormal2D())), 0.6f);
+	Out.Face = Face;
+	Out.Past = Back + Radius * Out.Slant + 2.f;
+	Out.Rise = SillHeight + VaultClearance;
+	const FVector Left(Forward.Y, -Forward.X, 0.f);
+	Out.Palm = Feet + Forward * (Face + FMath::Min(0.5f * (Back - Face), VaultPalmIn)) + Left * VaultPalmLeft + FVector(0.f, 0.f, SillHeight);
+
 	// Room for the tucked body over the top and through: a crouched capsule swept from beside the obstacle to past its
 	// far side, and room to rise there first.
-	OutTop = FVector(Location.X, Location.Y, Sill.ImpactPoint.Z + VaultClearance + TuckedHalfHeight);
-	const float WallDistance = FVector::DotProduct(Wall.ImpactPoint - Location, Forward);
-	OutEnd = OutTop + Forward * (WallDistance + VaultObstacleDepth + Radius + 20.f);
+	const FVector Top = Feet + FVector(0.f, 0.f, Out.Rise + TuckedHalfHeight);
 	FHitResult Blocked;
 	const FCollisionShape Tucked = FCollisionShape::MakeCapsule(Radius, TuckedHalfHeight);
-	if (World->SweepSingleByChannel(Blocked, OutTop, OutEnd, UpdatedComponent->GetComponentQuat(), Channel, Tucked, Params, Response))
+	if (World->SweepSingleByChannel(Blocked, Top, Top + Forward * Out.Past, UpdatedComponent->GetComponentQuat(), Channel, Tucked, Params, Response))
 	{
 		return false;
 	}
-	const FCollisionShape Standing = FCollisionShape::MakeCapsule(Radius, HalfHeight);
-	return !World->SweepSingleByChannel(Blocked, Location, FVector(Location.X, Location.Y, FMath::Max(OutTop.Z, Location.Z)), UpdatedComponent->GetComponentQuat(), Channel, Standing, Params, Response);
+	return !World->SweepSingleByChannel(Blocked, Feet + FVector(0.f, 0.f, TuckedHalfHeight + 3.f), Top, UpdatedComponent->GetComponentQuat(), Channel, Tucked, Params, Response);
 }
 
 void UIronveilCharacterMovementComponent::PhysCustom(float DeltaTime, int32 Iterations)
@@ -419,7 +480,30 @@ void UIronveilCharacterMovementComponent::PhysCustom(float DeltaTime, int32 Iter
 		PhysVault(DeltaTime);
 		return;
 	}
-	Super::PhysCustom(DeltaTime, Iterations);
+	switch (GetDropStage())
+	{
+	case EIronveilDropStage::Aboard:
+		PhysAboard(DeltaTime);
+		break;
+	case EIronveilDropStage::FreeFall:
+	case EIronveilDropStage::Canopy:
+		PhysDrop(DeltaTime, Iterations);
+		break;
+	default:
+		Super::PhysCustom(DeltaTime, Iterations);
+		break;
+	}
+}
+
+float UIronveilCharacterMovementComponent::GetVaultProgress() const
+{
+	const float Risen = Vault.Elapsed / GetVaultRiseSeconds();
+	if (Risen < 1.f || !UpdatedComponent)
+	{
+		return FMath::Max(Risen, 0.f);
+	}
+	const float Along = static_cast<float>((UpdatedComponent->GetComponentLocation() - Vault.From) | Vault.Way);
+	return 1.f + FMath::Clamp((Along - Vault.RisenAt) / FMath::Max(Vault.Past - Vault.RisenAt, 1.f), 0.f, 1.f);
 }
 
 void UIronveilCharacterMovementComponent::PhysVault(float DeltaTime)
@@ -428,28 +512,54 @@ void UIronveilCharacterMovementComponent::PhysVault(float DeltaTime)
 	{
 		return;
 	}
+	const float RiseSeconds = GetVaultRiseSeconds();
+	const bool bWasRisen = Vault.Elapsed >= RiseSeconds;
 	Vault.Elapsed += DeltaTime;
-	// Up beside the obstacle first (easing out), then over it once tucked, at a steady speed.
-	FVector Target;
-	bool bFinished = false;
-	const float Rise = FMath::Clamp(Vault.Elapsed / VaultRiseTime, 0.f, 1.f);
-	if (Rise < 1.f || !IsCrouching())
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	const FVector Feet = UpdatedComponent->GetComponentLocation() - FVector(0.f, 0.f, Capsule->GetScaledCapsuleHalfHeight());
+	const float Along = static_cast<float>((Feet - Vault.From) | Vault.Way);
+	if (!bWasRisen)
 	{
-		Target = FMath::Lerp(Vault.Start, Vault.Top, 1.f - FMath::Square(1.f - Rise));
+		Vault.RisenAt = Along;
 	}
-	else
-	{
-		const float CrossTime = FMath::Max(FVector::Distance(Vault.Top, Vault.End) / VaultCrossSpeed, 0.05f);
-		const float Cross = FMath::Clamp((Vault.Elapsed - VaultRiseTime) / CrossTime, 0.f, 1.f);
-		Target = FMath::Lerp(Vault.Top, Vault.End, Cross);
-		bFinished = Cross >= 1.f;
-	}
-	const FVector Delta = Target - UpdatedComponent->GetComponentLocation();
-	Velocity = Delta / DeltaTime;
 	FHitResult Hit;
+	if (CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		// Where the server says, and on at the speed it had until it says more: it also says when this ends.
+		SafeMoveUpdatedComponent(Velocity * DeltaTime, UpdatedComponent->GetComponentQuat(), /*bSweep*/ true, Hit);
+		return;
+	}
+
+	// Up, and on at once: only as close as the round underside may come to the top's edge until it is over it.
+	const float Share = FMath::SmoothStep(0.f, 1.f, FMath::Min(Vault.Elapsed / RiseSeconds, 1.f));
+	const bool bRisen = Vault.Elapsed >= RiseSeconds;
+	const float Height = Vault.Rise * Share;
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float Under = Vault.Rise - VaultClearance - Height;
+	float Limit = Vault.Past;
+	if (Under > 0.f)
+	{
+		const float Depth = FMath::Min(Under, Radius);
+		Limit = Vault.Face - FMath::Sqrt(Depth * (2.f * Radius - Depth)) * Vault.Slant - 2.f;
+	}
+	else if (!bRisen || !IsCrouching())
+	{
+		// Clear of the edge, but not off the far side before the rise and the tuck are done.
+		Limit = FMath::Max(Vault.Past - 2.f, 0.f);
+	}
+	const float NewAlong = FMath::Max(Along, FMath::Min(Along + VaultSpeed * DeltaTime, Limit));
+	const FVector Target = Vault.From + Vault.Aside * Share + Vault.Way * NewAlong + FVector(0.f, 0.f, Height);
+	const FVector Delta = Target - Feet;
+	Velocity = Delta / DeltaTime;
 	SafeMoveUpdatedComponent(Delta, UpdatedComponent->GetComponentQuat(), /*bSweep*/ true, Hit);
-	// Anything in the way (someone stepping into it) or a vault that runs long ends it in a fall from where it is.
-	if (bFinished || Hit.IsValidBlockingHit() || Vault.Elapsed > VaultMaxSeconds)
+	const bool bCaught = Hit.IsValidBlockingHit();
+	if (bCaught && !bRisen)
+	{
+		// On rising ground, or against something that stands out of the face: up along it.
+		SlideAlongSurface(Delta, 1.f - Hit.Time, Hit.Normal, Hit, /*bHandleImpact*/ false);
+	}
+	// Anything in the way over the top (someone stepping into it) or a vault that runs long ends it in a fall from there.
+	if ((bCaught && bRisen) || Vault.Elapsed > VaultMaxSeconds || (bRisen && NewAlong >= Vault.Past - 0.1f))
 	{
 		EndVault();
 	}
@@ -457,8 +567,21 @@ void UIronveilCharacterMovementComponent::PhysVault(float DeltaTime)
 
 void UIronveilCharacterMovementComponent::EndVault()
 {
-	const FVector Forward = (Vault.End - Vault.Top).GetSafeNormal2D();
-	Velocity = Forward * VaultExitSpeed;
+	// Running on with the stick held; else slowing down already.
+	Velocity = Vault.Way * ((Acceleration | Vault.Way) > 0.0 ? VaultSpeed : VaultExitSpeed);
+	// Put down on the far side rather than dropped there, unless it is a real drop.
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilVaultDown), /*bTraceComplex*/ false, CharacterOwner);
+	FCollisionResponseParams Response;
+	InitCollisionParams(Params, Response);
+	FHitResult Ground;
+	const FVector Location = UpdatedComponent->GetComponentLocation();
+	if (GetWorld()->SweepSingleByChannel(Ground, Location, Location - FVector(0.f, 0.f, VaultPutDownFrom), UpdatedComponent->GetComponentQuat(), UpdatedComponent->GetCollisionObjectType(),
+		FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight()), Params, Response))
+	{
+		const float ByGravity = 0.5f * FMath::Abs(GetGravityZ()) * FallGravityScale * FMath::Square(VaultDownSeconds);
+		Velocity.Z = -FMath::Clamp((Ground.Distance - ByGravity) / VaultDownSeconds, 0.f, VaultDownSpeed);
+	}
 	SetMovementMode(MOVE_Falling);
 }
 
@@ -471,13 +594,32 @@ bool UIronveilCharacterMovementComponent::CanCrouchInCurrentState() const
 void UIronveilCharacterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
 {
 	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
-	// Into a vault, on every machine (proxies get the mode replicated): the hands go to the sill.
-	const bool bWasVaulting = PreviousMovementMode == MOVE_Custom && PreviousCustomMode == CustomMoveVault;
-	if (IsVaulting() && !bWasVaulting)
+	// Aboard, everyone rides the flight by their own clock: the server has nothing to put right.
+	bIgnoreClientMovementErrorChecksAndCorrection = GetDropStage() == EIronveilDropStage::Aboard;
+	if (AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner))
 	{
-		if (AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner))
+		Owner->HandleDropStageChanged();
+	}
+	bGoingOver = IsVaulting() || (bGoingOver && IsFalling());
+	if (IsVaulting())
+	{
+		// Tucking keeps the feet where they are, as on the ground: the vault goes by their height.
+		bCrouchMaintainsBaseLocation = true;
+	}
+	if (IsVaulting() && CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		// Another machine's player: the same wall, found from where the vault is first seen, for the pose over it.
+		if (FVaultState Seen; FindVault(Seen))
 		{
-			Owner->PlayVaultAnimation();
+			Vault = Seen;
+		}
+		else
+		{
+			Vault = FVaultState();
+			Vault.From = UpdatedComponent->GetComponentLocation() - FVector(0.f, 0.f, CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			Vault.Way = UpdatedComponent->GetForwardVector().GetSafeNormal2D();
+			Vault.Rise = VaultUnseenRise;
+			Vault.Past = VaultUnseenPast;
 		}
 	}
 	// Feet on the ground (or the vault abandoned): the body comes out of its tuck.
@@ -566,6 +708,10 @@ void UIronveilCharacterMovementComponent::LogMove() const
 	{
 		Mode = TEXT("swim");
 	}
+	else if (GetDropStage() != EIronveilDropStage::None)
+	{
+		Mode = GetDropStage() == EIronveilDropStage::Aboard ? TEXT("aboard") : (GetDropStage() == EIronveilDropStage::FreeFall ? TEXT("dive") : TEXT("canopy"));
+	}
 	const TCHAR* Stance = IsProne() ? TEXT("prone") : (IsCrouching() ? TEXT("crouch") : TEXT("stand"));
 	const FVector Input = CharacterOwner->GetLastMovementInputVector();
 
@@ -593,9 +739,8 @@ float UIronveilCharacterMovementComponent::GetMaxSpeed() const
 bool UIronveilCharacterMovementComponent::CanVaultNow() const
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(IronveilMovement_CanVaultNow);
-	FVector Top;
-	FVector End;
-	return CharacterOwner && IsMovingOnGround() && !IsProne() && !IsWading() && FindVault(Top, End);
+	FVaultState Found;
+	return CharacterOwner && IsMovingOnGround() && !IsProne() && !IsWading() && FindVault(Found);
 }
 
 float UIronveilCharacterMovementComponent::GetStanceSpeed() const
@@ -653,11 +798,17 @@ bool UIronveilCharacterMovementComponent::ClientUpdatePositionAfterServerUpdate(
 	const bool bRealWantsToSprint = bWantsToSprint;
 	const bool bRealAiming = bIsAiming;
 	const bool bRealWantsToProne = bWantsToProne;
+	const bool bRealPressedJump = CharacterOwner && CharacterOwner->bPressedJump;
 
 	const bool bResult = Super::ClientUpdatePositionAfterServerUpdate();
 
 	bWantsToSprint = bRealWantsToSprint;
 	bIsAiming = bRealAiming;
 	bWantsToProne = bRealWantsToProne;
+	// The engine keeps a press that a replay ended with, for a single move. Held in the air it would never be let go.
+	if (GetDropStage() != EIronveilDropStage::None)
+	{
+		CharacterOwner->bPressedJump = bRealPressedJump;
+	}
 	return bResult;
 }

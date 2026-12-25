@@ -1,6 +1,7 @@
 #include "IronveilItemsCommandlet.h"
 
 #include "IronveilItemModels.h"
+#include "Misc/Parse.h"
 
 UIronveilItemsCommandlet::UIronveilItemsCommandlet()
 {
@@ -12,5 +13,7 @@ UIronveilItemsCommandlet::UIronveilItemsCommandlet()
 
 int32 UIronveilItemsCommandlet::Main(const FString& Params)
 {
-	return IronveilItemModels::Build() ? 0 : 1;
+	FString OnlySheet;
+	FParse::Value(*Params, TEXT("Sheet="), OnlySheet);
+	return IronveilItemModels::Build(OnlySheet) ? 0 : 1;
 }

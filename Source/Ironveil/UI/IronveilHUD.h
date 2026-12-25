@@ -24,6 +24,7 @@ class UItemDefinition;
 class UMapHUDWidget;
 class UPerformanceReadoutWidget;
 struct FMapView;
+class UIronveilCharacterMovementComponent;
 class UTouchHUDWidget;
 struct FBagView;
 struct FCombatFeedback;
@@ -91,6 +92,8 @@ private:
 	AIronveilPlayerController* GetIronveilController() const;
 	void BindToGameState();
 	FIronveilHUDViewData GatherViewData() const;
+	/** On the way down from the plane: the height, and what the one button does now. */
+	void GatherDropData(const UIronveilCharacterMovementComponent& Movement, FIronveilHUDViewData& Data) const;
 	/** Is the view's centre on a living enemy within the weapon's range (traced as the weapon aims)? */
 	bool IsAimOnEnemy(const APlayerController& PlayerController, const AIronveilCharacter& Character, const AIronveilWeapon& Weapon) const;
 	/** Every participant, grouped by team (or one ranked list in free-for-all); bLobby gives the roster style. */
@@ -156,6 +159,9 @@ private:
 	UFont* GetCanvasFont();
 	/** The rest of the viewer's team for the squad panel: those who need help first, then the ones up, then the fallen. */
 	void GatherMates(TArray<FIronveilMateView>& OutMates) const;
+	/** Under the player's own canopy: the ring on the ground where they will come down, or the way to it. */
+	void ShowLandingSpot();
+	void GatherLandingView(const AIronveilCharacter& Character, const FVector& ViewLocation, const FRotator& ViewRotation, struct FIronveilLandingView& OutView) const;
 	/** While the local player aims a grenade: the path it would fly, and a ring the size of its blast where it lands. */
 	void DrawThrowArc();
 

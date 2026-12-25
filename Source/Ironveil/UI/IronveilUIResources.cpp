@@ -266,6 +266,8 @@ namespace
 			return EvaluateTouchFace(Octagon, 0.017f, 0.85f, Tinted(Ink, 0.16f * Coverage(Octagon - TouchEdge, Edge)), Edge);
 		case EIronveilUITexture::TouchDiscLarge:
 			return EvaluateTouchFace(Octagon, 0.009f, 0.85f, Tinted(Ink, 0.14f * Coverage(Octagon - TouchEdge, Edge)), Edge);
+		case EIronveilUITexture::TouchDiscFilled:
+			return Over(Tinted(Ink, 0.35f * RingCoverage(Octagon, TouchEdge - 0.055f, 0.011f, Edge)), White(Coverage(Octagon - TouchEdge, Edge)));
 		case EIronveilUITexture::TouchDiscPressed:
 			return EvaluateTouchFace(Octagon, 0.02f, 1.f, White(0.3f * Coverage(Octagon - TouchEdge, Edge)), Edge);
 		case EIronveilUITexture::TouchStickBase:

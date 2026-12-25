@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Drop/IronveilDropStage.h"
 #include "Templates/SubclassOf.h"
 #include "UI/IronveilUIMotion.h"
 #include "IronveilHUDWidget.generated.h"
@@ -134,6 +135,37 @@ struct FIronveilHUDViewData
 
 	/** Facing something vaultable within reach: a jump now goes over or through it. */
 	bool bCanVault = false;
+
+	/** On the way down from the plane: weapons and stances wait until the ground. */
+	EIronveilDropStage DropStage = EIronveilDropStage::None;
+	/** What the jump button does up there (jump, down, open) and its pictogram; empty while it does nothing. */
+	FText DropCaption;
+	TCHAR DropGlyph = 0;
+	/** The door is still shut: seconds until a press does something, 0 when it does already. */
+	int32 DropWait = 0;
+	/** A press now does what this stage waits for: leaves the plane, or opens the canopy. */
+	bool bDropCalls = false;
+	/** The button is down: diving, or steering down hard under the canopy. */
+	bool bDropHeld = false;
+	/** One line the player should know at this moment: the door, the canopy; in amber when there is hardly time left. */
+	FText DropNote;
+	bool bDropNoteUrgent = false;
+	/** The player steers out over the land's edge, and the wind holds them back; and how far to the right the land's middle is of the way they look (degrees). */
+	bool bDropAtEdge = false;
+	float DropWayBack = 0.f;
+	/** Their marker's distance hangs under the compass. */
+	bool bMapMarked = false;
+	/** How many are still in the plane. */
+	int32 DropAboard = 0;
+	/** From the feet to what is straight below (in the plane: its own height), and the plane's height, in metres. */
+	int32 DropHeight = 0;
+	int32 DropTop = 0;
+	/** The canopy may be opened by hand from the first height down, and opens by itself at the second (metres). */
+	int32 DropOpenFrom = 0;
+	int32 DropOpensAt = 0;
+	/** The cloud streaming past the falling player: how thick at the screen's edges, and how far by. */
+	float CloudEdge = 0.f;
+	FVector2f CloudDrift = FVector2f::ZeroVector;
 
 	/** A flashbang's white-out: 1 blinded, fading to 0. */
 	float FlashAmount = 0.f;
@@ -278,6 +310,9 @@ public:
 	/** A callout or the death card stands under the compass now, where the map marker's distance would be. */
 	bool IsCalloutShowing() const;
 
+	/** Where the player will come down, drawn on the picture under every word. */
+	void ShowLanding(const struct FIronveilLandingView& View);
+
 	/** The strip along the bottom while spectating; the touch arrows stand at its ends. Low enough to leave the watched player's legs in sight. */
 	static const FVector2D SpectateStripSize;
 	static constexpr float SpectateStripInset = 24.f;
@@ -312,6 +347,10 @@ private:
 	void UpdateHealth(const FIronveilHUDViewData& Data, float DeltaSeconds);
 	/** Armour, medkits, healing, the other weapon and the pickup prompt. */
 	void UpdateItems(const FIronveilHUDViewData& Data);
+	/** The height bar, and the cloud over the picture. */
+	void UpdateDrop(const FIronveilHUDViewData& Data, float DeltaSeconds);
+	/** One line on a dark plate under the compass, after Icon if there is one; OutPlate is what to show and hide. */
+	UTextBlock* AddDropNote(class UVerticalBox* Column, UTextBlock* Icon, const FLinearColor& Color, UWidget*& OutPlate);
 	void UpdateMatchTimer(float SecondsRemaining);
 	void UpdateSpectating(const FIronveilHUDViewData& Data);
 	UWidget* BuildSquadPanel();
@@ -355,6 +394,38 @@ private:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> PickupPromptText;
+
+	/** On the way down from the plane. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UDropHeightWidget> DropHeight;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> DropNotePanel;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DropNoteText;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> DropEdgePanel;
+	/** The way back to the middle of the land. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DropEdgeArrow;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DropEdgeText;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> DropNotes;
+	/** Seconds the edge's line still stays, fading out over the last of them, and how long it has been up. */
+	float DropEdgeLeft = 0.f;
+	float DropEdgeFor = 0.f;
+	/** Out of the plane the height goes from the plane's own to the player's over the ground in this many seconds more. */
+	float DropHeightEase = 0.f;
+	UPROPERTY(Transient)
+	TObjectPtr<class ULandingMarkWidget> LandingMark;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> AboardGroup;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AboardText;
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> DropCloud;
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> DropCloudLook;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> SpectatedArmorBar;

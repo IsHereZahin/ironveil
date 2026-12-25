@@ -34,7 +34,7 @@ namespace
 	const FVector2D BagPanelSize(1640.f, 860.f);
 	constexpr float EquipmentColumnWidth = 600.f;
 	// Four to a row, edge to edge with the lines over and under them.
-	const FVector2D TileSize(234.f, 250.f);
+	const FVector2D BagTileSize(234.f, 250.f);
 	constexpr float TileGap = 14.f;
 	/** The silhouette's glyph, in points, and the box it is shown in: wide and short in a square glyph, as on the weapon cards. */
 	constexpr float WeaponIconSize = 230.f;
@@ -552,7 +552,7 @@ void UBagScreenWidget::RebuildTiles(const FBagView& View)
 		NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		UTextBlock* Count = MakeText(WidgetTree, CountText(Item.Count, Item.Limit), ETextStyle::NumberSmall);
 		Content->AddChildToVerticalBox(Count)->SetHorizontalAlignment(HAlign_Center);
-		if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(Button->AddChild(Sized(WidgetTree, Frame, TileSize))))
+		if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(Button->AddChild(Sized(WidgetTree, Frame, BagTileSize))))
 		{
 			ContentSlot->SetPadding(FMargin(0.f));
 			ContentSlot->SetHorizontalAlignment(HAlign_Fill);
