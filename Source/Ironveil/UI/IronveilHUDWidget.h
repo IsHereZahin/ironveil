@@ -424,6 +424,10 @@ private:
 	TObjectPtr<UTextBlock> AboardText;
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> DropCloud;
+
+	/** The gradient behind the top edge, lighter while in the air. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> TopScrim;
 	UPROPERTY(Transient)
 	TObjectPtr<class UMaterialInstanceDynamic> DropCloudLook;
 

@@ -84,6 +84,8 @@ namespace
 	constexpr float HealthBarHeight = 6.f;
 	/** The gradient behind the bottom edge, as TopShadeHeight is at the top: every edge of the HUD reads over them. */
 	constexpr float BottomScrimHeight = 230.f;
+	/** In the air the whole horizon lies behind the top edge, and at full strength the shade was a storm front along it. */
+	constexpr float TopShadeInTheAir = 0.5f;
 	constexpr float GhostHoldSeconds = 0.45f;
 	constexpr float GhostDrainPerSecond = 0.7f;
 	constexpr float ScreenMargin = 40.f;
@@ -259,7 +261,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AddFullScreen(Root, LandingMark);
 
 	// Behind everything: the picture darkens a little towards the top and bottom edges, where the HUD's words are.
-	UImage* TopScrim = MakeImage(WidgetTree, EIronveilUITexture::VerticalFade, FVector2D(256.f), ScrimColor);
+	TopScrim = MakeImage(WidgetTree, EIronveilUITexture::VerticalFade, FVector2D(256.f), ScrimColor);
 	TopScrim->SetRenderScale(FVector2D(1.f, -1.f));
 	UCanvasPanelSlot* TopScrimSlot = Root->AddChildToCanvas(TopScrim);
 	TopScrimSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 0.f));
@@ -1018,6 +1020,10 @@ void UIronveilHUDWidget::ShowLanding(const FIronveilLandingView& View)
 void UIronveilHUDWidget::UpdateDrop(const FIronveilHUDViewData& Data, float DeltaSeconds)
 {
 	const bool bInTheAir = Data.bAlive && Data.DropStage != EIronveilDropStage::None;
+	if (const float Shade = bInTheAir ? TopShadeInTheAir : 1.f; TopScrim && TopScrim->GetRenderOpacity() != Shade)
+	{
+		TopScrim->SetRenderOpacity(Shade);
+	}
 	ShowIf(DropHeight, bInTheAir && !Data.bViewCovered);
 	if (bInTheAir && DropHeight)
 	{

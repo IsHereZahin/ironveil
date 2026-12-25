@@ -31,6 +31,7 @@
 #include "HAL/FileManager.h"
 #include "IronveilDropSoundsContent.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilPoseCraft.h"
 #include "IronveilProceduralAnimations.h"
 #include "IronveilStanceAnimations.h"
 #include "IronveilRunAnimations.h"
@@ -48,7 +49,6 @@
 namespace
 {
 	const FString OutputRoot = TEXT("/Game/Characters/Animations");
-	const FString MannequinAnims = TEXT("/Game/Characters/Mannequins/Anims");
 	const TCHAR* SkeletonPath = TEXT("/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin");
 
 	/** The crawl clips play at their natural rate at the prone speed (UIronveilCharacterMovementComponent::ProneSpeed). */
@@ -803,7 +803,7 @@ namespace
 	/** Loads one hold style's clips, makes its movement blend space and, for a weapon, its fire and reload montages. */
 	bool BuildHoldStyle(const FHoldStyleClips& Clips, USkeleton* Skeleton, TConstArrayView<FMoveClip> Fighting, FHoldStyleAssets& OutStyle)
 	{
-		const FString Folder = MannequinAnims / Clips.Name;
+		const FString Folder = IronveilPoseCraft::MannequinAnims / Clips.Name;
 		OutStyle.Name = *Clips.Name;
 		bool bOk = true;
 

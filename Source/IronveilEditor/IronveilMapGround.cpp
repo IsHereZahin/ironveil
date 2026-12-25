@@ -351,7 +351,9 @@ L.Start(P, PX * Soft, PY * Soft, Slow.a * 14.0, saturate((4500.0 - Range) / 1500
 float Turn = 2.4 - 1.3 * saturate((Range - 4000.0) / 9000.0);
 // From a few steps off to where the blades run together the turf lies in patches a stride to a few metres wide: dark where it
 // leans over a hollow, bleached where it is laid flat. As one even cover it was a carpet from 10 m to 40 m (2026-12-25).
-float Lies = smoothstep(400.0, 1100.0, Range) * (1.0 - smoothstep(4500.0, 9000.0, Range));
+// Seen from the air they read as camouflage over every meadow (drop review, 2026-12-25): there a third of them is left.
+float FromAbove = smoothstep(0.22, 0.5, abs(Eye.z) / max(Range, 1.0));
+float Lies = smoothstep(400.0, 1100.0, Range) * (1.0 - smoothstep(4500.0, 9000.0, Range)) * (1.0 - 0.67 * FromAbove);
 float Blot = 0.6 * Fine + 0.4 * M18;
 float Under = smoothstep(0.02, 0.12, Wear.b);
 // Half-worn turf still holds, matted, straw and green mixed; only what is worn harder lies open. As bare as it was worn, whole
@@ -377,8 +379,13 @@ float Whole = 0.989;
 	L.C.rgb *= 1.0 + 0.06 * smoothstep(0.75, 1.0, Dry) * smoothstep(0.4, 0.6, M3);
 	// About as bright on the whole as before: 0.34 is the turf's mean height.
 	L.C.rgb *= 1.0 + Lies * (0.18 * smoothstep(0.5, 0.6, Blot) - 0.32 * (1.0 - smoothstep(0.36, 0.46, Blot)) + 0.5 * (L.C.a - 0.34));
+	// What the mower leaves on the open grass, for the eye in the air alone: swaths 3.2 m wide laid one way and the other, bending
+	// with the land, broken where the turf is worn and gone over the woods' floor.
+	float Swath = 0.5 + 0.5 * cos(6.2832 * (P.y / 640.0 + 1.6 * (M64 - 0.48) + 0.5 * (M18 - 0.48)));
+	L.C.rgb *= 1.0 + 0.13 * (smoothstep(0.3, 0.7, Swath) - 0.5) * FromAbove * smoothstep(900.0, 2200.0, Range) * (1.0 - smoothstep(9000.0, 17000.0, Range)) * (1.0 - Under) * saturate(1.0 - 1.6 * Wear.r);
 	L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Wear.g, 6.0, 200.0, float3(0.9, 0.93, 0.9));
-	// The cut fields' stubble: drilled rows a hand's breadth apart and nearly straight, pale over brown, wiped out in places and
+)") // In two pieces: the compiler takes no literal over 16 KB, two bytes a letter.
+			TEXT(R"(	// The cut fields' stubble: drilled rows a hand's breadth apart and nearly straight, pale over brown, wiped out in places and
 	// under the loose stalks that lie across them, gone by 25 m or where a row is a pixel or two wide. No tufts stand on the
 	// fields, the ground carries them alone; wider, bent and stronger, the rows read as ripples in sand (2026-12-25). Straw
 	// strewn elsewhere never lies as thick, and shows none.

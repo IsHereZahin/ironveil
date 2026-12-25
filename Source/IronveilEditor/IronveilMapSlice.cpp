@@ -392,6 +392,59 @@ namespace IronveilMapSliceDetail
 			0.35 * (1.0 - FMath::SmoothStep(0.3, 1.2, ShelterGap(P))));
 	}
 
+	/**
+	 * The ground people, stock and barrows use round a building, worn from one to four and a half metres out in lobes, thin
+	 * between them (0 to 1; drop review, 2026-12-25: from the air every house stood in clean lawn). Never one width all round:
+	 * that reads as a frame. Past the cottage's back door only a little.
+	 */
+	double YardWear(const FVector2D& P)
+	{
+		const double Cottage = BoxGap(P, CottageCenter, { 4.0, 3.25 });
+		const double Gap = FMath::Min(BuildingGap(P), Cottage + 0.8);
+		if (Gap > 6.0)
+		{
+			return 0.0;
+		}
+		const double Reach = 0.6 + 5.0 * FMath::SmoothStep(0.3, 0.75, 0.7 * Noise(P / 4.6, 140) + 0.3 * Noise(Turned(P, 33.0) / 1.9, 141));
+		const double Lobes = 1.0 - FMath::SmoothStep(-1.3, 0.5, Gap - Reach + 1.1 * (Noise(P / 0.9, 142) - 0.5));
+		return Lobes * FMath::Lerp(0.5, 0.86, Noise(Turned(P, -18.0) / 2.4, 143)) * (Cottage < 6.0 ? 0.75 : 1.0);
+	}
+
+	/**
+	 * Where wheels swing through a gate or turn on a yard (0 to 1): pairs of ruts 1.7 m apart on a bend, each worn in some
+	 * lengths more than in others, fading out at both ends.
+	 */
+	double TyreArcs(const FVector2D& P)
+	{
+		/** The bend's middle, its radius to the middle of the pair, and where it starts and ends (degrees, east 0, north 90). */
+		struct FArc { FVector2D Middle; double Radius; double From; double To; };
+		static const FArc Arcs[] = {
+			// Off the country road into the pasture's track, from both sides, and through its gate into the stubble and round the plough.
+			{ { HedgeGateX - 7.5, RoadYAt(HedgeGateX) - 9.6 }, 7.5, -8.0, 84.0 }, { { HedgeGateX + 7.5, RoadYAt(HedgeGateX) - 9.6 }, 7.5, 96.0, 188.0 },
+			{ { HedgeGateX - 7.0, 682.0 }, 7.0, -96.0, 6.0 }, { { HedgeGateX - 9.5, 671.0 }, 9.5, -88.0, 4.0 }, { { HedgeGateX + 6.5, 655.0 }, 6.5, 176.0, 262.0 },
+			// Out of the farmyard's side gate on to the side road, and turning before the barn's doors.
+			{ { 739.0, 749.5 }, 5.0, -95.0, -10.0 }, { { BarnCenter.X - 4.5, BarnCenter.Y - 13.0 }, 7.0, 2.0, 96.0 }, { { BarnCenter.X + 9.0, BarnCenter.Y - 14.5 }, 6.5, 92.0, 176.0 },
+			// On the end of the side road, where whoever has gone wrong turns round.
+			{ { SideRoadX + 6.0, SideRoadEnd + 1.0 }, 5.5, 95.0, 205.0 } };
+		double Worn = 0.0;
+		for (const FArc& Arc : Arcs)
+		{
+			const FVector2D Off = P - Arc.Middle;
+			const double Out = FMath::Abs(FMath::Abs(Off.Size() - Arc.Radius) - 0.85);
+			if (Out > 0.7)
+			{
+				continue;
+			}
+			// Measured on from the bend's start, so none of them is cut where the angle turns over.
+			const double Along = FRotator3d::ClampAxis(FMath::RadiansToDegrees(FMath::Atan2(Off.Y, Off.X)) - Arc.From);
+			const double Whole = Arc.To - Arc.From;
+			const double Ends = FMath::SmoothStep(0.0, 16.0, Along) * (1.0 - FMath::SmoothStep(Whole - 16.0, Whole, Along));
+			const double Rut = 1.0 - FMath::SmoothStep(0.08, 0.36, Out + 0.34 * (Noise(P / 1.1, 144) - 0.5));
+			Worn = FMath::Max(Worn, Rut * Ends * FMath::Lerp(0.45, 1.0, FMath::SmoothStep(0.35, 0.6, Noise(P / 2.8, 145))));
+		}
+		return Worn;
+	}
+
 	double PathWear(const FVector2D& P);
 	double DriveWear(const FVector2D& P);
 	double Mown(const FVector2D& P);
@@ -800,6 +853,15 @@ namespace IronveilMapSliceDetail
 		const double Fine = 0.8 + 0.2 * Noise(P / 1.5, 25);
 		Dirt = FMath::Max(Dirt, FootWear(P) * 0.9 * Fine);
 		Dirt = FMath::Max(Dirt, FootPath(P) * 0.8 * Fine);
+		Dirt = FMath::Max3(Dirt, 0.74 * YardWear(P), 0.8 * TyreArcs(P));
+		// The headland round each ploughed plot, where the tractor turns and has dragged earth out on to the grass.
+		const double Headland = FMath::Min(PlotOutside(P, PloughedPlot), PlotOutside(P, HighPlough));
+		if (Headland > -1.0 && Headland < 5.0)
+		{
+			const double Dragged = 1.0 - FMath::SmoothStep(0.4, 1.0 + 2.8 * Noise(P / 5.2, 146), Headland + 1.2 * (Noise(P / 1.0, 147) - 0.5));
+			const double Wheeled = 1.0 - FMath::SmoothStep(0.1, 0.42, FMath::Abs(FMath::Abs(Headland - 2.5) - 0.9) + 0.3 * (Noise(P / 1.2, 148) - 0.5));
+			Dirt = FMath::Max3(Dirt, 0.72 * Dragged, 0.62 * Wheeled * FMath::SmoothStep(0.42, 0.62, Noise(P / 8.0, 149)));
+		}
 		// The plots' lanes and paths run on into the woods and through the yards' corners; the rest of their earth does not, and
 		// little of it shows on the road's verge, where only feet cross.
 		const double Verge = FMath::Lerp(0.1, 1.0, FMath::SmoothStep(6.5, 10.5, FMath::Abs(P.Y - RoadYAt(P.X))));
