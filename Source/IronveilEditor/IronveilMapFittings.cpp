@@ -1653,21 +1653,14 @@ void IronveilMapFittings::StairHouse(FIronveilMapKit& Kit, const FMapFrame& In, 
 		OnFace(Kit, Front, EMapSurface::Galvanised, (RailFrom + RailTo) * 0.5f, 9.f, Foot + DoorTop + 23.f, FMath::Abs(RailFrom - RailTo) + 8.f, 18.f, 2.f, -10.f);
 		BulkheadLamp(Kit, Front, DoorX, Foot + DoorTop + 44.f);
 	}
-	// On its slab: the flue that serves the flat's stove, and an aerial stayed to the corner.
+	// On its slab: the flue that serves the flat's stove, and an aerial at the corner.
 	const float Slab = Top + 20.f;
 	const FVector2D Stack(FMath::Lerp(Walls.Min.X, Walls.Max.X, 0.24), Walls.Max.Y - 70.0);
 	Kit.Cylinder(EMapSurface::ConcreteDark, In.World(FVector(Stack, Slab + 5.0)), 34.f, 10.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
 	Kit.Cylinder(EMapSurface::Galvanised, In.World(FVector(Stack, Slab + 48.0)), 17.f, 90.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
 	FlueCap(Kit, In, FVector(Stack, Slab + 93.0), 17.f, EMapSurface::Galvanised);
-	const FVector Mast(Walls.Max.X - 34.0, Walls.Max.Y - 40.0, Slab);
-	// Thicker than a real one: thinner, it was lost against the sky and left its aerial hanging there.
-	Kit.Cylinder(EMapSurface::Galvanised, In.World(Mast + FVector(0.0, 0.0, 115.0)), 8.5f, 230.f, In.Rotation(), EMapCollision::None, EMapCull::Prop);
-	const FMapFrame Aerial = In.Child(Mast + FVector(0.0, 0.0, 218.0), 24.f);
-	Kit.Box(Aerial, EMapSurface::Galvanised, FVector(18.0, 0.0, 0.0), FVector(150.0, 4.0, 4.0), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-	for (int32 Rod = 0; Rod < 7; ++Rod)
-	{
-		Kit.Box(Aerial, EMapSurface::Galvanised, FVector(-52.0 + Rod * 23.0, 0.0, 3.0), FVector(3.6, 84.0 - Rod * 7.0, 1.4), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-	}
+	const FMapFrame Aerial = In.Child(FVector(Walls.Max.X - 34.0, Walls.Max.Y - 40.0, Slab), 24.f);
+	Kit.Mesh(EMapMesh::RoofAerial, FTransform(Aerial.Rotation(), Aerial.World(FVector::ZeroVector)), EMapCollision::None, EMapCull::Never, nullptr, false);
 }
 
 void IronveilMapFittings::Stock(FIronveilMapKit& Kit, const FMapFrame& In, int32 Kind, const FVector& Local, float Yaw, float Scale)

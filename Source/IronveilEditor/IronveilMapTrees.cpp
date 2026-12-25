@@ -90,11 +90,7 @@ namespace IronveilMapTreesDetail
 		const FPin Leaves = Graph.TextureParameter(TEXT("Leaves"), DefaultSheet, Graph.TexCoord(0));
 		if (DefaultNormal)
 		{
-			// A scanned branchlet read one mip finer than its size on screen: from 15 m its needles and leaf points ran
-			// together, and a pine's brushes stood against the sky as broad leaves.
-			UMaterialExpressionTextureSampleParameter2D* const Sample = CastChecked<UMaterialExpressionTextureSampleParameter2D>(Leaves.Expression);
-			Sample->MipValueMode = TMVM_MipBias;
-			Sample->ConstMipValue = -1;
+			Graph.SharpenNearLeaves(Leaves);
 		}
 		const FPin Vertex = Graph.VertexColor();
 		const FPin Tint = Graph.Power({ Vertex.Expression, 0 }, 2.2f);
@@ -129,13 +125,29 @@ namespace IronveilMapTreesDetail
 		Graph.Output(DefaultNormal ? Graph.Mul({ Graph.TextureParameter(TEXT("LeavesNormal"), DefaultNormal, Graph.TexCoord(0), true).Expression, 0 }, Graph.TwoSidedSign())
 			: Graph.BothSidesNormal(), MP_Normal);
 		// A card turned within a few degrees of edge-on to the eye fades out: its leaves were smeared along it into one
-		// long streak. Its shadow stays whole, or it would come and go as the player moves. A bent branchlet goes sooner,
-		// since only the part of it that is edge-on goes, and near by sooner still, where its streaks can be seen: from some
-		// 45 m off it only keeps the crown full. Leaves within two metres of the eye thin away too: in a thicket they
-		// stood between the camera and the player.
+		// long streak. Its shadow stays whole, or it would come and go as the player moves. From 30 m off nothing goes; the
+		// streaks are finer than a pixel there. Leaves within two metres of the eye thin away too: in a thicket they stood
+		// between the camera and the player.
 		const FPin FromCamera = Graph.CameraRelativePosition();
-		const FPin EdgeOn = Graph.Custom(TEXT("float Away = length(Ray); return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, Ray / Away)) - lerp(From, min(From, 0.15), saturate((Away - 2000.0) / 2500.0))) * 5.5) * saturate((Away - 110.0) / 230.0);"),
-			{ { TEXT("Facing"), Graph.FaceNormal(FromCamera) }, { TEXT("Ray"), FromCamera }, { TEXT("From"), Graph.Scalar(bBroad ? 0.3f : 0.07f) } }, 1);
+		FPin EdgeOn;
+		if (bBroad)
+		{
+			// A bent branchlet loses only the strip of it that is edge-on, which is next to nothing on the screen. How it lies
+			// is taken at its vertices and runs on smoothly between them: from each triangle's own flat facing whole ones went,
+			// and the leaves past them hung loose in the sky (plant review, 2026-12-25). A triangle that is itself a mere line
+			// goes too.
+			Material->NumCustomizedUVs = 2;
+			const FPin Lies = Graph.LocalToWorldVector(Graph.Custom(FIronveilMeshBuilder::UnpackDirection, { { TEXT("Packed"), Graph.TexCoord(1) } }, 3));
+			const FPin Seen = Graph.Custom(TEXT("return float2(dot(normalize(Lies), Ray / max(length(Ray), 1.0)), 0.0);"), { { TEXT("Lies"), Lies }, { TEXT("Ray"), FromCamera } }, 2);
+			Graph.Output(Seen, MP_CustomizedUVs1);
+			EdgeOn = Graph.Custom(TEXT("float Away = length(Ray); if (GetShadowReplaceState()) { return 1.0; } float Far = saturate((Away - 1200.0) / 1800.0); return saturate((abs(Seen.x) - lerp(0.035, -0.1, Far)) * 8.0) * saturate((abs(dot(Facing, Ray / Away)) - lerp(0.03, -0.1, Far)) * 16.0) * saturate((Away - 110.0) / 230.0);"),
+				{ { TEXT("Seen"), Graph.TexCoord(1) }, { TEXT("Facing"), Graph.FaceNormal() }, { TEXT("Ray"), FromCamera } }, 1);
+		}
+		else
+		{
+			EdgeOn = Graph.Custom(TEXT("float Away = length(Ray); return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, Ray / Away)) - lerp(0.07, -0.1, saturate((Away - 1200.0) / 1800.0))) * 5.5) * saturate((Away - 110.0) / 230.0);"),
+				{ { TEXT("Facing"), Graph.FaceNormal() }, { TEXT("Ray"), FromCamera } }, 1);
+		}
 		Graph.Output(Graph.Mul({ Leaves.Expression, 4 }, EdgeOn), MP_OpacityMask);
 		// Matte, with no specular at all: looking toward the sun, cards seen edge-on mirrored it and washed whole
 		// patches of a crown out to a milky white (any specular leaves a glancing-angle highlight); the gloss is
@@ -1254,6 +1266,8 @@ namespace IronveilMapTreesDetail
 			const int32 Index = Mesh.AddVertex(P, Normal, WithWind(Card.Color, Card.Wind + Card.TipWind * FMath::Max(Local.Y, 0.f)), Shape.UV(Local));
 			// Along the painting's right, for its normal map.
 			Mesh.SetTangent(Index, Side * Mirror, Mirror);
+			// Which way the leaf lies here, for its fade when the eye sees it edge-on (MakeLeavesMaterial).
+			Mesh.SetData(Index, FIronveilMeshBuilder::PackDirection(Card.Facing - Side * (4.f * Card.Cup * Local.X * Mirror)));
 			return Index;
 		};
 		if (bFlat)

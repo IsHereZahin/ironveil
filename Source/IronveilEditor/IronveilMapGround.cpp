@@ -135,6 +135,9 @@ namespace IronveilMapGroundDetail
 			// The relief's normal, roughness and occlusion have nothing to do with one another, which only BC7 keeps apart.
 			Texture->CompressionSettings = bColour ? TC_Default : TC_BC7;
 			Texture->LODGroup = TEXTUREGROUP_World;
+			// An array is made without mips unless it is told otherwise: every pixel of ground, however far, then read the full
+			// 1024 texels, which was grain all over the land from the air and the most a phone can be made to read (2026-12-25).
+			Texture->MipGenSettings = bColour ? TMGS_Sharpen1 : TMGS_SimpleAverage;
 			Texture->AddressX = TA_Wrap;
 			Texture->AddressY = TA_Wrap;
 			Texture->NeverStream = true;
@@ -338,8 +341,8 @@ float Fine = Slow.b;
 float M3 = 0.48;
 [branch] if (Range < 8000.0) { M3 = lerp(Macro.SampleGrad(MacroSampler, P / 310.0 + 0.19, PX / 310.0, PY / 310.0).r, 0.48, saturate((Range - 3000.0) / 5000.0)); }
 FTiler L;
-// Read ever softer with distance, or the tiles' own pattern shows as a weave from the air.
-float Soft = 1.0 + 7.0 * saturate((Range - 3500.0) / 9000.0);
+// Read a little softer with distance, or the tiles' own pattern shows as a weave from the air.
+float Soft = 1.0 + 1.5 * saturate((Range - 3500.0) / 9000.0);
 L.Start(P, PX * Soft, PY * Soft, Slow.a * 14.0, saturate((4500.0 - Range) / 1500.0));
 
 // Turf: green where it is mown or damp, dry where it stands, mottled at 18 m and 3 m.
@@ -413,6 +416,9 @@ L.C.rgb *= 1.0 + 1.3 * (Fine - 0.48) * Wear.b;
 
 float3 C = L.C.rgb * (0.86 + 0.28 * M64) * (0.92 + 0.16 * M3) * Wear.a;
 C *= lerp(1.0, L.R.w, 0.35 * L.Near);
+// The haze lays its blue over what lies far off, and brown earth or litter under it turned mauve from the air (drop review,
+// 2026-12-25): that much blue is taken out of them beforehand.
+C *= lerp(1.0, float3(1.06, 1.0, 0.72), saturate((Range - 6000.0) / 12000.0) * saturate(max(Wear.r, Wear.b)));
 // Water stands in the hollows of damp ground first.
 float Damp = saturate(More.a * 1.7 - 0.7 * L.C.a);
 C *= lerp(1.0, 0.6, Damp);

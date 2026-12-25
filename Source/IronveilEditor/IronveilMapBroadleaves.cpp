@@ -131,7 +131,7 @@ namespace IronveilMapBroadleaves
 			FVector2f Facing = FVector2f(0.15f, 0.8f);
 			float Roll = 0.6f;
 			float Droop = 0.14f;
-			float Cup = 0.46f;
+			float Cup = 0.56f;
 			/**
 			 * How far the lower crown's branchlets turn to whoever stands beside the tree (0 not at all): level ones are seen
 			 * from under nearly edge-on, every leaf a dark dash in a row of them.
@@ -1601,6 +1601,8 @@ namespace IronveilMapBroadleaves
 			const int32 Index = Mesh.AddVertex(P, Normal, Shaded(Tint, Shade, Card.Wind + 0.14f * Habit.Wind * FMath::Max(Local.Y, 0.f)), Shape.UV(Local));
 			// Along the painting's right, for its normal map.
 			Mesh.SetTangent(Index, Side * Mirror, Mirror);
+			// Which way the leaf lies here, for its fade when the eye sees it edge-on (MakeLeavesMaterial).
+			Mesh.SetData(Index, FIronveilMeshBuilder::PackDirection(LOD < 2 ? Slope : Card.Facing));
 			return Index;
 		};
 		if (LOD >= 2)
@@ -1884,6 +1886,8 @@ namespace IronveilMapBroadleaves
 			Habit.BarkBudget[2] = 220;
 			// Slim as it is, far off its few sprays stood apart as loose yellow scraps, and drawn as large as the other trees' as
 			// single giant leaves.
+			Habit.CardShare[1] = 0.6f;
+			Habit.CardGrow[1] = 1.2f;
 			Habit.CardShare[3] = 0.22f;
 			Habit.CardGrow[3] = 2.2f;
 			Habit.LeafFrom = 255.f;

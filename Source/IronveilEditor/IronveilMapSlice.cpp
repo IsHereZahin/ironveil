@@ -132,10 +132,13 @@ namespace IronveilMapSliceDetail
 	/**
 	 * The country road's corners, west to east, each rounded over RoadBend. Past the hamlet it swings behind the wooded
 	 * hills on both sides and runs on 150 to 200 m out of sight, so nobody in the playable square sees either end of it
-	 * (gate 2, 2026-12-24: from the open land its strip and markings stopped on the skyline).
+	 * (gate 2, 2026-12-24: from the open land its strip and markings stopped on the skyline). From the plane both ends still
+	 * showed, cut off square in open grass (drop review, 2026-12-25): it runs on to 800 m out, each end round a last bend
+	 * inside a wood of its own (Woodland's last two). Its west end lies where the poles, set every 40 m from it, stand in the
+	 * hamlet as they did.
 	 */
-	const FVector2D RoadCorners[] = { { 391.84, 812.19 }, { 455.0, 737.0 }, { 535.0, 693.0 }, { 625.0, 706.0 }, { 745.0, RoadY }, { 875.0, 723.0 }, { 975.0, 758.0 },
-		{ 1065.0, 708.0 }, { 1160.0, 640.0 } };
+	const FVector2D RoadCorners[] = { { -52.42, 943.25 }, { 0.0, 885.0 }, { 100.0, 905.0 }, { 190.0, 858.0 }, { 300.0, 862.0 }, { 391.84, 812.19 }, { 455.0, 737.0 }, { 535.0, 693.0 }, { 625.0, 706.0 }, { 745.0, RoadY }, { 875.0, 723.0 }, { 975.0, 758.0 },
+		{ 1065.0, 708.0 }, { 1160.0, 640.0 }, { 1262.0, 612.0 }, { 1375.0, 640.0 }, { 1490.0, 610.0 }, { 1595.0, 640.0 }, { 1640.0, 590.0 } };
 	constexpr double RoadBend = 45.0;
 
 	/** The country road's line (map y) at X, between its corners (the rounding at each corner is left out). */
@@ -228,6 +231,9 @@ namespace IronveilMapSliceDetail
 		{ { 948.0, 545.0 }, { 985.0, 505.0 }, 16.0, 30.0 },
 		{ { 690.0, 1000.0 }, { 684.0, 1030.0 }, 18.0, 24.0 },
 		{ { 566.0, 985.0 }, { 545.0, 1010.0 }, 18.0, 28.0 },
+		// Where the country road ends, far out: it goes in among the trees and bends, so no view from the air reaches its end.
+		{ { 78.0, 900.0 }, { -58.0, 925.0 }, 34.0, 58.0 },
+		{ { 1512.0, 618.0 }, { 1645.0, 610.0 }, 34.0, 58.0 },
 	};
 
 	/** An opening cut into the woods: a strip from A to B, kept clear Half metres to either side. */
@@ -932,12 +938,25 @@ namespace IronveilMapSliceDetail
 		return Forest * FMath::SmoothStep(284.0, 304.0, Out) * FMath::SmoothStep(9.0, 14.0, RoadDistance(P, 14.0));
 	}
 
-	/** The terrain's extra data (FFlatGround::Data): the grass's roughness, and the far woods' canopy under their cards. */
+	/**
+	 * The terrain's extra data (FFlatGround::Data): the grass's roughness, and the far woods' canopy under their cards, with
+	 * the shade they would throw beside them away from the sun, for they cast none.
+	 */
 	FVector2D GroundData(const FVector2D& P)
 	{
+		constexpr double TreeHeight = 11.0;
+		constexpr double ShadeShare = 0.62;
 		const double Out = FVector2D::Distance(P, IronveilMapSlice::Center);
 		const FFarField Far = FarFieldAt(P);
-		return FVector2D(FMath::Lerp(Rough(P), Far.Grown, Far.Share), FarForest(P) * FMath::SmoothStep(300.0, 360.0, Out));
+		double Forest = 0.0;
+		if (Out > 300.0)
+		{
+			// World X is map north, world Y map east.
+			const FVector Sun = IronveilMapArt::SunRotation.Vector();
+			const FVector2D Falls = FVector2D(Sun.Y, Sun.X) * (TreeHeight / FMath::Max(-Sun.Z, 0.1));
+			Forest = FMath::Max(FarForest(P), ShadeShare * FMath::Max(FarForest(P - Falls * 0.5), FarForest(P - Falls))) * FMath::SmoothStep(300.0, 360.0, Out);
+		}
+		return FVector2D(FMath::Lerp(Rough(P), Far.Grown, Far.Share), Forest);
 	}
 
 	/**
@@ -1438,7 +1457,7 @@ namespace IronveilMapSliceDetail
 			{ 3200.0, 260.0, 150.0, 430.0, 900.0, 2.2f, 91 } };
 		constexpr int32 Sectors = 8;
 		constexpr int32 StepsPerSector = 24;
-		constexpr int32 Rows = 6;
+		constexpr int32 Rows = 11;
 		const FVector Origin = FVector(FIronveilMapGeography::ToWorld2D(IronveilMapSlice::Center), 0.0);
 		FRandomStream Random(2053);
 		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Ranges); ++Index)
@@ -1461,11 +1480,14 @@ namespace IronveilMapSliceDetail
 				const double Up = HeightAt(Angle) * (Down < 0.0 ? 1.0 + Down : FMath::Lerp(1.0 - Down, FMath::Square(1.0 - Down), 0.45)) - 12.0;
 				return FVector3f(FMath::Cos(Angle) * Out * 100.0, FMath::Sin(Angle) * Out * 100.0, Up * 100.0);
 			};
-			// How far the wood is cleared, 0 to 1, its lower fields not quite the ones above them: about a quarter of the slope
-			// and never far along at a time, or in the haze it is one bare smooth slope that looks like snow.
-			auto Cleared = [&Round](double Angle, double Down)
+			// The same round the compass and down the slope at once: seen from the plane, a colour that only changed along the
+			// ridge ran down it in stripes.
+			auto Patches = [&Round](double Angle, double Down, double Bumps, int32 Seed) { return Round(Angle, Bumps - 4.5 * Down, Seed); };
+			// How far the wood is cleared, 0 to 1: about a quarter of the slope and never far along at a time, or in the haze it
+			// is one bare smooth slope that looks like snow.
+			auto Cleared = [&Round, &Patches](double Angle, double Down)
 			{
-				return FMath::SmoothStep(0.6, 0.67, 0.55 * Round(Angle, 15.0, 14) + 0.45 * Round(Angle, 26.0, 15 + FMath::Clamp(FMath::FloorToInt32(3.0 * Down), 0, 3)));
+				return FMath::SmoothStep(0.6, 0.67, 0.55 * Round(Angle, 15.0, 14) + 0.45 * Patches(Angle, Down, 26.0, 15));
 			};
 			for (int32 Sector = 0; Sector < Sectors; ++Sector)
 			{
@@ -1483,9 +1505,10 @@ namespace IronveilMapSliceDetail
 						const FVector3f Fall = PointAt(Angle, Down + 0.05) - PointAt(Angle, Down - 0.05);
 						FVector3f Normal = FVector3f::CrossProduct(Along, Fall).GetSafeNormal();
 						Normal = Normal.Z < 0.f ? -Normal : Normal;
-						const double Autumn = FMath::SmoothStep(0.52, 0.66, Round(Angle, 30.0, 5 + Row));
-						const FLinearColor Wood = FMath::Lerp(FLinearColor(0.01f, 0.016f, 0.01f), FLinearColor(0.045f, 0.024f, 0.012f), static_cast<float>(0.55 * Autumn));
-						const FLinearColor Pasture = FMath::Lerp(FLinearColor(0.03f, 0.037f, 0.014f), FLinearColor(0.062f, 0.05f, 0.026f), static_cast<float>(FMath::SmoothStep(0.45, 0.55, Round(Angle, 26.0, 20 + Row))));
+						// Dark, as wooded land is: the plane looks down on the ground between the stands.
+						const double Autumn = FMath::SmoothStep(0.52, 0.66, Patches(Angle, Down, 30.0, 5));
+						const FLinearColor Wood = FMath::Lerp(FLinearColor(0.002f, 0.004f, 0.002f), FLinearColor(0.012f, 0.006f, 0.003f), static_cast<float>(0.55 * Autumn));
+						const FLinearColor Pasture = FMath::Lerp(FLinearColor(0.009f, 0.013f, 0.004f), FLinearColor(0.022f, 0.018f, 0.008f), static_cast<float>(FMath::SmoothStep(0.45, 0.55, Patches(Angle, Down, 26.0, 20))));
 						Grid.Add(Mesh.AddVertex(PointAt(Angle, Down), Normal, FMath::Lerp(Wood, Pasture, static_cast<float>(Cleared(Angle, Down)))));
 					}
 				}
@@ -1556,6 +1579,8 @@ namespace IronveilMapSliceDetail
 		constexpr double Inner = 285.0;
 		constexpr double Singles = 430.0;
 		constexpr double Outer = 940.0;
+		// They cast no shadow and none falls on them: their feet are painted dark instead (drop review, 2026-12-25: flat cut-outs).
+		constexpr float FootShade = 0.4f;
 		TArray<FIronveilMeshBuilder> Meshes;
 		Meshes.SetNum(Sectors);
 		TArray<FVector> Origins;
@@ -1597,16 +1622,16 @@ namespace IronveilMapSliceDetail
 				{
 					const IronveilMapTreeCards::FCell& Picture = Far.Broadleaves[Random.RandRange(0, Far.Broadleaves.Num() - 1)];
 					const float Scale = Random.FRandRange(0.9f, 1.25f);
-					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw, Scale, bMirror, Tint);
-					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw + UE_HALF_PI, Scale, !bMirror, Tint);
+					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw, Scale, bMirror, Tint, 0.f, 1.f, FootShade);
+					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw + UE_HALF_PI, Scale, !bMirror, Tint, 0.f, 1.f, FootShade);
 				}
 				else
 				{
 					const auto& Picture = Far.Conifers[Random.RandRange(0, Far.Conifers.Num() - 1)];
 					const float Scale = Random.FRandRange(0.85f, 1.25f);
 					const float Wide = Breadths.FRandRange(0.82f, 1.3f);
-					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture.Key, Foot, Yaw, Scale, bMirror, Tint, 0.f, Wide);
-					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture.Value, Foot, Yaw + UE_HALF_PI, Scale, bMirror, Tint, 0.f, Wide);
+					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture.Key, Foot, Yaw, Scale, bMirror, Tint, 0.f, Wide, FootShade);
+					IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture.Value, Foot, Yaw + UE_HALF_PI, Scale, bMirror, Tint, 0.f, Wide, FootShade);
 				}
 				++Trees;
 			}
@@ -1634,7 +1659,7 @@ namespace IronveilMapSliceDetail
 				const float Light = Random.FRandRange(0.8f, 1.f);
 				const bool bAutumn = Random.FRand() < 0.5 * Leafy(At);
 				IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Far.Stands[(bAutumn ? 2 : 0) + Random.RandRange(0, 1)], Foot, Yaw + Random.FRandRange(-0.15f, 0.15f), Random.FRandRange(0.9f, 1.25f),
-					Random.FRand() < 0.5f, FLinearColor(Light, Light, Light), Climb);
+					Random.FRand() < 0.5f, FLinearColor(Light, Light, Light), Climb, 1.f, FootShade);
 				++Stands;
 			}
 		}
@@ -1666,8 +1691,8 @@ namespace IronveilMapSliceDetail
 				const float Yaw = Hedging.FRandRange(0.f, UE_PI);
 				const bool bMirror = Hedging.FRand() < 0.5f;
 				const float Wide = bTree ? 1.f : 2.2f;
-				IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw, Scale, bMirror, Tint, 0.f, Wide);
-				IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw + UE_HALF_PI, Scale, !bMirror, Tint, 0.f, Wide);
+				IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw, Scale, bMirror, Tint, 0.f, Wide, FootShade);
+				IronveilMapTreeCards::AddCard(Meshes[Sector], 0, Picture, Foot, Yaw + UE_HALF_PI, Scale, !bMirror, Tint, 0.f, Wide, FootShade);
 				++Hedges;
 			}
 		}
@@ -1690,51 +1715,181 @@ namespace IronveilMapSliceDetail
 		BackHills(Kit, Far);
 	}
 
+	/** Where a pylon's three pairs of arms end, in heights of the pylon out from its middle and up from its foot. */
+	constexpr int32 PylonArms = 3;
+	FVector2f PylonArm(int32 Arm)
+	{
+		return Arm == 0 ? FVector2f(0.165f, 0.68f) : Arm == 1 ? FVector2f(0.21f, 0.79f) : FVector2f(0.145f, 0.9f);
+	}
+	/** How far below an arm's end its cable hangs. */
+	constexpr float PylonInsulator = 0.035f;
+	/** Half a pylon's width, and the mast's, at Y of its height. */
+	float PylonHalf(float Y)
+	{
+		return Y < 0.58f ? FMath::Lerp(0.085f, 0.027f, Y / 0.58f) : FMath::Lerp(0.027f, 0.f, FMath::Max(Y - 0.94f, 0.f) / 0.06f) * FMath::Lerp(1.f, 0.52f, FMath::Min((Y - 0.58f) / 0.36f, 1.f));
+	}
+	float MastHalf(float Y)
+	{
+		return FMath::Lerp(0.062f, 0.019f, FMath::Min(Y / 0.66f, 1.f));
+	}
+
+	/**
+	 * A tower of steel bars on the horizon, in heights of itself: X to its right, Y the way it fronts, Z up. Its bars are
+	 * in the poles' wire material (M_BD_Wire), solid and never thinner than a pixel. As a see-through picture on four cards
+	 * the lattice broke up into specks whenever the camera moved (seen beside the cables, 2026-12-25).
+	 */
+	struct FSteelTower
+	{
+		FIronveilMeshBuilder& Mesh;
+		FVector3f Foot;
+		FVector3f Right;
+		FVector3f Front;
+		float Tall;
+
+		FVector3f At(const FVector3f& Place) const { return Foot + (Right * Place.X + Front * Place.Y + FVector3f::UpVector * Place.Z) * Tall; }
+
+		/** Width: across the bar, in heights. Bare 0: painted red. Closed: its ends are seen. */
+		void Bar(const FVector3f& From, const FVector3f& To, float Width, float Bare = 1.f, bool bClosed = false) const
+		{
+			IronveilMapBarriers::AddThinBar(Mesh, At(From), At(To), Width * Tall * 0.58f, Bare, bClosed);
+		}
+
+		/** One of its four corners, in turn round it, Half out. */
+		static FVector3f Corner(int32 Index, float Half, float Z)
+		{
+			const int32 Turn = Index % 4;
+			return FVector3f(Turn == 0 || Turn == 3 ? -Half : Half, Turn < 2 ? Half : -Half, Z);
+		}
+
+		/** The braces of its four sides between two levels: crossed, or one, leaning the other way on the next side. */
+		void Braces(TFunctionRef<float(float)> Half, float Low, float High, int32 Level, bool bCrossed, float Width, float Bare = 1.f) const
+		{
+			for (int32 Face = 0; Face < 4; ++Face)
+			{
+				const bool bTurn = (Level + Face) % 2 == 0;
+				Bar(Corner(bTurn ? Face : Face + 1, Half(Low), Low), Corner(bTurn ? Face + 1 : Face, Half(High), High), Width, Bare);
+				if (bCrossed)
+				{
+					Bar(Corner(bTurn ? Face + 1 : Face, Half(Low), Low), Corner(bTurn ? Face : Face + 1, Half(High), High), Width, Bare);
+					Bar(Corner(Face, Half(High), High), Corner(Face + 1, Half(High), High), Width, Bare);
+				}
+			}
+		}
+	};
+
+	/** Weathered nearly black, its bars twice their true width: at 300 to 500 m in the valley's haze true ones were hairlines. */
+	void Pylon(const FSteelTower& Tower, bool bNear)
+	{
+		constexpr float Brace = 0.0046f;
+		const float Legs[] = { 0.f, 0.58f, 0.94f, 1.f };
+		const float LegWidths[] = { 0.009f, 0.008f, 0.0065f };
+		for (int32 Leg = 0; Leg < 12; ++Leg)
+		{
+			const int32 Part = Leg / 4;
+			Tower.Bar(FSteelTower::Corner(Leg, PylonHalf(Legs[Part]), Legs[Part]), FSteelTower::Corner(Leg, PylonHalf(Legs[Part + 1]), Legs[Part + 1]), LegWidths[Part]);
+		}
+		// Far off, or up where it is narrow, crossed braces would fill it in: one to a side leaves the sky between them.
+		const float NearLevels[] = { 0.f, 0.15f, 0.28f, 0.39f, 0.48f, 0.55f, 0.61f, 0.67f, 0.73f, 0.79f, 0.85f, 0.9f, 0.94f };
+		const float FarLevels[] = { 0.f, 0.2f, 0.37f, 0.5f, 0.6f, 0.7f, 0.82f, 0.94f };
+		const TConstArrayView<float> Levels = bNear ? MakeConstArrayView(NearLevels) : MakeConstArrayView(FarLevels);
+		for (int32 Level = 0; Level + 1 < Levels.Num(); ++Level)
+		{
+			Tower.Braces(PylonHalf, Levels[Level], Levels[Level + 1], Level, bNear && Levels[Level] < 0.5f, Brace);
+		}
+		for (int32 Arm = 0; Arm < PylonArms; ++Arm)
+		{
+			for (const float Side : { -1.f, 1.f })
+			{
+				const FVector2f End = PylonArm(Arm);
+				const FVector3f Tip(Side * End.X, 0.f, End.Y);
+				const float Half = PylonHalf(End.Y);
+				auto Root = [&](float Deep, float Rise) { return FVector3f(Side * Half, Deep, End.Y + Rise); };
+				for (const float Deep : { -Half, Half })
+				{
+					if (bNear || Deep > 0.f)
+					{
+						Tower.Bar(Root(bNear ? Deep : 0.f, -0.012f), Tip, 0.0062f);
+						Tower.Bar(Root(bNear ? Deep : 0.f, 0.034f), Tip, 0.0054f);
+					}
+				}
+				for (const float Along : { 0.3f, 0.6f })
+				{
+					if (bNear)
+					{
+						Tower.Bar(FMath::Lerp(Root(0.f, -0.012f), Tip, Along), FMath::Lerp(Root(0.f, 0.034f), Tip, Along), 0.0036f);
+					}
+				}
+				// The strings of insulators the cables hang from.
+				Tower.Bar(Tip, Tip - FVector3f(0.f, 0.f, PylonInsulator), 0.0055f);
+			}
+		}
+	}
+
+	/** A radio mast with three railed platforms, dishes on their rails and aerials over them; its head in the airmen's bands. */
+	void RadioMast(const FSteelTower& Tower)
+	{
+		/** How far out from its middle the platforms reach. */
+		constexpr float Deck = 0.04f;
+		auto Bare = [](float Z) { return Z > 0.66f && FMath::FloorToInt32((Z - 0.66f) / 0.11f) % 2 == 0 ? 0.f : 1.f; };
+		const float Legs[] = { 0.f, 0.66f, 0.77f, 0.88f };
+		for (int32 Leg = 0; Leg < 12; ++Leg)
+		{
+			const float Low = Legs[Leg / 4];
+			const float High = Legs[Leg / 4 + 1];
+			Tower.Bar(FSteelTower::Corner(Leg, MastHalf(Low), Low), FSteelTower::Corner(Leg, MastHalf(High), High), Low < 0.5f ? 0.0085f : 0.0075f, Bare(0.5f * (Low + High)));
+		}
+		const float Joints[] = { 0.f, 0.115f, 0.215f, 0.3f, 0.375f, 0.44f, 0.5f, 0.555f, 0.608f, 0.66f, 0.715f, 0.77f, 0.825f, 0.88f };
+		for (int32 Joint = 0; Joint + 1 < UE_ARRAY_COUNT(Joints); ++Joint)
+		{
+			Tower.Braces(MastHalf, Joints[Joint], Joints[Joint + 1], Joint, Joint < 5, 0.0042f, Bare(0.5f * (Joints[Joint] + Joints[Joint + 1])));
+		}
+		constexpr float Rail = 0.015f;
+		for (const float Floor : { 0.66f, 0.77f, 0.88f })
+		{
+			for (int32 Corner = 0; Corner < 4; ++Corner)
+			{
+				const FVector3f Rim = FSteelTower::Corner(Corner, Deck, Floor);
+				const FVector3f Next = FSteelTower::Corner(Corner + 1, Deck, Floor);
+				const FVector3f Up(0.f, 0.f, Rail);
+				Tower.Bar(Rim, Next, 0.007f);
+				Tower.Bar(Rim + Up, Next + Up, 0.003f);
+				Tower.Bar(Rim, Rim + Up, 0.0035f);
+				Tower.Bar(FSteelTower::Corner(Corner, MastHalf(Floor), Floor - 0.022f), Rim, 0.004f);
+			}
+		}
+		for (const FVector4f& Dish : { FVector4f(0.03f, Deck, 0.8f, 0.022f), FVector4f(-0.034f, -Deck, 0.69f, 0.026f), FVector4f(Deck, 0.012f, 0.695f, 0.018f), FVector4f(-Deck, -0.022f, 0.905f, 0.016f) })
+		{
+			const FVector3f Middle(Dish.X, Dish.Y, Dish.Z);
+			Tower.Bar(Middle - FVector3f(0.f, 0.f, Dish.W * 0.4f), Middle + FVector3f(0.f, 0.f, Dish.W * 0.4f), Dish.W * 0.8f, 1.f, true);
+		}
+		Tower.Bar(FVector3f(0.f, 0.f, 0.88f), FVector3f(0.f, 0.f, 0.96f), 0.008f, 0.f);
+		Tower.Bar(FVector3f(0.f, 0.f, 0.96f), FVector3f::UpVector, 0.0045f, 0.f);
+		Tower.Bar(FVector3f(0.03f, 0.f, 0.88f), FVector3f(0.03f, 0.f, 0.945f), 0.0035f);
+	}
+
 	/**
 	 * What people have set on the horizon (gate 1, 2026-12-23: past the water tower nothing did): a line of pylons that
 	 * comes over the road and the pasture west of the hamlet, its nearest 280 m off, and a radio mast on the high ground
-	 * north-east of it. Half a kilometre off and on one flat card each they were hairlines in the haze (gate 2): now each
-	 * is four leaning faces, so it turns as it is passed. The cables are ribbons hung between the pylons' arms. Two draw
-	 * calls, no collision, no shadow.
+	 * north-east of it. The cables hang between the pylons' arms, round and in the poles' wire material: as blended ribbons
+	 * thinner than a pixel they broke into dashes that came and went with every step (the owner's phone, 2026-12-25).
+	 * Three draw calls, no collision, no shadow.
 	 */
 	void Skyline(FIronveilMapKit& Kit)
 	{
-		using IronveilMapArt::SkylineArm;
-		using IronveilMapArt::SkylineMastHalf;
-		using IronveilMapArt::SkylinePylonHalf;
 		const FVector2D Center = IronveilMapSlice::Center;
 		const FVector Origin = OnGround(Kit, Center);
+		UMaterialInterface* const Steel = Kit.Art.Mesh(EMapMesh::PowerWire)->GetMaterial(0);
 		// A map direction in the world: world X is map north, world Y map east.
 		auto ToWorld = [](const FVector2D& Way) { return FVector3f(static_cast<float>(Way.Y), static_cast<float>(Way.X), 0.f); };
-		// A tower Tall high (cm) on the ground at At, its front square to the map direction Front: the picture from FirstU on
-		// each of its four faces, which stand Half (of its height, at each of Levels) out from its middle. The front and back
-		// show Reach of the picture either side of its middle, the two sides SideReach past the tower's own legs.
-		auto Tower = [&](FIronveilMeshBuilder& Mesh, const FVector2D& At, float Tall, const FVector2D& Front, float FirstU, TFunctionRef<float(float)> Half, TConstArrayView<float> Levels, float Reach, float SideReach)
+		// Tall high (cm) on the ground at At, its front square to the map direction Front.
+		auto Tower = [&](FIronveilMeshBuilder& Mesh, const FVector2D& At, float Tall, const FVector2D& Front)
 		{
-			const FVector3f Foot(OnGround(Kit, At, -100.f) - Origin);
-			for (int32 Face = 0; Face < 4; ++Face)
-			{
-				const FVector3f Out = ToWorld(Turned(Front, 90.0 * Face));
-				const FVector3f Right = FVector3f::CrossProduct(Out, FVector3f::UpVector);
-				const FVector3f Normal = (Out + FVector3f::UpVector).GetSafeNormal();
-				int32 Left = INDEX_NONE;
-				for (const float Level : Levels)
-				{
-					const float Wide = Face % 2 == 0 ? Reach : Half(Level) + SideReach;
-					const FVector3f Middle = Foot + (Out * Half(Level) + FVector3f::UpVector * Level) * Tall;
-					const int32 Next = Mesh.AddVertex(Middle - Right * (Wide * Tall), Normal, FLinearColor::White, FVector2f(FirstU + 0.25f - Wide, 1.f - Level));
-					Mesh.AddVertex(Middle + Right * (Wide * Tall), Normal, FLinearColor::White, FVector2f(FirstU + 0.25f + Wide, 1.f - Level));
-					if (Left != INDEX_NONE)
-					{
-						Mesh.AddQuad(0, Left, Left + 1, Next + 1, Next, Out);
-					}
-					Left = Next;
-				}
-			}
+			const FVector3f Out = ToWorld(Front);
+			return FSteelTower{ Mesh, FVector3f(OnGround(Kit, At, -100.f) - Origin), FVector3f::CrossProduct(Out, FVector3f::UpVector), Out, Tall };
 		};
 		auto Save = [&](const TCHAR* Name, FIronveilMeshBuilder& Mesh)
 		{
-			if (UStaticMesh* const Saved = IronveilMeshAssets::SaveStaticMesh(FString(SliceArt) / TEXT("FarTrees") / Name, { &Mesh }, { 1.f }, { Kit.Art.Skyline }, EIronveilMeshCollision::None))
+			if (UStaticMesh* const Saved = IronveilMeshAssets::SaveStaticMesh(FString(SliceArt) / TEXT("FarTrees") / Name, { &Mesh }, { 1.f }, { Steel }, EIronveilMeshCollision::None))
 			{
 				Kit.Clump(Saved, FTransform(Origin), EMapCull::Never, false);
 			}
@@ -1742,18 +1897,21 @@ namespace IronveilMapSliceDetail
 
 		constexpr int32 Pylons = 7;
 		constexpr float PylonTall = 5200.f;
+		/** Past this (metres from the hamlet) a pylon has fewer braces. */
+		constexpr double PylonNear = 480.0;
 		const FVector2D First = Center + FVector2D(-520.0, -560.0);
 		const FVector2D Last = Center + FVector2D(-30.0, 700.0);
 		const FVector2D Way = (Last - First).GetSafeNormal();
 		FIronveilMeshBuilder Line;
 		TArray<TArray<FVector3f>> Hung;
 		double Nearest = UE_BIG_NUMBER;
-		for (int32 Pylon = 0; Pylon < Pylons; ++Pylon)
+		for (int32 Index = 0; Index < Pylons; ++Index)
 		{
 			// Set out where the ground allows, not to the metre.
-			const FVector2D At = FMath::Lerp(First, Last, (Pylon + 0.14 * FMath::Sin(Pylon * 2.4)) / (Pylons - 1));
+			const FVector2D At = FMath::Lerp(First, Last, (Index + 0.14 * FMath::Sin(Index * 2.4)) / (Pylons - 1));
 			const FVector2D Inward = (Center - At).GetSafeNormal();
-			Nearest = FMath::Min(Nearest, FVector2D::Distance(At, Center));
+			const double Away = FVector2D::Distance(At, Center);
+			Nearest = FMath::Min(Nearest, Away);
 			// Its arms square to the line, but where that sets them end on to the hamlet turned until they show: without them it
 			// is no pylon to look at.
 			FVector2D Front = FVector2D::DotProduct(Way, Inward) < 0.0 ? -Way : Way;
@@ -1762,28 +1920,24 @@ namespace IronveilMapSliceDetail
 			{
 				Front = (Front + Inward * 0.12).GetSafeNormal();
 			}
-			Tower(Line, At, PylonTall, Front, 0.f, [](float Y) { return Y < 0.95f ? SkylinePylonHalf(Y) : 0.f; }, { 0.f, 0.58f, 0.94f, 1.f }, 0.225f, 0.006f);
-			const FVector3f Foot(OnGround(Kit, At, -100.f) - Origin);
-			// Its right as Tower lays the picture, turned to run the same way along the whole line, or the cables would cross.
-			FVector3f Right = FVector3f::CrossProduct(ToWorld(Front), FVector3f::UpVector);
-			if (FVector3f::DotProduct(Right, ToWorld(FVector2D(Way.Y, -Way.X))) < 0.f)
-			{
-				Right = -Right;
-			}
+			const FSteelTower Steelwork = Tower(Line, At, PylonTall, Front);
+			Pylon(Steelwork, Away < PylonNear);
+			// Its right turned to run the same way along the whole line, or the cables would cross.
+			const float Same = FVector3f::DotProduct(Steelwork.Right, ToWorld(FVector2D(Way.Y, -Way.X))) < 0.f ? -1.f : 1.f;
 			TArray<FVector3f>& Ends = Hung.AddDefaulted_GetRef();
-			for (int32 Arm = 0; Arm < IronveilMapArt::SkylineArms; ++Arm)
+			for (int32 Arm = 0; Arm < PylonArms; ++Arm)
 			{
-				for (const float Side : { -1.f, 1.f })
+				for (const float Side : { -Same, Same })
 				{
-					Ends.Add(Foot + Right * (Side * SkylineArm(Arm).X * PylonTall) + FVector3f::UpVector * ((SkylineArm(Arm).Y - IronveilMapArt::SkylineInsulator) * PylonTall));
+					Ends.Add(Steelwork.At(FVector3f(Side * PylonArm(Arm).X, 0.f, PylonArm(Arm).Y - PylonInsulator)));
 				}
 			}
-			Ends.Add(Foot + FVector3f::UpVector * PylonTall);
+			Ends.Add(Steelwork.At(FVector3f::UpVector));
 		}
 		constexpr int32 Pieces = 10;
-		constexpr float CableHalf = 13.f;
-		// Inside the picture's solid patch.
-		const FVector2f CableUV(0.01f, 0.02f);
+		constexpr int32 CableSides = 6;
+		constexpr float CableRadius = 8.f;
+		FIronveilMeshBuilder Cables;
 		for (int32 Span = 0; Span + 1 < Pylons; ++Span)
 		{
 			for (int32 Cable = 0; Cable < Hung[Span].Num(); ++Cable)
@@ -1791,23 +1945,28 @@ namespace IronveilMapSliceDetail
 				const FVector3f A = Hung[Span][Cable];
 				const FVector3f B = Hung[Span + 1][Cable];
 				const float Sag = FVector3f::Distance(A, B) * (Cable + 1 == Hung[Span].Num() ? 0.02f : 0.032f);
-				int32 Low = INDEX_NONE;
-				int32 High = INDEX_NONE;
+				const FVector3f Across = FVector3f::CrossProduct(B - A, FVector3f::UpVector).GetSafeNormal();
+				TArray<int32> Behind;
 				for (int32 Piece = 0; Piece <= Pieces; ++Piece)
 				{
 					const float T = static_cast<float>(Piece) / Pieces;
-					const FVector3f P = FMath::Lerp(A, B, T) - FVector3f::UpVector * (Sag * 4.f * T * (1.f - T));
-					const int32 NextLow = Line.AddVertex(P - FVector3f::UpVector * CableHalf, FVector3f::UpVector, FLinearColor::White, CableUV);
-					const int32 NextHigh = Line.AddVertex(P + FVector3f::UpVector * CableHalf, FVector3f::UpVector, FLinearColor::White, CableUV);
-					if (Piece > 0)
+					const FVector3f Middle = FMath::Lerp(A, B, T) - FVector3f::UpVector * (Sag * 4.f * T * (1.f - T));
+					auto OutAt = [&](float Side) { return Across * FMath::Cos(2.f * PI * Side / CableSides) + FVector3f::UpVector * FMath::Sin(2.f * PI * Side / CableSides); };
+					TArray<int32> Ring;
+					for (int32 Side = 0; Side < CableSides; ++Side)
 					{
-						Line.AddQuad(0, Low, NextLow, NextHigh, High, -FVector3f(P.X, P.Y, 0.f));
+						Ring.Add(Cables.AddVertex(Middle + OutAt(Side) * CableRadius, OutAt(Side), FLinearColor::White, FVector2f(CableRadius, 0.f)));
 					}
-					Low = NextLow;
-					High = NextHigh;
+					for (int32 Side = 0; Side < CableSides && Piece > 0; ++Side)
+					{
+						const int32 Next = (Side + 1) % CableSides;
+						Cables.AddQuad(0, Behind[Side], Behind[Next], Ring[Next], Ring[Side], OutAt(Side + 0.5f));
+					}
+					Behind = MoveTemp(Ring);
 				}
 			}
 		}
+		Save(TEXT("SM_SL_PylonCables"), Cables);
 		Save(TEXT("SM_SL_Pylons"), Line);
 
 		// The highest ground between north-east and east of the hamlet, over the wood, where the road looks along to it.
@@ -1827,8 +1986,7 @@ namespace IronveilMapSliceDetail
 			}
 		}
 		FIronveilMeshBuilder Mast;
-		// Past its top platform only the pole goes on; the sides reach as far as the platforms do.
-		Tower(Mast, Summit, 7600.f, (Center - Summit).GetSafeNormal(), 0.5f, [](float Y) { return Y > 0.9f ? 0.003f : SkylineMastHalf(Y); }, { 0.f, 0.66f, 0.9f, 0.901f, 1.f }, 0.07f, 0.03f);
+		RadioMast(Tower(Mast, Summit, 7600.f, (Center - Summit).GetSafeNormal()));
 		Save(TEXT("SM_SL_Mast"), Mast);
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: %d pylons west of it, the nearest %.0f m off, a mast at %.0f, %.0f, %.0f m off on ground %.0f m high."), Pylons, Nearest, Summit.X, Summit.Y,
 			FVector2D::Distance(Summit, Center), Highest / 100.0);

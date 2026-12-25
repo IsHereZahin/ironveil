@@ -82,6 +82,8 @@ namespace IronveilMapTreeCards
 	 * Adds a tree's picture as an upright card through Foot at Yaw, cut to the tree's outline in two pieces, drawn at
 	 * Scale. bMirror swaps its left and right. Tint is over the picture's colour (linear). Climb: how far the ground rises
 	 * along the card's right, a share of the way, so a long stand keeps to a slope. Wide: how much broader than its picture.
+	 * Shade: how much darker its foot is than its top, for a tree that nothing casts a shadow on.
 	 */
-	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb = 0.f, float Wide = 1.f);
+	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb = 0.f, float Wide = 1.f,
+		float Shade = 0.f);
 }

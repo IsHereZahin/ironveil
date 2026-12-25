@@ -687,17 +687,18 @@ namespace IronveilMapTreeCards
 		// (the engine turns the whole normal over on a back face, so the first two are turned here to stay).
 		const FPin Bump = Graph.Texture(NormalAtlas, UV, true);
 		Graph.Output(Graph.Append(Graph.Mul(Graph.Mask({ Bump.Expression, 0 }, true, true), Graph.TwoSidedSign()), Graph.Mask({ Bump.Expression, 0 }, false, false, true)), MP_Normal);
-		// A card near edge-on fades out: the others crossing it show the tree. Its shadow stays whole.
+		// A card near edge-on fades out: the others crossing it show the tree. Only when it is a tenth of its width: gone at
+		// a quarter, a tree seen from a car or on the run changed its outline at a stroke. Its shadow stays whole.
 		const FPin FromCamera = Graph.CameraRelativePosition();
-		const FPin EdgeOn = Graph.Custom(TEXT("return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, normalize(Ray))) - 0.2) * 5.0);"),
-			{ { TEXT("Facing"), Graph.FaceNormal(FromCamera) }, { TEXT("Ray"), FromCamera } }, 1);
+		const FPin EdgeOn = Graph.Custom(TEXT("return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, normalize(Ray))) - 0.04) * 6.0);"),
+			{ { TEXT("Facing"), Graph.FaceNormal() }, { TEXT("Ray"), FromCamera } }, 1);
 		Graph.Output(Graph.Mul({ Picture.Expression, 4 }, EdgeOn), MP_OpacityMask);
 		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.f), MP_Specular);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
-	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb, float Wide)
+	void AddCard(FIronveilMeshBuilder& Mesh, int32 Section, const FCell& Cell, const FVector3f& Foot, float Yaw, float Scale, bool bMirror, const FLinearColor& Tint, float Climb, float Wide, float Shade)
 	{
 		const FVector3f Right(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.f);
 		const FVector3f Facing(-Right.Y, Right.X, 0.f);
@@ -709,13 +710,14 @@ namespace IronveilMapTreeCards
 		for (int32 Row = 0; Row < 3; ++Row)
 		{
 			const float Height = Detail::RowHeights[Row];
+			const FLinearColor Lit = Tint * (1.f - Shade * (1.f - Height));
 			for (int32 Edge = 0; Edge < 2; ++Edge)
 			{
 				// A little outside the outline, for the finest needles it left out.
 				const float Across = (Edge == 0 ? -1.f : 1.f) * FMath::Min(Cell.Reach[Row][Edge] * 1.03f + 3.f, Cell.HalfWidth);
 				const FVector2f UV(Cell.UV.Min.X + Size.X * (Across / Cell.HalfWidth * 0.5f + 0.5f), Cell.UV.Max.Y - Size.Y * Height);
 				const FVector3f At = Foot + Along * (Across * Scale * Wide) + Facing * ((bMirror ? -1.f : 1.f) * Cell.Forward[Row] * Scale * Wide) + FVector3f(0.f, 0.f, FMath::Lerp(Cell.Foot, Cell.Top, Height) * Scale + Climb * FVector3f::DotProduct(Along, Right) * Across * Scale * Wide);
-				Rows[Row][Edge] = Mesh.AddVertex(At, Facing, FLinearColor(Tint.R, Tint.G, Tint.B, 0.f), UV);
+				Rows[Row][Edge] = Mesh.AddVertex(At, Facing, FLinearColor(Lit.R, Lit.G, Lit.B, 0.f), UV);
 				Mesh.SetTangent(Rows[Row][Edge], Along, BinormalSign);
 			}
 		}

@@ -466,6 +466,12 @@ enum class EMapMesh : uint8
 	PineSapling,
 	/** Dead trunks beside Snag and Snag2: a tall one, leaning. */
 	Snag3,
+	/**
+	 * Steel too thin to be seen whole from a street away, never drawn narrower than a pixel (IronveilMapBarriers): the water
+	 * tower's bracing, rails and ladder, its origin on the ground between its legs, and a roof's aerial on its mast.
+	 */
+	TowerSteel,
+	RoofAerial,
 	Count
 };
 
@@ -527,8 +533,6 @@ namespace IronveilMapArt
 		UStaticMesh* FarHills = nullptr;
 		/** M_BD_ChainLink: galvanised wire in a diamond mesh, blended and two-sided, along a mesh's UVs. */
 		UMaterialInterface* ChainLink = nullptr;
-		/** M_BD_Skyline: one face of a power pylon (U 0 to 0.5) and of a radio mast (0.5 to 1), for the far skyline's towers. */
-		UMaterialInterface* Skyline = nullptr;
 
 		UMaterialInterface* Surface(EMapSurface Look) const { return Surfaces[static_cast<int32>(Look)]; }
 		UStaticMesh* Mesh(EMapMesh Kind) const { return Meshes[static_cast<int32>(Kind)]; }
@@ -540,19 +544,6 @@ namespace IronveilMapArt
 	 */
 	extern FString ArtRoot;
 	extern const TCHAR* const SliceArtRoot;
-
-	/**
-	 * Where the pictured pylon's (FLibrary::Skyline) three pairs of arms end, in heights of the pylon out from its middle
-	 * and up from its foot, and how far below an arm's end its cable hangs.
-	 */
-	inline constexpr int32 SkylineArms = 3;
-	inline FVector2f SkylineArm(int32 Arm) { return Arm == 0 ? FVector2f(0.165f, 0.68f) : Arm == 1 ? FVector2f(0.21f, 0.79f) : FVector2f(0.145f, 0.9f); }
-	inline constexpr float SkylineInsulator = 0.035f;
-	/** Half the pictured pylon's width, and the mast's, at Y of its height; the towers' four faces lean in by it. */
-	inline float SkylinePylonHalf(float Y) { return Y < 0.58f ? FMath::Lerp(0.085f, 0.027f, Y / 0.58f) : FMath::Lerp(0.027f, 0.014f, FMath::Min((Y - 0.58f) / 0.36f, 1.f)); }
-	inline float SkylineMastHalf(float Y) { return FMath::Lerp(0.062f, 0.019f, FMath::Min(Y / 0.66f, 1.f)); }
-	/** How far out from the mast's middle its platforms reach. */
-	inline constexpr float SkylineMastDeck = 0.04f;
 
 	/**
 	 * The maps' sun as its light points (pitch, yaw): 27 degrees up in the south-west, low for long shadows. The sky

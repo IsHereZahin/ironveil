@@ -218,12 +218,7 @@ namespace IronveilMapConifersDetail
 	/** A direction squeezed into 16 bits, with a share of 1 in seven more under them: whole numbers a float holds exactly. */
 	float PackWay(const FVector3f& Way, float Share)
 	{
-		const FVector3f On = Way / FMath::Max(FMath::Abs(Way.X) + FMath::Abs(Way.Y) + FMath::Abs(Way.Z), UE_SMALL_NUMBER);
-		FVector2f Flat(On.X, On.Y);
-		if (On.Z < 0.f)
-		{
-			Flat = FVector2f((1.f - FMath::Abs(On.Y)) * (On.X >= 0.f ? 1.f : -1.f), (1.f - FMath::Abs(On.X)) * (On.Y >= 0.f ? 1.f : -1.f));
-		}
+		const FVector2f Flat = FIronveilMeshBuilder::PackDirection(Way);
 		auto Steps = [](float Value, int32 Most) { return static_cast<float>(FMath::Clamp(FMath::RoundToInt(Value * Most), 0, Most)); };
 		return (Steps(Flat.X * 0.5f + 0.5f, 255) * 256.f + Steps(Flat.Y * 0.5f + 0.5f, 255)) * 128.f + Steps(Share, 127);
 	}
@@ -258,7 +253,8 @@ namespace IronveilMapConifersDetail
 
 	/**
 	 * How much of a bough's needles to draw (0 to 1). The shadow stays whole. A card near edge-on fades out instead of
-	 * smearing its needles into a streak. Close to the eye a bough thins needle by needle, the dark ones first and the
+	 * smearing its needles into a streak, far off only when all but a line is left of it, or boughs come and go as the player
+	 * walks. Close to the eye a bough thins needle by needle, the dark ones first and the
 	 * bright ones last with its twigs, all along its length together, so that neither chips of needles nor a bare black
 	 * stick hang in the air: what comes within two metres, and what hangs between the eye and the player, who would be
 	 * lost behind it. Within an arm's length from whole to gone, so that few boughs at a time are seen half thinned.
@@ -268,8 +264,8 @@ namespace IronveilMapConifersDetail
 		{
 			return 1.0;
 		}
-		float EdgeOn = saturate((abs(Seen.y) - 0.15) * 6.0);
 		float Away = length(Ray);
+		float EdgeOn = saturate((abs(Seen.y) - lerp(0.12, 0.0, saturate((Away - 1200.0) / 2800.0))) * 6.0);
 		if (Away > 900.0)
 		{
 			return EdgeOn;
@@ -301,10 +297,7 @@ namespace IronveilMapConifersDetail
 		Material->SetShadingModel(MSM_TwoSidedFoliage);
 		FIronveilMaterialGraph Graph(*Material);
 		const FPin Boughs = Graph.TextureParameter(TEXT("Leaves"), Sheet.Colour, Graph.TexCoord(0));
-		// One mip finer than its size on screen, or from 15 m the needles run together into broad leaves.
-		UMaterialExpressionTextureSampleParameter2D* const Sample = CastChecked<UMaterialExpressionTextureSampleParameter2D>(Boughs.Expression);
-		Sample->MipValueMode = TMVM_MipBias;
-		Sample->ConstMipValue = -1;
+		Graph.SharpenNearLeaves(Boughs);
 		const FPin Vertex = Graph.VertexColor();
 		const FPin Random = Graph.PerInstanceRandom();
 		const FPin Hue = Graph.Lerp(Graph.Color(FLinearColor(1.05f, 0.99f, 0.9f)), Graph.Color(FLinearColor(0.94f, 1.01f, 0.98f)), Random);
@@ -435,6 +428,8 @@ namespace IronveilMapConifersDetail
 		int32 FewerSides = 0;
 		/** Stems thinner than this at the foot (m) are left out. */
 		float ThinnestStem = 0.f;
+		/** No stem is drawn slimmer than this radius (m): finer than a pixel, a dead twig broke up into dots. */
+		float Slimmest = 0.007f;
 		int32 PointStep = 1;
 		int32 Segments = 3;
 		/** Boughs shorter than this (m) are drawn with a segment less. */
@@ -490,6 +485,7 @@ namespace IronveilMapConifersDetail
 			const FVector3f Other = FVector3f::CrossProduct(Direction, Side);
 			Length += K > 0 ? FVector3f::Distance(Point, Stem.Points[Kept[K - 1]]) : 0.f;
 			const float Along = static_cast<float>(Index) / (Stem.Points.Num() - 1);
+			const float Radius = FMath::Max(Stem.Radii[Index], Detail.Slimmest);
 			const float Spread = Stem.Flare * FMath::Exp(-FMath::Max(Point.Z, 0.f) / 0.32f);
 			Rings.Reset();
 			for (int32 Step = 0; Step <= Sides; ++Step)
@@ -500,7 +496,7 @@ namespace IronveilMapConifersDetail
 					+ 0.03f * FMath::Cos(3.f * Angle + Stem.FlarePhase + Point.Z * 1.3f);
 				FLinearColor Colour = Stem.Tints[Index];
 				Colour = FLinearColor(Shade(Colour.R), Shade(Colour.G), Shade(Colour.B), FMath::Lerp(Stem.Wind.X, Stem.Wind.Y, Along * Along));
-				const int32 Vertex = Mesh.AddVertex((Point + Out * (Stem.Radii[Index] * Lobe)) * 100.f, (Out + FVector3f(0.f, 0.f, Spread * 0.6f)).GetSafeNormal(), Colour,
+				const int32 Vertex = Mesh.AddVertex((Point + Out * (Radius * Lobe)) * 100.f, (Out + FVector3f(0.f, 0.f, Spread * 0.6f)).GetSafeNormal(), Colour,
 					FVector2f(Wraps * Step / Sides + Length * Stem.Twist, -Length * 100.f / (TileCm * Stem.Long)));
 				// The bark's right runs round the stem, its down along it to the foot.
 				const FVector3f Round = Other * FMath::Cos(Angle) - Side * FMath::Sin(Angle);
@@ -519,7 +515,6 @@ namespace IronveilMapConifersDetail
 			if (K == Kept.Num() - 1 && Stem.bBroken)
 			{
 				// Splinters: every other side stands up from the break, the rest falls into the hollow middle.
-				const float Radius = Stem.Radii[Index];
 				const int32 Middle = Mesh.AddVertex((Point - Direction * Radius * 0.6f) * 100.f, Direction, FLinearColor(0.02f, 0.016f, 0.012f, Stem.Wind.Y), FVector2f(0.f, 0.f));
 				for (int32 Step = 0; Step < Sides; ++Step)
 				{
@@ -1768,6 +1763,7 @@ namespace IronveilMapConifersDetail
 		FDetail Middle;
 		Middle.FewerSides = 3;
 		Middle.ThinnestStem = 0.013f;
+		Middle.Slimmest = 0.014f;
 		Middle.PointStep = 2;
 		Middle.Segments = 2;
 		// Most of what the woods' shadows cost is trees at this level.
@@ -1785,6 +1781,7 @@ namespace IronveilMapConifersDetail
 		FDetail BareFar;
 		BareFar.FewerSides = 5;
 		BareFar.ThinnestStem = 0.024f;
+		BareFar.Slimmest = 0.03f;
 		BareFar.PointStep = 3;
 		FDetail BarePole = BareFar;
 		BarePole.FewerSides = 7;

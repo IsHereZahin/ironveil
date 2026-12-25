@@ -13,8 +13,6 @@
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionCrossProduct.h"
 #include "Materials/MaterialExpressionCustom.h"
-#include "Materials/MaterialExpressionDDX.h"
-#include "Materials/MaterialExpressionDDY.h"
 #include "Materials/MaterialExpressionDepthFade.h"
 #include "Materials/MaterialExpressionDistance.h"
 #include "Materials/MaterialExpressionDivide.h"
@@ -143,13 +141,9 @@ FIronveilMaterialPin FIronveilMaterialGraph::CameraRelativePosition()
 	return { Node };
 }
 
-FIronveilMaterialPin FIronveilMaterialGraph::FaceNormal(const FPin& Position)
+FIronveilMaterialPin FIronveilMaterialGraph::FaceNormal()
 {
-	auto* AcrossX = New<UMaterialExpressionDDX>();
-	AcrossX->Value.Connect(Position.Output, Position.Expression);
-	auto* AcrossY = New<UMaterialExpressionDDY>();
-	AcrossY->Value.Connect(Position.Output, Position.Expression);
-	return Normalize(Cross({ AcrossX }, { AcrossY }));
+	return Custom(TEXT("float3 Across = cross(ddx(Ray), ddy(Ray)); return Across / max(length(Across), 1e-8);"), { { TEXT("Ray"), CameraRelativePosition() } }, 3);
 }
 FIronveilMaterialPin FIronveilMaterialGraph::VertexNormal() { return { New<UMaterialExpressionVertexNormalWS>() }; }
 FIronveilMaterialPin FIronveilMaterialGraph::VertexColor() { return { New<UMaterialExpressionVertexColor>() }; }
@@ -276,10 +270,30 @@ FIronveilMaterialPin FIronveilMaterialGraph::DepthFade(const FPin& Opacity, floa
 	return { Node };
 }
 
+namespace
+{
+	/**
+	 * Where a phone's pixel shader has In in full (32 bits); empty for what loses nothing. A Custom expression's inputs are
+	 * 16-bit floats there. For a position that is a step of 4 cm from 41 m, 16 cm from 164 m, and no length past 256 cm: the
+	 * size of a pixel on the ground, or which way a far tree's card faces, cannot be worked out from it. Metres along a road
+	 * have a step of 1 m by its end. (A PC works in 32 bits all the same and shows none of this.)
+	 */
+	FString FullPrecisionSource(const UMaterialExpression* In)
+	{
+		if (const auto* const Position = Cast<UMaterialExpressionWorldPosition>(In))
+		{
+			return Position->WorldPositionShaderOffset == WPT_CameraRelative ? TEXT("float3 {0} = GetTranslatedWorldPosition(Parameters);\n") : FString();
+		}
+		const auto* const Coordinate = Cast<UMaterialExpressionTextureCoordinate>(In);
+		return Coordinate ? FString::Printf(TEXT("float2 {0} = Parameters.TexCoords[%d].xy;\n"), Coordinate->CoordinateIndex) : FString();
+	}
+}
+
 FIronveilMaterialPin FIronveilMaterialGraph::Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components)
 {
 	auto* Node = New<UMaterialExpressionCustom>();
-	Node->Code = Code;
+	// A new one comes with code of its own ("1").
+	Node->Code.Empty();
 	const ECustomMaterialOutputType Types[] = { CMOT_Float1, CMOT_Float2, CMOT_Float3, CMOT_Float4 };
 	Node->OutputType = Types[FMath::Clamp(Components, 1, 4) - 1];
 	Node->Inputs.Reset();
@@ -288,7 +302,15 @@ FIronveilMaterialPin FIronveilMaterialGraph::Custom(const TCHAR* Code, std::init
 		FCustomInput& Added = Node->Inputs.AddDefaulted_GetRef();
 		Added.InputName = Input.Key;
 		Added.Input.Connect(Input.Value.Output, Input.Value.Expression);
+		const FString Source = FullPrecisionSource(Input.Value.Expression);
+		if (!Source.IsEmpty())
+		{
+			// The input stays, under another name: it tells the material what its shader must be given.
+			Added.InputName = FName(Input.Key.ToString() + TEXT("Half"));
+			Node->Code += FString::Format(*Source, { Input.Key.ToString() });
+		}
 	}
+	Node->Code += Code;
 	return { Node };
 }
 
@@ -351,6 +373,14 @@ FIronveilMaterialPin FIronveilMaterialGraph::DeeperWithDistance(const FPin& Leaf
 		TEXT("Deep = lerp(Deep, Rust, saturate((Turned - 2.4) / 1.4)); ")
 		TEXT("return lerp(Leaf, Deep, smoothstep(3500.0, 9000.0, Away));"),
 		{ { TEXT("Leaf"), Leaf }, { TEXT("Ray"), CameraRelativePosition() } }, 3);
+}
+
+void FIronveilMaterialGraph::SharpenNearLeaves(const FPin& Sheet)
+{
+	auto* const Sample = CastChecked<UMaterialExpressionTextureSample>(Sheet.Expression);
+	const FPin Bias = Custom(TEXT("return lerp(-1.0, -0.25, saturate((length(Ray) - 2000.0) / 4000.0));"), { { TEXT("Ray"), CameraRelativePosition() } }, 1);
+	Sample->MipValueMode = TMVM_MipBias;
+	Sample->MipValue.Connect(Bias.Output, Bias.Expression);
 }
 
 FIronveilMaterialPin FIronveilMaterialGraph::Wind(const FPin& Weight, float Amplitude, float Speed, float Scale)

@@ -6,9 +6,11 @@
 #include "IronveilMapFittings.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapKit.h"
+#include "IronveilMapMaterialGraph.h"
 #include "IronveilMapShowcase.h"
 #include "IronveilMapWallArt.h"
 #include "IronveilMeshBuilder.h"
+#include "Materials/Material.h"
 
 // Helpers in a named namespace: the editor module builds in unity mode, where the map's other files keep helpers of
 // the same names.
@@ -826,6 +828,10 @@ namespace IronveilMapBarriersDetail
 	constexpr float WireTopZ = PolePowerHeight + InsulatorHeight;
 	/** How far a wire hangs below its ends at a span's middle. */
 	constexpr float WireSag = 55.f;
+	/** A little thicker than a real conductor. */
+	constexpr float WireRadius = 1.6f;
+	/** At a pixel and a fifth across, a wire's edge still stepped into dashes while the view turned: this makes it 1.7. */
+	constexpr float WireBlunt = 0.25f;
 
 	/** A pole's radius at a height over its foot. */
 	float PoleRadius(float Z)
@@ -888,10 +894,15 @@ namespace IronveilMapBarriersDetail
 		}
 		for (const float Side : { -1.f, 1.f })
 		{
+			if (!bNear)
+			{
+				// Under a pixel from here on: left in, they came and went with every step.
+				break;
+			}
 			// A flat brace from the pole up to the arm, 50 cm out.
 			const FQuat4f Turn(FVector3f(1.f, 0.f, 0.f), FMath::Atan2(60.f, Side * 50.f));
 			const FVector3f Middle(0.f, Side * 25.f, ArmTop - 40.f);
-			Box(Mesh, 2, Middle - FVector3f(1.5f, 39.f, 2.f), Middle + FVector3f(1.5f, 39.f, 2.f), 0.7f, 1.f, 1.f, Turn, Middle);
+			Box(Mesh, 2, Middle - FVector3f(2.2f, 39.f, 2.5f), Middle + FVector3f(2.2f, 39.f, 2.5f), 0.7f, 1.f, 1.f, Turn, Middle);
 		}
 		for (const FVector3f& At : { FVector3f(0.f, -SideReach, ArmTop), FVector3f(0.f, SideReach, ArmTop), FVector3f(0.f, 0.f, PolePowerHeight) })
 		{
@@ -915,22 +926,160 @@ namespace IronveilMapBarriersDetail
 
 	/**
 	 * The three wires of one span, a metre long along X from the near pole's side insulators (Z = 0 there), sagging
-	 * WireSag at the middle: stretched along X to the next pole, and turned up or down to its height.
+	 * WireSag at the middle: stretched along X to the next pole, and turned up or down to its height. Its rings stand
+	 * upright across X, so the stretch leaves them round, and its normals point straight out of the wire: M_BD_Wire widens
+	 * it along them, from the radius kept in U.
 	 */
 	void BuildWires(FIronveilMeshBuilder& Mesh, bool bNear)
 	{
-		const int32 Segments = bNear ? 12 : 6;
-		const int32 Sides = bNear ? 4 : 3;
+		const int32 Segments = bNear ? 14 : 8;
+		const int32 Sides = bNear ? 6 : 4;
 		for (const FVector3f& End : { FVector3f(0.f, -SideReach, 0.f), FVector3f(0.f, SideReach, 0.f), FVector3f(0.f, 0.f, WireTopZ - WireSideZ) })
 		{
-			auto At = [&End](float T) { return End + FVector3f(100.f * T, 0.f, -WireSag * 4.f * T * (1.f - T)); };
-			for (int32 Step = 0; Step < Segments; ++Step)
+			TArray<int32> Last;
+			for (int32 Step = 0; Step <= Segments; ++Step)
 			{
-				const FVector3f A = At(static_cast<float>(Step) / Segments);
-				const FVector3f B = At(static_cast<float>(Step + 1) / Segments);
-				// A little thicker than a real conductor, so it reads as an unbroken line 40 m off rather than dashes.
-				Mesh.AddTube(0, A, (B - A).GetSafeNormal(), (B - A).Size(), 1.6f, 1.6f, Sides, Seen(1.f), false);
+				const float T = static_cast<float>(Step) / Segments;
+				const FVector3f Middle = End + FVector3f(100.f * T, 0.f, -WireSag * 4.f * T * (1.f - T));
+				TArray<int32> Ring;
+				for (int32 Side = 0; Side < Sides; ++Side)
+				{
+					const float Angle = 2.f * PI * Side / Sides;
+					const FVector3f Out(0.f, FMath::Cos(Angle), FMath::Sin(Angle));
+					Ring.Add(Mesh.AddVertex(Middle + Out * WireRadius, Out, FLinearColor::White, FVector2f(WireRadius, WireBlunt)));
+				}
+				for (int32 Side = 0; Side < Sides && Step > 0; ++Side)
+				{
+					const int32 Next = (Side + 1) % Sides;
+					const float Angle = 2.f * PI * (Side + 0.5f) / Sides;
+					Mesh.AddQuad(0, Last[Side], Last[Next], Ring[Next], Ring[Side], FVector3f(0.f, FMath::Cos(Angle), FMath::Sin(Angle)));
+				}
+				Last = MoveTemp(Ring);
 			}
+		}
+	}
+
+	/**
+	 * M_BD_Wire: a wire is thinner than a pixel from some 15 m on. Drawn as it is, it broke into dots that came and went
+	 * with every step (the owner's phone, 2026-12-25). So it is never drawn narrower than a pixel, and pales toward the sky
+	 * behind it by as much as it is wider than the real one. Solid, not blended: what leaves no depth is lost from the
+	 * smoothed picture as soon as the camera moves. Seen from above it is land that lies behind it, not sky, so it pales
+	 * toward that, and is lost in it past a wire's own distance: from the plane, sky-coloured wires lay over the fields like
+	 * a net. The mesh gives each wire's real radius (cm) in U; in V what its sides
+	 * want over a six-sided wire's 0.6 of a pixel; and in its colour's red how little of it is painted red (1: bare steel).
+	 *
+	 * With Galvanised, M_BD_ThinSteel: the same for what is also seen from arm's length, so lit, in that photograph of
+	 * weathered zinc; its colour's red is then its tone.
+	 */
+	UMaterialInterface* MakeWireMaterial(UTexture2D* Galvanised = nullptr)
+	{
+		UMaterial* const Material = IronveilMapMaterials::New(IronveilMapArt::ArtRoot, Galvanised ? TEXT("M_BD_ThinSteel") : TEXT("M_BD_Wire"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		IronveilMapMaterials::UseOnInstances(Material);
+		FIronveilMaterialGraph Graph(*Material);
+		const FIronveilMaterialPin Ray = Graph.CameraRelativePosition();
+		const FIronveilMaterialPin Real = Graph.Mask(Graph.TexCoord(0), true, false);
+		const FIronveilMaterialPin Blunt = Graph.Mask(Graph.TexCoord(0), false, true);
+		const FIronveilMaterialPin Bare = Graph.Mask(Graph.VertexColor(), true, false);
+		// Half of the drawn width (cm), from one pixel's size at the wire's distance, whatever the screen or the sight's zoom.
+		// Six-sided, it is seen a little narrower from some sides: 0.6 leaves a whole pixel from all of them.
+		const FString Drawn = TEXT("float Pixel = max(dot(Ray, ResolvedView.ViewForward), 1.0) * 2.0 / (ResolvedView.ViewToClip[0][0] * ResolvedView.ViewSizeAndInvSize.x); float Wide = max(Real, Pixel * (0.6 + Blunt)); ");
+		// Down: looking down at it by 5 degrees (0) to 15 (1). Keep: how much of its own colour is left over what is behind it.
+		const FString Kept = Drawn + TEXT("float Down = smoothstep(0.087, 0.26, -normalize(Ray).z); "
+			"float Keep = lerp(pow(Real / Wide, 0.6), Real / Wide * (1.0 - smoothstep(0.7, 1.0, length(Ray) / max(Real * 7500.0, 6000.0))), Down); "
+			"float3 Behind = lerp(float3(0.27, 0.36, 0.46), float3(0.17, 0.16, 0.1), Down); ");
+		Graph.Output(Graph.Custom(*(Drawn + TEXT("return Out * (Wide - Real);")), { { TEXT("Ray"), Ray }, { TEXT("Out"), Graph.VertexNormal() }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 3), MP_WorldPositionOffset);
+		if (Galvanised)
+		{
+			const FIronveilMaterialPin Keep = Graph.Custom(*(Kept + TEXT("return Keep;")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 1);
+			const FIronveilMaterialPin Zinc = Graph.Texture(Galvanised, Graph.Custom(TEXT("return float2(P.x + P.y, P.z) / 90.0;"), { { TEXT("P"), Graph.WorldPosition() } }, 2));
+			Graph.Output(Graph.Mul(Graph.Mul(Zinc, Graph.Color(FLinearColor(0.255f, 0.262f, 0.272f))), Graph.Mul(Bare, Keep)), MP_BaseColor);
+			Graph.Output(Graph.Custom(*(Kept + TEXT("return Behind * 0.75 * (1.0 - Keep);")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 3), MP_EmissiveColor);
+			Graph.Output(Graph.Scalar(0.5f), MP_Roughness);
+			Graph.Output(Graph.Scalar(0.f), MP_Metallic);
+			return IronveilMapMaterials::Finish(Material, Graph);
+		}
+		Material->SetShadingModel(MSM_Unlit);
+		Graph.Output(Graph.Custom(*(Kept + TEXT("return lerp(Behind, lerp(float3(0.05, 0.022, 0.016), float3(0.022, 0.023, 0.025), Bare), Keep);")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt }, { TEXT("Bare"), Bare } }, 3), MP_EmissiveColor);
+		return IronveilMapMaterials::Finish(Material, Graph);
+	}
+
+	// ---------------------------------------------------------------------------------------------------------------
+	// Thin steel.
+
+	/** The water tower: half its legs' spread at the ground and at the deck, the deck's height and half its width. */
+	constexpr float TowerBaseHalf = 250.f;
+	constexpr float TowerTopHalf = 160.f;
+	constexpr float TowerDeckZ = 1650.f;
+	constexpr float TowerDeckHalf = 270.f;
+	/** Where its girts go round: the bracing crosses between each two. */
+	constexpr float TowerLevels[] = { 40.f, 440.f, 840.f, 1240.f, TowerDeckZ };
+	const FVector2f TowerCorners[] = { FVector2f(-1.f, -1.f), FVector2f(1.f, -1.f), FVector2f(1.f, 1.f), FVector2f(-1.f, 1.f) };
+
+	float TowerHalf(float Z)
+	{
+		return TowerBaseHalf + (TowerTopHalf - TowerBaseHalf) * Z / TowerDeckZ;
+	}
+
+	/** Girts round the legs, on each face a cross of bracing between them, the deck's rails and the ladder up the south face. */
+	void BuildTowerSteel(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		/** A square bar's reach over its corners, a little rounded off. */
+		constexpr float Reach = 0.66f;
+		FRandomStream Random(41);
+		auto Bar = [&](const FVector3f& From, const FVector3f& To, float Thick)
+		{
+			AddThinBar(Mesh, From, To, Thick * Reach, Random.FRandRange(0.78f, 1.f), true);
+		};
+		for (int32 Side = 0; Side < 4; ++Side)
+		{
+			const FVector2f A = TowerCorners[Side];
+			const FVector2f B = TowerCorners[(Side + 1) % 4];
+			for (int32 Level = 1; Level < UE_ARRAY_COUNT(TowerLevels); ++Level)
+			{
+				const float Low = TowerLevels[Level - 1];
+				const float High = TowerLevels[Level];
+				Bar(FVector3f(A * TowerHalf(High), High), FVector3f(B * TowerHalf(High), High), 10.f);
+				Bar(FVector3f(A * TowerHalf(Low), Low), FVector3f(B * TowerHalf(High), High), 6.f);
+				Bar(FVector3f(B * TowerHalf(Low), Low), FVector3f(A * TowerHalf(High), High), 6.f);
+			}
+			for (const float Z : { 55.f, 105.f })
+			{
+				Bar(FVector3f(A * TowerDeckHalf, TowerDeckZ + Z), FVector3f(B * TowerDeckHalf, TowerDeckZ + Z), 5.f);
+			}
+			for (int32 Post = 0; Post < 4; ++Post)
+			{
+				const FVector2f At = FMath::Lerp(A, B, Post / 4.f) * TowerDeckHalf;
+				Bar(FVector3f(At, TowerDeckZ + 4.f), FVector3f(At, TowerDeckZ + 108.f), 5.f);
+			}
+		}
+		const FVector3f Foot(0.f, -TowerBaseHalf - 20.f, 240.f);
+		const FVector3f Head(0.f, -TowerTopHalf - 25.f, TowerDeckZ + 100.f);
+		for (const float X : { -22.f, 22.f })
+		{
+			Bar(Foot + FVector3f(X, 0.f, 0.f), Head + FVector3f(X, 0.f, 0.f), 5.f);
+		}
+		for (float Z = 260.f; Z < TowerDeckZ && bNear; Z += 35.f)
+		{
+			const FVector3f At = FMath::Lerp(Foot, Head, (Z - Foot.Z) / (Head.Z - Foot.Z));
+			Bar(At - FVector3f(22.f, 0.f, 0.f), At + FVector3f(22.f, 0.f, 0.f), 3.f);
+		}
+	}
+
+	/** A roof's aerial, its mast's foot at the origin: seven rods on a boom, the longest at its back. */
+	void BuildRoofAerial(FIronveilMeshBuilder& Mesh, bool bNear)
+	{
+		constexpr float BoomZ = 218.f;
+		AddThinBar(Mesh, FVector3f::ZeroVector, FVector3f(0.f, 0.f, 230.f), 2.8f, 0.8f, true);
+		AddThinBar(Mesh, FVector3f(-57.f, 0.f, BoomZ), FVector3f(93.f, 0.f, BoomZ), 1.8f, 0.9f, true);
+		for (int32 Rod = 0; Rod < 7; ++Rod)
+		{
+			const FVector3f At(-52.f + Rod * 23.f, 0.f, BoomZ + 2.f);
+			const FVector3f Half(0.f, 42.f - Rod * 3.5f, 0.f);
+			AddThinBar(Mesh, At - Half, At + Half, 0.9f, 1.f, bNear);
 		}
 	}
 
@@ -1256,6 +1405,34 @@ namespace IronveilMapBarriersDetail
 	}
 }
 
+void IronveilMapBarriers::AddThinBar(FIronveilMeshBuilder& Mesh, const FVector3f& From, const FVector3f& To, float Radius, float Red, bool bClosed)
+{
+	constexpr int32 Sides = 4;
+	/** A square bar seen face on is 0.7 of its corners' reach either side: it wants this much more of a pixel. */
+	constexpr float Blunt = 0.11f;
+	const FVector3f Along = (To - From).GetSafeNormal();
+	const FVector3f Side = FVector3f::CrossProduct(Along, FMath::Abs(Along.Z) < 0.9f ? FVector3f::UpVector : FVector3f::ForwardVector).GetSafeNormal();
+	const FVector3f Top = FVector3f::CrossProduct(Side, Along);
+	auto OutAt = [&](float Turn) { return Side * FMath::Cos(2.f * PI * Turn / Sides) + Top * FMath::Sin(2.f * PI * Turn / Sides); };
+	int32 Ring[2][Sides];
+	for (int32 End = 0; End < 2; ++End)
+	{
+		for (int32 Edge = 0; Edge < Sides; ++Edge)
+		{
+			Ring[End][Edge] = Mesh.AddVertex((End == 0 ? From : To) + OutAt(Edge) * Radius, OutAt(Edge), FLinearColor(Red, Red, Red), FVector2f(Radius, Blunt));
+		}
+	}
+	for (int32 Edge = 0; Edge < Sides; ++Edge)
+	{
+		const int32 Next = (Edge + 1) % Sides;
+		Mesh.AddQuad(0, Ring[0][Edge], Ring[0][Next], Ring[1][Next], Ring[1][Edge], OutAt(Edge + 0.5f));
+	}
+	for (int32 End = 0; End < 2 && bClosed; ++End)
+	{
+		Mesh.AddQuad(0, Ring[End][0], Ring[End][1], Ring[End][2], Ring[End][3], End == 0 ? -Along : Along);
+	}
+}
+
 bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 {
 	using namespace IronveilMapBarriersDetail;
@@ -1265,6 +1442,8 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 	constexpr float Barrier = JerseyBarrierLength * 0.5f;
 	const TArray<UMaterialInterface*> PoleLooks = { IronveilMapWallArt::Fitted(Out, EMapSurface::WoodDark), Out.Surface(EMapSurface::PaintWhite), Out.Surface(EMapSurface::Metal),
 		Out.Surface(EMapSurface::CraneYellow) };
+	const FString Zinc = IronveilMapArt::ArtRoot / TEXT("T_BD_Concrete.T_BD_Concrete");
+	UMaterialInterface* const ThinSteel = MakeWireMaterial(LoadObject<UTexture2D>(nullptr, *Zinc));
 	const FBarrierMesh Meshes[] = {
 		{ EMapMesh::FenceBoard, TEXT("SM_BD_FenceBoard"), BuildBoardFence, { Out.Surface(EMapSurface::BoardGrey) }, 0.12f, EIronveilMeshCollision::Simple,
 		  { FBox3f(FVector3f(-Board, -1.2f, 0.f), FVector3f(Board, 10.2f, BoardFenceHeight)) } },
@@ -1285,7 +1464,9 @@ bool IronveilMapBarriers::Build(IronveilMapArt::FLibrary& Out)
 		  [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPoleIron(Mesh, bNear, false); } },
 		{ EMapMesh::PowerPoleTransformer, TEXT("SM_BD_PowerPoleTransformer"), BuildPoleTimber, PoleLooks, 0.16f, EIronveilMeshCollision::Simple, {}, -1, 0.f,
 		  [](FIronveilMeshBuilder& Mesh, bool bNear) { BuildPoleIron(Mesh, bNear, true); } },
-		{ EMapMesh::PowerWire, TEXT("SM_BD_PowerWire"), BuildWires, { Out.Surface(EMapSurface::PaintBlack) }, 0.02f, EIronveilMeshCollision::None, {} },
+		{ EMapMesh::PowerWire, TEXT("SM_BD_PowerWire"), BuildWires, { MakeWireMaterial() }, 0.02f, EIronveilMeshCollision::None, {} },
+		{ EMapMesh::TowerSteel, TEXT("SM_BD_TowerSteel"), BuildTowerSteel, { ThinSteel }, 0.2f, EIronveilMeshCollision::None, {} },
+		{ EMapMesh::RoofAerial, TEXT("SM_BD_RoofAerial"), BuildRoofAerial, { ThinSteel }, 0.04f, EIronveilMeshCollision::None, {} },
 		// Only the film collides: the hoops and boards lie inside it.
 		{ EMapMesh::Greenhouse, TEXT("SM_BD_Greenhouse"), BuildGreenhouse, { Out.Surface(EMapSurface::Film), Out.Surface(EMapSurface::Galvanised), Out.Surface(EMapSurface::Wood) },
 		  0.25f, EIronveilMeshCollision::Exact, {}, 1 },
@@ -1666,9 +1847,9 @@ void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Cent
 {
 	using namespace IronveilMapBarriersDetail;
 	FRandomStream Random(Seed);
-	constexpr float BaseHalf = 250.f;
-	constexpr float TopHalf = 160.f;
-	constexpr float DeckZ = 1650.f;
+	constexpr float BaseHalf = TowerBaseHalf;
+	constexpr float TopHalf = TowerTopHalf;
+	constexpr float DeckZ = TowerDeckZ;
 	constexpr float TankDiameter = 420.f;
 	constexpr float TankHeight = 360.f;
 	// On the lowest of its four feet, each footing standing proud of the ground where the land falls away.
@@ -1688,7 +1869,6 @@ void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Cent
 		const FQuat Rotation = FRotationMatrix::MakeFromZ(Along.GetSafeNormal()).ToQuat();
 		Kit.Box(Frame, Look, (From + To) * 0.5f, FVector(Thick, Thick, Along.Size()), Rotation, Collision, EMapCull::Building);
 	};
-	auto HalfAt = [](float Z) { return BaseHalf + (TopHalf - BaseHalf) * Z / DeckZ; };
 	const FVector2D Corners[] = { { -1.0, -1.0 }, { 1.0, -1.0 }, { 1.0, 1.0 }, { -1.0, 1.0 } };
 	for (const FVector2D& Corner : Corners)
 	{
@@ -1696,23 +1876,20 @@ void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Cent
 		Kit.Box(Frame, EMapSurface::Concrete, Foot + FVector(0.f, 0.f, 10.f), FVector(70.f, 70.f, 60.f), FQuat::Identity, EMapCollision::Block, EMapCull::Building);
 		Member(EMapSurface::Galvanised, Foot + FVector(0.f, 0.f, 40.f), FVector(Corner.X * TopHalf, Corner.Y * TopHalf, DeckZ), 18.f, EMapCollision::Block);
 	}
-	// Girts round the legs every four metres, and on each face a cross of bracing between each pair of girts.
-	constexpr float Levels[] = { 40.f, 440.f, 840.f, 1240.f, DeckZ };
-	for (int32 Level = 0; Level < UE_ARRAY_COUNT(Levels); ++Level)
+	// Its girts, bracing, rails and ladder: under a pixel from 60 m, as boxes they broke into dots that came and went.
+	Kit.Mesh(EMapMesh::TowerSteel, FTransform(Frame.Rotation(), Frame.World(FVector::ZeroVector)), EMapCollision::None, EMapCull::Never);
+	for (int32 Level = 0; Level < UE_ARRAY_COUNT(TowerLevels); ++Level)
 	{
-		const float Z = Levels[Level];
-		const float Half = HalfAt(Z);
+		const float Z = TowerLevels[Level];
+		const float Half = TowerHalf(Z);
 		for (int32 Side = 0; Side < 4; ++Side)
 		{
 			const FVector2D A = Corners[Side];
 			const FVector2D B = Corners[(Side + 1) % 4];
 			if (Level > 0)
 			{
-				Member(EMapSurface::Galvanised, FVector(A.X * Half, A.Y * Half, Z), FVector(B.X * Half, B.Y * Half, Z), 10.f, EMapCollision::None);
-				const float Z0 = Levels[Level - 1];
-				const float Half0 = HalfAt(Z0);
-				Member(EMapSurface::Galvanised, FVector(A.X * Half0, A.Y * Half0, Z0), FVector(B.X * Half, B.Y * Half, Z), 6.f, EMapCollision::None);
-				Member(EMapSurface::Galvanised, FVector(B.X * Half0, B.Y * Half0, Z0), FVector(A.X * Half, A.Y * Half, Z), 6.f, EMapCollision::None);
+				const float Z0 = TowerLevels[Level - 1];
+				const float Half0 = TowerHalf(Z0);
 				if (Kit.IsMerging())
 				{
 					// The plates the bracing is bolted to, at each leg and where the cross meets: they rust first.
@@ -1720,7 +1897,7 @@ void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Cent
 					Kit.Box(Frame, EMapSurface::RustDark, Leg + FVector(0.f, 0.f, -4.f), FVector(20.5f, 20.5f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
 					const float Share = Half0 / (Half0 + Half);
 					const float MidZ = FMath::Lerp(Z0, Z, Share);
-					const float MidHalf = HalfAt(MidZ);
+					const float MidHalf = TowerHalf(MidZ);
 					const FVector2D Between = (A + B) * 0.5;
 					const bool bAlongX = FMath::Abs(Between.Y) > 0.5;
 					Kit.Box(Frame, EMapSurface::RustDark, FVector(Between.X * MidHalf, Between.Y * MidHalf, MidZ), bAlongX ? FVector(20.f, 7.f, 20.f) : FVector(7.f, 20.f, 20.f), FQuat::Identity,
@@ -1729,28 +1906,14 @@ void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Cent
 			}
 		}
 	}
-	// The deck round the tank: steel grating on two beams each way, a rail at 1 m on posts.
-	constexpr float DeckHalf = 270.f;
+	// The deck round the tank: steel grating on two beams each way.
+	constexpr float DeckHalf = TowerDeckHalf;
 	Kit.Box(Frame, EMapSurface::Galvanised, FVector(0.f, 0.f, DeckZ + 6.f), FVector(DeckHalf * 2.f, DeckHalf * 2.f, 6.f), FQuat::Identity, EMapCollision::Block,
 		EMapCull::Building);
 	for (const float Y : { -TopHalf, TopHalf })
 	{
 		Kit.Box(Frame, EMapSurface::Galvanised, FVector(0.f, Y, DeckZ - 10.f), FVector(DeckHalf * 2.f, 14.f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
 		Kit.Box(Frame, EMapSurface::Galvanised, FVector(Y, 0.f, DeckZ - 10.f), FVector(14.f, DeckHalf * 2.f, 24.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
-	}
-	for (int32 Side = 0; Side < 4; ++Side)
-	{
-		const FVector2D A = Corners[Side] * DeckHalf;
-		const FVector2D B = Corners[(Side + 1) % 4] * DeckHalf;
-		for (const float Z : { 55.f, 105.f })
-		{
-			Member(EMapSurface::Galvanised, FVector(A.X, A.Y, DeckZ + Z), FVector(B.X, B.Y, DeckZ + Z), 5.f, EMapCollision::None);
-		}
-		for (int32 Post = 0; Post < 4; ++Post)
-		{
-			const FVector2D At = FMath::Lerp(A, B, Post / 4.0);
-			Kit.Box(Frame, EMapSurface::Galvanised, FVector(At.X, At.Y, DeckZ + 56.f), FVector(5.f, 5.f, 104.f), FQuat::Identity, EMapCollision::None, EMapCull::Building);
-		}
 	}
 	// The tank: painted steel weathered by the rain, a band at each seam, a low roof with its rim and a vent.
 	const float TankZ = DeckZ + 12.f;
@@ -1763,16 +1926,6 @@ void IronveilMapBarriers::WaterTower(FIronveilMapKit& Kit, const FVector2D& Cent
 	Kit.Cylinder(TankLook, Frame.World(FVector(0.f, 0.f, TankZ + TankHeight + 8.f)), TankDiameter + 24.f, 16.f, Frame.Rotation(), EMapCollision::Block, EMapCull::Building);
 	Kit.Cylinder(TankLook, Frame.World(FVector(0.f, 0.f, TankZ + TankHeight + 30.f)), TankDiameter * 0.62f, 30.f, Frame.Rotation(), EMapCollision::None, EMapCull::Building);
 	Kit.Cylinder(EMapSurface::RustDark, Frame.World(FVector(60.f, 0.f, TankZ + TankHeight + 70.f)), 30.f, 60.f, Frame.Rotation(), EMapCollision::None, EMapCull::Building);
-	// The ladder up the south face from the first girt to the deck, its rungs every 35 cm.
-	for (const float X : { -22.f, 22.f })
-	{
-		Member(EMapSurface::Galvanised, FVector(X, -BaseHalf - 20.f, 240.f), FVector(X, -TopHalf - 25.f, DeckZ + 100.f), 5.f, EMapCollision::None);
-	}
-	for (float Z = 260.f; Z < DeckZ; Z += 35.f)
-	{
-		const float Y = FMath::Lerp(-BaseHalf - 20.f, -TopHalf - 25.f, (Z - 240.f) / (DeckZ + 100.f - 240.f));
-		Kit.Box(Frame, EMapSurface::Galvanised, FVector(0.f, Y, Z), FVector(44.f, 3.f, 3.f), FQuat::Identity, EMapCollision::None, EMapCull::Prop);
-	}
 	// A downpipe from the tank's foot to a valve at the ground.
 	Member(EMapSurface::RustDark, FVector(40.f, 40.f, TankZ), FVector(40.f, 40.f, 60.f), 14.f, EMapCollision::None);
 	Kit.Box(Frame, EMapSurface::RustDark, FVector(40.f, 40.f, 50.f), FVector(30.f, 30.f, 30.f), FQuat::Identity, EMapCollision::Block, EMapCull::Prop);

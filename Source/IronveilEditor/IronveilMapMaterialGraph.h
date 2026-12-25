@@ -39,10 +39,10 @@ public:
 	/** The pixel's position from the camera (cm, plain floats, not large world coordinates), for maths on the view. */
 	FPin CameraRelativePosition();
 	/**
-	 * A surface's own flat normal (pointing to either side), from how Position changes across the screen: a card's
+	 * A surface's own flat normal (pointing to either side), from how its position changes across the screen: a card's
 	 * true facing, where its vertex normals are bent for lighting. Pixel shader only.
 	 */
-	FPin FaceNormal(const FPin& Position);
+	FPin FaceNormal();
 	FPin VertexNormal();
 	FPin VertexColor();
 	FPin CameraPosition();
@@ -98,7 +98,8 @@ public:
 	FPin DepthFade(const FPin& Opacity, float FadeDistance);
 	/**
 	 * HLSL code on named inputs (a Custom expression), its result Components floats (1 to 4): for maths too long to wire
-	 * node by node, such as a view followed into a room behind a pane.
+	 * node by node, such as a view followed into a room behind a pane. A camera-relative position or a texture coordinate
+	 * wired straight into it reaches the code in full precision on phones too; anything worked out of them on the way does not.
 	 */
 	FPin Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components);
 	/**
@@ -123,6 +124,11 @@ public:
 	 * distance alone, so nothing shows where a tree changes its level or its cards.
 	 */
 	FPin DeeperWithDistance(const FPin& Leaf);
+	/**
+	 * Reads a leaf sheet (a texture's pin) one mip finer than its size on screen close by, or needles and leaf points run
+	 * together from 15 m; eased off by 60 m, where leaves finer than a pixel came and went with every step.
+	 */
+	void SharpenNearLeaves(const FPin& Sheet);
 	/** Sway for leaves and grass: an offset along the wind (cm), Weight 0 (rooted) to 1, Amplitude at full weight. */
 	FPin Wind(const FPin& Weight, float Amplitude, float Speed, float Scale);
 

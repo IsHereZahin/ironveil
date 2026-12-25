@@ -1110,6 +1110,9 @@ void FIronveilMapKit::Place(UWorld& World) const
 		UStaticMesh* const Stand = Key.bCastShadow && !Key.bHidden ? Art.ShadowCasters.FindRef(Key.Mesh) : nullptr;
 		Component->SetCastShadow(Key.bCastShadow && !Stand);
 		Component->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
+		// Only what stands big in the picture writes its own motion in the wind (the anti-aliasing needs it to let go of a
+		// trunk's or a crown's last picture): it is one more drawing of each, too dear for every bush and tuft.
+		Component->bWorldPositionOffsetWritesVelocity = Key.Cull != EMapCull::Prop && Key.Cull != EMapCull::Small && Key.Cull != EMapCull::Grass;
 		Component->SetupAttachment(Actor->GetRootComponent());
 		Actor->AddInstanceComponent(Component);
 		Component->RegisterComponent();

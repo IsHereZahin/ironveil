@@ -443,6 +443,8 @@ UInstancedStaticMeshComponent* AIronveilGroundCover::TakeComponent(int32 KindInd
 	Component->bAffectDynamicIndirectLighting = false;
 	Component->bVisibleInRayTracing = false;
 	Component->bReceivesDecals = false;
+	// Nor does it write its own motion in the wind: a second drawing of every tile, for blades that sway a centimetre.
+	Component->bWorldPositionOffsetWritesVelocity = false;
 	Component->SetupAttachment(RootComponent);
 	Component->RegisterComponent();
 	Components.Add(Component);

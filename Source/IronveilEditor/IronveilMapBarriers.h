@@ -8,6 +8,7 @@ namespace IronveilMapArt
 }
 
 class FIronveilMapKit;
+class FIronveilMeshBuilder;
 enum class EMapSurface : uint8;
 struct FIronveilShowcaseItem;
 
@@ -45,6 +46,13 @@ namespace IronveilMapBarriers
 
 	/** Builds the meshes into Out. False if any could not be saved. */
 	bool Build(IronveilMapArt::FLibrary& Out);
+
+	/**
+	 * A straight square bar of a mesh that wears the wires' material (M_BD_Wire) or thin steel's (M_BD_ThinSteel), which
+	 * keep it from being drawn narrower than a pixel. Radius: half its width over its corners (cm). Red: its colour's, as
+	 * its material reads it. Closed: its ends are seen.
+	 */
+	void AddThinBar(FIronveilMeshBuilder& Mesh, const FVector3f& From, const FVector3f& To, float Radius, float Red = 1.f, bool bClosed = false);
 
 	enum class ERun : uint8
 	{
