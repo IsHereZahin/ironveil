@@ -15,6 +15,9 @@ class IRONVEIL_API AIronveilPlayerCameraManager : public APlayerCameraManager
 {
 	GENERATED_BODY()
 
+public:
+	virtual void UpdateCamera(float DeltaTime) override;
+
 protected:
 	virtual void UpdateViewTarget(FTViewTarget& OutVT, float DeltaTime) override;
 

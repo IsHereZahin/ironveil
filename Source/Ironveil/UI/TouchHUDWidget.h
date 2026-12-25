@@ -192,10 +192,11 @@ private:
 };
 
 /**
- * The move stick, fixed at the bottom left; the thumb follows the finger. It only reports the finger (OnInputChanged):
- * the controller's FIronveilStickProcessor turns it into walking, running and sprinting, and SetSprintLocked shows a
- * locked run. Pushing past the top lights the sprint lock, and letting go there keeps running until the stick is
- * touched again.
+ * The move stick at the bottom left; the thumb follows the finger. A finger on the base steers from the base at once; one
+ * that lands elsewhere in the left of the screen brings the base under itself, so no touch there is lost. It only reports
+ * the finger (OnInputChanged): the controller's FIronveilStickProcessor turns it into walking, running and sprinting, and
+ * SetSprintLocked shows a locked run. Pushing past the top lights the sprint lock, and letting go there keeps running
+ * until the stick is touched again.
  */
 UCLASS()
 class IRONVEIL_API UTouchStickWidget : public UTouchControlWidget
@@ -225,7 +226,9 @@ protected:
 private:
 	void TrackFinger(const FVector2D& LocalPosition);
 	void NotifyInputChanged() const;
+	/** Where the base stands with no finger on it, in the widget. */
 	FVector2D GetBaseCentre() const;
+	bool IsOnBase(const FVector2D& LocalPosition) const;
 	void ApplyLook();
 
 	UPROPERTY(Transient)
@@ -246,8 +249,11 @@ private:
 
 	FVector2D Size = FVector2D::ZeroVector;
 	float Radius = 100.f;
-	float LockZoneHeight = 0.f;
-	/** The finger's offset from the base's centre, clamped to the base. */
+	/** How far the held base stands from its resting place: under the finger that landed away from it. */
+	FVector2D BaseShift = FVector2D::ZeroVector;
+	/** The point the finger steers from, off the held base's centre: it follows a finger that goes far past the rim. */
+	FVector2D SteerCentre = FVector2D::ZeroVector;
+	/** The finger's offset from SteerCentre, clamped to the base. */
 	FVector2D ThumbOffset = FVector2D::ZeroVector;
 	bool bLockArmed = false;
 	/** The processor's locked run, as last shown. */

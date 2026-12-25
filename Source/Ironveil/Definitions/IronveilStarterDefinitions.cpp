@@ -166,8 +166,8 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Firing.RoundsPerMinute = 600.f;
 	Firing.MagazineSize = 30;
 	Firing.ReloadDuration = 2.1f;
-	Firing.EquipDuration = 0.4f;
-	Firing.HolsterDuration = 0.35f;
+	Firing.EquipDuration = 0.3f;
+	Firing.HolsterDuration = 0.2f;
 	Firing.MaxRange = 15000.f;
 
 	Damage.BaseDamage = 20.f;
@@ -208,8 +208,8 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Firing.RoundsPerMinute = 400.f;
 	Firing.MagazineSize = 12;
 	Firing.ReloadDuration = 1.5f;
-	Firing.EquipDuration = 0.25f;
-	Firing.HolsterDuration = 0.25f;
+	Firing.EquipDuration = 0.2f;
+	Firing.HolsterDuration = 0.12f;
 	Firing.MaxRange = 8000.f;
 
 	Damage.BaseDamage = 26.f;
@@ -250,8 +250,8 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Firing.RoundsPerMinute = 900.f;
 	Firing.MagazineSize = 25;
 	Firing.ReloadDuration = 1.8f;
-	Firing.EquipDuration = 0.35f;
-	Firing.HolsterDuration = 0.3f;
+	Firing.EquipDuration = 0.26f;
+	Firing.HolsterDuration = 0.18f;
 	Firing.MaxRange = 9000.f;
 
 	Damage.BaseDamage = 15.f;
@@ -295,8 +295,8 @@ UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 	Firing.MagazineSize = 5;
 	Firing.PelletsPerShot = 8;
 	Firing.ReloadDuration = 3.4f;
-	Firing.EquipDuration = 0.45f;
-	Firing.HolsterDuration = 0.35f;
+	Firing.EquipDuration = 0.34f;
+	Firing.HolsterDuration = 0.2f;
 	Firing.MaxRange = 3500.f;
 
 	Damage.BaseDamage = 11.f;
@@ -342,8 +342,8 @@ UWeaponDef_DMR::UWeaponDef_DMR()
 	Firing.RoundsPerMinute = 240.f;
 	Firing.MagazineSize = 10;
 	Firing.ReloadDuration = 2.6f;
-	Firing.EquipDuration = 0.5f;
-	Firing.HolsterDuration = 0.4f;
+	Firing.EquipDuration = 0.38f;
+	Firing.HolsterDuration = 0.25f;
 	Firing.MaxRange = 20000.f;
 
 	Damage.BaseDamage = 42.f;
@@ -387,8 +387,8 @@ UWeaponDef_Sniper::UWeaponDef_Sniper()
 	Firing.RoundsPerMinute = 45.f;
 	Firing.MagazineSize = 5;
 	Firing.ReloadDuration = 3.2f;
-	Firing.EquipDuration = 0.6f;
-	Firing.HolsterDuration = 0.45f;
+	Firing.EquipDuration = 0.45f;
+	Firing.HolsterDuration = 0.28f;
 	Firing.MaxRange = 30000.f;
 
 	Damage.BaseDamage = 80.f;

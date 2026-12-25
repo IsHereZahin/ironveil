@@ -1,6 +1,10 @@
 #include "Player/IronveilPlayerCameraManager.h"
 
+#include "Characters/IronveilCharacter.h"
+#include "Characters/IronveilCharacterMovementComponent.h"
 #include "CollisionQueryParams.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Core/IronveilLog.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -10,6 +14,31 @@ namespace
 	constexpr float SpectateProbeRadius = 12.f;
 	/** Keeps the follow view from swinging overhead or under the floor when the watched player looks straight up or down. */
 	constexpr float SpectatePitchLimit = 50.f;
+}
+
+void AIronveilPlayerCameraManager::UpdateCamera(float DeltaTime)
+{
+	Super::UpdateCamera(DeltaTime);
+#if !UE_BUILD_SHIPPING
+	const APlayerController* Player = GetOwningPlayerController();
+	const AIronveilCharacter* Seen = Player ? Player->GetPawn<AIronveilCharacter>() : nullptr;
+	if (Seen && Player->IsLocalController() && UIronveilCharacterMovementComponent::IsMoveLogOn())
+	{
+		// What this frame's picture is drawn from, to count the frames between a touch and what the player sees of it.
+		// MoveLog|view|frame|time|cameraX|cameraY|cameraZ|pitch|yaw|fov|bodyYaw|head X Y Z|right hand X Y Z|left foot X Y Z
+		// (the bones from the capsule's middle, in the world's directions).
+		const FVector From = Seen->GetActorLocation();
+		const auto Bone = [Seen, &From](const TCHAR* Name)
+		{
+			const FVector At = Seen->GetMesh()->GetSocketLocation(Name) - From;
+			return FString::Printf(TEXT("%.1f %.1f %.1f"), At.X, At.Y, At.Z);
+		};
+		const FVector At = GetCameraLocation();
+		const FRotator Way = GetCameraRotation();
+		UE_LOG(LogIronveil, Log, TEXT("MoveLog|view|%llu|%.4f|%.1f|%.1f|%.1f|%.2f|%.2f|%.2f|%.1f|%s|%s|%s"), static_cast<uint64>(GFrameCounter), GetWorld()->GetTimeSeconds(),
+			At.X, At.Y, At.Z, Way.Pitch, Way.Yaw, GetFOVAngle(), Seen->GetBodyFacing().GetYaw(), *Bone(TEXT("head")), *Bone(TEXT("hand_r")), *Bone(TEXT("foot_l")));
+	}
+#endif
 }
 
 void AIronveilPlayerCameraManager::UpdateViewTarget(FTViewTarget& OutVT, float DeltaTime)

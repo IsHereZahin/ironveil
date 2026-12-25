@@ -32,7 +32,7 @@ namespace IronveilSettingsDetail
 	/** Every row is a button's height, so a slider or a switch is as easy to hit as a button. */
 	constexpr float PanelRowHeight = IronveilUIStyle::ButtonMinHeight;
 	constexpr float RowGap = 4.f;
-	constexpr int32 TouchRowCount = 6;
+	constexpr int32 TouchRowCount = 7;
 	constexpr int32 DesktopRowCount = 5;
 
 	constexpr float SliderStep = 0.05f;
@@ -408,6 +408,13 @@ UWidget* USettingsPanelWidget::BuildControlsPage()
 		Current.bLeftFireButton = !Current.bLeftFireButton;
 		ReportChange();
 	}));
+	UButton* SwiftTurn = nullptr;
+	TouchRows.Add(BuildSwitchRow(LOCTEXT("SwiftTurn", "Quick swipes turn further"), SwiftTurn, SwiftTurnSwitch));
+	ClickRelays.Add(ULobbyClickRelay::Bind(this, SwiftTurn, [this]
+	{
+		Current.bSwiftTurn = !Current.bSwiftTurn;
+		ReportChange();
+	}));
 	UButton* Edit = MakeButton(WidgetTree, LOCTEXT("EditLayout", "Edit"), EButtonStyle::Secondary, IronveilIcons::Layout, 120.f);
 	CentreButtonContent(Edit);
 	AllButtons.Add(Edit);
@@ -597,6 +604,7 @@ void USettingsPanelWidget::ShowValues()
 	OpacityValueText->SetText(FText::AsPercent(Interface.ControlOpacity));
 	VolumeValueText->SetText(FText::AsPercent(Interface.Volume));
 	ShowSwitch(LeftFireSwitch, Current.bLeftFireButton);
+	ShowSwitch(SwiftTurnSwitch, Current.bSwiftTurn);
 	ShowSwitch(ReadoutSwitch, Interface.bPerformanceReadout);
 	for (int32 Index = 0; Index < LootButtons.Num(); ++Index)
 	{
@@ -711,6 +719,7 @@ void USettingsPanelWidget::HandleResetClicked()
 		Current.LookSensitivity = Defaults.LookSensitivity;
 		Current.ScopeSensitivity = Defaults.ScopeSensitivity;
 		Current.bLeftFireButton = Defaults.bLeftFireButton;
+		Current.bSwiftTurn = Defaults.bSwiftTurn;
 		ChangeInterface([](FIronveilInterfaceChoices& Settings)
 		{
 			const FIronveilInterfaceChoices Shipped;

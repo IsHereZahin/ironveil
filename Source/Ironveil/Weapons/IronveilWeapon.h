@@ -250,6 +250,8 @@ private:
 	/** The definition's model (or the placeholder block), and where its muzzle is. */
 	void ApplyWeaponModel();
 	void HandleRefireTimer();
+	/** Fires the next round at ShotDueTime, one shot interval after the last. */
+	void AwaitNextShot(const UWeaponDefinition& Definition);
 	void FireShot();
 	bool BuildFireContext(FWeaponFireContext& OutContext) const;
 	/**
@@ -357,7 +359,9 @@ private:
 
 	/** The muzzle from the shooter's eyes, along the aim, to its right and up, as the last shot had it; zero before the first. */
 	FVector AimedMuzzle = FVector::ZeroVector;
-	FTimerHandle LateShotTimer;
+	/** A shot whose flash waits for the barrel to come round to it (Tick): where it went, and when the flash comes in any case. */
+	FVector LateShotAim = FVector::ZeroVector;
+	double LateShotUntil = 0.0;
 
 	TWeakObjectPtr<AIronveilCharacter> OwningCharacter;
 
@@ -370,6 +374,8 @@ private:
 	int32 MagazineAmmo = 0;
 
 	double LastShotTime = -1000.0;
+	/** When the next round of a burst is due. A frame that comes later fires it then, and the round after keeps to the beat. */
+	double ShotDueTime = 0.0;
 	double ReloadStartTime = 0.0;
 	/** The enemy shot assistance last bent toward, on the machine resolving or predicting the shots. */
 	FShotAssistMemory ShotAssistMemory;
@@ -379,6 +385,8 @@ private:
 	int32 ShotCounter = 0;
 	int32 BurstShotsRemaining = 0;
 	bool bTriggerHeld = false;
+	/** The trigger was pulled and has fired nothing yet: that round comes even if the finger is off again by then. */
+	bool bShotOwed = false;
 
 	// Server only, for validating a remote client's requests.
 	double LastAcceptedShotTimestamp = -1000.0;

@@ -30,6 +30,9 @@ namespace
 	/** Time a listen-server host gives its clients to leave before closing the match. */
 	constexpr float HostLeaveDelay = 1.f;
 
+	/** How fast the drag's measured speed follows the finger, per second: one uneven touch report must not jerk the gain. */
+	constexpr float TouchLookSpeedRate = 25.f;
+
 	/** Where a dropped item lands: this far in front of the player, a little above their feet. */
 	constexpr float DroppedItemDistance = 90.f;
 	constexpr float DroppedItemHeight = 40.f;
@@ -320,7 +323,7 @@ void AIronveilPlayerController::AddTouchLook(const FVector2D& DeltaPixels)
 {
 	if (IsGameplayInputAllowed())
 	{
-		ApplyTouchLookDelta(DeltaPixels);
+		PendingTouchLook += DeltaPixels;
 	}
 }
 
@@ -379,6 +382,8 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 
 void AIronveilPlayerController::PlayerTick(float DeltaTime)
 {
+	// Before the engine turns the controller by this frame's input, so a drag shows in this frame's picture.
+	ApplyTouchLook(DeltaTime);
 	Super::PlayerTick(DeltaTime);
 	ApplyTouchStick();
 }
@@ -826,10 +831,7 @@ bool AIronveilPlayerController::HandleLookTouch(const FTouchId TouchId, ETouchTy
 		{
 			return false;
 		}
-		if (IsGameplayInputAllowed())
-		{
-			ApplyTouchLookDelta(TouchLocation - LastLookTouchLocation);
-		}
+		AddTouchLook(TouchLocation - LastLookTouchLocation);
 		LastLookTouchLocation = TouchLocation;
 		return true;
 
@@ -846,17 +848,29 @@ bool AIronveilPlayerController::HandleLookTouch(const FTouchId TouchId, ETouchTy
 	}
 }
 
-void AIronveilPlayerController::ApplyTouchLookDelta(const FVector2D& DeltaPixels)
+void AIronveilPlayerController::ApplyTouchLook(float DeltaTime)
 {
+	const FVector2D DeltaPixels = PendingTouchLook;
+	PendingTouchLook = FVector2D::ZeroVector;
 	int32 ViewportWidth = 0;
 	int32 ViewportHeight = 0;
 	GetViewportSize(ViewportWidth, ViewportHeight);
-	if (ViewportHeight <= 0)
+	if (ViewportHeight <= 0 || DeltaTime <= 0.f)
 	{
 		return;
 	}
+	const FVector2D Heights = DeltaPixels / ViewportHeight;
+	TouchLookSpeed = FMath::FInterpTo(TouchLookSpeed, static_cast<float>(Heights.Size()) / DeltaTime, DeltaTime, TouchLookSpeedRate);
+	if (DeltaPixels.IsZero())
+	{
+		return;
+	}
+	const AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>();
+	const float MostGain = !GetControlSettings().bSwiftTurn ? 1.f
+		: IronveilCharacter && IronveilCharacter->IsViewedInFirstPerson() ? TouchSwiftGainScoped : TouchSwiftGain;
+	const float Gain = FMath::Lerp(1.f, MostGain, FMath::SmoothStep(static_cast<float>(TouchSwiftSpeed.X), static_cast<float>(TouchSwiftSpeed.Y), TouchLookSpeed));
 	// Dragging up looks up; screen Y grows downward.
-	const FVector2D Degrees = DeltaPixels / ViewportHeight * TouchLookSensitivity * GetLookScale();
+	const FVector2D Degrees = Heights * TouchLookSensitivity * Gain * GetLookScale();
 	AddYawInput(Degrees.X);
 	AddPitchInput(-Degrees.Y);
 }

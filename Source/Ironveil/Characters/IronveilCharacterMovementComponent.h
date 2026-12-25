@@ -65,6 +65,12 @@ public:
 	 */
 	bool CanVaultNow() const;
 
+	/**
+	 * The player pressed jump: the next move jumps, or vaults. The press is kept a moment, so a tap shorter than a frame and
+	 * one just before the feet touch the ground both count. For the machine that controls the body.
+	 */
+	void AskToJump() { JumpAskLeft = JumpAskSeconds; }
+
 	/** Climbing over or through something (see the class comment). */
 	bool IsVaulting() const;
 
@@ -242,6 +248,8 @@ private:
 	void PhysAboard(float DeltaTime);
 	void PhysDrop(float DeltaTime, int32 Iterations);
 
+	/** Hands a jump asked for (AskToJump) to the engine as soon as the body stands on something to jump from. */
+	void TakeAskedJump(float DeltaTime);
 	/** Starts a vault if there is something to vault right in front; false leaves the jump a plain jump. */
 	bool TryStartVault();
 	/**
@@ -271,6 +279,10 @@ private:
 	bool bWantsToSprint = false;
 	bool bIsAiming = false;
 	bool bWantsToProne = false;
+
+	/** How long a press on jump waits for the ground. */
+	static constexpr float JumpAskSeconds = 0.15f;
+	float JumpAskLeft = 0.f;
 
 	FVaultState Vault;
 	bool bGoingOver = false;

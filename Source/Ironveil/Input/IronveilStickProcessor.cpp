@@ -8,7 +8,7 @@ namespace
 	/** Offsets smaller than this are ignored, so a resting thumb does not creep. */
 	constexpr float StickDeadZone = 0.12f;
 	/** From here out the stick runs at the stance's full speed; between the dead zone and here it walks. */
-	constexpr float StickRunZone = 0.55f;
+	constexpr float StickRunZone = 0.45f;
 	/** The walk band's share of the stance's speed at its two ends (150 and 325 cm/s at a 600 run). */
 	constexpr float StickWalkShareSlowest = 0.25f;
 	constexpr float StickWalkShareFastest = 0.54f;
@@ -16,7 +16,7 @@ namespace
 	/** Auto-sprint starts once the thumb has held this far out and this close to straight up for this long... */
 	constexpr float AutoSprintStartDeflection = 0.85f;
 	constexpr float AutoSprintStartDegrees = 50.f;
-	constexpr double AutoSprintDelay = 0.12;
+	constexpr double AutoSprintDelay = 0.08;
 	/** ...and ends below this or past this, so a wobbling thumb does not flicker it on and off. */
 	constexpr float AutoSprintKeepDeflection = 0.75f;
 	constexpr float AutoSprintKeepDegrees = 60.f;

@@ -37,8 +37,8 @@ namespace
 {
 	/** Further off the aim than this the barrel, as drawn, is not where the shot goes. */
 	constexpr float PointsAlongDegrees = 15.f;
-	/** How long the body and the weapon take to come round to the aim. */
-	constexpr float LateShotSeconds = 0.05f;
+	/** The longest a shot's flash waits for the body and the weapon to come round to the aim. */
+	constexpr double LateShotSeconds = 0.05;
 	/** The grip of a weapon held up to the eye, from there: along the aim, to its right and up (cm). */
 	const FVector UnseenMuzzle(28.0, 8.0, -8.0);
 
@@ -583,6 +583,7 @@ void AIronveilWeapon::OnUnequipped()
 {
 	ClearTimers();
 	bTriggerHeld = false;
+	bShotOwed = false;
 	// An interrupted reload never took ammo from the inventory, so nothing needs refunding.
 	WeaponState = EWeaponState::Equipping;
 }
@@ -606,9 +607,14 @@ void AIronveilWeapon::StartFire()
 	bTriggerHeld = true;
 
 	const UWeaponDefinition* Definition = GetDefinition();
-	if (!Definition || WeaponState != EWeaponState::Idle || GetWorldTimerManager().IsTimerActive(RefireTimer))
+	if (!Definition || WeaponState != EWeaponState::Idle)
 	{
 		// Equip/reload completion resumes firing while the trigger is still held.
+		return;
+	}
+	bShotOwed = true;
+	if (GetWorldTimerManager().IsTimerActive(RefireTimer))
+	{
 		return;
 	}
 
@@ -625,20 +631,28 @@ void AIronveilWeapon::StartFire()
 	BurstShotsRemaining = Definition->Firing.FireMode == EWeaponFireMode::Burst ? Definition->Firing.BurstCount : 1;
 
 	// Respect fire rate even when the trigger is tapped faster than the weapon cycles.
-	const double Wait = LastShotTime + Definition->Firing.GetShotInterval() - GetWorld()->GetTimeSeconds();
-	if (Wait > 0.0)
+	if (LastShotTime + Definition->Firing.GetShotInterval() > GetWorld()->GetTimeSeconds())
 	{
-		GetWorldTimerManager().SetTimer(RefireTimer, this, &ThisClass::HandleRefireTimer, static_cast<float>(Wait), false);
+		AwaitNextShot(*Definition);
 	}
 	else
 	{
+		ShotDueTime = GetWorld()->GetTimeSeconds();
 		HandleRefireTimer();
 	}
 }
 
+void AIronveilWeapon::AwaitNextShot(const UWeaponDefinition& Definition)
+{
+	ShotDueTime = LastShotTime + Definition.Firing.GetShotInterval();
+	// At the least the next frame: a frame never fires twice.
+	const double Wait = FMath::Max(ShotDueTime - GetWorld()->GetTimeSeconds(), UE_DOUBLE_KINDA_SMALL_NUMBER);
+	GetWorldTimerManager().SetTimer(RefireTimer, this, &ThisClass::HandleRefireTimer, static_cast<float>(Wait), false);
+}
+
 void AIronveilWeapon::StopFire()
 {
-	// Bursts finish on their own; full-auto stops at the next cycle.
+	// Bursts finish on their own; full-auto stops at the next cycle, but a tap always gets its round (bShotOwed).
 	bTriggerHeld = false;
 }
 
@@ -651,10 +665,11 @@ void AIronveilWeapon::HandleRefireTimer()
 	}
 
 	const FWeaponFiringStats& Firing = Definition->Firing;
-	if (Firing.FireMode == EWeaponFireMode::FullAuto && !bTriggerHeld)
+	if (Firing.FireMode == EWeaponFireMode::FullAuto && !bTriggerHeld && !bShotOwed)
 	{
 		return;
 	}
+	bShotOwed = false;
 	if (MagazineAmmo < Firing.AmmoPerShot)
 	{
 		StartReload();
@@ -683,7 +698,7 @@ void AIronveilWeapon::HandleRefireTimer()
 	}
 	if (bKeepFiring)
 	{
-		GetWorldTimerManager().SetTimer(RefireTimer, this, &ThisClass::HandleRefireTimer, Firing.GetShotInterval(), false);
+		AwaitNextShot(*Definition);
 	}
 }
 
@@ -700,7 +715,10 @@ void AIronveilWeapon::FireShot()
 	++ShotCounter;
 	Context.Seed = MakeShotSeed(ShotCounter);
 	SetMagazineAmmo(MagazineAmmo - Definition->Firing.AmmoPerShot);
-	LastShotTime = GetWorld()->GetTimeSeconds();
+	// The shot counts from when it was due, not from the frame that got to it: at 60 frames a second a rifle would otherwise
+	// lose a frame on every round, and a slower phone would fire a slower gun.
+	const double Late = FMath::Clamp(GetWorld()->GetTimeSeconds() - ShotDueTime, 0.0, static_cast<double>(Definition->Firing.GetShotInterval()));
+	LastShotTime = GetWorld()->GetTimeSeconds() - Late;
 
 	// A remote client sends the aim as it was, so the server decides any assistance itself.
 	const FVector UnassistedAim = Context.AimDirection;
@@ -717,7 +735,7 @@ void AIronveilWeapon::FireShot()
 		ExecuteShot(Context);
 
 		FWeaponShotRequest Request;
-		Request.Timestamp = GetServerTime();
+		Request.Timestamp = GetServerTime() - Late;
 		Request.ViewOrigin = Context.ViewOrigin;
 		Request.AimDirection = UnassistedAim;
 		Request.ShotId = ShotCounter;
@@ -811,8 +829,9 @@ void AIronveilWeapon::PlayFireMotion(const FVector& Aim)
 		}
 		else
 		{
-			// The first shot of a runner: the round is away at once, the flash a moment later, on the barrel come round to it.
-			GetWorldTimerManager().SetTimer(LateShotTimer, this, &ThisClass::ShowShotAtWeapon, LateShotSeconds, false);
+			// The first shot of a runner: the round is away at once, the flash as soon as the barrel has come round to it (Tick).
+			LateShotAim = Aim;
+			LateShotUntil = GetWorld()->GetTimeSeconds() + LateShotSeconds;
 		}
 	}
 }
@@ -1301,6 +1320,12 @@ void AIronveilWeapon::Tick(float DeltaSeconds)
 		CurrentBloom = FMath::Max(CurrentBloom - Definition->Accuracy.BloomRecoveryPerSecond * DeltaSeconds, 0.f);
 	}
 	SettleRecoil(*Definition, DeltaSeconds);
+
+	if (LateShotUntil > 0.0 && (GetWorld()->GetTimeSeconds() >= LateShotUntil || PointsAlong(LateShotAim)))
+	{
+		LateShotUntil = 0.0;
+		ShowShotAtWeapon();
+	}
 }
 
 void AIronveilWeapon::SettleRecoil(const UWeaponDefinition& Definition, float DeltaSeconds)
@@ -1460,6 +1485,6 @@ void AIronveilWeapon::ClearTimers()
 		TimerManager.ClearTimer(RefireTimer);
 		TimerManager.ClearTimer(ReloadTimer);
 		TimerManager.ClearTimer(EquipTimer);
-		TimerManager.ClearTimer(LateShotTimer);
 	}
+	LateShotUntil = 0.0;
 }

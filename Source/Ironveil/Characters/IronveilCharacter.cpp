@@ -170,7 +170,7 @@ namespace
 	constexpr float FallDamping = 0.1f;
 	constexpr float FallTurnDamping = 0.6f;
 	constexpr float SightViewNearPlane = 3.f;
-	constexpr float SightRaiseSeconds = 0.13f;
+	constexpr float SightRaiseSeconds = 0.1f;
 	/** Where the weapon comes up from, relative to the eye's axis (right, up). */
 	constexpr float SightRaiseRight = 4.f;
 	constexpr float SightRaiseUp = -7.f;
@@ -896,12 +896,12 @@ void AIronveilCharacter::Jump()
 		Movement->SetWantsToProne(false);
 		return;
 	}
-	if (bIsCrouched)
+	// Out of a crouch it stands up and jumps in one go.
+	UnCrouch();
+	if (Movement)
 	{
-		UnCrouch();
-		return;
+		Movement->AskToJump();
 	}
-	Super::Jump();
 }
 
 void AIronveilCharacter::StartAim()

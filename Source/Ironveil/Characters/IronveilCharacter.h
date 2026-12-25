@@ -370,7 +370,7 @@ private:
 	float HipFieldOfView = 90.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
-	float FieldOfViewInterpSpeed = 14.f;
+	float FieldOfViewInterpSpeed = 22.f;
 
 	/** A full shot kick: how far it pushes the shoulder camera back, how much it widens the view, how fast it settles. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0", Units = "cm"))
@@ -384,7 +384,7 @@ private:
 
 	/** How quickly the view follows the eyes down and up when crouching. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
-	float ViewHeightInterpSpeed = 10.f;
+	float ViewHeightInterpSpeed = 16.f;
 
 	/** The mannequins; each player gets one by player number, so a match shows both. */
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")

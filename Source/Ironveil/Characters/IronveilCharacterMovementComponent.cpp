@@ -173,6 +173,7 @@ UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 void UIronveilCharacterMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	JumpWhenDoorShuts();
+	TakeAskedJump(DeltaTime);
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	if (AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner))
 	{
@@ -299,7 +300,36 @@ bool UIronveilCharacterMovementComponent::DoJump(bool bReplayingMoves, float Del
 	{
 		return GetDropStage() == EIronveilDropStage::Aboard && LeavePlane(bReplayingMoves, DeltaTime);
 	}
+	if (CharacterOwner && CharacterOwner->bIsCrouched && !bWantsToCrouch && !IsProne())
+	{
+		// A jump out of a crouch: the engine stands the body up only after this, and a crouched body does not jump. The wish
+		// to stand comes with the same move, so the server and a replay do the same. No room above leaves it crouched.
+		UnCrouch(/*bClientSimulation*/ false);
+	}
 	return TryStartVault() || Super::DoJump(bReplayingMoves, DeltaTime);
+}
+
+void UIronveilCharacterMovementComponent::TakeAskedJump(float DeltaTime)
+{
+	const AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner);
+	if (JumpAskLeft <= 0.f || !Owner)
+	{
+		return;
+	}
+	if (!Owner->CanAct())
+	{
+		JumpAskLeft = 0.f;
+	}
+	else if (IsMovingOnGround())
+	{
+		JumpAskLeft = 0.f;
+		// The engine's own press, past AIronveilCharacter::Jump, which only asks.
+		CharacterOwner->ACharacter::Jump();
+	}
+	else
+	{
+		JumpAskLeft -= DeltaTime;
+	}
 }
 
 bool UIronveilCharacterMovementComponent::TryStartVault()

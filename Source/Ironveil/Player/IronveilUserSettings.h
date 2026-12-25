@@ -57,6 +57,10 @@ struct IRONVEIL_API FIronveilControlSettings
 	UPROPERTY()
 	bool bLeftFireButton = true;
 
+	/** Touch: a quick swipe turns the view further than a slow drag of the same length. */
+	UPROPERTY()
+	bool bSwiftTurn = true;
+
 	UPROPERTY()
 	FIronveilLootPreferences Loot;
 

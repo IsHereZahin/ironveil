@@ -187,6 +187,7 @@ private:
 	TArray<float> SwitchSlide;
 	TArray<bool> SwitchOn;
 	int32 LeftFireSwitch = INDEX_NONE;
+	int32 SwiftTurnSwitch = INDEX_NONE;
 	int32 FirstLootSwitch = INDEX_NONE;
 	int32 ReadoutSwitch = INDEX_NONE;
 

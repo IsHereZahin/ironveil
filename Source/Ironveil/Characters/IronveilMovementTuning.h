@@ -34,18 +34,18 @@ public:
 
 	/** Starting, turning and every stance but prone: high, so the body answers the stick at once. */
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "1.0", Units = "cm/s^2"))
-	float RunAcceleration = 5000.f;
+	float RunAcceleration = 8000.f;
 
 	/** From run speed up to sprint speed: a short build-up rather than a jump in speed. */
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "1.0", Units = "cm/s^2"))
-	float SprintRampAcceleration = 2500.f;
+	float SprintRampAcceleration = 4000.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "1.0", Units = "cm/s^2"))
 	float ProneAcceleration = 900.f;
 
 	/** How quickly a run changes direction (and, doubled, how hard it stops). */
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "0.0"))
-	float GroundFriction = 12.f;
+	float GroundFriction = 18.f;
 
 	UPROPERTY(config, EditAnywhere, Category = "Acceleration", meta = (ClampMin = "0.0", Units = "cm/s^2"))
 	float BrakingDecelerationWalking = 3000.f;
@@ -58,9 +58,9 @@ public:
 	float FallGravityScale = 1.2f;
 
 	/**
-	 * How much of RunAcceleration steers in the air. 0.15 x 5000 is 750 cm/s^2, in step with the run speed: about as
+	 * How much of RunAcceleration steers in the air. 0.094 x 8000 is 750 cm/s^2, in step with the run speed: about as
 	 * much of the run can be turned round in one jump as at the older, slower tunings, so a jump still commits.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Jump", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float AirControl = 0.15f;
+	float AirControl = 0.094f;
 };

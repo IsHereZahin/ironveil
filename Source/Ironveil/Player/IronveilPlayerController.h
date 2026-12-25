@@ -139,6 +139,8 @@ public:
 	const FIronveilStickProcessor& GetTouchStick() const { return TouchStick; }
 	/** A finger dragged this many screen pixels on a control that also aims (the fire buttons). */
 	void AddTouchLook(const FVector2D& DeltaPixels);
+	/** Touches that start right of this share of the screen's width turn the view; left of it they are the stick's. */
+	float GetTouchLookStartFraction() const { return TouchLookStartFraction; }
 	void HandleTouchAction(EIronveilTouchAction Action, bool bPressed);
 
 	/** The player's saved control preferences, loaded on first use. */
@@ -209,7 +211,7 @@ private:
 	float GetLookScale() const;
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
 	/** Turns the view for a drag of DeltaPixels on screen (drag-to-look and drag-to-aim). */
-	void ApplyTouchLookDelta(const FVector2D& DeltaPixels);
+	void ApplyTouchLook(float DeltaTime);
 	/** Moves the character by the touch stick for this frame (PlayerTick, before the pawn's movement ticks). */
 	void ApplyTouchStick();
 	FIronveilStickContext MakeTouchStickContext(const AIronveilCharacter* IronveilCharacter) const;
@@ -247,9 +249,24 @@ private:
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Input", meta = (ClampMin = "0.01"))
 	float LookSensitivity = 2.5f;
 
-	/** Degrees the view turns for a drag the full height of the screen. Overridable in DefaultGame.ini. */
+	/** Degrees the view turns for a slow drag the full height of the screen. Overridable in DefaultGame.ini. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Input|Touch", meta = (ClampMin = "1.0"))
-	float TouchLookSensitivity = 120.f;
+	float TouchLookSensitivity = 130.f;
+
+	/**
+	 * A quick swipe turns further than a slow drag of the same length, so one flick brings the view round while small
+	 * corrections stay fine: the factor a drag reaches at TouchSwiftSpeed (the player can turn it off in Settings).
+	 */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Input|Touch", meta = (ClampMin = "1.0"))
+	float TouchSwiftGain = 1.9f;
+
+	/** The same through a scope, where a wild jump of the view would cost the target. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Input|Touch", meta = (ClampMin = "1.0"))
+	float TouchSwiftGainScoped = 1.35f;
+
+	/** Screen heights a second: up to X a drag is slow, from Y on it has the whole gain. */
+	UPROPERTY(Config, EditDefaultsOnly, Category = "Input|Touch")
+	FVector2D TouchSwiftSpeed = FVector2D(0.6f, 3.f);
 
 	/** Touches that start right of this fraction of the screen width (and miss the controls) turn the view. */
 	UPROPERTY(Config, EditDefaultsOnly, Category = "Input|Touch", meta = (ClampMin = "0.0", ClampMax = "1.0"))
@@ -258,6 +275,10 @@ private:
 	/** The finger currently turning the view, if any. */
 	TOptional<FTouchId> LookTouch;
 	FVector2D LastLookTouchLocation = FVector2D::ZeroVector;
+	/** Screen pixels the fingers dragged since the last frame, turned into this frame's view by ApplyTouchLook. */
+	FVector2D PendingTouchLook = FVector2D::ZeroVector;
+	/** The drag's speed in screen heights a second, evened out over a few frames: only the gain reads it, never the view itself. */
+	float TouchLookSpeed = 0.f;
 
 	/** The touch move stick's rules and state: the touch HUD feeds it, ApplyTouchStick runs it. */
 	FIronveilStickProcessor TouchStick;

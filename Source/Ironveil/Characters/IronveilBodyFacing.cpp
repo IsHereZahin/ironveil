@@ -2,8 +2,8 @@
 
 namespace
 {
-	/** Turning to where the body runs: right round in a tenth of a second (degrees a second). */
-	constexpr float TravelTurnRate = 1800.f;
+	/** Turning to where the body runs: right round in less than a tenth of a second, with the velocity (degrees a second). */
+	constexpr float TravelTurnRate = 2400.f;
 	/** Turning to the view to fight: from any way to the aim within three pictures, so the first shot leaves a gun that points there. */
 	constexpr float FightTurnRate = 4800.f;
 

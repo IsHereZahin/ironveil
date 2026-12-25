@@ -1,5 +1,6 @@
 #include "UI/TouchHUDWidget.h"
 
+#include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -153,6 +154,18 @@ namespace
 	constexpr float TouchInspectGap = 14.f;
 	/** How far above the base (in base radii) the finger must go to arm the sprint lock. */
 	constexpr float TouchLockArmDistance = 0.45f;
+	/** Touches this near the base (in base radii) steer from it where it stands. */
+	constexpr float TouchStickReach = 1.4f;
+	/**
+	 * How far from the resting base a finger still finds the stick, in layout units: over the whole left of the screen below
+	 * the left fire button. The right end is cut off where touches start to turn the view.
+	 */
+	const FMargin TouchStickCatch(420.f, 362.f, 470.f, 320.f);
+	/**
+	 * A finger further out than this (in base radii) drags the steering's centre along, so turning back answers after the
+	 * same short way wherever the thumb has got to, not only once it has come all the way back over the base.
+	 */
+	constexpr float TouchStickTrail = 1.25f;
 	/** The lock marker appears once the stick is pushed this far forward. */
 	constexpr float TouchLockHintFraction = 0.55f;
 
@@ -325,15 +338,15 @@ void UTouchControlWidget::Release()
 
 FReply UTouchControlWidget::NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent)
 {
-	if (Finger.IsSet())
-	{
-		// One finger per control; a second finger on it does nothing.
-		return FReply::Handled();
-	}
 	const FVector2D Local = InGeometry.AbsoluteToLocal(InGestureEvent.GetScreenSpacePosition());
 	if (!AcceptsTouchAt(Local, InGeometry.GetLocalSize()))
 	{
 		return FReply::Unhandled();
+	}
+	if (Finger.IsSet())
+	{
+		// One finger per control; a second finger on it does nothing.
+		return FReply::Handled();
 	}
 	Finger = InGestureEvent.GetPointerIndex();
 	LastScreenPosition = InGestureEvent.GetScreenSpacePosition();
@@ -690,9 +703,7 @@ void UTouchStickWidget::Setup(float BaseDiameter)
 	using namespace IronveilUIStyle;
 
 	Radius = BaseDiameter * 0.5f;
-	const float Width = BaseDiameter * 1.3f;
-	LockZoneHeight = BaseDiameter * 0.6f;
-	Size = FVector2D(Width, Width + LockZoneHeight);
+	Size = FVector2D(TouchStickCatch.GetDesiredSize2f());
 
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = MakeTouchSized(WidgetTree, Canvas, Size);
@@ -710,7 +721,7 @@ void UTouchStickWidget::Setup(float BaseDiameter)
 	LockIcon = MakeHudIcon(WidgetTree, IronveilIcons::SprintLock, 76.f * TouchIconFraction * TouchPointsPerUnit);
 	AddCentredToOverlay(Marker, LockIcon);
 	LockMarker = Marker;
-	AddToCanvas(Canvas, Marker, FAnchors(0.f), FVector2D(0.5f), FVector2D(Width * 0.5f, LockZoneHeight * 0.45f));
+	AddToCanvas(Canvas, Marker, FAnchors(0.f), FVector2D(0.5f), Centre - FVector2D(0.f, BaseDiameter * 0.98f));
 
 	WidgetTree->RootWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
 	SetVisibility(ESlateVisibility::Visible);
@@ -719,7 +730,7 @@ void UTouchStickWidget::Setup(float BaseDiameter)
 
 FVector2D UTouchStickWidget::GetBaseCentre() const
 {
-	return FVector2D(Size.X * 0.5f, LockZoneHeight + Size.X * 0.5f);
+	return FVector2D(TouchStickCatch.Left, TouchStickCatch.Top);
 }
 
 FVector2D UTouchStickWidget::GetBaseCentreAlignment() const
@@ -763,12 +774,33 @@ FVector2D UTouchStickWidget::GetAbsolutePointAt(const FVector2D& Deflection) con
 
 bool UTouchStickWidget::AcceptsTouchAt(const FVector2D& LocalPosition, const FVector2D& LocalSize) const
 {
-	// Anywhere near the base; and while running locked, anywhere on the stick, to take back control.
-	return bShownLocked || FVector2D::Distance(LocalPosition, GetBaseCentre()) <= Radius * 1.4f;
+	if (IsOnBase(LocalPosition))
+	{
+		return true;
+	}
+	// Anywhere else in the left of the screen, up to where a touch turns the view (AIronveilPlayerController::HandleLookTouch).
+	const AIronveilPlayerController* Controller = GetOwningPlayer<AIronveilPlayerController>();
+	FVector2D Pixel = FVector2D::ZeroVector;
+	FVector2D Unused = FVector2D::ZeroVector;
+	USlateBlueprintLibrary::LocalToViewport(const_cast<UTouchStickWidget*>(this), GetCachedGeometry(), LocalPosition, Pixel, Unused);
+	int32 ViewportWidth = 0;
+	int32 ViewportHeight = 0;
+	if (Controller)
+	{
+		Controller->GetViewportSize(ViewportWidth, ViewportHeight);
+	}
+	return ViewportWidth > 0 && Pixel.X < ViewportWidth * Controller->GetTouchLookStartFraction();
+}
+
+bool UTouchStickWidget::IsOnBase(const FVector2D& LocalPosition) const
+{
+	return FVector2D::Distance(LocalPosition, GetBaseCentre()) <= Radius * TouchStickReach;
 }
 
 void UTouchStickWidget::OnFingerDown(const FVector2D& LocalPosition, const FVector2D& LocalSize)
 {
+	BaseShift = IsOnBase(LocalPosition) ? FVector2D::ZeroVector : LocalPosition - GetBaseCentre();
+	SteerCentre = FVector2D::ZeroVector;
 	TrackFinger(LocalPosition);
 }
 
@@ -782,15 +814,18 @@ void UTouchStickWidget::OnFingerUp()
 	// The finger is already gone (IsHeld is false); the processor reads the arming from the last held sample.
 	bLockArmed = false;
 	ThumbOffset = FVector2D::ZeroVector;
+	BaseShift = FVector2D::ZeroVector;
 	ApplyLook();
 	NotifyInputChanged();
 }
 
 void UTouchStickWidget::TrackFinger(const FVector2D& LocalPosition)
 {
-	const FVector2D Offset = LocalPosition - GetBaseCentre();
+	const FVector2D Offset = LocalPosition - GetBaseCentre() - BaseShift;
 	bLockArmed = Offset.Y < -Radius * (1.f + TouchLockArmDistance) && FMath::Abs(Offset.X) < Radius;
-	ThumbOffset = Offset.GetClampedToMaxSize(Radius);
+	const FVector2D Reach = Offset - SteerCentre;
+	SteerCentre += Reach - Reach.GetClampedToMaxSize(Radius * TouchStickTrail);
+	ThumbOffset = (Offset - SteerCentre).GetClampedToMaxSize(Radius);
 	ApplyLook();
 	NotifyInputChanged();
 }
@@ -811,7 +846,9 @@ void UTouchStickWidget::ApplyLook()
 	{
 		// A locked run parks the thumb at the top, where the finger let go.
 		const FVector2D Resting = bShownLocked ? FVector2D(0.f, -Radius) : FVector2D::ZeroVector;
-		Thumb->SetRenderTranslation(IsHeld() ? ThumbOffset : Resting);
+		Thumb->SetRenderTranslation(BaseShift + (IsHeld() ? ThumbOffset : Resting));
+		Base->SetRenderTranslation(BaseShift);
+		LockMarker->SetRenderTranslation(BaseShift);
 		const float Strength = IsHeld() || bShownLocked ? 1.f : TouchStickRestOpacity;
 		Thumb->SetRenderOpacity(Strength);
 		Base->SetRenderOpacity(Strength);
@@ -1862,7 +1899,7 @@ namespace
 		static const TPair<const TCHAR*, EIronveilTouchAction> Actions[] = {
 			{ TEXT("fire"), EIronveilTouchAction::Fire }, { TEXT("scope"), EIronveilTouchAction::Scope },
 			{ TEXT("crouch"), EIronveilTouchAction::Crouch }, { TEXT("prone"), EIronveilTouchAction::Prone },
-			{ TEXT("throw"), EIronveilTouchAction::Throw }, { TEXT("heal"), EIronveilTouchAction::Heal },
+			{ TEXT("throw"), EIronveilTouchAction::Throw }, { TEXT("heal"), EIronveilTouchAction::Heal }, { TEXT("jump"), EIronveilTouchAction::Jump },
 		};
 		for (const TPair<const TCHAR*, EIronveilTouchAction>& Entry : Actions)
 		{
@@ -1910,7 +1947,7 @@ namespace
 		const bool bKnownControl = bStick || bSprint || FindScriptedAction(Control, Action);
 		if (!bKnownControl || (Phase != TEXT("down") && Phase != TEXT("move") && Phase != TEXT("up")))
 		{
-			UE_LOG(LogIronveil, Warning, TEXT("ironveil.Touch: 'stick down|move X Y', 'stick up', 'stick where', or '<sprint|fire|scope|crouch|prone|throw|heal> down|up'."));
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.Touch: 'stick down|move X Y', 'stick up', 'stick where', or '<sprint|fire|scope|crouch|prone|jump|throw|heal> down|up'."));
 			return;
 		}
 		const FVector2D Deflection(Args.IsValidIndex(2) ? FCString::Atof(*Args[2]) : 0.f, Args.IsValidIndex(3) ? FCString::Atof(*Args[3]) : 0.f);
@@ -1941,9 +1978,9 @@ namespace
 	FAutoConsoleCommandWithWorldAndArgs CmdTouch(
 		TEXT("ironveil.Touch"),
 		TEXT("Development builds, touch controls on (-faketouches on PC). 'stick down|move X Y' puts or moves a scripted finger on ")
-		TEXT("the move stick at that deflection in base radii (X right, Y forward; touch down within 1.4, past 1.45 forward arms ")
+		TEXT("the move stick at that deflection in base radii (X right, Y forward; within 1.4 the base stays, past 1.45 forward arms ")
 		TEXT("the lock); 'stick up' lifts it; 'stick where' logs the base centre and radius in screen pixels; ")
-		TEXT("'sprint|fire|scope|crouch|prone|throw|heal down|up' presses a button as its touch does. Delivered when the next ")
+		TEXT("'sprint|fire|scope|crouch|prone|jump|throw|heal down|up' presses a button as its touch does. Delivered when the next ")
 		TEXT("frame samples input, where a phone's touches arrive. 'layout' logs where the main controls sit, in layout units."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RunTouchCommand));
 }
