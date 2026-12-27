@@ -14,7 +14,6 @@
 #include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "UI/IronveilUIStyle.h"
-#include "UI/TouchHUDWidget.h"
 #include "World/IronveilMapInfo.h"
 
 #define LOCTEXT_NAMESPACE "IronveilTouchLayoutEditor"
@@ -32,6 +31,8 @@ namespace IronveilLayoutEditorDetail
 	/** Between a control's edge and its name, and the height a name needs. */
 	constexpr float NameGap = 8.f;
 	constexpr float NameRoom = 44.f;
+	/** What goes with another control, against those that can be moved. */
+	constexpr float FollowerOpacity = 0.4f;
 
 	/** The map being played, or in the lobby the first one offered: the minimap's own ground, so its box reads as the minimap. */
 	UTexture2D* FindMapPicture(const UWorld* World)
@@ -50,7 +51,7 @@ UTouchLayoutEditorWidget* UTouchLayoutEditorWidget::Open(APlayerController* Play
 	UTouchLayoutEditorWidget* Editor = Player ? CreateWidget<UTouchLayoutEditorWidget>(Player) : nullptr;
 	if (Editor)
 	{
-		Editor->Controls[static_cast<int32>(EIronveilTouchSpot::LeftFire)]->SetShown(bWithLeftFire);
+		Editor->Controls[static_cast<int32>(EIronveilTouchSpot::LeftFire)]->SetShown(bWithLeftFire, /*bAtOnce*/ true);
 		Editor->ShowOverlaps();
 		Editor->AddToViewport(IronveilLayoutEditorDetail::LayerOrder);
 		Editor->SetKeyboardFocus();
@@ -81,10 +82,15 @@ void UTouchLayoutEditorWidget::BuildLayout()
 	AddFullScreen(Root, Ground);
 	Ground->SetVisibility(ESlateVisibility::Visible);
 	Area = AddSafeCanvas(WidgetTree, Root);
-	IronveilTouchControls::AddFixedOutlines(WidgetTree, Area, FindMapPicture(GetWorld()));
+	Weapons = IronveilTouchControls::AddFixedOutlines(WidgetTree, Area, FindMapPicture(GetWorld()));
 
 	WantedAnchors.SetNum(SpotCount);
 	ShownAnchors.SetNum(SpotCount);
+	NextThrow = WidgetTree->ConstructWidget<UTouchButtonWidget>(UTouchButtonWidget::StaticClass());
+	NextThrow->Setup(IronveilIcons::Grenade, IronveilTouchControls::NextThrowDiameter);
+	NextThrow->SetLayerOpacity(FollowerOpacity);
+	NextThrow->SetVisibility(ESlateVisibility::HitTestInvisible);
+	AddToCanvas(Area, NextThrow, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
 	for (int32 Index = 0; Index < SpotCount; ++Index)
 	{
 		AddControl(static_cast<EIronveilTouchSpot>(Index));
@@ -125,9 +131,8 @@ void UTouchLayoutEditorWidget::AddControl(EIronveilTouchSpot Spot)
 	}
 	else if (Info.Icon == 0)
 	{
-		Control->SetLabel(LOCTEXT("LayoutStick", "Move"));
+		Control->ShowAsStick();
 	}
-	Control->SetPrimary(Spot == EIronveilTouchSpot::Fire);
 	Control->OnDragged = [this, Spot](const FVector2D& Delta) { Drag(Spot, Delta); };
 	Control->OnPressChanged = [this, Spot](bool bPressed)
 	{
@@ -144,22 +149,37 @@ void UTouchLayoutEditorWidget::AddControl(EIronveilTouchSpot Spot)
 	Controls.Add(Control);
 }
 
+bool UTouchLayoutEditorWidget::DoesPickUpCarryZoom() const
+{
+	return Places.GetAnchor(EIronveilTouchSpot::Zoom).Equals(Places.GetAnchor(EIronveilTouchSpot::PickUp));
+}
+
 void UTouchLayoutEditorWidget::ShowSpots()
 {
 	const FIronveilInterfaceChoices& Settings = UIronveilInterfaceSettings::Get();
+	LaidOutSize = IronveilTouchControls::GetAreaSize(Area);
+	ShownRevision = UIronveilInterfaceSettings::GetRevision();
+	Places = IronveilTouchControls::FPlaces(Settings, LaidOutSize);
 	for (int32 Index = 0; Index < Controls.Num(); ++Index)
 	{
 		const EIronveilTouchSpot Spot = static_cast<EIronveilTouchSpot>(Index);
-		const FVector2D Anchor = IronveilTouchControls::GetSpotAnchor(Settings, Spot);
+		const FVector2D& Anchor = Places.GetAnchor(Spot);
 		WantedAnchors[Index] = Anchor;
 		ShownAnchors[Index] = Anchor;
 		Controls[Index]->SetSizeFactor(Settings.ControlSize);
-		Controls[Index]->SetRenderOpacity(Settings.ControlOpacity);
+		Controls[Index]->SetTouchRadius(Places.GetTouchRadius(Spot));
+		Controls[Index]->SetLayerOpacity(Settings.ControlOpacity);
 		if (UCanvasPanelSlot* ControlSlot = Cast<UCanvasPanelSlot>(Controls[Index]->Slot))
 		{
 			ControlSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
 		}
 	}
+	IronveilTouchControls::PlaceNextThrow(*NextThrow, Places, Places.GetAnchor(EIronveilTouchSpot::Grenade));
+	if (UCanvasPanelSlot* WeaponsSlot = Cast<UCanvasPanelSlot>(Weapons->Slot))
+	{
+		WeaponsSlot->SetPosition(FVector2D(IronveilTouchControls::GetWeaponBarLeft(Places, /*bOneCard*/ false), WeaponsSlot->GetPosition().Y));
+	}
+	Controls[static_cast<int32>(EIronveilTouchSpot::Zoom)]->SetShown(!DoesPickUpCarryZoom(), /*bAtOnce*/ true);
 	PlaceName();
 	ShowOverlaps();
 }
@@ -172,7 +192,8 @@ void UTouchLayoutEditorWidget::Choose(EIronveilTouchSpot Spot)
 		Controls[Index]->SetToggled(Index == static_cast<int32>(Spot));
 	}
 	const bool bNamed = Spot != EIronveilTouchSpot::Count;
-	IronveilUIStyle::SetTextIfNew(ChosenName, IronveilTouchControls::GetSpotName(Spot));
+	IronveilUIStyle::SetTextIfNew(ChosenName, Spot == EIronveilTouchSpot::PickUp && DoesPickUpCarryZoom()
+		? LOCTEXT("LayoutPickUpAndZoom", "Pick up, zoom") : IronveilTouchControls::GetSpotName(Spot));
 	ChosenName->SetVisibility(bNamed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	PlaceName();
 }
@@ -216,6 +237,10 @@ void UTouchLayoutEditorWidget::Drag(EIronveilTouchSpot Spot, const FVector2D& De
 	{
 		ControlSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
 	}
+	if (Spot == EIronveilTouchSpot::Grenade)
+	{
+		IronveilTouchControls::PlaceNextThrow(*NextThrow, Places, Anchor);
+	}
 	PlaceName();
 	ShowOverlaps();
 }
@@ -225,9 +250,13 @@ void UTouchLayoutEditorWidget::Drop(EIronveilTouchSpot Spot)
 	const int32 Index = static_cast<int32>(Spot);
 	WantedAnchors[Index] = ShownAnchors[Index];
 	FIronveilInterfaceChoices Settings = UIronveilInterfaceSettings::Get();
-	if (ShownAnchors[Index].Equals(IronveilTouchControls::GetSpotAnchor(Settings, Spot)))
+	if (ShownAnchors[Index].Equals(Places.GetAnchor(Spot)))
 	{
 		return;
+	}
+	if (Spot == EIronveilTouchSpot::PickUp && DoesPickUpCarryZoom())
+	{
+		Settings.ControlSpots.Add(static_cast<uint8>(EIronveilTouchSpot::Zoom), ShownAnchors[Index]);
 	}
 	Settings.ControlSpots.Add(static_cast<uint8>(Spot), ShownAnchors[Index]);
 	UIronveilInterfaceSettings::Set(Settings, GetWorld());
@@ -250,7 +279,7 @@ void UTouchLayoutEditorWidget::ShowOverlaps()
 			for (int32 B = A + 1; B < Controls.Num(); ++B)
 			{
 				const double Apart = ((ShownAnchors[A] - ShownAnchors[B]) * AreaSize).Size();
-				if (Controls[A]->IsVisible() && Controls[B]->IsVisible() && Apart < GetRadius(A) + GetRadius(B) - OverlapSlack)
+				if (Controls[A]->IsWanted() && Controls[B]->IsWanted() && Apart < GetRadius(A) + GetRadius(B) - OverlapSlack)
 				{
 					Marked[A] = true;
 					Marked[B] = true;
@@ -264,7 +293,7 @@ void UTouchLayoutEditorWidget::ShowOverlaps()
 		Controls[Index]->SetWarning(Marked[Index]);
 	}
 	IronveilUIStyle::SetTextIfNew(HintText, bAny ? LOCTEXT("LayoutOverlap", "The marked controls stand on each other.")
-		: LOCTEXT("LayoutHint", "Drag each control to where your thumbs rest."));
+		: LOCTEXT("LayoutHint", "Drag each control to where your thumbs rest. What you have not moved makes room."));
 	IronveilUIStyle::SetColorIfNew(HintText, bAny ? IronveilUIStyle::CriticalColor : IronveilUIStyle::MutedTextColor);
 }
 
@@ -275,7 +304,13 @@ void UTouchLayoutEditorWidget::NativeTick(const FGeometry& MyGeometry, float InD
 	IronveilUIStyle::UpdatePressFeedback(ResetButton, InDeltaTime);
 	IronveilUIStyle::UpdatePressFeedback(DoneButton, InDeltaTime);
 	ResetTap.Advance(InDeltaTime);
-	// The area's size, which the check needs, is only known once the screen has been laid out.
+	// The area's size, which the places and the check need, is only known once the screen has been laid out. And a control put
+	// down on one that has not been moved sends that one aside (FPlaces), here as in the match.
+	const bool bDragged = Controls.ContainsByPredicate([](const UTouchButtonWidget* Control) { return Control->IsHeld(); });
+	if (!bDragged && (LaidOutSize != IronveilTouchControls::GetAreaSize(Area) || ShownRevision != UIronveilInterfaceSettings::GetRevision()))
+	{
+		ShowSpots();
+	}
 	ShowOverlaps();
 }
 

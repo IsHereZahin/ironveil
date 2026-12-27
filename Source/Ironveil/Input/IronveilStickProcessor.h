@@ -37,7 +37,7 @@ enum class EIronveilStickSprint : uint8
 	None,
 	/** Let go past the top, or the sprint button with the stick free: straight ahead, hands-free, until it is touched. */
 	Locked,
-	/** The sprint button with the thumb on the stick: sprints wherever the thumb points, until it lifts. */
+	/** The sprint button with the thumb on the stick, also when Auto had begun: sprints wherever the thumb points, until it lifts. */
 	Steered,
 	/** The thumb held at the top of the rim: sprints until it leaves. */
 	Auto,
@@ -61,7 +61,7 @@ public:
 	/** Advances auto-sprint and gives this frame's move and sprint. */
 	FIronveilStickOutput Update(const FIronveilStickContext& Context);
 
-	/** The sprint button: ends any sprint; otherwise sprints while steering, or locks a hands-free run. */
+	/** The sprint button: ends a sprint the player asked for, and keeps one that began by itself; otherwise sprints while steering, or locks a hands-free run. */
 	void ToggleSprint();
 	/** Fire, scope, crouch, prone, a grenade, a heal, or something else ending the run: any sprint ends. */
 	void CancelSprint();

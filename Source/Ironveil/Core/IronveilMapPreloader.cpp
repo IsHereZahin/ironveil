@@ -5,6 +5,13 @@
 #include "Engine/World.h"
 #include "UObject/Package.h"
 
+namespace
+{
+	constexpr float PreloadMaxProgressPerSecond = 0.6f;
+	/** The last step belongs to the map itself. */
+	constexpr float PreloadMostBeforeDone = 0.99f;
+}
+
 UIronveilMapPreloader* UIronveilMapPreloader::Get(const UObject* WorldContextObject)
 {
 	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
@@ -78,15 +85,24 @@ bool UIronveilMapPreloader::IsFinished(const FSoftObjectPath& Map) const
 	return PackageName.IsNone() || (PackageName == RequestedPackage && bFinished);
 }
 
-float UIronveilMapPreloader::GetProgress(const FSoftObjectPath& Map) const
+float UIronveilMapPreloader::AdvanceProgress(const FSoftObjectPath& Map, float DeltaSeconds)
 {
 	if (IsFinished(Map))
 	{
 		return 1.f;
 	}
-	const FName PackageName = GetPackageName(Map);
-	const float Percent = PackageName == RequestedPackage ? GetAsyncLoadPercentage(PackageName) : -1.f;
-	return Percent >= 0.f ? FMath::Clamp(Percent / 100.f, 0.f, 1.f) : 0.f;
+	if (GetPackageName(Map) != RequestedPackage)
+	{
+		return 0.f;
+	}
+	// A packaged game's loader knows no percentage (GetAsyncLoadPercentage answers -1). What it does know is how many
+	// packages are still on their way: they pile up as the map's needs are found, then grow fewer.
+	const int32 Waiting = GetNumAsyncPackages();
+	MostWaiting = FMath::Max(MostWaiting, Waiting);
+	const float Loaded = MostWaiting > 0 ? 1.f - static_cast<float>(Waiting) / MostWaiting : 0.f;
+	// The first few, seen before the pile has grown, must not count for much: it moves no faster than this.
+	Progress = FMath::Max(Progress, FMath::Min3(Loaded, Progress + PreloadMaxProgressPerSecond * DeltaSeconds, PreloadMostBeforeDone));
+	return Progress;
 }
 
 void UIronveilMapPreloader::Release()
@@ -95,6 +111,8 @@ void UIronveilMapPreloader::Release()
 	LoadedWorld = nullptr;
 	RequestedPackage = NAME_None;
 	bFinished = false;
+	Progress = 0.f;
+	MostWaiting = 0;
 }
 
 void UIronveilMapPreloader::HandlePostLoadMap(UWorld* OpenedWorld)

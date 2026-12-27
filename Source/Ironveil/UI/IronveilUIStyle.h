@@ -117,6 +117,9 @@ namespace IronveilUIStyle
 	/** A hairline frame with a breath of the same tint inside it; both fade with the widget. For buttons and empty slots. */
 	FSlateBrush MakeFrameBrush(const FLinearColor& Tint);
 
+	/** A dark plate with cut corners and a fine line round it, for words that stand on the scene like a sign. At least 32 units each way. */
+	FSlateBrush MakeCutPlateBrush(float Opacity);
+
 	/** Fill blended towards white by Amount, keeping its opacity: a subtle edge or highlight colour for that fill. */
 	FLinearColor Lighten(const FLinearColor& Fill, float Amount);
 
@@ -134,6 +137,12 @@ namespace IronveilUIStyle
 
 	/** Sets a text block's words or colour only when they differ, so a HUD refreshed every frame lays out only what changed. */
 	void SetTextIfNew(UTextBlock* Block, const FText& Text);
+	/**
+	 * Gives a widget its size for what it says now, before it is next drawn: in the scale of Frame, one round it that is always
+	 * drawn. ForceLayoutPrepass takes the widget's own, and what has been hidden so far may still hold that of a screen without
+	 * a size, in which words come out several times too large.
+	 */
+	void MeasureNow(UWidget& Widget, const UWidget& Frame);
 	void SetColorIfNew(UTextBlock* Block, const FLinearColor& Color);
 
 	/** IRONVEIL in its own letters (GameIcons.ttf), Size points tall. */
@@ -229,6 +238,8 @@ namespace IronveilUIStyle
 
 	/** A full-screen canvas inside a safe zone, so phone notches and rounded corners never cover what it holds. */
 	UCanvasPanel* AddSafeCanvas(UWidgetTree* Tree, UCanvasPanel* Root);
+	/** The same for what stands over the sights, in the middle of the screen: a cut-out at one side does not push it off that middle. */
+	UCanvasPanel* AddMiddleCanvas(UWidgetTree* Tree, UCanvasPanel* Root);
 
 	/** "4:12": whole minutes and seconds, as the death card and the results show the time survived. */
 	FText FormatClock(int32 Seconds);

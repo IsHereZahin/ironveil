@@ -21,10 +21,8 @@
 namespace IronveilGearWidgetsDetail
 {
 	constexpr float MagazineLineHeight = 3.f;
-	/** The last quarter of a magazine reads amber; the last tenth, or the last two rounds, red. */
+	/** The last quarter of a magazine reads amber, from the same round on as the reload button's line (IronveilTouchRules). */
 	constexpr float LowAmmoShare = 0.25f;
-	constexpr float CriticalAmmoShare = 0.1f;
-	constexpr int32 CriticalRounds = 2;
 	/** The carried weapon: how wide its card is beside the one in hand, and how bright. */
 	constexpr float CarriedOpacity = 0.78f;
 	constexpr int32 MaxAttachmentIcons = 5;
@@ -51,16 +49,18 @@ namespace IronveilGearWidgetsDetail
 		return Font;
 	}
 
-	/** Normal, amber in the last quarter, red at the very end: the colour a magazine this full reads in. */
-	FLinearColor AmmoColor(int32 Loaded, int32 Size, const FLinearColor& Normal)
+	/**
+	 * The colour a magazine reads in: amber in its last quarter; empty, the accent of the reload button that asks to be
+	 * pressed, or its amber while something else asks louder (bQuiet); red only with nothing left to load, when no press helps any more.
+	 */
+	FLinearColor AmmoColor(const FIronveilWeaponSlotView& View, int32 MagazineSize, const FLinearColor& Normal, bool bQuiet)
 	{
 		using namespace IronveilUIStyle;
-		const float Share = Size > 0 ? static_cast<float>(Loaded) / Size : 0.f;
-		if (Loaded <= CriticalRounds || Share <= CriticalAmmoShare)
+		if (View.MagazineAmmo <= 0)
 		{
-			return DangerColor;
+			return View.ReserveAmmo <= 0 ? DangerColor : bQuiet ? CriticalColor : AccentColor;
 		}
-		return Share <= LowAmmoShare ? CriticalColor : Normal;
+		return View.MagazineAmmo <= MagazineSize * LowAmmoShare ? CriticalColor : Normal;
 	}
 
 	/**
@@ -168,7 +168,7 @@ UWidget* UWeaponCardWidget::BuildCarried(const FVector2D& CardSize)
 	return Layers;
 }
 
-void UWeaponCardWidget::SetView(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress)
+void UWeaponCardWidget::SetView(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress, bool bQuiet)
 {
 	using namespace IronveilGearWidgetsDetail;
 	using namespace IronveilUIStyle;
@@ -191,25 +191,34 @@ void UWeaponCardWidget::SetView(const FIronveilWeaponSlotView& View, bool bReloa
 	}
 	if (View.bActive)
 	{
-		UpdateInHand(View, bReloading, ReloadProgress);
+		UpdateInHand(View, bReloading, ReloadProgress, bQuiet);
 	}
 	else
 	{
 		SetTextIfNew(CarriedCount, FText::AsNumber(View.MagazineAmmo));
-		SetColorIfNew(CarriedCount, View.MagazineAmmo > 0 ? TextColor : DangerColor);
+		// No press loads a weapon on the back: with rounds to spare it only warns.
+		SetColorIfNew(CarriedCount, View.MagazineAmmo > 0 ? TextColor : View.ReserveAmmo > 0 ? CriticalColor : DangerColor);
 	}
 }
 
-void UWeaponCardWidget::UpdateInHand(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress)
+void UWeaponCardWidget::SetCalling(bool bCalling)
+{
+	if (CarriedPanel)
+	{
+		CarriedPanel->SetRenderOpacity(bCalling ? 1.f : IronveilGearWidgetsDetail::CarriedOpacity);
+	}
+}
+
+void UWeaponCardWidget::UpdateInHand(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress, bool bQuiet)
 {
 	using namespace IronveilGearWidgetsDetail;
 	using namespace IronveilUIStyle;
 	const int32 MagazineSize = FMath::Max(View.MagazineSize, View.MagazineAmmo);
 
 	SetTextIfNew(MagazineText, FText::AsNumber(View.MagazineAmmo));
-	SetColorIfNew(MagazineText, AmmoColor(View.MagazineAmmo, MagazineSize, TextColor));
+	SetColorIfNew(MagazineText, AmmoColor(View, MagazineSize, TextColor, bQuiet));
 	SetTextIfNew(ReserveText, FText::AsNumber(View.ReserveAmmo));
-	SetColorIfNew(ReserveText, View.ReserveAmmo > 0 ? TextColor : DangerColor);
+	SetColorIfNew(ReserveText, View.ReserveAmmo > 0 ? TextColor : View.MagazineAmmo > 0 ? CriticalColor : DangerColor);
 
 	// Under the reserve: how it fires, or what needs doing.
 	FText Tag = View.FireMode.IsEmpty() ? View.Calibre : View.FireMode;
@@ -221,8 +230,8 @@ void UWeaponCardWidget::UpdateInHand(const FIronveilWeaponSlotView& View, bool b
 	}
 	else if (View.MagazineAmmo == 0)
 	{
-		Tag = View.ReserveAmmo > 0 ? LOCTEXT("Reload", "Reload") : LOCTEXT("NoAmmo", "No ammo");
-		TagColor = DangerColor;
+		Tag = View.ReserveAmmo > 0 ? LOCTEXT("Reload", "Reload") : LOCTEXT("NoRounds", "No rounds");
+		TagColor = AmmoColor(View, MagazineSize, TextColor, bQuiet);
 	}
 	SetTextIfNew(TagText, Tag);
 	SetColorIfNew(TagText, TagColor);
@@ -243,7 +252,7 @@ void UWeaponCardWidget::UpdateInHand(const FIronveilWeaponSlotView& View, bool b
 
 	const float Loaded = MagazineSize > 0 ? static_cast<float>(View.MagazineAmmo) / MagazineSize : 0.f;
 	MagazineBar->SetPercent(bReloading ? FMath::Clamp(ReloadProgress, 0.f, 1.f) : Loaded);
-	MagazineBar->SetFillColorAndOpacity(bReloading ? AccentColor : AmmoColor(View.MagazineAmmo, MagazineSize, AccentColor));
+	MagazineBar->SetFillColorAndOpacity(bReloading ? AccentColor : AmmoColor(View, MagazineSize, AccentColor, bQuiet));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

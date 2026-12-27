@@ -33,5 +33,8 @@ public class Ironveil : ModuleRules
 
 		// The deploy screen drawn while a map loads (UI/IronveilLoadingScreen), and two-bone IK for the lobby hero's emotes.
 		PrivateDependencyModuleNames.AddRange(new string[] { "MoviePlayer", "AnimationCore" });
+
+		// The list of what lies in a folder, to have a match's things ready before they are needed (Core/IronveilMatchAssets).
+		PrivateDependencyModuleNames.Add("AssetRegistry");
 	}
 }

@@ -9,6 +9,7 @@
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
+#include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/SizeBoxSlot.h"
 #include "Components/Slider.h"
@@ -29,10 +30,11 @@ namespace IronveilSettingsDetail
 	constexpr float ValueWidth = 96.f;
 	constexpr float ControlWidth = 390.f;
 	constexpr float RowWidth = LabelWidth + ControlWidth + ValueWidth;
-	/** Every row is a button's height, so a slider or a switch is as easy to hit as a button. */
-	constexpr float PanelRowHeight = IronveilUIStyle::ButtonMinHeight;
+	/** A row and its gap are 100 units: a thumb that takes one row never takes the next. */
+	constexpr float PanelRowHeight = 96.f;
 	constexpr float RowGap = 4.f;
-	constexpr int32 TouchRowCount = 7;
+	/** The longest page scrolls: the row cut through its words at the window's end shows that it goes on. */
+	constexpr float TouchPageHeight = 552.f;
 	constexpr int32 DesktopRowCount = 5;
 
 	constexpr float SliderStep = 0.05f;
@@ -197,6 +199,8 @@ UWidget* USettingsPanelWidget::BuildSwitchRow(const FText& Label, UButton*& OutB
 	Bare.NormalPadding = FMargin(0.f);
 	Bare.PressedPadding = FMargin(0.f);
 	Button->SetStyle(Bare);
+	// A drag that begins on it moves the page; only a tap flips it.
+	Button->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 	Button->SetRenderTransformPivot(FVector2D(1.f, 0.5f));
 
 	UOverlay* Body = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
@@ -243,6 +247,7 @@ UWidget* USettingsPanelWidget::BuildChoiceRow(const FText& Label, const TArray<F
 		NameSlot->SetVerticalAlignment(VAlign_Center);
 		Face->SetVisibility(ESlateVisibility::HitTestInvisible);
 		UButton* Button = IronveilLobbyStyle::MakeFlatButton(WidgetTree, MakeCell(WidgetTree, Face, Width, ChoiceHeight), PanelRaisedColor.CopyWithNewOpacity(0.4f), 0.08f);
+		Button->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 		const int32 Value = Values[Index];
 		ClickRelays.Add(ULobbyClickRelay::Bind(this, Button, [OnPicked, Value] { OnPicked(Value); }));
 		UHorizontalBoxSlot* ButtonSlot = Line->AddChildToHorizontalBox(Button);
@@ -327,7 +332,15 @@ void USettingsPanelWidget::BuildLayout()
 	Pages->AddChild(BuildControlsPage());
 	Pages->AddChild(BuildLootPage());
 	Pages->AddChild(BuildPicturePage());
-	PageBox = MakeCell(WidgetTree, Pages, RowWidth);
+	PageScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
+	StyleScrollBox(PageScroll);
+	PageScroll->AddChild(Pages);
+	PageBox = MakeCell(WidgetTree, PageScroll, RowWidth);
+	if (USizeBoxSlot* ScrollSlot = Cast<USizeBoxSlot>(PageScroll->Slot))
+	{
+		// The bar hangs outside the page, so the values end where the panel's lines do.
+		ScrollSlot->SetPadding(FMargin(0.f, 0.f, -(ScrollBarWidth + ScrollBarGap), 0.f));
+	}
 	Column->AddChildToVerticalBox(PageBox);
 
 	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
@@ -399,6 +412,13 @@ UWidget* USettingsPanelWidget::BuildControlsPage()
 	Rows.Add(MakeSliderRow(LOCTEXT("LookSensitivity", "Look sensitivity"), FIronveilControlSettings::MinSensitivity, FIronveilControlSettings::MaxSensitivity, LookSlider, LookValueText));
 	Rows.Add(MakeSliderRow(LOCTEXT("ScopeSensitivity", "Scope sensitivity"), FIronveilControlSettings::MinSensitivity, FIronveilControlSettings::MaxSensitivity, ScopeSlider, ScopeValueText));
 
+	UButton* SwiftTurn = nullptr;
+	TouchRows.Add(BuildSwitchRow(LOCTEXT("SwiftTurn", "Quick swipes turn further"), SwiftTurn, SwiftTurnSwitch));
+	ClickRelays.Add(ULobbyClickRelay::Bind(this, SwiftTurn, [this]
+	{
+		Current.bSwiftTurn = !Current.bSwiftTurn;
+		ReportChange();
+	}));
 	TouchRows.Add(MakeSliderRow(LOCTEXT("ControlSize", "Button size"), FIronveilInterfaceChoices::MinControlSize, FIronveilInterfaceChoices::MaxControlSize, SizeSlider, SizeValueText));
 	TouchRows.Add(MakeSliderRow(LOCTEXT("ControlOpacity", "Button opacity"), FIronveilInterfaceChoices::MinControlOpacity, 1.f, OpacitySlider, OpacityValueText));
 	UButton* LeftFire = nullptr;
@@ -408,15 +428,9 @@ UWidget* USettingsPanelWidget::BuildControlsPage()
 		Current.bLeftFireButton = !Current.bLeftFireButton;
 		ReportChange();
 	}));
-	UButton* SwiftTurn = nullptr;
-	TouchRows.Add(BuildSwitchRow(LOCTEXT("SwiftTurn", "Quick swipes turn further"), SwiftTurn, SwiftTurnSwitch));
-	ClickRelays.Add(ULobbyClickRelay::Bind(this, SwiftTurn, [this]
-	{
-		Current.bSwiftTurn = !Current.bSwiftTurn;
-		ReportChange();
-	}));
 	UButton* Edit = MakeButton(WidgetTree, LOCTEXT("EditLayout", "Edit"), EButtonStyle::Secondary, IronveilIcons::Layout, 120.f);
 	CentreButtonContent(Edit);
+	Edit->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 	AllButtons.Add(Edit);
 	ClickRelays.Add(ULobbyClickRelay::Bind(this, Edit, [this] { OpenLayoutEditor(); }));
 	TouchRows.Add(BuildRow(LOCTEXT("ControlLayout", "Button layout"), AtEnd(WidgetTree, Edit)));
@@ -493,6 +507,14 @@ UWidget* USettingsPanelWidget::BuildPicturePage()
 	VolumeValueText = MakeValueText();
 	Rows.Add(BuildRow(LOCTEXT("Volume", "Sound volume"), Body, VolumeValueText));
 
+	UButton* Vibration = nullptr;
+	TouchRows.Add(BuildSwitchRow(LOCTEXT("Vibration", "Vibration on touch"), Vibration, VibrationSwitch));
+	Rows.Add(TouchRows.Last());
+	ClickRelays.Add(ULobbyClickRelay::Bind(this, Vibration, [this]
+	{
+		ChangeInterface([](FIronveilInterfaceChoices& Settings) { Settings.bVibration = !Settings.bVibration; });
+	}));
+
 	UButton* Readout = nullptr;
 	Rows.Add(BuildSwitchRow(LOCTEXT("PerformanceReadout", "Performance readout"), Readout, ReadoutSwitch));
 	ClickRelays.Add(ULobbyClickRelay::Bind(this, Readout, [this]
@@ -510,6 +532,7 @@ void USettingsPanelWidget::ShowPage(EPage Page)
 	ShownPage = Page;
 	const int32 Shown = static_cast<int32>(Page);
 	Pages->SetActiveWidgetIndex(Shown);
+	PageScroll->ScrollToStart();
 	for (int32 Index = 0; Index < TabLabels.Num(); ++Index)
 	{
 		const FLinearColor TabColor = Index == Shown ? TextColor : MutedTextColor;
@@ -561,8 +584,7 @@ void USettingsPanelWidget::SetSettings(const FIronveilControlSettings& Settings,
 	{
 		TouchRow->SetVisibility(bShowTouchOptions ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
-	const int32 RowCount = bShowTouchOptions ? TouchRowCount : DesktopRowCount;
-	PageBox->SetHeightOverride(RowCount * PanelRowHeight + (RowCount - 1) * RowGap);
+	PageBox->SetHeightOverride(bShowTouchOptions ? TouchPageHeight : DesktopRowCount * PanelRowHeight + (DesktopRowCount - 1) * RowGap);
 	ShowPage(EPage::Controls);
 	ShowValues();
 }
@@ -605,6 +627,7 @@ void USettingsPanelWidget::ShowValues()
 	VolumeValueText->SetText(FText::AsPercent(Interface.Volume));
 	ShowSwitch(LeftFireSwitch, Current.bLeftFireButton);
 	ShowSwitch(SwiftTurnSwitch, Current.bSwiftTurn);
+	ShowSwitch(VibrationSwitch, Interface.bVibration);
 	ShowSwitch(ReadoutSwitch, Interface.bPerformanceReadout);
 	for (int32 Index = 0; Index < LootButtons.Num(); ++Index)
 	{
@@ -741,6 +764,7 @@ void USettingsPanelWidget::HandleResetClicked()
 			Settings.Resolution = Shipped.Resolution;
 			Settings.FrameRate = Shipped.FrameRate;
 			Settings.Volume = Shipped.Volume;
+			Settings.bVibration = Shipped.bVibration;
 			Settings.bPerformanceReadout = Shipped.bPerformanceReadout;
 		});
 		break;

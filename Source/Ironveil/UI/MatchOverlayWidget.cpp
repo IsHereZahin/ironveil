@@ -1,5 +1,6 @@
 #include "UI/MatchOverlayWidget.h"
 
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -34,7 +35,7 @@ namespace
 	constexpr float MenuButtonWidth = 380.f;
 
 	// The results: how it went across the top, the match in four figures, what it earned, and the actions in a row below.
-	// As wide as the screen gives room for between these two: the layout is 1080 tall, so a wide phone has the most.
+	// As wide as the screen gives room for between these two: a wide phone has the most.
 	constexpr float ResultsMinWidth = 1160.f;
 	constexpr float ResultsMaxWidth = 1480.f;
 	constexpr float ResultsSideRoom = 120.f;
@@ -51,12 +52,14 @@ namespace
 
 	float GetResultsWidth()
 	{
-		FVector2D Screen = FVector2D::ZeroVector;
+		float LayoutWidth = 0.f;
 		if (GEngine && GEngine->GameViewport)
 		{
-			GEngine->GameViewport->GetViewportSize(Screen);
+			const UGameViewportClient* Viewport = GEngine->GameViewport;
+			FVector2D Screen = FVector2D::ZeroVector;
+			Viewport->GetViewportSize(Screen);
+			LayoutWidth = static_cast<float>(Screen.X / FMath::Max(UWidgetLayoutLibrary::GetViewportScale(Viewport), UE_KINDA_SMALL_NUMBER));
 		}
-		const float LayoutWidth = Screen.Y > 0.0 ? static_cast<float>(1080.0 * Screen.X / Screen.Y) : 0.f;
 		return FMath::Clamp(LayoutWidth - ResultsSideRoom * 2.f, ResultsMinWidth, ResultsMaxWidth);
 	}
 

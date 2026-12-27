@@ -31,7 +31,7 @@ public:
 	const FItemGrant& GetContents() const { return Contents; }
 	bool IsAvailable() const { return bAvailable; }
 
-	/** Server: gives the contents if the character can use them now. True when they were taken. */
+	/** Server: gives the contents if the character can use them now. True when they were taken. bAllowSwap: the player asked for it, it is not the automatic pick-up. */
 	bool TryGiveTo(AIronveilCharacter* Character, bool bAllowSwap);
 
 	/** A weapon for a slot the character fills with a different weapon, so only Interact takes it. */
@@ -106,7 +106,7 @@ private:
 
 	FTimerHandle RespawnTimer;
 
-	/** Who dropped it, and until when they cannot pick it up again. */
+	/** Who dropped it, and until when they do not pick it up again by walking over it. */
 	TWeakObjectPtr<const AIronveilCharacter> IgnoredCharacter;
 	double IgnoreUntil = 0.0;
 };

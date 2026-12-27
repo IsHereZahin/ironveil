@@ -196,26 +196,9 @@ namespace IronveilUIAuditDetail
 	/** The furthest it goes in one frame: after a hitch (a picture being saved) a drag would otherwise be over in one jump. */
 	constexpr float MaxFingerStep = 1.f / 30.f;
 
-	/**
-	 * 'ironveil.Finger X Y [ToX ToY] [seconds]': a finger on the screen, in fractions of its width and height, sent
-	 * the way the phone sends one, so it presses, drags and is refused exactly like a real one.
-	 */
-	void PutFinger(const TArray<FString>& Args, int32 Finger)
+	/** Puts a finger down, takes it over to To (in Slate's absolute space) in so many seconds, and lifts it there. */
+	void SendFinger(const FVector2D& From, const FVector2D& To, float Seconds, int32 Finger)
 	{
-		const TSharedPtr<SViewport> Viewport = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetGameViewportWidget() : nullptr;
-		if (Args.Num() < 2 || !Viewport.IsValid() || !FSlateApplication::IsInitialized())
-		{
-			return;
-		}
-		const FGeometry& Screen = Viewport->GetTickSpaceGeometry();
-		const auto Place = [&Screen, &Args](int32 First)
-		{
-			return FVector2D(Screen.LocalToAbsolute(FVector2D(FCString::Atod(*Args[First]), FCString::Atod(*Args[First + 1])) * Screen.GetLocalSize()));
-		};
-		const FVector2D From = Place(0);
-		const FVector2D To = Args.Num() >= 4 ? Place(2) : From;
-		const float Seconds = Args.Num() % 2 == 1 ? FCString::Atof(*Args.Last()) : TapSeconds;
-
 		// The only player's; a phone's touches come from the same two.
 		const FPlatformUserId User = FPlatformUserId::CreateFromInternalId(0);
 		const FInputDeviceId Device = FInputDeviceId::CreateFromInternalId(0);
@@ -237,6 +220,95 @@ namespace IronveilUIAuditDetail
 			return false;
 		}));
 	}
+
+	/**
+	 * 'ironveil.Finger X Y [ToX ToY] [seconds]': a finger on the screen, in fractions of its width and height, sent
+	 * the way the phone sends one, so it presses, drags and is refused exactly like a real one.
+	 */
+	void PutFinger(const TArray<FString>& Args, int32 Finger)
+	{
+		const TSharedPtr<SViewport> Viewport = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetGameViewportWidget() : nullptr;
+		if (Args.Num() < 2 || !Viewport.IsValid() || !FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+		const FGeometry& Screen = Viewport->GetTickSpaceGeometry();
+		const auto Place = [&Screen, &Args](int32 First)
+		{
+			return FVector2D(Screen.LocalToAbsolute(FVector2D(FCString::Atod(*Args[First]), FCString::Atod(*Args[First + 1])) * Screen.GetLocalSize()));
+		};
+		const FVector2D From = Place(0);
+		const FVector2D To = Args.Num() >= 4 ? Place(2) : From;
+		SendFinger(From, To, Args.Num() % 2 == 1 ? FCString::Atof(*Args.Last()) : TapSeconds, Finger);
+	}
+
+	/** The middle, in Slate's absolute space, of the control with exactly this label that a finger could press now. */
+	TOptional<FVector2D> FindControl(const SWidget& Widget, const FGeometry& Geometry, const FSlateRect& Window, float Opacity, const FString& Label, const FAudit& Audit)
+	{
+		const float Shown = Opacity * Widget.GetRenderOpacity();
+		if (Shown < FadedOpacity)
+		{
+			return TOptional<FVector2D>();
+		}
+		const EVisibility Visibility = Widget.GetVisibility();
+		const FVector2D Middle(Geometry.GetAbsolutePositionAtCoordinates(FVector2D(0.5)));
+		if (Visibility.IsHitTestVisible() && IsControl(Widget) && Window.ContainsPoint(Middle) && FindLabel(Widget, Geometry, Audit) == Label)
+		{
+			return Middle;
+		}
+		// What a list has scrolled out of its window cannot be pressed.
+		bool bInWindow = true;
+		const FSlateRect Inside = Widget.GetClipping() == EWidgetClipping::ClipToBounds ? Geometry.GetLayoutBoundingRect().IntersectionWith(Window, bInWindow) : Window;
+		if (!bInWindow || !Visibility.AreChildrenHitTestVisible())
+		{
+			return TOptional<FVector2D>();
+		}
+		FArrangedChildren Children(EVisibility::Visible);
+		Widget.ArrangeChildren(Geometry, Children);
+		for (int32 Index = 0; Index < Children.Num(); ++Index)
+		{
+			if (const TOptional<FVector2D> Found = FindControl(*Children[Index].Widget, Children[Index].Geometry, Inside, Shown, Label, Audit))
+			{
+				return Found;
+			}
+		}
+		return TOptional<FVector2D>();
+	}
+
+	/** 'ironveil.Tap <label>': a finger's tap on the button with this label, wherever the screen has it. */
+	void TapLabel(const TArray<FString>& Args, UWorld* World)
+	{
+		const FString Label = FString::Join(Args, TEXT(" "));
+		if (!World || Label.IsEmpty() || !FSlateApplication::IsInitialized())
+		{
+			return;
+		}
+		FAudit Audit;
+		Audit.IconFont = UIronveilUIResources::GetFont(EIronveilFont::Icon, IronveilUIStyle::MinTextSize).CompositeFont.Get();
+		TArray<UUserWidget*> Screens;
+		UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Screens, UUserWidget::StaticClass(), /*TopLevelOnly*/ true);
+		for (const UUserWidget* Screen : Screens)
+		{
+			const TSharedPtr<SWidget> Root = Screen ? Screen->GetCachedWidget() : nullptr;
+			if (!Root.IsValid() || !Screen->IsVisible())
+			{
+				continue;
+			}
+			const FGeometry& Geometry = Root->GetTickSpaceGeometry();
+			if (const TOptional<FVector2D> Found = FindControl(*Root, Geometry, Geometry.GetLayoutBoundingRect(), 1.f, Label, Audit))
+			{
+				UE_LOG(LogIronveil, Log, TEXT("ironveil.Tap: '%s' on %s at %s."), *Label, *Screen->GetClass()->GetName(), *Found->ToString());
+				SendFinger(*Found, *Found, TapSeconds, TestFinger);
+				return;
+			}
+		}
+		UE_LOG(LogIronveil, Warning, TEXT("ironveil.Tap: no button '%s' to press on this screen."), *Label);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdTap(
+		TEXT("ironveil.Tap"),
+		TEXT("Development builds only. 'ironveil.Tap <label>': a finger's tap on the button with exactly this label, wherever it stands; a warning when there is none to press."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TapLabel));
 
 	FAutoConsoleCommand CmdFinger(
 		TEXT("ironveil.Finger"),

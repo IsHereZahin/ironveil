@@ -162,8 +162,14 @@ public:
 	void StartFire();
 	void StopFire();
 	void StartReload();
+	/** Ends a reload that runs, on this machine: a heal has been started. No round has moved yet, so none is lost. */
+	void CancelReload();
+	/** Server: when the reload that runs was asked for, by the server's clock; less than any time without one. */
+	double GetReloadAskedAt() const;
 
 	bool CanReload() const;
+	/** Nothing to fire and nothing to load: a pull of the trigger only clicks. */
+	bool IsOutOfRounds() const;
 
 	const UWeaponDefinition* GetDefinition() const;
 	TSubclassOf<UWeaponDefinition> GetDefinitionClass() const { return DefinitionClass; }

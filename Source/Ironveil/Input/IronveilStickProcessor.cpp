@@ -151,7 +151,12 @@ bool FIronveilStickProcessor::IsAtRimTop(float MinDeflection, float MaxDegrees) 
 
 void FIronveilStickProcessor::ToggleSprint()
 {
-	if (IsSprintRequested())
+	if (Sprint == EIronveilStickSprint::Auto)
+	{
+		// The run began by itself a moment ago: whoever taps Run now means to run, and from here on keeps it off the rim's top as well.
+		SetSprint(EIronveilStickSprint::Steered);
+	}
+	else if (IsSprintRequested())
 	{
 		// Turned off on purpose with the thumb still up: auto-sprint must not take it straight back.
 		bAutoSuppressed = Sample.bHeld;

@@ -19,6 +19,9 @@ namespace
 	const FVector CrateSize(80.f, 50.f, 40.f);
 	/** How far down from the body to look for the ground under it. */
 	constexpr float GroundSearch = 300.f;
+	/** Who is shot out of the sky: how far down the ground may be, and how high over it their crate is then set down from. */
+	constexpr float FallSearch = 200000.f;
+	constexpr float SetDownFrom = 90.f;
 	/** The crate stands this far to one side of the body, so the two do not lie in one another. */
 	constexpr float BesideBody = 85.f;
 	/** Ground there may lie at most this much higher or lower than under the body. */
@@ -27,6 +30,15 @@ namespace
 	constexpr float SearchRise = 50.f;
 	/** Ground at most this steep (the normal's height, about 30 degrees): the crate sits flat on it, else upright. */
 	constexpr float MinRestingNormalZ = 0.87f;
+
+	/** Where the body is, or, high in the air (under a canopy), just over the ground below it: the crate would hang on it up there. */
+	FVector FindWhereItLands(const UWorld& World, const FVector& BodyLocation)
+	{
+		FHitResult Hit;
+		const bool bHigh = World.LineTraceSingleByObjectType(Hit, BodyLocation, BodyLocation - FVector(0.f, 0.f, FallSearch), FCollisionObjectQueryParams(ECC_WorldStatic),
+			FCollisionQueryParams(SCENE_QUERY_STAT(IronveilLootBoxFall), /*bTraceComplex*/ false)) && Hit.Distance > GroundSearch;
+		return bHigh ? Hit.ImpactPoint + FVector(0.f, 0.f, SetDownFrom) : BodyLocation;
+	}
 
 	/** To the body's right or left, wherever a crate has room on ground about as high as the body's; else under the body. */
 	FVector FindRoomBeside(const UWorld& World, const FVector& BodyLocation, float Yaw)
@@ -120,7 +132,7 @@ AIronveilLootBox* AIronveilLootBox::SpawnAt(UWorld* World, const FVector& BodyLo
 	}
 	// On the ground beside the body, never in the air or under the floor. Only the world's own ground counts: the
 	// body lying there (or an item, or another player) would leave the crate resting on top of it, in the air.
-	const FVector Place = FindRoomBeside(*World, BodyLocation, Yaw);
+	const FVector Place = FindRoomBeside(*World, FindWhereItLands(*World, BodyLocation), Yaw);
 	FVector Ground = Place;
 	FRotator Rotation(0.f, Yaw, 0.f);
 	FHitResult Hit;

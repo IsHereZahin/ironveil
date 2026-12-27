@@ -29,7 +29,7 @@ struct FLootRowView
 	FLinearColor Tier = FLinearColor::White;
 	bool bUseless = false;
 	bool bUpgrade = false;
-	/** What Interact takes on PC. Never something useless: the prompt would talk the player into it. */
+	/** What Interact takes: E on PC, the round button on a phone. Never something useless: the prompt would talk the player into it. */
 	bool bInteract = false;
 	/** Taking it means dropping a carried weapon for it: the row says Swap, as the Interact prompt does. */
 	bool bSwap = false;
@@ -49,6 +49,8 @@ struct FLootHUDView
 	bool bAiming = false;
 	/** The player is badly hurt: what heals leads the list. */
 	bool bHurt = false;
+	/** Where the stick's lock marker stands, as shares of the screen, while it shows: the pickup notices step back where it lies on them. */
+	TOptional<FBox2D> LockMarker;
 };
 
 /** A pickup notice: what was taken and how many ("+30"), or that it was put on. */
@@ -84,9 +86,8 @@ public:
  * The loot layer over the HUD, straight on the scene. Items on the ground carry no floating names, as in the mobile
  * battle royales: they lie there as themselves, and walking up to them brings
  *  - the list of what is within reach to take by hand: the item's pictogram, its name and count, a line on what it is
- *    good for and an arrow when it is an upgrade (tap the row; on PC Interact takes the marked one). Three show at a
- *    time, and half of the next when there are more; on a phone a drag scrolls to the rest, and "+4 more" makes the
- *    list taller;
+ *    good for and an arrow when it is an upgrade (tap the row; Interact takes the one that says so). Three show at a
+ *    time, always whole; on a phone "+4 more" goes on to the next three, and a drag scrolls as well;
  *  - pickup notices that slide in at the side and fade.
  * Code-built; it only draws the view it is given and reports which row was tapped.
  */
@@ -105,13 +106,15 @@ public:
 
 	FNearbyTakeEvent OnTake;
 
-	/** "+4 more" was tapped, or "Show fewer". */
+	/** "+4 more" was tapped: on to the next rows, and from the last ones back to the first. */
 	UFUNCTION()
 	void HandleMore();
 
-	/** Rows in sight while the player moves about, and once "+4 more" is tapped: as many as stand clear of the buttons below. */
-	static constexpr int32 ClosedRows = 3;
-	static constexpr int32 OpenRows = 5;
+	/** Where the list stands on a phone when it is full, in layout units of a safe area of that size. */
+	static FBox2D GetTouchListBox(const FVector2D& AreaSize);
+
+	/** Rows in sight: as many as stand clear of the throw and the interact button below, which a thumb takes without a look. */
+	static constexpr int32 RowsInSight = 3;
 	/** The most the list ever holds, nearest first; picking up brings the rest nearer. */
 	static constexpr int32 MaxListed = 20;
 
@@ -122,8 +125,13 @@ private:
 	void BuildLayout();
 	void AddRow();
 	void UpdateRows(const FLootHUDView& View);
-	void UpdateToasts(float DeltaSeconds);
+	void UpdateToasts(const FLootHUDView& View, float DeltaSeconds);
+	/** Does the lock marker lie on the notices, as both were last drawn? */
+	bool IsUnderLockMarker(const FLootHUDView& View) const;
 	void TakeRow(int32 Index);
+	/** The first row in sight, and how many are still below the last one in sight. */
+	int32 GetFirstRow() const;
+	int32 CountRowsBelow() const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanel> Root;
@@ -158,7 +166,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UScrollBox> RowScroll;
 
-	/** "+4 more" under the rows, "Show fewer" once the list is open; on a phone the whole line is a button. */
+	/** "+4 more" under the rows, "Back to the first" under the last of them; on a phone the whole line is a button. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> MoreText;
 
@@ -168,8 +176,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> MoreButton;
 
-	/** The player opened the list. It closes by itself when they walk away or little is left. */
-	bool bListOpen = false;
+	/** How many the list holds now. */
+	int32 ListedRows = 0;
 	/** What the list held last time: anything new goes back to its head, where the best is, but taking a row leaves it be. */
 	TArray<TWeakObjectPtr<AIronveilItemPickup>> ListedItems;
 	bool bListedHurt = false;
@@ -193,4 +201,5 @@ private:
 	bool bTouchLayout = false;
 	bool bLayoutChosen = false;
 	float ListOpacity = 1.f;
+	float ToastOpacity = 1.f;
 };

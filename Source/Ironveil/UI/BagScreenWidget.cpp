@@ -603,8 +603,8 @@ void UBagScreenWidget::UpdateActionBar()
 	// With no more than one drop's worth left, Drop and Drop all are the same thing: one button says it.
 	const bool bSeveralDrops = Item && Item->Count > Item->DropStep;
 	// The third line says what is not plain from the buttons: that Drop leaves a magazine's worth, or why Use is off.
-	const bool bNoUse = Item && Item->bUsable && Item->bUseless;
-	DropLabel->SetText(bNoUse ? LOCTEXT("NoUseNow", "Not needed at this health")
+	const bool bNoUse = Item && Item->bUsable && !Item->NoUse.IsEmpty();
+	DropLabel->SetText(bNoUse ? Item->NoUse
 		: bSeveralDrops && Item->DropStep > 1 ? FText::Format(LOCTEXT("DropStep", "Drops {0} at a time"), Item->DropStep) : FText::GetEmpty());
 	DropLabel->SetVisibility(DropLabel->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	IronveilUIStyle::SetPrimaryButtonEnabled(UseButton, !bNoUse);

@@ -32,25 +32,48 @@ enum class EIronveilUITexture : uint8
 	SoftDisc,
 	Ring,
 	Glow,
-	/** An even octagon in the buttons' shape, under an icon that has no outline of its own. */
+	/** An even octagon, the plate of a teammate's number and tag. */
 	SoftShade,
 	RadialVignette,
 	HorizontalFade,
 	VerticalFade,
 	SpinnerArc,
 	DamageArc,
-	/** Touch button: an octagon drawn as one fine line over a breath of shade, so the scene shows through it. */
-	TouchDisc,
-	/** The same, held down: filled white and its line at full strength. */
-	TouchDiscPressed,
-	/** The fire button's size of TouchDisc: the line stays as fine on a button twice as wide. */
-	TouchDiscLarge,
-	/** A large button whose press is wanted now: a solid face to tint, with a fine dark line just inside its edge. */
-	TouchDiscFilled,
-	/** The toggle's or the fire button's coloured line, laid over TouchDisc or TouchDiscLarge. */
-	RingLarge,
+	/** A fine round line at SoftDisc's edge, for a plate of the touch buttons' family about as large as the fire button. */
+	RoundLine,
+	/**
+	 * A touch button at rest: dark glass in a fine whole ring, clearer in its middle, so an icon reads on cloud and on dry
+	 * grass and the scene still shows through.
+	 */
+	TouchFace,
+	/** The same, held down: white in the glass and the whole line at full strength. */
+	TouchFacePressed,
+	/** The same, on or warning: a bolder line and its glow along the rim, both to tint; the glass stays dark under any tint. */
+	TouchFaceLit,
+	/** The same while a press would do nothing: hardly a line. */
+	TouchFaceDimmed,
+	/** A button whose press is wanted now: a solid face to tint, with a fine dark line just inside its edge. */
+	TouchFaceFilled,
+	/** The system's small buttons (map, menu, scoreboard): a breath of shade with no line, so they stand behind the fight's. */
+	TouchFaceBare,
+	/**
+	 * The first five again for the large buttons (fire, the drop's): the line stays as fine on a button twice as wide. Their
+	 * ring is cut twice, as the O of the wordmark is; on the small ones the cuts would only look like faults.
+	 */
+	TouchFaceLarge,
+	TouchFaceLargePressed,
+	TouchFaceLargeLit,
+	TouchFaceLargeDimmed,
+	TouchFaceLargeFilled,
+	/** The stick's ring, cut like the large buttons', and hardly any glass in it. */
 	TouchStickBase,
+	/** The same under a finger: a bolder line on a darker face. */
+	TouchStickBaseHeld,
+	/** A piece of the base's line at the top, brightest in its middle, to turn to where the stick is pushed. */
+	TouchStickArc,
 	TouchStickThumb,
+	/** The same under a finger. */
+	TouchStickThumbHeld,
 	/** A scope seen from behind: clear lens with a duplex reticle, black all around it. */
 	ScopeLens,
 	/** A red-dot sight's glowing dot. */
@@ -59,6 +82,8 @@ enum class EIronveilUITexture : uint8
 	RedDotSight,
 	/** A nine-slice frame: a hairline with softened corners round a much fainter fill, one tint for both (MakeFrameBrush). */
 	Frame,
+	/** A nine-slice plate with its corners cut off: dark, with a fine light line along the inside of its edge (MakeCutPlateBrush). */
+	CutPlate,
 	Count
 };
 
@@ -68,6 +93,12 @@ namespace IronveilSightArt
 	constexpr float Width = 440.f;
 	constexpr float Height = 770.f;
 	constexpr float DotFromTop = 220.f;
+}
+
+/** EIronveilUITexture::CutPlate in layout units: what is cut off each corner along either side. */
+namespace IronveilPlateArt
+{
+	constexpr float CutCorner = 12.f;
 }
 
 /**
@@ -80,7 +111,7 @@ namespace IronveilIcons
 	inline constexpr TCHAR Fire = 0xF300;        // a cartridge
 	inline constexpr TCHAR Scope = 0xF301;       // a crosshair
 	inline constexpr TCHAR Crouch = 0xF302;      // a soldier on one knee, rifle shouldered
-	inline constexpr TCHAR Jump = 0xF303;        // a leap over the ground
+	inline constexpr TCHAR Jump = 0xF303;        // a leap, both arms high, an arrow head under it
 	inline constexpr TCHAR Reload = 0xF304;      // a magazine in a turning arrow
 	inline constexpr TCHAR Medkit = 0xF305;      // a first-aid case
 	inline constexpr TCHAR PickUp = 0xF306;      // a hand reaching down
@@ -106,7 +137,7 @@ namespace IronveilIcons
 	inline constexpr TCHAR Flash = 0xF32C;       // a stun grenade, rays bursting
 	inline constexpr TCHAR Incendiary = 0xF32D;  // a fire bottle with its burning rag
 	inline constexpr TCHAR Bandage = 0xF32E;     // a roll of bandage
-	inline constexpr TCHAR FirstAid = 0xF32F;    // a first aid pouch
+	inline constexpr TCHAR FirstAid = 0xF32F;    // a flat first aid box
 	inline constexpr TCHAR EnergyDrink = 0xF330; // a can with a lightning bolt
 	inline constexpr TCHAR Ammo = 0xF331;        // three cartridges
 	inline constexpr TCHAR RedDot = 0xF332;      // a reflex sight
@@ -174,6 +205,9 @@ namespace IronveilIcons
 	inline constexpr TCHAR Skydive = 0xF365;     // a body falling flat on the air, arms and legs apart
 	inline constexpr TCHAR WayTo = 0xF366;       // a solid arrow, up: turned to where the way goes
 	inline constexpr TCHAR Landing = 0xF367;     // a ring with its middle marked: where the player will come down
+	inline constexpr TCHAR Vault = 0xF368;       // a figure over a wall, one hand on it
+	inline constexpr TCHAR Stand = 0xF369;       // an upright figure beside an arrow up: getting to one's feet
+	inline constexpr TCHAR OpenCrate = 0xF36A;   // a crate with its lid raised
 
 	/** The wordmark: IRONVEIL in the font's own letters. */
 	inline const TCHAR Wordmark[] = { 0xF3E0, 0xF3E1, 0xF3E2, 0xF3E3, 0xF3E4, 0xF3E5, 0xF3E0, 0xF3E6, 0 };

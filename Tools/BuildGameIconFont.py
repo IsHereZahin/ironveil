@@ -204,18 +204,38 @@ def crouch():
 
 
 def jump():
-    # Off the ground: both knees drawn up, both arms thrown high, the ground left well below.
-    return body(Drawing(), (12.6, 3.6), (11.6, 8.6), (10.2, 12.9),
-                (((10.2, 12.9), 3.9), ((16.6, 11.8), 3.2), ((16.4, 16.6), 2.5), ((18.6, 16.9), 2.2)),
-                (((10.2, 12.9), 3.9), ((13.2, 16.2), 3.2), ((8.0, 18.2), 2.3)),
-                (((12.0, 8.0), 2.9), ((16.8, 7.6), 2.5), ((20.2, 3.8), 2.1)),
-                (((11.2, 8.0), 2.9), ((6.6, 7.8), 2.5), ((4.0, 3.8), 2.1))).line((6.0, 22.4), (18.0, 22.4), w=2.2)
+    # Straight up off the ground: both arms thrown high, the legs drawn up, and an arrow head under it all. At a thumb's size
+    # the arrow and the arms are what tells it from sprint's runner.
+    d = body(Drawing(), (12.4, 3.0), (11.8, 7.8), (11.2, 11.8),
+             (((11.2, 11.8), 3.9), ((16.4, 10.8), 3.2), ((16.4, 15.0), 2.4)),
+             (((11.2, 11.8), 3.9), ((13.2, 14.6), 3.0), ((9.4, 16.8), 2.2)),
+             (((12.6, 7.2), 2.8), ((17.2, 7.2), 2.4), ((20.0, 3.8), 2.1)),
+             (((11.2, 7.2), 2.8), ((7.0, 8.8), 2.4), ((4.4, 6.0), 2.1)))
+    return d.line((6.8, 22.6), (12.0, 19.6), (17.2, 22.6), w=2.3)
+
+
+def vault():
+    # Over a wall: the front knee high, the rear leg stretched out behind, a hand on the wall's top.
+    d = body(Drawing(), (17.0, 3.2), (14.6, 7.6), (11.0, 10.4),
+             (((11.0, 10.4), 3.7), ((16.6, 11.4), 3.0), ((19.6, 14.6), 2.3)),
+             (((11.0, 10.4), 3.7), ((6.4, 11.4), 2.9), ((2.6, 9.4), 2.2)),
+             (((14.2, 7.6), 2.7), ((12.6, 11.4), 2.2), ((11.0, 14.6), 2.1)))
+    return d.box(7.4, 15.8, 15.4, 22.6, 0.8)
+
+
+def stand():
+    # Upright, beside the arrow that takes the body up from the ground.
+    d = body(Drawing(), (9.0, 3.8), (8.8, 9.2), (8.8, 13.4),
+             (((8.8, 13.4), 3.9), ((7.6, 21.0), 2.6)), (((8.8, 13.4), 3.9), ((10.6, 21.0), 2.6)),
+             (((8.0, 8.6), 2.6), ((5.0, 14.0), 2.1)), (((9.6, 8.6), 2.6), ((12.4, 14.0), 2.1)))
+    return d.line((19.0, 21.0), (19.0, 5.6)).arrowhead(19.0, 4.6, -90, 4.4)
 
 
 def reload():
-    # A magazine inside an arrow going round it.
+    # An arrow's turn round a solid magazine, its top plate cut free: nothing inside it that could be read as a letter.
     d = Drawing().arc(12, 12, 9.4, -52, 226).arrowhead(12 + 9.4 * math.cos(math.radians(-52)), 12 + 9.4 * math.sin(math.radians(-52)), -140, 4.2)
-    return d.line((9.6, 7.4), (13.8, 7.4), (15.0, 15.6), (10.9, 16.4), closed=True, w=1.8).line((10.3, 11.4), (14.0, 11.0), w=1.6)
+    d.fill((8.8, 6.2), (13.6, 6.2), (13.9, 10.8), (15.4, 15.8), (10.9, 17.2), (9.2, 12.0))
+    return d.line((7.6, 9.0), (15.4, 9.0), w=1.2, cut=True)
 
 
 def medkit():
@@ -239,6 +259,12 @@ def hand(d):
 
 def pick_up():
     return hand(Drawing())
+
+
+def open_crate():
+    # A crate, its lid raised: what is in it can be looked through. Not a hand, which takes.
+    d = Drawing().frame(3.0, 13.0, 21.0, 21.6, 1.2).box(9.9, 12.6, 14.1, 17.0, 0.9)
+    return d.turned(-20, 3.0, 10.6).frame(3.0, 6.8, 21.2, 10.2, 0.9)
 
 
 def swap():
@@ -377,10 +403,11 @@ def grenade():
 
 
 def backpack():
-    # A pack from the front: the grab handle, the lid with its two straps, the front pocket and the side pouches.
-    d = Drawing().frame(5.6, 5.4, 18.4, 21.2, 3.2).line((9.6, 5.2), (9.6, 2.8), (14.4, 2.8), (14.4, 5.2), w=1.8)
-    d.line((5.8, 11.4), (18.2, 11.4)).line((9.4, 9.0), (9.4, 13.8), w=1.8).line((14.6, 9.0), (14.6, 13.8), w=1.8)
-    return d.line((8.8, 17.4), (15.2, 17.4), w=1.8).line((2.4, 13.4), (2.4, 18.8)).line((21.6, 13.4), (21.6, 18.8))
+    # A pack from the front: the grab handle and a flap that hangs in a curve, one buckle on it. No pair of straps over a
+    # pocket: that was a face.
+    d = Drawing().frame(4.8, 5.2, 19.2, 21.4, 4.6).line((9.2, 5.0), (9.2, 2.6), (14.8, 2.6), (14.8, 5.0), w=1.9)
+    d.line(*bezier((5.0, 10.6), (7.6, 15.2), (16.4, 15.2), (19.0, 10.6)))
+    return d.box(10.5, 12.2, 13.5, 17.6, 0.9)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -591,10 +618,9 @@ def bandage():
 
 
 def first_aid():
-    # A soft pouch with its flap and a cross.
-    d = Drawing().frame(3.2, 5.6, 20.8, 20.8, 4.2).line((9.2, 5.4), (9.2, 3.0), (14.8, 3.0), (14.8, 5.4))
-    d.line((3.4, 9.8), (20.6, 9.8), w=1.7)
-    return d.line((12, 12.2), (12, 18.2)).line((9, 15.2), (15, 15.2))
+    # A flat box, wide and low, with the seam of its lid: by its outline alone never the med kit's case with the handle.
+    d = Drawing().frame(1.8, 6.0, 22.2, 18.4, 3.0).line((1.8, 9.6), (7.6, 9.6), w=1.7).line((16.4, 9.6), (22.2, 9.6), w=1.7)
+    return d.line((12, 9.0), (12, 15.4)).line((8.8, 12.2), (15.2, 12.2))
 
 
 def energy_drink():
@@ -837,11 +863,10 @@ def warning():
 
 
 def skydive():
-    # Out of the plane's door, head first into the air.
-    d = Drawing().line((7.4, 2.2), (2.2, 2.2), (2.2, 21.8), (7.4, 21.8), w=2.8)
-    d.disc(19.4, 13.0, 2.7).limb(((15.8, 10.6), 5.0), ((11.8, 9.2), 4.2))
-    d.limb(((15.6, 11.4), 2.9), ((15.6, 16.6), 2.5), ((19.8, 18.6), 2.1)).limb(((16.0, 9.8), 2.9), ((18.6, 6.2), 2.5), ((22.4, 5.0), 2.1))
-    return d.limb(((11.8, 8.6), 3.4), ((8.4, 5.8), 2.8), ((5.6, 7.4), 2.2)).limb(((11.4, 9.8), 3.4), ((9.0, 13.6), 2.8), ((5.8, 15.6), 2.2))
+    # Out of the aircraft: one foot still on the ramp's edge, the other already over nothing.
+    d = Drawing().line((1.6, 16.4), (9.4, 16.4), (9.4, 21.8))
+    d.ring(14.0, 4.0, HEAD).line((13.0, 8.4), (11.8, 12.6), (8.8, 16.2)).line((11.8, 12.6), (16.4, 13.8), (17.8, 19.2))
+    return d.line((8.4, 11.6), (9.4, 8.6), (13.0, 8.4), (16.2, 10.0), (19.2, 8.4))
 
 
 def way_to():
@@ -940,7 +965,8 @@ ICONS = [
     ("distance", distance), ("world", world), ("map", map_sheet), ("heading", heading), ("pin", pin), ("down", down),
     ("bolt", bolt), ("revive", revive), ("sound", sound), ("display", display), ("layout", layout),
     ("canopy", canopy), ("descend", descend), ("aircraft", aircraft), ("warning", warning),
-    ("skydive", skydive), ("way_to", way_to), ("landing", landing),
+    ("skydive", skydive), ("way_to", way_to), ("landing", landing), ("vault", vault), ("stand", stand),
+    ("open_crate", open_crate),
 ]
 
 # The wordmark's letters have codepoints of their own, clear of the icons, and their own widths.

@@ -33,9 +33,29 @@ namespace
 	constexpr float InheritedVelocity = 0.5f;
 	/** The server's allowance between the client's launch point and the thrower's eyes. */
 	constexpr float MaxLaunchError = 150.f;
+	/** ...and between its clock and the thrower's: two throws a second apart can reach it a little closer together. */
+	constexpr double ThrowCooldownSlack = 0.1;
 
 	/** The middle of the grenade held in the left palm while aiming, relative to the hand bone: along the fingers, off the palm. */
 	const FVector HeldGrenadeOffset(9.f, -4.f, 0.f);
+
+	/** Every kind there is to throw, in the game's item order. The touch screen asks for the next one each frame, so they are picked out once. */
+	const TArray<TSubclassOf<UThrowableDefinition>>& GetThrowableKinds()
+	{
+		static const TArray<TSubclassOf<UThrowableDefinition>> Kinds = []()
+		{
+			TArray<TSubclassOf<UThrowableDefinition>> Found;
+			for (const TSubclassOf<UItemDefinition>& Item : IronveilItems::AllItems())
+			{
+				if (Item->IsChildOf(UThrowableDefinition::StaticClass()))
+				{
+					Found.Add(TSubclassOf<UThrowableDefinition>(Item.Get()));
+				}
+			}
+			return Found;
+		}();
+		return Kinds;
+	}
 }
 
 UThrowComponent::UThrowComponent()
@@ -111,26 +131,29 @@ void UThrowComponent::ServerSelectThrowable_Implementation(TSubclassOf<UThrowabl
 	SelectedThrowable = Throwable;
 }
 
-void UThrowComponent::SelectNextThrowable()
+TSubclassOf<UThrowableDefinition> UThrowComponent::GetNextThrowable() const
 {
 	const UInventoryComponent* Inventory = GetInventory();
-	if (!Inventory)
+	const TArray<TSubclassOf<UThrowableDefinition>>& Kinds = GetThrowableKinds();
+	const int32 Current = Kinds.IndexOfByKey(GetCarriedThrowable());
+	if (!Inventory || Current == INDEX_NONE)
 	{
-		return;
+		return nullptr;
 	}
-	TArray<TSubclassOf<UThrowableDefinition>> Carried;
-	for (const TSubclassOf<UItemDefinition>& Item : IronveilItems::AllItems())
+	for (int32 Step = 1; Step < Kinds.Num(); ++Step)
 	{
-		if (Item->IsChildOf(UThrowableDefinition::StaticClass()) && Inventory->GetItemCount(Item) > 0)
+		const TSubclassOf<UThrowableDefinition>& Kind = Kinds[(Current + Step) % Kinds.Num()];
+		if (Inventory->GetItemCount(Kind) > 0)
 		{
-			Carried.Add(TSubclassOf<UThrowableDefinition>(Item.Get()));
+			return Kind;
 		}
 	}
-	if (Carried.Num() > 0)
-	{
-		const int32 Current = Carried.IndexOfByKey(GetCarriedThrowable());
-		SelectThrowable(Carried[(Current + 1) % Carried.Num()]);
-	}
+	return nullptr;
+}
+
+void UThrowComponent::SelectNextThrowable()
+{
+	SelectThrowable(GetNextThrowable());
 }
 
 int32 UThrowComponent::GetCarriedCount() const
@@ -225,6 +248,13 @@ void UThrowComponent::Release()
 	{
 		return;
 	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < NextReleaseTime)
+	{
+		// The server refuses another one so soon: better put away than an arm that throws nothing.
+		Cancel();
+		return;
+	}
 	FVector Start;
 	FVector Velocity;
 	const bool bHasLaunch = GetLaunch(Start, Velocity);
@@ -234,6 +264,7 @@ void UThrowComponent::Release()
 		ShowAim(false);
 		return;
 	}
+	NextReleaseTime = Now + ThrowCooldown;
 	ShowThrow();
 	// The direction without the thrower's own speed, which the server adds from what it knows.
 	const FVector Direction = (Velocity - Character->GetVelocity() * InheritedVelocity).GetSafeNormal();
@@ -280,7 +311,7 @@ void UThrowComponent::SetAiming(bool bNewAiming)
 void UThrowComponent::ServerSetAiming_Implementation(bool bNewAiming)
 {
 	const AIronveilCharacter* Character = GetCharacter();
-	ReplicateAiming(bNewAiming && Character && Character->IsAlive());
+	ReplicateAiming(bNewAiming && Character && Character->MayUseHands());
 }
 
 void UThrowComponent::ReplicateAiming(bool bNewAiming)
@@ -299,7 +330,7 @@ void UThrowComponent::ServerThrow_Implementation(FVector_NetQuantize Start, FVec
 	const TSubclassOf<UThrowableDefinition> ThrowableClass = GetCarriedThrowable();
 	const double Now = GetWorld()->GetTimeSeconds();
 	bAimingReplicated = false;
-	if (!Character || !Character->IsAlive() || !Inventory || !ThrowableClass || Now < NextThrowTime)
+	if (!Character || !Character->MayUseHands() || !Inventory || !ThrowableClass || Now < NextThrowTime - ThrowCooldownSlack)
 	{
 		return;
 	}
@@ -314,7 +345,8 @@ void UThrowComponent::ServerThrow_Implementation(FVector_NetQuantize Start, FVec
 	{
 		return;
 	}
-	NextThrowTime = Now + ThrowCooldown;
+	// From when this one was due, so the slack never adds up to a faster throw.
+	NextThrowTime = FMath::Max(Now, NextThrowTime) + ThrowCooldown;
 	Character->InterruptHealing();
 
 	// Level: it tumbles about its own middle and comes to rest flat (AIronveilGrenade::PlaceBody).

@@ -30,7 +30,7 @@ void IronveilTravel::OpenMatch(const UObject* WorldContextObject)
 	OpenMap(WorldContextObject, GetDefault<UIronveilSettings>()->MatchMap, TEXT("Elimination"));
 }
 
-void IronveilTravel::OpenMatchOn(const UObject* WorldContextObject, const FSoftObjectPath& Map, const FString& Options)
+void IronveilTravel::OpenMatchOn(const UObject* WorldContextObject, const FIronveilPlayableMap& Map, const FString& Options)
 {
-	OpenMap(WorldContextObject, Map, TEXT("Elimination"), Options);
+	OpenMap(WorldContextObject, Map.Map, *Map.Rules, Options);
 }

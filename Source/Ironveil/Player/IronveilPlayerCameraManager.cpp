@@ -41,7 +41,48 @@ void AIronveilPlayerCameraManager::UpdateCamera(float DeltaTime)
 #endif
 }
 
+void AIronveilPlayerCameraManager::EndPlay(const EEndPlayReason::Type Reason)
+{
+	// The window outlives this world.
+	DepartureCloud.Clear();
+	Super::EndPlay(Reason);
+}
+
 void AIronveilPlayerCameraManager::UpdateViewTarget(FTViewTarget& OutVT, float DeltaTime)
+{
+	const FIronveilDepartureFrame Before{ OutVT.POV.Location, OutVT.POV.Rotation, OutVT.POV.FOV };
+	FollowViewTarget(OutVT, DeltaTime);
+	FilmDeparture(OutVT, DeltaTime, Before);
+}
+
+void AIronveilPlayerCameraManager::FilmDeparture(FTViewTarget& OutVT, float DeltaTime, const FIronveilDepartureFrame& Before)
+{
+	const APlayerController* Viewer = GetOwningPlayerController();
+	const AIronveilCharacter* Watched = Cast<AIronveilCharacter>(OutVT.Target);
+	const bool bFilming = Viewer && Watched && FIronveilDepartureCamera::CanFilm(*Watched);
+	bool bCut = false;
+	if (bFilming)
+	{
+		FIronveilDepartureFrame Frame;
+		bCut = DepartureCamera.Film(*Watched, Viewer->GetControlRotation(), DeltaTime, Before, Frame);
+		OutVT.POV.Location = Frame.Location;
+		OutVT.POV.Rotation = Frame.Rotation;
+		OutVT.POV.FOV = Frame.FieldOfView;
+		DepartureCamera.AdaptEye(OutVT.POV);
+	}
+	else
+	{
+		bCut = DepartureCamera.End();
+	}
+	if (bCut)
+	{
+		// Nothing of the last picture may be drawn on into this one.
+		SetGameCameraCutThisFrame();
+	}
+	DepartureCloud.Update(*GetWorld(), bFilming);
+}
+
+void AIronveilPlayerCameraManager::FollowViewTarget(FTViewTarget& OutVT, float DeltaTime)
 {
 	const APawn* Watched = Cast<APawn>(OutVT.Target);
 	const APlayerController* OwningController = GetOwningPlayerController();

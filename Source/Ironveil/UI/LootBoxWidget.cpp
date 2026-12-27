@@ -9,6 +9,8 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
@@ -38,9 +40,13 @@
 namespace IronveilLootBoxDetail
 {
 	constexpr float PanelWidth = 760.f;
-	// A Take button's height (IronveilUIStyle::ButtonMinHeight) with a little room above and below, so the button is
-	// never squeezed under a thumb's size.
-	constexpr float RowHeight = 80.f;
+	const FMargin LootPanelPadding(28.f, 20.f, 28.f, 20.f);
+	/** Take, Swap and Take all, one under the other: all of a thumb's height, and with room between, for a slip gives a weapon away. */
+	constexpr float TakeWidth = 170.f;
+	constexpr float TakeHeight = 110.f;
+	constexpr float TakeGap = 16.f;
+	constexpr float RowHeight = TakeHeight + TakeGap;
+	constexpr float LootCloseSize = 96.f;
 	/** Weapons' pictures are twice as wide as high. */
 	constexpr float TileSize = 108.f;
 	const FVector2D LootPictureBox(108.f, 58.f);
@@ -50,10 +56,12 @@ namespace IronveilLootBoxDetail
 	constexpr float LootWeaponGlyphOverhang = -26.f;
 	/** Longer than an answer from the server takes. */
 	constexpr double TakeAllPause = 1.0;
-	/** The list scrolls beyond this, so a full box never runs off the screen. */
-	constexpr float MaxListHeight = 560.f;
 	/** Where the panel's top edge stays, as a share of the height: centred, every button would slide under the thumb as rows leave. */
 	constexpr float PanelTop = 0.2f;
+	/** The least room between the panel and the screen's edge; a list that is longer scrolls. */
+	constexpr float LootPanelEdge = 24.f;
+	/** The header and three rows: under a thumb that is lower than this leaves room for, the panel stands higher. */
+	constexpr float LootPanelLeast = 560.f;
 
 	enum EStanding : uint8
 	{
@@ -136,12 +144,18 @@ void ULootBoxWidget::BuildLayout()
 	UBorder* Panel = MakePanel(WidgetTree, EPanelStyle::Card);
 	// Nearly solid: rows of small words are read here, and trees showed through them.
 	Panel->SetBrush(MakeRoundedBrush(PanelColor.CopyWithNewOpacity(0.92f), CornerRadius, Lighten(PanelColor, 0.1f), 1.f));
-	Panel->SetPadding(FMargin(28.f, 20.f, 28.f, 20.f));
+	Panel->SetPadding(LootPanelPadding);
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Panel->SetContent(Column);
 
-	// The header: the title over how many items, and the cross on the right.
+	// The header: the cross, the title over how many items, and Take all over the rows' own buttons, as far from the cross as can be.
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	UButton* Close = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close, LootCloseSize);
+	Close->OnClicked.AddDynamic(this, &ThisClass::HandleClose);
+	UHorizontalBoxSlot* CloseSlot = Header->AddChildToHorizontalBox(Close);
+	CloseSlot->SetVerticalAlignment(VAlign_Center);
+	// Its hit area begins at the panel's edge, so the mark itself lines up with the rows.
+	CloseSlot->SetPadding(FMargin(-LootPanelPadding.Left, 0.f, 0.f, 0.f));
 	UVerticalBox* TitleColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Title = MakeText(WidgetTree, LOCTEXT("Supplies", "Supplies"), ETextStyle::Heading);
 	TitleColumn->AddChildToVerticalBox(Title);
@@ -151,17 +165,11 @@ void ULootBoxWidget::BuildLayout()
 	UHorizontalBoxSlot* TitleSlot = Header->AddChildToHorizontalBox(TitleColumn);
 	TitleSlot->SetVerticalAlignment(VAlign_Center);
 	TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	TakeAllButton = MakeButton(WidgetTree, LOCTEXT("TakeAll", "Take all"), EButtonStyle::Primary, 0, 110.f);
+	TakeAllButton = MakeButton(WidgetTree, LOCTEXT("TakeAll", "Take all"), EButtonStyle::Primary, 0, 0.f);
 	TakeAllButton->OnClicked.AddDynamic(this, &ThisClass::HandleTakeAll);
-	UHorizontalBoxSlot* TakeAllSlot = Header->AddChildToHorizontalBox(TakeAllButton);
+	UHorizontalBoxSlot* TakeAllSlot = Header->AddChildToHorizontalBox(Sized(WidgetTree, TakeAllButton, TakeWidth, TakeHeight));
 	TakeAllSlot->SetVerticalAlignment(VAlign_Center);
-	TakeAllSlot->SetPadding(FMargin(12.f, 0.f, 12.f, 0.f));
-	UButton* Close = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close);
-	Close->OnClicked.AddDynamic(this, &ThisClass::HandleClose);
-	UHorizontalBoxSlot* CloseSlot = Header->AddChildToHorizontalBox(Close);
-	CloseSlot->SetVerticalAlignment(VAlign_Center);
-	// The cross lines up with the rows' edge; its hit area reaches past it.
-	CloseSlot->SetPadding(FMargin(0.f, -8.f, -20.f, -8.f));
+	TakeAllSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
 	Column->AddChildToVerticalBox(Header);
 	UVerticalBoxSlot* RuleSlot = Column->AddChildToVerticalBox(Sized(WidgetTree, MakeFill(WidgetTree, RuleColor), 0.f, 1.f));
 	RuleSlot->SetPadding(FMargin(0.f, 14.f, 0.f, 8.f));
@@ -170,11 +178,33 @@ void ULootBoxWidget::BuildLayout()
 	UScrollBox* RowScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
 	RowScroll->SetScrollBarVisibility(ESlateVisibility::Collapsed);
 	RowScroll->AddChild(Rows);
-	USizeBox* ListBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	ListBox->SetMaxDesiredHeight(MaxListHeight);
-	ListBox->SetContent(RowScroll);
-	Column->AddChildToVerticalBox(ListBox);
-	AddToCanvas(Safe, Sized(WidgetTree, Panel, PanelWidth, 0.f), FAnchors(0.5f, PanelTop), FVector2D(0.5f, 0.f), FVector2D::ZeroVector);
+	// It takes what the header leaves of the panel, which is as tall as its rows need but ends above the screen's edge.
+	Column->AddChildToVerticalBox(RowScroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	UOverlay* Room = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UOverlaySlot* RoomSlot = Room->AddChildToOverlay(Panel);
+	RoomSlot->SetHorizontalAlignment(HAlign_Fill);
+	RoomSlot->SetVerticalAlignment(VAlign_Top);
+	PanelRoom = Room;
+	UCanvasPanelSlot* PanelSlot = AddToCanvas(Safe, PanelRoom, FAnchors(0.5f, PanelTop, 0.5f, 1.f), FVector2D(0.5f, 0.f), FVector2D::ZeroVector);
+	PanelSlot->SetAutoSize(false);
+	PanelSlot->SetOffsets(FMargin(0.f, 0.f, PanelWidth, LootPanelEdge));
+}
+
+void ULootBoxWidget::StandUnder(const FVector2D& Thumb, const FVector2D& ScreenSize)
+{
+	using namespace IronveilLootBoxDetail;
+	UCanvasPanelSlot* PanelSlot = PanelRoom ? Cast<UCanvasPanelSlot>(PanelRoom->Slot) : nullptr;
+	if (!PanelSlot || ScreenSize.X <= 0.0 || ScreenSize.Y <= 0.0)
+	{
+		return;
+	}
+	const FVector2D TakeAllMiddle(PanelWidth - LootPanelPadding.Right - 0.5f * TakeWidth, LootPanelPadding.Top + 0.5f * TakeHeight);
+	const FVector2D Furthest = ScreenSize - FVector2D(PanelWidth, LootPanelLeast) - LootPanelEdge;
+	const float Left = static_cast<float>(FMath::Clamp(Thumb.X - TakeAllMiddle.X, LootPanelEdge, FMath::Max(Furthest.X, LootPanelEdge)));
+	const float Top = static_cast<float>(FMath::Clamp(Thumb.Y - TakeAllMiddle.Y, LootPanelEdge, FMath::Max(Furthest.Y, LootPanelEdge)));
+	PanelSlot->SetAnchors(FAnchors(0.f, 0.f, 0.f, 1.f));
+	PanelSlot->SetAlignment(FVector2D::ZeroVector);
+	PanelSlot->SetOffsets(FMargin(Left, Top, PanelWidth, LootPanelEdge));
 }
 
 void ULootBoxWidget::Refresh(const FString& FallenName, const TArray<FItemGrant>& Contents, const AIronveilCharacter* InViewer)
@@ -339,14 +369,14 @@ UWidget* ULootBoxWidget::BuildRow(int32 Index, const FItemGrant& Entry, const UI
 		UpgradeSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
 	}
 
-	UButton* Take = MakeButton(WidgetTree, (Standing & EStanding::Swaps) ? LOCTEXT("Swap", "Swap") : LOCTEXT("Take", "Take"), EButtonStyle::Secondary, 0, 100.f);
+	UButton* Take = MakeButton(WidgetTree, (Standing & EStanding::Swaps) ? LOCTEXT("Swap", "Swap") : LOCTEXT("Take", "Take"), EButtonStyle::Secondary, 0, 0.f);
 	Take->SetIsEnabled(!bFull);
 	ULootRowHandler* Handler = NewObject<ULootRowHandler>(this);
 	Handler->Index = Index;
 	Handler->Owner = this;
 	Take->OnClicked.AddDynamic(Handler, &ULootRowHandler::HandleClicked);
 	Handlers.Add(Handler);
-	UHorizontalBoxSlot* TakeSlot = Row->AddChildToHorizontalBox(Take);
+	UHorizontalBoxSlot* TakeSlot = Row->AddChildToHorizontalBox(Sized(WidgetTree, Take, TakeWidth, TakeHeight));
 	TakeSlot->SetVerticalAlignment(VAlign_Center);
 	TakeSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
 	// Nothing carried can use it: still takeable, drawn dimmer. The words that say the bag is full stay bright.

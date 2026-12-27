@@ -202,7 +202,8 @@ namespace
 	/** Tries a setting without a finger and without saving it, to photograph what it does. */
 	FAutoConsoleCommandWithWorldAndArgs CmdInterface(
 		TEXT("ironveil.Interface"),
-		TEXT("Sets an interface setting for this run: <size|opacity|detail|resolution|framerate|volume|readout> <value>."),
+		TEXT("Sets an interface setting for this run: <size|opacity|detail|resolution|framerate|volume|vibration|readout> <value>, or ")
+		TEXT("'spot <number in EIronveilTouchSpot> <X> <Y>' to move a touch control, in shares of the safe area."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (Args.Num() < 2)
@@ -235,6 +236,15 @@ namespace
 			else if (Name == TEXT("volume"))
 			{
 				Changed.Volume = Value;
+			}
+			else if (Name == TEXT("vibration"))
+			{
+				Changed.bVibration = Value != 0.f;
+			}
+			else if (Name == TEXT("spot") && Args.Num() == 4)
+			{
+				// One that does not exist is dropped again as the settings are put to work (Clamp).
+				Changed.ControlSpots.Add(static_cast<uint8>(FMath::RoundToInt(Value)), FVector2D(FCString::Atof(*Args[2]), FCString::Atof(*Args[3])));
 			}
 			else if (Name == TEXT("readout"))
 			{

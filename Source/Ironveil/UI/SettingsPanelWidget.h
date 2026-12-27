@@ -10,6 +10,7 @@
 class UBorder;
 class UButton;
 class UProgressBar;
+class UScrollBox;
 class USizeBox;
 class USlider;
 class UTextBlock;
@@ -122,6 +123,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> PageBox;
 
+	/** Holds the pages: with a thumb's room to every row the longest is taller than the panel. */
+	UPROPERTY(Transient)
+	TObjectPtr<UScrollBox> PageScroll;
+
 	UPROPERTY(Transient)
 	TObjectPtr<USlider> LookSlider;
 
@@ -189,6 +194,7 @@ private:
 	int32 LeftFireSwitch = INDEX_NONE;
 	int32 SwiftTurnSwitch = INDEX_NONE;
 	int32 FirstLootSwitch = INDEX_NONE;
+	int32 VibrationSwitch = INDEX_NONE;
 	int32 ReadoutSwitch = INDEX_NONE;
 
 	UPROPERTY(Transient)

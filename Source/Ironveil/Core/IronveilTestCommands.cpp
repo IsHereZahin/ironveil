@@ -9,13 +9,17 @@
 #include "Combat/DamagePipeline.h"
 #include "Combat/DamageTypes.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Core/IronveilGameplayTags.h"
 #include "Core/IronveilLog.h"
+#include "Core/IronveilPlaceholderArt.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameModes/IronveilBattleRoyaleGameMode.h"
+#include "GameModes/IronveilGameState.h"
 #include "HAL/IConsoleManager.h"
 #include "Definitions/IronveilStarterDefinitions.h"
 #include "Items/ItemDefinition.h"
@@ -24,6 +28,7 @@
 #include "Player/IronveilPlayerController.h"
 #include "Player/IronveilPlayerState.h"
 #include "TimerManager.h"
+#include "UI/IronveilHUD.h"
 #include "Weapons/ShotEffectsSubsystem.h"
 #include "Weapons/WeaponEffects.h"
 
@@ -155,10 +160,23 @@ namespace
 		TEXT("Development builds only. Lays every item out in rows ahead of the local player (single player or host)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ItemCatalog));
 
-	/** 'ironveil.GiveItem <item class> [count]': gives the local player items by the pickups' rules (single player or host). */
+	/** On a host: the first other human player with a body, for what has to be tested over a connection. */
+	APlayerController* FindGuest(const UWorld& World)
+	{
+		for (FConstPlayerControllerIterator It = World.GetPlayerControllerIterator(); It; ++It)
+		{
+			if (It->IsValid() && It->Get() != World.GetFirstPlayerController() && (*It)->GetPawn())
+			{
+				return It->Get();
+			}
+		}
+		return nullptr;
+	}
+
+	/** 'ironveil.GiveItem <item class> [count] [guest]': gives the local player, or the first guest, items by the pickups' rules (single player or host). */
 	void GiveItem(const TArray<FString>& Args, UWorld* World)
 	{
-		APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		APlayerController* Player = !World ? nullptr : Args.Contains(TEXT("guest")) ? FindGuest(*World) : World->GetFirstPlayerController();
 		AIronveilCharacter* Character = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr;
 		UClass* Item = Args.IsValidIndex(0) ? FindFirstObject<UClass>(*Args[0], EFindFirstObjectOptions::NativeFirst) : nullptr;
 		if (!Character || !Character->HasAuthority() || !Item || !Item->IsChildOf(UItemDefinition::StaticClass()))
@@ -176,7 +194,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdGiveItem(
 		TEXT("ironveil.GiveItem"),
-		TEXT("Development builds only. 'ironveil.GiveItem <item class> [count]': gives the local player items (single player or host)."),
+		TEXT("Development builds only. 'ironveil.GiveItem <item class> [count] [guest]': gives the local player (or the first guest) items (single player or host)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GiveItem));
 
 	/** 'ironveil.Blast <cm ahead> [cm right]': a grenade's burst on the ground there, harmless, to look at. */
@@ -208,6 +226,62 @@ namespace
 		TEXT("ironveil.Blast"),
 		TEXT("Development builds only. 'ironveil.Blast <cm ahead> [cm right]': plays a grenade's burst on the ground there, without damage."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Blast));
+
+	/**
+	 * 'ironveil.BlowOver [cm/s]': throws the local player back and off their feet as a grenade beside them does, without the
+	 * damage, for pictures of the seconds in which the body answers nothing (single player or host).
+	 */
+	void BlowOver(const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		AIronveilCharacter* Viewer = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr;
+		if (!Viewer || !Viewer->HasAuthority())
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.BlowOver needs a local player with authority."));
+			return;
+		}
+		const float Speed = Args.IsValidIndex(0) ? FCString::Atof(*Args[0]) : 500.f;
+		Viewer->ApplyBlastLaunch((FVector::UpVector - Viewer->GetActorForwardVector()) * Speed * UE_INV_SQRT_2, /*bKnockOver*/ true);
+		UE_LOG(LogIronveil, Log, TEXT("BlowOver: %s is %s."), *Viewer->GetName(), Viewer->IsBlownOver() ? TEXT("blown over") : TEXT("standing"));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdBlowOver(
+		TEXT("ironveil.BlowOver"),
+		TEXT("Development builds only. 'ironveil.BlowOver [cm/s]': throws the local player off their feet as a blast does, without damage (single player or host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&BlowOver));
+
+	/**
+	 * 'ironveil.Nearby': logs every item within 4 m of the local player with its distance, and what Interact would do, so a
+	 * picture in which the Nearby list and the button disagree can be told from the numbers.
+	 */
+	void LogNearby(const TArray<FString>& Args, UWorld* World)
+	{
+		constexpr double Within = 400.0;
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const AIronveilCharacter* Viewer = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr;
+		const AIronveilHUD* Screen = Player ? Player->GetHUD<AIronveilHUD>() : nullptr;
+		if (!Viewer || !Screen)
+		{
+			return;
+		}
+		const AIronveilHUD::FInteraction Interaction = Screen->FindInteraction(*Viewer);
+		UE_LOG(LogIronveil, Log, TEXT("Nearby: the button says '%s' (%s); items are taken from %.0f cm, crates opened from %.0f cm."), *Interaction.Word.ToString(),
+			*Interaction.Caption.ToString(), Viewer->GetPickupReach(), Viewer->GetInteractRange() * 1.4f);
+		for (TActorIterator<AIronveilItemPickup> It(World); It; ++It)
+		{
+			const FVector Apart = It->GetActorLocation() - Viewer->GetActorLocation();
+			if (Apart.Size() <= Within && It->IsAvailable() && It->GetContents().Item)
+			{
+				UE_LOG(LogIronveil, Log, TEXT("Nearby: %s, %.0f cm from the body's middle, %.0f cm over the ground, %s%s."), *It->GetContents().Item->GetName(), Apart.Size(), Apart.Size2D(),
+					It->NeedsSwapFor(Viewer) ? TEXT("a swap") : It->IsUsefulTo(Viewer) ? TEXT("useful") : TEXT("of no use"), *It == Interaction.Pickup ? TEXT(", the button's") : TEXT(""));
+			}
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdNearby(
+		TEXT("ironveil.Nearby"),
+		TEXT("Development builds only. Logs the items within 4 m of the local player, how far they are, and what Interact would do here."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LogNearby));
 
 	/** 'ironveil.ShotEffects': logs what the shots since the last call showed, and how many actors that spawned. */
 	void ReportShotEffects(const TArray<FString>& Args, UWorld* World)
@@ -263,6 +337,60 @@ namespace
 		TEXT("ironveil.ViewFrom"),
 		TEXT("Development builds only. 'ironveil.ViewFrom <X> <Y> <Z> <pitch> <yaw>': look through a still camera there; no arguments to stop."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ViewFrom));
+
+	/** ViewFrom, looking at the drop's plane, the local player or the nearest other one: so far off, turned so far from their front, so far below. */
+	void ViewBeside(const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Me = Player ? Player->GetPawn() : nullptr;
+		const AIronveilGameState* State = World ? World->GetGameState<AIronveilGameState>() : nullptr;
+		if (!Me || !State || Args.Num() < 4)
+		{
+			return;
+		}
+		const double Below = FMath::DegreesToRadians(FCString::Atod(*Args[3]));
+		double Away = FCString::Atod(*Args[1]) * 100.0;
+		FVector At = Me->GetActorLocation();
+		double Front = Me->GetActorRotation().Yaw;
+		if (Args[0] == TEXT("plane"))
+		{
+			const FIronveilFlight& Flight = State->GetFlight();
+			At = Flight.GetLocation(State->GetServerWorldTimeSeconds());
+			Front = Flight.Heading;
+			// From the ground, whatever that makes the distance.
+			Away = Away > 0.0 ? Away : (Flight.Height - 200.0) / FMath::Max(FMath::Sin(Below), 0.1);
+		}
+		else if (Args[0] == TEXT("other"))
+		{
+			double Nearest = UE_BIG_NUMBER;
+			const FVector From = At;
+			for (const AIronveilCharacter* Other : TActorRange<AIronveilCharacter>(World))
+			{
+				if (const double Distance = FVector::DistSquared(Other->GetActorLocation(), From); Other != Me && Distance < Nearest)
+				{
+					Nearest = Distance;
+					At = Other->GetActorLocation();
+					Front = Other->GetActorRotation().Yaw;
+				}
+			}
+		}
+		const FVector Way = FRotator(FMath::RadiansToDegrees(Below), Front + 180.0 + FCString::Atod(*Args[2]), 0.0).Vector();
+		FVector Eye = At - Way * Away;
+		// Never under the ground: a little over it then, as somebody standing there would look.
+		FHitResult Ground;
+		if (World->LineTraceSingleByObjectType(Ground, FVector(Eye.X, Eye.Y, At.Z), FVector(Eye.X, Eye.Y, -10000.0), FCollisionObjectQueryParams(ECC_WorldStatic)))
+		{
+			Eye.Z = FMath::Max(Eye.Z, Ground.ImpactPoint.Z + 170.0);
+		}
+		UE_LOG(LogIronveil, Verbose, TEXT("ViewBeside: eye %s, looking at %s, ground %s of %s"), *Eye.ToCompactString(), *At.ToCompactString(), *Ground.ImpactPoint.ToCompactString(), *GetNameSafe(Ground.GetActor()));
+		const FRotator Look = (At - Eye).Rotation();
+		ViewFrom({ FString::SanitizeFloat(Eye.X), FString::SanitizeFloat(Eye.Y), FString::SanitizeFloat(Eye.Z), FString::SanitizeFloat(Look.Pitch), FString::SanitizeFloat(Look.Yaw) }, World);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdViewBeside(
+		TEXT("ironveil.ViewBeside"),
+		TEXT("Development builds only. 'ironveil.ViewBeside <plane|me|other> <m away, 0: from the ground> <degrees off their front> <degrees below>': a still camera there, looking at them."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ViewBeside));
 
 	/**
 	 * 'ironveil.GoTo <X> <Y> [<yaw>] [<cm above>]': stands the local player's pawn on whatever is under world X, Y (traced down
@@ -378,11 +506,7 @@ namespace
 					if (Args.Contains(TEXT("guest")))
 					{
 						Character->SetActorTransform(Before, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
-						Runner = nullptr;
-						for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It && !Runner; ++It)
-						{
-							Runner = It->IsValid() && It->Get() != Player && (*It)->GetPawn() ? It->Get() : nullptr;
-						}
+						Runner = FindGuest(*World);
 					}
 					if (Runner)
 					{
@@ -499,6 +623,60 @@ namespace
 		TEXT("Development builds only. 'ironveil.KnockDown self|teammate|enemy': a lethal blow to the local player or the nearest bot of that side (a knock-down when its team has somebody standing)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&KnockDown));
 
+	/** 'ironveil.MateHelps': the nearest bot of the player's team that stands helps up whom it can reach, as Interact does for a player. */
+	void MateHelps(const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const AIronveilCharacter* Viewer = Player ? Cast<AIronveilCharacter>(Player->GetPawn()) : nullptr;
+		AIronveilCharacter* Mate = nullptr;
+		for (TActorIterator<AIronveilCharacter> It(World); Viewer && Viewer->HasAuthority() && It; ++It)
+		{
+			const bool bCanHelp = *It != Viewer && It->IsAlive() && !It->IsKnockedDown() && AIronveilPlayerState::GetTeamIdOf(*It) == AIronveilPlayerState::GetTeamIdOf(Viewer);
+			if (bCanHelp && (!Mate || It->GetDistanceTo(Viewer) < Mate->GetDistanceTo(Viewer)))
+			{
+				Mate = *It;
+			}
+		}
+		if (!Mate)
+		{
+			UE_LOG(LogIronveil, Warning, TEXT("ironveil.MateHelps found no teammate who stands."));
+			return;
+		}
+		Mate->Interact();
+		UE_LOG(LogIronveil, Log, TEXT("MateHelps: %s, %.0f cm away, %s."), *Mate->GetName(), Mate->GetDistanceTo(Viewer), Viewer->FindReviver() == Mate ? TEXT("helps the player up") : TEXT("cannot reach them"));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdMateHelps(
+		TEXT("ironveil.MateHelps"),
+		TEXT("Development builds only. The nearest teammate bot starts to revive whom it can reach, for pictures of the player being helped up (single player or host)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&MateHelps));
+
+	/** 'ironveil.LowRoof': a slab a hand's breadth over the local player's head as they are now, so that one who crouches cannot stand up. */
+	void LowRoof(const TArray<FString>& Args, UWorld* World)
+	{
+		constexpr double Above = 10.0;
+		constexpr double Thickness = 20.0;
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Pawn = Player ? Player->GetPawn() : nullptr;
+		if (!Pawn)
+		{
+			return;
+		}
+		const double Raised = Pawn->GetSimpleCollisionHalfHeight() + Above;
+		if (AStaticMeshActor* Slab = World->SpawnActor<AStaticMeshActor>(Pawn->GetActorLocation() + FVector(0.0, 0.0, Raised + 0.5 * Thickness), FRotator::ZeroRotator))
+		{
+			Slab->SetMobility(EComponentMobility::Movable);
+			Slab->GetStaticMeshComponent()->SetStaticMesh(IronveilPlaceholderArt::Cube());
+			Slab->SetActorScale3D(FVector(3.0, 3.0, Thickness / IronveilPlaceholderArt::BasicShapeSize));
+			UE_LOG(LogIronveil, Log, TEXT("LowRoof: %.0f cm over the ground."), Raised + Pawn->GetSimpleCollisionHalfHeight());
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdLowRoof(
+		TEXT("ironveil.LowRoof"),
+		TEXT("Development builds only. Hangs a slab just over the local player's head, so that one who crouches has no room to stand up."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LowRoof));
+
 	/** 'ironveil.TakeLoot <index>': takes entry Index from the nearest loot box in reach, as the loot window's Take does. */
 	void TakeLoot(const TArray<FString>& Args, UWorld* World)
 	{
@@ -534,6 +712,17 @@ namespace
 		TEXT("ironveil.GoToVault"),
 		TEXT("Development builds only. 'ironveil.GoToVault [guest]': stand the local player (or the first guest) three metres before the nearest thing to vault."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GoToVault));
+
+	FAutoConsoleCommandWithWorldAndArgs CmdDepartAt(
+		TEXT("ironveil.DepartAt"),
+		TEXT("Puts the clock of the match's opening on the airfield to so many seconds (IronveilDeparture.h has the times). Usage: ironveil.DepartAt <seconds>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (AIronveilBattleRoyaleGameMode* Mode = World ? World->GetAuthGameMode<AIronveilBattleRoyaleGameMode>() : nullptr; Mode && !Args.IsEmpty())
+			{
+				Mode->DepartAt(FCString::Atod(*Args[0]));
+			}
+		}));
 
 	FAutoConsoleCommandWithWorld CmdFlyAgain(
 		TEXT("ironveil.FlyAgain"),

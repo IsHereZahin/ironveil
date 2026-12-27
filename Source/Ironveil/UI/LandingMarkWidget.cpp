@@ -71,6 +71,8 @@ private:
 	static constexpr float ArrowHalf = 18.f;
 	static constexpr float WordsFontSize = 26.f;
 	static constexpr float WordsGap = 6.f;
+	/** Beside the ring they stand to its right, unless it is farther right than this share of the screen, by the button. */
+	static constexpr float WordsRightUntil = 0.62f;
 
 	void Line(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, const TArray<FVector2f>& Points, const FLinearColor& Tint) const
 	{
@@ -116,11 +118,13 @@ private:
 		const FVector2f Along = View.PointerWay;
 		const FVector2f Across(-Along.Y, Along.X);
 		Line(Out, Layer, Geometry, { Middle + Along * ArrowFoot + Across * ArrowHalf, Middle + Along * ArrowTip, Middle + Along * ArrowFoot - Across * ArrowHalf }, Tint);
-		// How far, on the side away from the arrow.
-		const float Under = Along.Y > 0.3f ? -PointerRadius - WordsGap - WordsSize.Y : PointerRadius + WordsGap;
+		// How far, under the ring; with the arrow there, beside it: over it they lay on the player's own boots.
+		const bool bBeside = Along.Y > 0.3f;
+		const float Beside = View.PointerAt.X > WordsRightUntil ? -PointerRadius - WordsGap - WordsSize.X : PointerRadius + WordsGap;
+		const FVector2f WordsAt = bBeside ? FVector2f(Beside, -WordsSize.Y * 0.5f) : FVector2f(-WordsSize.X * 0.5f, PointerRadius + WordsGap);
 		FSlateFontInfo Faded = Font;
 		Faded.OutlineSettings.OutlineColor.A *= Tint.A;
-		FSlateDrawElement::MakeText(Out, Layer + 1, Geometry.ToPaintGeometry(WordsSize, FSlateLayoutTransform(Middle + FVector2f(-WordsSize.X * 0.5f, Under))), Words, Faded,
+		FSlateDrawElement::MakeText(Out, Layer + 1, Geometry.ToPaintGeometry(WordsSize, FSlateLayoutTransform(Middle + WordsAt)), Words, Faded,
 			ESlateDrawEffect::None, Tint * IronveilUIStyle::TextColor);
 	}
 

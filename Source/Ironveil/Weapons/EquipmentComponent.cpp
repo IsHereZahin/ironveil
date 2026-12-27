@@ -87,6 +87,11 @@ void UEquipmentComponent::StartFire()
 	else if (!ShownWeapon.IsValid())
 	{
 		EquipNextWeapon();
+		if (ActiveWeapon)
+		{
+			// It is still on its way to the hands: the shot comes with the end of the draw if the trigger is held until then.
+			ActiveWeapon->StartFire();
+		}
 	}
 }
 
@@ -104,6 +109,19 @@ void UEquipmentComponent::Reload()
 	{
 		ActiveWeapon->StartReload();
 	}
+}
+
+void UEquipmentComponent::CancelReload()
+{
+	if (ActiveWeapon)
+	{
+		ActiveWeapon->CancelReload();
+	}
+}
+
+double UEquipmentComponent::GetReloadAskedAt() const
+{
+	return ActiveWeapon ? ActiveWeapon->GetReloadAskedAt() : TNumericLimits<double>::Lowest();
 }
 
 void UEquipmentComponent::EquipSlot(EWeaponSlot Slot)
@@ -188,7 +206,8 @@ void UEquipmentComponent::EquipNextWeapon()
 
 void UEquipmentComponent::ServerEquipSlot_Implementation(EWeaponSlot Slot)
 {
-	if (static_cast<int32>(Slot) < WeaponSlotCount)
+	const AIronveilCharacter* Character = GetOwningCharacter();
+	if (static_cast<int32>(Slot) < WeaponSlotCount && Character && Character->MayDraw())
 	{
 		EquipSlot(Slot);
 	}

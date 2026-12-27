@@ -51,7 +51,10 @@ enum class EIronveilTouchAction : uint8
 	Fire,
 	Scope,
 	Zoom,
+	/** Also out of the plane, and under it the canopy's opening. */
 	Jump,
+	/** Held to come down faster, in the fall and under the canopy; it never opens it. */
+	Dive,
 	Crouch,
 	Prone,
 	Reload,
@@ -69,7 +72,15 @@ enum class EIronveilTouchAction : uint8
 	Menu,
 	/** While inspecting (spectating): the previous or next player. */
 	InspectPrevious,
-	InspectNext
+	InspectNext,
+	/** Puts the grenade that is being aimed away again and turns the view back to where it was (MarkThrowView). */
+	CancelThrow,
+	/** Puts it away because something else was pressed; the view stays as it is. */
+	StowThrow,
+	/** As if the throw had not been pressed: the finger only swiped over the button. The turn of the view stands, an aim over the sight comes back up. */
+	UndoThrow,
+	/** Changes over to the next kind of throwable carried. */
+	NextThrowable
 };
 
 /**
@@ -139,6 +150,8 @@ public:
 	const FIronveilStickProcessor& GetTouchStick() const { return TouchStick; }
 	/** A finger dragged this many screen pixels on a control that also aims (the fire buttons). */
 	void AddTouchLook(const FVector2D& DeltaPixels);
+	/** While a throw is aimed: this is the view CancelThrow comes back to. The start of the throw marks one by itself. */
+	void MarkThrowView();
 	/** Touches that start right of this share of the screen's width turn the view; left of it they are the stick's. */
 	float GetTouchLookStartFraction() const { return TouchLookStartFraction; }
 	void HandleTouchAction(EIronveilTouchAction Action, bool bPressed);
@@ -180,6 +193,7 @@ private:
 	void HandleMove(const FInputActionValue& Value);
 	void HandleLook(const FInputActionValue& Value);
 	void HandleJumpStarted();
+	void HandleDiveStarted();
 	void HandleJumpCompleted();
 	void HandleSprintStarted();
 	void HandleSprintCompleted();
@@ -205,6 +219,9 @@ private:
 	void HandleThrowStarted();
 	void HandleNextThrowable();
 	void HandleThrowCompleted();
+	void HandleThrowCancelled();
+	void HandleThrowStowed();
+	void HandleThrowUndone();
 	void HandleBag();
 	void HandleMap();
 	/** The player's sensitivity, and slower turning through the scope so aim feels the same at every zoom. */
@@ -212,6 +229,8 @@ private:
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
 	/** Turns the view for a drag of DeltaPixels on screen (drag-to-look and drag-to-aim). */
 	void ApplyTouchLook(float DeltaTime);
+	/** Turns the view back after a throw was called off, this frame's part of it. What the player turns meanwhile adds to it. */
+	void ReturnThrowView(float DeltaTime);
 	/** Moves the character by the touch stick for this frame (PlayerTick, before the pawn's movement ticks). */
 	void ApplyTouchStick();
 	FIronveilStickContext MakeTouchStickContext(const AIronveilCharacter* IronveilCharacter) const;
@@ -279,6 +298,13 @@ private:
 	FVector2D PendingTouchLook = FVector2D::ZeroVector;
 	/** The drag's speed in screen heights a second, evened out over a few frames: only the gain reads it, never the view itself. */
 	float TouchLookSpeed = 0.f;
+
+	/** Where the view goes back to when the throw being aimed is called off, what of that way is left, and for how long. */
+	FRotator ThrowView = FRotator::ZeroRotator;
+	FRotator ThrowViewRest = FRotator::ZeroRotator;
+	float ThrowViewSeconds = 0.f;
+	/** The player looked over the sight as the throw began (UndoThrow). */
+	bool bAimedBeforeThrow = false;
 
 	/** The touch move stick's rules and state: the touch HUD feeds it, ApplyTouchStick runs it. */
 	FIronveilStickProcessor TouchStick;

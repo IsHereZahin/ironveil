@@ -79,6 +79,18 @@ namespace
 		ButtonStyle.SetPressedPadding(FMargin(ButtonPadding.Left, ButtonPadding.Top + 1.f, ButtonPadding.Right, ButtonPadding.Bottom - 1.f));
 		return ButtonStyle;
 	}
+
+	/** One of the nine-slice textures: its outer quarters keep their size, the rest is stretched. */
+	FSlateBrush MakeNineSlice(EIronveilUITexture Texture, const FLinearColor& Tint)
+	{
+		FSlateBrush Brush;
+		Brush.SetResourceObject(UIronveilUIResources::GetTexture(Texture));
+		Brush.ImageSize = FVector2D(64.f);
+		Brush.DrawAs = ESlateBrushDrawType::Box;
+		Brush.Margin = FMargin(0.25f);
+		Brush.TintColor = FSlateColor(Tint);
+		return Brush;
+	}
 }
 
 FSlateBrush IronveilUIStyle::MakeRoundedBrush(const FLinearColor& Fill, float Radius, const FLinearColor& Outline, float OutlineWidth)
@@ -93,13 +105,12 @@ FSlateBrush IronveilUIStyle::MakeRoundedBrush(const FLinearColor& Fill, float Ra
 
 FSlateBrush IronveilUIStyle::MakeFrameBrush(const FLinearColor& Tint)
 {
-	FSlateBrush Brush;
-	Brush.SetResourceObject(UIronveilUIResources::GetTexture(EIronveilUITexture::Frame));
-	Brush.ImageSize = FVector2D(64.f);
-	Brush.DrawAs = ESlateBrushDrawType::Box;
-	Brush.Margin = FMargin(0.25f);
-	Brush.TintColor = FSlateColor(Tint);
-	return Brush;
+	return MakeNineSlice(EIronveilUITexture::Frame, Tint);
+}
+
+FSlateBrush IronveilUIStyle::MakeCutPlateBrush(float Opacity)
+{
+	return MakeNineSlice(EIronveilUITexture::CutPlate, FLinearColor::White.CopyWithNewOpacity(Opacity));
 }
 
 FLinearColor IronveilUIStyle::GetTeammateColor(int32 Number)
@@ -170,6 +181,15 @@ UTextBlock* IronveilUIStyle::MakeHudIcon(UWidgetTree* Tree, TCHAR Glyph, float S
 	UTextBlock* Icon = MakeIcon(Tree, Glyph, Size, Color);
 	ApplyHudEdge(Icon);
 	return Icon;
+}
+
+void IronveilUIStyle::MeasureNow(UWidget& Widget, const UWidget& Frame)
+{
+	if (const TSharedPtr<SWidget> Drawn = Widget.GetCachedWidget())
+	{
+		Drawn->MarkPrepassAsDirty();
+		Drawn->SlatePrepass(Frame.GetCachedGeometry().Scale);
+	}
 }
 
 void IronveilUIStyle::SetTextIfNew(UTextBlock* Block, const FText& Text)
@@ -605,6 +625,13 @@ UCanvasPanel* IronveilUIStyle::AddSafeCanvas(UWidgetTree* Tree, UCanvasPanel* Ro
 	AddFullScreen(Root, SafeZone);
 	UCanvasPanel* Content = Tree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	SafeZone->AddChild(Content);
+	return Content;
+}
+
+UCanvasPanel* IronveilUIStyle::AddMiddleCanvas(UWidgetTree* Tree, UCanvasPanel* Root)
+{
+	UCanvasPanel* Content = AddSafeCanvas(Tree, Root);
+	CastChecked<USafeZone>(Content->GetParent())->SetSidesToPad(false, false, true, true);
 	return Content;
 }
 

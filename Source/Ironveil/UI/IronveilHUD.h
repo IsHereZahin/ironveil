@@ -14,6 +14,7 @@ class AIronveilPlayerController;
 class AIronveilMapInfo;
 class AIronveilLootBox;
 class UBagScreenWidget;
+class UDepartureWidget;
 class UFont;
 class ULootBoxWidget;
 class ULootHUDWidget;
@@ -61,18 +62,19 @@ public:
 	void ToggleBag();
 	bool IsBagOpen() const;
 
-	/** What Interact does for Character here and now; OutBox is the loot box it would open. */
-	enum class EInteraction : uint8
+	/** What Interact does for a character here and now, and what with. */
+	struct FInteraction
 	{
-		None,
-		StopRevive,
-		Revive,
-		OpenLootBox,
-		SwapPickup,
-		/** An item in reach that walking over did not take (by the player's auto-loot choices). */
-		TakePickup
+		EIronveilInteraction Kind = EIronveilInteraction::None;
+		/** The loot box it opens. */
+		AIronveilLootBox* Box = nullptr;
+		/** The item it takes: the one the button and the list's row name, whatever else lies nearer. */
+		AIronveilItemPickup* Pickup = nullptr;
+		/** "Swap for Marksman Rifle", and "Swap". */
+		FText Caption;
+		FText Word;
 	};
-	EInteraction FindInteraction(const AIronveilCharacter& Character, AIronveilLootBox*& OutBox, FText& OutCaption) const;
+	FInteraction FindInteraction(const AIronveilCharacter& Character) const;
 
 	/** A fallen player's loot box, listed with Take buttons while it stays in reach. */
 	void OpenLootBox(AIronveilLootBox* Box);
@@ -121,6 +123,15 @@ private:
 	void UpdatePickupToasts();
 	void UpdateLootBox(const FIronveilHUDViewData& Data);
 	FMapView GatherMapView() const;
+	/** Where a match that opens on the airfield is by the clock. */
+	EIronveilDeparturePhase FindDeparturePhase() const;
+	void UpdateDeparturePhase();
+	/** The opening's own screen: there from the pre-match screen on, gone once the flight is over the land. */
+	void UpdateDeparture(float DeltaSeconds);
+	void MakeDepartureWidget();
+	/** How much of the match's screen shows: it comes up as the cloud over the end of the opening clears. */
+	double GetMatchScreenShare() const;
+	void BringUpMatchScreen();
 	void CloseFullMap();
 	/** Sets or takes away the player's marker, and finds the ground under it for the pin in the world. */
 	void SetMapMarker(const TOptional<FVector2D>& Marker);
@@ -159,6 +170,8 @@ private:
 	UFont* GetCanvasFont();
 	/** The rest of the viewer's team for the squad panel: those who need help first, then the ones up, then the fallen. */
 	void GatherMates(TArray<FIronveilMateView>& OutMates) const;
+	/** The air rushing past the player's own body in free fall. */
+	void ShowAirStreaks();
 	/** Under the player's own canopy: the ring on the ground where they will come down, or the way to it. */
 	void ShowLandingSpot();
 	void GatherLandingView(const AIronveilCharacter& Character, const FVector& ViewLocation, const FRotator& ViewRotation, struct FIronveilLandingView& OutView) const;
@@ -215,6 +228,14 @@ private:
 	/** Only while it is switched on in the settings. */
 	UPROPERTY(Transient)
 	TObjectPtr<UPerformanceReadoutWidget> PerformanceReadout;
+
+	/** Only until a match's flight is over the land. */
+	UPROPERTY(Transient)
+	TObjectPtr<UDepartureWidget> DepartureWidget;
+
+	EIronveilDeparturePhase DeparturePhase = EIronveilDeparturePhase::None;
+	/** The second of the opening at which the players on the airfield were last counted. A clock a little behind the server's begins below 0. */
+	int32 DepartureCountedAt = MIN_int32;
 
 	TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
 	/** The spot the local player marked on the full map (world X and Y); theirs alone, and gone with the match. */

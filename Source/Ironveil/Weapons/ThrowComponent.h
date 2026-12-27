@@ -41,7 +41,9 @@ public:
 
 	/** Chooses which carried throwable the next throw uses (the bag's Ready, or cycling with a key). */
 	void SelectThrowable(TSubclassOf<UThrowableDefinition> Throwable);
-	/** The next kind carried after the one chosen, in the game's item order. */
+	/** The next kind carried after the one chosen, in the game's item order; null while no other kind is carried. */
+	TSubclassOf<UThrowableDefinition> GetNextThrowable() const;
+	/** Chooses that one, if there is one. */
 	void SelectNextThrowable();
 
 	/**
@@ -118,4 +120,6 @@ private:
 	bool bAiming = false;
 	double ThrowPoseUntil = 0.0;
 	double NextThrowTime = 0.0;
+	/** The same on the thrower's own machine. */
+	double NextReleaseTime = 0.0;
 };

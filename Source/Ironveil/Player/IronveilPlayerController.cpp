@@ -16,6 +16,7 @@
 #include "Input/IronveilInputConfig.h"
 #include "InputActionValue.h"
 #include "Inventory/InventoryComponent.h"
+#include "Items/HealingDefinition.h"
 #include "Items/ItemPickup.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Player/IronveilPlayerCameraManager.h"
@@ -33,12 +34,45 @@ namespace
 	/** How fast the drag's measured speed follows the finger, per second: one uneven touch report must not jerk the gain. */
 	constexpr float TouchLookSpeedRate = 25.f;
 
+	/** A throw called off gives the view back in this time: quick enough not to be waited for, slow enough to be followed. */
+	constexpr float ThrowViewReturnSeconds = 0.15f;
+
 	/** Where a dropped item lands: this far in front of the player, a little above their feet. */
 	constexpr float DroppedItemDistance = 90.f;
 	constexpr float DroppedItemHeight = 40.f;
 
 	/** Without an impact point (a grenade), the damage number shows this far above the target's centre. */
 	constexpr float DamageNumberLiftOverTarget = 40.f;
+
+	/**
+	 * Firing, scoping, crouching, lying down and a grenade end the stick's sprint, as in the big mobile shooters; so does a
+	 * heal, which the server would otherwise stop at once for the sprint (AIronveilCharacter::Tick). A press that would do
+	 * nothing leaves the run alone.
+	 */
+	bool EndsTouchSprint(EIronveilTouchAction Action, const AIronveilCharacter* Runner)
+	{
+		const UIronveilCharacterMovementComponent* Movement = Runner ? Runner->GetIronveilMovement() : nullptr;
+		switch (Action)
+		{
+		case EIronveilTouchAction::Scope:
+		case EIronveilTouchAction::Crouch:
+		case EIronveilTouchAction::Throw:
+			return true;
+		case EIronveilTouchAction::Fire: return !Runner || !Runner->IsWeaponOutOfRounds();
+		case EIronveilTouchAction::Prone: return !Movement || !Movement->IsWading();
+		case EIronveilTouchAction::Heal: return Runner && !Runner->IsHealingOrStarting() && Runner->FindHealingItem(nullptr);
+		default: return false;
+		}
+	}
+
+	/** Whether the press that follows may only dive, or do whatever the way down waits for (the movement's SetOnlyDives). */
+	void SetOnlyDives(const AIronveilCharacter& Character, bool bOnlyDives)
+	{
+		if (UIronveilCharacterMovementComponent* Movement = Character.GetIronveilMovement())
+		{
+			Movement->SetOnlyDives(bOnlyDives);
+		}
+	}
 
 	FCombatFeedback MakeCombatFeedback(const FDamageResult& Result)
 	{
@@ -329,12 +363,7 @@ void AIronveilPlayerController::AddTouchLook(const FVector2D& DeltaPixels)
 
 void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, bool bPressed)
 {
-	// Firing, scoping, crouching, lying down and a grenade end the stick's sprint, as in the big mobile shooters; so does
-	// a heal, which the server would otherwise stop at once for the sprint (AIronveilCharacter::Tick).
-	const bool bEndsSprint = Action == EIronveilTouchAction::Fire || Action == EIronveilTouchAction::Scope
-		|| Action == EIronveilTouchAction::Crouch || Action == EIronveilTouchAction::Prone
-		|| Action == EIronveilTouchAction::Throw || Action == EIronveilTouchAction::Heal;
-	if (bPressed && bEndsSprint)
+	if (bPressed && EndsTouchSprint(Action, GetPawn<AIronveilCharacter>()))
 	{
 		TouchStick.CancelSprint();
 	}
@@ -346,6 +375,9 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 		break;
 	case EIronveilTouchAction::Jump:
 		bPressed ? HandleJumpStarted() : HandleJumpCompleted();
+		break;
+	case EIronveilTouchAction::Dive:
+		bPressed ? HandleDiveStarted() : HandleJumpCompleted();
 		break;
 	case EIronveilTouchAction::Throw:
 		bPressed ? HandleThrowStarted() : HandleThrowCompleted();
@@ -376,12 +408,17 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 	case EIronveilTouchAction::Menu:         HandleMenu(); break;
 	case EIronveilTouchAction::InspectPrevious: RequestSpectateCycle(-1); break;
 	case EIronveilTouchAction::InspectNext:  RequestSpectateCycle(1); break;
+	case EIronveilTouchAction::CancelThrow:  HandleThrowCancelled(); break;
+	case EIronveilTouchAction::StowThrow:    HandleThrowStowed(); break;
+	case EIronveilTouchAction::UndoThrow:    HandleThrowUndone(); break;
+	case EIronveilTouchAction::NextThrowable: HandleNextThrowable(); break;
 	default: break;
 	}
 }
 
 void AIronveilPlayerController::PlayerTick(float DeltaTime)
 {
+	ReturnThrowView(DeltaTime);
 	// Before the engine turns the controller by this frame's input, so a drag shows in this frame's picture.
 	ApplyTouchLook(DeltaTime);
 	Super::PlayerTick(DeltaTime);
@@ -395,11 +432,24 @@ void AIronveilPlayerController::ApplyTouchStick()
 	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
 	const UIronveilCharacterMovementComponent* Movement = IronveilCharacter ? IronveilCharacter->GetIronveilMovement() : nullptr;
 	// Something else ended the run (a shot, the scope, a crouch, a key): the stick lets it go rather than show a sprint the
-	// body is not doing, or restart it under the player. Not while the body cannot act: a knocked-down crawl keeps a lock.
+	// body is not doing, or restart it under the player. Not while the body cannot act: blown over, it runs on once it stands.
 	if (bTouchSprintApplied && Movement && IronveilCharacter->CanAct() && !Movement->WantsToSprint())
 	{
 		TouchStick.CancelSprint();
 		bTouchSprintApplied = false;
+	}
+
+	// Sent aboard the body goes by itself; a run locked on the apron must not carry it on once it is out of the plane.
+	if (IronveilCharacter && IronveilCharacter->GetDropStage() == EIronveilDropStage::Boarding)
+	{
+		TouchStick.CancelSprint();
+		bTouchSprintApplied = false;
+	}
+
+	if (IronveilCharacter && IronveilCharacter->IsKnockedDown())
+	{
+		// Nobody crawls hands-free, nor runs off by themselves once they have been helped up. StopSprint follows below.
+		TouchStick.CancelSprint();
 	}
 
 	const FIronveilStickOutput Stick = TouchStick.Update(MakeTouchStickContext(IronveilCharacter));
@@ -436,8 +486,8 @@ FIronveilStickContext AIronveilPlayerController::MakeTouchStickContext(const AIr
 	Context.bInCombat = bFireHeld || IronveilCharacter->IsAiming() || (Throw && Throw->IsAiming());
 	// StartSprint stands the body up and stops a heal, so a sprint that starts by itself leaves those alone. A heal counts
 	// from the request: on a slow link a client learns of it only after the rest at the rim, and the server would stop it
-	// for the sprint. Crouching covers prone, which keeps the crouched capsule.
-	Context.bCanAutoSprint = IronveilCharacter->CanAct() && !IronveilCharacter->IsHealingOrStarting() && !Movement->IsCrouching();
+	// for the sprint. Crouching covers prone, which keeps the crouched capsule. In deep water the body cannot run at all.
+	Context.bCanAutoSprint = IronveilCharacter->CanAct() && !IronveilCharacter->IsHealingOrStarting() && !Movement->IsCrouching() && !Movement->IsWading();
 	return Context;
 }
 
@@ -445,6 +495,16 @@ void AIronveilPlayerController::HandleJumpStarted()
 {
 	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
+		SetOnlyDives(*IronveilCharacter, false);
+		IronveilCharacter->Jump();
+	}
+}
+
+void AIronveilPlayerController::HandleDiveStarted()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	{
+		SetOnlyDives(*IronveilCharacter, true);
 		IronveilCharacter->Jump();
 	}
 }
@@ -502,7 +562,8 @@ void AIronveilPlayerController::HandleFireStarted()
 	}
 	else if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
-		bFireHeld = true;
+		// A click is no fight: the run may start by itself all the same.
+		bFireHeld = !IronveilCharacter->IsWeaponOutOfRounds();
 		IronveilCharacter->StartFire();
 	}
 }
@@ -613,6 +674,8 @@ void AIronveilPlayerController::HandleAimToggle()
 	}
 	else
 	{
+		// Up to the eye goes the weapon: a grenade still held back is put away, not thrown.
+		IronveilCharacter->CancelThrowAim();
 		IronveilCharacter->StartAim();
 	}
 }
@@ -666,14 +729,19 @@ void AIronveilPlayerController::HandleInteract()
 	{
 		return;
 	}
-	// A loot box opens here, on the player's own screen; everything else Interact does is decided by the server.
+	// A loot box opens here, on the player's own screen, and an item is asked for by name: the one the button showed, not
+	// whatever the server finds nearest. The server decides whether it is given, and everything else Interact does.
 	if (AIronveilHUD* IronveilHUD = GetHUD<AIronveilHUD>())
 	{
-		AIronveilLootBox* Box = nullptr;
-		FText Caption;
-		if (IronveilHUD->FindInteraction(*IronveilCharacter, Box, Caption) == AIronveilHUD::EInteraction::OpenLootBox)
+		const AIronveilHUD::FInteraction Interaction = IronveilHUD->FindInteraction(*IronveilCharacter);
+		if (Interaction.Box)
 		{
-			IronveilHUD->OpenLootBox(Box);
+			IronveilHUD->OpenLootBox(Interaction.Box);
+			return;
+		}
+		if (Interaction.Pickup)
+		{
+			IronveilCharacter->TakePickup(Interaction.Pickup);
 			return;
 		}
 	}
@@ -682,8 +750,19 @@ void AIronveilPlayerController::HandleInteract()
 
 void AIronveilPlayerController::HandleHeal()
 {
-	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
+	AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
+	if (!IronveilCharacter)
 	{
+		return;
+	}
+	if (IronveilCharacter->IsHealingOrStarting())
+	{
+		// The same press calls off a heal under way; the item is kept.
+		IronveilCharacter->InterruptHealing();
+	}
+	else if (IronveilCharacter->FindHealingItem(nullptr))
+	{
+		// With nothing that would help, asking the server would only lower the weapon and end the run.
 		IronveilCharacter->StartHealing();
 	}
 }
@@ -717,8 +796,16 @@ void AIronveilPlayerController::HandleThrowStarted()
 {
 	if (AIronveilCharacter* IronveilCharacter = GetControllableCharacter())
 	{
+		bAimedBeforeThrow = IronveilCharacter->IsAiming();
+		ThrowViewSeconds = 0.f;
+		MarkThrowView();
 		IronveilCharacter->StartThrowAim();
 	}
+}
+
+void AIronveilPlayerController::MarkThrowView()
+{
+	ThrowView = GetControlRotation();
 }
 
 void AIronveilPlayerController::HandleThrowCompleted()
@@ -728,6 +815,52 @@ void AIronveilPlayerController::HandleThrowCompleted()
 	{
 		IronveilCharacter->ReleaseThrow();
 	}
+}
+
+void AIronveilPlayerController::HandleThrowCancelled()
+{
+	HandleThrowStowed();
+	if (GetControllableCharacter())
+	{
+		ThrowViewRest = (ThrowView - GetControlRotation()).GetNormalized();
+		ThrowViewSeconds = ThrowViewReturnSeconds;
+	}
+}
+
+void AIronveilPlayerController::HandleThrowStowed()
+{
+	if (AIronveilCharacter* IronveilCharacter = GetPawn<AIronveilCharacter>())
+	{
+		IronveilCharacter->CancelThrowAim();
+	}
+}
+
+void AIronveilPlayerController::HandleThrowUndone()
+{
+	HandleThrowStowed();
+	if (AIronveilCharacter* IronveilCharacter = bAimedBeforeThrow ? GetControllableCharacter() : nullptr)
+	{
+		IronveilCharacter->StartAim();
+	}
+}
+
+void AIronveilPlayerController::ReturnThrowView(float DeltaTime)
+{
+	if (ThrowViewSeconds <= 0.f)
+	{
+		return;
+	}
+	if (!GetControllableCharacter())
+	{
+		ThrowViewSeconds = 0.f;
+		return;
+	}
+	// Quick at first and gently to a stop. What is left is kept apart from the view itself, so a thumb that turns meanwhile is not worked against.
+	const float Left = FMath::Max(ThrowViewSeconds - DeltaTime, 0.f);
+	const FRotator Step = ThrowViewRest * (1.f - FMath::Square(Left / ThrowViewSeconds));
+	ThrowViewRest -= Step;
+	ThrowViewSeconds = Left;
+	SetControlRotation(GetControlRotation() + Step);
 }
 
 void AIronveilPlayerController::HandleZoom()

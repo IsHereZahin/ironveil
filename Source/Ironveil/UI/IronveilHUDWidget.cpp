@@ -16,14 +16,14 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Characters/IronveilCharacter.h"
-#include "Materials/MaterialInstanceDynamic.h"
+#include "Drop/IronveilDropAir.h"
+#include "UI/AirStreaksWidget.h"
 #include "UI/DeathCardWidget.h"
 #include "UI/DropHeightWidget.h"
 #include "UI/GearWidgets.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/LandingMarkWidget.h"
 #include "UI/ScoreboardWidget.h"
-#include "UObject/SoftObjectPath.h"
 
 #define LOCTEXT_NAMESPACE "IronveilHUD"
 
@@ -64,9 +64,9 @@ namespace
 	constexpr float CallOutSweepTime = 0.4f;
 	constexpr float CallOutTop = 78.f;
 	constexpr float CallOutStripeWidth = 120.f;
-	/** The plate behind the callout: at least this wide inside. */
+	/** The plate behind the callout: at least this wide inside, and no taller than it must be, for the fight goes on under it. */
 	constexpr float CallOutMinWidth = 170.f;
-	const FMargin CallOutPadding(28.f, 19.f, 28.f, 22.f);
+	const FMargin CallOutPadding(24.f, 8.f, 24.f, 10.f);
 	constexpr float CallOutBandOpacity = 0.6f;
 	/** Room between the callout and the phone's Nearby list, and how quickly it slides when the list comes or goes. */
 	constexpr float CallOutListGap = 24.f;
@@ -253,10 +253,9 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
 	WidgetTree->RootWidget = Root;
 
-	// The cloud a falling player passes through lies on the picture itself, under every word.
-	DropCloud = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
-	AddFullScreen(Root, DropCloud);
-	DropCloud->SetVisibility(ESlateVisibility::Collapsed);
+	// The air rushing past a falling player lies on the picture itself, under every word.
+	AirStreaks = WidgetTree->ConstructWidget<UAirStreaksWidget>(UAirStreaksWidget::StaticClass());
+	AddFullScreen(Root, AirStreaks);
 	LandingMark = WidgetTree->ConstructWidget<ULandingMarkWidget>(ULandingMarkWidget::StaticClass());
 	AddFullScreen(Root, LandingMark);
 
@@ -350,6 +349,8 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	AddToCanvas(Root, StatusPanel, FAnchors(0.5f, 1.f), FVector2D(0.5f, 1.f), FVector2D(0.f, -StatusBottom));
 	StatusPanel->SetVisibility(ESlateVisibility::Collapsed);
 
+	// Under the compass, and like it over the sights.
+	UCanvasPanel* Middle = AddMiddleCanvas(WidgetTree, Root);
 	UCanvasPanel* Content = AddSafeCanvas(WidgetTree, Root);
 
 	// Centre callout for the player's own kills, knock-downs and death, under the compass: what happened, the name as
@@ -363,16 +364,16 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	EyebrowSlot->SetVerticalAlignment(VAlign_Center);
 	EyebrowSlot->SetPadding(FMargin(9.f, 0.f, 0.f, 0.f));
 	Banner->AddChildToVerticalBox(EyebrowRow)->SetHorizontalAlignment(HAlign_Center);
-	CenterMessage = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Title);
+	CenterMessage = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
 	UVerticalBoxSlot* MessageSlot = Banner->AddChildToVerticalBox(CenterMessage);
 	MessageSlot->SetHorizontalAlignment(HAlign_Center);
-	MessageSlot->SetPadding(FMargin(0.f, -2.f, 0.f, 5.f));
+	MessageSlot->SetPadding(FMargin(0.f, -2.f, 0.f, 4.f));
 	CenterStripe = MakeFill(WidgetTree, AccentColor);
 	CenterStripe->SetRenderTransformPivot(FVector2D(0.5f));
 	Banner->AddChildToVerticalBox(MakeSized(WidgetTree, CenterStripe, FVector2D(CallOutStripeWidth, 2.f)))->SetHorizontalAlignment(HAlign_Center);
 	UHorizontalBox* RewardRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	RewardRow->AddChildToHorizontalBox(MakeHudText(WidgetTree, LOCTEXT("RewardPlus", "+"), ETextStyle::Heading, AccentColor));
-	CenterReward = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
+	RewardRow->AddChildToHorizontalBox(MakeHudText(WidgetTree, LOCTEXT("RewardPlus", "+"), ETextStyle::Label, AccentColor));
+	CenterReward = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
 	RewardRow->AddChildToHorizontalBox(CenterReward);
 	CenterRewardRow = RewardRow;
 	UVerticalBoxSlot* RewardSlot = Banner->AddChildToVerticalBox(RewardRow);
@@ -385,13 +386,13 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	BannerBox->SetContent(Banner);
 	UOverlay* BannerBand = MakeStrip(WidgetTree, BannerBox, CallOutPadding, CallOutBandOpacity);
 	CenterBanner = BannerBand;
-	AddToCanvas(Content, BannerBand, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, CallOutTop));
+	AddToCanvas(Middle, BannerBand, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, CallOutTop));
 	BannerBand->SetRenderTransformPivot(FVector2D(0.5f));
 	BannerBand->SetRenderOpacity(0.f);
 
 	DeathCard = WidgetTree->ConstructWidget<UDeathCardWidget>(UDeathCardWidget::StaticClass());
 	DeathCard->Setup();
-	AddToCanvas(Content, DeathCard, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DeathCardTop));
+	AddToCanvas(Middle, DeathCard, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DeathCardTop));
 
 	// How the player was eliminated, once the card has gone: one quiet line in its place while they watch the rest.
 	UHorizontalBox* KilledByRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
@@ -401,7 +402,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	InspectKilledByText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
 	KilledByRow->AddChildToHorizontalBox(InspectKilledByText)->SetVerticalAlignment(VAlign_Center);
 	InspectKilledByRow = MakeStrip(WidgetTree, KilledByRow, FMargin(CallOutPadding.Left, 9.f, CallOutPadding.Right, 10.f), CallOutBandOpacity);
-	AddToCanvas(Content, InspectKilledByRow, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DeathCardTop));
+	AddToCanvas(Middle, InspectKilledByRow, FAnchors(0.5f, 0.f), FVector2D(0.5f, 0.f), FVector2D(0.f, DeathCardTop));
 	InspectKilledByRow->SetVisibility(ESlateVisibility::Collapsed);
 
 	// The match in one plain line at the top left: who is left, the player's kills, and the clock once it matters.
@@ -1009,6 +1010,14 @@ UTextBlock* UIronveilHUDWidget::AddDropNote(UVerticalBox* Column, UTextBlock* Ic
 	return Words;
 }
 
+void UIronveilHUDWidget::ShowAirStreaks(const FIronveilAirStreaks& Streaks)
+{
+	if (AirStreaks)
+	{
+		AirStreaks->Show(Streaks);
+	}
+}
+
 void UIronveilHUDWidget::ShowLanding(const FIronveilLandingView& View)
 {
 	if (LandingMark)
@@ -1019,7 +1028,7 @@ void UIronveilHUDWidget::ShowLanding(const FIronveilLandingView& View)
 
 void UIronveilHUDWidget::UpdateDrop(const FIronveilHUDViewData& Data, float DeltaSeconds)
 {
-	const bool bInTheAir = Data.bAlive && Data.DropStage != EIronveilDropStage::None;
+	const bool bInTheAir = Data.bAlive && IsOverTheLand(Data.DropStage);
 	if (const float Shade = bInTheAir ? TopShadeInTheAir : 1.f; TopScrim && TopScrim->GetRenderOpacity() != Shade)
 	{
 		TopScrim->SetRenderOpacity(Shade);
@@ -1056,23 +1065,6 @@ void UIronveilHUDWidget::UpdateDrop(const FIronveilHUDViewData& Data, float Delt
 	if (AboardText)
 	{
 		IronveilUIStyle::SetTextIfNew(AboardText, FText::AsNumber(Data.DropAboard));
-	}
-	if (bInTheAir && DropCloud && !DropCloudLook)
-	{
-		// Loaded aboard the plane, where a moment's work is not felt.
-		if (UMaterialInterface* const Cloud = Cast<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Items/Sheets/M_DropCloud.M_DropCloud")).TryLoad()))
-		{
-			DropCloudLook = UMaterialInstanceDynamic::Create(Cloud, this);
-			DropCloud->SetBrushFromMaterial(DropCloudLook);
-		}
-	}
-	const bool bCloud = bInTheAir && DropCloudLook && !Data.bViewCovered && Data.CloudEdge > 0.01f;
-	ShowIf(DropCloud, bCloud);
-	if (bCloud)
-	{
-		DropCloudLook->SetScalarParameterValue(TEXT("Edge"), Data.CloudEdge);
-		DropCloudLook->SetScalarParameterValue(TEXT("DriftX"), Data.CloudDrift.X);
-		DropCloudLook->SetScalarParameterValue(TEXT("DriftY"), Data.CloudDrift.Y);
 	}
 }
 
@@ -1203,7 +1195,16 @@ void UIronveilHUDWidget::UpdateScoreboard(const FScoreboardView& View)
 	if (Scoreboard)
 	{
 		Scoreboard->SetView(View);
+		// Before it is drawn: what it is going to lie on steps aside in the same frame (DoesScoreboardReach).
+		IronveilUIStyle::MeasureNow(*Scoreboard, *Scoreboard->GetParent());
 	}
+}
+
+bool UIronveilHUDWidget::DoesScoreboardReach(float FromBottom) const
+{
+	const UPanelWidget* Frame = Scoreboard ? Scoreboard->GetParent() : nullptr;
+	return Frame && Scoreboard->IsVisible()
+		&& ScoreboardTop + Scoreboard->GetDesiredSize().Y > Frame->GetCachedGeometry().GetLocalSize().Y - FromBottom;
 }
 
 void UIronveilHUDWidget::UpdateAmmo(const FIronveilHUDViewData& Data)
@@ -1315,7 +1316,7 @@ void UIronveilHUDWidget::UpdateCrosshair(float SpreadDegrees, bool bVisible, boo
 void UIronveilHUDWidget::UpdateScope(const FIronveilHUDViewData& Data)
 {
 	const bool bScoped = Data.bAlive && Data.bScoped;
-	const bool bLens = bScoped && Data.ScopeZoom >= AIronveilCharacter::ScopeLensMinZoom;
+	const bool bLens = Data.bAlive && Data.bThroughLens;
 	const auto Show = [](UWidget* Widget, bool bVisible)
 	{
 		if (Widget)
@@ -1505,10 +1506,10 @@ void UIronveilHUDWidget::ShowCenterMessage(TCHAR Icon, const FText& Eyebrow, con
 		CenterRewardRow->SetVisibility(Reward.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 	CenterMessageTimeLeft = CenterMessageDuration;
-	if (CenterBanner)
+	if (const UPanelWidget* Frame = CenterBanner ? CenterBanner->GetParent() : nullptr)
 	{
 		// Measured with the new name now, so a callout that lands beside the Nearby list starts clear of it.
-		CenterBanner->ForceLayoutPrepass();
+		IronveilUIStyle::MeasureNow(*CenterBanner, *Frame);
 		CalloutShift = GetCalloutTargetShift();
 	}
 }

@@ -117,6 +117,10 @@ struct IRONVEIL_API FIronveilPlayableMap
 	/** A map to walk round alone (the asset showcase): it always opens in co-op with no bots, whatever mode is chosen. */
 	UPROPERTY(config, EditAnywhere, Category = "Map")
 	bool bFreeRoam = false;
+
+	/** How a match on it is played: one of DefaultEngine.ini's GameModeClassAliases. */
+	UPROPERTY(config, EditAnywhere, Category = "Map")
+	FString Rules = TEXT("Elimination");
 };
 
 /** Project-wide game settings (Project Settings > Game > Ironveil, stored in DefaultGame.ini). */

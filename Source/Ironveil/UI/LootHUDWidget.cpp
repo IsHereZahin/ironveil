@@ -32,12 +32,12 @@ namespace IronveilLootHUDDetail
 	// Wide enough for an item's second line ("Fits your Marksman Rifle"), and tall enough for a thumb
 	// (IronveilUIStyle::MinTouchTarget).
 	constexpr float NearbyRowWidth = 372.f;
-	constexpr float NearbyRowHeight = 68.f;
-	constexpr float NearbyRowGap = 8.f;
+	constexpr float NearbyRowHeight = 84.f;
+	constexpr float NearbyRowGap = 16.f;
 	/** Beside the rows, for the bar of a list that scrolls; always there, so the rows never shift. */
 	constexpr float NearbyBarGutter = IronveilUIStyle::ScrollBarWidth + IronveilUIStyle::ScrollBarGap;
-	/** How much of the next row shows under the last whole one: cut at a row's edge, the list looked finished. */
-	constexpr float NearbyPeek = 0.5f;
+	/** From the rows to the discs of the menu and scoreboard column: what a thumb has round those, and the bar of this list. */
+	constexpr float NearbyColumnGap = 40.f;
 	/** Weapons' pictures are twice as wide as high. */
 	constexpr float NearbyTileWidth = 84.f;
 	constexpr float NearbyTileHeight = 60.f;
@@ -52,7 +52,11 @@ namespace IronveilLootHUDDetail
 	constexpr float NearbyUselessOpacity = 0.7f;
 	constexpr float NearbyUselessGround = 0.65f;
 	constexpr float NearbyFadeSpeed = 12.f;
+	constexpr float NearbyOtherSwapOpacity = 0.7f;
 	constexpr float ToastSeconds = 2.8f;
+	/** What is left of the notices where the stick's lock marker comes to lie on them. */
+	constexpr float ToastUnderMarkerOpacity = 0.33f;
+	constexpr float ToastFadeSpeed = 12.f;
 	constexpr float ToastFadeSeconds = 0.5f;
 	constexpr int32 MaxToasts = 4;
 	/** Where the words of a toast stand in its line, and how far down its own line of text a face has its baseline, a point. */
@@ -65,9 +69,11 @@ namespace IronveilLootHUDDetail
 	// the view. Both layers anchor in the safe area, so a screen notch moves the list and the column together.
 	const FAnchors TouchListAnchor(1.f, 0.f);
 	const FVector2D TouchListAlignment(1.f, 0.f);
-	const FVector2D TouchListOffset(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + 12.f + 76.f + 16.f - NearbyBarGutter), 84.f);
+	const FVector2D TouchListOffset(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + 12.f + 76.f + NearbyColumnGap - NearbyBarGutter), 84.f);
 	const FAnchors DesktopListAnchor(0.64f, 0.42f);
-	const FAnchors TouchToastAnchor(0.17f, 0.3f);
+	/** To the right of the stick's lock marker, which stays as far from the edge as the thumb, whatever the screen's shape. */
+	const FAnchors TouchToastAnchor(0.f, 0.3f);
+	const FVector2D TouchToastOffset(440.f, 0.f);
 	const FAnchors DesktopToastAnchor(0.03f, 0.36f);
 
 	USizeBox* Sized(UWidgetTree* Tree, UWidget* Child, float Width, float Height)
@@ -110,7 +116,7 @@ namespace IronveilLootHUDDetail
 {
 	FAutoConsoleCommandWithWorld CmdNearbyMore(
 		TEXT("ironveil.NearbyMore"),
-		TEXT("Taps \"+N more\" or \"Show fewer\" under the Nearby list, for unattended test runs."),
+		TEXT("Taps \"+N more\" or \"Back to the first\" under the Nearby list, for unattended test runs."),
 		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
 		{
 			for (TObjectIterator<ULootHUDWidget> It; It; ++It)
@@ -271,11 +277,12 @@ void ULootHUDWidget::Refresh(const FLootHUDView& View, float DeltaSeconds)
 		RowBoxSlot->SetAlignment(bTouchLayout ? TouchListAlignment : FVector2D::ZeroVector);
 		RowBoxSlot->SetPosition(bTouchLayout ? TouchListOffset : FVector2D::ZeroVector);
 		ToastSlot->SetAnchors(bTouchLayout ? TouchToastAnchor : DesktopToastAnchor);
+		ToastSlot->SetPosition(bTouchLayout ? TouchToastOffset : FVector2D::ZeroVector);
 	}
 	UpdateRows(View);
 	ListOpacity = FMath::FInterpTo(ListOpacity, View.bAiming ? 0.f : (View.bQuiet ? NearbyQuietOpacity : NearbyOpacity), DeltaSeconds, NearbyFadeSpeed);
 	RowBox->SetRenderOpacity(ListOpacity);
-	UpdateToasts(DeltaSeconds);
+	UpdateToasts(View, DeltaSeconds);
 	ToastBox->SetVisibility(View.bCovered ? ESlateVisibility::Hidden : ESlateVisibility::HitTestInvisible);
 }
 
@@ -290,11 +297,29 @@ TOptional<float> ULootHUDWidget::GetTouchListLeftEdge() const
 	return Rect.GetSize().X > 0.f ? TOptional<float>(Rect.Left) : TOptional<float>();
 }
 
+FBox2D ULootHUDWidget::GetTouchListBox(const FVector2D& AreaSize)
+{
+	using namespace IronveilLootHUDDetail;
+	const FVector2D UpperRight(AreaSize.X + TouchListOffset.X, TouchListOffset.Y);
+	const FVector2D Size(NearbyRowWidth + NearbyBarGutter, RowsInSight * (NearbyRowHeight + NearbyRowGap) + IronveilUIStyle::MinTouchTarget);
+	return FBox2D(FVector2D(UpperRight.X - Size.X, UpperRight.Y), FVector2D(UpperRight.X, UpperRight.Y + Size.Y));
+}
+
+int32 ULootHUDWidget::GetFirstRow() const
+{
+	using namespace IronveilLootHUDDetail;
+	return FMath::RoundToInt32(RowScroll->GetScrollOffset() / (NearbyRowHeight + NearbyRowGap));
+}
+
+int32 ULootHUDWidget::CountRowsBelow() const
+{
+	return FMath::Max(ListedRows - RowsInSight - GetFirstRow(), 0);
+}
+
 void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 {
 	using namespace IronveilUIStyle;
 	using namespace IronveilLootHUDDetail;
-	bListOpen = bListOpen && View.bTouch && View.Nearby.Num() > ClosedRows;
 	bool bNewcomer = View.bHurt != bListedHurt;
 	for (const FLootRowView& Row : View.Nearby)
 	{
@@ -311,23 +336,24 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 		ListedItems.Add(Row.Pickup);
 	}
 	// On PC there is no finger to scroll with: the first few, nearest and most wanted, are the list.
-	const int32 Shown = View.bTouch ? View.Nearby.Num() : FMath::Min(View.Nearby.Num(), ClosedRows);
+	const int32 Shown = View.bTouch ? View.Nearby.Num() : FMath::Min(View.Nearby.Num(), RowsInSight);
+	ListedRows = Shown;
 	while (Rows.Num() < Shown)
 	{
 		AddRow();
 	}
 	RowBox->SetVisibility(Shown > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	const int32 WholeRows = bListOpen ? OpenRows : ClosedRows;
-	RowWindow->SetMaxDesiredHeight(WholeRows * (NearbyRowHeight + NearbyRowGap) + (Shown > WholeRows ? NearbyRowHeight * NearbyPeek : 0.f));
+	RowWindow->SetMaxDesiredHeight(RowsInSight * (NearbyRowHeight + NearbyRowGap));
 	// Out of sight while aiming, so out of a thumb's way as well.
 	const ESlateVisibility Touchable = View.bTouch && !View.bAiming ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible;
 	RowScroll->SetVisibility(Touchable);
-	if (Shown > ClosedRows)
+	if (Shown > RowsInSight)
 	{
-		SetTextIfNew(MoreText, bListOpen ? LOCTEXT("NearbyFewer", "Show fewer") : FText::Format(LOCTEXT("NearbyMore", "+{0} more"), Shown - ClosedRows));
-		SetTextIfNew(MoreArrow, UIronveilUIResources::GetIconText(bListOpen ? IronveilIcons::ArrowUp : IronveilIcons::ArrowDown));
+		const int32 Below = CountRowsBelow();
+		SetTextIfNew(MoreText, Below > 0 ? FText::Format(LOCTEXT("NearbyMore", "+{0} more"), Below) : LOCTEXT("NearbyBack", "Back to the first"));
+		SetTextIfNew(MoreArrow, UIronveilUIResources::GetIconText(Below > 0 ? IronveilIcons::ArrowDown : IronveilIcons::ArrowUp));
 	}
-	MoreButton->SetVisibility(Shown > ClosedRows ? Touchable : ESlateVisibility::Collapsed);
+	MoreButton->SetVisibility(Shown > RowsInSight ? Touchable : ESlateVisibility::Collapsed);
 	for (int32 Index = 0; Index < Rows.Num(); ++Index)
 	{
 		FRowWidgets& Row = Rows[Index];
@@ -354,9 +380,12 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 		SetItemArt(Row.Picture.Get(), Row.Glyph.Get(), Source.Item, NearbyPictureBox);
 		Row.Ground->SetBrushColor(Source.Tier.CopyWithNewOpacity(NearbyTileTint));
 		Row.Upgrade->SetVisibility(Source.bUpgrade ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		// A row on a phone is its own button, and only a swap needs a word; on PC the marked row is what Interact takes.
+		// The accent marks the one that Interact takes, with the word its button has as well. Each row on a phone is a button of
+		// its own too: another one that would swap says so, but quietly.
 		const FText Verb = Source.bSwap ? LOCTEXT("Swap", "Swap") : LOCTEXT("Take", "Take");
-		SetTextIfNew(Row.Action.Get(), View.bTouch ? (Source.bSwap ? Verb : FText::GetEmpty()) : (Source.bInteract ? FText::Format(LOCTEXT("ActionKey", "E  {0}"), Verb) : FText::GetEmpty()));
+		const bool bSaysVerb = Source.bInteract || (View.bTouch && Source.bSwap);
+		SetTextIfNew(Row.Action.Get(), !bSaysVerb ? FText::GetEmpty() : View.bTouch ? Verb : FText::Format(LOCTEXT("ActionKey", "E  {0}"), Verb));
+		SetColorIfNew(Row.Action.Get(), Source.bInteract ? AccentColor : TextColor.CopyWithNewOpacity(NearbyOtherSwapOpacity));
 		if (Row.bUseless != Source.bUseless)
 		{
 			Row.bUseless = Source.bUseless;
@@ -416,9 +445,26 @@ void ULootHUDWidget::ShowToast(const FLootToast& Toast)
 	}
 }
 
-void ULootHUDWidget::UpdateToasts(float DeltaSeconds)
+bool ULootHUDWidget::IsUnderLockMarker(const FLootHUDView& View) const
+{
+	const FGeometry& Screen = GetCachedGeometry();
+	const FVector2D ScreenSize(Screen.GetLocalSize());
+	if (!View.LockMarker.IsSet() || Toasts.IsEmpty() || ScreenSize.X <= 0.0 || ScreenSize.Y <= 0.0)
+	{
+		return false;
+	}
+	const FGeometry& Notices = ToastBox->GetCachedGeometry();
+	const FVector2D Low(Screen.AbsoluteToLocal(Notices.GetAbsolutePositionAtCoordinates(FVector2D::ZeroVector)));
+	const FVector2D High(Screen.AbsoluteToLocal(Notices.GetAbsolutePositionAtCoordinates(FVector2D::UnitVector)));
+	return FBox2D(Low / ScreenSize, High / ScreenSize).Intersect(View.LockMarker.GetValue());
+}
+
+void ULootHUDWidget::UpdateToasts(const FLootHUDView& View, float DeltaSeconds)
 {
 	using namespace IronveilLootHUDDetail;
+	// The marker follows a thumb that lands far in; it is what that thumb looks for, the notices can wait.
+	ToastOpacity = FMath::FInterpTo(ToastOpacity, IsUnderLockMarker(View) ? ToastUnderMarkerOpacity : 1.f, DeltaSeconds, ToastFadeSpeed);
+	ToastBox->SetRenderOpacity(ToastOpacity);
 	for (int32 Index = Toasts.Num() - 1; Index >= 0; --Index)
 	{
 		FToast& Toast = Toasts[Index];
@@ -450,11 +496,15 @@ void ULootHUDWidget::TakeRow(int32 Index)
 
 void ULootHUDWidget::HandleMore()
 {
-	bListOpen = !bListOpen;
-	if (!bListOpen)
+	using namespace IronveilLootHUDDetail;
+	const int32 Below = CountRowsBelow();
+	if (Below <= 0)
 	{
 		RowScroll->ScrollToStart();
+		return;
 	}
+	// The last three stay together: a page that holds one row alone would look like the end of something else.
+	RowScroll->SetScrollOffset((GetFirstRow() + FMath::Min(Below, RowsInSight)) * (NearbyRowHeight + NearbyRowGap));
 }
 
 #undef LOCTEXT_NAMESPACE

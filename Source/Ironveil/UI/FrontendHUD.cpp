@@ -281,9 +281,9 @@ void AFrontendHUD::UpdateSearch(float DeltaSeconds)
 		SearchSeconds += DeltaSeconds;
 		const FIronveilPlayableMap* Map = GetChosenMap();
 		const FSoftObjectPath MapPath = Map ? Map->Map : GetDefault<UIronveilSettings>()->MatchMap;
-		const UIronveilMapPreloader* Preloader = UIronveilMapPreloader::Get(this);
+		UIronveilMapPreloader* Preloader = UIronveilMapPreloader::Get(this);
 		const bool bLoaded = !Preloader || Preloader->IsFinished(MapPath);
-		Search.LoadProgress = Preloader ? Preloader->GetProgress(MapPath) : 1.f;
+		Search.LoadProgress = Preloader ? Preloader->AdvanceProgress(MapPath, DeltaSeconds) : 1.f;
 		// The squad fills up with players (bots stand in for the missing) over most of the countdown.
 		const float Filled = FMath::Clamp(SearchSeconds / (CountdownSeconds * FrontendFillShare), 0.f, 1.f);
 		Search.PlayersFound = FMath::Clamp(1 + FMath::FloorToInt((Search.MatchSize - 1) * IronveilUIMotion::EaseOutCubic(Filled)), 1, Search.MatchSize);
@@ -381,7 +381,7 @@ void AFrontendHUD::OpenMatch()
 		Options = FString::Printf(TEXT("?Mode=%s?MatchSize=%d"), IronveilTeamMode::ToString(Mode), Map->MatchSize);
 	}
 	UE_LOG(LogIronveil, Log, TEXT("Lobby: starting %s on %s."), *Options, *Map->Name);
-	IronveilTravel::OpenMatchOn(this, Map->Map, Options);
+	IronveilTravel::OpenMatchOn(this, *Map, Options);
 }
 
 void AFrontendHUD::HandleQuit()

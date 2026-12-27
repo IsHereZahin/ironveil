@@ -79,7 +79,7 @@ namespace
 	void CarryInThighHolster(FWeaponPresentation& Presentation)
 	{
 		Presentation.CarryBone = TEXT("thigh_r");
-		Presentation.CarryTransform = FTransform(FRotator(0.f, 0.f, 90.f), FVector(-19.5f, -2.3f, 86.f));
+		Presentation.CarryTransform = FTransform(FRotator(0.f, 0.f, 90.f), FVector(-20.f, -9.2f, 85.5f));
 	}
 
 	void MakeArmor(UArmorDefinition& Armor, EArmorSlot Slot, int32 Level, float Reduction, float Durability, const TCHAR* Model)
@@ -188,7 +188,7 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	Presentation.WorldMesh = GunModel(TEXT("Rifle"));
 	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
-	Presentation.LeftHandShift = FVector(-3.5f, -1.0f, 11.6f);
+	Presentation.LeftHandShift = FVector(-3.5f, -1.0f, 9.3f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	// Iron sights; a sight attachment brings more.
@@ -233,6 +233,7 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	UseAnimationSet(Presentation, TEXT("Pistol"));
 	Presentation.HudIcon = TEXT("Pistol");
 	Presentation.SightDistance = 42.f;
+	Presentation.LeftHandShift = FVector(1.0f, -1.0f, 4.5f);
 	CarryInThighHolster(Presentation);
 	UseSounds(Presentation, TEXT("S_Pistol_Fire"), TEXT("S_Pistol_Reload"));
 	Presentation.ScopeZoomLevels = { 1.2f };
@@ -274,7 +275,7 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 	Presentation.CaseMesh = CaseModel(TEXT("Pistol"));
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	// Behind the hand stop of its short guard.
-	Presentation.LeftHandShift = FVector(-3.5f, -8.5f, 12.4f);
+	Presentation.LeftHandShift = FVector(-3.5f, -8.5f, 10.1f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_SMG_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.HudIcon = TEXT("SMG");
@@ -324,7 +325,7 @@ UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 	Presentation.HudIcon = TEXT("Shotgun");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	// Round the pump.
-	Presentation.LeftHandShift = FVector(-3.3f, -3.0f, 11.8f);
+	Presentation.LeftHandShift = FVector(-3.3f, -3.0f, 9.5f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.15f };
@@ -368,7 +369,7 @@ UWeaponDef_DMR::UWeaponDef_DMR()
 	Presentation.CaseScale = 1.15f;
 	Presentation.HudIcon = TEXT("DMR");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
-	Presentation.LeftHandShift = FVector(-3.6f, 0.0f, 12.8f);
+	Presentation.LeftHandShift = FVector(-3.6f, 0.0f, 10.5f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.5f };
@@ -416,7 +417,7 @@ UWeaponDef_Sniper::UWeaponDef_Sniper()
 	Presentation.HudIcon = TEXT("Sniper");
 	UseAnimationSet(Presentation, TEXT("Rifle"));
 	// Behind the bipod.
-	Presentation.LeftHandShift = FVector(-3.5f, -4.0f, 11.8f);
+	Presentation.LeftHandShift = FVector(-3.5f, -4.0f, 9.5f);
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.5f };

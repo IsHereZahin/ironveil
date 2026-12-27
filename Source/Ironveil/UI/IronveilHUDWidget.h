@@ -74,9 +74,35 @@ struct FIronveilHealView
 	bool bUseful = false;
 };
 
+/** How far the opening of a match on the airfield is, for whoever plays or watches it; None once its flight is over the land, and in every other match. */
+enum class EIronveilDeparturePhase : uint8
+{
+	None,
+	/** On the apron: the players move about, look round and plan their jump, and have nothing to fight with. */
+	Waiting,
+	/** From the call to board until the flight is over the land: they only watch. */
+	Boarding
+};
+
+/** What Interact does here and now (AIronveilHUD::FindInteraction). */
+enum class EIronveilInteraction : uint8
+{
+	None,
+	StopRevive,
+	Revive,
+	OpenLootBox,
+	SwapPickup,
+	/** An item in reach that walking over did not take (by the player's auto-loot choices). */
+	TakePickup
+};
+
 /** Everything the in-match HUD displays. Gathered from gameplay by AIronveilHUD; the widget only renders it. */
 struct FIronveilHUDViewData
 {
+	EIronveilDeparturePhase Departure = EIronveilDeparturePhase::None;
+	/** The match's screen can be seen: after the opening it comes up out of the cloud, and what nobody sees yet takes no touch. */
+	bool bScreenUp = true;
+
 	bool bAlive = false;
 	float Health = 0.f;
 	float HealthNormalized = 0.f;
@@ -91,6 +117,8 @@ struct FIronveilHUDViewData
 	/** The healing item a use now would take: its glyph and how many of it are carried; the use in progress. */
 	int32 HealingItems = 0;
 	TCHAR HealGlyph = 0;
+	/** A use now would heal something. */
+	bool bHealUseful = false;
 	/** The other kinds carried, to choose from instead. */
 	TArray<FIronveilHealView> OtherHeals;
 	bool bHealing = false;
@@ -111,6 +139,8 @@ struct FIronveilHUDViewData
 	int32 ReserveAmmo = 0;
 	bool bReloading = false;
 	float ReloadProgress = 0.f;
+	/** On its way into the hands: it neither fires nor reloads yet. */
+	bool bWeaponDrawing = false;
 	float SpreadDegrees = 0.f;
 	/** The view's centre is on a living enemy within the weapon's range: the crosshair turns red. */
 	bool bAimOnEnemy = false;
@@ -127,27 +157,33 @@ struct FIronveilHUDViewData
 	/** Of the revive given or received. */
 	float ReviveSecondsLeft = 0.f;
 
-	/** What Interact does here and now (revive, stop, open a loot box, swap): the touch button's caption and pictogram. */
+	/** What Interact does here and now: in full for a line of words, in one word and a pictogram for the touch button. */
+	EIronveilInteraction Interaction = EIronveilInteraction::None;
 	FText InteractCaption;
+	FText InteractWord;
 	TCHAR InteractGlyph = 0;
+	/** Which thing it would act on (the actor's own number), to tell two of the same kind apart; 0 for none. */
+	uint32 InteractTarget = 0;
 	/** It helps a teammate on the ground: amber, as they are marked everywhere else. */
 	bool bInteractHelps = false;
 
 	/** Facing something vaultable within reach: a jump now goes over or through it. */
 	bool bCanVault = false;
 
-	/** On the way down from the plane: weapons and stances wait until the ground. */
+	/** On the way aboard and down from the plane: weapons and stances wait until the ground. */
 	EIronveilDropStage DropStage = EIronveilDropStage::None;
-	/** What the jump button does up there (jump, down, open) and its pictogram; empty while it does nothing. */
+	/** What the drop button does up there (jump, down) and its pictogram; empty while it does nothing. */
 	FText DropCaption;
 	TCHAR DropGlyph = 0;
 	/** The door is still shut: seconds until a press does something, 0 when it does already. */
 	int32 DropWait = 0;
-	/** A press now does what this stage waits for: leaves the plane, or opens the canopy. */
+	/** The plane's door is open: a press now leaves it. */
 	bool bDropCalls = false;
-	/** The button is down: diving, or steering down hard under the canopy. */
+	/** The button is down and at work: diving, or steering down hard under the canopy. */
 	bool bDropHeld = false;
-	/** One line the player should know at this moment: the door, the canopy; in amber when there is hardly time left. */
+	/** Low enough to open the canopy by hand. The touch layer has a button for that alone, a key does both. */
+	bool bCanOpenCanopy = false;
+	/** One line the player should know at this moment: the door, the canopy, before the flight the call to board; in amber when there is hardly time left. */
 	FText DropNote;
 	bool bDropNoteUrgent = false;
 	/** The player steers out over the land's edge, and the wind holds them back; and how far to the right the land's middle is of the way they look (degrees). */
@@ -163,22 +199,30 @@ struct FIronveilHUDViewData
 	/** The canopy may be opened by hand from the first height down, and opens by itself at the second (metres). */
 	int32 DropOpenFrom = 0;
 	int32 DropOpensAt = 0;
-	/** The cloud streaming past the falling player: how thick at the screen's edges, and how far by. */
-	float CloudEdge = 0.f;
-	FVector2f CloudDrift = FVector2f::ZeroVector;
 
 	/** A flashbang's white-out: 1 blinded, fading to 0. */
 	float FlashAmount = 0.f;
 
+	/** Thrown by a blast and not yet back on their feet: the body answers nothing. */
+	bool bBlownOver = false;
+	/** In water too deep to run or lie down in. */
+	bool bWading = false;
+
 	bool bAiming = false;
 	bool bSprinting = false;
+	/** The stick asks for a sprint, which the body follows a moment later. */
+	bool bSprintAsked = false;
 	/** Crouched but not lying down. */
 	bool bCrouched = false;
 	bool bProne = false;
+	/** Told to stand up, but under a roof too low for it: the body rises by itself further on. */
+	bool bNoRoomToStand = false;
 
-	/** Looking through the scope (the eye camera) at this magnification. */
+	/** Looking along the sights (the eye camera) at this magnification. */
 	bool bScoped = false;
 	float ScopeZoom = 1.f;
+	/** Through a glass that magnifies: it covers the screen, and what stands on it makes room. Over iron sights and a dot nothing has to. */
+	bool bThroughLens = false;
 	/** Aiming over the weapon itself: nothing of a sight is drawn, only the dot an optic shows. */
 	bool bOverSight = false;
 	bool bSightMounted = false;
@@ -189,6 +233,9 @@ struct FIronveilHUDViewData
 	bool bHasDamageDirection = false;
 	float DamageDirectionDegrees = 0.f;
 
+	bool bMatchRunning = false;
+	/** It is decided, and the results follow in a moment: there is nobody left to fight. */
+	bool bMatchOver = false;
 	int32 AliveParticipants = 0;
 	/** The local player's eliminations this match. */
 	int32 Kills = 0;
@@ -206,12 +253,16 @@ struct FIronveilHUDViewData
 	TCHAR ThrowGlyph = 0;
 	FText ThrowName;
 	bool bThrowAiming = false;
+	/** The kind the throwable after this one is, for the button that changes over to it; 0 while no other is carried. */
+	TCHAR NextThrowGlyph = 0;
 
 	/** The backpack worn, 0 without one. */
 	int32 BagLevel = 0;
 
 	/** The scoreboard is over the middle of the screen, so what it would lie on steps aside. */
 	bool bScoreboardShown = false;
+	/** With so many rows that it hangs down over the health and the weapons. */
+	bool bScoreboardLow = false;
 	/** A fallen player's supplies are open over the middle of the view: the crosshair would stand on their list. */
 	bool bLootOpen = false;
 	/** The bag or the full map covers the view: the match line would show through behind its title. */
@@ -313,13 +364,18 @@ public:
 	/** Where the player will come down, drawn on the picture under every word. */
 	void ShowLanding(const struct FIronveilLandingView& View);
 
-	/** The strip along the bottom while spectating; the touch arrows stand at its ends. Low enough to leave the watched player's legs in sight. */
+	/** The air rushing past a falling player, thin lines at the picture's sides, under every word. */
+	void ShowAirStreaks(const struct FIronveilAirStreaks& Streaks);
+
+	/** The strip along the bottom while spectating; the touch arrows stand at its ends. Low enough to leave the watched player's legs in sight, and high enough to keep the arrows out of the phone's own strip for swiping home. */
 	static const FVector2D SpectateStripSize;
-	static constexpr float SpectateStripInset = 24.f;
+	static constexpr float SpectateStripInset = 64.f;
 
 	/** The in-match scoreboard, over the middle of the screen. */
 	void SetScoreboardVisible(bool bVisible);
 	void UpdateScoreboard(const FScoreboardView& View);
+	/** Does the scoreboard that is shown hang down into the lowest so many layout units of the screen? */
+	bool DoesScoreboardReach(float FromBottom) const;
 
 	/**
 	 * The touch layout: the touch controls show health, armour, the weapons and the pick-up button, so this layer keeps
@@ -423,13 +479,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> AboardText;
 	UPROPERTY(Transient)
-	TObjectPtr<UImage> DropCloud;
+	TObjectPtr<class UAirStreaksWidget> AirStreaks;
 
 	/** The gradient behind the top edge, lighter while in the air. */
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> TopScrim;
-	UPROPERTY(Transient)
-	TObjectPtr<class UMaterialInstanceDynamic> DropCloudLook;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> SpectatedArmorBar;

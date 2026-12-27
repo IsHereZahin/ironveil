@@ -212,7 +212,8 @@ bool AIronveilItemPickup::TryGiveTo(AIronveilCharacter* Character, bool bAllowSw
 	{
 		return false;
 	}
-	if (Character == IgnoredCharacter.Get() && GetWorld()->GetTimeSeconds() < IgnoreUntil)
+	// What was just dropped must not jump back into the bag by itself. A press on Take is another matter: the button is offered, so it takes.
+	if (!bAllowSwap && Character == IgnoredCharacter.Get() && GetWorld()->GetTimeSeconds() < IgnoreUntil)
 	{
 		return false;
 	}

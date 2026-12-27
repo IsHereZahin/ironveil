@@ -31,8 +31,8 @@ public:
 	/** True once Map's package has loaded, or failed to (opening it then reports the error the usual way). */
 	bool IsFinished(const FSoftObjectPath& Map) const;
 
-	/** 0 to 1 while Map loads. */
-	float GetProgress(const FSoftObjectPath& Map) const;
+	/** 0 to 1 while Map loads; asked for every frame while somebody watches. It never goes back. */
+	float AdvanceProgress(const FSoftObjectPath& Map, float DeltaSeconds);
 
 	/** Lets go of the loaded package (and forgets a load in flight), so memory can be reclaimed. */
 	void Release();
@@ -58,5 +58,10 @@ private:
 	/** The package loading or loaded, and whether its load has reported back. */
 	FName RequestedPackage;
 	bool bFinished = false;
+
+	/** What AdvanceProgress last said, and the most packages it has seen waiting at once. */
+	float Progress = 0.f;
+	int32 MostWaiting = 0;
+
 	FDelegateHandle PostLoadMapHandle;
 };

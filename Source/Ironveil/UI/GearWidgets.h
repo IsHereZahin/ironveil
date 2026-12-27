@@ -13,8 +13,9 @@ struct FIronveilWeaponSlotView;
  * One carried weapon as the HUD shows it, the same on PC and on a phone, straight on the scene with no plate:
  *  - in hand: the magazine's count as the HUD's largest number, beside it the reserve over the fire mode, the weapon's
  *    silhouette and the attachments mounted at the right, and one line along the bottom that is the magazine itself. The
- *    line empties as it is fired, turns amber in the last quarter and red for the last few rounds, and fills again as a
- *    reload goes; an empty magazine says so ("Reload", or "No ammo" with nothing left to load);
+ *    line empties as it is fired, turns amber in the last quarter and fills again as a reload goes; an empty magazine says
+ *    "Reload" in the accent of the reload button, and only one with nothing left to load says "No rounds" in red, in the
+ *    same words as the fire button;
  *  - carried: a smaller silhouette with what is loaded beside it, in a narrower card.
  */
 UCLASS()
@@ -28,12 +29,15 @@ public:
 
 	/** Builds the card at CardSize (layout units); call once, before it is shown. */
 	void Setup(const FVector2D& CardSize);
-	void SetView(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress);
+	/** With bQuiet something else asks louder than an empty magazine, and what the card says of it is amber as the reload button is then. */
+	void SetView(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress, bool bQuiet = false);
+	/** The weapon on the back is the one to take now: it stands as bright as the one in hand. */
+	void SetCalling(bool bCalling);
 
 private:
 	UWidget* BuildInHand(const FVector2D& CardSize);
 	UWidget* BuildCarried(const FVector2D& CardSize);
-	void UpdateInHand(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress);
+	void UpdateInHand(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress, bool bQuiet);
 
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> Sized;

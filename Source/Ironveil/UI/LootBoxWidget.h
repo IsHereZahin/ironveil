@@ -46,6 +46,9 @@ public:
 	/** Rebuilds the rows when the contents differ from what is shown. */
 	void Refresh(const FString& FallenName, const TArray<FItemGrant>& Contents, const AIronveilCharacter* InViewer);
 
+	/** Puts Take all where the thumb is that has just opened the box, in layout units of the safe area; without this the panel stands in the middle. */
+	void StandUnder(const FVector2D& Thumb, const FVector2D& ScreenSize);
+
 	void HandleTake(int32 Index);
 
 	UFUNCTION()
@@ -76,6 +79,10 @@ private:
 
 	UFUNCTION()
 	void HandleClose();
+
+	/** From the panel's top to the screen's lower edge: the panel takes of it what its rows need. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> PanelRoom;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> Title;

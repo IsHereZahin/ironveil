@@ -4,6 +4,7 @@
 #include "Blueprint/UserWidget.h"
 #include "UI/InterfaceSettings.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/TouchHUDWidget.h"
 #include "TouchLayoutEditorWidget.generated.h"
 
 class UButton;
@@ -43,8 +44,10 @@ private:
 	void Drag(EIronveilTouchSpot Spot, const FVector2D& Delta);
 	/** The finger is up: the place is the player's now. */
 	void Drop(EIronveilTouchSpot Spot);
-	/** Puts every control where the settings have it. */
+	/** Puts every control where the settings have it, which is where the match will have it. */
 	void ShowSpots();
+	/** Zoom and what the player stands at share a place and are never there together: until they are parted, one control here stands for both. */
+	bool DoesPickUpCarryZoom() const;
 	/** Marks the controls that stand on each other. */
 	void ShowOverlaps();
 	/** The control last touched: lit, with its name beside it. EIronveilTouchSpot::Count for none. */
@@ -65,6 +68,14 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTouchButtonWidget>> Controls;
 
+	/** The weapons, faint: they stand clear of the controls beside them. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> Weapons;
+
+	/** The next kind of throwable, faint: it cannot be moved by itself, and goes with the grenade. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchButtonWidget> NextThrow;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HintText;
 
@@ -72,6 +83,10 @@ private:
 	TObjectPtr<UTextBlock> ChosenName;
 
 	EIronveilTouchSpot Chosen = EIronveilTouchSpot::Count;
+	/** The layout as it is set, and the area's size and the settings' revision it was worked out for. */
+	IronveilTouchControls::FPlaces Places;
+	FVector2D LaidOutSize = FVector2D::ZeroVector;
+	int32 ShownRevision = INDEX_NONE;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> ResetButton;

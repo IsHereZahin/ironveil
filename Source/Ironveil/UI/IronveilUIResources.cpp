@@ -99,10 +99,7 @@ namespace
 		return Coverage(FMath::Abs(Distance - Radius) - HalfThickness, EdgeWidth);
 	}
 
-	/**
-	 * Distance from the centre in an octagon's measure (its flat sides at 1): the touch controls are octagons, the
-	 * tactical language's cut corners, instead of round buttons.
-	 */
+	/** Distance from the centre in an octagon's measure (its flat sides at 1): the plates of the team's marks have cut corners. */
 	float OctagonDistance(float X, float Y)
 	{
 		const float AbsX = FMath::Abs(X);
@@ -143,20 +140,96 @@ namespace
 		return Texel;
 	}
 
+	/** A nine-slice texture's side; one texel is one layout unit. */
 	constexpr int32 FrameTextureSize = 64;
 
-	/** A touch control's outline sits at this octagon radius; the rest of its square is room for the line's shade. */
-	constexpr float TouchEdge = 0.92f;
+	/** An octagon's outline sits at this radius of its picture. */
+	constexpr float OctagonEdge = 0.92f;
 
-	/**
-	 * A touch button's face: a fine light line with a soft dark edge on both sides of it, so the line reads on sky and
-	 * dry grass alike without a plate behind the icon. HalfLine is half the line's width in centred coordinates.
-	 */
-	FTexel EvaluateTouchFace(float Octagon, float HalfLine, float LineAlpha, const FTexel& Fill, float Edge)
+	/** A round touch control's line sits at this radius; the rest of its square is room for the line's dark edge. */
+	constexpr float TouchRim = 0.94f;
+	/** How far that dark edge reaches past the line, and how dark it is: it parts the line from a white cloud. */
+	constexpr float TouchRimShade = 0.05f;
+	constexpr float TouchRimShadeAlpha = 0.45f;
+	/** The light falls from above: at the foot of a ring its line has this share of its strength. */
+	constexpr float TouchFootLight = 0.6f;
+	/** The slash through the wordmark's O, which cuts the large rings twice: across it (a unit vector) and half its width. */
+	const FVector2f TouchSlashAcross(0.568f, 0.823f);
+	constexpr float TouchSlashHalf = 0.1f;
+
+	/** Where the large buttons' second line sits. */
+	constexpr float TouchInnerRim = 0.84f;
+
+	/** How one round face is drawn. */
+	struct FTouchFaceArt
 	{
-		const float Off = FMath::Abs(Octagon - TouchEdge);
-		const FTexel Shade = Tinted(FVector3f(0.04f, 0.047f, 0.047f), 0.5f * (1.f - FMath::SmoothStep(HalfLine, HalfLine + 0.07f, Off)));
-		return Over(White(LineAlpha * RingCoverage(Octagon, TouchEdge, HalfLine, Edge)), Over(Shade, Fill));
+		/** Half the line's width in centred coordinates, and its strength where the light falls on it. */
+		float HalfLine = 0.016f;
+		float Line = 0.72f;
+		/** The glass's darkness, a little less in the middle and more at the rim. */
+		float Glass = 0.42f;
+		/** White in the glass of one held down, and the glow along the inside of a lit line. */
+		float Press = 0.f;
+		float Glow = 0.f;
+		/** A large line at rest or lit is cut by the slash; one held down closes. */
+		bool bCut = false;
+		/** A second, faint line inside the first: what tells the large buttons from the others besides their size. */
+		float Inner = 0.f;
+	};
+
+	FTexel EvaluateTouchFace(float X, float Y, const FTouchFaceArt& Art, float Edge)
+	{
+		const float Distance = FMath::Sqrt(X * X + Y * Y);
+		const FVector3f Ink(0.04f, 0.047f, 0.047f);
+		if (Distance > TouchRim + Art.HalfLine + TouchRimShade + Edge)
+		{
+			return Tinted(Ink, 0.f);
+		}
+		const float Share = Distance / TouchRim;
+		const float Inside = Coverage(Distance - TouchRim, Edge);
+		const FTexel Glass = Tinted(Ink, Art.Glass * (0.82f + 0.3f * Share * Share) * Inside);
+		const FTexel Light = White((Art.Press + Art.Glow * FMath::SmoothStep(0.55f, 1.f, Share)) * Inside);
+		const float Past = Distance - TouchRim - Art.HalfLine;
+		const float Edging = Art.Line > 0.f ? TouchRimShadeAlpha : 0.f;
+		const FTexel Shade = Tinted(Ink, Edging * (1.f - FMath::SmoothStep(0.f, TouchRimShade, Past)) * (1.f - Inside));
+		const float FromAbove = 0.5f - 0.5f * Y / FMath::Max(Distance, KINDA_SMALL_NUMBER);
+		const float Slash = Art.bCut ? Coverage(FMath::Abs(X * TouchSlashAcross.X + Y * TouchSlashAcross.Y) - TouchSlashHalf, Edge) : 0.f;
+		const float Lit = FMath::Lerp(TouchFootLight, 1.f, FromAbove) * (1.f - Slash);
+		const float Line = Lit * FMath::Max(Art.Line * RingCoverage(Distance, TouchRim, Art.HalfLine, Edge), Art.Inner * RingCoverage(Distance, TouchInnerRim, Art.HalfLine * 0.5f, Edge));
+		return Over(White(Line), Over(Light, Over(Shade, Glass)));
+	}
+
+	/** A solid face to tint: a little darker towards its foot, with a fine dark line just inside its edge. */
+	FTexel EvaluateTouchPlate(float X, float Y, float HalfLine, float Edge)
+	{
+		const float Distance = FMath::Sqrt(X * X + Y * Y);
+		const float Tone = FMath::Lerp(1.f, 0.9f, FMath::SmoothStep(-0.3f, 1.f, Y));
+		const FTexel Plate = Tinted(FVector3f(Tone), Coverage(Distance - TouchRim, Edge));
+		const FTexel Shade = Tinted(FVector3f(0.f), TouchRimShadeAlpha * (1.f - FMath::SmoothStep(0.f, TouchRimShade, Distance - TouchRim)));
+		return Over(Tinted(FVector3f(0.04f, 0.047f, 0.047f), 0.4f * RingCoverage(Distance, TouchRim - 0.075f, HalfLine, Edge)), Over(Plate, Shade));
+	}
+
+	/** The faces of a small button, or of a large one, named by the small one's. */
+	FTexel EvaluateTouchButton(EIronveilUITexture State, bool bLarge, float X, float Y, float Edge)
+	{
+		// The same line on both on the screen: two units wide on a small button and three on fire.
+		const float HalfLine = bLarge ? 0.013f : 0.016f;
+		const float Inner = bLarge ? 0.22f : 0.f;
+		switch (State)
+		{
+		case EIronveilUITexture::TouchFacePressed:
+			return EvaluateTouchFace(X, Y, { HalfLine * 1.5f, 1.f, 0.42f, 0.22f, 0.2f, false, 0.f }, Edge);
+		case EIronveilUITexture::TouchFaceLit:
+			return EvaluateTouchFace(X, Y, { HalfLine * 1.5f, 1.f, 0.56f, 0.f, 0.24f, bLarge, 0.f }, Edge);
+		case EIronveilUITexture::TouchFaceDimmed:
+			return EvaluateTouchFace(X, Y, { HalfLine, 0.28f, 0.32f, 0.f, 0.f, bLarge, 0.f }, Edge);
+		case EIronveilUITexture::TouchFaceFilled:
+			return EvaluateTouchPlate(X, Y, HalfLine, Edge);
+		case EIronveilUITexture::TouchFaceBare:
+			return EvaluateTouchFace(X, Y, { HalfLine, 0.f, 0.26f, 0.f, 0.f, false, 0.f }, Edge);
+		default:
+			return EvaluateTouchFace(X, Y, { HalfLine, bLarge ? 0.95f : 0.72f, bLarge ? 0.36f : 0.42f, 0.f, 0.f, bLarge, Inner }, Edge);
+		}
 	}
 
 	/** Signed distance to a box with its corners cut off at 45 degrees, the shape the whole interface is built from. */
@@ -237,13 +310,13 @@ namespace
 		case EIronveilUITexture::SoftDisc:
 			return White(Coverage(Distance - 0.96f, Edge));
 		case EIronveilUITexture::Ring:
-			return White(RingCoverage(Octagon, TouchEdge, 0.022f, Edge));
-		case EIronveilUITexture::RingLarge:
-			return White(RingCoverage(Octagon, TouchEdge, 0.0125f, Edge));
+			return White(RingCoverage(Octagon, OctagonEdge, 0.022f, Edge));
+		case EIronveilUITexture::RoundLine:
+			return White(RingCoverage(Distance, 0.95f, 0.0125f, Edge));
 		case EIronveilUITexture::Glow:
 			return White(FMath::Pow(FMath::Clamp(1.f - Distance, 0.f, 1.f), 2.2f));
 		case EIronveilUITexture::SoftShade:
-			return White(Coverage(Octagon - TouchEdge, Edge));
+			return White(Coverage(Octagon - OctagonEdge, Edge));
 		case EIronveilUITexture::RadialVignette:
 			return White(FMath::Pow(FMath::SmoothStep(0.62f, 1.38f, Distance), 1.6f));
 		case EIronveilUITexture::HorizontalFade:
@@ -262,21 +335,39 @@ namespace
 			const float Degrees = FMath::RadiansToDegrees(FMath::Abs(FMath::Atan2(X, -Y)));
 			return White(RingCoverage(Distance, 0.86f, 0.03f, Edge) * (1.f - FMath::SmoothStep(6.f, 20.f, Degrees)));
 		}
-		case EIronveilUITexture::TouchDisc:
-			return EvaluateTouchFace(Octagon, 0.017f, 0.85f, Tinted(Ink, 0.16f * Coverage(Octagon - TouchEdge, Edge)), Edge);
-		case EIronveilUITexture::TouchDiscLarge:
-			return EvaluateTouchFace(Octagon, 0.009f, 0.85f, Tinted(Ink, 0.14f * Coverage(Octagon - TouchEdge, Edge)), Edge);
-		case EIronveilUITexture::TouchDiscFilled:
-			return Over(Tinted(Ink, 0.35f * RingCoverage(Octagon, TouchEdge - 0.055f, 0.011f, Edge)), White(Coverage(Octagon - TouchEdge, Edge)));
-		case EIronveilUITexture::TouchDiscPressed:
-			return EvaluateTouchFace(Octagon, 0.02f, 1.f, White(0.3f * Coverage(Octagon - TouchEdge, Edge)), Edge);
+		case EIronveilUITexture::TouchFace:
+		case EIronveilUITexture::TouchFacePressed:
+		case EIronveilUITexture::TouchFaceLit:
+		case EIronveilUITexture::TouchFaceDimmed:
+		case EIronveilUITexture::TouchFaceFilled:
+		case EIronveilUITexture::TouchFaceBare:
+			return EvaluateTouchButton(Texture, /*bLarge*/ false, X, Y, Edge);
+		case EIronveilUITexture::TouchFaceLarge:
+			return EvaluateTouchButton(EIronveilUITexture::TouchFace, /*bLarge*/ true, X, Y, Edge);
+		case EIronveilUITexture::TouchFaceLargePressed:
+			return EvaluateTouchButton(EIronveilUITexture::TouchFacePressed, /*bLarge*/ true, X, Y, Edge);
+		case EIronveilUITexture::TouchFaceLargeLit:
+			return EvaluateTouchButton(EIronveilUITexture::TouchFaceLit, /*bLarge*/ true, X, Y, Edge);
+		case EIronveilUITexture::TouchFaceLargeDimmed:
+			return EvaluateTouchButton(EIronveilUITexture::TouchFaceDimmed, /*bLarge*/ true, X, Y, Edge);
+		case EIronveilUITexture::TouchFaceLargeFilled:
+			return EvaluateTouchButton(EIronveilUITexture::TouchFaceFilled, /*bLarge*/ true, X, Y, Edge);
 		case EIronveilUITexture::TouchStickBase:
+			// A frame for the thumb, not a plate: hardly any glass.
+			return EvaluateTouchFace(X, Y, { 0.0075f, 0.8f, 0.14f, 0.f, 0.f, true, 0.f }, Edge);
+		case EIronveilUITexture::TouchStickBaseHeld:
+			return EvaluateTouchFace(X, Y, { 0.01f, 0.95f, 0.24f, 0.f, 0.f, true, 0.f }, Edge);
+		case EIronveilUITexture::TouchStickArc:
 		{
-			// The same fine line as the buttons, all the way round: a frame for the thumb, not a plate.
-			return EvaluateTouchFace(Octagon, 0.0075f, 0.8f, Tinted(Ink, 0.08f * Coverage(Octagon - TouchEdge, Edge)), Edge);
+			// Full for 35 degrees either way of the top and gone 20 further, so its ends melt into the base's line.
+			const float Degrees = FMath::RadiansToDegrees(FMath::Abs(FMath::Atan2(X, -Y)));
+			return White(RingCoverage(Distance, TouchRim, 0.02f, Edge) * (1.f - FMath::SmoothStep(35.f, 55.f, Degrees)));
 		}
 		case EIronveilUITexture::TouchStickThumb:
-			return EvaluateTouchFace(Octagon, 0.02f, 0.95f, White(0.2f * Coverage(Octagon - TouchEdge, Edge)), Edge);
+			return EvaluateTouchFace(X, Y, { 0.02f, 0.95f, 0.45f, 0.18f, 0.f, false, 0.f }, Edge);
+		case EIronveilUITexture::TouchStickThumbHeld:
+			// A bright, solid plate, plain on any ground: the ring's line does not run through it.
+			return EvaluateTouchFace(X, Y, { 0.02f, 1.f, 1.f, 0.78f, 0.f, false, 0.f }, Edge);
 		case EIronveilUITexture::ScopeLens:
 		{
 			const FVector3f Black(0.f);
@@ -316,6 +407,14 @@ namespace
 				+ FMath::Min(FMath::Max(CornerX, CornerY), 0.f) - Radius;
 			return White(FMath::Max(Coverage(FMath::Abs(Outside + 0.9f) - 0.75f, 1.f), 0.3f * Coverage(Outside, 1.f)));
 		}
+		case EIronveilUITexture::CutPlate:
+		{
+			// In texels as well. The line, one and a half wide, lies wholly inside the plate.
+			constexpr float HalfPlate = 0.5f * FrameTextureSize;
+			const float Outside = CutBoxDistance(X * HalfPlate, Y * HalfPlate, HalfPlate, HalfPlate, IronveilPlateArt::CutCorner);
+			const float Line = Coverage(FMath::Abs(Outside + 0.75f) - 0.75f, 1.f);
+			return Over(Tinted(FVector3f(0.74f, 0.75f, 0.74f), Line), Tinted(Ink, Coverage(Outside, 1.f)));
+		}
 		default:
 			return White(1.f);
 		}
@@ -331,12 +430,18 @@ namespace
 		case EIronveilUITexture::ScopeLens: return FIntPoint(1024, 1024);
 		case EIronveilUITexture::RedDot: return FIntPoint(64, 64);
 		case EIronveilUITexture::RedDotSight: return FIntPoint(384, 672);
-		case EIronveilUITexture::Frame: return FIntPoint(FrameTextureSize, FrameTextureSize);
+		case EIronveilUITexture::Frame:
+		case EIronveilUITexture::CutPlate: return FIntPoint(FrameTextureSize, FrameTextureSize);
 		// Drawn near their own size, so a fine line is not thinned out by the filter.
 		case EIronveilUITexture::Ring:
-		case EIronveilUITexture::TouchDisc:
-		case EIronveilUITexture::TouchDiscPressed:
+		case EIronveilUITexture::TouchFace:
+		case EIronveilUITexture::TouchFacePressed:
+		case EIronveilUITexture::TouchFaceLit:
+		case EIronveilUITexture::TouchFaceDimmed:
+		case EIronveilUITexture::TouchFaceFilled:
+		case EIronveilUITexture::TouchFaceBare:
 		case EIronveilUITexture::TouchStickThumb:
+		case EIronveilUITexture::TouchStickThumbHeld:
 			return FIntPoint(128, 128);
 		default: return FIntPoint(256, 256);
 		}

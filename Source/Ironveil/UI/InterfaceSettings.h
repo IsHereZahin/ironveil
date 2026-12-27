@@ -12,7 +12,7 @@ enum class EIronveilTouchSpot : uint8
 	LeftFire,
 	Sprint,
 	Scope,
-	Jump, // and the vault button that takes its place
+	Jump, // also the vault, getting up, and on the way down from the plane the drop
 	Crouch,
 	Prone,
 	Zoom,
@@ -64,6 +64,10 @@ struct IRONVEIL_API FIronveilInterfaceChoices
 
 	UPROPERTY()
 	float Volume = 1.f;
+
+	/** The phone gives a short tick under the thumb with every press of a touch button. */
+	UPROPERTY()
+	bool bVibration = true;
 
 	/** The frame rate and what the frames spend their time on, at the bottom left of a match (UPerformanceReadoutWidget). */
 	UPROPERTY()

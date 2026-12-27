@@ -7,10 +7,12 @@
 
 class AIronveilMapInfo;
 struct FIronveilMapPlace;
+class UBorder;
 class UButton;
 class UCanvasPanel;
 class UCanvasPanelSlot;
 class UImage;
+class UStackBox;
 class UTextBlock;
 class UWidget;
 
@@ -23,7 +25,7 @@ struct FMapMate
 	int32 Number = 0;
 };
 
-/** The match's plane, for as long as the player is in it or on the way down from it. All in world X and Y. */
+/** The match's plane, while the player waits for it on the airfield, is in it or on the way down from it. All in world X and Y. */
 struct FMapFlight
 {
 	FVector2D Start = FVector2D::ZeroVector;
@@ -33,6 +35,8 @@ struct FMapFlight
 	FVector2D Plane = FVector2D::ZeroVector;
 	/** Degrees; 0 is north, 90 east. */
 	float Heading = 0.f;
+	/** The player still waits for it: the full map shows which way it will fly, to plan the jump by. */
+	bool bAhead = false;
 	/** The player is in it: the plane's mark stands for them. */
 	bool bAboard = false;
 	/** It has not flown off yet. */
@@ -57,6 +61,8 @@ struct FMapView
 	/** The spot the player marked on the full map, if any (world X and Y). */
 	TOptional<FVector2D> Marker;
 	TOptional<FMapFlight> Flight;
+	/** The player is on the airfield, far off the map: the full map marks it at its edge (UFullMapWidget::SetAirfield). */
+	bool bOnAirfield = false;
 	/** Under the canopy: where the player will come down as they fly now (world X and Y), and whether only the land's edge keeps them there. */
 	TOptional<FVector2D> Landing;
 	bool bLandingAtBorder = false;
@@ -200,8 +206,8 @@ private:
  * an eight by eight grid (A to H west to east, 1 to 8 north to south) and a line round it, the country beyond it dimmed,
  * every place's name, the player's arrow and the teammates by name. A finger drags it, two pinch it larger, and the
  * wheel and the buttons at the right do the same; a tap sets the player's own marker, which the minimap and the compass
- * then show, and a tap on the marker takes it away. It covers the match like the bag screen; Close or the map key shuts
- * it.
+ * then show, and a tap on the marker takes it away. While the players wait on the airfield it shows where that is and the
+ * way the plane will take. It covers the match like the bag screen; Close or the map key shuts it.
  */
 UCLASS()
 class IRONVEIL_API UFullMapWidget : public UUserWidget
@@ -210,12 +216,14 @@ class IRONVEIL_API UFullMapWidget : public UUserWidget
 
 public:
 	void SetMap(const AIronveilMapInfo* Info);
+	/** The airfield the players wait on, off the map (world X and Y). After SetMap. */
+	void SetAirfield(const FText& Name, const FVector2D& Location);
 	void Refresh(const FMapView& View);
-	/** On the way down the map stands over the game, so it carries what may not be missed: the door's time, who is still aboard and, on touch, the button. */
+	/** The map stands over the game, so it carries what may not be missed: before the flight the call to board, on the way down the door's time, who is still aboard and, on touch, the button. */
 	void ShowDrop(const struct FIronveilHUDViewData& Data, bool bTouch);
 
 	TFunction<void()> OnClosed;
-	/** Its drop button was pressed. */
+	/** One of its two drop buttons was pressed: out of the door, or the canopy open. */
 	TFunction<void()> OnDropPressed;
 	/** The player set their marker (world X and Y), or took it away (unset). */
 	TFunction<void(const TOptional<FVector2D>&)> OnMarkerChanged;
@@ -240,6 +248,9 @@ private:
 		FVector2D At = FVector2D::ZeroVector;
 	};
 
+	/** Where the title and the legend stand: in two corners of the screen, on the airfield in those that its mark leaves free, or, on a screen with no room beside the map, there each on one line over and under it. */
+	enum class EPanels : uint8 { Corners, AirfieldCorners, Lines };
+
 	/** Something that keeps its size while the map under it grows: a name, with its step aside from its own spot. */
 	struct FPinned
 	{
@@ -249,6 +260,7 @@ private:
 	};
 
 	void BuildLayout();
+	UWidget* BuildAirfieldMark();
 	/** The map's side on the board at the present zoom, in layout units. */
 	double GetMapUnits() const;
 	/** Where a world location falls on the map picture, 0 to 1. */
@@ -265,6 +277,11 @@ private:
 	void LayOut();
 	/** Puts the arrow, the teammates and the marker there. */
 	void PlacePeople();
+	/** Where the door opens, or, where that is off the screen or under a panel or button, the next place on the line that can be seen. */
+	void PlaceWayMark(const FBox2D& OnBoard);
+	/** Just off the map, where the straight way from its middle to the airfield leaves it. */
+	void PlaceAirfield();
+	void PlacePanels(bool bOnAirfield);
 
 	void HoldDown(uint32 Pointer, const FVector2D& Spot);
 	void HoldMove(uint32 Pointer, const FVector2D& Spot);
@@ -337,6 +354,30 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> PlaneMark;
 
+	/** Where the door will open, turned the way the plane will fly, and its entry in the legend: while the players wait for it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> WayMark;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> WayLegend;
+
+	/** The airfield's name, how far off it is and, at the lower right corner of them all, its sign; and the pointer from the sign on to the real place. */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> AirfieldMark;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AirfieldWay;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AirfieldName;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> AirfieldDistance;
+
+	/** "You are at Harrow Airfield". */
+	FText AirfieldLine;
+	FVector2D AirfieldLocation = FVector2D::ZeroVector;
+
 	/** Where the player will come down, and its entry in the legend. */
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> LandingRing;
@@ -363,6 +404,9 @@ private:
 	TObjectPtr<class UTouchDropButtonWidget> DropButton;
 
 	UPROPERTY(Transient)
+	TObjectPtr<class UTouchDropButtonWidget> OpenButton;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanel> SafeCanvas;
 
 	UPROPERTY(Transient)
@@ -370,6 +414,19 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> WhereText;
+
+	/** The map's name and where the player is, and what the marks mean, with their entries: under one another, or side by side. */
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> TitlePanel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStackBox> TitleEntries;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> LegendPanel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStackBox> LegendEntries;
 
 	/** The legend's marker entry: how to set one, or how far off it is. */
 	UPROPERTY(Transient)
@@ -411,5 +468,6 @@ private:
 	double Zoom = 1.0;
 	FVector2D Center = FVector2D(0.5);
 	FVector2D BoardSize = FVector2D::ZeroVector;
+	EPanels Panels = EPanels::Corners;
 	bool bLabelsBuilt = false;
 };

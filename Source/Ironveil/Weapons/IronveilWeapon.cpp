@@ -765,6 +765,12 @@ bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
 	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
 
 	const FVector Eyes = Character->GetPawnViewLocation();
+	if (Character->IsViewedFromOver())
+	{
+		// The picture looks down on the player for a moment, not the player: the shot goes where they look.
+		ViewLocation = Eyes;
+		ViewRotation = Controller->GetControlRotation();
+	}
 	OutContext.ViewOrigin = Eyes;
 	OutContext.AimDirection = GetAimDirectionFromEyes(Eyes, ViewLocation, ViewRotation.Vector());
 	OutContext.SpreadDegrees = GetCurrentSpread();
@@ -995,6 +1001,10 @@ const TCHAR* AIronveilWeapon::ValidateShotRequest(const FWeaponShotRequest& Requ
 	{
 		return TEXT("the shooter is not alive");
 	}
+	if (!Character->MayUseHands())
+	{
+		return TEXT("the shooter is not down from the plane yet");
+	}
 	if (Request.ShotId <= ServerAmmo.LastProcessedShotId)
 	{
 		return TEXT("the shot was already processed");
@@ -1072,6 +1082,11 @@ void AIronveilWeapon::OnRep_WeaponState()
 	{
 		Character->PlayWeaponMontage(Definition->Presentation.ReloadMontage, Definition->Firing.ReloadDuration);
 		PlaySound(Definition->Presentation.ReloadSound);
+	}
+	else if (WeaponState == EWeaponState::Idle && Definition && Character)
+	{
+		// Finished, when it is at its end anyway, or called off for a heal.
+		Character->StopWeaponMontage(Definition->Presentation.ReloadMontage);
 	}
 }
 
@@ -1177,6 +1192,12 @@ bool AIronveilWeapon::CanReload() const
 		&& GetReserveAmmo() > 0;
 }
 
+bool AIronveilWeapon::IsOutOfRounds() const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	return Definition && MagazineAmmo < Definition->Firing.AmmoPerShot && GetReserveAmmo() <= 0;
+}
+
 void AIronveilWeapon::StartReload()
 {
 	if (!CanReload())
@@ -1198,9 +1219,21 @@ bool AIronveilWeapon::ServerReload_Validate(double ClientTimestamp)
 
 void AIronveilWeapon::ServerReload_Implementation(double ClientTimestamp)
 {
-	if (!CanReload())
+	const AIronveilCharacter* Asking = OwningCharacter.Get();
+	if (ClientTimestamp > GetReloadAskedAt() + UE_KINDA_SMALL_NUMBER)
+	{
+		// Only a machine that has called off the reload running here, for a heal still on its way, can ask for another.
+		CancelReload();
+	}
+	if (!CanReload() || !Asking || !Asking->MayUseHands())
 	{
 		UE_LOG(LogIronveil, Verbose, TEXT("%s rejected a reload: it cannot reload now."), *GetName());
+		return;
+	}
+	if (Asking->IsHealing() && Asking->GetHealAskedAt() > ClientTimestamp)
+	{
+		// The two requests travel by themselves and can overtake each other; the player's screen shows the heal.
+		UE_LOG(LogIronveil, Verbose, TEXT("%s rejected a reload: a heal was asked for after it."), *GetName());
 		return;
 	}
 
@@ -1230,6 +1263,27 @@ void AIronveilWeapon::BeginReload(float AlreadyElapsed)
 	{
 		Character->PlayWeaponMontage(Definition->Presentation.ReloadMontage, Remaining);
 	}
+}
+
+void AIronveilWeapon::CancelReload()
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	if (!Definition || WeaponState != EWeaponState::Reloading)
+	{
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(ReloadTimer);
+	WeaponState = EWeaponState::Idle;
+	if (AIronveilCharacter* Character = OwningCharacter.Get(); Character && ShouldPlayCosmetics())
+	{
+		Character->StopWeaponMontage(Definition->Presentation.ReloadMontage);
+	}
+}
+
+double AIronveilWeapon::GetReloadAskedAt() const
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	return Definition && WeaponState == EWeaponState::Reloading ? ReloadEndServerTime - Definition->Firing.ReloadDuration : TNumericLimits<double>::Lowest();
 }
 
 void AIronveilWeapon::FinishReload()

@@ -41,6 +41,10 @@ public:
 	void StartFire();
 	void StopFire();
 	void Reload();
+	/** Ends a reload of the weapon in hand; its rounds stay where they were. */
+	void CancelReload();
+	/** Server: when the reload that runs was asked for, by the server's clock; less than any time without one. */
+	double GetReloadAskedAt() const;
 
 	/** Called on the controlling machine; a remote client predicts the switch and sends it to the server. */
 	void EquipSlot(EWeaponSlot Slot);
