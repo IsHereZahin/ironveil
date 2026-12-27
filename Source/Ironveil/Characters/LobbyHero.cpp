@@ -2,6 +2,8 @@
 
 #include "AnimationRuntime.h"
 #include "Animation/AnimSequence.h"
+#include "Characters/ContactShade.h"
+#include "Characters/OwnLook.h"
 #include "Characters/UniformPaint.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -15,7 +17,7 @@
 
 namespace
 {
-	const TCHAR* LobbyBodyMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+	const TCHAR* LobbyBodyMeshPath = TEXT("/Game/Characters/Rigger/SKM_Rigger.SKM_Rigger");
 	const TCHAR* LobbyIdlePath = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle");
 	/** The spar emote: the unarmed combo, one clip after another. */
 	const TCHAR* LobbySparPaths[] = {
@@ -24,7 +26,7 @@ namespace
 		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03"),
 	};
 
-	/** The mannequin faces its own +Y: turned a quarter, it faces the way the actor points. */
+	/** The body faces its own +Y: turned a quarter, it faces the way the actor points. */
 	constexpr float LobbyBodyYawOffset = -90.f;
 
 	/** Half a turn either way: the front, both sides and the back, never round and round. */
@@ -55,6 +57,9 @@ ALobbyHero::ALobbyHero()
 	Rifle = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Rifle"));
 	Rifle->SetupAttachment(Body);
 	Rifle->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	ContactShade = CreateDefaultSubobject<UContactShadeComponent>(TEXT("ContactShade"));
+	ContactShade->SetupAttachment(GetRootComponent());
 }
 
 bool ALobbyHero::SetUp()
@@ -67,6 +72,7 @@ bool ALobbyHero::SetUp()
 		return false;
 	}
 	Body->SetSkeletalMesh(Mesh);
+	ContactShade->LieUnder(Body);
 	// Seen close on the stage, so always in full detail, also where phones draw the match's players coarser
 	// (r.SkeletalMeshLODBias in Config/Android/AndroidScalability.ini). The first LOD is 1 here.
 	Body->SetForcedLOD(1);
@@ -82,15 +88,21 @@ bool ALobbyHero::SetUp()
 		Animation->SetClips(Idle, Spar);
 	}
 
+	const int32 HeadIndex = Body->GetMaterialIndex(FOwnLook::HeadSlot);
 	for (int32 Index = 0; Index < Body->GetNumMaterials(); ++Index)
 	{
+		if (Index == HeadIndex)
+		{
+			// Its dyed part is the hair, which stays as painted.
+			continue;
+		}
 		FLinearColor Current;
 		const UMaterialInterface* Source = Body->GetMaterial(Index);
 		if (Source && Source->GetVectorParameterValue(FMaterialParameterInfo(UniformPaint::Tint), Current))
 		{
 			if (UMaterialInstanceDynamic* Paint = Body->CreateDynamicMaterialInstance(Index))
 			{
-				UniformPaint::Apply(*Paint, UniformPaint::Friendly);
+				Paint->SetVectorParameterValue(UniformPaint::Tint, UniformPaint::Own);
 			}
 		}
 	}

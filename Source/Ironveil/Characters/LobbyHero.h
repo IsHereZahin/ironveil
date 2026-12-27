@@ -6,11 +6,12 @@
 #include "LobbyHero.generated.h"
 
 class APlayerController;
+class UContactShadeComponent;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
 
 /**
- * The hero standing on the lobby stage: the match's mannequin in the friendly colour, idling with the rifle slung across
+ * The hero standing on the lobby stage: the match's own body in the player's colour, idling with the rifle slung across
  * the back, turning on the spot when the player drags (left and right only, at most half a turn either way) and
  * performing an emote on request. AFrontendHUD spawns it; the lobby widget drives it.
  */
@@ -56,6 +57,9 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category = "Lobby")
 	TObjectPtr<UStaticMeshComponent> Rifle;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UContactShadeComponent> ContactShade;
 
 	/** Degrees off facing the camera: shown, aimed at, and still being flung. */
 	float Turn = 0.f;

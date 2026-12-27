@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropStage.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "IronveilCharacterMovementComponent.generated.h"
@@ -21,6 +22,7 @@ class AIronveilMapInfo;
  *
  * The jump from the plane (IronveilCharacterMovementDrop.cpp) is three more custom modes: aboard, where the body rides
  * the match's flight, free fall and canopy. The jump button leaves the plane, takes the body down and opens the canopy.
+ * A fourth, boarding, comes before them: from the airfield's apron into a seat, all of it by the clock (IronveilDeparture).
  *
  * Speeds, acceleration, friction and the jump come from UIronveilMovementTuning (DefaultGame.ini). Development builds
  * log the local player's every move with ironveil.MoveLog 1, to measure the feel (see OnMovementUpdated).
@@ -104,11 +106,17 @@ public:
 	float GetVaultProgress() const;
 	/** Vaulting, or coming down from it: until the feet are on the ground again. */
 	bool IsGoingOver() const { return bGoingOver; }
+	/** Told to stand up, the body found no room over it. It tries again with every move, so it rises by itself further on. */
+	bool LacksRoomToStand() const { return bLacksRoomToStand; }
 
 	/** Where this body is on its way down from the plane; None on its feet. */
 	EIronveilDropStage GetDropStage() const;
 	/** Puts the body in the plane, wherever it is. The server's and the owner's machines both do it. */
 	void BoardPlane();
+	/** Sends the body to its seat (AIronveilCharacter::GetBoarder), from wherever it stands. Both machines do it. */
+	void GoAboard();
+	/** On the way to the seat, or in it: where the body now is. */
+	const FIronveilBoarderPose& GetBoardingPose() const { return BoardingPose; }
 	/** Aboard with the door open: a jump now leaves the plane. */
 	bool MayJumpFromPlane() const;
 	/** From the feet to whatever is straight below: ground, a roof, a tree's trunk. NothingBelow past the land's edge. */
@@ -127,11 +135,20 @@ public:
 	{
 		/** Where the body went out of the door. */
 		FVector LeftAt = FVector::ZeroVector;
-		/** The button, as the last move had it, and whether that press has done its work (jumped, opened). */
+		/** The button, as the last move had it, whether that press has done its work (jumped, opened), and whether it was one that only dives. */
 		bool bHeld = false;
 		bool bSpent = false;
+		bool bOnlyDives = false;
 	};
 	const FDropState& GetDropState() const { return Drop; }
+	/**
+	 * The jump button now held is one that only takes the body down, never opens the canopy: the touch layer has a button for
+	 * each. A key does both, and says so by leaving this off. Sent to the server with every move.
+	 */
+	void SetOnlyDives(bool bInOnlyDives) { bOnlyDives = bInOnlyDives; }
+	bool IsOnlyDiving() const { return bOnlyDives; }
+	/** The player's stick in the world, 0 to 1 far out. */
+	FVector2D GetDropStick() const;
 	void SetDropState(const FDropState& State) { Drop = State; }
 
 	/** How hard a landing was, from the height the character fell (see GetLandingTier). */
@@ -238,15 +255,19 @@ private:
 	static constexpr uint8 CustomMoveAboard = 2;
 	static constexpr uint8 CustomMoveFreeFall = 3;
 	static constexpr uint8 CustomMoveCanopy = 4;
+	static constexpr uint8 CustomMoveBoarding = 5;
 
-	/** The player's stick in the world, 0 to 1 far out. */
-	FVector2D GetDropStick() const;
 	/** Out of the door, if it is open. The server takes where the player's own machine had the plane, within reason. */
 	bool LeavePlane(bool bReplayingMoves, float DeltaTime);
 	/** The player's own machine: whoever is still aboard when the door shuts jumps, as if they had pressed the button. */
 	void JumpWhenDoorShuts();
 	void PhysAboard(float DeltaTime);
+	void PhysBoarding();
+	/** The server, for a player on another machine: to their seat between two of their moves too, and down from the plane when no move comes. */
+	void CarryRemotePlayer(float DeltaTime);
 	void PhysDrop(float DeltaTime, int32 Iterations);
+	/** Under the canopy and near the ground: aside from what is too steep to stand on, the closer the faster (cm/s). */
+	FVector GetSpeedOffSteeps() const;
 
 	/** Hands a jump asked for (AskToJump) to the engine as soon as the body stands on something to jump from. */
 	void TakeAskedJump(float DeltaTime);
@@ -259,6 +280,8 @@ private:
 	bool FindVault(FVaultState& Out) const;
 	/** Whether a body at From can vault along Direction (level): over what it finds within reach, with room to pass. */
 	bool ProbeVault(const FVector& From, const FVector& Direction, FVaultState& Out) const;
+	/** What stands in front of these feet between knee and chest, also where a fence is open between its rails. */
+	bool FindVaultWall(const FVector& Feet, const FVector& Forward, float Reach, FHitResult& Out) const;
 
 	/** VaultReach at the speed the body now goes toward Forward. */
 	float GetVaultReach(const FVector& Forward) const;
@@ -279,6 +302,8 @@ private:
 	bool bWantsToSprint = false;
 	bool bIsAiming = false;
 	bool bWantsToProne = false;
+	bool bOnlyDives = false;
+	bool bLacksRoomToStand = false;
 
 	/** How long a press on jump waits for the ground. */
 	static constexpr float JumpAskSeconds = 0.15f;
@@ -287,6 +312,10 @@ private:
 	FVaultState Vault;
 	bool bGoingOver = false;
 	FDropState Drop;
+	FIronveilBoarderPose BoardingPose;
+	/** World seconds at which this machine sent the body to its seat, and how far it then stood from where it should. */
+	double BoardingSince = 0.0;
+	TOptional<FVector> BoardingOffset;
 
 	/**
 	 * The highest the body (the capsule's centre) has been since it left the ground: a fall's height is measured from

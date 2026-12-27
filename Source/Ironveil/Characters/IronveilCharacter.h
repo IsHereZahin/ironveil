@@ -2,9 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "Characters/IronveilBodyFacing.h"
+#include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropPoses.h"
 #include "Drop/IronveilDropStage.h"
+#include "Drop/IronveilDropView.h"
+#include "Drop/IronveilFalling.h"
 #include "Drop/IronveilLandingSpot.h"
+#include "Drop/IronveilTouchdown.h"
 #include "GameFramework/Character.h"
 #include "IronveilCharacter.generated.h"
 
@@ -16,12 +20,14 @@ class UAnimSequenceBase;
 class UArmorComponent;
 class UCameraComponent;
 class UCapsuleComponent;
+class UContactShadeComponent;
 class UDamageType;
 class UEquipmentComponent;
 class AIronveilItemPickup;
 class UHealingDefinition;
 class UHealthComponent;
 class UIronveilCanopyComponent;
+class UIronveilPackComponent;
 class UIronveilCharacterMovementComponent;
 class UIronveilDropAir;
 class ULagCompensationComponent;
@@ -63,6 +69,8 @@ public:
 	/** While scoped, steps to the weapon's next magnification. */
 	void CycleScopeZoom();
 	void StartFire();
+	/** Firing would only click: the weapon in hand has no rounds, nor any to spare. */
+	bool IsWeaponOutOfRounds() const;
 	void StopFire();
 	void Reload();
 	/** Draws the slot's weapon; asking for the weapon already in hand puts it away instead, leaving the hands free. */
@@ -96,17 +104,29 @@ public:
 	/** On the player's own machine: how white their screen is now, 1 at first, fading to 0. */
 	float GetFlashAmount() const;
 
-	/** Firing, sprinting, reloading, switching and death interrupt healing. Decided on the server; predicted on the owner. */
+	/**
+	 * Firing, sprinting, reloading, switching and death interrupt healing. Decided on the server; predicted on the owner, for
+	 * whom that also calls off a heal asked for so lately that the server has not answered yet.
+	 */
 	void InterruptHealing();
-	bool IsHealing() const { return HealEndTime > 0.0; }
+	/** On the owner's machine a heal called off there is over at once, whatever still arrives about it. */
+	bool IsHealing() const { return HealEndTime > 0.0 && HealAskedAt > HealCalledOffAt; }
 	/**
 	 * Healing, or asked to on this machine so lately that the server's start may still be on its way: an owning client
-	 * only learns of its heal through HealEndTime, a round trip and a replication later.
+	 * only learns of its heal through HealEndTime, a round trip and a replication later. What the player's own screen shows.
 	 */
 	bool IsHealingOrStarting() const;
-	/** 0 to 1 through the current use. */
+	/** 0 to 1 through the current use, from the press on the player's own machine. */
 	float GetHealingProgress() const;
+	/** Server: when the heal that runs was asked for, as the asking machine knows the server's time. Of a heal and a reload the later one stands. */
+	double GetHealAskedAt() const { return HealAskedAt; }
 	float GetInteractRange() const { return InteractRange; }
+	/**
+	 * How far an item on the ground can lie and still be taken: the touch button, the Nearby list and the server all go by
+	 * this one, so what one of them offers the others do too. Like every reach here it is measured from the middle of the
+	 * body, some 45 cm above the item. What lies at the feet is mostly taken by walking over it.
+	 */
+	float GetPickupReach() const { return InteractRange + PickupReachBeyond; }
 
 	bool IsAlive() const;
 
@@ -115,6 +135,8 @@ public:
 	 * action (shooting, aiming, reloading, switching, throwing, healing, stance changes, sprint, jump) checks it.
 	 */
 	bool CanAct() const;
+	/** CanAct, with a match to fight in: not while waiting for the plane (IsOffDuty). Everything the hands do checks it. */
+	bool CanFight() const { return CanAct() && !IsOffDuty(); }
 
 	/** Down, crawling and bleeding out until a teammate revives them (UHealthComponent::IsKnockedDown). */
 	bool IsKnockedDown() const;
@@ -125,8 +147,21 @@ public:
 	const FIronveilLandingSpot& GetLandingSpot() const { return LandingSpot; }
 	/** Server: starts this life in the plane (AIronveilBattleRoyaleGameMode). */
 	void BoardPlane();
+	/** Server: sends them from the airfield's apron to their seat in the transport, on every machine by the same clock. */
+	void GoAboard(const FIronveilBoarder& Way);
+	/** Their way aboard; not set before it, nor in a match without the airfield. */
+	const FIronveilBoarder& GetBoarder() const { return Boarder; }
+	/** Waiting on the airfield or on the way over: free to run about there, with nothing in the hands and nobody to fight. */
+	bool IsOffDuty() const;
+	/** What the server grants a machine that asks: no weapon is drawn before the match, on the way aboard or in the plane. */
+	bool MayDraw() const;
+	/** The same for a shot, a reload, a throw or a bandage: not on the way down either. */
+	bool MayUseHands() const;
 	/** Every machine: shows and collides as the way down now asks. The movement calls it when its mode changes. */
 	void HandleDropStageChanged();
+	/** What the fall and the landing do to the drawn body besides the clip it shows (UIronveilAnimInstance puts it on). */
+	FIronveilBodyTouch GetDropTouch() const;
+	const FIronveilTouchdown& GetTouchdown() const { return Touchdown; }
 	/** The haze, cloud and wind of the local player's way down; null before the first jump. */
 	const UIronveilDropAir* GetDropAir() const { return DropAir; }
 
@@ -204,6 +239,8 @@ public:
 	/** The camera the local player sees from now (the scope's eye camera while scoped), and the shoulder camera's boom. */
 	const UCameraComponent* GetActiveCamera() const;
 	const USpringArmComponent* GetCameraBoom() const;
+	/** The shoulder camera looks down over the player's head now (UIronveilCameraArm::LookOver), not where they look. */
+	bool IsViewedFromOver() const;
 
 	/** A weapon becomes the one in hand (its draw may still be under way). */
 	void HandleWeaponEquipped(const AIronveilWeapon& Weapon);
@@ -213,6 +250,8 @@ public:
 
 	/** Cosmetic: plays an upper-body montage, stretched to Duration seconds when given. */
 	void PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage, float Duration = 0.f);
+	/** Lets the arms go back to the hold, when what that montage shows has been called off. */
+	void StopWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage);
 
 	/** Jumping while crouched stands up instead. */
 	virtual void Jump() override;
@@ -228,6 +267,7 @@ public:
 	virtual void UnPossessed() override;
 	virtual void OnRep_PlayerState() override;
 	virtual void FellOutOfWorld(const UDamageType& DamageType) override;
+	virtual void PostNetReceiveLocationAndRotation() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
@@ -251,6 +291,8 @@ private:
 	void UpdateLocalView(float DeltaSeconds);
 	/** The local player's shoulder camera on the way down: round the plane, behind the falling body, under the canopy. */
 	void UpdateDropView(float DeltaSeconds);
+	/** Pressed between the camera and a wall behind it, the player is looked at from over their head while they leave the view alone. */
+	void UpdateLookOver(float DeltaSeconds);
 	/** Turns the local player's view down to what matters as each stage begins, until they look round themselves. */
 	void UpdateDropLook(float DeltaSeconds);
 	/** The stick under the canopy as a way to fly: ahead where the player looks, to a side a turn, back the brakes. */
@@ -259,10 +301,27 @@ private:
 	void UpdateDropAir(float DeltaSeconds);
 	/** Lays the drawn body flat in free fall and turns the canopy with it. Returns the tilt over its facing. */
 	FQuat UpdateDropPose(float DeltaSeconds);
-	/** Whether the body now falls against its view (bFlaring). */
-	bool UpdateFlare();
+	/** The same on the way to the seat and in it: as the floor under the feet lies. */
+	FQuat UpdateBoardingPose();
+	/** The canopy, the pack and the drop's moves, read and made while there is time: waiting on the airfield, or aboard. */
+	void GetReadyToDrop();
+	/** The pack and the canopy in it, on the body from the waiting on. */
+	void WearPack(bool bOpen);
+	/** The way the body faces over the land, however fast its player steers there (FIronveilFalling); not set on the ground. */
+	TOptional<float> UpdateDropFacing(float DeltaSeconds);
+	/** The clip of the drop it shows, and how it comes down on the ground and stands up again (FIronveilTouchdown): in every view, over the sight too. */
+	void UpdateDropMoves(float DeltaSeconds);
+	void UpdateTouchdown(float DeltaSeconds);
+	/** Another machine's player, down already by the server's word but still drawn on the last of the way: a moment behind, as all of theirs. */
+	bool IsStillComingDown() const;
+	/** How far another machine's player is drawn over where they are (cm). */
+	float GetDrawnOver() const;
+	/** Anything of this body's own, for no two to move alike. */
+	uint32 GetDropSeed() const;
 	/** The owner's machine: gets aboard once it knows that this life starts there. */
 	void BoardIfStartingAboard();
+	/** The owner's machine, every tick: sets off for the seat once it has been given one. */
+	void GoAboardWhenSent();
 
 	UFUNCTION()
 	void OnRep_StartsAboard();
@@ -297,10 +356,16 @@ private:
 	void OnRep_BlownOver();
 	void HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead);
 	void PlayDeath();
-	/** Every machine but a dedicated server: gives the body over to its own weight, pushed on (Push over 0) or back as it was falling. */
+	/** Every machine but a dedicated server: gives the body over to its own weight. False without the bodies for it. */
+	bool GoLimp();
+	/** Limp on the ground, pushed on (Push over 0) or back as it was falling. */
 	void FallLimp(float Push);
-	/** Mannequin, team colour and starting animation. Skipped on a dedicated server, which draws nothing. */
+	/** Shot on the way down: limp out of the pose it is in, on at the speed it had (Going), slowly over and over. */
+	void FallFromAir(const FVector& Going);
+	/** The body, its team colour and starting animation. Skipped on a dedicated server, which draws nothing. */
 	void ApplyAppearance();
+	/** Dyes the uniform for whoever looks on this machine: their own body, their team's or an enemy's. */
+	void ApplyUniformColor();
 	void SetAiming(bool bNewAiming);
 
 	/** Server: checks the use is allowed and starts its timer. */
@@ -312,8 +377,9 @@ private:
 	void TickHealOverTime();
 	double GetServerTime() const;
 
-	UFUNCTION(Server, Reliable)
-	void ServerStartHealing(TSubclassOf<UHealingDefinition> Preferred);
+	/** AskedAt is the server's time of the press, as the asking machine knows it. It only puts that player's own heals and reloads in order. */
+	UFUNCTION(Server, Reliable, WithValidation)
+	void ServerStartHealing(TSubclassOf<UHealingDefinition> Preferred, double AskedAt);
 
 	UFUNCTION(Server, Reliable)
 	void ServerInterruptHealing();
@@ -386,9 +452,9 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
 	float ViewHeightInterpSpeed = 16.f;
 
-	/** The mannequins; each player gets one by player number, so a match shows both. */
+	/** The body every player wears. */
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
-	TArray<TSoftObjectPtr<USkeletalMesh>> BodyMeshes;
+	TSoftObjectPtr<USkeletalMesh> BodyMesh;
 
 	/** The body's animation blueprint: every weapon's hold, and the hands changing weapon. */
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
@@ -408,6 +474,9 @@ private:
 	/** How close a pickup must be for Interact; checked on the server. */
 	UPROPERTY(EditDefaultsOnly, Category = "Items", meta = (ClampMin = "50.0", Units = "cm"))
 	float InteractRange = 160.f;
+
+	/** So much further may an item be that is asked for by name: a pile spreads. */
+	static constexpr float PickupReachBeyond = 100.f;
 
 	/** Set locally by the controlling machine; the server also learns it from saved moves and replicates it to others. */
 	UPROPERTY(Replicated)
@@ -460,6 +529,10 @@ private:
 	UPROPERTY(Replicated)
 	double HealEndTime = 0.0;
 
+	/** The request the server has answered last, granted or not (ServerStartHealing's AskedAt); only the owner is told. */
+	UPROPERTY(Replicated)
+	double HealAskedAt = 0.0;
+
 	UPROPERTY(Replicated)
 	float HealDuration = 0.f;
 
@@ -476,8 +549,12 @@ private:
 
 	/** Server: the item asked for by the use being started (null to choose). */
 	TSubclassOf<UHealingDefinition> PreferredHealingItem;
-	/** This machine's last StartHealing, in world seconds (IsHealingOrStarting). */
+	/** An owning client's last StartHealing: in world seconds, as sent to the server, and how long that item takes (IsHealingOrStarting). */
 	double LocalHealRequestTime = -100.0;
+	double LocalHealAskedAt = 0.0;
+	float LocalHealDuration = 0.f;
+	/** An owning client has called off everything it asked for up to here: the server may still tell it that such a heal began. */
+	double HealCalledOffAt = -1.0;
 
 	float HealOverTimeLeft = 0.f;
 	float HealOverTimeRate = 0.f;
@@ -498,22 +575,28 @@ private:
 	/** This life starts in the plane. The owner's machine is told; the others see it by the replicated movement mode. */
 	UPROPERTY(ReplicatedUsing = OnRep_StartsAboard)
 	bool bStartsAboard = false;
+	UPROPERTY(Replicated)
+	FIronveilBoarder Boarder;
 	/** The stage this machine last dressed the body for. */
 	EIronveilDropStage ShownDropStage = EIronveilDropStage::None;
 	UPROPERTY(Transient)
 	TObjectPtr<UIronveilDropAir> DropAir;
-	/** The move the drawn body makes in the air, how far it leans into its steering, and where it last faced. */
+	/** The move the drawn body makes in the air, and how far it leans into its steering. */
 	UPROPERTY(Transient)
 	FIronveilDropPoses DropPoses;
 	FRotator DropLean = FRotator::ZeroRotator;
-	float DropYaw = 0.f;
+	/** How it lies on the wind, while it is over the land at all, and how it comes down on it. */
+	FIronveilFalling DropFall;
+	bool bFallBegun = false;
+	FIronveilTouchdown Touchdown;
+	/** How long this machine has already held back a landing it was told of (IsStillComingDown). */
+	float LandingHeldFor = 0.f;
 	/** Seconds in this stage, and whether it began at the plane's ramp. */
 	float DropStageFor = 0.f;
 	bool bOffTheRamp = false;
-	/** Falling back over the ground against its view, chest up, rather than turned round to face the camera. */
-	bool bFlaring = false;
 	/** Local player only: the camera is on its way between the drop's views and the shoulder's. */
 	bool bDropView = false;
+	FIronveilDropView DropEye;
 	/** Local player only: seconds since the landing, and where the camera then was. */
 	float LandedFor = 0.f;
 	float LandedArm = 0.f;
@@ -522,6 +605,9 @@ private:
 	EIronveilDropStage LookStage = EIronveilDropStage::None;
 	bool bTurningLook = false;
 	float LookTarget = 0.f;
+	/** Where it turned before that, and how long ago it changed. */
+	float LastLookTarget = 0.f;
+	float LookTurnedFor = 0.f;
 	FRotator LastLook = FRotator::ZeroRotator;
 	/** Local player only: seconds the player has left the view alone, and whether it comes round after the canopy. */
 	float LookLeftFor = 0.f;
@@ -529,12 +615,27 @@ private:
 	/** Made aboard the plane. */
 	UPROPERTY(Transient)
 	TObjectPtr<UIronveilCanopyComponent> Canopy;
+	/** What it is packed in, on the body until just after the landing. */
+	UPROPERTY(Transient)
+	TObjectPtr<UIronveilPackComponent> Pack;
 	/** Local player only. */
 	FIronveilLandingSpot LandingSpot;
 
-	/** One per mannequin material, carrying the team colour. */
+	/** One for each of the body's materials that takes the team colour, and the colour they have now. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMaterials;
+
+	/** The dark patch under the feet; none on a dedicated server. */
+	UPROPERTY(Transient)
+	TObjectPtr<UContactShadeComponent> ContactShade;
+	FLinearColor UniformColor = FLinearColor::Transparent;
+
+	/** The one of BodyMaterials with the hair and the skin, whose dyed part is no team's. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> HeadMaterial;
+
+	/** The number the body's own look was picked by (FOwnLook); INDEX_NONE wears the character as designed. */
+	int32 OwnLookNumber = INDEX_NONE;
 
 	/** Local player only: which of the weapon's scope magnifications is in use. */
 	int32 ScopeZoomIndex = 0;
@@ -543,6 +644,8 @@ private:
 	float ScopeFieldOfView = 0.f;
 	/** Local player only: the cameras' height above the floor, easing toward the eyes' real height. */
 	float ViewHeight = -1.f;
+	/** Local player only: how far the picture is turned from the way the player looks, a hair or down on themselves. Their aim is not. */
+	FRotator ViewTilt = FRotator::ZeroRotator;
 	/** Local player only: the height in the world the shoulder camera takes the feet to be at (see UpdateViewRise). */
 	TOptional<float> ViewFeet;
 	/** Local player only: how far the camera has drawn back over the player's own body, 0 to 1. */

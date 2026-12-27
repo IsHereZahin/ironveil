@@ -1,0 +1,704 @@
+{
+  "units": "centimetres; x to the wearer's left, y forward, z up, floor at 0 (the space the carry spots already use)",
+  "reading": {
+    "section": "x = cx + hw*sgn(sin t)*|sin t|^(2/sq), y = cy + hd*sgn(cos t)*|cos t|^(2/sq); t = 0 is the front, 90 the wearer's left (on a limb: the outer side), 180 the back",
+    "between": "monotone cubic (Fritsch-Carlson) between stations",
+    "limb": "s runs along the limb from its joint; out = away from the body, fore = toward the front, both square to the bone",
+    "right side": "the left side with x mirrored, except where a part says side",
+    "bumps": "lift*exp(-(dt/st)^2-(dl/sl)^2) along the normal, dt in degrees, dl in cm; mirrored when mirror is true",
+    "folds": "a ridge along a line on the unrolled part, from (t0,l0) to (t1,l1), sagging by bow cm at its middle: height depth, half width w, a valley of 0.6*depth beside it on the side `valley`; it fades to nothing at both ends",
+    "colours": "linear 0..1"
+  },
+  "heights": {
+    "top_of_hair": 175.0,
+    "crown": 173.6,
+    "hairline": 168.4,
+    "brow": 164.3,
+    "eyes": 162.3,
+    "nose_base": 157.8,
+    "mouth": 155.55,
+    "chin": 151.8,
+    "neck_pit": 143.6,
+    "shoulder_point": 143.0,
+    "shoulder_joint": 140.8,
+    "armpit": 131.0,
+    "chest": 127.0,
+    "waist": 108.0,
+    "jacket_hem": 99.8,
+    "top_of_belt": 99.8,
+    "hip": 90.0,
+    "crotch": 81.2,
+    "mid_thigh": 67.0,
+    "knee": 49.5,
+    "calf": 36.5,
+    "boot_top": 30.0,
+    "ankle": 10.5,
+    "sole_top": 3.2,
+    "floor": 0.0
+  },
+  "joints": {
+    "pelvis": [0, -0.5, 96.0],
+    "spine_01": [0, 0.0, 103.0],
+    "spine_02": [0, -0.3, 114.0],
+    "spine_03": [0, -1.2, 126.0],
+    "neck": [0, -2.9, 145.0],
+    "head": [0, -0.6, 152.5],
+    "clavicle_l": [2.5, 0.2, 142.6],
+    "upperarm_l": [17.6, -2.4, 140.8],
+    "arm_out_deg": 40.0,
+    "elbow_bend_deg": 8.0,
+    "upperarm_len": 29.5,
+    "lowerarm_len": 26.0,
+    "thigh_l": [9.0, -0.6, 91.5],
+    "calf_l": [10.6, 0.5, 49.5],
+    "foot_l": [11.6, -2.0, 10.5],
+    "ball_l": [13.4, 12.0, 3.4],
+    "toe_out_deg": 9.0
+  },
+  "bare": {
+    "torso": [
+      {"at": "neck, middle", "z": 149.0, "cx": 0, "cy": -1.2, "hw": 5.7, "hd": 6.0, "sq": 2.0},
+      {"at": "neck, root", "z": 146.0, "cx": 0, "cy": -2.4, "hw": 6.6, "hd": 6.5, "sq": 2.0},
+      {"at": "trapezius", "z": 144.0, "cx": 0, "cy": -2.8, "hw": 12.6, "hd": 7.8, "sq": 2.1},
+      {"at": "shoulder point", "z": 141.6, "cx": 0, "cy": -2.6, "hw": 17.4, "hd": 9.0, "sq": 2.4},
+      {"at": "under the shoulder", "z": 138.0, "cx": 0, "cy": -2.0, "hw": 18.6, "hd": 10.2, "sq": 2.5},
+      {"at": "armpit", "z": 131.0, "cx": 0, "cy": -1.0, "hw": 17.0, "hd": 11.3, "sq": 2.6},
+      {"at": "chest", "z": 127.0, "cx": 0, "cy": -0.6, "hw": 16.3, "hd": 11.7, "sq": 2.6},
+      {"at": "lower chest", "z": 120.0, "cx": 0, "cy": -0.2, "hw": 15.4, "hd": 11.0, "sq": 2.5},
+      {"at": "ribs end", "z": 114.0, "cx": 0, "cy": 0.2, "hw": 14.4, "hd": 10.1, "sq": 2.4},
+      {"at": "waist", "z": 108.0, "cx": 0, "cy": 0.5, "hw": 13.8, "hd": 9.6, "sq": 2.3},
+      {"at": "hip bone", "z": 101.0, "cx": 0, "cy": 0.3, "hw": 15.2, "hd": 10.3, "sq": 2.3},
+      {"at": "belt line", "z": 96.0, "cx": 0, "cy": -0.2, "hw": 16.2, "hd": 11.1, "sq": 2.3},
+      {"at": "hip, widest", "z": 90.0, "cx": 0, "cy": -0.8, "hw": 17.1, "hd": 11.8, "sq": 2.3},
+      {"at": "crotch", "z": 82.5, "cx": 0, "cy": -0.8, "hw": 16.8, "hd": 11.0, "sq": 2.3}
+    ],
+    "leg": [
+      {"at": "inside the hip", "z": 93.0, "cx": 8.8, "cy": -0.7, "hw": 7.4, "hd": 9.8, "sq": 2.2},
+      {"at": "hip", "z": 88.0, "cx": 9.0, "cy": -0.8, "hw": 8.2, "hd": 10.7, "sq": 2.2},
+      {"at": "top of the thigh", "z": 80.0, "cx": 9.5, "cy": -0.5, "hw": 8.5, "hd": 9.8, "sq": 2.1},
+      {"at": "mid-thigh", "z": 67.0, "cx": 10.0, "cy": 0.2, "hw": 7.7, "hd": 8.6, "sq": 2.1},
+      {"at": "above the knee", "z": 56.0, "cx": 10.4, "cy": 0.6, "hw": 6.3, "hd": 7.0, "sq": 2.1},
+      {"at": "knee", "z": 49.5, "cx": 10.6, "cy": 0.6, "hw": 5.8, "hd": 6.4, "sq": 2.2},
+      {"at": "under the knee", "z": 44.0, "cx": 10.8, "cy": -0.2, "hw": 5.4, "hd": 6.0, "sq": 2.1},
+      {"at": "calf, fullest", "z": 36.5, "cx": 11.0, "cy": -1.3, "hw": 5.7, "hd": 6.2, "sq": 2.0},
+      {"at": "shin", "z": 24.0, "cx": 11.3, "cy": -1.8, "hw": 4.4, "hd": 4.9, "sq": 2.0},
+      {"at": "above the ankle", "z": 15.0, "cx": 11.5, "cy": -2.0, "hw": 3.5, "hd": 4.2, "sq": 2.0},
+      {"at": "ankle", "z": 10.5, "cx": 11.6, "cy": -1.8, "hw": 3.7, "hd": 4.7, "sq": 2.1}
+    ],
+    "arm": [
+      {"at": "inside the shoulder", "s": -6.0, "out": -3.8, "fore": 0.0, "hw": 1.8, "hd": 3.8, "sq": 2.1},
+      {"at": "shoulder seat", "s": -3.4, "out": -2.2, "fore": 0.0, "hw": 3.5, "hd": 5.6, "sq": 2.1},
+      {"at": "shoulder", "s": 0.0, "out": -0.8, "fore": 0.0, "hw": 4.8, "hd": 6.4, "sq": 2.1},
+      {"at": "deltoid", "s": 5.0, "out": -0.1, "fore": 0.0, "hw": 5.2, "hd": 6.1, "sq": 2.1},
+      {"at": "mid upper arm", "s": 15.0, "out": 0.0, "fore": 0.2, "hw": 4.5, "hd": 5.1, "sq": 2.1},
+      {"at": "above the elbow", "s": 24.0, "out": 0.0, "fore": 0.0, "hw": 4.0, "hd": 4.3, "sq": 2.1},
+      {"at": "elbow", "s": 29.5, "out": 0.0, "fore": -0.1, "hw": 3.9, "hd": 4.4, "sq": 2.2},
+      {"at": "forearm, fullest", "s": 35.0, "out": 0.2, "fore": 0.1, "hw": 4.2, "hd": 4.6, "sq": 2.1},
+      {"at": "mid forearm", "s": 43.0, "out": 0.1, "fore": 0.0, "hw": 3.4, "hd": 3.9, "sq": 2.1},
+      {"at": "wrist", "s": 55.5, "out": 0.0, "fore": 0.0, "hw": 2.1, "hd": 3.0, "sq": 2.2},
+      {"at": "heel of the hand", "s": 58.0, "out": -0.2, "fore": 0.2, "hw": 2.35, "hd": 4.1, "sq": 2.4},
+      {"at": "palm", "s": 61.5, "out": -0.3, "fore": 0.2, "hw": 2.05, "hd": 4.6, "sq": 2.7},
+      {"at": "knuckles", "s": 65.0, "out": -0.1, "fore": 0.1, "hw": 1.7, "hd": 4.65, "sq": 2.8},
+      {"at": "webs", "s": 67.2, "out": 0.0, "fore": 0.0, "hw": 1.25, "hd": 4.3, "sq": 2.8},
+      {"at": "closed", "s": 67.9, "out": 0.0, "fore": 0.0, "hw": 0.4, "hd": 3.8, "sq": 2.6}
+    ],
+    "foot": [
+      {"at": "above the ankle", "z": 15.0, "cx": 11.5, "cy": -2.0, "hw": 3.5, "hd": 4.2, "sq": 2.0},
+      {"at": "ankle", "z": 10.5, "cx": 11.6, "cy": -1.6, "hw": 3.6, "hd": 5.0, "sq": 2.1},
+      {"at": "instep", "z": 8.0, "cx": 11.6, "cy": 1.4, "hw": 3.8, "hd": 8.2, "sq": 2.1},
+      {"at": "vamp", "z": 6.0, "cx": 11.6, "cy": 3.6, "hw": 4.3, "hd": 10.6, "sq": 2.2},
+      {"at": "toes", "z": 4.4, "cx": 11.6, "cy": 5.0, "hw": 4.8, "hd": 12.6, "sq": 2.3},
+      {"at": "sole", "z": 3.2, "cx": 11.6, "cy": 5.2, "hw": 4.8, "hd": 13.0, "sq": 2.3},
+      {"at": "sole, middle", "z": 3.2, "cx": 11.6, "cy": 5.2, "hw": 0.01, "hd": 8.0, "sq": 2.0}
+    ],
+    "note": "the bare foot stands 3.2 cm up, inside the boot; the bare fingers are the glove's less 0.12 cm in radius"
+  },
+  "worn": {
+    "jacket": {
+      "part": "torso",
+      "stations": [
+        {"at": "under the collar", "z": 147.4, "cx": 0, "cy": -2.9, "hw": 6.6, "hd": 6.5, "sq": 2.0},
+        {"at": "neck, root", "z": 146.0, "cx": 0, "cy": -3.0, "hw": 9.4, "hd": 7.6, "sq": 2.0},
+        {"at": "trapezius", "z": 144.5, "cx": 0, "cy": -3.0, "hw": 13.8, "hd": 8.7, "sq": 2.15},
+        {"at": "shoulder point", "z": 142.0, "cx": 0, "cy": -2.7, "hw": 17.4, "hd": 9.9, "sq": 2.4},
+        {"at": "under the shoulder", "z": 138.0, "cx": 0, "cy": -2.1, "hw": 19.0, "hd": 11.2, "sq": 2.55},
+        {"at": "armpit", "z": 131.0, "cx": 0, "cy": -1.0, "hw": 18.3, "hd": 12.6, "sq": 2.65},
+        {"at": "chest", "z": 127.0, "cx": 0, "cy": -0.5, "hw": 17.9, "hd": 13.1, "sq": 2.65},
+        {"at": "lower chest", "z": 120.0, "cx": 0, "cy": 0.0, "hw": 16.9, "hd": 12.5, "sq": 2.55},
+        {"at": "ribs end", "z": 114.0, "cx": 0, "cy": 0.3, "hw": 15.8, "hd": 11.6, "sq": 2.45},
+        {"at": "blouse, fullest", "z": 109.0, "cx": 0, "cy": 0.5, "hw": 15.9, "hd": 11.8, "sq": 2.4},
+        {"at": "blouse, turned under", "z": 106.2, "cx": 0, "cy": 0.4, "hw": 15.8, "hd": 11.7, "sq": 2.35},
+        {"at": "into the band", "z": 104.8, "cx": 0, "cy": 0.4, "hw": 14.9, "hd": 10.8, "sq": 2.3},
+        {"at": "band, top", "z": 104.0, "cx": 0, "cy": 0.4, "hw": 14.7, "hd": 10.6, "sq": 2.3},
+        {"at": "band, foot", "z": 99.4, "cx": 0, "cy": 0.2, "hw": 15.6, "hd": 11.1, "sq": 2.3},
+        {"at": "tucked in behind the belt, so that nobody looks through when he leans", "z": 96.4, "cx": 0, "cy": 0.0, "hw": 16.2, "hd": 11.6, "sq": 2.3}
+      ]
+    },
+    "collar": {
+      "rings": [
+        {"at": "foot, outside", "z_front": 141.6, "z_back": 146.4, "cy": -2.7, "hw": 8.9, "hd": 8.2},
+        {"at": "middle, outside", "z_front": 144.2, "z_back": 149.5, "cy": -2.3, "hw": 8.0, "hd": 7.7},
+        {"at": "lip, outside", "z_front": 146.4, "z_back": 152.6, "cy": -1.9, "hw": 7.8, "hd": 7.7},
+        {"at": "lip, inside", "z_front": 146.2, "z_back": 152.3, "cy": -1.9, "hw": 7.1, "hd": 7.0},
+        {"at": "foot, inside", "z_front": 142.2, "z_back": 146.2, "cy": -2.2, "hw": 6.9, "hd": 6.8}
+      ],
+      "opens_over_deg": [7.0, 29.0],
+      "note": "its foot is the jacket's own ring round the neck; in front it falls from its full height to nothing between the two angles"
+    },
+    "gaiter": {
+      "part": "neck",
+      "stations": [
+        {"at": "under the rim, on the neck", "z": 146.0, "cx": 0, "cy": -1.35, "hw": 5.3, "hd": 5.4, "sq": 2.0},
+        {"at": "rim, turned in", "z": 148.7, "cx": 0, "cy": -1.15, "hw": 5.5, "hd": 5.75, "sq": 2.0},
+        {"at": "rim", "z": 149.6, "cx": 0, "cy": -1.15, "hw": 5.95, "hd": 6.25, "sq": 2.0},
+        {"at": "fold", "z": 148.0, "cx": 0, "cy": -1.2, "hw": 6.35, "hd": 6.7, "sq": 2.0},
+        {"at": "middle", "z": 145.5, "cx": 0, "cy": -1.6, "hw": 6.2, "hd": 6.6, "sq": 2.0},
+        {"at": "foot", "z": 142.0, "cx": 0, "cy": -2.2, "hw": 6.6, "hd": 6.8, "sq": 2.0}
+      ],
+      "tilt": 1.5,
+      "tilt_note": "z falls by this at the front and rises by it at the back, from nothing at the foot"
+    },
+    "armhole": {
+      "note": "the ring the sleeve is sewn in at, seen from the side: its middle and half its size (y, z), on the jacket",
+      "at": [-2.2, 136.6],
+      "half": [6.6, 6.1]
+    },
+    "seat": {
+      "part": "leg",
+      "note": "the hips of the trousers; between the two heights the outline goes over into the two legs",
+      "out_of_the_legs": [77.0, 92.0], "behind_by": 85.0,
+      "stations": [
+        {"at": "waistband", "z": 99.2, "cx": 0, "cy": 0.2, "hw": 15.3, "hd": 10.8, "sq": 2.3},
+        {"at": "belt line", "z": 96.0, "cx": 0, "cy": -0.1, "hw": 16.7, "hd": 11.9, "sq": 2.3},
+        {"at": "hip", "z": 91.0, "cx": 0, "cy": -0.9, "hw": 17.9, "hd": 12.9, "sq": 2.3},
+        {"at": "seat", "z": 86.0, "cx": 0, "cy": -1.3, "hw": 18.3, "hd": 13.1, "sq": 2.3},
+        {"at": "under the fork", "z": 76.0, "cx": 0, "cy": -1.0, "hw": 18.4, "hd": 12.4, "sq": 2.3}
+      ]
+    },
+    "trouser": {
+      "part": "leg",
+      "joined_from": 73.0,
+      "spread_deg": 36.0,
+      "stations": [
+        {"at": "inside the hips", "z": 99.2, "cx": 8.8, "cy": -0.5, "hw": 8.4, "hd": 10.6, "sq": 2.2},
+        {"at": "hip", "z": 88.0, "cx": 9.2, "cy": -0.9, "hw": 9.0, "hd": 12.2, "sq": 2.2},
+        {"at": "top of the thigh", "z": 81.0, "cx": 9.3, "cy": -0.6, "hw": 9.3, "hd": 11.8, "sq": 2.2},
+        {"at": "upper thigh", "z": 74.0, "cx": 9.6, "cy": 0.0, "hw": 9.1, "hd": 11.0, "sq": 2.2},
+        {"at": "mid-thigh", "z": 67.0, "cx": 10.0, "cy": 0.4, "hw": 8.4, "hd": 10.1, "sq": 2.2},
+        {"at": "above the knee", "z": 57.0, "cx": 10.4, "cy": 0.8, "hw": 7.4, "hd": 8.6, "sq": 2.2},
+        {"at": "knee", "z": 49.5, "cx": 10.7, "cy": 0.8, "hw": 6.8, "hd": 7.8, "sq": 2.25},
+        {"at": "under the knee", "z": 43.0, "cx": 10.9, "cy": -0.1, "hw": 6.4, "hd": 7.3, "sq": 2.2},
+        {"at": "calf", "z": 37.0, "cx": 11.1, "cy": -1.1, "hw": 6.6, "hd": 7.5, "sq": 2.15},
+        {"at": "blouse over the boot", "z": 32.6, "cx": 11.3, "cy": -1.6, "hw": 6.9, "hd": 7.6, "sq": 2.1},
+        {"at": "turned under", "z": 30.9, "cx": 11.4, "cy": -1.6, "hw": 6.7, "hd": 7.4, "sq": 2.1},
+        {"at": "sewn to the boot's rim", "z": 30.0, "cx": 11.4, "cy": -1.7, "hw": 5.9, "hd": 6.6, "sq": 2.1}
+      ]
+    },
+    "boot": {
+      "part": "boot",
+      "stations": [
+        {"at": "top", "z": 30.0, "cx": 11.4, "cy": -1.7, "hw": 5.9, "hd": 6.6, "sq": 2.1},
+        {"at": "collar, foot", "z": 27.4, "cx": 11.4, "cy": -1.7, "hw": 5.9, "hd": 6.6, "sq": 2.1},
+        {"at": "shaft", "z": 23.0, "cx": 11.4, "cy": -1.8, "hw": 5.1, "hd": 5.85, "sq": 2.1},
+        {"at": "shaft, narrowest", "z": 16.5, "cx": 11.5, "cy": -1.75, "hw": 3.95, "hd": 4.95, "sq": 2.15},
+        {"at": "ankle", "z": 13.2, "cx": 11.6, "cy": -1.15, "hw": 4.1, "hd": 6.15, "sq": 2.2},
+        {"at": "instep", "z": 10.4, "cx": 11.6, "cy": 0.7, "hw": 4.6, "hd": 8.75, "sq": 2.25},
+        {"at": "vamp", "z": 8.2, "cx": 11.6, "cy": 3.0, "hw": 5.0, "hd": 11.3, "sq": 2.3},
+        {"at": "toe box", "z": 6.6, "cx": 11.6, "cy": 4.7, "hw": 5.25, "hd": 13.0, "sq": 2.4},
+        {"at": "toe", "z": 4.8, "cx": 11.6, "cy": 5.35, "hw": 5.4, "hd": 13.6, "sq": 2.5},
+        {"at": "over the sole", "z": 2.9, "cx": 11.6, "cy": 5.5, "hw": 5.45, "hd": 13.7, "sq": 2.5}
+      ],
+      "plan": {
+        "note": "half width of every ring is multiplied by this along the foot, y from the ankle's axis",
+        "y": [-9, -5, 0, 5, 11, 16, 20.6],
+        "by": [0.8, 0.86, 0.86, 0.92, 1.03, 1.02, 0.92]
+      }
+    },
+    "sole": {
+      "part": "sole",
+      "stations": [
+        {"at": "upper rim", "z": 3.1, "cx": 11.6, "cy": 5.5, "hw": 5.55, "hd": 14.0, "sq": 2.5},
+        {"at": "side", "z": 2.6, "cx": 11.6, "cy": 5.5, "hw": 5.8, "hd": 14.25, "sq": 2.5},
+        {"at": "foot", "z": 0.5, "cx": 11.6, "cy": 5.5, "hw": 5.7, "hd": 14.05, "sq": 2.5},
+        {"at": "tread", "z": 0.0, "cx": 11.6, "cy": 5.5, "hw": 5.4, "hd": 13.75, "sq": 2.5},
+        {"at": "tread, middle", "z": 0.0, "cx": 11.6, "cy": 5.5, "hw": 0.01, "hd": 9.0, "sq": 2.0}
+      ],
+      "toe_spring": 0.9,
+      "heel_height": 3.2,
+      "ball_height": 2.6
+    },
+    "sleeve": {
+      "part": "arm",
+      "cap_note": "from the armhole a cap runs into this loft, so far along the arm: over the shoulder, at its sides, under the arm; how much it follows the arm's direction from the start",
+      "cap_over": 9.0, "cap_side": 7.0, "cap_under": 13.0, "cap_follows_the_arm": 0.72, "cap_follows_the_arm_above": 0.0,
+      "stations": [
+        {"at": "shoulder", "s": 0.0, "out": -0.6, "fore": 0.0, "hw": 5.3, "hd": 7.3, "sq": 2.1},
+        {"at": "deltoid", "s": 5.0, "out": -0.3, "fore": 0.0, "hw": 5.7, "hd": 6.8, "sq": 2.1},
+        {"at": "mid upper arm", "s": 12.0, "out": -0.1, "fore": 0.1, "hw": 5.6, "hd": 6.3, "sq": 2.1},
+        {"at": "yoke ends", "s": 17.5, "out": 0.0, "fore": 0.0, "hw": 5.4, "hd": 6.0, "sq": 2.15},
+        {"at": "above the elbow", "s": 24.0, "out": 0.0, "fore": -0.1, "hw": 5.1, "hd": 5.7, "sq": 2.15},
+        {"at": "elbow", "s": 29.5, "out": 0.0, "fore": -0.3, "hw": 5.0, "hd": 5.6, "sq": 2.2},
+        {"at": "forearm", "s": 36.0, "out": 0.1, "fore": 0.0, "hw": 5.1, "hd": 5.6, "sq": 2.15},
+        {"at": "lower forearm", "s": 44.0, "out": 0.1, "fore": 0.0, "hw": 4.5, "hd": 5.0, "sq": 2.15},
+        {"at": "blouse at the band", "s": 48.0, "out": 0.0, "fore": 0.0, "hw": 4.5, "hd": 5.0, "sq": 2.1},
+        {"at": "turned under", "s": 49.0, "out": 0.0, "fore": 0.0, "hw": 4.25, "hd": 4.8, "sq": 2.1},
+        {"at": "sewn to the band", "s": 49.3, "out": 0.0, "fore": 0.0, "hw": 3.35, "hd": 4.1, "sq": 2.1}
+      ]
+    },
+    "wristband": {
+      "part": "arm",
+      "note": "the knitted end of the sleeve, turned in: its edge is 0.4 cm thick, its dark inner face runs down on to the glove 3 cm inside",
+      "stations": [
+        {"at": "under the blouse", "s": 48.2, "out": 0.0, "fore": 0.0, "hw": 3.35, "hd": 4.1, "sq": 2.1},
+        {"at": "middle", "s": 50.4, "out": 0.0, "fore": 0.0, "hw": 3.3, "hd": 4.05, "sq": 2.1},
+        {"at": "edge, outside", "s": 52.55, "out": 0.0, "fore": 0.0, "hw": 2.95, "hd": 3.72, "sq": 2.1},
+        {"at": "edge", "s": 52.85, "out": 0.0, "fore": 0.0, "hw": 2.8, "hd": 3.58, "sq": 2.1},
+        {"at": "edge, inside", "s": 52.55, "out": 0.0, "fore": 0.0, "hw": 2.68, "hd": 3.46, "sq": 2.1},
+        {"at": "inner face ends", "s": 49.5, "out": 0.0, "fore": 0.0, "hw": 2.55, "hd": 3.25, "sq": 2.1}
+      ]
+    },
+    "glove_cuff": {
+      "part": "arm",
+      "note": "one closed tube from 6 cm up inside the sleeve to the knuckles; the fingers grow out of its end",
+      "stations": [
+        {"at": "inside the sleeve", "s": 46.4, "out": 0.0, "fore": 0.0, "hw": 2.7, "hd": 3.4, "sq": 2.1},
+        {"at": "under the band", "s": 50.5, "out": 0.0, "fore": 0.0, "hw": 2.6, "hd": 3.35, "sq": 2.1},
+        {"at": "strap", "s": 53.6, "out": 0.0, "fore": 0.0, "hw": 2.25, "hd": 3.2, "sq": 2.15},
+        {"at": "wrist", "s": 55.5, "out": 0.0, "fore": 0.0, "hw": 2.05, "hd": 3.15, "sq": 2.25},
+        {"at": "heel of the hand", "s": 57.5, "out": -0.15, "fore": 0.25, "hw": 1.95, "hd": 3.65, "sq": 2.4},
+        {"at": "palm", "s": 60.0, "out": -0.2, "fore": 0.25, "hw": 1.75, "hd": 4.1, "sq": 2.4},
+        {"at": "fingers part", "s": 62.5, "out": -0.15, "fore": 0.12, "hw": 1.45, "hd": 4.15, "sq": 2.4},
+        {"at": "knuckles", "s": 64.1, "out": -0.05, "fore": 0.05, "hw": 1.2, "hd": 4.05, "sq": 2.4},
+        {"at": "webs", "s": 64.9, "out": -0.05, "fore": 0.0, "hw": 0.95, "hd": 3.8, "sq": 2.4},
+        {"at": "closing", "s": 65.3, "out": -0.05, "fore": 0.0, "hw": 0.5, "hd": 3.4, "sq": 2.4},
+        {"at": "closed", "s": 65.45, "out": -0.05, "fore": 0.0, "hw": 0.05, "hd": 2.6, "sq": 2.4}
+      ]
+    },
+    "belt": {
+      "part": "pelvis",
+      "stations": [{"at": "top", "z": 99.8, "cx": 0, "cy": 0.1, "hw": 16.4, "hd": 11.8, "sq": 2.3}, {"at": "foot", "z": 95.2, "cx": 0, "cy": -0.2, "hw": 17.2, "hd": 12.4, "sq": 2.3}],
+      "thick": 0.5
+    }
+  },
+  "hand": {
+    "note": "glove from outside; along = cm from the wrist, fore = toward the thumb side, palm = toward the palm; curls in degrees at the three joints for the hand as it is modelled and round a rifle grip",
+    "length": 18.6,
+    "palm_length": 9.4,
+    "breadth": 8.3,
+    "palm_thick": 3.6,
+    "ball_of_the_thumb": {"at": [3.2, 2.0], "size": [2.0, 1.6], "lift": 0.75},
+    "ball_of_the_little_finger": {"at": [3.5, -2.4], "size": [2.4, 1.4], "lift": 0.35},
+    "knuckle_lift": 0.3,
+    "fingers": [
+      {"name": "index", "root": [9.1, 3.05, 0.0], "bones": [4.3, 2.55, 2.1], "radius": [1.06, 1.0, 0.93, 0.84], "spread": 3, "relaxed": [16, 30, 16], "grip": [42, 58, 30], "trigger": [16, 44, 28]},
+      {"name": "middle", "root": [9.4, 1.0, 0.0], "bones": [4.7, 2.9, 2.2], "radius": [1.08, 1.02, 0.95, 0.86], "spread": 0, "relaxed": [24, 38, 18], "grip": [68, 80, 38]},
+      {"name": "ring", "root": [9.0, -1.02, 0.0], "bones": [4.3, 2.7, 2.15], "radius": [1.05, 0.99, 0.92, 0.83], "spread": -2, "relaxed": [28, 40, 20], "grip": [71, 68, 43]},
+      {"name": "little", "root": [8.3, -2.92, 0.05], "bones": [3.4, 2.0, 1.85], "radius": [0.96, 0.9, 0.84, 0.76], "spread": -5, "relaxed": [31, 40, 20], "grip": [64, 49, 37]},
+      {"name": "thumb", "root": [2.3, 2.5, 0.9], "bones": [4.1, 3.0, 2.35], "radius": [1.5, 1.2, 1.1, 0.95], "out": 38, "to_palm": 36, "relaxed": [0, 12, 14], "grip": [-12, 39, 25]}
+    ],
+    "seat": {
+      "note": "how the bones lie in our hands, so that the clips' hold closes our own fingers round the game's grips: the hand's bone from the wrist (along, fore, palm in cm), and what every bone is turned by, degrees about the standing body's x, y and z",
+      "l": {"at": [1.42, 2.19, -0.76], "turn": {
+        "hand": [17.4, -2.9, 11.0],
+        "index_metacarpal": [-7.6, -10.9, 7.2], "index_01": [10.5, -7.0, -22.9], "index_02": [4.6, -26.0, 0.8], "index_03": [7.4, -25.9, 0.2],
+        "middle_metacarpal": [-2.4, -6.4, 0.2], "middle_01": [6.5, -3.6, -36.8], "middle_02": [20.5, -26.2, 3.8], "middle_03": [20.6, -19.0, -10.9],
+        "ring_metacarpal": [-2.9, -2.1, 0.7], "ring_01": [7.6, -7.2, -27.5], "ring_02": [18.8, -20.0, -3.2], "ring_03": [16.6, -19.7, -15.0],
+        "pinky_metacarpal": [-2.0, -3.0, 0.3], "pinky_01": [8.6, -10.6, 7.3], "pinky_02": [10.5, -7.8, -8.3], "pinky_03": [16.0, -20.8, -19.9],
+        "thumb_01": [15.0, -5.1, 6.5], "thumb_02": [14.8, -5.3, 4.8], "thumb_03": [45.2, -0.7, 21.2]}},
+      "r": {"at": [2.16, -1.26, 0.49], "turn": {
+        "hand": [7.4, -3.6, 3.8],
+        "index_metacarpal": [-8.7, 7.3, -9.9], "index_01": [0.5, -9.0, 11.4], "index_02": [2.8, -12.5, 0.9], "index_03": [9.1, 2.7, 3.0],
+        "middle_metacarpal": [-3.7, 5.5, -1.7], "middle_01": [3.4, 4.4, 26.4], "middle_02": [26.0, 14.2, 2.3], "middle_03": [30.9, -16.5, 8.5],
+        "ring_metacarpal": [-3.2, 1.1, -1.4], "ring_01": [2.1, 9.8, 32.7], "ring_02": [35.2, 11.4, -1.0], "ring_03": [36.1, -8.1, 10.7],
+        "pinky_metacarpal": [-2.6, 2.3, -1.0], "pinky_01": [-4.2, 8.1, 18.6], "pinky_02": [0.2, 9.3, 25.8], "pinky_03": [41.9, 12.0, 2.7],
+        "thumb_01": [-11.2, -22.9, 57.7], "thumb_02": [13.3, 0.0, -0.7], "thumb_03": [43.9, -5.4, -14.1]}}
+    }
+  },
+  "bumps": [
+    {"part": "jacket", "name": "chest", "t": 36, "l": 128.5, "st": 26, "sl": 6.0, "lift": 0.55, "mirror": true},
+    {"part": "jacket", "name": "breastbone", "t": 0, "l": 126, "st": 9, "sl": 8, "lift": -0.35, "mirror": false},
+    {"part": "jacket", "name": "shoulder blade", "t": 146, "l": 129, "st": 22, "sl": 8.0, "lift": 0.75, "mirror": true},
+    {"part": "jacket", "name": "spine", "t": 180, "l": 120, "st": 11, "sl": 15, "lift": -0.75, "mirror": false},
+    {"part": "jacket", "name": "waist, side", "t": 90, "l": 113, "st": 28, "sl": 7.0, "lift": -0.35, "mirror": true},
+    {"part": "seat", "name": "seat, hanging loose", "t": 180, "l": 85, "st": 75, "sl": 8.0, "lift": 0.45, "mirror": false},
+    {"part": "seat", "name": "belly", "t": 0, "l": 92, "st": 40, "sl": 5.0, "lift": -0.2, "mirror": false},
+    {"part": "trouser", "name": "thigh, front", "t": 10, "l": 71, "st": 45, "sl": 11, "lift": 0.45, "mirror": false},
+    {"part": "trouser", "name": "back of the thigh, hanging loose", "t": 185, "l": 74, "st": 60, "sl": 7.0, "lift": 0.7, "mirror": false},
+    {"part": "trouser", "name": "behind the knee", "t": 180, "l": 49, "st": 40, "sl": 5.0, "lift": -0.6, "mirror": false},
+    {"part": "trouser", "name": "calf", "t": 185, "l": 38.5, "st": 50, "sl": 6.0, "lift": 0.45, "mirror": false},
+    {"part": "sleeve", "name": "elbow", "t": 180, "l": 30.5, "st": 38, "sl": 3.4, "lift": 0.5, "mirror": false},
+    {"part": "sleeve", "name": "deltoid", "t": 90, "l": 5.0, "st": 60, "sl": 5.0, "lift": 0.45, "mirror": false}
+  ],
+  "folds": [
+    {"part": "jacket", "t0": 66, "l0": 131, "t1": 26, "l1": 119, "bow": 1.0, "w": 1.0, "depth": 0.55, "valley": 1, "side": "both"},
+    {"part": "jacket", "t0": 72, "l0": 126, "t1": 34, "l1": 111, "bow": 1.5, "w": 1.1, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "jacket", "t0": 58, "l0": 134, "t1": 30, "l1": 128, "bow": 0.6, "w": 0.7, "depth": 0.3, "valley": 1, "side": "left"},
+    {"part": "jacket", "t0": 14, "l0": 108.5, "t1": 62, "l1": 106.0, "bow": -0.8, "w": 0.9, "depth": 0.55, "valley": -1, "side": "both"},
+    {"part": "jacket", "t0": 40, "l0": 104.8, "t1": 96, "l1": 105.6, "bow": -0.6, "w": 0.9, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "jacket", "t0": 20, "l0": 113.5, "t1": 48, "l1": 109.5, "bow": -0.6, "w": 0.8, "depth": 0.34, "valley": 1, "side": "right"},
+    {"part": "jacket", "t0": 76, "l0": 113, "t1": 108, "l1": 106.5, "bow": 0.8, "w": 0.9, "depth": 0.45, "valley": 1, "side": "both"},
+    {"part": "jacket", "t0": 112, "l0": 129, "t1": 152, "l1": 113, "bow": 1.4, "w": 1.1, "depth": 0.6, "valley": 1, "side": "both"},
+    {"part": "jacket", "t0": 118, "l0": 121, "t1": 160, "l1": 107.5, "bow": 1.2, "w": 1.1, "depth": 0.55, "valley": 1, "side": "both"},
+    {"part": "jacket", "t0": 126, "l0": 107.5, "t1": 172, "l1": 105.2, "bow": -0.8, "w": 0.9, "depth": 0.55, "valley": 1, "side": "both"},
+    {"part": "jacket", "t0": 104, "l0": 114, "t1": 134, "l1": 104.6, "bow": 0.8, "w": 0.9, "depth": 0.42, "valley": 1, "side": "left"},
+    {"part": "jacket", "t0": 150, "l0": 118.5, "t1": 170, "l1": 112.5, "bow": 0.5, "w": 0.8, "depth": 0.36, "valley": 1, "side": "right"},
+    {"part": "sleeve", "t0": 285, "l0": 3, "t1": 380, "l1": 13, "bow": 1.0, "w": 0.9, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": 262, "l0": 7, "t1": 345, "l1": 19, "bow": 1.0, "w": 0.9, "depth": 0.45, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": 235, "l0": 3, "t1": 170, "l1": 12, "bow": 1.0, "w": 0.9, "depth": 0.4, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": -78, "l0": 24.5, "t1": 62, "l1": 23.0, "bow": 1.2, "w": 0.8, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": -72, "l0": 27.6, "t1": 70, "l1": 27.0, "bow": 0.6, "w": 0.8, "depth": 0.7, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": -70, "l0": 30.9, "t1": 72, "l1": 31.4, "bow": -0.5, "w": 0.8, "depth": 0.7, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": -66, "l0": 34.2, "t1": 74, "l1": 36.4, "bow": -1.0, "w": 0.8, "depth": 0.45, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": -40, "l0": 39.0, "t1": 120, "l1": 43.0, "bow": 0.8, "w": 0.9, "depth": 0.38, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": 150, "l0": 40.0, "t1": 300, "l1": 44.5, "bow": 0.8, "w": 0.9, "depth": 0.34, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": -60, "l0": 47.4, "t1": 160, "l1": 46.4, "bow": 0.5, "w": 0.7, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": 120, "l0": 48.2, "t1": 330, "l1": 47.2, "bow": -0.5, "w": 0.7, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "sleeve", "t0": 20, "l0": 49.8, "t1": 210, "l1": 49.4, "bow": 0.3, "w": 0.6, "depth": 0.4, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 288, "l0": 83, "t1": 352, "l1": 76.5, "bow": 0.8, "w": 1.0, "depth": 0.55, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 282, "l0": 79, "t1": 350, "l1": 69.5, "bow": 1.0, "w": 1.0, "depth": 0.55, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 278, "l0": 74, "t1": 338, "l1": 62.5, "bow": 1.0, "w": 1.0, "depth": 0.45, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 246, "l0": 80.5, "t1": 128, "l1": 77.0, "bow": 1.0, "w": 1.1, "depth": 0.6, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 250, "l0": 77.5, "t1": 122, "l1": 70.5, "bow": 1.1, "w": 1.1, "depth": 0.6, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 254, "l0": 74.0, "t1": 132, "l1": 63.5, "bow": 1.0, "w": 1.0, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 60, "l0": 88, "t1": 14, "l1": 81.5, "bow": 0.6, "w": 0.9, "depth": 0.4, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 122, "l0": 53.0, "t1": 236, "l1": 57.0, "bow": 0.9, "w": 0.9, "depth": 0.65, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 104, "l0": 50.0, "t1": 256, "l1": 51.6, "bow": 0.6, "w": 0.9, "depth": 0.95, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 112, "l0": 47.4, "t1": 246, "l1": 45.0, "bow": -0.6, "w": 0.9, "depth": 0.8, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 140, "l0": 43.0, "t1": 262, "l1": 47.0, "bow": -0.8, "w": 0.8, "depth": 0.32, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 96, "l0": 44.5, "t1": 176, "l1": 40.0, "bow": -0.6, "w": 0.9, "depth": 0.36, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 300, "l0": 60.5, "t1": 350, "l1": 57.6, "bow": 0.4, "w": 0.8, "depth": 0.35, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 60, "l0": 60, "t1": 22, "l1": 57.8, "bow": 0.4, "w": 0.8, "depth": 0.3, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": -52, "l0": 43.0, "t1": 40, "l1": 41.2, "bow": -0.8, "w": 0.9, "depth": 0.42, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": -120, "l0": 40.0, "t1": 30, "l1": 36.4, "bow": -0.8, "w": 0.9, "depth": 0.6, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 40, "l0": 37.2, "t1": 200, "l1": 34.6, "bow": 0.8, "w": 0.9, "depth": 0.62, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": 170, "l0": 35.4, "t1": 330, "l1": 33.6, "bow": 0.6, "w": 0.8, "depth": 0.5, "valley": 1, "side": "both"},
+    {"part": "trouser", "t0": -60, "l0": 33.8, "t1": 80, "l1": 34.4, "bow": 0.4, "w": 0.7, "depth": 0.36, "valley": 1, "side": "both"},
+    {"part": "boot", "t0": -62, "l0": 9.6, "t1": 62, "l1": 9.2, "bow": 0.5, "w": 0.55, "depth": 0.28, "valley": 1, "side": "both"},
+    {"part": "boot", "t0": -70, "l0": 11.4, "t1": 58, "l1": 11.8, "bow": 0.4, "w": 0.6, "depth": 0.3, "valley": 1, "side": "both"},
+    {"part": "boot", "t0": -80, "l0": 14.6, "t1": 74, "l1": 15.0, "bow": 0.4, "w": 0.7, "depth": 0.32, "valley": 1, "side": "both"},
+    {"part": "boot", "t0": 96, "l0": 17.0, "t1": 250, "l1": 18.4, "bow": 0.4, "w": 0.8, "depth": 0.3, "valley": 1, "side": "both"},
+    {"part": "seat", "t0": 20, "l0": 90, "t1": 60, "l1": 85.5, "bow": 0.5, "w": 0.8, "depth": 0.35, "valley": 1, "side": "both"},
+    {"part": "seat", "t0": 120, "l0": 91, "t1": 168, "l1": 84.5, "bow": 0.8, "w": 0.9, "depth": 0.4, "valley": 1, "side": "both"}
+  ],
+  "harness": {
+    "note": "webbing sewn to one octagon at the breastbone and one between the shoulder blades: over the shoulders and round the ribs; positions on the jacket in |x| and z",
+    "width": 4.2,
+    "round_share": 0.86,
+    "thick": 0.45,
+    "over": "jacket",
+    "front": {"over_x": [0.0, 5.0, 8.4, 8.9], "over_z": [127.6, 134.6, 141.5, 147.0], "round_x": [0.0, 10.0, 16.0, 19.0], "round_z": [127.0, 125.0, 122.8, 122.0]},
+    "back": {"over_x": [0.0, 4.8, 8.4, 8.9], "over_z": [126.4, 134.0, 141.5, 147.0], "round_x": [0.0, 10.0, 16.0, 19.0], "round_z": [126.0, 123.6, 122.3, 122.0]},
+    "plate": {"at": [0, 126.8], "half": 4.7, "cut": 2.75, "thick": 1.1, "eye_half": 2.1, "eye_cut": 1.23, "on": "back"},
+    "buckle": {"at": [0, 127.6], "half": [3.1, 2.7], "cut": 1.55, "thick": 0.9, "on": "front"},
+    "adjusters": {"note": "a steel ladder on each front shoulder strap", "x": 6.5, "z": 136.6, "turn": 34}
+  },
+  "yoke": {
+    "note": "the team colour: one piece over both shoulders and down both sleeves",
+    "lift": 0.35,
+    "front": [[0, 133.4], [8, 133.0], [14, 131.0], [24, 127.0]],
+    "back": [[0, 134.6], [6, 133.6], [13, 130.4], [24, 126.0]],
+    "sleeve_end": 17.5,
+    "piping": 0.55
+  },
+  "colours": {
+    "yoke_self": {"linear": [0.061, 0.175, 0.136], "srgb": [70, 116, 103]},
+    "yoke_friend": {"linear": [0.038, 0.113, 0.274], "srgb": [55, 94, 143]},
+    "yoke_foe": {"linear": [0.274, 0.025, 0.023], "srgb": [143, 43, 42]},
+    "canvas": {"linear": [0.212, 0.194, 0.151], "srgb": [126, 121, 108]},
+    "ink": {"linear": [0.066, 0.074, 0.080], "srgb": [74, 78, 81]},
+    "graphite": {"linear": [0.014, 0.013, 0.015], "srgb": [37, 36, 38]},
+    "leather": {"linear": [0.205, 0.119, 0.048], "srgb": [124, 97, 64]},
+    "glove": {"linear": [0.106, 0.080, 0.051], "srgb": [92, 81, 66]},
+    "boot": {"linear": [0.054, 0.031, 0.019], "srgb": [66, 49, 37]},
+    "gum": {"linear": [0.251, 0.212, 0.145], "srgb": [136, 126, 106]},
+    "steel": {"linear": [0.190, 0.194, 0.198], "srgb": [120, 121, 122]},
+    "rope": {"linear": [0.262, 0.195, 0.104], "srgb": [139, 121, 91]},
+    "cord": {"linear": [0.421, 0.369, 0.251], "srgb": [172, 162, 136]},
+    "skin": {"linear": [0.445, 0.22, 0.127], "srgb": [178, 129, 100]},
+    "hair": {"linear": [0.02, 0.011, 0.008], "srgb": [38, 28, 22]},
+    "eye": {"linear": [0.076, 0.078, 0.045], "srgb": [79, 80, 62]}
+  },
+  "head": {
+    "reading": "x = hw*sgn(sin t)*|sin t|^(2/sq); y runs from y_widest to y_front or y_back by |cos t|^(2/sq) with that half's own squareness",
+    "stations": [
+      {"at": "crown", "z": 173.6, "y_back": -1.1, "y_front": -0.9, "y_widest": -1.0, "hw": 0.1, "sq_front": 2.0, "sq_back": 2.0},
+      {"at": "top", "z": 173.3, "y_back": -3.7, "y_front": 2.2, "y_widest": -1.0, "hw": 3.1, "sq_front": 2.0, "sq_back": 2.0},
+      {"at": "top, turning", "z": 172.1, "y_back": -5.9, "y_front": 5.4, "y_widest": -1.0, "hw": 5.2, "sq_front": 2.1, "sq_back": 2.0},
+      {"at": "forehead turns", "z": 170.7, "y_back": -7.4, "y_front": 7.5, "y_widest": -1.1, "hw": 6.4, "sq_front": 2.2, "sq_back": 2.05},
+      {"at": "hairline", "z": 169.2, "y_back": -8.3, "y_front": 8.8, "y_widest": -1.1, "hw": 7.05, "sq_front": 2.3, "sq_back": 2.1},
+      {"at": "forehead", "z": 166.8, "y_back": -9.1, "y_front": 9.85, "y_widest": -1.0, "hw": 7.5, "sq_front": 2.45, "sq_back": 2.15},
+      {"at": "over the brow", "z": 165.1, "y_back": -9.3, "y_front": 10.2, "y_widest": -0.6, "hw": 7.55, "sq_front": 2.5, "sq_back": 2.15},
+      {"at": "brow", "z": 164.1, "y_back": -9.3, "y_front": 10.3, "y_widest": -0.2, "hw": 7.45, "sq_front": 2.5, "sq_back": 2.15},
+      {"at": "eyes", "z": 162.3, "y_back": -9.1, "y_front": 9.75, "y_widest": 0.3, "hw": 7.2, "sq_front": 2.45, "sq_back": 2.1},
+      {"at": "cheekbone", "z": 160.2, "y_back": -8.6, "y_front": 9.6, "y_widest": 0.6, "hw": 7.0, "sq_front": 2.3, "sq_back": 2.1},
+      {"at": "nose base", "z": 157.8, "y_back": -7.8, "y_front": 9.65, "y_widest": 0.8, "hw": 6.45, "sq_front": 2.1, "sq_back": 2.05},
+      {"at": "mouth", "z": 155.6, "y_back": -7.2, "y_front": 9.85, "y_widest": 0.8, "hw": 5.7, "sq_front": 1.98, "sq_back": 2.0},
+      {"at": "jaw corner", "z": 154.2, "y_back": -6.8, "y_front": 9.55, "y_widest": 0.7, "hw": 5.4, "sq_front": 1.92, "sq_back": 2.0},
+      {"at": "chin", "z": 152.8, "y_back": -6.6, "y_front": 9.7, "y_widest": 0.7, "hw": 5.15, "sq_front": 1.85, "sq_back": 2.0},
+      {"at": "under the chin", "z": 150.5, "y_back": -6.5, "y_front": 9.3, "y_widest": 0.7, "hw": 5.1, "sq_front": 1.8, "sq_back": 2.0}
+    ],
+    "neck": [
+      {"at": "in the skull", "z": 161.0, "y_back": -8.8, "y_front": 4.6, "y_widest": -1.2, "hw": 5.7, "sq_front": 2.0, "sq_back": 2.05},
+      {"at": "under the skull", "z": 157.8, "y_back": -7.75, "y_front": 4.5, "y_widest": -1.4, "hw": 5.35, "sq_front": 2.0, "sq_back": 2.05},
+      {"at": "nape", "z": 155.0, "y_back": -6.95, "y_front": 4.5, "y_widest": -1.4, "hw": 5.05, "sq_front": 2.0, "sq_back": 2.0},
+      {"at": "under the jaw", "z": 152.0, "y_back": -6.55, "y_front": 4.7, "y_widest": -1.3, "hw": 5.0, "sq_front": 2.0, "sq_back": 2.0},
+      {"at": "throat", "z": 149.0, "y_back": -6.65, "y_front": 4.5, "y_widest": -1.2, "hw": 5.25, "sq_front": 2.0, "sq_back": 2.0},
+      {"at": "neck", "z": 146.5, "y_back": -7.1, "y_front": 4.1, "y_widest": -1.4, "hw": 5.65, "sq_front": 2.0, "sq_back": 2.0},
+      {"at": "neck, inside the collar", "z": 142.5, "y_back": -8.6, "y_front": 3.4, "y_widest": -2.4, "hw": 6.1, "sq_front": 2.0, "sq_back": 2.0}
+    ],
+    "jaw": {
+      "note": "the jaw's lower edge round the head: over it the face, under it the neck. The corner sits two centimetres under the ear's lobe, from there the branch goes up; `soft` is how far over the edge the turn begins, `under` how far below it the neck is reached",
+      "t": [0, 15, 35, 60, 80, 92, 100, 108, 118, 135, 180],
+      "z": [151.95, 152.0, 152.45, 153.75, 154.9, 155.55, 156.7, 158.9, 160.2, 159.6, 158.4],
+      "soft": [0.7, 0.7, 0.7, 0.75, 0.8, 0.8, 0.9, 1.2, 1.8, 2.8, 3.0],
+      "under": [2.7, 2.7, 2.6, 2.3, 1.9, 1.5, 1.4, 1.6, 2.2, 2.8, 3.0]
+    },
+    "nose": {
+      "note": "added along y; half width is where the push has fallen to 0.37",
+      "z": [164.6, 163.4, 162.2, 160.9, 159.8, 159.0, 158.4, 157.9, 157.45, 157.0, 156.5],
+      "push": [0.0, 0.27, 0.65, 1.28, 1.80, 2.02, 2.06, 1.80, 1.05, 0.38, 0.0],
+      "half_width": [1.0, 0.78, 0.70, 0.76, 0.90, 1.0, 1.02, 0.98, 0.9, 0.85, 0.8]
+    },
+    "strokes": [
+      {"name": "eye socket", "x": 3.05, "z": 162.75, "sx": 1.55, "sz": 0.95, "push": -0.95, "lean": 0},
+      {"name": "inner corner", "x": 1.6, "z": 162.6, "sx": 0.62, "sz": 0.85, "push": -0.55, "lean": 0},
+      {"name": "eyeball under the lids", "x": 3.15, "z": 162.25, "sx": 1.15, "sz": 0.66, "push": 0.66, "lean": 0},
+      {"name": "brow ridge", "x": 2.9, "z": 164.45, "sx": 1.9, "sz": 0.6, "push": 0.42, "lean": 6},
+      {"name": "between the brows", "x": 0.0, "z": 164.6, "sx": 0.9, "sz": 0.7, "push": 0.18, "lean": 0},
+      {"name": "upper lid fold", "x": 3.3, "z": 163.25, "sx": 1.3, "sz": 0.24, "push": 0.26, "lean": 0},
+      {"name": "tip of the nose", "x": 0.0, "z": 158.65, "sx": 0.75, "sz": 0.70, "push": 0.20, "lean": 0},
+      {"name": "nostril wing", "x": 1.36, "z": 158.0, "sx": 0.44, "sz": 0.52, "push": 0.92, "lean": 0},
+      {"name": "beside the wing", "x": 2.0, "z": 158.25, "sx": 0.3, "sz": 0.6, "push": -0.16, "lean": 0},
+      {"name": "lip groove", "x": 0.0, "z": 156.75, "sx": 0.24, "sz": 0.42, "push": -0.10, "lean": 0},
+      {"name": "upper lip", "x": 0.0, "z": 155.92, "sx": 1.4, "sz": 0.36, "push": 0.34, "lean": 0},
+      {"name": "mouth line", "x": 0.0, "z": 155.55, "sx": 1.75, "sz": 0.12, "push": -0.12, "lean": 0},
+      {"name": "lower lip", "x": 0.0, "z": 154.98, "sx": 1.2, "sz": 0.46, "push": 0.52, "lean": 0},
+      {"name": "under the lip", "x": 0.0, "z": 153.95, "sx": 1.4, "sz": 0.42, "push": -0.30, "lean": 0},
+      {"name": "chin", "x": 0.0, "z": 152.75, "sx": 1.85, "sz": 0.85, "push": 0.5, "lean": 0},
+      {"name": "mouth corner", "x": 2.08, "z": 155.5, "sx": 0.42, "sz": 0.4, "push": -0.3, "lean": 0},
+      {"name": "cheekbone", "x": 4.8, "z": 160.6, "sx": 1.5, "sz": 1.15, "push": 0.5, "lean": -14},
+      {"name": "hollow of the cheek", "x": 4.6, "z": 156.9, "sx": 1.2, "sz": 1.7, "push": -0.42, "lean": 0},
+      {"name": "under the eye", "x": 2.7, "z": 161.0, "sx": 1.1, "sz": 0.35, "push": -0.12, "lean": 0},
+      {"name": "cheek beside the nose", "x": 2.6, "z": 159.4, "sx": 0.9, "sz": 0.9, "push": 0.16, "lean": 0}
+    ],
+    "side_strokes": [
+      {"name": "temple", "y": 6.2, "z": 165.6, "sy": 1.7, "sz": 1.8, "push": -0.38, "lean": 0},
+      {"name": "chewing muscle", "y": 1.9, "z": 156.6, "sy": 1.5, "sz": 1.8, "push": 0.28, "lean": 0},
+      {"name": "neck muscle", "y": 1.6, "z": 149.5, "sy": 1.0, "sz": 2.6, "push": 0.3, "lean": 24}
+    ],
+    "eye": {"at": [3.15, 162.3], "half_width": 1.5, "open_above": 0.44, "open_below": 0.38, "corner_lift": 0.15, "iris": 0.61, "pupil": 0.24},
+    "brow_hair": {"line": [[1.35, 163.9], [2.6, 164.2], [3.9, 164.32], [5.2, 163.8]], "thick": [0.52, 0.62, 0.42, 0.08]},
+    "mouth": {"half_width": 2.05, "line_z": 155.55, "corners_up": 0.10, "upper": 0.66, "lower": 1.04},
+    "ear": {
+      "note": "outline: how far the rim lies from the middle, in halves of width and height, by the angle in degrees (0 ahead, 90 up)",
+      "centre": [6.85, -0.5, 160.9],
+      "height": 6.0,
+      "width": 3.4,
+      "outline": {"t": [0, 35, 70, 95, 125, 155, 185, 215, 240, 262, 285, 303, 322], "r": [0.62, 0.86, 1.0, 1.02, 1.06, 1.05, 0.98, 0.92, 0.97, 0.95, 0.93, 0.92, 0.70]},
+      "stands_out_deg": 13,
+      "lean_back_deg": 10
+    },
+    "scar": {"line": [[4.0, 164.72], [3.74, 163.95]], "width": 0.10, "side": "left"}
+  },
+  "hair": {
+    "note": "short at the sides and back (painted), a longer mass on top combed back and to the right from a parting on the left; it grows from nothing at its edge, so the edge itself is never seen",
+    "edge": {
+      "note": "height of the long mass's lower edge round the head",
+      "t": [0, 14, 30, 44, 58, 90, 125, 155, 180],
+      "z": [169.2, 169.4, 170.0, 169.7, 168.4, 167.0, 164.6, 162.4, 161.8]
+    },
+    "grows_over": 3.7,
+    "thinner_at_the_sides": 0.6,
+    "thick": {"note": "cm over the skull, by y front to back", "y": [10, 7, 3, -1, -5, -9], "by": [1.75, 1.8, 1.6, 1.35, 1.2, 0.9]},
+    "parting_x": 3.4,
+    "tufts": {"note": "locks that stand off the mass and break its outline: where they grow (degrees round the head from the front, height), how long and wide they are and how far their tip stands off, cm", "each": [
+      {"t": 164, "z": 171.6, "long": 6.4, "wide": 1.8, "off": 0.38}, {"t": 205, "z": 170.2, "long": 6.2, "wide": 1.7, "off": 0.35}, {"t": 140, "z": 168.4, "long": 6.0, "wide": 1.7, "off": 0.31},
+      {"t": 226, "z": 167.0, "long": 5.8, "wide": 1.6, "off": 0.31}, {"t": 182, "z": 166.6, "long": 6.0, "wide": 1.7, "off": 0.29}, {"t": 158, "z": 164.6, "long": 4.8, "wide": 1.4, "off": 0.21},
+      {"t": 201, "z": 164.2, "long": 4.8, "wide": 1.4, "off": 0.23}, {"t": 338, "z": 171.4, "long": 6.8, "wide": 1.8, "off": 0.38}]},
+    "locks": {"note": "strands that have fallen forward over the brow, painted on hair and skin with a relief of their own: the places (x, z) their middle passes, from the root down", "relief": 0.13, "each": [{"width": 1.25, "path": [[1.0, 171.0], [-0.1, 169.4], [-1.35, 167.9], [-2.0, 166.7], [-1.95, 165.7]]}, {"width": 1.1, "path": [[-1.8, 170.8], [-2.9, 169.3], [-4.0, 167.9], [-4.5, 166.7]]}]}
+  },
+  "materials": [
+    {
+      "what": "Stone canvas (jacket, sleeves)",
+      "colour": "canvas",
+      "rough": 0.86,
+      "metal": 0,
+      "pattern": "plain weave with slubs, threads doubled every third",
+      "repeat_cm": 0.24,
+      "height_cm": 0.02
+    },
+    {"what": "Yoke cloth (team colour)", "colour": "yoke_self", "rough": 0.8, "metal": 0, "pattern": "finer plain weave, a dry face", "repeat_cm": 0.18, "height_cm": 0.014},
+    {"what": "Ink twill (trousers)", "colour": "ink", "rough": 0.82, "metal": 0, "pattern": "diagonal twill at 63 degrees", "repeat_cm": 0.2, "height_cm": 0.018},
+    {
+      "what": "Knee and seat panels",
+      "colour": "ink",
+      "rough": 0.76,
+      "metal": 0,
+      "pattern": "ripstop squares, one step lighter than the twill",
+      "repeat_cm": 0.6,
+      "height_cm": 0.015
+    },
+    {
+      "what": "Webbing (harness, belt, straps)",
+      "colour": "graphite",
+      "rough": 0.72,
+      "metal": 0,
+      "pattern": "herringbone, a rolled edge on both sides",
+      "repeat_cm": 0.4,
+      "height_cm": 0.03
+    },
+    {"what": "Knit (gaiter, waistband)", "colour": "graphite", "rough": 0.92, "metal": 0, "pattern": "ribs, two up one down", "repeat_cm": 0.42, "height_cm": 0.08},
+    {
+      "what": "Moulded rubber (knee pads, holster)",
+      "colour": "graphite",
+      "rough": 0.66,
+      "metal": 0,
+      "pattern": "fine grain, none on raised edges",
+      "repeat_cm": 0.1,
+      "height_cm": 0.006
+    },
+    {
+      "what": "Buff leather (gloves, tabs)",
+      "colour": "leather",
+      "rough": 0.62,
+      "metal": 0,
+      "pattern": "pebble grain, creased at every joint",
+      "repeat_cm": 0.22,
+      "height_cm": 0.012
+    },
+    {"what": "Boot leather", "colour": "boot", "rough": 0.52, "metal": 0, "pattern": "smooth, scuffed to 0.70 at toe and heel", "repeat_cm": 0.3, "height_cm": 0.008},
+    {"what": "Gum sole", "colour": "gum", "rough": 0.74, "metal": 0, "pattern": "flat, dirt in the tread", "repeat_cm": 0.5, "height_cm": 0.01},
+    {
+      "what": "Brushed steel (buckles, plate)",
+      "colour": "steel",
+      "rough": 0.42,
+      "metal": 1,
+      "pattern": "brushed one way, edges worn to 0.30",
+      "repeat_cm": 0.12,
+      "height_cm": 0.003
+    },
+    {"what": "Cord (coil, piping)", "colour": "cord", "rough": 0.82, "metal": 0, "pattern": "three-strand twist, painted at 45 degrees", "repeat_cm": 0.9, "height_cm": 0.06},
+    {"what": "Skin", "colour": "skin", "rough": 0.52, "metal": 0, "pattern": "pores; 0.42 on nose, brow and lower lip", "repeat_cm": 0.12, "height_cm": 0.004},
+    {"what": "Hair", "colour": "hair", "rough": 0.64, "metal": 0, "pattern": "strands along the comb direction", "repeat_cm": 0.35, "height_cm": 0.05},
+    {"what": "Eye", "colour": "eye", "rough": 0.08, "metal": 0, "pattern": "none", "repeat_cm": 0, "height_cm": 0}
+  ],
+  "triangles": [
+    {"part": "Head and ears", "lod0": 1865, "lod1": 1112, "lod2": 423, "lod3": 120},
+    {"part": "Hair with its locks", "lod0": 907, "lod1": 514, "lod2": 200, "lod3": 69},
+    {"part": "Gaiter", "lod0": 119, "lod1": 59, "lod2": 0, "lod3": 0},
+    {"part": "Collar", "lod0": 180, "lod1": 80, "lod2": 60, "lod3": 24},
+    {"part": "Jacket and yoke", "lod0": 1500, "lod1": 899, "lod2": 326, "lod3": 122},
+    {"part": "Sleeves with their bands", "lod0": 1760, "lod1": 992, "lod2": 354, "lod3": 168},
+    {"part": "Harness, plate, buckles", "lod0": 580, "lod1": 356, "lod2": 24, "lod3": 0},
+    {"part": "Gloves and fingers", "lod0": 1544, "lod1": 780, "lod2": 328, "lod3": 138},
+    {"part": "Belt, pouches, coil", "lod0": 670, "lod1": 448, "lod2": 160, "lod3": 96},
+    {"part": "Trousers", "lod0": 1718, "lod1": 1040, "lod2": 526, "lod3": 222},
+    {"part": "Holster", "lod0": 72, "lod1": 48, "lod2": 24, "lod3": 24},
+    {"part": "Boots and soles", "lod0": 1098, "lod1": 640, "lod2": 320, "lod3": 122}
+  ],
+  "skin": {
+    "note": "which bone carries what: a smooth step between one knot and the next; the drawn poses were made with exactly these",
+    "trunk, by z": [[97, "pelvis"], [106, "spine_01"], [117, "spine_02"], [129, "spine_03"], [146, "spine_03"], [152, "neck"]],
+    "shoulder": {"note": "|x| and z between which the upper arm, and beside it the collarbone, take over from the trunk; so many cm from the armhole the sleeve goes its own way", "arm_by_x": [13.0, 21.0], "arm_by_z": [128.0, 137.0], "sleeve_own_by": 8.0, "collarbone": 0.8, "collarbone_by_x": [3.5, 14.0], "collarbone_by_z": [128.0, 139.0]},
+    "collar, by z": [[145, "spine_03"], [156, "neck"]], "collar_by_l": [0.02, 0.35],
+    "gaiter, by z": [[143, "spine_03"], [148, "neck"], [153, "head"]],
+    "head, by z": [[143, "spine_03"], [148, "neck"], [152, "head"]],
+    "leg, by z": [[27, "calf"], [44.5, "calf"], [54.5, "thigh"]],
+    "hip": {"note": "z between which the thigh takes over from the pelvis, so much lower behind; across the seam between the legs both thighs share, over so many cm, until below the fork each leg is its own", "by_z": [95.0, 82.0], "behind_lower_by": 4.0, "by_x": 6.0, "own_by_z": [77.4, 65.0]},
+    "boot, by z": [[9, "foot"], [17, "calf"]],
+    "toes": "ball takes over from y 9.5 to 14.5 below z 9",
+    "arm, by s": [[-7, "clavicle"], [2, "upperarm"], [25, "upperarm_twist"], [34, "lowerarm"], [53.5, "lowerarm_twist"], [58, "hand"]],
+    "twist": "the roll of the upper arm and of the forearm is spread evenly along the bone: none at the near end, all of it at the far end",
+    "springs": {
+      "gear_spring_01": "coil of cord, swings to 25 degrees",
+      "gear_spring_02": "front pouch, nods to 6 degrees",
+      "gear_spring_03": "not used by the outfit; kept for a looted pack",
+      "hair_spring_01": "not used: the two locks on the brow are painted"
+    }
+  },
+  "gear": {
+    "note": "hard and sewn-on parts as drawn; half = half width and half height, cut = the corner cut off the octagon, proud = how far it stands off the cloth; arc = cm round the limb from its front unless a t is given",
+    "belt_buckle": {"on": "belt", "t": 0, "half": [2.7, 2.0], "cut": 1.1, "proud": 0.95},
+    "pouch_rear_left": {"on": "belt", "t": 142, "z": 94.0, "half": [6.2, 5.2], "proud": 3.6, "tab": "buff leather octagon 2.2 x 3.0 with a snap"},
+    "pouch_front_right": {"on": "belt", "t": -56, "z": 94.4, "half": [4.0, 5.4], "proud": 3.1, "tab": "as the other"},
+    "coil": {
+      "on": "seat",
+      "t": 100,
+      "z": 86.8,
+      "cord_radius": 0.62,
+      "rings": [[0.0, 3.5, 6.6], [1.05, 3.9, 7.0], [0.35, 2.55, 5.6], [1.35, 2.85, 6.0], [2.0, 3.35, 6.5]],
+      "rings_are": "distance off the hip, half width, half height",
+      "tie": {"z": 93.2, "half": [1.9, 2.9], "thick": 4.1}
+    },
+    "holster": {
+      "on": "right thigh",
+      "rings_z_x_y_hw_hd": [[84.0, -20.6, -1.9, 0.03, 0.05], [84.0, -20.6, -1.9, 1.35, 5.6], [87.0, -20.6, -1.9, 1.5, 5.9], [86.9, -20.6, -1.9, 2.0, 6.5], [82.0, -20.6, -1.9, 2.05, 6.5], [74.0, -20.4, -1.9, 2.0, 6.4], [66.4, -20.0, -1.95, 1.85, 5.95], [64.4, -19.9, -2.05, 1.5, 5.3], [64.0, -19.9, -2.05, 0.03, 0.05]],
+      "rings_are": "from the floor of its mouth up its inner wall, over the rim and down to its closed foot",
+      "sq": 4.0,
+      "strap_z": [80.5, 71.0],
+      "strap_width": 3.0,
+      "strap_proud": 0.35,
+      "pistol_at": [-20.0, -9.2, 85.5], "holds": "the pistol with its lamp, 11.4 cm from the slide's back to the lamp"
+    },
+    "knee_pad": {"on": "trouser", "z": 51.2, "half": [5.1, 6.5], "cut": 2.8, "proud": 1.0, "grooves_every": 2.4, "frame": {"z": 50.5, "half": [6.6, 9.8], "cut": 3.4}},
+    "cargo_pocket": {"on": "left trouser", "t": 96, "z": 68.8, "half": [7.2, 8.0], "cut": 1.5, "proud": 1.25, "flap": {"z": 74.4, "half": [7.5, 2.8], "proud": 1.6}},
+    "elbow_patch": {"on": "sleeve", "t": 180, "s": 30.0, "half": [4.6, 6.6], "cut": 2.2, "proud": 0.22},
+    "placket": {"on": "jacket", "x": [-1.2, 2.6], "proud": 0.25, "snaps": {"x": 1.0, "z": [140.5, 119.0, 112.5, 107.2], "half": 0.62}},
+    "welt_pocket": {"on": "jacket", "from": {"arc": 11.4, "z": 118.0}, "to": {"arc": 13.6, "z": 107.6}, "width": 1.3, "arc_is": "0.24 cm to the degree"},
+    "mark": {"on": "jacket", "at": [11.2, 136.6], "half": 1.25, "line": 0.34},
+    "knuckle_bar": {"on": "glove_cuff", "t": 90, "s": 64.4, "half": [4.3, 1.25], "proud": 0.22},
+    "wrist_strap": {"on": "glove_cuff", "s": 54.6, "width": 1.7, "proud": 0.14},
+    "boot_details": {
+      "ankle_strap": {"z": "from 11.7 at the front to 13.5 at the back", "width": 2.3, "buckle": "octagon 2.5 x 2.0 on the outer side"},
+      "laces": {"from_z": 11.0, "to_z": 28.8, "crossing_every": 1.6},
+      "toe_cap_from_y": 12.8,
+      "pull_tab": {"t": 180, "z": 25.4, "half": [1.7, 4.2], "proud": 0.25},
+      "cleats_every": 2.3,
+      "heel_octagon_half": 2.3
+    }
+  },
+  "poses": {
+    "lobby": {
+      "pelvis": {"side": 4.5, "turn": -8.0, "lean": -1.0, "shift": [-3.4, 0.0, -1.4]},
+      "spine_01": {"side": -2.5, "lean": 1.0, "turn": 2.0},
+      "spine_02": {"side": -3.0, "lean": 0.0, "turn": 3.0},
+      "spine_03": {"side": -2.0, "lean": 0.0, "turn": 4.0},
+      "neck": {"lean": 3.0, "turn": 5.0, "side": 1.0},
+      "head": {"lean": -2.0, "turn": 9.0, "side": 2.5},
+      "clavicle_left": {"up": 0.0, "fore": 0.0},
+      "clavicle_right": {"up": -4.0, "fore": -2.0},
+      "arm_right": {"fore": -3.0, "out": 27.0, "twist": 12.0, "elbow": 20.0, "forearm": 14.0, "wrist": 6.0},
+      "arm_left": {"fore": -29.7, "out": 35.0, "twist": 28.3, "elbow": 86.7, "forearm": -13.8, "wrist": 2.2, "wrist_side": -17.8},
+      "leg_right": {"fore": 1.6, "out": -9.0, "turn": -3.4, "knee": 7.5, "ankle": 4.6, "roll": 4.1, "foot_turn": -1.1},
+      "leg_left": {"fore": 11.9, "out": 12.3, "turn": 1.8, "knee": 11.2, "ankle": -2.1, "roll": -6.7, "foot_turn": 24.5}
+    },
+    "carry": {
+      "pelvis": {"turn": 14.0, "lean": 0.0, "shift": [-1.5, -2.0, -2.0]},
+      "spine_01": {"lean": 1.0, "turn": -2.0, "side": -1.0},
+      "spine_02": {"lean": 2.0, "turn": -3.0, "side": -1.0},
+      "spine_03": {"lean": 2.0, "turn": -4.0},
+      "neck": {"lean": 0.0, "turn": -3.0},
+      "head": {"lean": -3.0, "turn": -2.0, "side": -2.0},
+      "clavicle_left": {"up": 1.0, "fore": 8.0},
+      "clavicle_right": {"up": 0.0, "fore": 2.0},
+      "arm_right": {"fore": -19.3, "out": 21.0, "twist": 10.4, "elbow": 117.4, "forearm": -12.7, "wrist": -0.4, "wrist_side": -46.4},
+      "arm_left": {"fore": 32.7, "out": -4.9, "twist": 20.9, "elbow": 37.9, "forearm": -84.2, "wrist": -21.7, "wrist_side": -25.6},
+      "leg_right": {"fore": -2.5, "out": -2.3, "turn": 3.1, "knee": 13.1, "ankle": 15.6, "roll": 2.0, "foot_turn": 33.8},
+      "leg_left": {"fore": 16.4, "out": -2.5, "turn": -3.0, "knee": 5.3, "ankle": -11.1, "roll": 1.4, "foot_turn": -7.4}
+    },
+    "run": {
+      "pelvis": {"turn": 10.0, "lean": 11.0, "shift": [0.0, 0.0, -3.0]},
+      "spine_01": {"lean": 3.0, "turn": -4.0},
+      "spine_02": {"lean": 4.0, "turn": -6.0},
+      "spine_03": {"lean": 2.0, "turn": -5.0},
+      "neck": {"lean": -7.0},
+      "head": {"lean": -7.0},
+      "clavicle_left": {"up": 1.0, "fore": 8.0},
+      "clavicle_right": {"up": 0.0, "fore": 2.0},
+      "arm_right": {"fore": 8.2, "out": 25.9, "twist": 23.6, "elbow": 97.5, "forearm": -19.5, "wrist": 7.5, "wrist_side": -28.1},
+      "arm_left": {"fore": 40.1, "out": 1.9, "twist": 10.4, "elbow": 44.5, "forearm": -79.7, "wrist": -23.7, "wrist_side": -18.7},
+      "leg_left": {"fore": 58.0, "out": -3.0, "knee": 62.0, "ankle": 4.0},
+      "leg_right": {"fore": -14.0, "out": -3.0, "knee": 52.0, "ankle": -28.0, "toe": 8.0}
+    }
+  }
+}

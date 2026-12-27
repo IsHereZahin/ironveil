@@ -4,8 +4,10 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
+#include "Characters/ContactShade.h"
 #include "Characters/IronveilCameraArm.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
+#include "Characters/OwnLook.h"
 #include "Characters/UniformPaint.h"
 #include "Combat/ArmorComponent.h"
 #include "Combat/DamagePipeline.h"
@@ -48,9 +50,8 @@
 
 namespace
 {
-	// Epic's sample mannequins (Content/Characters/Mannequins) and the generated body animation blueprint.
-	const TCHAR* MannyMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
-	const TCHAR* QuinnMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple");
+	// The Rigger (IronveilCharacter commandlet) and the generated body animation blueprint.
+	const TCHAR* BodyMeshPath = TEXT("/Game/Characters/Rigger/SKM_Rigger.SKM_Rigger");
 	const TCHAR* BodyAnimClassPath = TEXT("/Game/Characters/Animations/ABP_IronveilBody.ABP_IronveilBody_C");
 	const TCHAR* DeathForwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01");
 	const TCHAR* DeathBackwardPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Back_01.MM_Death_Back_01");
@@ -67,6 +68,9 @@ namespace
 	/** Nearer than the first (a wall behind) the body would fill the view, so it is not drawn until past the second. */
 	constexpr float CameraInBodyOn = 80.f;
 	constexpr float CameraInBodyOff = 100.f;
+	/** Turned this far from the view (degrees) the body runs at the camera, which then looks down on it from over its head once the player has left the view alone this long. */
+	constexpr float LookOverFacing = 120.f;
+	constexpr float LookOverAfter = 0.25f;
 	/** The arm pivots a little below the eyes, so the view clears the head without looking down on it. */
 	constexpr float CameraPivotBelowEyes = 5.f;
 	/** The view follows the feet up and down this quickly (per second), and is never further from them than this. */
@@ -188,9 +192,11 @@ namespace
 
 	/**
 	 * How long a heal asked for on this machine counts as starting: a poor phone connection's round trip plus the
-	 * replication after it. A heal the server refuses only holds things back this long.
+	 * replication after it.
 	 */
 	constexpr double HealStartWindow = 1.5;
+	/** Seconds in which the arms go back to the hold from a reload that was called off. */
+	constexpr float CalledOffMontageBlend = 0.15f;
 
 #if !UE_BUILD_SHIPPING
 	TAutoConsoleVariable<int32> CVarDrawHitboxes(
@@ -206,18 +212,23 @@ namespace
 		ECVF_Cheat);
 #endif
 
-	FLinearColor GetTeamColor(int32 TeamId, bool bFreeForAll)
+	/** What the player on this machine sees a participant wear. */
+	FLinearColor GetUniformColor(const AIronveilPlayerState& Wearer, const UWorld& World)
 	{
-		if (TeamId == INDEX_NONE)
+		const APlayerController* Player = World.GetFirstPlayerController();
+		const AIronveilPlayerState* Viewer = Player && Player->IsLocalController() ? Player->GetPlayerState<AIronveilPlayerState>() : nullptr;
+		if (Viewer == &Wearer)
+		{
+			return UniformPaint::Own;
+		}
+		if (!Viewer || Wearer.GetTeamId() == INDEX_NONE)
 		{
 			return UniformPaint::Neutral;
 		}
-		// In free-for-all everyone is an opponent, so every participant wears the hostile colour.
-		if (bFreeForAll)
-		{
-			return UniformPaint::Hostile;
-		}
-		return TeamId == 0 ? UniformPaint::Friendly : (TeamId == 1 ? UniformPaint::Hostile : UniformPaint::Neutral);
+		// With every player for themselves each has a team of their own, so everyone else is an enemy.
+		const AIronveilGameState* Match = World.GetGameState<AIronveilGameState>();
+		const bool bFreeForAll = Match && Match->GetTeamMode() == EIronveilTeamMode::FreeForAll;
+		return !bFreeForAll && Viewer->GetTeamId() == Wearer.GetTeamId() ? UniformPaint::Friendly : UniformPaint::Hostile;
 	}
 
 	void ConfigureHitbox(UPrimitiveComponent* Hitbox, const FGameplayTag& Zone)
@@ -306,8 +317,7 @@ AIronveilCharacter::AIronveilCharacter(const FObjectInitializer& ObjectInitializ
 	Throw = CreateDefaultSubobject<UThrowComponent>(TEXT("Throw"));
 	LagCompensation = CreateDefaultSubobject<ULagCompensationComponent>(TEXT("LagCompensation"));
 
-	BodyMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(MannyMeshPath)));
-	BodyMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(QuinnMeshPath)));
+	BodyMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(BodyMeshPath));
 	BodyAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(BodyAnimClassPath));
 	DeathForwardAnimation = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(DeathForwardPath));
 	DeathBackwardAnimation = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(DeathBackwardPath));
@@ -320,11 +330,13 @@ void AIronveilCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsAiming, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(AIronveilCharacter, bIsProneReplicated, COND_SkipOwner);
 	DOREPLIFETIME(AIronveilCharacter, HealEndTime);
+	DOREPLIFETIME_CONDITION(AIronveilCharacter, HealAskedAt, COND_OwnerOnly);
 	DOREPLIFETIME(AIronveilCharacter, HealDuration);
 	DOREPLIFETIME(AIronveilCharacter, ReviveTarget);
 	DOREPLIFETIME(AIronveilCharacter, ReviveStartTime);
 	DOREPLIFETIME(AIronveilCharacter, bBlownOver);
 	DOREPLIFETIME_CONDITION(AIronveilCharacter, bStartsAboard, COND_OwnerOnly);
+	DOREPLIFETIME(AIronveilCharacter, Boarder);
 }
 
 void AIronveilCharacter::BeginPlay()
@@ -393,6 +405,7 @@ void AIronveilCharacter::Tick(float DeltaSeconds)
 
 	if (IsLocallyControlled() && IsPlayerControlled())
 	{
+		GoAboardWhenSent();
 		UpdateLocalView(DeltaSeconds);
 	}
 	if (HasAuthority())
@@ -402,6 +415,8 @@ void AIronveilCharacter::Tick(float DeltaSeconds)
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		UpdateWaterRipples(DeltaSeconds);
+		// Teams reach a client in any order, the viewer's own among them.
+		ApplyUniformColor();
 	}
 
 	// The server learns a remote player's sprint from their saved moves, so it checks here rather than trusting a
@@ -468,18 +483,28 @@ void AIronveilCharacter::UpdateBodyFacing(float DeltaSeconds)
 	FIronveilBodyFacing::FInput Input;
 	Input.ViewYaw = GetActorRotation().Yaw;
 	Input.Velocity = GetVelocity();
-	Input.bDropping = Movement->GetDropStage() != EIronveilDropStage::None;
+	const bool bBoarding = Movement->GetDropStage() == EIronveilDropStage::Boarding;
+	Input.bDropping = IsOverTheLand(Movement->GetDropStage());
 	Input.bInAir = Movement->IsFalling() || Input.bDropping;
 	// In the air the stick turns the flight only slowly, and the body stays with the flight.
 	Input.Steering = Input.bInAir ? FVector::ZeroVector : Movement->GetCurrentAcceleration();
 	Input.RunSpeed = Movement->MaxWalkSpeed;
 	Input.SprintSpeed = Movement->SprintSpeed;
-	Input.bFaceView = ShouldBodyFaceView() || UpdateFlare();
+	Input.LedYaw = UpdateDropFacing(DeltaSeconds);
+	Input.bFaceView = !bBoarding && !Input.bDropping && ShouldBodyFaceView();
+	if (bBoarding && !Movement->GetBoardingPose().Feet.IsZero())
+	{
+		Input.LedYaw = static_cast<float>(Movement->GetBoardingPose().Facing.Rotator().Yaw);
+	}
 	Input.bGoingOver = Movement->IsGoingOver();
 	Input.OverYaw = static_cast<float>(Movement->GetVaultState().Way.ToOrientationRotator().Yaw);
 	BodyFacing.Update(Input, DeltaSeconds);
 
 	PlaceHitboxes();
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		UpdateDropMoves(DeltaSeconds);
+	}
 	// Behind the sight the body is placed by the eye (PlaceBodyBehindSight).
 	if (GetNetMode() != NM_DedicatedServer && !bSightViewApplied)
 	{
@@ -532,16 +557,20 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 		CameraBoom->SetWorldRotation(Controller->GetControlRotation() + FRotator(0.f, Orbit, 0.f));
 	}
 #endif
+	ViewTilt = FRotator::ZeroRotator;
 	if (!IsAlive())
 	{
 		UpdateDeathView(DeltaSeconds);
-		// Shot on the way down: the air goes with the drop's view.
+		// Shot on the way down: the air goes with the drop's view, and what that did to the camera and the leaves.
 		UpdateDropAir(DeltaSeconds);
+		CameraBoom->TargetOffset = FVector::ZeroVector;
+		DropEye.ClearLeaves(0.f);
 	}
 	else
 	{
 		UpdateDropView(DeltaSeconds);
 	}
+	UpdateLookOver(DeltaSeconds);
 
 	const bool bScoped = IsViewedInFirstPerson();
 	if (bScoped != bScopeViewApplied)
@@ -562,16 +591,20 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 	SightRaise = bSightView ? FMath::Min(SightRaise + DeltaSeconds / SightRaiseSeconds, 1.f) : 0.f;
 
 	const float CameraDistance = FVector::Dist(CameraBoom->GetComponentLocation(), CameraBoom->GetSocketLocation(USpringArmComponent::SocketName));
-	const bool bNowInBody = !bScoped && IsAlive() && CameraDistance < (bCameraInBody ? CameraInBodyOff : CameraInBodyOn);
+	// On the way aboard the view is the opening's own (IronveilDepartureView), wherever this camera was pushed to.
+	const bool bNowInBody = !bScoped && IsAlive() && !IsViewedFromOver() && GetDropStage() != EIronveilDropStage::Boarding && CameraDistance < (bCameraInBody ? CameraInBodyOff : CameraInBodyOn);
 	if (bNowInBody != bCameraInBody)
 	{
 		bCameraInBody = bNowInBody;
 		ApplyViewpoint();
 	}
 
+	DropEye.TellLeaves(*GetWorld(), GetActorLocation(), ThirdPersonCamera->GetComponentLocation(), GetControlRotation(),
+		IsAlive() && !bScoped && GetDropStage() != EIronveilDropStage::Boarding);
+
 	// A shot's kick settles quickly; the scope feels it at half strength.
 	FireKick = FMath::FInterpTo(FireKick, 0.f, DeltaSeconds, FireKickRecovery);
-	ThirdPersonCamera->SetRelativeLocation(FVector(-FireKick * FireKickPullback, 0.f, 0.f));
+	ThirdPersonCamera->SetRelativeLocationAndRotation(FVector(-FireKick * FireKickPullback, 0.f, 0.f), ViewTilt);
 	if (!bDropView)
 	{
 		ThirdPersonCamera->SetFieldOfView(HipFieldOfView + FireKick * FireKickFieldOfView);
@@ -582,6 +615,28 @@ void AIronveilCharacter::UpdateLocalView(float DeltaSeconds)
 		ScopeFieldOfView = FMath::FInterpTo(ScopeFieldOfView, TargetFieldOfView, DeltaSeconds, FieldOfViewInterpSpeed);
 		FirstPersonCamera->SetFieldOfView(ScopeFieldOfView + FireKick * FireKickFieldOfView * 0.5f);
 	}
+}
+
+void AIronveilCharacter::UpdateLookOver(float DeltaSeconds)
+{
+	UIronveilCameraArm& Arm = *CastChecked<UIronveilCameraArm>(CameraBoom);
+	// On the way down the drop has its own view; in a fight and dead the picture stays where the player looks.
+	if (bDropView || !IsAlive() || IsOffDuty() || IsViewedInFirstPerson() || BodyFacing.IsFacingView())
+	{
+		Arm.LookStraight();
+		return;
+	}
+	const FRotator View = GetControlRotation();
+	LookLeftFor = View.Equals(LastLook, 0.05f) ? LookLeftFor + DeltaSeconds : 0.f;
+	LastLook = View;
+	const bool bRunsAtEye = FMath::Abs(FRotator::NormalizeAxis(BodyFacing.GetYaw() - static_cast<float>(View.Yaw))) > LookOverFacing;
+	Arm.LookOver(bRunsAtEye && LookLeftFor > LookOverAfter, LookLeftFor <= 0.f, DeltaSeconds);
+	ViewTilt.Pitch += Arm.GetTiltDown(FRotator::NormalizeAxis(static_cast<float>(View.Pitch)));
+}
+
+bool AIronveilCharacter::IsViewedFromOver() const
+{
+	return CastChecked<UIronveilCameraArm>(CameraBoom)->IsLookingOver();
 }
 
 float AIronveilCharacter::UpdateViewRise(float DeltaSeconds)
@@ -753,6 +808,11 @@ void AIronveilCharacter::ToggleProne()
 		}
 		return;
 	}
+	if (Movement->IsWading())
+	{
+		// The water would only let the body go down on its knees.
+		return;
+	}
 	StopSprint();
 	bLayDownCrouched = bIsCrouched;
 	if (!bIsCrouched)
@@ -811,8 +871,9 @@ bool AIronveilCharacter::IsSprinting() const
 
 void AIronveilCharacter::MoveInput(const FVector2D& Input)
 {
-	// Knocked down still crawls; lying where a blast threw them, or kneeling over a teammate, does not move.
-	if (!IsAlive() || !Controller || bBlownOver || IsReviving())
+	// Knocked down still crawls; lying where a blast threw them, or kneeling over a teammate, does not move. On the way
+	// aboard the body goes by itself.
+	if (!IsAlive() || !Controller || bBlownOver || IsReviving() || GetDropStage() == EIronveilDropStage::Boarding)
 	{
 		return;
 	}
@@ -880,7 +941,7 @@ void AIronveilCharacter::ToggleCrouch()
 
 void AIronveilCharacter::Jump()
 {
-	if (GetDropStage() != EIronveilDropStage::None)
+	if (IsOverTheLand(GetDropStage()))
 	{
 		// Out of the plane, down, open: the movement knows which.
 		Super::Jump();
@@ -893,7 +954,9 @@ void AIronveilCharacter::Jump()
 	UIronveilCharacterMovementComponent* Movement = GetIronveilMovement();
 	if (Movement && Movement->WantsToProne())
 	{
+		// Up onto the feet, as the button says; the crouch button is the one that gets up onto the knees.
 		Movement->SetWantsToProne(false);
+		UnCrouch();
 		return;
 	}
 	// Out of a crouch it stands up and jumps in one go.
@@ -907,7 +970,7 @@ void AIronveilCharacter::Jump()
 void AIronveilCharacter::StartAim()
 {
 	// No scope with the hands free.
-	if (!CanAct() || !Equipment->GetActiveWeapon())
+	if (!CanFight() || !Equipment->GetActiveWeapon())
 	{
 		return;
 	}
@@ -922,13 +985,23 @@ void AIronveilCharacter::StopAim()
 
 void AIronveilCharacter::StartFire()
 {
-	if (!CanAct())
+	if (!CanFight())
 	{
 		return;
 	}
-	StopSprint();
-	InterruptHealing();
+	// A click costs neither the run nor a heal.
+	if (!IsWeaponOutOfRounds())
+	{
+		StopSprint();
+		InterruptHealing();
+	}
 	Equipment->StartFire();
+}
+
+bool AIronveilCharacter::IsWeaponOutOfRounds() const
+{
+	const AIronveilWeapon* Weapon = Equipment->GetActiveWeapon();
+	return Weapon && Weapon->IsOutOfRounds();
 }
 
 void AIronveilCharacter::StopFire()
@@ -938,7 +1011,7 @@ void AIronveilCharacter::StopFire()
 
 void AIronveilCharacter::Reload()
 {
-	if (CanAct())
+	if (CanFight())
 	{
 		Equipment->Reload();
 	}
@@ -946,15 +1019,20 @@ void AIronveilCharacter::Reload()
 
 void AIronveilCharacter::EquipWeaponSlot(EWeaponSlot Slot)
 {
-	if (CanAct())
+	if (CanFight())
 	{
 		Equipment->ToggleSlot(Slot);
+		if (!Equipment->GetActiveWeapon())
+		{
+			// Nothing left to aim with.
+			StopAim();
+		}
 	}
 }
 
 void AIronveilCharacter::StartThrowAim()
 {
-	if (CanAct())
+	if (CanFight())
 	{
 		Throw->StartAim();
 	}
@@ -972,7 +1050,7 @@ void AIronveilCharacter::CancelThrowAim()
 
 void AIronveilCharacter::EquipNextWeapon()
 {
-	if (CanAct())
+	if (CanFight())
 	{
 		Equipment->EquipNextWeapon();
 	}
@@ -1022,36 +1100,58 @@ void AIronveilCharacter::TakePickup(AIronveilItemPickup* Pickup)
 
 void AIronveilCharacter::ServerTakePickup_Implementation(AIronveilItemPickup* Pickup)
 {
-	// Within reach of the list (a little beyond Interact's, since a pile spreads), alive and on their feet.
-	constexpr float ListReachSlack = 120.f;
-	if (!Pickup || !IsAlive() || IsKnockedDown() || FVector::Dist(Pickup->GetActorLocation(), GetActorLocation()) > InteractRange + ListReachSlack)
+	// Within the reach the player's screen went by (and a little more, for the two places the body has on a slow link), alive and on their feet.
+	constexpr float ServerReachSlack = 20.f;
+	if (!Pickup || !IsAlive() || IsKnockedDown() || FVector::Dist(Pickup->GetActorLocation(), GetActorLocation()) > GetPickupReach() + ServerReachSlack)
 	{
 		UE_LOG(LogIronveil, Verbose, TEXT("Take from %s refused: out of reach."), *GetNameSafe(Controller));
 		return;
 	}
-	Pickup->TryGiveTo(this, /*bAllowSwap*/ true);
+	if (!Pickup->TryGiveTo(this, /*bAllowSwap*/ true))
+	{
+		UE_LOG(LogIronveil, Verbose, TEXT("Take from %s refused: the pickup cannot be used now."), *GetNameSafe(Controller));
+	}
 }
 
 void AIronveilCharacter::StartHealing(TSubclassOf<UHealingDefinition> Preferred)
 {
-	if (!CanAct() || IsHealing())
+	if (!CanAct() || IsHealingOrStarting())
 	{
 		return;
 	}
 	// Using a medkit lowers the weapon.
 	StopSprint();
 	Equipment->StopFire();
-	LocalHealRequestTime = GetWorld()->GetTimeSeconds();
-	ServerStartHealing(Preferred);
+	const TSubclassOf<UHealingDefinition> Item = HasAuthority() ? TSubclassOf<UHealingDefinition>() : FindHealingItem(Preferred);
+	if (Item)
+	{
+		// Shown at once, and with it the end of a reload; the server decides both again (BeginHealing).
+		LocalHealRequestTime = GetWorld()->GetTimeSeconds();
+		LocalHealDuration = GetDefault<UHealingDefinition>(Item)->UseDuration;
+		// The client's idea of the server's time is corrected now and then; each request must still be later than the one before.
+		LocalHealAskedAt = FMath::Max(GetServerTime(), LocalHealAskedAt + UE_KINDA_SMALL_NUMBER);
+		Equipment->CancelReload();
+		ServerStartHealing(Preferred, LocalHealAskedAt);
+		return;
+	}
+	ServerStartHealing(Preferred, GetServerTime());
 }
 
 bool AIronveilCharacter::IsHealingOrStarting() const
 {
-	return IsHealing() || GetWorld()->GetTimeSeconds() - LocalHealRequestTime < HealStartWindow;
+	const bool bUnanswered = LocalHealAskedAt > FMath::Max(HealAskedAt, HealCalledOffAt);
+	return IsHealing() || (bUnanswered && GetWorld()->GetTimeSeconds() - LocalHealRequestTime < HealStartWindow);
 }
 
-void AIronveilCharacter::ServerStartHealing_Implementation(TSubclassOf<UHealingDefinition> Preferred)
+bool AIronveilCharacter::ServerStartHealing_Validate(TSubclassOf<UHealingDefinition> Preferred, double AskedAt)
 {
+	return FMath::IsFinite(AskedAt);
+}
+
+void AIronveilCharacter::ServerStartHealing_Implementation(TSubclassOf<UHealingDefinition> Preferred, double AskedAt)
+{
+	// Never below what counts as called off, or a forged time would give a heal that nothing can interrupt (IsHealing).
+	HealAskedAt = FMath::Max(AskedAt, 0.0);
 	PreferredHealingItem = Preferred;
 	BeginHealing();
 	PreferredHealingItem = nullptr;
@@ -1061,9 +1161,9 @@ void AIronveilCharacter::BeginHealing()
 {
 	const TCHAR* Refusal = nullptr;
 	const TSubclassOf<UHealingDefinition> Item = FindHealingItem(PreferredHealingItem);
-	if (!IsAlive())
+	if (!MayUseHands())
 	{
-		Refusal = TEXT("not alive");
+		Refusal = TEXT("not alive, or not down yet");
 	}
 	else if (IsHealing())
 	{
@@ -1073,12 +1173,18 @@ void AIronveilCharacter::BeginHealing()
 	{
 		Refusal = TEXT("no healing item that would help");
 	}
+	else if (Equipment->GetReloadAskedAt() > HealAskedAt)
+	{
+		// The two requests travel by themselves and can overtake each other.
+		Refusal = TEXT("a reload was asked for after it");
+	}
 	if (Refusal)
 	{
 		UE_LOG(LogIronveil, Verbose, TEXT("Healing for %s refused: %s."), *GetNameSafe(Controller), Refusal);
 		return;
 	}
 
+	Equipment->CancelReload();
 	HealingItem = Item;
 	HealDuration = GetDefault<UHealingDefinition>(Item)->UseDuration;
 	HealEndTime = GetServerTime() + HealDuration;
@@ -1165,7 +1271,7 @@ float AIronveilCharacter::GetHealingGain(const UHealingDefinition& Item) const
 
 void AIronveilCharacter::InterruptHealing()
 {
-	if (!IsHealing())
+	if (!IsHealingOrStarting())
 	{
 		return;
 	}
@@ -1178,7 +1284,7 @@ void AIronveilCharacter::InterruptHealing()
 	else if (IsLocallyControlled())
 	{
 		// Predicted at once; the server confirms (and would also notice the shot, sprint or switch itself).
-		HealEndTime = 0.0;
+		HealCalledOffAt = LocalHealAskedAt;
 		ServerInterruptHealing();
 	}
 }
@@ -1190,11 +1296,15 @@ void AIronveilCharacter::ServerInterruptHealing_Implementation()
 
 float AIronveilCharacter::GetHealingProgress() const
 {
-	if (!IsHealing() || HealDuration <= 0.f)
+	if (IsHealing())
 	{
-		return 0.f;
+		return HealDuration > 0.f ? FMath::Clamp(1.f - static_cast<float>((HealEndTime - GetServerTime()) / HealDuration), 0.f, 1.f) : 0.f;
 	}
-	return FMath::Clamp(1.f - static_cast<float>((HealEndTime - GetServerTime()) / HealDuration), 0.f, 1.f);
+	if (IsHealingOrStarting() && LocalHealDuration > 0.f)
+	{
+		return FMath::Clamp(static_cast<float>(GetWorld()->GetTimeSeconds() - LocalHealRequestTime) / LocalHealDuration, 0.f, 1.f);
+	}
+	return 0.f;
 }
 
 TSubclassOf<UHealingDefinition> AIronveilCharacter::FindHealingItem(TSubclassOf<UHealingDefinition> Preferred) const
@@ -1271,6 +1381,17 @@ void AIronveilCharacter::PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& M
 	AnimInstance->Montage_Play(Loaded, PlayRate);
 }
 
+void AIronveilCharacter::StopWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage)
+{
+	// One that is not loaded has never been played.
+	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
+	const UAnimMontage* Playing = Montage.Get();
+	if (AnimInstance && Playing && AnimInstance->Montage_IsPlaying(Playing))
+	{
+		AnimInstance->Montage_Stop(CalledOffMontageBlend, Playing);
+	}
+}
+
 void AIronveilCharacter::FellOutOfWorld(const UDamageType& DamageType)
 {
 	// Route through the damage pipeline so falling out counts as an elimination instead of silently destroying the pawn.
@@ -1313,6 +1434,8 @@ void AIronveilCharacter::PlayDeath()
 	}
 	const FVector BodyForward = FRotator(0.f, BodyFacing.GetYaw(), 0.f).Vector();
 	const bool bMovingBackward = FVector::DotProduct(GetVelocity(), BodyForward) < -BackwardDeathSpeed;
+	// As it was seen until now: another machine hears of the death and of the stop at once.
+	const bool bInTheAir = IsOverTheLand(ShownDropStage);
 
 	StopSprint();
 	SetAiming(false);
@@ -1328,7 +1451,12 @@ void AIronveilCharacter::PlayDeath()
 	BodyHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HeadHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-	if (GetNetMode() != NM_DedicatedServer)
+	if (bInTheAir && GetNetMode() != NM_DedicatedServer)
+	{
+		// The death clips begin a fall from the feet.
+		FallFromAir(Movement->GetLastUpdateVelocity());
+	}
+	else if (GetNetMode() != NM_DedicatedServer)
 	{
 		const TSoftObjectPtr<UAnimSequenceBase>& Fall = bMovingBackward ? DeathBackwardAnimation : DeathForwardAnimation;
 		if (UAnimSequenceBase* FallAnimation = Fall.LoadSynchronous())
@@ -1340,13 +1468,13 @@ void AIronveilCharacter::PlayDeath()
 	}
 }
 
-void AIronveilCharacter::FallLimp(float Push)
+bool AIronveilCharacter::GoLimp()
 {
 	// Each machine's own, and only to look at: nothing in play touches a dead body.
 	USkeletalMeshComponent* Body = GetMesh();
 	if (!Body->GetPhysicsAsset())
 	{
-		return;
+		return false;
 	}
 	Body->SetCollisionObjectType(ECC_PhysicsBody);
 	Body->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -1355,6 +1483,16 @@ void AIronveilCharacter::FallLimp(float Push)
 	Body->SetSimulatePhysics(true);
 	Body->SetLinearDamping(FallDamping);
 	Body->SetAngularDamping(FallTurnDamping);
+	return true;
+}
+
+void AIronveilCharacter::FallLimp(float Push)
+{
+	if (!GoLimp())
+	{
+		return;
+	}
+	const USkeletalMeshComponent* Body = GetMesh();
 	// Pushed at the chest alone it folded at the waist and sank down in a heap.
 	const FVector Way = FRotator(0.f, BodyFacing.GetYaw(), 0.f).Vector() * Push;
 	const double Feet = Body->GetComponentLocation().Z;
@@ -1376,20 +1514,22 @@ void AIronveilCharacter::ApplyAppearance()
 	}
 
 	USkeletalMeshComponent* Body = GetMesh();
-	const AIronveilPlayerState* IronveilPlayerState = GetPlayerState<AIronveilPlayerState>();
-
-	// The mannequin is picked by player number, so every machine shows the same body for the same player.
-	if (!BodyMeshes.IsEmpty())
+	USkeletalMesh* BodyAsset = BodyMesh.LoadSynchronous();
+	if (BodyAsset && Body->GetSkeletalMeshAsset() != BodyAsset)
 	{
-		const int32 Index = IronveilPlayerState ? FMath::Abs(IronveilPlayerState->GetPlayerId()) % BodyMeshes.Num() : 0;
-		USkeletalMesh* BodyMesh = BodyMeshes[Index].LoadSynchronous();
-		if (BodyMesh && Body->GetSkeletalMeshAsset() != BodyMesh)
-		{
-			Body->SetSkeletalMeshAsset(BodyMesh);
-			BodyMaterials.Reset();
-			// Carried weapons sit on the new body's bones, and its own parts show or hide anew.
-			WeaponCarry->Refresh();
-		}
+		Body->SetSkeletalMeshAsset(BodyAsset);
+		BodyMaterials.Reset();
+		HeadMaterial = nullptr;
+		UniformColor = FLinearColor::Transparent;
+		// Carried weapons sit on the new body's bones, and its own parts show or hide anew.
+		WeaponCarry->Refresh();
+	}
+	if (!ContactShade)
+	{
+		ContactShade = NewObject<UContactShadeComponent>(this, TEXT("ContactShade"), RF_Transient);
+		ContactShade->SetupAttachment(GetCapsuleComponent());
+		ContactShade->RegisterComponent();
+		ContactShade->LieUnder(Body);
 	}
 	if (!Body->GetAnimClass() && !bDeathPlayed)
 	{
@@ -1400,6 +1540,7 @@ void AIronveilCharacter::ApplyAppearance()
 	}
 	if (BodyMaterials.IsEmpty())
 	{
+		const int32 HeadIndex = Body->GetMaterialIndex(FOwnLook::HeadSlot);
 		for (int32 Index = 0; Index < Body->GetNumMaterials(); ++Index)
 		{
 			// Only materials with the team colour get their own instance; any others stay shared.
@@ -1412,16 +1553,35 @@ void AIronveilCharacter::ApplyAppearance()
 			if (UMaterialInstanceDynamic* Material = Body->CreateDynamicMaterialInstance(Index))
 			{
 				BodyMaterials.Add(Material);
+				if (Index == HeadIndex)
+				{
+					HeadMaterial = Material;
+				}
 			}
 		}
 	}
+	ApplyUniformColor();
+}
 
-	const AIronveilGameState* IronveilGameState = GetWorld() ? GetWorld()->GetGameState<AIronveilGameState>() : nullptr;
-	const bool bFreeForAll = IronveilGameState && IronveilGameState->GetTeamMode() == EIronveilTeamMode::FreeForAll;
-	const FLinearColor TeamColor = GetTeamColor(IronveilPlayerState ? IronveilPlayerState->GetTeamId() : INDEX_NONE, bFreeForAll);
+void AIronveilCharacter::ApplyUniformColor()
+{
+	// The dead lose their player; they keep the colour they fell in.
+	const AIronveilPlayerState* Wearer = GetPlayerState<AIronveilPlayerState>();
+	const FLinearColor Color = Wearer ? GetUniformColor(*Wearer, *GetWorld()) : (UniformColor == FLinearColor::Transparent ? UniformPaint::Neutral : UniformColor);
+	// On their own screen a player is the character the lobby shows them.
+	const int32 LookNumber = !Wearer ? OwnLookNumber : (Color == UniformPaint::Own ? INDEX_NONE : Wearer->GetPlayerId());
+	if (Color == UniformColor && LookNumber == OwnLookNumber)
+	{
+		return;
+	}
+	UniformColor = Color;
+	OwnLookNumber = LookNumber;
+	const FOwnLook Look = LookNumber == INDEX_NONE ? FOwnLook() : FOwnLook::Of(LookNumber);
 	for (UMaterialInstanceDynamic* Material : BodyMaterials)
 	{
-		UniformPaint::Apply(*Material, TeamColor);
+		const bool bHead = Material == HeadMaterial;
+		Material->SetVectorParameterValue(UniformPaint::Tint, bHead ? Look.Hair / FOwnLook::DyeStrength : Color);
+		Material->SetVectorParameterValue(FOwnLook::Tint, bHead ? Look.Skin : Look.Trousers);
 	}
 }
 

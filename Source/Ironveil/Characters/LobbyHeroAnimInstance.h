@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
+#include "Characters/LimbTwist.h"
 #include "BoneIndices.h"
 #include "LobbyHeroAnimInstance.generated.h"
 
@@ -93,6 +94,8 @@ private:
 		float FingerCurl = 0.f;
 	};
 
+	/** The idle with the emote on it, before the arms' roll is spread along them. */
+	void EvaluateClipsAndEmote(FPoseContext& Output);
 	void CacheArms();
 	void EvaluateClips(FPoseContext& Emote, const FPoseContext& Idle) const;
 	void EvaluateProcedural(FPoseContext& Emote) const;
@@ -101,6 +104,7 @@ private:
 	FArm RightArm;
 	FArm LeftArm;
 	FCompactPoseBoneIndex Head = FCompactPoseBoneIndex(INDEX_NONE);
+	FLimbTwist Twist;
 	uint16 CachedBonesSerial = MAX_uint16;
 };
 

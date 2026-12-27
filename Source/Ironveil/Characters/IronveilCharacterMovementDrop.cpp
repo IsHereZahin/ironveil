@@ -1,8 +1,9 @@
-// The jump from the plane: UIronveilCharacterMovementComponent's Aboard, FreeFall and Canopy modes. How fast the body
+// The jump from the plane: UIronveilCharacterMovementComponent's Boarding, Aboard, FreeFall and Canopy modes. How fast the body
 // comes down is in Drop/IronveilDropPhysics; here it is moved, opened, landed and kept the same on both sides.
 #include "Characters/IronveilCharacterMovementComponent.h"
 
 #include "Characters/IronveilCharacter.h"
+#include "Components/CapsuleComponent.h"
 #include "Core/IronveilLog.h"
 #include "Drop/IronveilDropPhysics.h"
 #include "Drop/IronveilDropTuning.h"
@@ -21,9 +22,26 @@ namespace
 	constexpr double JumpMaxEarly = 0.1;
 	/** A player still aboard this long after the door shut (gone, or not answering) is put out by the server. */
 	constexpr double PutOutGrace = 1.0;
+	/** No move from a player's machine for so long: the server moves them itself. The engine does for the first second. */
+	constexpr double SilentAfter = 1.5;
 	/** The door is a ramp at the back: the body starts this far behind the plane's middle and under it, clear of its tail. */
 	constexpr float DoorBehindPlane = 1700.f;
 	constexpr float DoorBelowPlane = 400.f;
+	/** Sent aboard, a body that stood somewhere else here than on the server comes on to its way as it runs; farther off, it is put there. */
+	constexpr double JoinWayWithin = 400.0;
+	/** Up or down it does so at once. */
+	constexpr double SettleSeconds = 0.25;
+
+	/**
+	 * The capsule comes down along a rock's face with the legs, which hang out of it, in the rock. Under its canopy a body no
+	 * higher than this over the ground is therefore put aside from every steep face within so far of its capsule (cm), as fast
+	 * as this right at it (cm/s): looked for as high over the feet, so many ways round.
+	 */
+	constexpr float SteepsUnder = 400.f;
+	constexpr float SteepsWithin = 45.f;
+	constexpr float SteepsSpeed = 250.f;
+	constexpr float SteepsOverFeet = 15.f;
+	constexpr int32 SteepsWays = 8;
 
 	const FIronveilFlight* FindFlight(const UWorld* World)
 	{
@@ -50,6 +68,7 @@ EIronveilDropStage UIronveilCharacterMovementComponent::GetDropStage() const
 	}
 	switch (CustomMovementMode)
 	{
+	case CustomMoveBoarding: return EIronveilDropStage::Boarding;
 	case CustomMoveAboard:   return EIronveilDropStage::Aboard;
 	case CustomMoveFreeFall: return EIronveilDropStage::FreeFall;
 	case CustomMoveCanopy:   return EIronveilDropStage::Canopy;
@@ -61,6 +80,74 @@ void UIronveilCharacterMovementComponent::BoardPlane()
 {
 	Drop = FDropState();
 	SetMovementMode(MOVE_Custom, CustomMoveAboard);
+}
+
+void UIronveilCharacterMovementComponent::GoAboard()
+{
+	bWantsToSprint = false;
+	bIsAiming = false;
+	bWantsToProne = false;
+	bWantsToCrouch = false;
+	JumpAskLeft = 0.f;
+	SetMovementMode(MOVE_Custom, CustomMoveBoarding);
+}
+
+void UIronveilCharacterMovementComponent::PhysBoarding()
+{
+	const AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner);
+	const AIronveilGameState* State = GetWorld()->GetGameState<AIronveilGameState>();
+	if (!Owner || !State || !State->GetDeparture().IsSet() || !Owner->GetBoarder().IsSet())
+	{
+		return;
+	}
+	const double Seconds = State->GetDepartureSeconds();
+	if (Seconds >= IronveilDeparture::Ends && Owner->IsLocallyControlled() && FindFlight(GetWorld()))
+	{
+		// Over the land now, by the same clock as the picture: the server's word would be a moment late.
+		BoardPlane();
+		PhysAboard(0.f);
+		return;
+	}
+	BoardingPose = IronveilDeparture::BoarderAt(Owner->GetBoarder(), FMath::Min(Seconds, IronveilDeparture::Ends));
+	Velocity = BoardingPose.Velocity;
+	// The capsule's own size: with its collision off, as here, the actor's simple collision height is 0.
+	const FVector Stands = BoardingPose.Feet + FVector(0.f, 0.f, Owner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	if (!BoardingOffset.IsSet())
+	{
+		FVector Off = UpdatedComponent->GetComponentLocation() - Stands;
+		if (Owner->GetLocalRole() == ROLE_SimulatedProxy)
+		{
+			// Another machine's player is drawn a little behind the capsule, by the engine's smoothing: from there.
+			Off += Owner->GetMesh()->GetComponentLocation() - UpdatedComponent->GetComponentTransform().TransformPositionNoScale(Owner->GetBaseTranslationOffset());
+		}
+		BoardingOffset = BoardingPose.bAboard || Off.SizeSquared() > FMath::Square(JoinWayWithin) ? FVector::ZeroVector : Off;
+	}
+	// Along the run, where nobody sees it: whoever stands and waits for their turn does not slide.
+	const double Aside = 1.0 - FMath::SmoothStep(0.0, 1.0, static_cast<double>(BoardingPose.RunDone));
+	const double Up = 1.0 - FMath::SmoothStep(0.0, SettleSeconds, GetWorld()->GetTimeSeconds() - BoardingSince);
+	UpdatedComponent->SetWorldLocation(Stands + BoardingOffset.GetValue() * FVector(Aside, Aside, Up), /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+void UIronveilCharacterMovementComponent::CarryRemotePlayer(float DeltaTime)
+{
+	const EIronveilDropStage Stage = GetDropStage();
+	if (Stage == EIronveilDropStage::None || !CharacterOwner || CharacterOwner->GetLocalRole() != ROLE_Authority
+		|| CharacterOwner->GetRemoteRole() != ROLE_AutonomousProxy || CharacterOwner->IsLocallyControlled())
+	{
+		return;
+	}
+	if (Stage == EIronveilDropStage::Boarding)
+	{
+		PhysBoarding();
+		return;
+	}
+	// Left alone, whoever sends nothing would stay in the plane or hang in the air for as long as they are connected, alive
+	// and out of everybody's reach, and the match with them.
+	if (GetWorld()->GetTimeSeconds() - GetPredictionData_Server_Character()->ServerTimeStampLastServerMove > SilentAfter)
+	{
+		Acceleration = FVector::ZeroVector;
+		ForcePositionUpdate(DeltaTime);
+	}
 }
 
 bool UIronveilCharacterMovementComponent::MayJumpFromPlane() const
@@ -175,6 +262,30 @@ void UIronveilCharacterMovementComponent::PhysAboard(float DeltaTime)
 	UpdatedComponent->SetWorldLocation(Flight->GetLocation(FMath::Min(Now, Shut)), /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
 }
 
+FVector UIronveilCharacterMovementComponent::GetSpeedOffSteeps() const
+{
+	if (CustomMovementMode != CustomMoveCanopy || GetHeightAboveGround() > SteepsUnder)
+	{
+		return FVector::ZeroVector;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilDropSteeps), /*bTraceComplex*/ false, CharacterOwner);
+	FCollisionResponseParams Response;
+	InitCollisionParams(Params, Response);
+	const FVector From = UpdatedComponent->GetComponentLocation() - FVector(0.f, 0.f, CharacterOwner->GetSimpleCollisionHalfHeight() - SteepsOverFeet);
+	const double Far = CharacterOwner->GetSimpleCollisionRadius() + SteepsWithin;
+	FVector2D Aside = FVector2D::ZeroVector;
+	for (int32 Way = 0; Way < SteepsWays; ++Way)
+	{
+		const FVector Out = FRotator(0.0, 360.0 * Way / SteepsWays, 0.0).Vector();
+		FHitResult Hit;
+		if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + Out * Far, UpdatedComponent->GetCollisionObjectType(), Params, Response) && !Hit.bStartPenetrating && Hit.ImpactNormal.Z < GetWalkableFloorZ())
+		{
+			Aside += FVector2D(Hit.ImpactNormal).GetSafeNormal() * FMath::Min((Far - Hit.Distance) / SteepsWithin, 1.0);
+		}
+	}
+	return FVector(Aside.GetClampedToMaxSize(1.0) * SteepsSpeed, 0.0);
+}
+
 void UIronveilCharacterMovementComponent::PhysDrop(float DeltaTime, int32 Iterations)
 {
 	if (DeltaTime < MIN_TICK_TIME || !CharacterOwner || !UpdatedComponent)
@@ -191,10 +302,12 @@ void UIronveilCharacterMovementComponent::PhysDrop(float DeltaTime, int32 Iterat
 	const UIronveilDropTuning& Tuning = *GetDefault<UIronveilDropTuning>();
 
 	// One button: a new press from HandOpenHeight down opens the canopy, a held one takes the body down faster. A press
-	// keeps its meaning until it is let go, so nobody opens by diving through that height, or dives by jumping.
+	// keeps its meaning until it is let go, so nobody opens by diving through that height, or dives by jumping. A press
+	// that only dives (SetOnlyDives) never opens; another one that comes while it is still held does.
 	const bool bHeld = CharacterOwner->bPressedJump;
-	const bool bNewPress = bHeld && !Drop.bHeld;
+	const bool bNewPress = bHeld && !bOnlyDives && (!Drop.bHeld || Drop.bOnlyDives);
 	Drop.bHeld = bHeld;
+	Drop.bOnlyDives = bHeld && bOnlyDives;
 	Drop.bSpent = Drop.bSpent && bHeld;
 	if (CustomMovementMode == CustomMoveFreeFall)
 	{
@@ -215,6 +328,13 @@ void UIronveilCharacterMovementComponent::PhysDrop(float DeltaTime, int32 Iterat
 	Velocity = CustomMovementMode == CustomMoveCanopy
 		? IronveilDropPhysics::StepCanopy(Input, Border, DeltaTime)
 		: IronveilDropPhysics::StepFreeFall(Input, Border, DeltaTime);
+
+	if (const FVector Aside = GetSpeedOffSteeps(); !Aside.IsZero())
+	{
+		// Beside the flight, not part of it: the stick and the canopy answer as ever.
+		FHitResult Unused;
+		SafeMoveUpdatedComponent(Aside * DeltaTime, UpdatedComponent->GetComponentQuat(), /*bSweep*/ true, Unused);
+	}
 
 	FHitResult Hit(1.f);
 	const FVector Move = Velocity * DeltaTime;

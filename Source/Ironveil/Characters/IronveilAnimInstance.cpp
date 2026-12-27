@@ -6,6 +6,9 @@
 #include "Characters/IronveilMovementTuning.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/IronveilLog.h"
+#include "Drop/IronveilBoardingSteps.h"
+#include "EngineUtils.h"
+#include "GameModes/IronveilGameState.h"
 #include "Weapons/EquipmentComponent.h"
 #include "Weapons/ThrowComponent.h"
 #include "Weapons/IronveilWeapon.h"
@@ -63,10 +66,42 @@ namespace
 	constexpr float LandedFrom = 220.f;
 	/** Slower than this (cm/s) a landing is one on the spot. */
 	constexpr float LandedStanding = 200.f;
+
+	/** Who has the seat beside this body's in the transport, or null. */
+	const FIronveilBoarder* FindSeatNeighbour(const AIronveilCharacter& Character)
+	{
+		const int32 Beside = FIronveilSeated::GetNeighbour(Character.GetBoarder().Seat);
+		for (TActorIterator<AIronveilCharacter> It(Character.GetWorld()); Beside != INDEX_NONE && It; ++It)
+		{
+			if (It->GetBoarder().Seat == Beside)
+			{
+				return &It->GetBoarder();
+			}
+		}
+		return nullptr;
+	}
 }
 
 const FName UIronveilAnimInstance::UnarmedHoldStyle = TEXT("Unarmed");
 const FName UIronveilAnimInstance::WholeBodySlot = TEXT("WholeBody");
+
+bool FIronveilAnimInstanceProxy::Evaluate(FPoseContext& Output)
+{
+	EvaluateAnimationNode(Output);
+	BodyLayer.Apply(Output.Pose, BodyTouch);
+	Twist.Apply(Output.Pose);
+	return true;
+}
+
+FAnimInstanceProxy* UIronveilAnimInstance::CreateAnimInstanceProxy()
+{
+	return new FIronveilAnimInstanceProxy(this);
+}
+
+void UIronveilAnimInstance::DestroyAnimInstanceProxy(FAnimInstanceProxy* InProxy)
+{
+	delete static_cast<FIronveilAnimInstanceProxy*>(InProxy);
+}
 
 void UIronveilAnimInstance::NativeInitializeAnimation()
 {
@@ -120,6 +155,7 @@ void UIronveilAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	SquareLegsWeight = AimOffsetWeight > UE_KINDA_SMALL_NUMBER ? LegsSquare : 0.f;
 
 	UpdateWeaponHold(*Character, DeltaSeconds);
+	UpdateBodyTouch(*Character, DeltaSeconds);
 }
 
 float UIronveilAnimInstance::GetRunCadence(float RunSpeed) const
@@ -143,6 +179,12 @@ float UIronveilAnimInstance::GetRunCadence(float RunSpeed) const
 	return Shown / Pace * FMath::Clamp(RunSpeed / Shown, 0.4f, MaxMovePlayRate);
 }
 
+float UIronveilAnimInstance::GetCrouchCadence(float CrouchedSpeed) const
+{
+	// Slower, the steps are shorter, not fewer.
+	return FMath::Clamp(CrouchedSpeed / GetDefault<UIronveilMovementTuning>()->CrouchSpeed, 1.f, MaxMovePlayRate) / CrouchCycleSeconds;
+}
+
 float UIronveilAnimInstance::GetCadence() const
 {
 	const bool bRuns = Legs == static_cast<int32>(ELegs::Run);
@@ -152,10 +194,31 @@ float UIronveilAnimInstance::GetCadence() const
 	}
 	if (bIsCrouched)
 	{
-		// Slower, the steps are shorter, not fewer.
-		return FMath::Clamp(Speed / GetDefault<UIronveilMovementTuning>()->CrouchSpeed, 1.f, MaxMovePlayRate) / CrouchCycleSeconds;
+		return GetCrouchCadence(Speed);
 	}
 	return GetRunCadence(!bRuns && !RunCycles.IsEmpty() ? FMath::Max(RunPoseSpeed, RunCycles[0].X) : RunPoseSpeed);
+}
+
+float UIronveilAnimInstance::GetStepPhase(float Before, float DeltaSeconds) const
+{
+	const USkeletalMeshComponent* Body = GetSkelMeshComponent();
+	const AIronveilCharacter* Character = Cast<AIronveilCharacter>(TryGetPawnOwner());
+	if (Character && Character->GetDropStage() == EIronveilDropStage::Boarding && Character->GetBoarder().IsSet())
+	{
+		// Along the transport's hold the legs show a walk by the ground they cover (FIronveilDropPoses); the run goes on unseen under it.
+		const double Along = IronveilBoardingSteps::GetAlong(Character->GetIronveilMovement()->GetActorFeetLocation());
+		if (IronveilBoardingSteps::GetWalkShare(Along) > 0.f)
+		{
+			return FMath::Frac(IronveilBoardingSteps::GetWalkPhase(Character->GetBoarder().Seat, Along));
+		}
+	}
+	if (!Body || !Character || Body->bRecentlyRendered)
+	{
+		return RunPhase;
+	}
+	const float GroundSpeed = Character->GetVelocity().Size2D();
+	const float Cadence = Character->bIsCrouched ? GetCrouchCadence(GroundSpeed) : GetRunCadence(GroundSpeed);
+	return FMath::Frac(Before + Cadence * DeltaSeconds);
 }
 
 void UIronveilAnimInstance::UpdateStance(const AIronveilCharacter& Character, float DeltaSeconds)
@@ -225,12 +288,16 @@ bool UIronveilAnimInstance::UpdateAir(const AIronveilCharacter& Character, float
 {
 	const UIronveilCharacterMovementComponent* Movement = Character.GetIronveilMovement();
 	const bool bWasInAir = bIsInAir;
-	bIsInAir = Movement && (Movement->IsFalling() || Movement->IsGoingOver() || Movement->GetDropStage() != EIronveilDropStage::None);
+	// Sent aboard in the middle of a jump, that jump still ends on the ground.
+	const bool bEndsJump = Movement && Movement->GetDropStage() == EIronveilDropStage::Boarding && Movement->GetBoardingPose().bInAir;
+	bIsInAir = Movement && (Movement->IsFalling() || Movement->IsGoingOver() || IsOverTheLand(Movement->GetDropStage()) || bEndsJump);
 	if (!bIsInAir)
 	{
 		WallHandAlpha = 0.f;
-		return bWasInAir && DownSpeed > LandedFrom;
+		// Out of its canopy the body has a landing of its own (FIronveilTouchdown).
+		return bWasInAir && !bHung && DownSpeed > LandedFrom;
 	}
+	bHung = Movement->GetDropStage() == EIronveilDropStage::Canopy;
 
 	const float Up = static_cast<float>(Character.GetVelocity().Z);
 	const bool bWasOver = bWasInAir && AirClip == static_cast<int32>(EAir::Vault);
@@ -291,21 +358,28 @@ void UIronveilAnimInstance::UpdateRun(const AIronveilCharacter& Character, float
 	Legs = static_cast<int32>(NewLegs);
 
 	const bool bMoving = Speed > StepsFrom || NewLegs == ELegs::Run;
+	const bool bSetsOff = bMoving && !bWasMoving && !bIsInAir;
 	RunPoseSpeed = Facing.IsLettingGo() ? Speed : FMath::Max(Speed, RunPoseSpeed - RunPoseSlowing * DeltaSeconds);
 	if (bLanded && AirClip != static_cast<int32>(EAir::OnTheSpot))
 	{
 		// Down on the foot the leap reached with.
 		RunPhase = AirClip == static_cast<int32>(EAir::LeapLeft) ? 0.f : 0.5f;
 	}
-	else if (bMoving && !bWasMoving && !bIsInAir)
+	else if (bSetsOff)
 	{
 		RunPhase = StartPhase;
 	}
 	else if (!bIsInAir)
 	{
 		// One rhythm whatever the legs do, so that a shot or a crouch does not break the stride.
-		RunPhase = FMath::Frac(RunPhase + GetCadence() * DeltaSeconds);
+		RunPhase = FMath::Frac(RunPhase + GetCadence() * BoardingHaste / BoardingStride * DeltaSeconds);
 	}
+	if (const TOptional<FIronveilTouchdown::FStep> Step = Character.GetTouchdown().GetStep(); Step.IsSet() && !bIsInAir)
+	{
+		// Out of the canopy into the run: on the foot it comes down with, or opens to its new way with.
+		RunPhase = FMath::Frac((Step->bLeft ? 0.f : 0.5f) - GetCadence() * Step->In);
+	}
+	TimeBoardingRun(Character, bSetsOff);
 	bWasMoving = bMoving || bIsInAir;
 
 	LandedFor = FMath::Max(LandedFor - DeltaSeconds, 0.f);
@@ -315,6 +389,69 @@ void UIronveilAnimInstance::UpdateRun(const AIronveilCharacter& Character, float
 		LandedDip = FMath::Clamp(DownSpeed / AirClipDown, 0.5f, 1.f) * MostLandedDip;
 	}
 	RunDip = FMath::FInterpConstantTo(RunDip, FMath::Max(LandedFor > 0.f ? LandedDip : 0.f, Facing.GetPush() * PushDip), DeltaSeconds, RunDipSpeed);
+}
+
+void UIronveilAnimInstance::TimeBoardingRun(const AIronveilCharacter& Character, bool bSetsOff)
+{
+	const AIronveilGameState* const State = GetWorld()->GetGameState<AIronveilGameState>();
+	if (Character.GetDropStage() != EIronveilDropStage::Boarding || !Character.GetBoarder().IsSet() || bIsInAir || !State)
+	{
+		bBoardingTimed = false;
+		BoardingHaste = 1.f;
+		BoardingStride = 1.f;
+		return;
+	}
+	BoardingStride = IronveilBoardingSteps::GetStride(IronveilBoardingSteps::GetAlong(Character.GetIronveilMovement()->GetBoardingPose().Feet));
+	if (bSetsOff || (!bBoardingTimed && Speed > StepsFrom))
+	{
+		const IronveilBoardingSteps::FRun Timed = IronveilBoardingSteps::TimeRun(Character.GetBoarder(), State->GetDepartureSeconds(), RunPhase, bSetsOff, [this](float RunSpeed) { return GetRunCadence(RunSpeed); });
+		RunPhase = Timed.Phase;
+		BoardingHaste = Timed.Haste;
+		bBoardingTimed = true;
+	}
+}
+
+FIronveilBodyTouch UIronveilAnimInstance::GetBoardingTouch(const AIronveilCharacter& Character)
+{
+	const UIronveilCharacterMovementComponent* const Movement = Character.GetIronveilMovement();
+	const USkeletalMeshComponent* const Body = GetSkelMeshComponent();
+	const AIronveilGameState* const State = GetWorld()->GetGameState<AIronveilGameState>();
+	const FIronveilBoarder& Boarder = Character.GetBoarder();
+	if (!Body || !State || !Boarder.IsSet() || Movement->GetBoardingPose().Feet.IsZero())
+	{
+		return FIronveilBodyTouch();
+	}
+	if (!Movement->GetBoardingPose().bAboard)
+	{
+		return IronveilBoardingSteps::GetTouch(Boarder.Seat, Body->GetComponentTransform());
+	}
+	if (!Seated.IsPlanned())
+	{
+		Seated.Plan(Boarder, FindSeatNeighbour(Character));
+	}
+	return Seated.Update(State->GetDepartureSeconds());
+}
+
+void UIronveilAnimInstance::UpdateBodyTouch(const AIronveilCharacter& Character, float DeltaSeconds)
+{
+	FIronveilBodyTouch& Shown = GetProxyOnGameThread<FIronveilAnimInstanceProxy>().BodyTouch;
+	const bool bWasStanding = !Shown.bOff && !Shown.bInAir;
+	const bool bBoards = Character.GetDropStage() == EIronveilDropStage::Boarding;
+	FIronveilBodyTouch Touch = bBoards ? GetBoardingTouch(Character) : Character.GetDropTouch();
+	if (Touch.bOff && Shown.bOff)
+	{
+		return;
+	}
+	if (!bBoards && !Touch.bInAir)
+	{
+		// On the ground the hands take the weapon at once, wherever the bent body carries it: where it was last drawn.
+		const UWeaponCarryComponent* const Carry = Character.GetWeaponCarry();
+		const float Free = Carry && (Carry->IsSwitching() || Carry->GetWeaponInHand()) ? 0.f : 1.f;
+		FreeRightHand = bWasStanding ? FMath::FInterpConstantTo(FreeRightHand, Free, DeltaSeconds, LeftHandIKInterpSpeed) : Free;
+		Touch.RightHand.Share *= FreeRightHand;
+		Touch.RightHand.Stays = RightHandReachAlpha;
+	}
+	Shown = Touch;
 }
 
 void UIronveilAnimInstance::UpdateWeaponHold(const AIronveilCharacter& Character, float DeltaSeconds)

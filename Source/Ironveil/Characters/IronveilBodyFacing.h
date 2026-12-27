@@ -34,6 +34,8 @@ struct FIronveilBodyFacing
 		/** Going over a wall, straight across it whatever the view and the stick do, in a pose with its own lean. */
 		bool bGoingOver = false;
 		float OverYaw = 0.f;
+		/** Led along a way of its own (aboard the transport): it faces this (degrees) and runs or stands as it goes. */
+		TOptional<float> LedYaw;
 	};
 
 	void Update(const FInput& Input, float DeltaSeconds);
@@ -51,11 +53,17 @@ struct FIronveilBodyFacing
 	float GetCarriedSpeed() const { return static_cast<float>(Carried.Size()); }
 	/** How hard the run is being changed, 0 to 1: a start or a turn, not a steady run. */
 	float GetPush() const { return Push; }
+	/** Just down from the air and run another way than it came, it comes round on its feet: how far still (degrees, to its right), and in how long (seconds). 0 else. */
+	float GetTurnLeft() const { return TurnLeft; }
+	float GetTurnsIn() const { return TurnsIn; }
 
 	/** How far a run at Speed leans forward (degrees). The run's own clips are made to stand level under it. */
 	static IRONVEIL_API float LeanAt(float Speed, float RunSpeed, float SprintSpeed);
 
 private:
+	/** Toward the way it runs. */
+	void TurnToRun(float Way, float DeltaSeconds);
+
 	float Yaw = 0.f;
 	/** Forward, and to the right (degrees). */
 	float Lean = 0.f;
@@ -68,6 +76,14 @@ private:
 	float LastSpeed = 0.f;
 	/** How long it has been too slow to run. */
 	float SlowFor = 0.f;
+	/** Since it was last on its way down from the plane (seconds). */
+	float DownFor = 1000.f;
+	float TurnLeft = 0.f;
+	float TurnsIn = 0.f;
+	float TurnSeconds = 0.f;
+	/** Led along a way: how far it still faces off it, from where it faced when that began (degrees). */
+	float LedOff = 0.f;
+	bool bLed = false;
 	bool bRunningFree = false;
 	bool bFacingView = false;
 	bool bLettingGo = true;

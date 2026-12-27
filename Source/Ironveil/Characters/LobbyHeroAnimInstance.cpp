@@ -60,6 +60,13 @@ TCHAR LobbyEmotes::GetIcon(ELobbyEmote Emote)
 
 bool FLobbyHeroAnimInstanceProxy::Evaluate(FPoseContext& Output)
 {
+	EvaluateClipsAndEmote(Output);
+	Twist.Apply(Output.Pose);
+	return true;
+}
+
+void FLobbyHeroAnimInstanceProxy::EvaluateClipsAndEmote(FPoseContext& Output)
+{
 	if (Pose.Idle)
 	{
 		FAnimationPoseData IdleData(Output);
@@ -71,7 +78,7 @@ bool FLobbyHeroAnimInstanceProxy::Evaluate(FPoseContext& Output)
 	}
 	if (Pose.Emote == ELobbyEmote::Count || Pose.EmoteWeight <= 0.f)
 	{
-		return true;
+		return;
 	}
 
 	CacheArms();
@@ -88,7 +95,6 @@ bool FLobbyHeroAnimInstanceProxy::Evaluate(FPoseContext& Output)
 	FAnimationPoseData OutputData(Output);
 	const FAnimationPoseData EmoteData(Emote);
 	FAnimationRuntime::BlendTwoPosesTogetherInPlace(OutputData, EmoteData, 1.f - Pose.EmoteWeight);
-	return true;
 }
 
 void FLobbyHeroAnimInstanceProxy::EvaluateClips(FPoseContext& Emote, const FPoseContext& Idle) const

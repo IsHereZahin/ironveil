@@ -1,26 +1,17 @@
 #pragma once
 
-#include "Materials/MaterialInstanceDynamic.h"
+#include "CoreMinimal.h"
 
 /**
- * The mannequins' painted panels worn as cloth: a dull team colour with no gloss or metal in it, in a match and in the
- * lobby alike (2026-12-23: the samples' lacquered blue read as a toy in the middle of every picture). Light enough to
- * be seen in shade, and the two teams still told apart at a glance.
+ * The team's colour, dyed into the body's yoke, collar and boot tabs (M_Rigger) and seen from the viewer's side: their
+ * own body, their team's, everybody else's. Linear, from the character's design sheet; the enemies' is the darkest of
+ * the three, so blue and red stay apart for colour-blind players too.
  */
 namespace UniformPaint
 {
 	inline const FName Tint = TEXT("Paint Tint");
-	inline const FLinearColor Friendly(0.08f, 0.112f, 0.148f);
-	inline const FLinearColor Hostile(0.27f, 0.075f, 0.04f);
+	inline const FLinearColor Own(0.061f, 0.175f, 0.136f);
+	inline const FLinearColor Friendly(0.038f, 0.113f, 0.274f);
+	inline const FLinearColor Hostile(0.274f, 0.025f, 0.023f);
 	inline const FLinearColor Neutral(0.16f, 0.16f, 0.15f);
-
-	inline void Apply(UMaterialInstanceDynamic& Material, const FLinearColor& Colour)
-	{
-		Material.SetVectorParameterValue(Tint, Colour);
-		Material.SetScalarParameterValue(TEXT("MetalPaintMetallic"), 0.f);
-		Material.SetScalarParameterValue(TEXT("MetalPaintRoughness"), 0.88f);
-		// The sample's glowing emblem on the chest goes the way of the cloth round it.
-		Material.SetVectorParameterValue(TEXT("LogoTint"), Colour);
-		Material.SetScalarParameterValue(TEXT("EmissivePower"), 0.f);
-	}
 }

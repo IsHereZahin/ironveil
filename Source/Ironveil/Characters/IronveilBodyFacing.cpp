@@ -7,6 +7,15 @@ namespace
 	/** Turning to the view to fight: from any way to the aim within three pictures, so the first shot leaves a gun that points there. */
 	constexpr float FightTurnRate = 4800.f;
 
+	/**
+	 * Down on the ground out of the air the feet have to come round first: a turn of more than so much that begins within
+	 * so long after it is taken on them, for so long at a quarter and at half of a circle (degrees, seconds).
+	 */
+	constexpr float LandedTurnFrom = 45.f;
+	constexpr float LandedTurnWithin = 0.25f;
+	const FVector2f LandedTurns(90.f, 180.f);
+	const FVector2f LandedTurnSeconds(0.2f, 0.28f);
+
 	/** Slower than this (cm/s) the body keeps facing the way it did; the run pose starts and ends round it. */
 	constexpr float TravelSpeedOn = 90.f;
 	constexpr float TravelSpeedOff = 50.f;
@@ -24,6 +33,8 @@ namespace
 	/** How quickly the body throws itself over, and how quickly its weight comes round after the velocity (per second). */
 	constexpr float LeanInterpSpeed = 24.f;
 	constexpr float CarriedInterpSpeed = 9.f;
+	/** Led along a way, it comes round to it from where it faced (per second). */
+	constexpr float LedInterpSpeed = 9.f;
 	/** Smaller changes of speed than this share of a run are part of running. */
 	constexpr float PushFrom = 0.25f;
 }
@@ -32,6 +43,27 @@ float FIronveilBodyFacing::LeanAt(float Speed, float RunSpeed, float SprintSpeed
 {
 	return Speed <= RunSpeed ? FMath::GetMappedRangeValueClamped(FVector2f(0.f, RunSpeed), FVector2f(0.f, RunLean), Speed)
 		: FMath::GetMappedRangeValueClamped(FVector2f(RunSpeed, SprintSpeed), FVector2f(RunLean, SprintLean), Speed);
+}
+
+void FIronveilBodyFacing::TurnToRun(float Way, float DeltaSeconds)
+{
+	const float Off = static_cast<float>(FMath::FindDeltaAngleDegrees(Yaw, Way));
+	if (TurnsIn <= 0.f && DownFor < LandedTurnWithin && FMath::Abs(Off) > LandedTurnFrom)
+	{
+		TurnSeconds = FMath::GetMappedRangeValueClamped(LandedTurns, LandedTurnSeconds, FMath::Abs(Off));
+		TurnsIn = TurnSeconds;
+	}
+	if (TurnsIn <= 0.f)
+	{
+		Yaw = FMath::FixedTurn(Yaw, Way, TravelTurnRate * DeltaSeconds);
+		return;
+	}
+	// Slowly, quickly and slowly again, there in time wherever the stick goes meanwhile.
+	auto GetLeft = [this](float Seconds) { return FMath::SmoothStep(0.f, TurnSeconds, Seconds); };
+	const float Before = GetLeft(TurnsIn);
+	TurnsIn = FMath::Max(TurnsIn - DeltaSeconds, 0.f);
+	TurnLeft = Off * GetLeft(TurnsIn) / FMath::Max(Before, UE_SMALL_NUMBER);
+	Yaw = FRotator::NormalizeAxis(Way - TurnLeft);
 }
 
 void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
@@ -46,13 +78,16 @@ void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 		bPlaced = true;
 	}
 	const FVector2D Steering = FVector2D(Input.Steering).GetSafeNormal();
-	const bool bSteered = !Steering.IsZero();
+	const bool bSteered = !Steering.IsZero() || (Input.LedYaw.IsSet() && Speed > TravelSpeedOff);
 	bLettingGo = !bSteered && (Speed < TravelSpeedOff || Speed < LastSpeed - StoppingFrom * DeltaSeconds);
 	LastSpeed = Speed;
 	Carried = FMath::Vector2DInterpTo(Carried, Velocity, DeltaSeconds, CarriedInterpSpeed);
 
 	bFacingView = Input.bFaceView;
 	SlowFor = Speed > TravelSpeedOff ? 0.f : SlowFor + DeltaSeconds;
+	DownFor = Input.bDropping ? 0.f : DownFor + DeltaSeconds;
+	const float TurnedBefore = TurnsIn;
+	TurnLeft = 0.f;
 	bRunningFree = !Input.bFaceView && (bRunningFree ? SlowFor < (bSteered ? TurnRoundSeconds : UE_SMALL_NUMBER) : Speed > TravelSpeedOn);
 	if (Input.bGoingOver)
 	{
@@ -62,6 +97,11 @@ void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 		SlowFor = 0.f;
 		Yaw = FMath::FixedTurn(Yaw, Input.OverYaw, TravelTurnRate * DeltaSeconds);
 	}
+	else if (Input.LedYaw.IsSet())
+	{
+		LedOff = bLed ? FMath::FInterpTo(LedOff, 0.f, DeltaSeconds, LedInterpSpeed) : FRotator::NormalizeAxis(Yaw - Input.LedYaw.GetValue());
+		Yaw = FRotator::NormalizeAxis(Input.LedYaw.GetValue() + LedOff);
+	}
 	else if (Input.bFaceView)
 	{
 		Yaw = FMath::FixedTurn(Yaw, Input.ViewYaw, FightTurnRate * DeltaSeconds);
@@ -69,8 +109,12 @@ void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 	else if (bRunningFree && !bLettingGo)
 	{
 		const FVector2D Way = bSteered ? Steering : Velocity;
-		Yaw = FMath::FixedTurn(Yaw, static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X))), TravelTurnRate * DeltaSeconds);
+		TurnToRun(static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X))), DeltaSeconds);
 	}
+	// To fight, over a wall or with the stick let go it is over at once.
+	TurnsIn = TurnsIn < TurnedBefore || TurnedBefore <= 0.f ? TurnsIn : 0.f;
+
+	bLed = Input.LedYaw.IsSet();
 
 	// The body goes over toward where it is being taken before its weight has followed, and straightens as it has.
 	const FVector2D Change = ((Velocity - Carried) / FMath::Max(Input.RunSpeed, 1.f)).GetClampedToMaxSize(1.0);
@@ -79,12 +123,14 @@ void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 	const bool bPushes = bLeans && !Input.bInAir;
 	Push = bPushes ? FMath::GetMappedRangeValueClamped(FVector2f(PushFrom, 1.f), FVector2f(0.f, 1.f), static_cast<float>(Change.Size())) : 0.f;
 	const float Steady = bLeans ? LeanAt(Speed, Input.RunSpeed, Input.SprintSpeed) : 0.f;
+	// Still coming round to the way it runs, it leans that way all the same.
+	const float SteadyAhead = Steady * FMath::Cos(FMath::DegreesToRadians(TurnLeft));
 	const FVector2D Wanted = Velocity.GetSafeNormal() * Steady + (bPushes ? Change * PushLean : FVector2D::ZeroVector);
 	LeanOverGround = FMath::Vector2DInterpTo(LeanOverGround, Wanted, DeltaSeconds, LeanInterpSpeed);
 	double Sine = 0.0;
 	double Cosine = 1.0;
 	FMath::SinCos(&Sine, &Cosine, FMath::DegreesToRadians(static_cast<double>(Yaw)));
 	const float Ahead = static_cast<float>(LeanOverGround | FVector2D(Cosine, Sine));
-	Lean = bLeans ? FMath::Clamp(Ahead, Steady - PushLeanAhead, Steady + PushLeanAhead) : Ahead;
+	Lean = bLeans ? FMath::Clamp(Ahead, SteadyAhead - PushLeanAhead, SteadyAhead + PushLeanAhead) : Ahead;
 	Bank = static_cast<float>(LeanOverGround | FVector2D(-Sine, Cosine));
 }
