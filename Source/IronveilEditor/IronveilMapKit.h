@@ -26,7 +26,9 @@ enum class EMapCollision : uint8
 	 * Unseen and solid to players only: the panel that keeps a player from slipping between a railing's posts.
 	 * Shots and the camera pass through it, as they would between the posts.
 	 */
-	Railing
+	Railing,
+	/** Unseen and solid to the shoulder camera only: it fills a window's opening. Players, shots, throwables and sight pass. */
+	CameraPane
 };
 
 /** How far away a piece stops being drawn. */
@@ -117,6 +119,8 @@ public:
 	void Finish(const FMapFrame& Frame, EMapSurface Look, const FVector& LocalCenter, const FVector& Size, EMapCull Cull = EMapCull::Prop);
 	/** Something solid with nothing of its own to see: the body of a fence or a wall whose parts are drawn one by one. */
 	void Solid(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size, const FQuat& LocalRotation = FQuat::Identity, EMapCull Cull = EMapCull::Prop);
+	/** Fills a window's opening for the shoulder camera alone (EMapCollision::CameraPane). */
+	void CameraPane(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size);
 	/** An upright cylinder Diameter across and Height tall, centred at Center (turned by Rotation). */
 	void Cylinder(EMapSurface Look, const FVector& Center, float Diameter, float Height, const FQuat& Rotation = FQuat::Identity,
 		EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
@@ -213,6 +217,10 @@ public:
 	double DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown = nullptr, EMapMesh* OutKind = nullptr) const;
 	/** How many trees' trunks stand within Reach metres (20 m or less) of a point (design metres): how wooded it is. */
 	int32 TreesWithin(const FVector2D& Metres, double Reach) const;
+	/** Something low and dense stands there, Reach metres round (a shrub, a stone among them; 4 m or less): the ground's own colour is darker under it. */
+	void DarkFoot(const FVector2D& Metres, double Reach);
+	/** How dark that makes the ground at Metres: 1 under such a thing, 0 from its Reach on. */
+	double DarkFootAt(const FVector2D& Metres) const;
 	/** How many of each kind of object the map holds (Allow), and how many more were asked for and left out. */
 	const TMap<FString, int32>& GetAllowed() const { return Allowed; }
 	const TMap<FString, int32>& GetRefused() const { return Refused; }
@@ -388,6 +396,8 @@ private:
 	};
 	TArray<FTreeSpot> Trees;
 	TMap<FIntPoint, TArray<int32>> TreeCells;
+	/** Every DarkFoot, its Reach in Z (metres), bucketed by 4 m cell. */
+	TMap<FIntPoint, TArray<FVector>> DarkFeet;
 };
 
 /** A room ready to be furnished by hand (FBuildingSpec::Furnish). */

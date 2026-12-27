@@ -62,6 +62,18 @@ void FIronveilMeshBuilder::SetData(int32 Vertex, const FVector2f& Data)
 	bHasData = true;
 }
 
+void FIronveilMeshBuilder::SetChannel(int32 Channel, int32 Vertex, const FVector2f& Data)
+{
+	const int32 Index = Channel - 2;
+	check(Index >= 0 && Vertices.IsValidIndex(Vertex));
+	if (Index >= MoreChannels.Num())
+	{
+		MoreChannels.SetNum(Index + 1);
+	}
+	MoreChannels[Index].SetNumZeroed(Vertices.Num(), EAllowShrinking::No);
+	MoreChannels[Index][Vertex] = Data;
+}
+
 FVector2f FIronveilMeshBuilder::PackDirection(const FVector3f& Direction)
 {
 	const FVector3f On = Direction / FMath::Max(FMath::Abs(Direction.X) + FMath::Abs(Direction.Y) + FMath::Abs(Direction.Z), UE_SMALL_NUMBER);
@@ -499,7 +511,7 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 	TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
 	TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
 	TPolygonGroupAttributesRef<FName> SlotNames = Attributes.GetPolygonGroupMaterialSlotNames();
-	UVs.SetNumChannels(bHasData ? 2 : 1);
+	UVs.SetNumChannels(MoreChannels.Num() > 0 ? 2 + MoreChannels.Num() : bHasData ? 2 : 1);
 
 	Description.ReserveNewVertices(Vertices.Num());
 	Description.ReserveNewVertexInstances(Vertices.Num());
@@ -529,6 +541,11 @@ void FIronveilMeshBuilder::ToMeshDescription(FMeshDescription& Description) cons
 		if (bHasData)
 		{
 			UVs.Set(Instance, 1, Vertex.Data);
+		}
+		for (int32 Channel = 0; Channel < MoreChannels.Num(); ++Channel)
+		{
+			const int32 Index = VertexID.GetValue();
+			UVs.Set(Instance, 2 + Channel, MoreChannels[Channel].IsValidIndex(Index) ? MoreChannels[Channel][Index] : FVector2f::ZeroVector);
 		}
 		Instances.Add(Instance);
 	}

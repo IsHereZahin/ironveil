@@ -356,11 +356,14 @@ float FromAbove = smoothstep(0.22, 0.5, abs(Eye.z) / max(Range, 1.0));
 float Lies = smoothstep(400.0, 1100.0, Range) * (1.0 - smoothstep(4500.0, 9000.0, Range)) * (1.0 - 0.67 * FromAbove);
 float Blot = 0.6 * Fine + 0.4 * M18;
 float Under = smoothstep(0.02, 0.12, Wear.b);
+// Hollows 8 to 20 m across that hold the wet: the turf greener and darker in them, and the same at every height, so the land
+// keeps its pattern all the way down. Without them the open meadows were one straw yellow from the air (2026-12-27).
+float Hollow = 1.0 - smoothstep(0.38, 0.56, 0.6 * M64 + 0.4 * M18);
 // Half-worn turf still holds, matted, straw and green mixed; only what is worn harder lies open. As bare as it was worn, whole
 // plots read as sand once no tufts stood on them (2026-12-25). Under the trees the litter covers the difference.
 float Bare = Wear.r * lerp(sqrt(Wear.r), 1.0, Under);
 float Matted = 4.0 * Wear.r * (1.0 - Wear.r) * (1.0 - Under) * (0.12 + 1.05 * (M3 - 0.48));
-float Dry = smoothstep(0.25, 0.75, saturate(More.g + (M18 - 0.48) * Turn + (M3 - 0.48) * 1.5 + (Blot - 0.48) * 2.2 * Lies + Matted - 0.45 * Under));
+float Dry = smoothstep(0.25, 0.75, saturate(More.g - 0.25 * Hollow + (M18 - 0.48) * Turn + (M3 - 0.48) * 1.5 + (Blot - 0.48) * 2.2 * Lies + Matted - 0.45 * Under));
 float Needles = Wear.b * smoothstep(0.2, 0.5, More.b);
 float Leaves = Wear.b * smoothstep(0.2, 0.6, 1.0 - More.b);
 // From this weight up a layer hides what is under it whatever the two heights are, and so do the far woods.
@@ -372,17 +375,15 @@ float Whole = 0.989;
 	[branch] if (Dry > 0.02) { DryT = L.ReadColour(Colours, ColoursSampler, 0.0, 132.0, DryC); }
 	[branch] if (Dry < 0.98) { GreenT = L.ReadColour(Colours, ColoursSampler, 1.0, 132.0, GreenC); }
 	// The turf darker than the bare earth, as standing blades shade one another: as scanned the two were equally bright, and no
-	// path or worn patch showed past ten metres (2026-12-24).
-	L.C = lerp(GreenC * float4(0.88, 0.9, 0.88, 1.0), DryC * float4(0.8, 0.84, 0.8, 1.0), Dry);
+	// path or worn patch showed past ten metres (2026-12-24). The dry one paler in its yellow than it was scanned: a grazed
+	// meadow, not a ripe field.
+	L.C = lerp(GreenC * float4(0.88, 0.9, 0.88, 1.0), DryC * float4(0.74, 0.82, 0.84, 1.0), Dry);
+	L.C.rgb *= 1.0 - 0.16 * Hollow;
 	L.R = L.ReadRelief(Relief, ReliefSampler, Dry < 0.98 ? 1.0 : 0.0, 132.0, Dry < 0.98 ? GreenT : DryT);
 	// Dry patches bleached by the sun.
 	L.C.rgb *= 1.0 + 0.06 * smoothstep(0.75, 1.0, Dry) * smoothstep(0.4, 0.6, M3);
 	// About as bright on the whole as before: 0.34 is the turf's mean height.
 	L.C.rgb *= 1.0 + Lies * (0.18 * smoothstep(0.5, 0.6, Blot) - 0.32 * (1.0 - smoothstep(0.36, 0.46, Blot)) + 0.5 * (L.C.a - 0.34));
-	// What the mower leaves on the open grass, for the eye in the air alone: swaths 3.2 m wide laid one way and the other, bending
-	// with the land, broken where the turf is worn and gone over the woods' floor.
-	float Swath = 0.5 + 0.5 * cos(6.2832 * (P.y / 640.0 + 1.6 * (M64 - 0.48) + 0.5 * (M18 - 0.48)));
-	L.C.rgb *= 1.0 + 0.13 * (smoothstep(0.3, 0.7, Swath) - 0.5) * FromAbove * smoothstep(900.0, 2200.0, Range) * (1.0 - smoothstep(9000.0, 17000.0, Range)) * (1.0 - Under) * saturate(1.0 - 1.6 * Wear.r);
 	L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Wear.g, 6.0, 200.0, float3(0.9, 0.93, 0.9));
 )") // In two pieces: the compiler takes no literal over 16 KB, two bytes a letter.
 			TEXT(R"(	// The cut fields' stubble: drilled rows a hand's breadth apart and nearly straight, pale over brown, wiped out in places and
@@ -396,7 +397,8 @@ float Whole = 0.989;
 	{
 		// Trodden earth dries a shade paler; under the trees and where the plough or the wet keeps it open it stays dark. Brown
 		// soil, never sand, and its marks a third smaller than they were scanned, or they lay about like footprints (2026-12-25).
-		float3 Earth = lerp(float3(0.82, 0.79, 0.78), float3(0.68, 0.65, 0.64), saturate(max(More.a * 1.6, Wear.b * 2.5)));
+		// From the air the trodden earth is paler by a sixth, or no path shows there.
+		float3 Earth = lerp(float3(0.82, 0.79, 0.78) * (1.0 + 0.16 * FromAbove * smoothstep(1500.0, 4000.0, Range)), float3(0.68, 0.65, 0.64), saturate(max(More.a * 1.6, Wear.b * 2.5)));
 		Earth *= 0.88 + 0.2 * smoothstep(0.38, 0.6, 0.5 * M18 + 0.5 * Fine);
 		// Where turf gives way to it the two run into each other over a metre or two, in crumbs and in tufts a stride wide: at the
 		// wear map's own texel the edge was a line, from the air a drawn one (2026-12-24).
@@ -421,21 +423,25 @@ L.Over(Colours, ColoursSampler, Relief, ReliefSampler, Leaves, 4.0, 160.0, 1.0);
 }
 L.C.rgb *= 1.0 + 1.3 * (Fine - 0.48) * Wear.b;
 
-float3 C = L.C.rgb * (0.86 + 0.28 * M64) * (0.92 + 0.16 * M3) * Wear.a;
+float3 C = L.C.rgb * (0.74 + 0.52 * M64) * (0.92 + 0.16 * M3) * Wear.a;
 C *= lerp(1.0, L.R.w, 0.35 * L.Near);
-// The haze lays its blue over what lies far off, and brown earth or litter under it turned mauve from the air (drop review,
-// 2026-12-25): that much blue is taken out of them beforehand.
-C *= lerp(1.0, float3(1.06, 1.0, 0.72), saturate((Range - 6000.0) / 12000.0) * saturate(max(Wear.r, Wear.b)));
+// The haze lays its blue over what lies far off: brown earth or litter under it turned mauve from the air, and along the ground
+// the turf, which has next to no blue itself, turned from yellow to grey-green (drop review and gate 1, 2026-12-25). Beforehand
+// that much blue is taken out of them, and out of the turf the light the haze adds; from the air there is far less of it to answer.
+// Out of the earth a tenth of the red as well, and from 25 m on: worn spots were pink on the way down (2026-12-27).
+float Worn = saturate(max(Wear.r, Wear.b));
+C *= lerp(1.0, float3(0.93, 0.9, 0.45), saturate((Range - 7000.0) / 16000.0) * (1.0 - Worn) * (1.0 - FromAbove));
+C *= lerp(1.0, float3(0.9, 1.03, 0.7), saturate((Range - 2500.0) / 9000.0) * Worn);
 // Water stands in the hollows of damp ground first.
 float Damp = saturate(More.a * 1.7 - 0.7 * L.C.a);
 C *= lerp(1.0, 0.6, Damp);
 // It shines only where the earth lies open: under standing grass the sheen lay over the blades as a grey film against the sun.
 Damp *= smoothstep(0.25, 0.6, Bare);
-// The far woods' canopy between their painted trees.
+// The far woods' canopy between their painted trees, and the shade beside them, which is as green over a turned wood's foot as any.
 [branch] if (Data.y > 0.0)
 {
 	float Autumn = Macro.SampleGrad(MacroSampler, P / 9000.0 + 0.83, PX / 9000.0, PY / 9000.0).r;
-	C = lerp(C, lerp(CanopyTint * (0.75 + 0.5 * Fine), CanopyAutumn, saturate((Autumn - 0.58) * 6.0) * Fine), Data.y);
+	C = lerp(C, lerp(CanopyTint * (0.75 + 0.5 * Fine), CanopyAutumn, saturate((Autumn - 0.58) * 6.0) * Fine * smoothstep(0.65, 0.95, Data.y)), Data.y);
 }
 
 float2 N = (L.R.xy * 2.0 - 1.0) * L.Near * (1.0 - 0.6 * Damp);
@@ -751,8 +757,9 @@ float Rand = frac(Own + Instance * 7.31);
 float Bare = max(max(smoothstep(0.45, 0.72, Wear.r), 0.92 * smoothstep(0.3, 0.6, Wear.g)), max(smoothstep(0.25, 0.5, More.r), 0.85 * Wear.b));
 float Grows = 1.0 - BareKill * step(frac(Rand * 3.7 + 0.13), Bare);
 // As the turf under it, but every clump a little its own way: green ones stand among the straw.
-float Dry = smoothstep(0.25, 0.75, saturate(More.g + (M18 - 0.48) * 2.4 + (M3 - 0.48) * 1.5 - 0.45 * smoothstep(0.02, 0.12, Wear.b) + (frac(Rand * 9.7) - 0.5) * 0.5));
-return float4(Grows, Dry, Wear.a * (0.86 + 0.28 * Slow.x), Rand);
+float Hollow = 1.0 - smoothstep(0.38, 0.56, 0.6 * Slow.x + 0.4 * M18);
+float Dry = smoothstep(0.25, 0.75, saturate(More.g - 0.25 * Hollow + (M18 - 0.48) * 2.4 + (M3 - 0.48) * 1.5 - 0.45 * smoothstep(0.02, 0.12, Wear.b) + (frac(Rand * 9.7) - 0.5) * 0.5));
+return float4(Grows, Dry, Wear.a * (0.74 + 0.52 * Slow.x) * (1.0 - 0.16 * Hollow), Rand);
 )"), { { TEXT("Root"), Root }, { TEXT("Slow"), Slow }, { TEXT("Origin"), Origin }, { TEXT("Size"), Graph.ScalarParameter(IronveilMapArt::TerrainDetailSize, 1.f) },
 				{ TEXT("Own"), FPin{ Vertex.Expression, 1 } }, { TEXT("Instance"), Graph.PerInstanceRandom() }, { TEXT("BareKill"), Graph.ScalarParameter(BareKillName, 0.f) },
 				{ TEXT("Detail"), TexturePin(Graph, Shared.NoDetail, IronveilMapArt::TerrainGroundDetail) }, { TEXT("Mix"), TexturePin(Graph, Shared.NoMix, IronveilMapGround::TerrainGroundMix) },
@@ -797,7 +804,7 @@ return Since > 0.5 ? S * saturate((Time - Since + 1.0) * 2.0) : S;
 			// standing on it as dark spots; RootTint gives the feet the very colour of the ground they stand on, and the blades half of it.
 			const FPin Colour = Graph.Custom(TEXT(R"(
 float3 Blade = Sheet * Tint * lerp(float3(1.0, 1.2, 0.86), float3(1.42, 1.28, 1.06), Look.x) * lerp(0.62, 1.04, saturate(Up * 1.9));
-float3 Turf = lerp(float3(0.099, 0.11, 0.028), float3(0.155, 0.126, 0.043), Look.x);
+float3 Turf = lerp(float3(0.099, 0.11, 0.028), float3(0.143, 0.123, 0.045), Look.x);
 float3 Grown = Turf * (dot(Sheet, float3(0.21, 0.72, 0.07)) / 0.1) * lerp(0.75, 1.15, saturate(Up * 1.5));
 Blade = lerp(Blade, Grown, 0.6 * RootTint);
 // Within a few steps blades are seen one by one: whatever hue the turf lends them, each keeps its own light and dark.
@@ -1191,7 +1198,12 @@ UMaterialInterface* IronveilMapGround::BuildTerrainMaterial(UTexture2D* Macro, U
 		return nullptr;
 	}
 	Material->bTangentSpaceNormal = false;
+	// The ground's own data, its woods' shade only where they cast none themselves: past the planted trees, which end 285 m from
+	// the hamlet, and past the sun's shadows, which reach 400 m deep into the picture from the air (IronveilCharacterDrop).
+	Material->NumCustomizedUVs = 2;
 	FIronveilMaterialGraph Graph(*Material);
+	Graph.Output(Graph.Custom(TEXT("return float2(Data.x, Data.y * max(smoothstep(28500.0, 31000.0, length(World.xy)), smoothstep(36000.0, 40000.0, dot(Eye, ResolvedView.ViewForward))));"),
+		{ { TEXT("Data"), Graph.TexCoord(1) }, { TEXT("World"), Graph.WorldPosition() }, { TEXT("Eye"), Graph.CameraRelativePosition() } }, 2), MP_CustomizedUVs1);
 	const FIronveilMaterialPin Vertex = Graph.VertexColor();
 	const FIronveilMaterialPin Origin = Graph.Append(Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginX, 0.f), Graph.ScalarParameter(IronveilMapArt::TerrainDetailOriginY, 0.f));
 	const FString Code = FString(TilerCode) + TerrainMakeup + (bPaintedNoise ? TerrainNoisePainted : TerrainNoiseRead) + TerrainLayers;

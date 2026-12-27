@@ -499,6 +499,8 @@ namespace IronveilMapArt
 		UStaticMesh* Meshes[static_cast<int32>(EMapMesh::Count)] = {};
 		/** What casts a mesh's shadow in its stead: a plain stand-in placed with every instance of it, which no view draws. */
 		TMap<const UStaticMesh*, UStaticMesh*> ShadowCasters;
+		/** The shrubs that bow out of a player's sight (IronveilMapTrees): they write their own motion, however small they are. */
+		TSet<const UStaticMesh*> Bowing;
 		UMaterialInterface* Terrain = nullptr;
 		/** M_BD_TerrainDetail: a small map's terrain, its wear read from a ground texture (MakeGroundDetailInstance). */
 		UMaterialInterface* TerrainDetail = nullptr;

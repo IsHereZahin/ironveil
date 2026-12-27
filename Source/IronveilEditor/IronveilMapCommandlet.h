@@ -16,6 +16,9 @@
  *  - the sun, sky and fog of the engine's Template_Default, made fully dynamic;
  *  - an AIronveilMapInfo with the top-down map picture, the place names and the water level;
  *  - spawn points for every mode, loot, an invisible barrier round the playable area, and a navmesh.
+ *
+ * With -AirfieldOnly it builds just /Game/Maps/L_Airfield, where a match opens (IronveilMapAirfield), and changes no other asset
+ * than that level and /Game/Maps/Airfield.
  */
 UCLASS()
 class UIronveilMapCommandlet : public UCommandlet

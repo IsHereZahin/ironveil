@@ -60,6 +60,11 @@ public:
 	 * material instance of its own; 0 where it is never set.
 	 */
 	FPin CustomData(FName Name, int32 Index);
+	/**
+	 * Now, and Before where the engine asks how the vertex stood a frame ago (its motion vectors): for a shape that is moved
+	 * by custom data, which the engine keeps no earlier values of.
+	 */
+	FPin PreviousFrameSwitch(const FPin& Now, const FPin& Before);
 	FPin Time();
 	/** 0 .. 1, different for every instance of an instanced mesh (0.5 on a single mesh): per-plant variation. */
 	FPin PerInstanceRandom();
@@ -129,6 +134,17 @@ public:
 	 * together from 15 m; eased off by 60 m, where leaves finer than a pixel came and went with every step.
 	 */
 	void SharpenNearLeaves(const FPin& Sheet);
+	/**
+	 * How much of a crown's leaves to draw here, 1 but where they stand between the eye and a player who is landing (the game
+	 * says where, IronveilSight): the arm is long then, and a spruce behind the player hid them just as they came down (drop
+	 * gate 2, 2026-12-27). Open around the player's body and closing outward, leaf by leaf. Pixel shader only; one number
+	 * read and one comparison at any other time. The shadow stays whole.
+	 */
+	FPin ClearOfSight(const FPin& FromCamera);
+	/** The player as the eye sees them (IronveilSight::Player): right, up, ahead (cm; 0 when nobody is followed), how much is thinned for a landing. */
+	FPin SeenPlayer();
+	/** One of the values the plants are told of the player's sight (IronveilSight). */
+	FPin SightOf(FName Name);
 	/** Sway for leaves and grass: an offset along the wind (cm), Weight 0 (rooted) to 1, Amplitude at full weight. */
 	FPin Wind(const FPin& Weight, float Amplitude, float Speed, float Scale);
 

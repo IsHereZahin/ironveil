@@ -27,6 +27,8 @@ namespace
 	constexpr double CellMetres = 200.0;
 	constexpr double ReserveCellMetres = 50.0;
 	constexpr double TreeCellCm = 2000.0;
+	/** Metres: as much as a DarkFoot reaches at the most, so those over a place lie in its cell or in one beside it. */
+	constexpr double DarkFootCell = 4.0;
 	/** How much of two neighbouring crowns' reach their trunks keep apart: in a copse their crowns meet, never merge. */
 	constexpr double TreeCrownShare = 0.65;
 	// Windows run from 85 cm to 2.5 m and are 1.5 m wide, so a player can vault in and out through them (tucked, the
@@ -243,6 +245,19 @@ void FIronveilMapKit::Solid(const FMapFrame& Frame, const FVector& LocalCenter, 
 	const FVector Center = Frame.World(LocalCenter);
 	Key.Cell = CellOf(Center);
 	Groups.FindOrAdd(Key).Add(FTransform(Frame.Rotation(LocalRotation), Center, Size / 100.f));
+}
+
+void FIronveilMapKit::CameraPane(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size)
+{
+	FGroupKey Key;
+	Key.Mesh = Art.Mesh(EMapMesh::Cube);
+	Key.Collision = EMapCollision::CameraPane;
+	Key.Cull = EMapCull::Prop;
+	Key.bCastShadow = false;
+	Key.bHidden = true;
+	const FVector Center = Frame.World(LocalCenter);
+	Key.Cell = CellOf(Center);
+	Groups.FindOrAdd(Key).Add(FTransform(Frame.Rotation(), Center, Size / 100.f));
 }
 
 void FIronveilMapKit::Cylinder(EMapSurface Look, const FVector& Center, float Diameter, float Height, const FQuat& Rotation, EMapCollision Collision, EMapCull Cull)
@@ -511,6 +526,32 @@ double FIronveilMapKit::DistanceToTree(const FVector2D& Metres, double Reach, do
 		*OutCrown = Crown;
 	}
 	return Nearest;
+}
+
+void FIronveilMapKit::DarkFoot(const FVector2D& Metres, double Reach)
+{
+	const FIntPoint Cell(FMath::FloorToInt(Metres.X / DarkFootCell), FMath::FloorToInt(Metres.Y / DarkFootCell));
+	DarkFeet.FindOrAdd(Cell).Add(FVector(Metres, FMath::Min(Reach, DarkFootCell)));
+}
+
+double FIronveilMapKit::DarkFootAt(const FVector2D& Metres) const
+{
+	const FIntPoint Cell(FMath::FloorToInt(Metres.X / DarkFootCell), FMath::FloorToInt(Metres.Y / DarkFootCell));
+	double Dark = 0.0;
+	for (int32 DY = -1; DY <= 1; ++DY)
+	{
+		for (int32 DX = -1; DX <= 1; ++DX)
+		{
+			if (const TArray<FVector>* Found = DarkFeet.Find(Cell + FIntPoint(DX, DY)))
+			{
+				for (const FVector& Foot : *Found)
+				{
+					Dark = FMath::Max(Dark, 1.0 - FMath::SmoothStep(0.45 * Foot.Z, Foot.Z, FVector2D::Distance(Metres, FVector2D(Foot))));
+				}
+			}
+		}
+	}
+	return Dark;
 }
 
 void FIronveilMapKit::Route(const FString& Name, TArray<FVector> Points)
@@ -1101,6 +1142,13 @@ void FIronveilMapKit::Place(UWorld& World) const
 			Component->SetHiddenInGame(true);
 			Component->SetVisibility(false);
 			break;
+		case EMapCollision::CameraPane:
+			Component->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			Component->SetCollisionObjectType(IronveilCollision::CameraPane);
+			Component->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Component->SetCollisionResponseToChannel(IronveilCollision::CameraPane, ECR_Block);
+			Component->SetCanEverAffectNavigation(false);
+			break;
 		}
 		if (Key.bHidden)
 		{
@@ -1111,8 +1159,10 @@ void FIronveilMapKit::Place(UWorld& World) const
 		Component->SetCastShadow(Key.bCastShadow && !Stand);
 		Component->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
 		// Only what stands big in the picture writes its own motion in the wind (the anti-aliasing needs it to let go of a
-		// trunk's or a crown's last picture): it is one more drawing of each, too dear for every bush and tuft.
-		Component->bWorldPositionOffsetWritesVelocity = Key.Cull != EMapCull::Prop && Key.Cull != EMapCull::Small && Key.Cull != EMapCull::Grass;
+		// trunk's or a crown's last picture): it is one more drawing of each, too dear for every tuft. And the shrubs, for they
+		// bow out of a player's sight and smeared.
+		Component->bWorldPositionOffsetWritesVelocity = Key.Cull != EMapCull::Prop && Key.Cull != EMapCull::Small && Key.Cull != EMapCull::Grass
+			|| Art.Bowing.Contains(Key.Mesh);
 		Component->SetupAttachment(Actor->GetRootComponent());
 		Actor->AddInstanceComponent(Component);
 		Component->RegisterComponent();
@@ -1284,6 +1334,9 @@ void IronveilMapBuild::Wall(FIronveilMapKit& Kit, const FMapFrame& Frame, EMapSu
 			const float Clear = Right - Left;
 			const float Face = Y + Outward * Thickness * 0.5f;
 			const float Lining = Thickness + 2.f;
+			// To the shoulder camera the wall goes on across the opening. It slid through open windows into the houses
+			// behind the player and saw them only through the frame (drop gate 3, 2026-12-27).
+			Kit.CameraPane(Frame, FVector(X, Y, Z0 + (Opening.Bottom + Opening.Top) * 0.5f), FVector(Clear, Thickness, Opening.Top - Opening.Bottom));
 			for (const float Jamb : { Left + 2.f, Right - 2.f })
 			{
 				Kit.Box(Frame, Trim, FVector(Start + Jamb, Y, Z0 + (Opening.Bottom + Opening.Top) * 0.5f), FVector(4.f, Lining, Opening.Top - Opening.Bottom), FQuat::Identity,

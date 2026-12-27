@@ -34,6 +34,8 @@ public:
 	void SetTangent(int32 Vertex, const FVector3f& Tangent, float BinormalSign = -1.f);
 	/** Sets a vertex's data (see FVertex::Data); a mesh with any written gets a second UV channel. */
 	void SetData(int32 Vertex, const FVector2f& Data);
+	/** Values for a UV channel after the second (2 and on), for a mesh moved by its material; Append does not carry them over. */
+	void SetChannel(int32 Channel, int32 Vertex, const FVector2f& Data);
 	/** A direction as two numbers from -1 to 1 (octahedral), for SetData; UnpackDirection is the HLSL that turns "Packed" back into it. */
 	static FVector2f PackDirection(const FVector3f& Direction);
 	static const TCHAR* const UnpackDirection;
@@ -86,6 +88,8 @@ private:
 	TArray<FVertex> Vertices;
 	TArray<TArray<int32>> SectionIndices;
 	bool bHasData = false;
+	/** Channel 2 and on, a value a vertex. */
+	TArray<TArray<FVector2f>> MoreChannels;
 };
 
 /** How a generated mesh collides. */

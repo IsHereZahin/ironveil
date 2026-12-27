@@ -3840,12 +3840,13 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// (2026-12-22 slice review: nothing in the sun brighter than about sRGB 235).
 		{ EMapSurface::Concrete, TEXT("Concrete"), PhotoGrime, FLinearColor(0.62f, 0.62f, 0.6f), 400.f, 0.9f, 0.f },
 		{ EMapSurface::ConcreteDark, TEXT("ConcreteDark"), PhotoConcrete, FLinearColor(0.42f, 0.42f, 0.41f), 400.f, 0.9f, 0.f },
-		// Corrugations 7.5 cm apart (the photograph's 20 to a 150 cm repeat).
+		// Corrugations 7.5 cm apart (the photograph's 20 to a 150 cm repeat). Deep enough in colour to hold it in the sun and
+		// through the haze: from the air the red roof was pink and the grey one white (drop review 2, 2026-12-27).
 		{ EMapSurface::TinBlue, TEXT("TinBlue"), Tin, FLinearColor(0.15f, 0.28f, 0.44f), 150.f, 0.55f, 0.f },
-		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.44f, 0.12f, 0.09f), 150.f, 0.55f, 0.f },
-		{ EMapSurface::TinGreen, TEXT("TinGreen"), Tin, FLinearColor(0.15f, 0.33f, 0.19f), 150.f, 0.55f, 0.f },
-		{ EMapSurface::TinRust, TEXT("TinRust"), Tin, FLinearColor(0.47f, 0.27f, 0.17f), 150.f, 0.65f, 0.f },
-		{ EMapSurface::TinGrey, TEXT("TinGrey"), Tin, FLinearColor(0.5f, 0.52f, 0.53f), 150.f, 0.5f, 0.45f },
+		{ EMapSurface::TinRed, TEXT("TinRed"), Tin, FLinearColor(0.37f, 0.076f, 0.054f), 150.f, 0.55f, 0.f },
+		{ EMapSurface::TinGreen, TEXT("TinGreen"), Tin, FLinearColor(0.095f, 0.275f, 0.14f), 150.f, 0.55f, 0.f },
+		{ EMapSurface::TinRust, TEXT("TinRust"), Tin, FLinearColor(0.4f, 0.2f, 0.115f), 150.f, 0.65f, 0.f },
+		{ EMapSurface::TinGrey, TEXT("TinGrey"), Tin, FLinearColor(0.39f, 0.415f, 0.43f), 150.f, 0.5f, 0.45f },
 		{ EMapSurface::Rust, TEXT("Rust"), Rust, FLinearColor(0.92f, 0.92f, 0.92f), 400.f, 0.75f, 0.1f },
 		{ EMapSurface::RustDark, TEXT("RustDark"), Rust, FLinearColor(0.55f, 0.53f, 0.51f), 400.f, 0.8f, 0.1f },
 		{ EMapSurface::Wood, TEXT("Wood"), PhotoWood, FLinearColor(0.85f, 0.75f, 0.62f), 150.f, 0.82f, 0.f },
@@ -3870,8 +3871,8 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 		// Darker and warmer again (slice reviews 4 to 6, 2026-12-22: boulders in full sun read as near-white blobs against the
 		// grass; about sRGB 150, 135, 115 in the sun is the aim).
 		{ EMapSurface::Rock, TEXT("Rock"), Granite, FLinearColor(0.2f, 0.17f, 0.14f), 200.f, 0.85f, 0.f },
-		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
-		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(1.05f, 0.95f, 0.9f), 110.f, 0.88f, 0.f },
+		{ EMapSurface::RoofTile, TEXT("RoofTile"), RoofTile, FLinearColor(0.93f, 0.77f, 0.7f), 110.f, 0.88f, 0.f },
+		{ EMapSurface::RoofTileTurned, TEXT("RoofTileTurned"), RoofTileTurned, FLinearColor(0.93f, 0.77f, 0.7f), 110.f, 0.88f, 0.f },
 		{ EMapSurface::RoofSlate, TEXT("RoofSlate"), Slate, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
 		{ EMapSurface::RoofSlateTurned, TEXT("RoofSlateTurned"), SlateTurned, FLinearColor(0.8f, 0.82f, 0.86f), 120.f, 0.86f, 0.f },
 		{ EMapSurface::Stone, TEXT("Stone"), PhotoStone, FLinearColor(1.3f, 1.24f, 1.12f), 220.f, 0.9f, 0.f },
@@ -3997,15 +3998,17 @@ bool IronveilMapArt::Build(UTexture2D* WaterMask, float MapWorldSize, const FVec
 	{
 		return false;
 	}
-	// The roofs' modelled courses and ridges: patterns drawn in their own colours, so the tint stays white.
+	// The roofs' modelled courses and ridges: patterns drawn in their own colours, so the slates' tint stays white. The clay's
+	// takes them down a little, as RoofTile's does: in the low sun its lit side was pale orange from the air (2026-12-27).
+	const FLinearColor BakedClay(0.88f, 0.8f, 0.76f);
 	UMaterial* Roof = MakeRoofMaterial(TileCourse, Macro);
 	if (!Roof)
 	{
 		return false;
 	}
-	Out.TileCourses = MakeSurfaceInstance(Roof, { EMapSurface::RoofTile, TEXT("TileCourses"), TileCourse, FLinearColor::White, 200.f, 0.8f, 0.f });
+	Out.TileCourses = MakeSurfaceInstance(Roof, { EMapSurface::RoofTile, TEXT("TileCourses"), TileCourse, BakedClay, 200.f, 0.8f, 0.f });
 	Out.SlateCourses = MakeSurfaceInstance(Roof, { EMapSurface::RoofSlate, TEXT("SlateCourses"), SlateCourse, FLinearColor::White, 200.f, 0.68f, 0.f });
-	Out.ClayRidge = MakeSurfaceInstance(Roof, { EMapSurface::RoofTile, TEXT("ClayRidge"), ClayRidge, FLinearColor::White, 160.f, 0.8f, 0.f });
+	Out.ClayRidge = MakeSurfaceInstance(Roof, { EMapSurface::RoofTile, TEXT("ClayRidge"), ClayRidge, BakedClay, 160.f, 0.8f, 0.f });
 	Out.SlateRidge = MakeSurfaceInstance(Roof, { EMapSurface::RoofSlate, TEXT("SlateRidge"), SlateRidge, FLinearColor::White, 160.f, 0.7f, 0.f });
 	if (!Out.TileCourses || !Out.SlateCourses || !Out.ClayRidge || !Out.SlateRidge)
 	{

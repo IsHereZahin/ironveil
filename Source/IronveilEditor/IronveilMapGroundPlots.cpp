@@ -199,6 +199,29 @@ namespace IronveilMapPlots
 			return All;
 		}
 
+		/**
+		 * Worn into the open meadow beyond the eastern stubble: where a tractor goes along the hedges to the fields' foot, two
+		 * wheels 1.7 m apart, and where beasts go one behind the other. The players who land by the east road come down over it,
+		 * and it was one bare yellow (drop's world, round 2, 2026-12-27). Paint alone: no way of theirs (Ways), nothing keeps
+		 * clear of it and the land is not cut by it.
+		 */
+		struct FTrace
+		{
+			FLine Line;
+			bool bWheels;
+		};
+
+		const TArray<FTrace>& Traces()
+		{
+			static const TArray<FTrace> All = {
+				{ FLine({ { 878.5, 720.0 }, { 877.0, 711.0 }, { 875.0, 700.0 }, { 874.5, 680.0 }, { 875.0, 662.0 }, { 872.0, 651.0 }, { 860.0, 646.8 }, { 840.0, 646.0 }, { 812.0, 645.5 }, { 786.0, 644.5 },
+					{ 764.0, 645.0 } }, 89, 1.8), true },
+				{ FLine({ { 875.0, 656.0 }, { 881.5, 652.5 }, { 887.0, 645.0 }, { 889.5, 634.0 }, { 888.0, 622.0 }, { 889.0, 610.0 }, { 893.0, 602.0 } }, 89, 1.8), false },
+				{ FLine({ { 893.0, 726.0 }, { 891.0, 715.0 }, { 892.0, 700.0 }, { 890.0, 684.0 }, { 889.0, 668.0 }, { 886.0, 656.0 }, { 884.0, 650.0 } }, 89, 1.8), false },
+			};
+			return All;
+		}
+
 		/** Ground worn bare where ways meet, beasts stand and wheels turn: the middle, how far out and how much. */
 		struct FWorn
 		{
@@ -298,6 +321,20 @@ namespace IronveilMapPlots
 				Out.Trodden = FMath::Max(Out.Trodden, Tread);
 				Out.Earth = FMath::Max(Out.Earth, Tread * (0.74 + 0.26 * Noise(FVector2D(Hit.Along / 5.0, 1.5), 728)));
 				Out.Dry = FMath::Max(Out.Dry, 0.2 * (1.0 - Ramp(0.6, 1.6, Hit.Distance)));
+			}
+
+			for (const FTrace& Trace : Traces())
+			{
+				const FHit Hit = Trace.Line.Find(P);
+				if (Hit.Distance > 4.0)
+				{
+					continue;
+				}
+				const double Ends = Ramp(0.0, 5.0, Hit.Left + 1.5 * Ragged);
+				const double Off = Trace.bWheels ? FMath::Abs(Hit.Distance - 0.85) : Hit.Distance;
+				const double Tread = Ends * (1.0 - Ramp(0.1, 0.5, Off + 0.4 * Ragged));
+				Out.Earth = FMath::Max(Out.Earth, Tread * (0.68 + 0.27 * Noise(FVector2D(Hit.Along / 7.0, 0.5), 770)));
+				Out.Dry = FMath::Max(Out.Dry, 0.25 * Ends * (1.0 - Ramp(0.7, 2.2, Hit.Distance)));
 			}
 
 			// The edges. A lane goes through a bank on the level and a path has worn it half down.

@@ -258,6 +258,7 @@ namespace IronveilMapConifersDetail
 	 * bright ones last with its twigs, all along its length together, so that neither chips of needles nor a bare black
 	 * stick hang in the air: what comes within two metres, and what hangs between the eye and the player, who would be
 	 * lost behind it. Within an arm's length from whole to gone, so that few boughs at a time are seen half thinned.
+	 * Kept: what a player landing behind it leaves of it (ClearOfSight).
 	 */
 	const TCHAR* const BoughFade = TEXT(R"(
 		if (GetShadowReplaceState())
@@ -266,7 +267,7 @@ namespace IronveilMapConifersDetail
 		}
 		float Away = length(Ray);
 		float EdgeOn = saturate((abs(Seen.y) - lerp(0.12, 0.0, saturate((Away - 1200.0) / 2800.0))) * 6.0);
-		if (Away > 900.0)
+		if (Away > 900.0 && Kept >= 1.0)
 		{
 			return EdgeOn;
 		}
@@ -274,6 +275,7 @@ namespace IronveilMapConifersDetail
 		float Depth = max(dot(Ray, ResolvedView.ViewForward), 1.0);
 		float2 Player = float2(dot(Ray, ResolvedView.ViewRight) / Depth + 0.19, max(dot(Ray, ResolvedView.ViewUp) / Depth + 0.05, 0.0));
 		Keep = min(Keep, max(saturate((length(Player) - 0.13) / 0.17), saturate((Depth - 290.0) / 70.0)));
+		Keep = min(Keep, Kept);
 		float Light = sqrt(max(Needle.g, 0.0));
 		float Goes = Needle.r > Needle.g * 1.05 && Light < 0.27 ? 0.4 : 1.0 - 0.65 * saturate((Light - 0.17) / 0.22);
 		return EdgeOn * saturate((Keep * 1.3 - 0.15 - Goes) * 4.0 + 0.5);
@@ -302,21 +304,24 @@ namespace IronveilMapConifersDetail
 		const FPin Random = Graph.PerInstanceRandom();
 		const FPin Hue = Graph.Lerp(Graph.Color(FLinearColor(1.05f, 0.99f, 0.9f)), Graph.Color(FLinearColor(0.94f, 1.01f, 0.98f)), Random);
 		const FPin Light = Graph.Lerp(Graph.Scalar(0.86f), Graph.Scalar(1.12f), Graph.Frac(Graph.Mul(Random, Graph.Scalar(7.13f))));
-		const FPin Albedo = Graph.Mul(Graph.Mul(Graph.Mul(Boughs, Graph.Power({ Vertex.Expression, 0 }, 2.2f)), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		const FPin Near = Graph.Mul(Graph.Mul(Graph.Mul(Boughs, Graph.Power({ Vertex.Expression, 0 }, 2.2f)), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		// Worked out at each vertex and handed over in the third UVs.
+		const FPin Albedo = Cards::TakeLand(Graph, Near, Graph.Mask(Graph.TexCoord(2), true, false));
 		Graph.Output(Albedo, MP_BaseColor);
 		// Sun through the needles, warmer than their colour: a crown against the light glows at its edge.
 		Graph.Output(Graph.Mul(Albedo, Graph.Color(FLinearColor(1.f, 0.98f, 0.46f))), MP_SubsurfaceColor);
 		Graph.Output(Graph.Mul({ Graph.TextureParameter(TEXT("LeavesNormal"), Sheet.Normal, Graph.TexCoord(0), true).Expression, 0 }, Graph.TwoSidedSign()), MP_Normal);
 		// What AddBough packed into the second UVs, turned at each vertex into how the bough stands to the eye.
-		Material->NumCustomizedUVs = 2;
+		Material->NumCustomizedUVs = 3;
 		const FPin FromCamera = Graph.CameraRelativePosition();
+		Graph.Output(Graph.Append(Cards::FromAbove(Graph, FromCamera), Graph.Scalar(0.f)), MP_CustomizedUVs2);
 		const FPin Along = Graph.Custom(UnpackWay, { { TEXT("Packed"), Graph.Mask(Graph.TexCoord(1), true, false) } }, 4);
 		const FPin Facing = Graph.Custom(UnpackWay, { { TEXT("Packed"), Graph.Mask(Graph.TexCoord(1), false, true) } }, 4);
 		const FString SeenCode = FString(BoughSeen).Replace(TEXT("LONGEST"), *FString::Printf(TEXT("%.1f"), LongestBough));
 		Graph.Output(Graph.Custom(*SeenCode, { { TEXT("Ray"), FromCamera }, { TEXT("Along"), Graph.LocalToWorldVector(Graph.Mask(Along, true, true, true)) },
 			{ TEXT("Facing"), Graph.LocalToWorldVector(Graph.Mask(Facing, true, true, true)) }, { TEXT("Share"), Graph.Mask(Along, false, false, false, true) },
 			{ TEXT("Length"), Graph.Mask(Facing, false, false, false, true) } }, 2), MP_CustomizedUVs1);
-		const FPin Shown = Graph.Custom(BoughFade, { { TEXT("Seen"), Graph.TexCoord(1) }, { TEXT("Ray"), FromCamera }, { TEXT("Needle"), FPin(Boughs.Expression, 0) } }, 1);
+		const FPin Shown = Graph.Custom(BoughFade, { { TEXT("Seen"), Graph.TexCoord(1) }, { TEXT("Ray"), FromCamera }, { TEXT("Needle"), FPin(Boughs.Expression, 0) }, { TEXT("Kept"), Graph.ClearOfSight(FromCamera) } }, 1);
 		Graph.Output(Graph.Mul({ Boughs.Expression, 4 }, Shown), MP_OpacityMask);
 		Graph.Output(Graph.Scalar(1.f), MP_Roughness);
 		Graph.Output(Graph.Scalar(0.f), MP_Specular);
@@ -1308,10 +1313,10 @@ namespace IronveilMapConifersDetail
 			float StemRadius = 0.f;
 			const FVector3f From = OnTrunk(Stem, Z, &StemRadius);
 			const bool bLong = Random.FRand() < Design.Branches + 0.25f * H;
-			const float Length = StemRadius + (bLong ? Range(1.f, 2.4f) * (1.15f - 0.5f * H) : Range(0.12f, 0.6f));
+			const float Length = StemRadius + (bLong ? Range(0.65f, 1.45f) * (1.15f - 0.5f * H) : Range(0.12f, 0.6f));
 			const float Azimuth = Index * 2.4f + Range(-0.6f, 0.6f);
 			const FLinearColor Tint = FLinearColor(0.78f, 0.78f, 0.78f) * Range(0.84f, 1.08f);
-			const FStem Branch = DeadBranch(Random, From, Azimuth, Range(-26.f, 14.f), Length, FMath::Min(StemRadius * 0.42f, bLong ? 0.045f : 0.038f), Tint);
+			const FStem Branch = DeadBranch(Random, From, Azimuth, Range(-26.f, 14.f), Length, FMath::Min(StemRadius * (bLong ? 0.6f : 0.42f), bLong ? 0.08f : 0.038f), Tint);
 			if (bLong)
 			{
 				for (int32 Twig = 0; Twig < 2; ++Twig)

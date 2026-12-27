@@ -11,7 +11,9 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "Drop/IronveilDeparture.h"
 #include "EditorWorldUtils.h"
+#include "Engine/Brush.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
@@ -23,6 +25,7 @@
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilMapAirfield.h"
 #include "IronveilMapArt.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
@@ -57,6 +60,8 @@ namespace IronveilMapCommandletDetail
 	const FString SlicePackage = TEXT("/Game/Maps/L_Brackenford");
 	/** The main menu's scene: the hero on Brackenford's country road. */
 	const FString SliceLobbyPackage = TEXT("/Game/Maps/L_BrackenfordLobby");
+	/** Harrow Airfield, where a match opens: streamed in far beyond the match's land (IronveilMapAirfield). */
+	const FString AirfieldPackage = TEXT("/Game/Maps/L_Airfield");
 	const TCHAR* TemplateMapPath = TEXT("/Engine/Maps/Templates/Template_Default.Template_Default");
 
 	UWorld* CopyTemplateWorld(const FString& PackageName)
@@ -97,12 +102,15 @@ namespace IronveilMapCommandletDetail
 	 */
 	constexpr float FogThinning = 0.45f;
 	/**
-	 * Brackenford's haze over the template's: from 120 m out, so all the land a fight goes over is clear and from a roof or
-	 * the hill the plots keep their relief (gate 3, 2026-12-25: from 40 m it lay over the map itself like a sheet), and so
-	 * much thicker past it that the hills 700 m off stand as pale and blue as they did.
+	 * Brackenford's haze over the template's. From 100 m out, so the land a fight goes over is clear and from a roof or the
+	 * hill the plots keep their relief (gate 3, 2026-12-25: from 40 m it lay over the map itself like a sheet); nearer than
+	 * that the phone does not work it out either. It halves only every 200 m up, so the hills fade from foot to top and it can
+	 * be thin over the land before them: halving every 50 m, twice as thick on the ground and from 120 m out, it turned the
+	 * turf from warm yellow to grey-green within 30 m, with a border one could see (drop gate 1, 2026-12-25).
 	 */
-	constexpr float SliceFogScale = 2.85f;
-	constexpr float SliceFogStart = 12000.f;
+	constexpr float SliceFogScale = 0.64f;
+	constexpr float SliceFogFalloff = 0.05f;
+	constexpr float SliceFogStart = 10000.f;
 	/**
 	 * Brackenford's haze a little paler and bluer than the island's, so its wooded hills 300 m and more off fade toward a
 	 * blue-grey (slice review 11, 2026-12-22: the far ridge stood olive and as sharp as the near fields).
@@ -250,7 +258,8 @@ namespace IronveilMapCommandletDetail
 	struct FAir
 	{
 		float FogScale = FogThinning;
-		/** Where the haze begins (cm); below 0, where the template's does. */
+		/** How fast the haze thins with height, and where it begins (cm); below 0, as the template's. */
+		float FogFalloff = -1.f;
 		float FogStart = -1.f;
 		FLinearColor Haze = HazeLight;
 		FLinearColor Sky = SkyBrightness;
@@ -268,6 +277,7 @@ namespace IronveilMapCommandletDetail
 	{
 		FAir Air;
 		Air.FogScale = SliceFogScale;
+		Air.FogFalloff = SliceFogFalloff;
 		Air.FogStart = SliceFogStart;
 		Air.Haze = SliceHaze;
 		Air.Sky = FLinearColor(2.2f, 2.1f, 1.9f);
@@ -298,6 +308,10 @@ namespace IronveilMapCommandletDetail
 					Fog->StartDistance, *Fog->FogInscatteringLuminance.ToString());
 				Fog->SetFogInscatteringColor(Air.Haze);
 				Fog->SetFogDensity(Fog->FogDensity * Air.FogScale);
+				if (Air.FogFalloff >= 0.f)
+				{
+					Fog->SetFogHeightFalloff(Air.FogFalloff);
+				}
 				if (Air.FogStart >= 0.f)
 				{
 					Fog->SetStartDistance(Air.FogStart);
@@ -830,6 +844,8 @@ namespace IronveilMapCommandletDetail
 		// tree's ring).
 		// And the dark foot of what stands heavily in a building's shade (gate 3, 2026-12-25: the shop's lorry seemed to hover):
 		// soft, reaching half a metre past it, in the ground's own light, so it costs nothing drawn.
+		// And under the old hedges' shrubs and stones their shade and what they have shed: on clean turf they looked, on the way
+		// down, like leaves let fall in a line (drop review 2, 2026-12-27).
 		const FVector SunWay = MapSunRotation.Vector();
 		const TArray<FIronveilMapKit::FStructureFootprint> Heavy = Kit.HeavyInShade(-FVector2D(SunWay.Y, SunWay.X).GetSafeNormal());
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: a dark foot under %d things in the buildings' shade."), Heavy.Num());
@@ -849,10 +865,11 @@ namespace IronveilMapCommandletDetail
 			double Crown = 0.0;
 			EMapMesh Kind = EMapMesh::Cube;
 			const double Trunk = Kit.DistanceToTree(Metres, 7.0, &Crown, &Kind);
-			const double Light = (1.0 - 0.35 * (1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Trunk))) * (1.0 - 0.5 * Foot);
+			const double Hedge = Kit.DarkFootAt(Metres);
+			const double Light = (1.0 - 0.35 * (1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Trunk))) * (1.0 - 0.5 * Foot) * (1.0 - 0.4 * Hedge);
 			// A dead snag has no leaves to drop.
 			const double Fallen = Crown > 0.0 && Kind != EMapMesh::Snag && Kind != EMapMesh::Snag2 ? 0.72 * (1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Trunk)) * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres)) : 0.0;
-			return FVector2D(Light, Fallen);
+			return FVector2D(Light, FMath::Max(Fallen, 0.6 * Hedge));
 		};
 		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Playable, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"), UnderTrees);
 		UMaterialInterface* TerrainLook = IronveilMapArt::MakeGroundDetailInstance(Art.TerrainDetail, GroundDetail, Playable, TEXT("/Game/Maps/Slice/MI_Brackenford_Terrain"));
@@ -959,6 +976,74 @@ namespace IronveilMapCommandletDetail
 		return bOk && IronveilEditorAssets::SaveAsset(&World);
 	}
 
+	/** Everything goes that the template brings, its sun, sky, haze, floor and start: for a level streamed into another, whose light it stands in. */
+	void EmptyTemplate(UWorld& World)
+	{
+		TArray<AActor*> Doomed;
+		for (TActorIterator<AActor> It(&World); It; ++It)
+		{
+			// Every level has settings and a brush of its own.
+			if (!It->IsA<AWorldSettings>() && !It->IsA<ABrush>())
+			{
+				Doomed.Add(*It);
+			}
+		}
+		for (AActor* Actor : Doomed)
+		{
+			World.DestroyActor(Actor);
+		}
+		if (AWorldSettings* Settings = World.GetWorldSettings())
+		{
+			Settings->bForceNoPrecomputedLighting = true;
+		}
+	}
+
+	/**
+	 * L_Airfield: the airstrip a match opens on (IronveilMapAirfield), with no light, map info or player start of its own.
+	 * AIronveilDepartureScene streams it into the match's level and takes it out again.
+	 */
+	bool BuildAirfield()
+	{
+		IronveilMapArt::FLibrary Art;
+		TArray<IronveilMapAirfield::FGround> Ground;
+		if (!IronveilMapAirfield::LoadArt(Art) || !IronveilMapAirfield::BuildGround(Art, Ground))
+		{
+			return false;
+		}
+		FIronveilMapGeography::FFlatGround FlatGround;
+		FlatGround.Height = static_cast<float>(IronveilDeparture::GroundHeight);
+		const FIronveilMapGeography Flat(FlatGround);
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Flat, Art, Marks);
+		if (!IronveilMapAirfield::Build(Kit))
+		{
+			return false;
+		}
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		UWorld* Airfield = CopyTemplateWorld(AirfieldPackage);
+		if (!Airfield)
+		{
+			return false;
+		}
+		UWorld::InitializationValues WorldValues;
+		WorldValues.RequiresHitProxies(false);
+		WorldValues.ShouldSimulatePhysics(false);
+		WorldValues.EnableTraceCollision(false);
+		WorldValues.CreateNavigation(false);
+		WorldValues.CreateAISystem(false);
+		WorldValues.AllowAudioPlayback(false);
+		WorldValues.CreatePhysicsScene(true);
+		FScopedEditorWorld EditorWorld(Airfield, WorldValues);
+		UWorld& World = *EditorWorld.GetWorld();
+		EmptyTemplate(World);
+		for (const IronveilMapAirfield::FGround& Piece : Ground)
+		{
+			PlaceMesh(World, Piece.Mesh, FVector::ZeroVector, Piece.Mesh->GetName(), TEXT("Airfield"), Piece.bSolid)->GetStaticMeshComponent()->SetCastShadow(false);
+		}
+		Kit.Place(World);
+		return IronveilEditorAssets::SaveAsset(&World);
+	}
+
 	bool CheckNavigation(UWorld& World, const FIronveilMapGeography& Geography)
 	{
 		struct FRoute { const TCHAR* Name; FVector2D From; FVector2D To; };
@@ -995,6 +1080,13 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 {
 	const bool bNavigation = !Params.Contains(TEXT("-NoNavigation"));
 	const double Start = FPlatformTime::Seconds();
+	// -AirfieldOnly builds just the airfield a match opens on, from the slice's art as it was last saved.
+	if (Params.Contains(TEXT("-AirfieldOnly")))
+	{
+		const bool bAirfield = BuildAirfield();
+		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap airfield %s in %.0f s."), bAirfield ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
+		return bAirfield ? 0 : 1;
+	}
 	// The photographs come from Epic's Starter Content where this machine has it (-StarterContent=<its Content
 	// folder>, or the engine's own samples); otherwise the copies already in the project are used.
 	FString StarterContent;

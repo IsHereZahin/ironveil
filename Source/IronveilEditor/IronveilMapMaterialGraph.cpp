@@ -1,5 +1,6 @@
 #include "IronveilMapMaterialGraph.h"
 
+#include "Drop/IronveilDropView.h"
 #include "Engine/Texture2D.h"
 #include "IronveilEditorAssets.h"
 #include "MaterialEditingLibrary.h"
@@ -8,6 +9,7 @@
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionAppendVector.h"
 #include "Materials/MaterialExpressionCameraPositionWS.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
@@ -29,6 +31,7 @@
 #include "Materials/MaterialExpressionPerInstanceRandom.h"
 #include "Materials/MaterialExpressionPower.h"
 #include "Materials/MaterialExpressionPreSkinnedPosition.h"
+#include "Materials/MaterialExpressionPreviousFrameSwitch.h"
 #include "Materials/MaterialExpressionQualitySwitch.h"
 #include "Materials/MaterialExpressionSaturate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
@@ -47,6 +50,7 @@
 #include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 
@@ -171,6 +175,15 @@ FIronveilMaterialPin FIronveilMaterialGraph::CustomData(FName Name, int32 Index)
 	Node->PrimitiveDataIndex = static_cast<uint8>(Index);
 	return { Node };
 }
+
+FIronveilMaterialPin FIronveilMaterialGraph::PreviousFrameSwitch(const FPin& Now, const FPin& Before)
+{
+	auto* Node = New<UMaterialExpressionPreviousFrameSwitch>();
+	Node->CurrentFrame.Connect(Now.Output, Now.Expression);
+	Node->PreviousFrame.Connect(Before.Output, Before.Expression);
+	return { Node };
+}
+
 FIronveilMaterialPin FIronveilMaterialGraph::TwoSidedSign() { return { New<UMaterialExpressionTwoSidedSign>() }; }
 
 FIronveilMaterialPin FIronveilMaterialGraph::BothSidesNormal()
@@ -287,6 +300,97 @@ namespace
 		const auto* const Coordinate = Cast<UMaterialExpressionTextureCoordinate>(In);
 		return Coordinate ? FString::Printf(TEXT("float2 {0} = Parameters.TexCoords[%d].xy;\n"), Coordinate->CoordinateIndex) : FString();
 	}
+}
+
+namespace
+{
+	/** Every value the plants ask for, nobody followed until the game says who (0): true if one was missing or stood for somebody. */
+	bool Fill(UMaterialParameterCollection& Sight)
+	{
+		const FLinearColor Nobody(0.f, 0.f, 0.f, 0.f);
+		const FName Names[] = { IronveilSight::Player, IronveilSight::Way, IronveilSight::WayWas, IronveilSight::Step };
+		bool bChanged = false;
+		for (const FName Name : Names)
+		{
+			FCollectionVectorParameter* Known = Sight.VectorParameters.FindByPredicate([Name](const FCollectionVectorParameter& Each) { return Each.ParameterName == Name; });
+			if (Known && Known->DefaultValue == Nobody)
+			{
+				continue;
+			}
+			if (!bChanged)
+			{
+				bChanged = true;
+				Sight.PreEditChange(nullptr);
+			}
+			FCollectionVectorParameter& Value = Known ? *Known : Sight.VectorParameters.AddDefaulted_GetRef();
+			Value.ParameterName = Name;
+			Value.DefaultValue = Nobody;
+		}
+		if (bChanged)
+		{
+			Sight.PostEditChange();
+		}
+		return bChanged;
+	}
+
+	/** The one collection all maps' leaves read: made once and kept, since every map's own materials point at it. */
+	UMaterialParameterCollection* FindSight()
+	{
+		if (auto* const Known = FindObject<UMaterialParameterCollection>(nullptr, IronveilSight::Asset))
+		{
+			return Known;
+		}
+		const FString PackageName = FPackageName::ObjectPathToPackageName(FString(IronveilSight::Asset));
+		// Asked for before it is there, the loader would leave an empty package of its name behind, and none could be made.
+		if (FPackageName::DoesPackageExist(PackageName))
+		{
+			auto* const Kept = LoadObject<UMaterialParameterCollection>(nullptr, IronveilSight::Asset);
+			return !Kept || !Fill(*Kept) || IronveilEditorAssets::SaveAsset(Kept) ? Kept : nullptr;
+		}
+		UPackage* const Package = IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension());
+		if (!Package)
+		{
+			return nullptr;
+		}
+		auto* const Sight = NewObject<UMaterialParameterCollection>(Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone);
+		Fill(*Sight);
+		return IronveilEditorAssets::SaveAsset(Sight) ? Sight : nullptr;
+	}
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::SeenPlayer()
+{
+	return SightOf(IronveilSight::Player);
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::SightOf(FName Name)
+{
+	UMaterialParameterCollection* const Sight = FindSight();
+	if (!Sight)
+	{
+		bOk = false;
+		return Color(FLinearColor(0.f, 0.f, 0.f, 0.f));
+	}
+	auto* Value = New<UMaterialExpressionCollectionParameter>();
+	Value->Collection = Sight;
+	Value->ParameterName = Name;
+	Value->ParameterId = Sight->GetParameterId(Name);
+	return { Value };
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::ClearOfSight(const FPin& FromCamera)
+{
+	// Nothing left within two metres of the player, seen at their distance, and all of it from four.
+	return Custom(TEXT(R"(
+if (Player.w <= 0.0 || GetShadowReplaceState())
+{
+	return 1.0;
+}
+float Ahead = max(dot(Ray, ResolvedView.ViewForward), 1.0);
+float2 Off = float2(dot(Ray, ResolvedView.ViewRight), dot(Ray, ResolvedView.ViewUp)) * (Player.z / Ahead) - Player.xy;
+float Behind = saturate((Ahead - Player.z + 120.0) / 80.0);
+return 1.0 - Player.w * (1.0 - max(saturate((length(Off) - 200.0) / 220.0), Behind));)"),
+		{ { TEXT("Ray"), FromCamera }, { TEXT("Player"), SeenPlayer() } }, 1);
 }
 
 FIronveilMaterialPin FIronveilMaterialGraph::Custom(const TCHAR* Code, std::initializer_list<TPair<FName, FPin>> Inputs, int32 Components)

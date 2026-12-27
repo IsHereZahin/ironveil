@@ -53,6 +53,13 @@ namespace IronveilMapBroadleaves
 	/** How deep a planted tree is set into the ground (IronveilMapSlice's PlantTree), so its roots run over it. */
 	constexpr float SetDown = 15.f;
 
+	/**
+	 * A limb's bark has -LimbMark (a shrub's stem twice that) and its girth (radius, cm) in the second UV channel, for the bark's material to draw it in where the
+	 * camera runs into it. Thin wood drawn with the leaves has LimbMark there, or it would be taken for a leaf that lies flat, and go
+	 * wherever it is seen from its own height. Without a second channel a mesh reads its first there, which never goes as low.
+	 */
+	constexpr float LimbMark = 64.f;
+
 	struct FBroadleafPlan;
 
 	/** One plant planned once and drawn at every LOD from the same plan. */

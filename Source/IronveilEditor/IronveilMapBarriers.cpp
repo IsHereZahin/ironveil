@@ -965,8 +965,11 @@ namespace IronveilMapBarriersDetail
 	 * behind it by as much as it is wider than the real one. Solid, not blended: what leaves no depth is lost from the
 	 * smoothed picture as soon as the camera moves. Seen from above it is land that lies behind it, not sky, so it pales
 	 * toward that, and is lost in it past a wire's own distance: from the plane, sky-coloured wires lay over the fields like
-	 * a net. The mesh gives each wire's real radius (cm) in U; in V what its sides
-	 * want over a six-sided wire's 0.6 of a pixel; and in its colour's red how little of it is painted red (1: bare steel).
+	 * a net. Land from the eye's own height down: up to 15 degrees below it they kept the sky's colour, and on the way down a
+	 * line's three ran together into a band beside the road, as pale as the road (drop's world, round 2, 2026-12-27). Lost,
+	 * they are drawn in to nothing: three of the land's colour are still a band. The mesh gives each wire's real radius (cm)
+	 * in U; in V what its sides want over a six-sided wire's 0.6 of a pixel; and in its colour's red how little of it is
+	 * painted red (1: bare steel).
 	 *
 	 * With Galvanised, M_BD_ThinSteel: the same for what is also seen from arm's length, so lit, in that photograph of
 	 * weathered zinc; its colour's red is then its tone.
@@ -987,11 +990,18 @@ namespace IronveilMapBarriersDetail
 		// Half of the drawn width (cm), from one pixel's size at the wire's distance, whatever the screen or the sight's zoom.
 		// Six-sided, it is seen a little narrower from some sides: 0.6 leaves a whole pixel from all of them.
 		const FString Drawn = TEXT("float Pixel = max(dot(Ray, ResolvedView.ViewForward), 1.0) * 2.0 / (ResolvedView.ViewToClip[0][0] * ResolvedView.ViewSizeAndInvSize.x); float Wide = max(Real, Pixel * (0.6 + Blunt)); ");
-		// Down: looking down at it by 5 degrees (0) to 15 (1). Keep: how much of its own colour is left over what is behind it.
-		const FString Kept = Drawn + TEXT("float Down = smoothstep(0.087, 0.26, -normalize(Ray).z); "
-			"float Keep = lerp(pow(Real / Wide, 0.6), Real / Wide * (1.0 - smoothstep(0.7, 1.0, length(Ray) / max(Real * 7500.0, 6000.0))), Down); "
+		// Below: how far it lies under the eye's own height (a direction's Z). Way: how far off it is, in the distances at which it is lost over land.
+		const FString Placed = Drawn + TEXT("float Below = -normalize(Ray).z; float Way = length(Ray) / max(Real * 7500.0, 6000.0); ");
+		// Down: looking down at it by nothing (0) to 4 degrees (1). Keep: how much of its own colour is left over what is behind it.
+		const FString Kept = Placed + TEXT("float Down = smoothstep(0.0, 0.07, Below); "
+			"float Keep = lerp(pow(Real / Wide, 0.6), Real / Wide * (1.0 - smoothstep(0.7, 1.0, Way)), Down); "
 			"float3 Behind = lerp(float3(0.27, 0.36, 0.46), float3(0.17, 0.16, 0.1), Down); ");
-		Graph.Output(Graph.Custom(*(Drawn + TEXT("return Out * (Wide - Real);")), { { TEXT("Ray"), Ray }, { TEXT("Out"), Graph.VertexNormal() }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 3), MP_WorldPositionOffset);
+		// Landing under a canopy the eye passes within reach of a power wire, which then lay across the whole screen as a black
+		// slab: from 4.5 m on it draws in, and from 1.2 m there is none. Nobody on foot comes so near to one. Nor does anybody on
+		// foot look down on one steeply enough for it to be drawn in where it is lost.
+		const FString Reach = Galvanised ? Drawn + TEXT("return Out * (Wide - Real);")
+			: Placed + TEXT("float Lost = smoothstep(1.0, 1.15, Way) * smoothstep(0.03, 0.09, Below); return Out * (Wide * smoothstep(120.0, 450.0, length(Ray)) * (1.0 - Lost) - Real);");
+		Graph.Output(Graph.Custom(*Reach, { { TEXT("Ray"), Ray }, { TEXT("Out"), Graph.VertexNormal() }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 3), MP_WorldPositionOffset);
 		if (Galvanised)
 		{
 			const FIronveilMaterialPin Keep = Graph.Custom(*(Kept + TEXT("return Keep;")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 1);

@@ -2712,7 +2712,8 @@ FLinearColor FIronveilMapGeography::WeightsAt(const FVector2D& P, float Height) 
 			// just past the shoulder, gone by 2.5 m.
 			const double Ragged = 0.6 * ValueNoise(P.X / 0.9, P.Y / 0.9, 331) + 0.4 * ValueNoise(P.X / 0.3, P.Y / 0.3, 332) - 0.5;
 			const double Rut = 1.0 - SmoothStep(0.24, 0.5, FMath::Abs(Verge.Track - 0.8) + 0.3 * Ragged);
-			const double Beside = 0.6 * (1.0 - SmoothStep(1.2, 1.9, Verge.Track + 0.8 * Ragged)) * SmoothStep(0.45, 0.65, ValueNoise(P.X / 2.3, P.Y / 2.3, 333));
+			// Part worn all the way, or from the air a track is no more than two thin lines (drop review 2, 2026-12-27).
+			const double Beside = 0.6 * (1.0 - SmoothStep(1.2, 1.9, Verge.Track + 0.8 * Ragged)) * FMath::Lerp(0.6, 1.0, SmoothStep(0.45, 0.65, ValueNoise(P.X / 2.3, P.Y / 2.3, 333)));
 			Dirt = FMath::Max(Dirt, FMath::Max(Rut, Beside) * Verge.Trace);
 			Dirt = FMath::Max(Dirt, 0.7 * (1.0 - SmoothStep(0.6, 2.3, Verge.Tarmac + 1.6 * Ragged)));
 		}

@@ -32,6 +32,12 @@ namespace IronveilMapTreeCards
 		/** The share of a card's height at each row of its outline. */
 		constexpr float RowHeights[3] = { 0.f, FCell::Waist, 1.f };
 
+		/** How steeply (its sine) and from how far (cm) a tree is looked down on where FromAbove begins and where it is whole. */
+		const TCHAR* const FromAbove = TEXT("float Away = length(Ray); return smoothstep(0.1, 0.45, -Ray.z / max(Away, 1.0)) * smoothstep(3000.0, 18000.0, Away);");
+		/** So much of the way a tree's colour then goes to that of the land. */
+		constexpr float TakesLand = 0.3f;
+		const FLinearColor Land(0.12f, 0.125f, 0.06f);
+
 		bool ReadTexture(const UMaterialInterface* Material, FName Name, EGammaSpace Gamma, FImage& Out)
 		{
 			UTexture* Texture = nullptr;
@@ -524,9 +530,9 @@ namespace IronveilMapTreeCards
 		return true;
 	}
 
-	bool ReadMesh(const UStaticMesh* Mesh, FIronveilMeshBuilder& Out)
+	bool ReadMesh(const UStaticMesh* Mesh, FIronveilMeshBuilder& Out, int32 LOD)
 	{
-		const FMeshDescription* const Description = Mesh ? Mesh->GetMeshDescription(0) : nullptr;
+		const FMeshDescription* const Description = Mesh && Mesh->IsSourceModelValid(LOD) ? Mesh->GetMeshDescription(LOD) : nullptr;
 		if (!Description)
 		{
 			return false;
@@ -651,6 +657,16 @@ namespace IronveilMapTreeCards
 		return OutColour && OutNormal;
 	}
 
+	FIronveilMaterialPin FromAbove(FIronveilMaterialGraph& Graph, const FIronveilMaterialPin& FromCamera)
+	{
+		return Graph.Custom(Detail::FromAbove, { { TEXT("Ray"), FromCamera } }, 1);
+	}
+
+	FIronveilMaterialPin TakeLand(FIronveilMaterialGraph& Graph, const FIronveilMaterialPin& Colour, const FIronveilMaterialPin& Above)
+	{
+		return Graph.Lerp(Colour, Graph.Color(Detail::Land), Graph.Mul(Above, Graph.Scalar(Detail::TakesLand)));
+	}
+
 	UMaterialInterface* MakeMaterial(UTexture2D* ColourAtlas, UTexture2D* NormalAtlas, UTexture2D* Macro)
 	{
 		using Detail::FPin;
@@ -679,17 +695,19 @@ namespace IronveilMapTreeCards
 		const FPin Leafy = Graph.Custom(TEXT("float3 C = max(Shown, 0.0001); return saturate(max((C.g - C.r) / C.g * 6.0 + 0.6, (0.2 - C.b / C.r) * 10.0));"), { { TEXT("Shown"), Painted } }, 1);
 		const FPin Shown = Graph.Mul(Painted, Graph.Lerp(Graph.Scalar(1.f), Graph.Scalar(0.8f), Leafy));
 		const FPin Near = Graph.Mul(Graph.Mul(Graph.Mul(Shown, Graph.Power({ Vertex.Expression, 0 }, 2.2f)), Graph.Mul(Hue, Light)), Graph.MacroVariation(Macro, 0.12f));
+		const FPin FromCamera = Graph.CameraRelativePosition();
+		const FPin Above = FromAbove(Graph, FromCamera);
 		// Turned leaves deeper far off, as the near trees' do it (MakeLeavesMaterial); needles and bark as they are.
-		const FPin Albedo = Graph.Lerp(Near, Graph.DeeperWithDistance(Near), Leafy);
+		const FPin Albedo = TakeLand(Graph, Graph.Lerp(Near, Graph.DeeperWithDistance(Near), Leafy), Above);
 		Graph.Output(Albedo, MP_BaseColor);
 		Graph.Output(Graph.Mul(Albedo, Graph.Mul(Graph.Color(FLinearColor(0.8f, 0.8f, 0.38f)), Leafy)), MP_SubsurfaceColor);
 		// Seen from behind, the picture is its mirror image: left stays left and up stays up, only toward the eye turns
 		// (the engine turns the whole normal over on a back face, so the first two are turned here to stay).
 		const FPin Bump = Graph.Texture(NormalAtlas, UV, true);
-		Graph.Output(Graph.Append(Graph.Mul(Graph.Mask({ Bump.Expression, 0 }, true, true), Graph.TwoSidedSign()), Graph.Mask({ Bump.Expression, 0 }, false, false, true)), MP_Normal);
+		const FPin Lit = Graph.Custom(TEXT("return normalize(lerp(Side, float3(Side.x * 0.4, -1.0, 0.15), 0.9 * Above));"), { { TEXT("Side"), FPin{ Bump.Expression, 0 } }, { TEXT("Above"), Above } }, 3);
+		Graph.Output(Graph.Append(Graph.Mul(Graph.Mask(Lit, true, true), Graph.TwoSidedSign()), Graph.Mask(Lit, false, false, true)), MP_Normal);
 		// A card near edge-on fades out: the others crossing it show the tree. Only when it is a tenth of its width: gone at
 		// a quarter, a tree seen from a car or on the run changed its outline at a stroke. Its shadow stays whole.
-		const FPin FromCamera = Graph.CameraRelativePosition();
 		const FPin EdgeOn = Graph.Custom(TEXT("return GetShadowReplaceState() ? 1.0 : saturate((abs(dot(Facing, normalize(Ray))) - 0.04) * 6.0);"),
 			{ { TEXT("Facing"), Graph.FaceNormal() }, { TEXT("Ray"), FromCamera } }, 1);
 		Graph.Output(Graph.Mul({ Picture.Expression, 4 }, EdgeOn), MP_OpacityMask);
