@@ -27,7 +27,7 @@ public:
 	AIronveilGameMode();
 
 	/** Rules gate for UDamagePipeline: no damage outside the match, no friendly fire unless enabled. */
-	bool CanDamage(const FDamageSpec& Spec, const AActor* Target) const;
+	virtual bool CanDamage(const FDamageSpec& Spec, const AActor* Target) const;
 
 	/**
 	 * Battle-royale knock-downs: a blow that would kill Target knocks it down instead while a teammate of its is still
@@ -73,6 +73,10 @@ protected:
 
 	/** The match's clock starts, if it has one: at once here, or when a subclass's opening is over. */
 	virtual void StartTimeLimit();
+	/** Team modes only: true once the match's first spawns are done, after which joiners watch until the next match. */
+	virtual bool IsLateJoin() const;
+	/** Everybody starts at a spawn point of their own, so there are no more bots than those leave room for. */
+	virtual bool NeedsSpawnPoints() const { return true; }
 	static FItemGrant MakeGrant(TSubclassOf<UItemDefinition> Item, int32 Count);
 
 	/** Items granted on spawn. */
@@ -91,8 +95,6 @@ private:
 	void HandleServerRestart();
 	void LogServerStatus();
 
-	/** Team modes only: true once the match's first spawns are done, after which joiners watch until the next match. */
-	bool IsLateJoin() const;
 	int32 ChooseTeam(bool bHuman);
 	FName GetSpawnTag(const AController* Player) const;
 	int32 CountSpawnPoints(FName Tag) const;

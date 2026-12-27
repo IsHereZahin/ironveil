@@ -8,11 +8,28 @@
 
 class UAudioComponent;
 class UExponentialHeightFogComponent;
+class UIronveilDropClouds;
+class UPostProcessComponent;
+
+/** The thin lines of air rushing by at one moment, as the eye sees them. */
+struct FIronveilAirStreaks
+{
+	struct FLine
+	{
+		/** From the picture's middle, right and up, in halves of its height. */
+		FVector2f From = FVector2f::ZeroVector;
+		FVector2f To = FVector2f::ZeroVector;
+		/** 0 to 1. */
+		float Strength = 0.f;
+	};
+	TArray<FLine, TInlineAllocator<32>> Lines;
+};
 
 /**
- * The air a jumping player falls through, on their own machine only: from high up the land lies under a faint haze, thin
- * cloud streams past the screen once on the way down, and the wind roars with the speed. Nothing of it is in the map; all
- * of it is gone by the time the ground is near.
+ * The air a jumping player falls through, on their own machine only: from high up the land lies under an even, faint haze,
+ * a layer of broken cloud hangs under the plane, the air streaks by at the picture's sides, the wind roars with the speed,
+ * and the eye keeps the land as bright as it is, look up or down. Nothing of it is in the map; all of it is gone by the
+ * time the ground is near.
  */
 UCLASS(Transient)
 class IRONVEIL_API UIronveilDropAir : public UActorComponent
@@ -20,27 +37,25 @@ class IRONVEIL_API UIronveilDropAir : public UActorComponent
 	GENERATED_BODY()
 
 public:
-	/** The cloud over the screen's edges, for the HUD to draw: how thick (0 to 1), and how far it has streamed by. */
-	struct FCloud
-	{
-		float Edge = 0.f;
-		FVector2f Drift = FVector2f::ZeroVector;
-	};
+	/** Every frame from aboard the plane until the feet are down. Height: over what is straight below (cm); Plane: as high as it flies in the world, PlaneHeight: over the map's lowest ground. */
+	void Update(float DeltaSeconds, EIronveilDropStage Stage, float Height, double Plane, float PlaneHeight, const FVector& Velocity, const FRotator& View);
 
-	/** Every frame from aboard the plane until the feet are down. Height: over the map's lowest ground (cm); PlaneHeight: where the jump began. */
-	void Update(float DeltaSeconds, EIronveilDropStage Stage, float Height, float PlaneHeight, const FVector& Velocity, const FRotator& View);
-
-	/** Down: the haze and the cloud are gone, the wind dies away. */
+	/** Down: the haze and the clouds are gone, the wind dies away. */
 	void End();
 
-	const FCloud& GetCloud() const { return Cloud; }
+	/** The streaks at this moment, for the HUD to draw; none but in a fast free fall. FieldOfView: as the camera has it (degrees); Aspect: the picture's width over its height. */
+	FIronveilAirStreaks GetStreaks(const FRotator& View, float FieldOfView, float Aspect) const;
 
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+	void ShowClouds(float DeltaSeconds, EIronveilDropStage Stage, double Plane, float PlaneHeight, const FVector& Velocity, const FRotator& View);
 	void ShowHaze(float Height);
-	void SetHigh(float High);
+	void SetHaze(float Thin);
+	void ShowShadows(float Height);
+	void SetShadows(float High);
+	void HoldEye(float Height);
 
 	/** A graphics setting that is another one high up, and the player's own again further down. */
 	struct FHighSetting
@@ -59,7 +74,13 @@ private:
 	UAudioComponent* MakeLoop(const TCHAR* Sound);
 
 	UPROPERTY(Transient)
+	TObjectPtr<UIronveilDropClouds> Clouds;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UExponentialHeightFogComponent> Fog;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPostProcessComponent> Eye;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> Wind;
@@ -69,18 +90,21 @@ private:
 
 	/** The map's own fog, given back at the end. */
 	float FogDensity = 0.f;
-	float FogStart = 0.f;
 	FLinearColor FogColor = FLinearColor::Black;
-	/** How much of the high air's clearer haze is on, 0 to 1. */
+	/** How far the haze has thinned to the high air's, and how much of the farther shadows is on, 0 to 1. */
+	float ShownThin = 0.f;
 	float ShownHigh = 0.f;
-	float ShownDensity = 0.f;
 	bool bLookedForFog = false;
 	/** Asked for once each jump: without a sound device there is nothing to get. */
 	bool bWindAsked = false;
 	bool bClothAsked = false;
 	float WindVolume = 0.f;
 	float ClothVolume = 0.f;
-	FRotator LastView = FRotator::ZeroRotator;
 	bool bStarted = false;
-	FCloud Cloud;
+	/** Seconds since the jump. */
+	float FallingFor = 0.f;
+	/** The motes the streaks are drawn from, standing still in a box of air laid over and over round the eye (0 to 1 each way), and how far the eye has gone through it. */
+	TArray<FVector3f> Motes;
+	FVector3f Gone = FVector3f::ZeroVector;
+	FVector3f Rush = FVector3f::ZeroVector;
 };

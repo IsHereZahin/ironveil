@@ -1,11 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/IronveilMatchAssets.h"
+#include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilFlight.h"
 #include "GameFramework/GameState.h"
 #include "GameplayTagContainer.h"
 #include "IronveilGameState.generated.h"
 
+class AIronveilDepartureScene;
 class AIronveilDropPlane;
 class AIronveilPlayerState;
 class UItemDefinition;
@@ -94,6 +97,9 @@ public:
 	/** INDEX_NONE until the match ends, or when it ends without a winning team (a draw). */
 	int32 GetWinningTeam() const { return WinningTeam; }
 
+	/** The last fight is over: nothing changes the result any more, which is shown a moment later. */
+	bool IsDecided() const { return bDecided; }
+
 	int32 CountParticipants() const;
 	int32 CountAliveParticipants() const;
 	int32 CountHumanPlayers() const;
@@ -108,6 +114,14 @@ public:
 	const FIronveilFlight& GetFlight() const { return Flight; }
 	/** How many are still in it. */
 	int32 GetAboardCount() const { return AboardCount; }
+	/** The airfield such a match opens on, before its flight; not planned in the others. */
+	const FIronveilDeparture& GetDeparture() const { return Departure; }
+	/** Seconds since the players stood on the airfield (IronveilDeparture's times). */
+	double GetDepartureSeconds() const { return Departure.GetSeconds(GetServerWorldTimeSeconds()); }
+	/** The match opens on the airfield and its flight is not over the land yet. */
+	bool IsBeforeFlight() const { return Departure.bPlanned && (!Departure.IsSet() || GetDepartureSeconds() < IronveilDeparture::Ends); }
+	/** Whole seconds of the match so far, without the wait on the airfield and the way over, where nobody can be hurt. */
+	int32 GetSecondsPlayed() const;
 
 	/** True when the match lets teammates hurt each other (the server URL option ?FriendlyFire). */
 	bool IsFriendlyFireOn() const { return bFriendlyFire; }
@@ -126,11 +140,13 @@ public:
 	void SetMatchEndTime(double ServerTimeSeconds);
 	void SetNextMatchTime(double ServerTimeSeconds);
 	void SetWinningTeam(int32 TeamId);
+	void SetDecided();
 	void SetPlayersNeededToStart(int32 Count);
 	void SetPlannedBotCount(int32 Count);
 	void SetFriendlyFire(bool bOn);
 	void SetFlight(const FIronveilFlight& NewFlight);
 	void SetAboardCount(int32 Count);
+	void SetDeparture(const FIronveilDeparture& NewDeparture);
 
 	/** Server: announces an elimination on every machine, for the kill feed and "Eliminated by" messages. */
 	void ReportElimination(const FEliminationReport& Report);
@@ -139,7 +155,10 @@ public:
 	FEliminationReportedEvent OnEliminationReported;
 
 protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void OnRep_MatchState() override;
+	virtual void OnRep_ReplicatedWorldTimeSecondsDouble() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 private:
@@ -150,6 +169,13 @@ private:
 	/** Every machine that draws: the plane itself, flying by the clock. */
 	UFUNCTION()
 	void OnRep_Flight();
+
+	/** Every machine: the airfield, and on those that draw the plane that comes for the players. */
+	UFUNCTION()
+	void OnRep_Departure();
+
+	/** Made when first asked for; null on a dedicated server, which draws nothing. */
+	AIronveilDropPlane* GetDropPlane();
 
 	/** Seconds from now until a replicated server time (never below 0), or -1 when that time is unset (0). */
 	float GetSecondsUntil(double ServerTimeSeconds) const;
@@ -173,6 +199,9 @@ private:
 	int32 WinningTeam = INDEX_NONE;
 
 	UPROPERTY(Replicated)
+	bool bDecided = false;
+
+	UPROPERTY(Replicated)
 	int32 PlayersNeededToStart = 1;
 
 	UPROPERTY(Replicated)
@@ -184,9 +213,20 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_Flight)
 	FIronveilFlight Flight;
 
+	UPROPERTY(ReplicatedUsing = OnRep_Departure)
+	FIronveilDeparture Departure;
+
 	UPROPERTY(Replicated)
 	int32 AboardCount = 0;
 
+	/** Word of the server's clock that came late, one after the other. */
+	int32 LateClocks = 0;
+
 	UPROPERTY(Transient)
 	TObjectPtr<AIronveilDropPlane> DropPlane;
+
+	TWeakObjectPtr<AIronveilDepartureScene> DepartureScene;
+
+	/** Every machine that draws. */
+	FIronveilMatchAssets MatchAssets;
 };

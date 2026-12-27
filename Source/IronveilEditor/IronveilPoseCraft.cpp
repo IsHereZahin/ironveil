@@ -117,14 +117,13 @@ namespace IronveilPoseCraft
 		return A * A * (3.f - 2.f * A);
 	}
 
+	double SlopeThrough(double Before, double After)
+	{
+		return Before * After <= 0.0 ? 0.0 : FMath::Sign(After) * FMath::Min((FMath::Abs(Before) + FMath::Abs(After)) * 0.5, 3.0 * FMath::Min(FMath::Abs(Before), FMath::Abs(After)));
+	}
+
 	namespace
 	{
-		/** How fast a value goes through the key between two slopes: no faster than keeps it between its keys, and not at all where it turns back or is held. */
-		double SlopeThrough(double Before, double After)
-		{
-			return Before * After <= 0.0 ? 0.0 : FMath::Sign(After) * FMath::Min((FMath::Abs(Before) + FMath::Abs(After)) * 0.5, 3.0 * FMath::Min(FMath::Abs(Before), FMath::Abs(After)));
-		}
-
 		/** Get(Key) is one number of a pose. The number at Alpha of the way from Keys[From] to the next. */
 		template <typename KeyType, typename GetType>
 		double FlowThrough(const TArray<KeyType>& Keys, int32 From, double Alpha, GetType Get)
@@ -475,6 +474,30 @@ namespace IronveilPoseCraft
 		const FQuat Held = FRotationMatrix::MakeFromXY(Fingers, ThumbSide).ToQuat();
 		const FQuat Flat = FRotationMatrix::MakeFromXY(FVector(0.f, 1.f, 0.f), Side(FVector(-1.f, 0.f, 0.f), bLeft)).ToQuat();
 		Pose.Orient(Hand, Twist(bLeft ? -FingersOut : FingersOut) * Flat * Held.Inverse() * Rest.Transform(Hand).GetRotation());
+	}
+
+	void CloseHand(FPose& Pose, bool bLeft, float Share)
+	{
+		const FVector Along = (Pose.Position(Sided(TEXT("middle_01"), bLeft)) - Pose.Position(Sided(TEXT("hand"), bLeft))).GetSafeNormal();
+		const FVector Across = (Pose.Position(Sided(TEXT("index_01"), bLeft)) - Pose.Position(Sided(TEXT("pinky_01"), bLeft))).GetSafeNormal();
+		const FVector Palm = FVector::CrossProduct(Along, Across).GetSafeNormal() * (bLeft ? -1.0 : 1.0);
+		const FVector Hinge = FVector::CrossProduct(Along, Palm).GetSafeNormal();
+		constexpr float Bends[] = { 62.f, 70.f, 40.f };
+		for (const TCHAR* Finger : { TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") })
+		{
+			for (int32 Joint = 0; Joint < UE_ARRAY_COUNT(Bends); ++Joint)
+			{
+				Pose.Turn(Sided(*FString::Printf(TEXT("%s_%02d"), Finger, Joint + 1), bLeft), FQuat(Hinge, FMath::DegreesToRadians(Bends[Joint] * Share)));
+			}
+		}
+		if (Share > 0.f)
+		{
+			// The thumb closes over them, across the palm.
+			const FVector Thumb = (Pose.Position(Sided(TEXT("thumb_03"), bLeft)) - Pose.Position(Sided(TEXT("thumb_02"), bLeft))).GetSafeNormal();
+			const FVector Over = FVector::CrossProduct(Thumb, -Across).GetSafeNormal();
+			Pose.Turn(Sided(TEXT("thumb_02"), bLeft), FQuat(Over, FMath::DegreesToRadians(28.f * Share)));
+			Pose.Turn(Sided(TEXT("thumb_03"), bLeft), FQuat(Over, FMath::DegreesToRadians(34.f * Share)));
+		}
 	}
 
 	void StrideLeg(FPose& Pose, const FPose& Rest, const FStride& Stride, bool bLeft, float Phase, FShortfall& Short)

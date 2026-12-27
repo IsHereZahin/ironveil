@@ -1,10 +1,19 @@
 #include "GameModes/IronveilGameState.h"
 
+#include "Drop/IronveilDepartureScene.h"
 #include "Drop/IronveilDropPlane.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/IronveilPlayerState.h"
+
+namespace
+{
+	/** The server's clock this far from where this machine has it (s) is no matter of a slow packet. */
+	constexpr double ClockOff = 0.25;
+	/** Behind it so many times in a row (they come ten times a second), it was not the packets that were late. */
+	constexpr int32 LateClocksBelieved = 10;
+}
 
 bool IronveilTeamMode::TryParse(const FString& Text, EIronveilTeamMode& OutMode)
 {
@@ -46,11 +55,28 @@ void AIronveilGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(AIronveilGameState, MatchEndTime);
 	DOREPLIFETIME(AIronveilGameState, NextMatchTime);
 	DOREPLIFETIME(AIronveilGameState, WinningTeam);
+	DOREPLIFETIME(AIronveilGameState, bDecided);
 	DOREPLIFETIME(AIronveilGameState, PlayersNeededToStart);
 	DOREPLIFETIME(AIronveilGameState, PlannedBotCount);
 	DOREPLIFETIME(AIronveilGameState, bFriendlyFire);
+	DOREPLIFETIME(AIronveilGameState, Departure);
 	DOREPLIFETIME(AIronveilGameState, Flight);
 	DOREPLIFETIME(AIronveilGameState, AboardCount);
+}
+
+void AIronveilGameState::BeginPlay()
+{
+	Super::BeginPlay();
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		MatchAssets.Hold();
+	}
+}
+
+void AIronveilGameState::EndPlay(const EEndPlayReason::Type Reason)
+{
+	MatchAssets.Release();
+	Super::EndPlay(Reason);
 }
 
 void AIronveilGameState::OnRep_MatchState()
@@ -58,6 +84,34 @@ void AIronveilGameState::OnRep_MatchState()
 	// AGameState also calls this on the server when the state is set, so listeners fire on every machine.
 	Super::OnRep_MatchState();
 	OnMatchStateChanged.Broadcast(MatchState);
+}
+
+void AIronveilGameState::OnRep_ReplicatedWorldTimeSecondsDouble()
+{
+	// The engine takes the mean of the last 25 seconds. After a call or a look at another app, which a phone's own clock
+	// does not count, that is wrong for as long, and the whole opening of the match goes by this clock.
+	const double Now = ReplicatedWorldTimeSecondsDouble - GetWorld()->GetTimeSeconds();
+	const double Off = Now - ServerWorldTimeSecondsDelta;
+	if (NumServerWorldTimeSecondsDeltas == 0 || FMath::Abs(Off) <= ClockOff)
+	{
+		LateClocks = 0;
+		Super::OnRep_ReplicatedWorldTimeSecondsDouble();
+		return;
+	}
+	if (Off < 0.0 && ++LateClocks < LateClocksBelieved)
+	{
+		return;
+	}
+	LateClocks = 0;
+	SumServerWorldTimeSecondsDelta = Now;
+	NumServerWorldTimeSecondsDeltas = 1;
+	ServerWorldTimeSecondsDelta = static_cast<float>(Now);
+}
+
+int32 AIronveilGameState::GetSecondsPlayed() const
+{
+	const double Opening = Departure.IsSet() && Flight.IsSet() ? Flight.StartTime - Departure.StartTime : 0.0;
+	return FMath::Max(ElapsedTime - FMath::RoundToInt32(Opening), 0);
 }
 
 float AIronveilGameState::GetPreMatchSecondsRemaining() const
@@ -180,22 +234,56 @@ void AIronveilGameState::SetAboardCount(int32 Count)
 	}
 }
 
-void AIronveilGameState::OnRep_Flight()
+void AIronveilGameState::SetDeparture(const FIronveilDeparture& NewDeparture)
 {
-	if (GetNetMode() == NM_DedicatedServer || !Flight.IsSet())
+	if (HasAuthority())
 	{
-		return;
+		Departure = NewDeparture;
+		OnRep_Departure();
 	}
-	if (!DropPlane)
+}
+
+AIronveilDropPlane* AIronveilGameState::GetDropPlane()
+{
+	if (!DropPlane && GetNetMode() != NM_DedicatedServer)
 	{
 		FActorSpawnParameters Parameters;
 		Parameters.ObjectFlags |= RF_Transient;
 		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		DropPlane = GetWorld()->SpawnActor<AIronveilDropPlane>(Parameters);
 	}
-	if (DropPlane)
+	return DropPlane;
+}
+
+void AIronveilGameState::OnRep_Flight()
+{
+	AIronveilDropPlane* const Plane = Flight.IsSet() ? GetDropPlane() : nullptr;
+	if (Plane)
 	{
-		DropPlane->Fly(Flight);
+		Plane->Fly(Flight);
+	}
+}
+
+void AIronveilGameState::OnRep_Departure()
+{
+	if (!IsBeforeFlight())
+	{
+		return;
+	}
+	if (!DepartureScene.IsValid())
+	{
+		FActorSpawnParameters Parameters;
+		Parameters.ObjectFlags |= RF_Transient;
+		DepartureScene = GetWorld()->SpawnActor<AIronveilDepartureScene>(Parameters);
+		DepartureScene->BringIn();
+	}
+	if (Departure.IsSet())
+	{
+		DepartureScene->BeThere();
+	}
+	if (AIronveilDropPlane* const Plane = GetDropPlane())
+	{
+		Plane->Depart(Departure);
 	}
 }
 
@@ -254,6 +342,14 @@ void AIronveilGameState::SetWinningTeam(int32 TeamId)
 	if (HasAuthority())
 	{
 		WinningTeam = TeamId;
+	}
+}
+
+void AIronveilGameState::SetDecided()
+{
+	if (HasAuthority())
+	{
+		bDecided = true;
 	}
 }
 

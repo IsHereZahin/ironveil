@@ -3,6 +3,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Characters/IronveilAnimInstance.h"
+#include "IronveilBoardAnimations.h"
 #include "IronveilPoseCraft.h"
 
 namespace IronveilDropAnimationsDetail
@@ -35,6 +36,12 @@ namespace IronveilDropAnimationsDetail
 		float Bank = 0.f;
 		/** The hips' height over where they are standing. */
 		float Lift = 0.f;
+		/** Turned about its own length, upright (degrees): at 180 it looks back the way it came. */
+		float Spin = 0.f;
+		/** Hung by the shoulders, which stay where they are on a body hanging still: the hips and the legs swing under them, and the back gives way to it. */
+		bool bHung = false;
+		/** The fingers: 0 loose, 1 closed round a handle, below 0 stretched flat. */
+		float Grip = 0.f;
 	};
 
 	FName Sided(const TCHAR* Bone, bool bLeft) { return FName(FString(Bone) + (bLeft ? TEXT("_l") : TEXT("_r"))); }
@@ -56,6 +63,7 @@ namespace IronveilDropAnimationsDetail
 			const FLimb& Arm = bLeft ? Air.LeftArm : Air.RightArm;
 			const FVector Shoulder = Pose.Position(Sided(TEXT("upperarm"), bLeft));
 			Pose.Reach(Sided(TEXT("upperarm"), bLeft), Sided(TEXT("lowerarm"), bLeft), Sided(TEXT("hand"), bLeft), Shoulder + Side(Arm.End, bLeft), Shoulder + Side(Arm.Joint, bLeft));
+			CloseHand(Pose, bLeft, Air.Grip);
 			const FLimb& Leg = bLeft ? Air.LeftLeg : Air.RightLeg;
 			const FVector Hip = Pose.Position(Sided(TEXT("thigh"), bLeft));
 			Pose.Reach(Sided(TEXT("thigh"), bLeft), Sided(TEXT("calf"), bLeft), Sided(TEXT("foot"), bLeft), Hip + Side(Leg.End, bLeft), Hip + Side(Leg.Joint, bLeft));
@@ -65,7 +73,18 @@ namespace IronveilDropAnimationsDetail
 			const FVector Hinge = FVector::CrossProduct(Sole, Shin).GetSafeNormal();
 			Pose.Turn(Sided(TEXT("foot"), bLeft), FQuat(Hinge, FMath::DegreesToRadians(Air.Toes)));
 		}
-		Pose.Turn(TEXT("pelvis"), Roll(Air.Bank) * FQuat(FVector(1.f, 0.f, 0.f), FMath::DegreesToRadians(-Air.Tilt)));
+		const FVector Hangs = Pose.Position(TEXT("spine_05"));
+		Pose.Turn(TEXT("pelvis"), Roll(Air.Bank) * FQuat(FVector(1.f, 0.f, 0.f), FMath::DegreesToRadians(-Air.Tilt)) * FQuat(FVector::UpVector, FMath::DegreesToRadians(Air.Spin)));
+		if (Air.bHung)
+		{
+			/** The share of the swing that the back takes up between the hips and the shoulders. */
+			constexpr float GivesWay = 0.62f;
+			for (const TCHAR* Bone : { TEXT("spine_01"), TEXT("spine_03"), TEXT("spine_05") })
+			{
+				Pose.Turn(Bone, Roll(-Air.Bank * GivesWay / 3.f));
+			}
+			Pose.Shift(TEXT("pelvis"), Hangs - Pose.Position(TEXT("spine_05")));
+		}
 		Pose.Shift(TEXT("pelvis"), FVector(0.f, 0.f, Air.Lift));
 		return Pose.GetLocal();
 	}
@@ -74,22 +93,48 @@ namespace IronveilDropAnimationsDetail
 
 	// The limbs, in centimetres from the shoulder or the hip: X out to the side, Y forward, Z up.
 	const FLimb ArmOut{ FVector(40.f, 3.f, 27.f), FVector(60.f, -12.f, -14.f) };
-	const FLimb ArmBack{ FVector(25.f, -18.f, -40.f), FVector(48.f, -25.f, -16.f) };
+	/** The right hand wider, lower and farther ahead: nobody lies on the air the same on both sides. */
+	const FLimb ArmOutToo{ FVector(44.f, 8.f, 20.f), FVector(62.f, -8.f, -20.f) };
+	/** Straight back past the hips, 15 degrees off the body. */
+	const FLimb ArmBack{ FVector(16.f, -13.f, -47.f), FVector(34.f, -34.f, -22.f) };
+	/** Leaning back against the air: wide, low and a little behind. */
+	const FLimb ArmWide{ FVector(47.f, -6.f, -4.f), FVector(58.f, -30.f, -26.f) };
+	const FLimb LegSitting{ FVector(15.f, 12.f, -56.f), FVector(20.f, 60.f, -8.f) };
 	const FLimb ArmUp{ FVector(9.f, 9.f, 45.f), FVector(60.f, 14.f, 4.f) };
-	const FLimb ArmBraking{ FVector(17.f, 15.f, -24.f), FVector(45.f, -20.f, -30.f) };
+	/** The inner hand in a turn, a good 25 cm lower; and both drawn in when it goes down fast. */
+	const FLimb ArmPulling{ FVector(13.f, 14.f, 17.f), FVector(56.f, 6.f, -18.f) };
+	const FLimb ArmClose{ FVector(5.f, 15.f, 34.f), FVector(34.f, 34.f, -14.f) };
+	const FLimb LegDrawn{ FVector(8.f, 25.f, -58.f), FVector(12.f, 70.f, 0.f) };
+	/** Beside the shoulders, wide of the pack: in front of the chest the fists were behind the forearms to who looks from behind. */
+	const FLimb ArmBraking{ FVector(27.f, 12.f, -4.f), FVector(32.f, -12.f, -34.f) };
 	const FLimb ArmDown{ FVector(16.f, 8.f, -46.f), FVector(40.f, -30.f, -20.f) };
 	const FLimb LegOut{ FVector(17.f, -33.f, -62.f), FVector(20.f, 60.f, -50.f) };
 	const FLimb LegStraight{ FVector(4.f, -5.f, -84.f), FVector(6.f, 60.f, -42.f) };
-	const FLimb LegThrown{ FVector(8.f, 46.f, -58.f), FVector(12.f, 60.f, 10.f) };
+	/** As the canopy fills: apart, the hips bent no more than a stride, one knee bent; farther ahead they are lost behind the trunk to who looks from behind. */
+	const FLimb LegTrailing{ FVector(12.f, -40.f, -62.f), FVector(16.f, 60.f, -60.f) };
+	const FLimb LegFlung{ FVector(16.f, 8.f, -79.f), FVector(20.f, 70.f, -34.f) };
+	const FLimb LegFlungBent{ FVector(9.f, -20.f, -57.f), FVector(20.f, 62.f, -34.f) };
+	const FLimb ArmFlung{ FVector(25.f, 4.f, 40.f), FVector(60.f, -4.f, 6.f) };
 	const FLimb LegSwungBack{ FVector(7.f, -20.f, -76.f), FVector(10.f, 60.f, -40.f) };
 	const FLimb LegReaching{ FVector(8.f, 22.f, -76.f), FVector(10.f, 70.f, -30.f) };
 	const FLimb LegBent{ FVector(6.f, 4.f, -70.f), FVector(10.f, 70.f, -30.f) };
 	const FLimb LegTucked{ FVector(9.f, 26.f, -34.f), FVector(16.f, 60.f, 12.f) };
 	const FLimb ArmTucked{ FVector(8.f, 32.f, -26.f), FVector(40.f, 0.f, -30.f) };
 
+	/** Off the ramp in a stride: one knee up and the other shin behind, an arm ahead and an arm back, all of them bent. */
+	const FLimb LegStepping{ FVector(9.f, 34.f, -48.f), FVector(14.f, 70.f, 8.f) };
+	const FLimb LegPushedOff{ FVector(9.f, -40.f, -46.f), FVector(12.f, 40.f, -60.f) };
+	const FLimb ArmSwungAhead{ FVector(16.f, 30.f, -14.f), FVector(40.f, -6.f, -40.f) };
+	const FLimb ArmSwungBack{ FVector(25.f, -18.f, -27.f), FVector(40.f, -50.f, -14.f) };
+	/** Backward off it: the hands up before the chest, the elbows out. */
+	const FLimb ArmCaught{ FVector(28.f, 24.f, 4.f), FVector(56.f, -14.f, -24.f) };
+	/** The share of the way out that the limbs stay so, and are in the pose that follows by. */
+	const FVector2f StrideWithin(0.1f, 0.4f);
+
 	/** How far the wind shakes a limb's end (cm; about 3 degrees), and how often in one loop of the fall (4 to 5 times a second). */
 	constexpr float Flutter = 2.6f;
 	constexpr float FallLoopSeconds = 1.4f;
+	constexpr float FlatHand = -0.3f;
 
 	/** At Share of the loop: slowly rocking on the air, the arms and legs shaking each in its own time. */
 	FAirPose Falling(float Share)
@@ -100,11 +145,66 @@ namespace IronveilDropAnimationsDetail
 		Air.Arch = 20.f + 2.f * Phase;
 		Air.Look = 42.f;
 		Air.LeftArm = { ArmOut.End + FVector(0.f, 3.f, 2.f) * Phase + FVector(0.f, Shake(6.f, 0.f), Shake(7.f, 0.4f) * 0.5f), ArmOut.Joint };
-		Air.RightArm = { ArmOut.End + FVector(0.f, -3.f, -2.f) * Phase + FVector(0.f, Shake(7.f, 0.3f), Shake(6.f, 0.8f) * 0.5f), ArmOut.Joint };
+		Air.RightArm = { ArmOutToo.End + FVector(0.f, -3.f, -2.f) * Phase + FVector(0.f, Shake(7.f, 0.3f), Shake(6.f, 0.8f) * 0.5f), ArmOutToo.Joint };
 		Air.LeftLeg = { LegOut.End + FVector(0.f, -4.f, 2.f) * Phase + FVector(Shake(6.f, 0.6f) * 0.5f, Shake(5.f, 0.1f), 0.f), LegOut.Joint };
 		Air.RightLeg = { LegOut.End + FVector(1.f, 4.f, -2.f) * Phase + FVector(Shake(5.f, 0.2f) * 0.5f, Shake(6.f, 0.7f), 0.f), LegOut.Joint };
 		Air.Tilt = 86.f;
 		Air.Bank = 2.5f * Phase;
+		Air.Grip = FlatHand;
+		return Air;
+	}
+
+	/** Against its own way: chest up, sitting back on the air with the arms wide. */
+	FAirPose Flaring(float Share)
+	{
+		FAirPose Air = Falling(Share);
+		const FVector LeftShake = Air.LeftArm.End - ArmOut.End;
+		const FVector RightShake = Air.RightArm.End - ArmOutToo.End;
+		Air.Arch = 26.f;
+		Air.Look = 12.f;
+		Air.LeftArm = { ArmWide.End + LeftShake, ArmWide.Joint };
+		Air.RightArm = { ArmWide.End + FVector(-3.f, 5.f, 6.f) + RightShake, ArmWide.Joint };
+		Air.LeftLeg = { LegSitting.End + (Air.LeftLeg.End - LegOut.End), LegSitting.Joint };
+		Air.RightLeg = { LegSitting.End + FVector(1.f, -7.f, -3.f) + (Air.RightLeg.End - LegOut.End), LegSitting.Joint };
+		Air.Toes = 14.f;
+		return Air;
+	}
+
+	/** Off the ramp looking back at the plane, onto the back, and half round into the fall's first pose. */
+	FAirPose LeavingBackward(float Share)
+	{
+		const float Turned = FMath::SmoothStep(0.30f, 0.94f, Share);
+		const float Lain = FMath::SmoothStep(0.f, 0.55f, Share);
+		const float Bent = 1.f - FMath::SmoothStep(StrideWithin.X, StrideWithin.Y, Share);
+		const FAirPose Open = Falling(0.f);
+		FAirPose Air = Open;
+		Air.Arch = FMath::Lerp(-16.f, Open.Arch, Turned);
+		Air.Look = FMath::Lerp(-24.f, Open.Look, Turned);
+		Air.LeftArm = Mixed(Mixed(ArmWide, ArmCaught, Bent), Open.LeftArm, Turned);
+		// The arm that leads the turn is drawn in while it lasts.
+		Air.RightArm = Mixed(Mixed(Mixed(ArmWide, ArmCaught, 0.7f * Bent), Open.RightArm, Turned), ArmTucked, 0.7f * FMath::Sin(Turned * UE_PI));
+		Air.LeftLeg = Mixed(Mixed(LegSitting, LegStepping, Bent), Open.LeftLeg, Turned);
+		Air.RightLeg = Mixed(Mixed(LegBent, LegPushedOff, 0.6f * Bent), Open.RightLeg, Turned);
+		Air.Tilt = FMath::Lerp(6.f, Open.Tilt, Lain);
+		Air.Spin = 180.f * (1.f - Turned);
+		return Air;
+	}
+
+	/** Off the ramp as if into water: steep on the head, the arms back, and open out of it. */
+	FAirPose LeavingHeadFirst(float Share)
+	{
+		const float Open = FMath::SmoothStep(0.5f, 1.f, Share);
+		const float Over = FMath::SmoothStep(0.f, 0.5f, Share);
+		const float Bent = 1.f - FMath::SmoothStep(StrideWithin.X, StrideWithin.Y, Share);
+		const FAirPose Fall = Falling(0.f);
+		FAirPose Air = Fall;
+		Air.Arch = FMath::Lerp(FMath::Lerp(-14.f, 6.f, Over), Fall.Arch, Open);
+		Air.Look = FMath::Lerp(8.f, Fall.Look, Open);
+		Air.LeftArm = Mixed(Mixed(ArmBack, ArmSwungBack, Bent), Fall.LeftArm, Open);
+		Air.RightArm = Mixed(Mixed(ArmBack, ArmSwungAhead, Bent), Fall.RightArm, Open);
+		Air.LeftLeg = Mixed(Mixed(LegStraight, LegStepping, Bent), Fall.LeftLeg, Open);
+		Air.RightLeg = Mixed(Mixed(LegStraight, LegPushedOff, Bent), Fall.RightLeg, Open);
+		Air.Tilt = FMath::Lerp(FMath::Lerp(24.f, 142.f, Over), Fall.Tilt, Open);
 		return Air;
 	}
 
@@ -113,15 +213,16 @@ namespace IronveilDropAnimationsDetail
 	{
 		const float Turned = FMath::SmoothStep(0.f, 0.92f, Share);
 		const float Tuck = 0.85f * FMath::Clamp(FMath::Sin(Turned * UE_PI) * 1.3f, 0.f, 1.f);
+		const float Bent = 1.f - FMath::SmoothStep(StrideWithin.X, StrideWithin.Y, Share);
 		const FAirPose Open = Falling(0.f);
 		constexpr float FromTilt = 20.f;
 		FAirPose Air;
 		Air.Arch = FMath::Lerp(FMath::Lerp(-12.f, Open.Arch, Turned), -50.f, Tuck);
 		Air.Look = FMath::Lerp(FMath::Lerp(20.f, Open.Look, Turned), -25.f, Tuck);
-		Air.LeftArm = Mixed(Mixed(ArmBack, Open.LeftArm, Turned), ArmTucked, Tuck);
-		Air.RightArm = Mixed(Mixed(ArmBack, Open.RightArm, Turned), ArmTucked, Tuck);
-		Air.LeftLeg = Mixed(Mixed(LegBent, Open.LeftLeg, Turned), LegTucked, Tuck);
-		Air.RightLeg = Mixed(Mixed(LegSwungBack, Open.RightLeg, Turned), LegTucked, Tuck);
+		Air.LeftArm = Mixed(Mixed(Mixed(ArmBack, ArmSwungAhead, Bent), Open.LeftArm, Turned), ArmTucked, Tuck);
+		Air.RightArm = Mixed(Mixed(Mixed(ArmBack, ArmSwungBack, Bent), Open.RightArm, Turned), ArmTucked, Tuck);
+		Air.LeftLeg = Mixed(Mixed(Mixed(LegBent, LegPushedOff, Bent), Open.LeftLeg, Turned), LegTucked, Tuck);
+		Air.RightLeg = Mixed(Mixed(Mixed(LegSwungBack, LegStepping, Bent), Open.RightLeg, Turned), LegTucked, Tuck);
 		Air.Tilt = FMath::Lerp(FromTilt, Open.Tilt + 360.f, Turned);
 		Air.Bank = FMath::Lerp(0.f, Open.Bank, Turned) - 12.f * Tuck;
 		return Air;
@@ -131,7 +232,9 @@ namespace IronveilDropAnimationsDetail
 	{
 		FAirPose Air;
 		Air.Arch = 5.f;
-		Air.Look = 34.f;
+		// Chin down: it looks where it is going by its eyes alone.
+		Air.Look = 12.f;
+		Air.Grip = FlatHand;
 		Air.LeftArm = { ArmBack.End + FVector(1.5f * Phase, 0.f, 0.f), ArmBack.Joint };
 		Air.RightArm = { ArmBack.End - FVector(1.5f * Phase, 0.f, 0.f), ArmBack.Joint };
 		Air.LeftLeg = { LegStraight.End + FVector(0.f, 2.f, 0.f) * Phase, LegStraight.Joint };
@@ -154,6 +257,30 @@ namespace IronveilDropAnimationsDetail
 		Air.RightLeg = { FVector(8.f, 1.f - 4.f * Phase, -81.f), FVector(12.f, 70.f, -30.f) };
 		Air.Toes = 26.f;
 		Air.Tilt = 1.5f * Phase;
+		Air.Grip = 1.f;
+		return Air;
+	}
+
+	/** Into a turn: the hand on that side pulls its brake, the knees go over with it. */
+	template <bool bToLeft>
+	FAirPose Turning(float Phase)
+	{
+		FAirPose Air = Hanging(Phase);
+		(bToLeft ? Air.LeftArm : Air.RightArm) = ArmPulling;
+		(bToLeft ? Air.LeftLeg : Air.RightLeg).End += FVector(3.f, 8.f, 3.f);
+		Air.Look = -9.f;
+		return Air;
+	}
+
+	/** Down fast: drawn together, knees up, elbows in. */
+	FAirPose Hurrying(float Phase)
+	{
+		FAirPose Air = Hanging(Phase);
+		Air.Arch = -14.f;
+		Air.Look = -10.f;
+		Air.LeftArm = Air.RightArm = ArmClose;
+		Air.LeftLeg = { LegDrawn.End + FVector(0.f, 1.5f * Phase, 0.f), LegDrawn.Joint };
+		Air.RightLeg = { LegDrawn.End + FVector(0.f, -6.f - 1.5f * Phase, -3.f), LegDrawn.Joint };
 		return Air;
 	}
 
@@ -171,14 +298,17 @@ namespace IronveilDropAnimationsDetail
 		return Air;
 	}
 
-	/** The jerk as the canopy fills: hung from the shoulders, the legs go on, swing back and settle. */
-	FAirPose Jerked(const FLimb& Leg, float Arch, float Tilt)
+	/** The jerk as the canopy fills: caught by the shoulders out of the fall, the hips and the legs swing out to one side under them, back past the middle, and settle. */
+	FAirPose Jerked(const FLimb& Arm, const FLimb& LeftLeg, const FLimb& RightLeg, float Arch, float Tilt, float Swing)
 	{
 		FAirPose Air = Hanging(0.f);
+		Air.bHung = true;
 		Air.Arch = Arch;
-		Air.LeftLeg = Leg;
-		Air.RightLeg = { Leg.End + FVector(1.f, -7.f, -2.f), Leg.Joint };
+		Air.LeftArm = Air.RightArm = Arm;
+		Air.LeftLeg = LeftLeg;
+		Air.RightLeg = RightLeg;
 		Air.Tilt = Tilt;
+		Air.Bank = Swing;
 		return Air;
 	}
 
@@ -195,85 +325,67 @@ namespace IronveilDropAnimationsDetail
 		return MakeSectionedMontage(Name, Clip, Skeleton, Sections, UIronveilAnimInstance::WholeBodySlot, BlendIn, 0.25f) != nullptr;
 	}
 
-	/** A landing: the feet stay on the ground the clip stands on, whatever the hips do. */
-	struct FLanding
+	/** How far a body reaches down from its joints as it goes over: the head, the shoulders, the pack on its back, the hips, knees, elbows, hands and feet. */
+	float GetLowest(const FReferenceSkeleton& Bones, const TArray<FTransform>& Local)
 	{
-		/** The hips over the ground as a share of standing, and forward of the feet's middle. */
-		float Hips = 1.f;
-		float Bend = 0.f;
-		float Look = 0.f;
-		FLimb Arm;
-		/** How far apart the feet are, front to back. */
-		float Stride = 0.f;
-	};
-
-	TArray<FTransform> MakeLanding(const FReferenceSkeleton& Bones, const FPose& Standing, const FLanding& Landing)
-	{
-		FPose Pose(Bones);
-		Pose.CopyBelow(TEXT("hand_l"), Standing);
-		Pose.CopyBelow(TEXT("hand_r"), Standing);
-		const float HipHeight = Pose.Position(TEXT("pelvis")).Z;
-		const FVector LeftFoot = Pose.Position(TEXT("foot_l")) + FVector(3.f, Landing.Stride * 0.5f, 0.f);
-		const FVector RightFoot = Pose.Position(TEXT("foot_r")) + FVector(-3.f, -Landing.Stride * 0.5f, 0.f);
-		const FQuat LeftSole = Pose.Transform(TEXT("foot_l")).GetRotation();
-		const FQuat RightSole = Pose.Transform(TEXT("foot_r")).GetRotation();
-		Pose.Shift(TEXT("pelvis"), FVector(0.f, -10.f * (1.f - Landing.Hips), HipHeight * (Landing.Hips - 1.f)));
-		Pose.Turn(TEXT("pelvis"), Lift(-Landing.Bend * 0.35f));
-		Pose.Turn(TEXT("spine_02"), Lift(-Landing.Bend * 0.35f));
-		Pose.Turn(TEXT("spine_04"), Lift(-Landing.Bend * 0.3f));
-		Pose.Turn(TEXT("neck_01"), Lift(Landing.Look * 0.5f));
-		Pose.Turn(TEXT("head"), Lift(Landing.Look * 0.5f));
-		Pose.Reach(TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l"), LeftFoot, LeftFoot + FVector(10.f, 90.f, 50.f));
-		Pose.Orient(TEXT("foot_l"), LeftSole);
-		Pose.Reach(TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r"), RightFoot, RightFoot + FVector(-10.f, 90.f, 50.f));
-		Pose.Orient(TEXT("foot_r"), RightSole);
-		for (const bool bLeft : { true, false })
+		struct FBulge
 		{
-			const FVector Shoulder = Pose.Position(Sided(TEXT("upperarm"), bLeft));
-			Pose.Reach(Sided(TEXT("upperarm"), bLeft), Sided(TEXT("lowerarm"), bLeft), Sided(TEXT("hand"), bLeft), Shoulder + Side(Landing.Arm.End, bLeft), Shoulder + Side(Landing.Arm.Joint, bLeft));
-		}
-		return Pose.GetLocal();
-	}
-
-	bool BuildStep(USkeleton* Skeleton, const FPose& Standing)
-	{
-		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
-		const FLimb Out{ FVector(30.f, 18.f, -34.f), FVector(50.f, -25.f, -20.f) };
-		const TArray<FKeyPose> Keys = {
-			{ 0.f, MakeLanding(Bones, Standing, { 0.95f, 6.f, 0.f, ArmBraking, 14.f }) },
-			// The knees take it, the arms go out for balance.
-			{ 0.12f, MakeLanding(Bones, Standing, { 0.62f, 42.f, 26.f, Out, 20.f }) },
-			{ 0.2f, MakeLanding(Bones, Standing, { 0.64f, 40.f, 26.f, Out, 20.f }) },
-			{ 0.5f, MakeLanding(Bones, Standing, { 0.98f, 6.f, 4.f, ArmDown, 6.f }) },
+			FName Bone;
+			/** From there in the body's space as it stands: back and up (cm); and how thick it is round that. */
+			FVector From;
+			float Radius;
 		};
-		UAnimSequence* const Clip = WriteClip(TEXT("AM_Drop_Step_Clip"), Skeleton, Keys);
-		return MakeSectionedMontage(TEXT("AM_Drop_Step"), Clip, Skeleton, { { TEXT("Step"), 0.f, NAME_None } }, UIronveilAnimInstance::WholeBodySlot, 0.08f, 0.2f) != nullptr;
+		static const FBulge Bulges[] = {
+			{ TEXT("head"), FVector(0.f, 3.f, 9.f), 10.f },
+			{ TEXT("spine_05"), FVector(0.f, -22.f, 2.f), 5.f }, { TEXT("spine_02"), FVector(0.f, -24.f, 4.f), 5.f },
+			{ TEXT("upperarm_l"), FVector::ZeroVector, 7.f }, { TEXT("upperarm_r"), FVector::ZeroVector, 7.f },
+			{ TEXT("pelvis"), FVector(0.f, -4.f, 0.f), 12.f },
+			{ TEXT("calf_l"), FVector::ZeroVector, 6.f }, { TEXT("calf_r"), FVector::ZeroVector, 6.f },
+			{ TEXT("lowerarm_l"), FVector::ZeroVector, 5.f }, { TEXT("lowerarm_r"), FVector::ZeroVector, 5.f },
+			{ TEXT("hand_l"), FVector::ZeroVector, 5.f }, { TEXT("hand_r"), FVector::ZeroVector, 5.f },
+			{ TEXT("foot_l"), FVector::ZeroVector, 7.f }, { TEXT("foot_r"), FVector::ZeroVector, 7.f },
+			{ TEXT("ball_l"), FVector::ZeroVector, 3.4f }, { TEXT("ball_r"), FVector::ZeroVector, 3.4f },
+		};
+		const FPose Rest(Bones);
+		FPose Pose(Bones);
+		Pose.TakeFrom(Local);
+		double Lowest = 1000.0;
+		for (const FBulge& Bulge : Bulges)
+		{
+			const FQuat Turned = Pose.Transform(Bulge.Bone).GetRotation() * Rest.Transform(Bulge.Bone).GetRotation().Inverse();
+			Lowest = FMath::Min(Lowest, Pose.Position(Bulge.Bone).Z + Turned.RotateVector(Bulge.From).Z - Bulge.Radius);
+		}
+		return static_cast<float>(Lowest);
 	}
 
-	/** Once over forward, tucked in the middle, and up into the run. */
+	/** Once over forward, tucked in the middle, and up through one knee into the run. */
 	bool BuildRoll(USkeleton* Skeleton, const FPose& Standing)
 	{
-		constexpr float Seconds = 0.6f;
+		constexpr float Seconds = 0.7f;
+		/** Over by this share of it; the rest is getting up. */
+		constexpr float OverBy = 0.72f;
 		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
-		const float HipHeight = FPose(Bones).Position(TEXT("pelvis")).Z;
 		TArray<FKeyPose> Keys;
 		const int32 Frames = FMath::RoundToInt32(Seconds * FramesPerSecond);
 		for (int32 Frame = 0; Frame <= Frames; ++Frame)
 		{
-			const float Share = static_cast<float>(Frame) / Frames;
-			const float Tuck = FMath::Clamp(FMath::Sin(Share * UE_PI) * 1.35f, 0.f, 1.f);
+			const float Whole = static_cast<float>(Frame) / Frames;
+			const float Share = FMath::Min(Whole / OverBy, 1.f);
+			const float Tuck = FMath::Clamp(FMath::Sin(FMath::Min(Share, 0.86f) * UE_PI) * 1.35f, 0.f, 1.f) * (1.f - FMath::SmoothStep(OverBy, 1.f, Whole));
 			FAirPose Air;
 			Air.Arch = -58.f * Tuck;
-			Air.Look = -40.f * Tuck;
+			Air.Look = -58.f * Tuck;
 			Air.LeftArm = Air.RightArm = Mixed(ArmDown, ArmTucked, Tuck);
 			Air.LeftLeg = Air.RightLeg = Mixed(LegBent, LegTucked, Tuck);
-			Air.RightLeg.End.Y -= 8.f * (1.f - Tuck);
+			// Rising, the right knee is the one still under it.
+			Air.RightLeg.End.Y -= 8.f * (1.f - Tuck) + 34.f * FMath::SmoothStep(0.8f, 1.f, Share) * Tuck;
 			Air.Toes = 12.f;
 			Air.Tilt = 360.f * Share;
 			// Over one shoulder, not over the head.
-			Air.Bank = -16.f * Tuck;
-			// Rolling, the hips ride at the ball's radius over the ground; standing, knees a little bent.
-			Air.Lift = FMath::Lerp(-12.f, 36.f - HipHeight, Tuck);
+			Air.Bank = -27.f * Tuck;
+			Air.Spin = 22.f * Tuck;
+			// On the ground all the way, whatever of the body comes round to it.
+			Air.Lift = -GetLowest(Bones, MakePose(Bones, Standing, Air));
 			Keys.Add({ static_cast<float>(Frame) / FramesPerSecond, MakePose(Bones, Standing, Air) });
 		}
 		UAnimSequence* const Clip = WriteClip(TEXT("AM_Drop_Roll_Clip"), Skeleton, Keys);
@@ -311,17 +423,36 @@ bool IronveilDropAnimations::Build(USkeleton* Skeleton)
 	TArray<FKeyPose> Fall;
 	AddFrames(Fall, 0.f, FallLoopSeconds, &Falling);
 	bool bOk = WriteLoop(TEXT("AM_Drop_Leave"), Skeleton, Leave, LeaveSeconds, 0.f);
+	TArray<FKeyPose> Back;
+	AddFrames(Back, 0.f, LeaveSeconds, &LeavingBackward);
+	AddFrames(Back, LeaveSeconds, FallLoopSeconds, &Falling);
+	bOk &= WriteLoop(TEXT("AM_Drop_LeaveBack"), Skeleton, Back, LeaveSeconds, 0.f);
+	TArray<FKeyPose> Head;
+	AddFrames(Head, 0.f, LeaveSeconds, &LeavingHeadFirst);
+	AddFrames(Head, LeaveSeconds, FallLoopSeconds, &Falling);
+	bOk &= WriteLoop(TEXT("AM_Drop_LeaveHead"), Skeleton, Head, LeaveSeconds, 0.f);
+	TArray<FKeyPose> Flare;
+	AddFrames(Flare, 0.f, FallLoopSeconds, &Flaring);
+	bOk &= WriteLoop(TEXT("AM_Drop_Flare"), Skeleton, Flare, 0.f, 0.3f);
+	auto WriteSway = [&](const TCHAR* Name, FAirPose (*Pose)(float), float Seconds)
+	{
+		return WriteLoop(Name, Skeleton, { Key(0.f, Pose(-1.f)), Key(Seconds * 0.5f, Pose(1.f)), Key(Seconds, Pose(-1.f)) }, 0.f, 0.22f);
+	};
+	bOk &= WriteSway(TEXT("AM_Drop_TurnLeft"), &Turning<true>, 2.2f);
+	bOk &= WriteSway(TEXT("AM_Drop_TurnRight"), &Turning<false>, 2.2f);
+	bOk &= WriteSway(TEXT("AM_Drop_Fast"), &Hurrying, 1.2f);
 	bOk &= WriteLoop(TEXT("AM_Drop_Fall"), Skeleton, Fall, 0.f, 0.3f);
 	bOk &= WriteLoop(TEXT("AM_Drop_Dive"), Skeleton, { Key(0.f, Diving(-1.f)), Key(0.35f, Diving(1.f)), Key(0.7f, Diving(-1.f)) }, 0.f, 0.3f);
 	bOk &= WriteLoop(TEXT("AM_Drop_Hang"), Skeleton, {
-		Key(0.f, Jerked(LegSwungBack, 8.f, 30.f)),
-		Key(0.26f, Jerked(LegThrown, -20.f, -24.f)),
-		Key(0.62f, Jerked(LegSwungBack, 2.f, 9.f)),
+		Key(0.f, Jerked(ArmOut, LegTrailing, LegTrailing, 16.f, 46.f, 0.f)),
+		Key(0.14f, Jerked(ArmFlung, LegSwungBack, LegFlungBent, 4.f, 14.f, 15.f)),
+		Key(0.32f, Jerked(ArmUp, LegFlung, LegFlungBent, -8.f, -6.f, 25.f)),
+		Key(0.62f, Jerked(ArmUp, LegSwungBack, LegFlung, 0.f, 5.f, -11.f)),
 		Key(1.f, Hanging(-1.f)),
 		Key(2.1f, Hanging(1.f)),
-		Key(3.2f, Hanging(-1.f)) }, 1.f, 0.12f);
+		Key(3.2f, Hanging(-1.f)) }, 1.f, 0.2f);
 	bOk &= WriteLoop(TEXT("AM_Drop_Brake"), Skeleton, { Key(0.f, Braking(-1.f)), Key(0.8f, Braking(1.f)), Key(1.6f, Braking(-1.f)) }, 0.f, 0.3f);
-	bOk &= BuildStep(Skeleton, Standing);
 	bOk &= BuildRoll(Skeleton, Standing);
+	bOk &= IronveilBoardAnimations::Build(Skeleton);
 	return bOk;
 }

@@ -10,6 +10,7 @@
 #include "Definitions/IronveilStarterDefinitions.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/GameSession.h"
 #include "GameFramework/PlayerStart.h"
 #include "Inventory/InventoryComponent.h"
 #include "Items/AmmoDefinition.h"
@@ -515,6 +516,10 @@ int32 AIronveilGameMode::CalculateBotCount() const
 {
 	const int32 Humans = CountRegisteredHumans();
 	const int32 Wanted = MatchSize > 0 ? FMath::Max(MatchSize - Humans, 0) : BotCount;
+	if (!NeedsSpawnPoints())
+	{
+		return Wanted;
+	}
 
 	// Co-op bots have spawns of their own; in the other modes humans and bots share the mode's spawns.
 	int32 Spawns = 0;
@@ -606,6 +611,8 @@ void AIronveilGameMode::SpawnBots()
 		if (APlayerState* BotPlayerState = Bot->PlayerState)
 		{
 			BotPlayerState->SetPlayerName(BotNames[Index]);
+			// The engine numbers only people; whatever sets one body apart from the next goes by the number.
+			BotPlayerState->SetPlayerId(GameSession->GetNextPlayerID());
 		}
 		Bot->SetSkill(BotSkill);
 		RegisterParticipant(Bot, ChooseTeam(/*bHuman*/ false));
@@ -929,6 +936,10 @@ void AIronveilGameMode::EvaluateMatchEnd()
 	}
 
 	bMatchEndPending = true;
+	if (AIronveilGameState* IronveilGameState = GetIronveilGameState())
+	{
+		IronveilGameState->SetDecided();
+	}
 	GetWorldTimerManager().SetTimer(ResultsTimer, this, &ThisClass::FinishMatch, FMath::Max(ResultsDelay, 0.01f), false);
 }
 

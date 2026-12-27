@@ -27,6 +27,8 @@ public class IronveilEditor : ModuleRules
 			"MaterialEditor",
 			"MeshDescription",
 			"StaticMeshDescription",
+			"SkeletalMeshDescription",
+			"SkeletalMeshUtilitiesCommon",
 			"MeshReductionInterface",
 			"MeshUtilitiesCommon",
 			"Json",

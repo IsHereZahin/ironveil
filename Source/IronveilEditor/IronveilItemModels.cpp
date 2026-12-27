@@ -1,11 +1,14 @@
 #include "IronveilItemModels.h"
 
+#include "Drop/IronveilDropWorks.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/Texture2D.h"
 #include "HAL/FileManager.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
+#include "IronveilDropAircraft.h"
+#include "IronveilDropCloudModel.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilMapMaterialGraph.h"
 #include "IronveilMeshBuilder.h"
@@ -80,10 +83,9 @@ namespace IronveilItemModelsDetail
 
 	/**
 	 * M_ItemSheet: a sheet's colour with its roughness in the alpha, the sky each spot sees and its metal from the mask,
-	 * and a fine tiled grain over it all, which keeps a gun held to the eye from going soft. For the canopy (M_DropCloth)
-	 * its cells too, filling from the middle of the wing outward: see UIronveilCanopyComponent::SetPacked.
+	 * and a fine tiled grain over it all, which keeps a gun held to the eye from going soft. M_DropWorks is the same, OnBones.
 	 */
-	UMaterial* MakeSheetMaterial(const TCHAR* Name, const FSheet& Any, UTexture2D* Grain, bool bCanopy = false)
+	UMaterial* MakeSheetMaterial(const TCHAR* Name, const FSheet& Any, UTexture2D* Grain, bool bOnBones = false)
 	{
 		UMaterial* const Material = Any.Color && Any.Normal && Any.Mask && Grain ? IronveilMapMaterials::New(SheetsRoot, Name) : nullptr;
 		if (!Material)
@@ -97,17 +99,7 @@ namespace IronveilItemModelsDetail
 		const FPin Normal = Graph.TextureParameter(TEXT("Normal"), Any.Normal, UV, /*bNormalMap*/ true);
 		const FPin Fine = Graph.Texture(Grain, Graph.Mul(UV, Graph.ScalarParameter(TEXT("GrainTiles"), 40.f)));
 		const FPin Uneven = Graph.Sub(FPin{ Fine.Expression, 3 }, Graph.Scalar(0.5f));
-		FPin Paint = Graph.Mask(Painted, true, true, true);
-		if (bCanopy)
-		{
-			// The sheet's mint cells, the only colour on it, dyed for the other teams: amber, coral or chalk (UIronveilCanopyComponent).
-			Paint = Graph.Custom(
-				TEXT("float High = max(C.r, max(C.g, C.b));")
-				TEXT("float Dyed = saturate((High - min(C.r, min(C.g, C.b))) / max(High, 0.01) * 2.4 - 0.45);")
-				TEXT("float3 Dye = Livery > 2.5 ? float3(1.0, 0.95, 0.82) : (Livery > 1.5 ? float3(1.0, 0.27, 0.19) : float3(1.0, 0.56, 0.12));")
-				TEXT("return Livery < 0.5 ? C : lerp(C, Dye * High, Dyed);"),
-				{ { TEXT("C"), Paint }, { TEXT("Livery"), Graph.CustomData(TEXT("Livery"), 1) } }, 3);
-		}
+		const FPin Paint = Graph.Mask(Painted, true, true, true);
 		Graph.Output(Graph.Mul(Paint, Graph.Mul(Graph.ScalarParameter(TEXT("Shade"), 1.f), Graph.Add(Graph.Scalar(1.f), Graph.Mul(Uneven, Graph.Scalar(0.35f))))), MP_BaseColor);
 		Graph.Output(FPin{ Mask.Expression, 2 }, MP_Metallic);
 		// Never quite polished: below this the grain breaks a light close by into a sprinkle of white dots.
@@ -117,17 +109,9 @@ namespace IronveilItemModelsDetail
 		Graph.Output(Graph.Scalar(0.35f), MP_Specular);
 		Graph.Output(Graph.Custom(TEXT("return normalize(float3(Broad.xy + (Fine.xy * 2.0 - 1.0) * Much, Broad.z));"),
 			{ { TEXT("Broad"), Normal }, { TEXT("Fine"), Graph.Mask(Fine, true, true) }, { TEXT("Much"), Graph.ScalarParameter(TEXT("GrainDepth"), 0.35f) } }, 3), MP_Normal);
-		if (bCanopy)
+		if (bOnBones)
 		{
-			// Packed, the wing hangs as a bag at the end of its lines, which stay where they are at the shoulders. Its tips
-			// are 330 cm out and start to fill when its middle is half full.
-			Graph.Output(Graph.LocalToWorldVector(Graph.Custom(
-				TEXT("float Out = saturate(abs(P.y) / 330.0);")
-				TEXT("float Fill = smoothstep(Out * 0.55, Out * 0.55 + 0.45, 1.0 - Packed);")
-				TEXT("float Up = smoothstep(60.0, 200.0, P.z);")
-				TEXT("float3 Bag = float3(P.x * lerp(1.0, 0.3, Up), P.y * lerp(1.0, 0.1, Up), lerp(P.z, 300.0 + (P.z - 300.0) * 0.5, Up));")
-				TEXT("return (Bag - P) * (1.0 - Fill);"),
-				{ { TEXT("P"), Graph.MeshPosition() }, { TEXT("Packed"), Graph.CustomData(TEXT("Packed"), 0) } }, 3)), MP_WorldPositionOffset);
+			Material->SetMaterialUsage(MATUSAGE_SkeletalMesh);
 		}
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
@@ -149,7 +133,12 @@ namespace IronveilItemModelsDetail
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
-	/** M_DropBlur: what the eye makes of a turning propeller, a faint disc with its painted tips as a ring. */
+	/**
+	 * M_DropBlur: the plane's clear parts, by which square of the texture's plane they lie on (Tools/BuildDrop.py). 0: what
+	 * the eye makes of the turning propellers, a thin disc with five blades smeared round in it and a trace of their painted
+	 * tips; which of the four is told by the whole turns of the texture's other axis. 2: the trail a wing tip leaves,
+	 * thinning out behind it. The game says how much there is to see of each, and how far each propeller has turned.
+	 */
 	UMaterial* MakeBlurMaterial()
 	{
 		UMaterial* const Material = IronveilMapMaterials::New(SheetsRoot, TEXT("M_DropBlur"));
@@ -161,25 +150,43 @@ namespace IronveilItemModelsDetail
 		Material->SetShadingModel(MSM_Unlit);
 		Material->TwoSided = true;
 		FIronveilMaterialGraph Graph(*Material);
-		// x: how far out from the hub, 1 at the blades' tips (212 cm of square to 204 cm of blade); y: the tips' ring.
-		const FPin Spot = Graph.Custom(TEXT("float Out = length(UV - 0.5) * 2.0 * 212.0 / 204.0; return float2(Out, smoothstep(0.73, 0.76, Out) * (1.0 - smoothstep(0.83, 0.86, Out)));"),
-			{ { TEXT("UV"), Graph.TexCoord(0) } }, 2);
-		const FPin Tips = Graph.Mask(Spot, false, true);
-		Graph.Output(Graph.Lerp(Graph.Color(FLinearColor(0.045f, 0.052f, 0.055f)), Graph.Color(FLinearColor(0.12f, 0.55f, 0.36f)), Tips), MP_EmissiveColor);
-		Graph.Output(Graph.Custom(TEXT("return (0.17 + 0.14 * Tips) * smoothstep(0.12, 0.2, Out) * (1.0 - smoothstep(0.96, 1.0, Out));"),
-			{ { TEXT("Out"), Graph.Mask(Spot, true, false) }, { TEXT("Tips"), Tips } }, 1), MP_Opacity);
+		auto Seen = [&Graph](int32 Which) { return Graph.CustomData(*FString::Printf(TEXT("Seen%d"), Which + 1), IronveilDropData::BlurStrength + Which); };
+		auto Turned = [&Graph](int32 Which) { return Graph.CustomData(*FString::Printf(TEXT("Turned%d"), Which + 1), IronveilDropData::BlurTurn + Which); };
+		const FPin Look = Graph.Custom(TEXT(R"(
+if (UV.x < 1.5)
+{
+	float Which = floor(UV.y);
+	float Seen = Which < 0.5 ? Seen1 : Which < 1.5 ? Seen2 : Which < 2.5 ? Seen3 : Seen4;
+	float Turned = Which < 0.5 ? Turned1 : Which < 1.5 ? Turned2 : Which < 2.5 ? Turned3 : Turned4;
+	// To the right and up from the hub, 1 at the blades' tips.
+	float2 At = float2(0.5 - (UV.y - Which), UV.x - 0.5) * 2.0 * 212.0 / 204.0;
+	float Out = length(At);
+	// 0 at a blade, 1 where the next one comes: the picture of a blade fades out behind it.
+	float Behind = frac((Turned - atan2(At.x, At.y) / 6.2831853) * 5.0);
+	float Smear = max((1.0 - Behind) * (1.0 - Behind), smoothstep(0.90, 1.0, Behind));
+	float Tips = smoothstep(0.90, 0.93, Out) * (1.0 - smoothstep(0.96, 0.99, Out));
+	float3 Paint = lerp(lerp(float3(0.150, 0.155, 0.160), float3(0.045, 0.049, 0.053), Smear), float3(0.42, 0.26, 0.06), Tips * (0.10 + 0.65 * Smear));
+	return float4(Paint, Seen * (0.13 + 0.42 * Smear + 0.02 * Tips) * smoothstep(0.10, 0.24, Out) * (1.0 - smoothstep(0.96, 1.0, Out)));
+}
+float Along = UV.x - 2.0;
+return float4(0.86, 0.91, 0.96, Seen1 * 0.40 * smoothstep(0.0, 0.03, Along) * pow(saturate(1.0 - Along), 1.5) * (1.0 - smoothstep(0.15, 1.0, abs(UV.y - 0.5) * 2.0)));)"),
+			{ { TEXT("UV"), Graph.TexCoord(0) }, { TEXT("Seen1"), Seen(0) }, { TEXT("Seen2"), Seen(1) }, { TEXT("Seen3"), Seen(2) }, { TEXT("Seen4"), Seen(3) },
+				{ TEXT("Turned1"), Turned(0) }, { TEXT("Turned2"), Turned(1) }, { TEXT("Turned3"), Turned(2) }, { TEXT("Turned4"), Turned(3) } }, 4);
+		Graph.Output(Graph.Mask(Look, true, true, true), MP_EmissiveColor);
+		Graph.Output(Graph.Mask(Look, false, false, false, true), MP_Opacity);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
 	/**
-	 * M_DropCloud: torn wisps of cloud round the screen's edges, for the HUD to lay under itself; the middle, where the
-	 * player falls, stays clear. Edge says how thick; Drift slides it as the view turns and the body falls. Three reads of
-	 * one small picture at three sizes, drawn out the way they stream and sliding at two speeds, so that it never shows its
-	 * tiles (as two broad soft ones it was a smear on the lens: drop review, 2026-12-25).
+	 * M_DepartureCloud: the cloud the opening of a match flies into, and the land comes out of again. It covers the whole
+	 * screen, under the HUD. Cover is how much of the picture it takes (0 to 1): it grows out of its thickest puffs, from the
+	 * edges inward, and is torn open the same way, so it never fades like a curtain. Distance is how far off it is: as that
+	 * falls, the puffs grow past the eye. Shut, it still has light and shade in it, and stays alive. Everything is worked out
+	 * in one piece, where the texture's coordinates keep their full precision on phones.
 	 */
-	UMaterial* MakeCloudMaterial(UTexture2D* Puffs)
+	UMaterial* MakeDepartureCloudMaterial(UTexture2D* Puffs)
 	{
-		UMaterial* const Material = Puffs ? IronveilMapMaterials::New(SheetsRoot, TEXT("M_DropCloud")) : nullptr;
+		UMaterial* const Material = Puffs ? IronveilMapMaterials::New(SheetsRoot, TEXT("M_DepartureCloud")) : nullptr;
 		if (!Material)
 		{
 			return nullptr;
@@ -187,23 +194,27 @@ namespace IronveilItemModelsDetail
 		Material->MaterialDomain = MD_UI;
 		Material->BlendMode = BLEND_Translucent;
 		FIronveilMaterialGraph Graph(*Material);
-		const FPin UV = Graph.TexCoord(0);
-		// Twice as wide as high, like the screen. The layers slide by whole tiles as Drift goes from 0 to 1, so it never jumps.
-		const FPin Drift = Graph.Custom(TEXT("return float2(X, Y);"), { { TEXT("X"), Graph.ScalarParameter(TEXT("DriftX"), 0.f) }, { TEXT("Y"), Graph.ScalarParameter(TEXT("DriftY"), 0.f) } }, 2);
-		auto Read = [&](const TCHAR* Place) { return Graph.Texture(Puffs, Graph.Custom(Place, { { TEXT("UV"), UV }, { TEXT("Drift"), Drift } }, 2)); };
-		const FPin Near = Read(TEXT("return UV * float2(1.1, 0.42) + Drift * 3.0;"));
-		const FPin Far = Read(TEXT("return UV * float2(2.7, 0.95) + Drift * 2.0 + 0.37;"));
-		const FPin Shreds = Read(TEXT("return UV * float2(5.9, 1.5) + Drift * 3.0 + float2(0.11, 0.6);"));
-		Graph.Output(Graph.Color(FLinearColor(0.80f, 0.86f, 0.92f)), MP_EmissiveColor);
-		Graph.Output(Graph.Custom(TEXT("float Rim = smoothstep(0.5, 1.15, length((UV - 0.5) * 2.0)); return Edge * Rim * 0.5 * smoothstep(0.22, 0.95, Near * 0.62 + Far * 0.38 + Shreds * 0.3 - 0.08);"),
-			{ { TEXT("UV"), UV }, { TEXT("Near"), Graph.Mask(Near, true, false) }, { TEXT("Far"), Graph.Mask(Far, false, true) }, { TEXT("Shreds"), Graph.Mask(Shreds, true, false) },
-				{ TEXT("Edge"), Graph.ScalarParameter(TEXT("Edge"), 0.f) } }, 1), MP_Opacity);
+		const FPin Look = Graph.Custom(TEXT(R"(
+float2 At = float2((UV.x - 0.5) * 2.2, UV.y - 0.5);
+float Off = max(Distance, 0.01);
+float Near = Puffs.Sample(PuffsSampler, float2(At.x * 0.88 - At.y * 0.48, At.x * 0.48 + At.y * 0.88) * 0.74 * Off + float2(0.13, 0.41)).r;
+float Far = Puffs.Sample(PuffsSampler, float2(At.x * 0.61 + At.y * 0.79, At.y * 0.61 - At.x * 0.79) * 1.7 * pow(Off, 0.7) + float2(0.41, 0.7)).g;
+float Shreds = Puffs.Sample(PuffsSampler, float2(At.x * 0.31 - At.y * 0.95, At.x * 0.95 + At.y * 0.31) * 4.6 * pow(Off, 0.85) + float2(0.3, 0.13)).r;
+float Thick = Near * 0.52 + Far * 0.36 + Shreds * 0.20 + (length(At) - 0.5) * 0.35;
+float From = lerp(1.15, -0.62, Cover);
+float Clear = (1.0 - smoothstep(From, From + 0.46, Thick)) * (1.0 - 0.55 * Cover * Cover);
+float Light = saturate(0.62 + 0.38 * 1.25 * (Near * 0.5 + Far * 0.3 + Shreds * 0.2));
+return float4(lerp(float3(0.604, 0.711, 0.828), float3(0.923, 0.956, 0.977), Light), (1.0 - Clear) * saturate(Cover * 12.0));)"),
+			{ { TEXT("UV"), Graph.TexCoord(0) }, { TEXT("Puffs"), Graph.TextureObject(Puffs) }, { TEXT("Cover"), Graph.ScalarParameter(TEXT("Cover"), 0.f) },
+				{ TEXT("Distance"), Graph.ScalarParameter(TEXT("Distance"), 1.f) } }, 4);
+		Graph.Output(Graph.Mask(Look, true, true, true), MP_EmissiveColor);
+		Graph.Output(Graph.Mask(Look, false, false, false, true), MP_Opacity);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
-	UMaterialInterface* MakeLook(const FSheet& Sheet, UMaterial* Master, const TCHAR* Suffix = TEXT(""))
+	UMaterialInterface* MakeLook(const FSheet& Sheet, UMaterial* Master)
 	{
-		const FString Name = TEXT("MI_Items_") + Sheet.Name + Suffix;
+		const FString Name = TEXT("MI_Items_") + Sheet.Name;
 		UPackage* const Package = Master ? IronveilEditorAssets::MakeFreshPackage(SheetsRoot / Name, FPackageName::GetAssetPackageExtension()) : nullptr;
 		if (!Package)
 		{
@@ -223,6 +234,8 @@ namespace IronveilItemModelsDetail
 	{
 		FIronveilMeshBuilder Mesh = FIronveilMeshBuilder(2);
 		int32 GlassTriangles = 0;
+		/** Nothing of it is solid: it wears the clear material alone, and is too plain for farther levels. */
+		bool bAllClear = false;
 		TArray<TPair<FName, FVector3f>> Sockets;
 	};
 
@@ -250,6 +263,8 @@ namespace IronveilItemModelsDetail
 		{
 			return false;
 		}
+		Out.GlassTriangles = Glass;
+		Out.bAllClear = Glass == Triangles;
 		TArray<FVector3f> Places;
 		Places.Reserve(Corners);
 		for (int32 Corner = 0; Corner < Corners; ++Corner)
@@ -269,7 +284,7 @@ namespace IronveilItemModelsDetail
 				return false;
 			}
 			const FVector3f Facing = FVector3f::CrossProduct(Places[Corner[1]] - Places[Corner[0]], Places[Corner[2]] - Places[Corner[0]]);
-			Out.Mesh.AddTriangle(Triangle < Triangles - Glass ? 0 : 1, Corner[0], Corner[1], Corner[2], Facing);
+			Out.Mesh.AddTriangle(Out.bAllClear || Triangle < Triangles - Glass ? 0 : 1, Corner[0], Corner[1], Corner[2], Facing);
 		}
 		for (int32 Socket = 0; Socket < Sockets; ++Socket)
 		{
@@ -279,7 +294,6 @@ namespace IronveilItemModelsDetail
 			Reader.Serialize(Place, sizeof(Place));
 			Out.Sockets.Emplace(FName(ANSI_TO_TCHAR(Name)), FVector3f(Place[0], Place[1], Place[2]));
 		}
-		Out.GlassTriangles = Glass;
 		return !Reader.IsError();
 	}
 
@@ -291,8 +305,8 @@ namespace IronveilItemModelsDetail
 			UE_LOG(LogIronveilContent, Error, TEXT("Items: %s cannot be read."), *Name);
 			return false;
 		}
-		TArray<UMaterialInterface*> Materials = { Look };
-		if (Model.GlassTriangles > 0)
+		TArray<UMaterialInterface*> Materials = { Model.bAllClear ? Glass : Look };
+		if (Model.GlassTriangles > 0 && !Model.bAllClear)
 		{
 			Materials.Add(Glass);
 		}
@@ -309,8 +323,9 @@ namespace IronveilItemModelsDetail
 			Mesh->AddSocket(Socket);
 		}
 		// The engine's own reduction makes the farther levels.
-		Mesh->SetNumSourceModels(UE_ARRAY_COUNT(Keep));
-		for (int32 LOD = 1; LOD < UE_ARRAY_COUNT(Keep); ++LOD)
+		const int32 LevelCount = Model.bAllClear ? 1 : static_cast<int32>(UE_ARRAY_COUNT(Keep));
+		Mesh->SetNumSourceModels(LevelCount);
+		for (int32 LOD = 1; LOD < LevelCount; ++LOD)
 		{
 			FStaticMeshSourceModel& Source = Mesh->GetSourceModel(LOD);
 			Source.BuildSettings = Mesh->GetSourceModel(0).BuildSettings;
@@ -325,6 +340,15 @@ namespace IronveilItemModelsDetail
 		UE_LOG(LogIronveilContent, Display, TEXT("Items|%s|%d, %d and %d triangles|%.1f x %.1f x %.1f cm|%d sockets"), *Name, Mesh->GetNumTriangles(0), Mesh->GetNumTriangles(1), Mesh->GetNumTriangles(2),
 			Size.X, Size.Y, Size.Z, Mesh->Sockets.Num());
 		return IronveilEditorAssets::SaveAsset(Mesh);
+	}
+
+	/** The drop's transport beyond its still models: what moves on it wears the same sheet, its inside has one of its own. */
+	bool SaveAircraft(const FSheet& Sheet, UTexture2D* Grain)
+	{
+		FSheet Works = Sheet;
+		Works.Name = TEXT("DropWorks");
+		UMaterialInterface* const Look = MakeLook(Works, MakeSheetMaterial(TEXT("M_DropWorks"), Sheet, Grain, /*bOnBones*/ true));
+		return IronveilDropAircraft::Build(SourceFolder(), Look, SaveTexture(TEXT("DropHold_color.png"), TEXT("T_Items_DropHold"), ESheetMap::Color));
 	}
 
 	/** <Sheet>.txt: the sheet's side in centimetres, then the models that wear it, a line each. */
@@ -382,13 +406,16 @@ bool IronveilItemModels::Build(const FString& OnlySheet)
 	}
 	UMaterial* Master = nullptr;
 	UMaterial* Glass = nullptr;
+	UTexture2D* Grain = nullptr;
 	if (OnlySheet.IsEmpty())
 	{
-		Master = MakeSheetMaterial(TEXT("M_ItemSheet"), Sheets[0], SaveTexture(TEXT("Grain.png"), TEXT("T_Items_Grain"), ESheetMap::Data));
+		Grain = SaveTexture(TEXT("Grain.png"), TEXT("T_Items_Grain"), ESheetMap::Data);
+		Master = MakeSheetMaterial(TEXT("M_ItemSheet"), Sheets[0], Grain);
 		Glass = MakeGlassMaterial();
 	}
 	else
 	{
+		Grain = LoadObject<UTexture2D>(nullptr, *(SheetsRoot / TEXT("T_Items_Grain.T_Items_Grain")));
 		Master = LoadObject<UMaterial>(nullptr, *(SheetsRoot / TEXT("M_ItemSheet.M_ItemSheet")));
 		Glass = LoadObject<UMaterial>(nullptr, *(SheetsRoot / TEXT("M_ItemGlass.M_ItemGlass")));
 	}
@@ -400,15 +427,18 @@ bool IronveilItemModels::Build(const FString& OnlySheet)
 		UMaterialInterface* const Look = Sheet.Color && Sheet.Normal && Sheet.Mask ? MakeLook(Sheet, Master) : nullptr;
 		const bool bDrop = Sheet.Name == TEXT("Drop");
 		UMaterial* const Clear = bDrop ? MakeBlurMaterial() : Glass;
-		if (bDrop && !MakeCloudMaterial(SaveTexture(TEXT("DropCloud.png"), TEXT("T_DropCloud"), ESheetMap::Data)))
+		if (bDrop && !(MakeDepartureCloudMaterial(SaveTexture(TEXT("DropCloud.png"), TEXT("T_DropCloud"), ESheetMap::Data))
+			&& IronveilDropCloudModel::Build(SaveTexture(TEXT("DropPuffs.png"), TEXT("T_DropPuffs"), ESheetMap::Data))))
 		{
 			return false;
 		}
-		UMaterialInterface* const Cloth = bDrop ? MakeLook(Sheet, MakeSheetMaterial(TEXT("M_DropCloth"), Sheet, LoadObject<UTexture2D>(nullptr, *(SheetsRoot / TEXT("T_Items_Grain.T_Items_Grain"))), /*bCanopy*/ true), TEXT("_Cloth")) : nullptr;
 		for (const FString& Model : Sheet.Models)
 		{
-			UMaterialInterface* const Worn = Model == TEXT("SM_Drop_Canopy") ? Cloth : Look;
-			Saved += Worn && Clear && SaveModel(Model, Worn, Clear) ? 1 : 0;
+			Saved += Look && Clear && SaveModel(Model, Look, Clear) ? 1 : 0;
+		}
+		if (bDrop && !SaveAircraft(Sheet, Grain))
+		{
+			return false;
 		}
 	}
 	UE_LOG(LogIronveilContent, Display, TEXT("Items: %d of %d models saved."), Saved, Wanted);

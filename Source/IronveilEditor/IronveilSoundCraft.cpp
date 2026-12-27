@@ -92,6 +92,40 @@ namespace IronveilSoundCraft
 		}
 	}
 
+	void FSynth::Glide(TConstArrayView<FVector2f> Pitch, float Overtone, float Level)
+	{
+		double Phase = Random.FRand();
+		for (int32 Index = 0; Index < Samples.Num(); ++Index)
+		{
+			Samples[Index] += Level * FMath::Sin(UE_DOUBLE_TWO_PI * Phase);
+			Phase = FMath::Frac(Phase + Overtone * LineAt(Pitch, Index / static_cast<float>(SampleRate)) / SampleRate);
+		}
+	}
+
+	void FSynth::Shape(TConstArrayView<FVector2f> Loudness)
+	{
+		for (int32 Index = 0; Index < Samples.Num(); ++Index)
+		{
+			Samples[Index] *= LineAt(Loudness, Index / static_cast<float>(SampleRate));
+		}
+	}
+
+	void FSynth::Dull(float HighCut)
+	{
+		const float Alpha = OnePole(HighCut);
+		float Held = 0.f;
+		// Twice over, as in NoiseBed: the filter starts as it will end.
+		for (int32 Index = -Samples.Num(); Index < Samples.Num(); ++Index)
+		{
+			const int32 At = Index < 0 ? Index + Samples.Num() : Index;
+			Held += Alpha * (Samples[At] - Held);
+			if (Index >= 0)
+			{
+				Samples[At] = Held;
+			}
+		}
+	}
+
 	void FSynth::Saturate(float Drive)
 	{
 		const float Scale = 1.f / FMath::Tanh(Drive);
@@ -114,6 +148,20 @@ namespace IronveilSoundCraft
 		}
 	}
 
+	void FSynth::PairWith(const FSynth& Right)
+	{
+		check(Channels == 1 && Right.Channels == 1 && Right.Samples.Num() == Samples.Num());
+		TArray<float> Both;
+		Both.Reserve(Samples.Num() * 2);
+		for (int32 Index = 0; Index < Samples.Num(); ++Index)
+		{
+			Both.Add(Samples[Index]);
+			Both.Add(Right.Samples[Index]);
+		}
+		Samples = MoveTemp(Both);
+		Channels = 2;
+	}
+
 	TArray<uint8> FSynth::ToWav() const
 	{
 		TArray<uint8> Wav;
@@ -127,10 +175,10 @@ namespace IronveilSoundCraft
 		WriteTag("fmt ");
 		Write32(16);
 		Write16(1);
-		Write16(1);
+		Write16(static_cast<uint16>(Channels));
 		Write32(SampleRate);
-		Write32(SampleRate * 2);
-		Write16(2);
+		Write32(SampleRate * 2 * Channels);
+		Write16(static_cast<uint16>(2 * Channels));
 		Write16(16);
 		WriteTag("data");
 		Write32(DataBytes);
@@ -164,6 +212,18 @@ namespace IronveilSoundCraft
 		return FMath::Max(FMath::RoundToInt(Seconds * SampleRate), 0);
 	}
 
+	float FSynth::LineAt(TConstArrayView<FVector2f> Line, float Time)
+	{
+		int32 Next = 0;
+		while (Next < Line.Num() - 1 && Line[Next].X < Time)
+		{
+			++Next;
+		}
+		const FVector2f& From = Line[FMath::Max(Next - 1, 0)];
+		const FVector2f& To = Line[Next];
+		return FMath::GetMappedRangeValueClamped(FVector2f(From.X, To.X), FVector2f(From.Y, To.Y), Time);
+	}
+
 	void Rustle(FSynth& Sound, float At, float Length, float Level)
 	{
 		Sound.NoiseBurst(At, Length * 0.4f, Length * 0.35f, 300.f, 3000.f, Level);
@@ -175,14 +235,9 @@ namespace IronveilSoundCraft
 		return Fresh ? NewObject<UObject>(Fresh, Class, *FPackageName::GetShortName(Package), RF_Public | RF_Standalone) : nullptr;
 	}
 
-	USoundAttenuation* MakeAttenuation(const FString& Package, float Inner, float Falloff, bool bMuffle)
+	FSoundAttenuationSettings MakeFade(float Inner, float Falloff, bool bMuffle)
 	{
-		USoundAttenuation* Attenuation = Cast<USoundAttenuation>(NewAsset(USoundAttenuation::StaticClass(), Package));
-		if (!Attenuation)
-		{
-			return nullptr;
-		}
-		FSoundAttenuationSettings& Settings = Attenuation->Attenuation;
+		FSoundAttenuationSettings Settings;
 		Settings.bAttenuate = true;
 		Settings.bSpatialize = true;
 		Settings.AttenuationShape = EAttenuationShape::Sphere;
@@ -194,10 +249,26 @@ namespace IronveilSoundCraft
 		Settings.LPFRadiusMax = Inner + Falloff;
 		Settings.LPFFrequencyAtMin = 20000.f;
 		Settings.LPFFrequencyAtMax = 2500.f;
+		return Settings;
+	}
+
+	USoundAttenuation* MakeAttenuation(const FString& Package, float Inner, float Falloff, bool bMuffle)
+	{
+		return MakeAttenuation(Package, MakeFade(Inner, Falloff, bMuffle));
+	}
+
+	USoundAttenuation* MakeAttenuation(const FString& Package, const FSoundAttenuationSettings& Fade)
+	{
+		USoundAttenuation* Attenuation = Cast<USoundAttenuation>(NewAsset(USoundAttenuation::StaticClass(), Package));
+		if (!Attenuation)
+		{
+			return nullptr;
+		}
+		Attenuation->Attenuation = Fade;
 		return IronveilEditorAssets::SaveAsset(Attenuation) ? Attenuation : nullptr;
 	}
 
-	USoundConcurrency* MakeConcurrency(const FString& Package, int32 MaxVoices)
+	USoundConcurrency* MakeConcurrency(const FString& Package, int32 MaxVoices, float StopSeconds)
 	{
 		USoundConcurrency* Concurrency = Cast<USoundConcurrency>(NewAsset(USoundConcurrency::StaticClass(), Package));
 		if (!Concurrency)
@@ -206,6 +277,7 @@ namespace IronveilSoundCraft
 		}
 		Concurrency->Concurrency.MaxCount = MaxVoices;
 		Concurrency->Concurrency.ResolutionRule = EMaxConcurrentResolutionRule::StopFarthestThenOldest;
+		Concurrency->Concurrency.VoiceStealReleaseTime = StopSeconds;
 		return IronveilEditorAssets::SaveAsset(Concurrency) ? Concurrency : nullptr;
 	}
 

@@ -6,6 +6,7 @@
 #include "Combat/HealthComponent.h"
 #include "Components/StateTreeAIComponent.h"
 #include "Core/IronveilLog.h"
+#include "Drop/IronveilDeparture.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -60,6 +61,14 @@ namespace
 
 	/** A bot leaves the plane up to this long before or after it passes the spot, so they do not all jump in a row. */
 	constexpr float BotJumpSpreadSeconds = 1.f;
+
+	/** Waiting on the airfield: how near its next place it stops, how long it stands there, how fast it goes and how far out. */
+	constexpr double BotStrollAcceptance = 60.0;
+	const FVector2f BotStandSeconds(1.5f, 7.f);
+	const FVector2f BotStrollPace(0.35f, 1.f);
+	constexpr double BotStrollShare = 0.85;
+	constexpr double BotLooksAhead = 600.0;
+	constexpr float BotHopChance = 0.15f;
 
 	/** Gunfire is heard this far away, through walls. */
 	constexpr float BotHearingRange = 5000.f;
@@ -259,6 +268,16 @@ void AIronveilBotController::Tick(float DeltaSeconds)
 		UpdateDrop(*Bot);
 		return;
 	}
+	if (bPlaying && (Bot->GetDropStage() == EIronveilDropStage::Boarding || Bot->GetDropStage() == EIronveilDropStage::Aboard))
+	{
+		// Led to their seat, until the game mode has them over the land (PlanDrop).
+		return;
+	}
+	if (bPlaying && Bot->IsOffDuty())
+	{
+		UpdateWaiting(*Bot);
+		return;
+	}
 	SetTarget(bPlaying ? SelectTarget() : nullptr);
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (CurrentTarget.IsValid())
@@ -286,9 +305,51 @@ void AIronveilBotController::Tick(float DeltaSeconds)
 	}
 }
 
+void AIronveilBotController::UpdateWaiting(AIronveilCharacter& Bot)
+{
+	StopBrain(TEXT("Waiting for the plane"));
+	const double Now = GetWorld()->GetTimeSeconds();
+	const FVector Location = Bot.GetActorLocation();
+	const FVector ToGo = FVector(StrollTo - Location) * FVector(1.0, 1.0, 0.0);
+	if (Now < StandsUntil)
+	{
+		return;
+	}
+	if (StrollPace > 0.f && ToGo.SizeSquared() > FMath::Square(BotStrollAcceptance))
+	{
+		// Straight there: the apron they wait on is bare, and has no navigation of its own.
+		SetFocalPoint(Location + ToGo.GetSafeNormal() * BotLooksAhead, EAIFocusPriority::Gameplay);
+		Bot.AddMovementInput(ToGo.GetSafeNormal(), StrollPace);
+		return;
+	}
+	if (StrollPace > 0.f)
+	{
+		// There: a while of standing, looking at whoever or whatever is about.
+		StrollPace = 0.f;
+		StandsUntil = Now + FMath::FRandRange(BotStandSeconds.X, BotStandSeconds.Y);
+		SetFocalPoint(Location + FRotator(0.0, FMath::FRandRange(-180.0, 180.0), 0.0).Vector() * BotLooksAhead, EAIFocusPriority::Gameplay);
+		if (FMath::FRand() < BotHopChance)
+		{
+			Bot.Jump();
+		}
+		return;
+	}
+	const FVector2D Aside = FMath::RandPointInCircle(IronveilDeparture::WaitingRadius * BotStrollShare);
+	StrollTo = IronveilDeparture::ToWorld(IronveilDeparture::Waiting + Aside);
+	StrollPace = FMath::FRandRange(BotStrollPace.X, BotStrollPace.Y);
+}
+
 void AIronveilBotController::PlanDrop(const FVector& Spot)
 {
 	StopBrain(TEXT("In the plane"));
+	// Whoever they saw on the airfield and whatever they looked at there: a target would be sought where it lands, and a
+	// point behind them would hold their eyes for the rest of the match.
+	SetTarget(nullptr);
+	ReleaseAttackSlot();
+	InvestigateLocation.Reset();
+	PendingThreatLocation.Reset();
+	ClearFocus(EAIFocusPriority::Gameplay);
+	StrollPace = 0.f;
 	DropPilot.Plan(Spot, FMath::FRandRange(-BotJumpSpreadSeconds, BotJumpSpreadSeconds));
 	bDropping = true;
 }

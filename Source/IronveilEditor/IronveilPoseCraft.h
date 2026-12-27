@@ -77,6 +77,9 @@ namespace IronveilPoseCraft
 	/** Eases in and out, so a move between key poses starts and stops softly. */
 	float Ease(float Alpha);
 
+	/** How fast a value goes through the key between two slopes: no faster than keeps it between its keys, and not at all where it turns back or is held. */
+	double SlopeThrough(double Before, double After);
+
 	/** How a clip goes from key pose to key pose. */
 	enum class EBetweenKeys : uint8
 	{
@@ -163,6 +166,9 @@ namespace IronveilPoseCraft
 
 	/** Turns the hand palm down on something level, its fingers ahead and FingersOut degrees to its own side. */
 	void LayPalm(FPose& Pose, const FPose& Rest, bool bLeft, float FingersOut);
+
+	/** Bends every finger into the palm (or out flat, below 0), the thumb over them: 1 is a fist. */
+	void CloseHand(FPose& Pose, bool bLeft, float Share);
 
 	/** How the feet go through one cycle, along a line through the body. Lengths in cm, angles in degrees. */
 	struct FStride

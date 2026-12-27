@@ -97,6 +97,8 @@ private:
 	void ReleaseAttackSlot();
 	/** On the way down from the plane: steers, and logs how near the spot it landed. */
 	void UpdateDrop(AIronveilCharacter& Bot);
+	/** On the airfield before the flight: strolls about, stands, looks round, until it is sent aboard. */
+	void UpdateWaiting(AIronveilCharacter& Bot);
 	/** Starts or stops the StateTree with the match and the bot's life; runs the built-in choice when there is none. */
 	void UpdateBrain(float DeltaSeconds);
 	void StopBrain(const TCHAR* Reason);
@@ -286,6 +288,10 @@ private:
 	TMap<TWeakObjectPtr<AIronveilItemPickup>, double> IgnoredPickups;
 	FIronveilDropPilot DropPilot;
 	bool bDropping = false;
+	/** Waiting on the airfield: where it is strolling to, how fast, and until when it stands and looks round once there. */
+	FVector StrollTo = FVector::ZeroVector;
+	float StrollPace = 0.f;
+	double StandsUntil = 0.0;
 
 	TWeakObjectPtr<UHealthComponent> WatchedHealth;
 	FDelegateHandle PawnDeathHandle;
