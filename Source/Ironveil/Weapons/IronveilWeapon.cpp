@@ -37,13 +37,10 @@ namespace
 {
 	/** Further off the aim than this the barrel, as drawn, is not where the shot goes. */
 	constexpr float PointsAlongDegrees = 15.f;
-	/** The longest a shot's flash waits for the body and the weapon to come round to the aim. */
-	constexpr double LateShotSeconds = 0.05;
+	/** The longest a shot's flash waits for the body and the weapon: in the picture drawn then both have come round to the aim. */
+	constexpr double LateShotSeconds = 0.03;
 	/** The grip of a weapon held up to the eye, from there: along the aim, to its right and up (cm). */
 	const FVector UnseenMuzzle(28.0, 8.0, -8.0);
-
-	/** A shot's view kick (AIronveilCharacter::AddFireKick) per degree of its recoil climb. */
-	constexpr float FireKickPerRecoilDegree = 2.f;
 
 	/** Each playback of a weapon sound is pitched up or down by up to this share, so repeats never sound identical. */
 	constexpr float SoundPitchVariation = 0.04f;
@@ -112,11 +109,19 @@ namespace
 	const FName SightMountSocket(TEXT("SightMount"));
 	const FName GripSocket(TEXT("Grip"));
 	const FName SightSocket(TEXT("Sight"));
+	/** The front post stands so far of the way from the rear sight to the muzzle: 0.67 on the marksman's rifle to 0.9 on the pistol, within 4 cm of this on all. */
+	constexpr double FrontPostShare = 0.72;
 
 	FVector SocketOr(const UStaticMesh& Mesh, FName Socket, const FVector& Fallback)
 	{
 		const UStaticMeshSocket* Found = Mesh.FindSocket(Socket);
 		return Found ? Found->RelativeLocation : Fallback;
+	}
+
+	/** Out of its own player's sight it keeps its shadow, as the body does; put away it has none. */
+	void KeepShadowWhileUnseen(UStaticMeshComponent& Mesh)
+	{
+		Mesh.SetCastHiddenShadow(Mesh.bOwnerNoSee && Mesh.GetVisibleFlag());
 	}
 
 	// The muzzle flash, in the model's own size (before WorldMeshScale).
@@ -127,6 +132,11 @@ namespace
 	constexpr float MuzzleFlashSizeVariation = 0.2f;
 	/** Spent cases only appear this close to the viewer: they are tiny further off, and a phone has many shooters to draw. */
 	constexpr float CaseViewDistance = 1500.f;
+	/** A magazine in a hand is not made out from farther off, sight or no sight. */
+	constexpr float MagazineViewDistance = 6000.f;
+	/** How often a reload looks whether the magazine is in the hand (seconds). */
+	constexpr float MagazineChangeStep = 0.03f;
+	const FName LeftHandBone(TEXT("hand_l"));
 	/** Where cases leave the model: this share of the way from the grip to the muzzle, and this far above the barrel line. */
 	constexpr float CasePortAlongBarrel = 0.25f;
 	constexpr float CasePortAbove = 5.f;
@@ -315,6 +325,7 @@ void AIronveilWeapon::ApplyAttachmentModels()
 	}
 	AttachmentMeshes.Reset();
 	bSightMounted = false;
+	MountedSight = nullptr;
 	const UStaticMesh* Model = WeaponMesh->GetStaticMesh();
 	if (!Model)
 	{
@@ -346,7 +357,9 @@ void AIronveilWeapon::ApplyAttachmentModels()
 			// Built along X, mounted along +Y: its own window, turned with it.
 			const FBox SightBounds = Mounted->GetBoundingBox();
 			const FVector Window = SocketOr(*Mounted, SightSocket, FVector(SightBounds.Min.X, 0.f, FMath::Lerp(SightBounds.Min.Z, SightBounds.Max.Z, 0.62)));
-			LocalSight = Spot + FRotator(0.f, 90.f, 0.f).RotateVector(Window);
+			SightFoot = Spot;
+			SightWindow = FRotator(0.f, 90.f, 0.f).RotateVector(Window);
+			SightScaleAtEye = Definition->ScaleAtEye;
 			bSightMounted = true;
 		}
 		UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(this);
@@ -357,8 +370,24 @@ void AIronveilWeapon::ApplyAttachmentModels()
 		Mesh->SetRelativeLocationAndRotation(Spot, FRotator(0.f, 90.f, 0.f));
 		Mesh->SetVisibility(WeaponMesh->IsVisible());
 		Mesh->SetOwnerNoSee(WeaponMesh->bOwnerNoSee);
+		KeepShadowWhileUnseen(*Mesh);
 		Mesh->RegisterComponent();
 		AttachmentMeshes.Add(Mesh);
+		if (Definition->Slot == EAttachmentSlot::Sight)
+		{
+			MountedSight = Mesh;
+			SizeMountedSight();
+		}
+	}
+}
+
+void AIronveilWeapon::SizeMountedSight()
+{
+	if (MountedSight)
+	{
+		const float Scale = bAtEye ? SightScaleAtEye : 1.f;
+		MountedSight->SetRelativeScale3D(FVector(Scale));
+		LocalSight = SightFoot + SightWindow * Scale;
 	}
 }
 
@@ -404,6 +433,9 @@ void AIronveilWeapon::ApplyWeaponModel()
 		LocalMuzzle = SocketOr(*Shown, MuzzleSocket, FindMuzzle(*Shown, Barrel));
 	}
 	CaseModel = Definition ? Definition->Presentation.CaseMesh.LoadSynchronous() : nullptr;
+	WholeModel = Model;
+	OpenModel = Definition ? Definition->Presentation.OpenMesh.LoadSynchronous() : nullptr;
+	ReloadModel = Definition ? Definition->Presentation.ReloadMesh.LoadSynchronous() : nullptr;
 	// The attachments can arrive before the model does.
 	ApplyAttachmentModels();
 
@@ -428,7 +460,7 @@ void AIronveilWeapon::AttachToOwner(AIronveilCharacter* InOwner)
 	// places it on a dedicated server, which draws no body, so there it stays at the weapon's root.
 	OwningCharacter = InOwner;
 	AttachToActor(InOwner, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-	ApplyViewpoint(InOwner->IsBodyHiddenFromPlayer());
+	ApplyViewpoint(InOwner->IsBodyHiddenFromPlayer(), InOwner->IsAimingOverSight());
 }
 
 void AIronveilWeapon::OnHolstered(AIronveilCharacter* InOwner)
@@ -522,14 +554,18 @@ bool AIronveilWeapon::GetCarrySpot(const USkeletalMeshComponent& Body, FName& Ou
 
 void AIronveilWeapon::SetModelShown(bool bShown)
 {
+	// Whatever moves or hides the weapon ends a reload: put away, handed on or dropped by the dead, it is whole.
+	EndMagazineChange();
 	// The component's visibility, not the actor's hidden flag: that one replicates, and each machine times the
 	// switches it draws itself.
 	WeaponMesh->SetVisibility(bShown);
+	KeepShadowWhileUnseen(*WeaponMesh);
 	for (UStaticMeshComponent* Mesh : AttachmentMeshes)
 	{
 		if (Mesh)
 		{
 			Mesh->SetVisibility(bShown);
+			KeepShadowWhileUnseen(*Mesh);
 		}
 	}
 }
@@ -564,16 +600,33 @@ bool AIronveilWeapon::GetSightOnBody(const USkeletalMeshComponent& Body, FTransf
 	return true;
 }
 
-void AIronveilWeapon::ApplyViewpoint(bool bHiddenFromOwner)
+float AIronveilWeapon::GetPostAheadOfSight() const
 {
+	return bSightMounted ? 0.f : static_cast<float>((LocalMuzzle.Y - LocalSight.Y) * FrontPostShare);
+}
+
+void AIronveilWeapon::ApplyViewpoint(bool bHiddenFromOwner, bool bInAtEye)
+{
+	if (bAtEye != bInAtEye)
+	{
+		bAtEye = bInAtEye;
+		SizeMountedSight();
+	}
 	WeaponMesh->SetOwnerNoSee(bHiddenFromOwner);
+	KeepShadowWhileUnseen(*WeaponMesh);
 	// What is mounted on the weapon goes with it: left in view, a sight and a suppressor hang in the air.
 	for (UStaticMeshComponent* Mesh : AttachmentMeshes)
 	{
 		if (Mesh)
 		{
 			Mesh->SetOwnerNoSee(bHiddenFromOwner);
+			KeepShadowWhileUnseen(*Mesh);
 		}
+	}
+	if (HandMagazine)
+	{
+		HandMagazine->SetOwnerNoSee(bHiddenFromOwner);
+		KeepShadowWhileUnseen(*HandMagazine);
 	}
 	MuzzleFlashTop->SetOwnerNoSee(bHiddenFromOwner);
 	MuzzleFlashSide->SetOwnerNoSee(bHiddenFromOwner);
@@ -582,6 +635,7 @@ void AIronveilWeapon::ApplyViewpoint(bool bHiddenFromOwner)
 void AIronveilWeapon::OnUnequipped()
 {
 	ClearTimers();
+	EndMagazineChange();
 	bTriggerHeld = false;
 	bShotOwed = false;
 	// An interrupted reload never took ammo from the inventory, so nothing needs refunding.
@@ -765,12 +819,6 @@ bool AIronveilWeapon::BuildFireContext(FWeaponFireContext& OutContext) const
 	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
 
 	const FVector Eyes = Character->GetPawnViewLocation();
-	if (Character->IsViewedFromOver())
-	{
-		// The picture looks down on the player for a moment, not the player: the shot goes where they look.
-		ViewLocation = Eyes;
-		ViewRotation = Controller->GetControlRotation();
-	}
 	OutContext.ViewOrigin = Eyes;
 	OutContext.AimDirection = GetAimDirectionFromEyes(Eyes, ViewLocation, ViewRotation.Vector());
 	OutContext.SpreadDegrees = GetCurrentSpread();
@@ -1082,8 +1130,11 @@ void AIronveilWeapon::OnRep_WeaponState()
 	{
 		Character->PlayWeaponMontage(Definition->Presentation.ReloadMontage, Definition->Firing.ReloadDuration);
 		PlaySound(Definition->Presentation.ReloadSound);
+		StartMagazineChange(Definition->Firing.ReloadDuration);
+		return;
 	}
-	else if (WeaponState == EWeaponState::Idle && Definition && Character)
+	EndMagazineChange();
+	if (WeaponState == EWeaponState::Idle && Definition && Character)
 	{
 		// Finished, when it is at its end anyway, or called off for a heal.
 		Character->StopWeaponMontage(Definition->Presentation.ReloadMontage);
@@ -1148,7 +1199,8 @@ float AIronveilWeapon::GetCurrentSpread(double SecondsSinceLastShot) const
 
 void AIronveilWeapon::AddBloom()
 {
-	if (const UWeaponDefinition* Definition = GetDefinition())
+	const UWeaponDefinition* Definition = GetDefinition();
+	if (Definition && ++BurstRounds >= Definition->Accuracy.SteadyShots)
 	{
 		const float Bloom = Definition->Accuracy.BloomPerShot * AttachmentProduct(&UAttachmentDefinition::BloomMultiplier);
 		CurrentBloom = FMath::Min(CurrentBloom + Bloom, Definition->Accuracy.MaxBloom);
@@ -1179,8 +1231,8 @@ void AIronveilWeapon::ApplyRecoil()
 	// Most of the kick settles back by itself over the next moments (Tick).
 	RecoilToSettle += Kick * Recoil.RecoveryShare;
 
-	// The view's kick follows the weapon's: the pistol's jump is a full kick, the rifle's about two thirds.
-	Character->AddFireKick(FMath::Clamp(Pitch * FireKickPerRecoilDegree, 0.f, 1.f) * Scale);
+	// Not scaled by the aim: over a sight or in a scope this is what shows the shot (AIronveilCharacter).
+	Character->AddFireKick(Recoil.ViewKick * AttachmentProduct(&UAttachmentDefinition::RecoilPitchMultiplier));
 }
 
 bool AIronveilWeapon::CanReload() const
@@ -1263,6 +1315,7 @@ void AIronveilWeapon::BeginReload(float AlreadyElapsed)
 	{
 		Character->PlayWeaponMontage(Definition->Presentation.ReloadMontage, Remaining);
 	}
+	StartMagazineChange(Remaining);
 }
 
 void AIronveilWeapon::CancelReload()
@@ -1274,6 +1327,7 @@ void AIronveilWeapon::CancelReload()
 	}
 	GetWorldTimerManager().ClearTimer(ReloadTimer);
 	WeaponState = EWeaponState::Idle;
+	EndMagazineChange();
 	if (AIronveilCharacter* Character = OwningCharacter.Get(); Character && ShouldPlayCosmetics())
 	{
 		Character->StopWeaponMontage(Definition->Presentation.ReloadMontage);
@@ -1295,6 +1349,7 @@ void AIronveilWeapon::FinishReload()
 	}
 
 	WeaponState = EWeaponState::Idle;
+	EndMagazineChange();
 
 	// Ammo moves out of the inventory only when the reload completes, so interrupted reloads cost nothing.
 	// The owning client predicts the refill; the server's ammo state corrects it if it differs.
@@ -1314,6 +1369,89 @@ void AIronveilWeapon::FinishReload()
 	if (bTriggerHeld && Definition->Firing.FireMode == EWeaponFireMode::FullAuto)
 	{
 		StartFire();
+	}
+}
+
+void AIronveilWeapon::StartMagazineChange(float Duration)
+{
+	EndMagazineChange();
+	const UWeaponDefinition* Definition = GetDefinition();
+	if (ShouldPlayCosmetics() && Definition && ReloadModel && !Definition->Presentation.ReloadHandTimes.IsEmpty())
+	{
+		MagazineChangeStart = GetWorld()->GetTimeSeconds();
+		MagazineChangeSeconds = Duration;
+		GetWorldTimerManager().SetTimer(MagazineTimer, this, &ThisClass::UpdateMagazineChange, MagazineChangeStep, true);
+	}
+}
+
+void AIronveilWeapon::UpdateMagazineChange()
+{
+	const UWeaponDefinition* Definition = GetDefinition();
+	const AIronveilCharacter* Character = OwningCharacter.Get();
+	if (!Definition || !Character)
+	{
+		EndMagazineChange();
+		return;
+	}
+	const TArray<float>& Times = Definition->Presentation.ReloadHandTimes;
+	const double Since = GetWorld()->GetTimeSeconds() - MagazineChangeStart;
+	int32 Passed = 0;
+	while (Passed < Times.Num() && Since >= Times[Passed] * MagazineChangeSeconds)
+	{
+		++Passed;
+	}
+	if (Passed == Times.Num())
+	{
+		EndMagazineChange();
+		return;
+	}
+	// Lying down and over a wall the body does not show the reload: the hand is not there, so the magazine stays on the weapon.
+	const UIronveilCharacterMovementComponent* Movement = Character->GetIronveilMovement();
+	const bool bBodyShowsIt = !Character->IsProne() && !(Movement && Movement->IsVaulting());
+	const bool bInHand = Passed % 2 == 1 && bBodyShowsIt && WeaponMesh->IsVisible()
+		&& IronveilWeaponEffects::IsNearLocalView(GetWorld(), WeaponMesh->GetComponentLocation(), MagazineViewDistance);
+	if (bInHand != (HandMagazine && HandMagazine->IsVisible()))
+	{
+		ShowMagazineInHand(bInHand);
+	}
+}
+
+void AIronveilWeapon::ShowMagazineInHand(bool bInHand)
+{
+	// Held in a hand, the weapon hangs on the body whose other hand this is.
+	USceneComponent* Body = WeaponMesh->GetAttachParent();
+	if (bInHand && (!Body || !Body->DoesSocketExist(LeftHandBone)))
+	{
+		return;
+	}
+	if (!HandMagazine)
+	{
+		HandMagazine = NewObject<UStaticMeshComponent>(this);
+		HandMagazine->SetStaticMesh(ReloadModel);
+		IronveilPlaceholderArt::MakeCosmetic(HandMagazine);
+		HandMagazine->RegisterComponent();
+	}
+	if (bInHand)
+	{
+		const FWeaponPresentation& Presentation = GetDefinition()->Presentation;
+		HandMagazine->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, LeftHandBone);
+		HandMagazine->SetRelativeTransform(Presentation.ReloadMeshSpot.GetRelativeTransform(Presentation.ReloadHand));
+		HandMagazine->SetOwnerNoSee(WeaponMesh->bOwnerNoSee);
+	}
+	HandMagazine->SetVisibility(bInHand);
+	KeepShadowWhileUnseen(*HandMagazine);
+	if (OpenModel)
+	{
+		WeaponMesh->SetStaticMesh(bInHand ? OpenModel : WholeModel);
+	}
+}
+
+void AIronveilWeapon::EndMagazineChange()
+{
+	GetWorldTimerManager().ClearTimer(MagazineTimer);
+	if (HandMagazine && HandMagazine->IsVisible())
+	{
+		ShowMagazineInHand(false);
 	}
 }
 
@@ -1372,6 +1510,10 @@ void AIronveilWeapon::Tick(float DeltaSeconds)
 	if (SinceLastShot > Definition->Firing.GetShotInterval() * 1.5f)
 	{
 		CurrentBloom = FMath::Max(CurrentBloom - Definition->Accuracy.BloomRecoveryPerSecond * DeltaSeconds, 0.f);
+		if (CurrentBloom <= 0.f)
+		{
+			BurstRounds = 0;
+		}
 	}
 	SettleRecoil(*Definition, DeltaSeconds);
 

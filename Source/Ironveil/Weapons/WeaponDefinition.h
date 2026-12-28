@@ -120,6 +120,10 @@ struct IRONVEIL_API FWeaponAccuracyStats
 	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "0.0"))
 	float BloomRecoveryPerSecond = 5.f;
 
+	/** This many rounds of a burst fly before the spread opens, as Free Fire's crosshair stands still for its rifle's first five. */
+	UPROPERTY(EditDefaultsOnly, Category = "Accuracy", meta = (ClampMin = "1"))
+	int32 SteadyShots = 1;
+
 	/**
 	 * Free Fire's first round: once the weapon has settled (no bloom left and SettleSeconds since the last shot), the
 	 * first shot's spread is scaled by this, so a tap goes where the crosshair is and only a held burst spreads. 1 for a
@@ -181,9 +185,13 @@ struct IRONVEIL_API FWeaponRecoilStats
 	UPROPERTY(EditDefaultsOnly, Category = "Recoil", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float RecoveryShare = 0.85f;
 
-	/** How fast it settles: the share of what is left that returns each second (as a rate). */
+	/** How fast it settles: the share of what is left that returns each second (as a rate). The rifle's is gone before its next round. */
 	UPROPERTY(EditDefaultsOnly, Category = "Recoil", meta = (ClampMin = "0.0"))
-	float RecoverySpeed = 10.f;
+	float RecoverySpeed = 14.f;
+
+	/** How hard a shot pushes the shooter's picture, or the sight in front of his eye: 1 is a full push (AIronveilCharacter::AddFireKick). */
+	UPROPERTY(EditDefaultsOnly, Category = "Recoil", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ViewKick = 1.f;
 };
 
 /** Cosmetic references. Soft so a dedicated server never loads them. */
@@ -238,7 +246,7 @@ struct IRONVEIL_API FWeaponPresentation
 
 	/**
 	 * How far the left hand goes from where the hold style's clip puts it, on to this weapon's guard, along the model's own
-	 * axes (X to the gun's left, Y along the barrel, Z up): the clip holds a gun with a lower and wider grip than ours.
+	 * axes (X to the gun's left, Y along the barrel, Z up). The clips hold the rifle and the pistol: those need none.
 	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (Units = "cm"))
 	FVector LeftHandShift = FVector::ZeroVector;
@@ -249,6 +257,25 @@ struct IRONVEIL_API FWeaponPresentation
 
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TSoftObjectPtr<UAnimMontage> ReloadMontage;
+
+	/** The model without what a reload takes off it, about the same pivot. None when nothing comes off. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UStaticMesh> OpenMesh;
+
+	/** What the left hand carries during a reload, the magazine or a round, and where that sits in the weapon from the model's pivot. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TSoftObjectPtr<UStaticMesh> ReloadMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	FTransform ReloadMeshSpot;
+
+	/** Where the left hand (its bone, hand_l) is then, from the model's pivot along its axes. The reload's clip is made to it. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	FTransform ReloadHand;
+
+	/** When the hand takes it and when it lets it go, in turn, as shares of the reload. */
+	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
+	TArray<float> ReloadHandTimes;
 
 	/** Throwing a grenade with this weapon in the right hand: the left arm cocks, holds while aiming, then throws. */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
@@ -276,9 +303,13 @@ struct IRONVEIL_API FWeaponPresentation
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation")
 	TArray<float> ScopeZoomLevels = { 1.5f };
 
-	/** How far in front of the eye the sight stands while aiming over it: close for a stock at the shoulder, an arm's length for a pistol. */
+	/**
+	 * How far in front of the eye the sight stands while aiming over it: close for a stock at the shoulder, an arm's length for a
+	 * pistol. The nearer, the larger the window the enemy is looked for in. Nearer than this, the charging handle and the folded
+	 * sights of some guns would reach the camera at a full kick.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Presentation", meta = (ClampMin = "8.0", Units = "cm"))
-	float SightDistance = 25.f;
+	float SightDistance = 18.f;
 };
 
 /**

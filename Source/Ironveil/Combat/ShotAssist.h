@@ -13,6 +13,18 @@ struct FShotAssistMemory
 	double LastTime = -1000.0;
 };
 
+/** The enemy a shot along an aim line would be helped onto, and where on their body. */
+struct FAssistTarget
+{
+	const AIronveilCharacter* Enemy = nullptr;
+	/** The point of the body nearest the aim line: the bend goes the shortest way onto it. */
+	FVector Point = FVector::ZeroVector;
+	float Distance = 0.f;
+	/** Off the aim line, and the capture cone there (degrees). */
+	float Angle = 0.f;
+	float Cone = 0.f;
+};
+
 /**
  * Free Fire-style shot assistance (UIronveilSettings::ShotAssist). Bends a human player's shot that would just miss a
  * visible enemy toward the enemy's torso, or to its head when the miss is over the shoulders.
@@ -30,4 +42,18 @@ namespace IronveilShotAssist
 	 */
 	IRONVEIL_API FVector BendAim(const AIronveilCharacter& Shooter, const FVector& Origin, const FVector& Aim, float WeaponRange,
 		float WeaponScale, FShotAssistMemory& InOutMemory);
+
+	/** False while shot assistance is switched off, in the project's settings or for a test. */
+	IRONVEIL_API bool IsOn();
+
+	/**
+	 * The enemy a shot along Aim (a unit vector) through Origin would be bent to, no further off it than MaxAngle, in plain
+	 * sight of Eyes: where the shot leaves from, and in third person not where the player looks along. Remembers the enemy found.
+	 */
+	IRONVEIL_API bool FindTarget(const AIronveilCharacter& Shooter, const FVector& Eyes, const FVector& Origin, const FVector& Aim,
+		float WeaponRange, float MaxAngle, FShotAssistMemory& InOutMemory, FAssistTarget& Out);
+
+	/** The share of the whole pull on this enemy: less toward the cone's edge, and less with range. */
+	IRONVEIL_API float GetEdgeShare(const FAssistTarget& Target);
+	IRONVEIL_API float GetRangeShare(const FAssistTarget& Target, float WeaponRange);
 }

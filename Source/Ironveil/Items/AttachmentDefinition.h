@@ -42,6 +42,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Attachment", meta = (EditCondition = "Slot == EAttachmentSlot::Sight"))
 	TArray<float> ZoomLevels;
 
+	/**
+	 * How much larger the sight is drawn for the player who looks over it, about its foot on the rail: true to size, a small
+	 * sight's window is too small to find an enemy in on a phone. Larger, it also stands clear above the weapon's own iron sights.
+	 * Everybody else sees it at its true size.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Attachment", meta = (ClampMin = "1.0", ClampMax = "2.0", EditCondition = "Slot == EAttachmentSlot::Sight"))
+	float ScaleAtEye = 1.f;
+
 	/** Spread while aiming down the sight. */
 	UPROPERTY(EditDefaultsOnly, Category = "Attachment", meta = (ClampMin = "0.1", ClampMax = "2.0"))
 	float AimSpreadMultiplier = 1.f;

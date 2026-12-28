@@ -31,22 +31,31 @@ protected:
 private:
 	friend struct FLagCompensationScope;
 
-	/** Where every hitbox was at one moment. Whole transforms, so stance changes (crouching) rewind too. */
+	/** One hitbox at one moment: its whole transform, so stance changes (crouching) rewind too, and a capsule's radius and half height, which is slimmer lying down. */
+	struct FHitboxState
+	{
+		FTransform Transform;
+		FVector2f CapsuleSize = FVector2f::ZeroVector;
+	};
+
 	struct FSample
 	{
 		double Time = 0.0;
-		TArray<FTransform> HitboxTransforms;
+		TArray<FHitboxState> Hitboxes;
 	};
 
-	/** The hitboxes' transforms at a past server time, interpolated between samples and clamped to the history kept. */
-	bool GetHitboxTransformsAt(double ServerTime, TArray<FTransform>& OutTransforms) const;
-	void MoveHitboxesTo(const TArray<FTransform>& WorldTransforms);
+	static FVector2f GetCapsuleSize(const UPrimitiveComponent* Hitbox);
+	static void SetCapsuleSize(UPrimitiveComponent& Hitbox, const FVector2f& Size);
+
+	/** The hitboxes in world space at a past server time, interpolated between samples and clamped to the history kept. */
+	bool GetHitboxesAt(double ServerTime, TArray<FHitboxState>& OutStates) const;
+	void MoveHitboxesTo(const TArray<FHitboxState>& WorldStates);
 	void RestoreHitboxes();
 
 	TArray<TWeakObjectPtr<UPrimitiveComponent>> Hitboxes;
 
-	/** Relative transforms to restore after a rewind. */
-	TArray<FTransform> SavedRelativeTransforms;
+	/** Relative to what they are attached to, to restore after a rewind. */
+	TArray<FHitboxState> SavedStates;
 
 	/** Oldest first. */
 	TArray<FSample> History;

@@ -1,6 +1,6 @@
 #include "Combat/LagCompensation.h"
 
-#include "Components/PrimitiveComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Core/IronveilSettings.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -60,10 +60,10 @@ void ULagCompensationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	const double Now = GetWorld()->GetTimeSeconds();
 	FSample& Sample = History.AddDefaulted_GetRef();
 	Sample.Time = Now;
-	Sample.HitboxTransforms.Reserve(Hitboxes.Num());
+	Sample.Hitboxes.Reserve(Hitboxes.Num());
 	for (const TWeakObjectPtr<UPrimitiveComponent>& Hitbox : Hitboxes)
 	{
-		Sample.HitboxTransforms.Add(Hitbox.IsValid() ? Hitbox->GetComponentTransform() : FTransform::Identity);
+		Sample.Hitboxes.Add({ Hitbox.IsValid() ? Hitbox->GetComponentTransform() : FTransform::Identity, GetCapsuleSize(Hitbox.Get()) });
 	}
 
 	// A second of samples at server frame rate is a few dozen entries, so trimming from the front stays cheap.
@@ -79,7 +79,22 @@ void ULagCompensationComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	}
 }
 
-bool ULagCompensationComponent::GetHitboxTransformsAt(double ServerTime, TArray<FTransform>& OutTransforms) const
+FVector2f ULagCompensationComponent::GetCapsuleSize(const UPrimitiveComponent* Hitbox)
+{
+	const UCapsuleComponent* Capsule = Cast<UCapsuleComponent>(Hitbox);
+	return Capsule ? FVector2f(Capsule->GetUnscaledCapsuleRadius(), Capsule->GetUnscaledCapsuleHalfHeight()) : FVector2f::ZeroVector;
+}
+
+void ULagCompensationComponent::SetCapsuleSize(UPrimitiveComponent& Hitbox, const FVector2f& Size)
+{
+	// Only where somebody has just lain down or got up: a new size costs more than a move.
+	if (UCapsuleComponent* Capsule = Cast<UCapsuleComponent>(&Hitbox); Capsule && GetCapsuleSize(Capsule) != Size)
+	{
+		Capsule->SetCapsuleSize(Size.X, Size.Y, /*bUpdateOverlaps*/ false);
+	}
+}
+
+bool ULagCompensationComponent::GetHitboxesAt(double ServerTime, TArray<FHitboxState>& OutStates) const
 {
 	if (History.IsEmpty())
 	{
@@ -87,12 +102,12 @@ bool ULagCompensationComponent::GetHitboxTransformsAt(double ServerTime, TArray<
 	}
 	if (ServerTime <= History[0].Time)
 	{
-		OutTransforms = History[0].HitboxTransforms;
+		OutStates = History[0].Hitboxes;
 		return true;
 	}
 	if (ServerTime >= History.Last().Time)
 	{
-		OutTransforms = History.Last().HitboxTransforms;
+		OutStates = History.Last().Hitboxes;
 		return true;
 	}
 
@@ -104,46 +119,49 @@ bool ULagCompensationComponent::GetHitboxTransformsAt(double ServerTime, TArray<
 			const FSample& Before = History[Index - 1];
 			const double Span = After.Time - Before.Time;
 			const float Alpha = Span > 0.0 ? static_cast<float>((ServerTime - Before.Time) / Span) : 1.f;
-			const int32 Count = FMath::Min(Before.HitboxTransforms.Num(), After.HitboxTransforms.Num());
-			OutTransforms.SetNum(Count);
+			const int32 Count = FMath::Min(Before.Hitboxes.Num(), After.Hitboxes.Num());
+			OutStates.SetNum(Count);
 			for (int32 Hitbox = 0; Hitbox < Count; ++Hitbox)
 			{
-				const FTransform& From = Before.HitboxTransforms[Hitbox];
-				const FTransform& To = After.HitboxTransforms[Hitbox];
-				OutTransforms[Hitbox] = FTransform(FQuat::Slerp(From.GetRotation(), To.GetRotation(), Alpha),
+				const FTransform& From = Before.Hitboxes[Hitbox].Transform;
+				const FTransform& To = After.Hitboxes[Hitbox].Transform;
+				OutStates[Hitbox].Transform = FTransform(FQuat::Slerp(From.GetRotation(), To.GetRotation(), Alpha),
 					FMath::Lerp(From.GetLocation(), To.GetLocation(), Alpha), To.GetScale3D());
+				OutStates[Hitbox].CapsuleSize = After.Hitboxes[Hitbox].CapsuleSize;
 			}
 			return true;
 		}
 	}
-	OutTransforms = History.Last().HitboxTransforms;
+	OutStates = History.Last().Hitboxes;
 	return true;
 }
 
-void ULagCompensationComponent::MoveHitboxesTo(const TArray<FTransform>& WorldTransforms)
+void ULagCompensationComponent::MoveHitboxesTo(const TArray<FHitboxState>& WorldStates)
 {
-	SavedRelativeTransforms.Reset();
+	SavedStates.Reset();
 	for (int32 Index = 0; Index < Hitboxes.Num(); ++Index)
 	{
 		UPrimitiveComponent* Hitbox = Hitboxes[Index].Get();
-		SavedRelativeTransforms.Add(Hitbox ? Hitbox->GetRelativeTransform() : FTransform::Identity);
-		if (Hitbox && WorldTransforms.IsValidIndex(Index))
+		SavedStates.Add({ Hitbox ? Hitbox->GetRelativeTransform() : FTransform::Identity, GetCapsuleSize(Hitbox) });
+		if (Hitbox && WorldStates.IsValidIndex(Index))
 		{
-			Hitbox->SetWorldTransform(WorldTransforms[Index], /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+			SetCapsuleSize(*Hitbox, WorldStates[Index].CapsuleSize);
+			Hitbox->SetWorldTransform(WorldStates[Index].Transform, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
 		}
 	}
 }
 
 void ULagCompensationComponent::RestoreHitboxes()
 {
-	for (int32 Index = 0; Index < Hitboxes.Num() && Index < SavedRelativeTransforms.Num(); ++Index)
+	for (int32 Index = 0; Index < Hitboxes.Num() && Index < SavedStates.Num(); ++Index)
 	{
 		if (UPrimitiveComponent* Hitbox = Hitboxes[Index].Get())
 		{
-			Hitbox->SetRelativeTransform(SavedRelativeTransforms[Index], /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+			SetCapsuleSize(*Hitbox, SavedStates[Index].CapsuleSize);
+			Hitbox->SetRelativeTransform(SavedStates[Index].Transform, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
 		}
 	}
-	SavedRelativeTransforms.Reset();
+	SavedStates.Reset();
 }
 
 void UIronveilLagCompensationSubsystem::Register(ULagCompensationComponent* Component)
@@ -172,10 +190,10 @@ FLagCompensationScope::FLagCompensationScope(const UWorld* World, double RewindT
 	for (const TWeakObjectPtr<ULagCompensationComponent>& Entry : Subsystem->GetComponents())
 	{
 		ULagCompensationComponent* Component = Entry.Get();
-		TArray<FTransform> PastTransforms;
-		if (Component && Component->GetOwner() != Shooter && Component->GetHitboxTransformsAt(RewindToTime, PastTransforms))
+		TArray<ULagCompensationComponent::FHitboxState> Past;
+		if (Component && Component->GetOwner() != Shooter && Component->GetHitboxesAt(RewindToTime, Past))
 		{
-			Component->MoveHitboxesTo(PastTransforms);
+			Component->MoveHitboxesTo(Past);
 			Rewound.Add(Component);
 		}
 	}

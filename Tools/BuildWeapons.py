@@ -220,7 +220,8 @@ def shell(m, base, along, r=1.02, length=6.6, sides=10, hull=(0.44, 0.075, 0.065
 
 
 def straight_mag(m, top, low, half, wide, stuff, ribs, plate=0.9, bow=0.0, lip=0.12):
-    """A box magazine from (y, z) to (y, z): pressed ribs, witness holes and a floor plate standing proud."""
+    """A box magazine from (y, z) to (y, z): pressed ribs, witness holes and a floor plate standing proud. It comes off for a reload."""
+    first = m.mark()
     top, low = np.array([0.0, *top]), np.array([0.0, *low])
     along = (low - top) / np.linalg.norm(low - top)
     rings = []
@@ -261,7 +262,21 @@ def straight_mag(m, top, low, half, wide, stuff, ribs, plate=0.9, bow=0.0, lip=0
         foot.append([m_low + tangent * down + across * u + SIDE * v for u, v in flat])
     base = m.loft(foot, POLYMER, crease=30, caps=(True, True), scale=0.9)
     base.end.cut(rect(-half * 0.5, -0.35, half * 0.5, 0.35, 0.3), 0.08)
+    feed(m, top, along, half, wide)
+    m.comes_off('Magazine', first)
     return skin, sides, length
+
+
+def feed(m, top, along, half, wide):
+    """What shows of a magazine out of its weapon: its closed lips and the round between them."""
+    first = m.mark()
+    across = np.cross(SIDE, along)
+    across = across if across[1] > 0 else -across
+    lips = [[top - along * up + across * u * half * share + SIDE * v * wide * share for u, v in ((1, -1), (1, 1), (-1, 1), (-1, -1))] for up, share in ((-0.3, 0.96), (0.35, 0.92), (0.55, 0.70))]
+    m.loft(lips, BLACKENED, crease=30, caps=(False, True))
+    round_ = wide * 0.42
+    m.lathe(top - along * 0.62 - across * half * 0.86, across, [(0.0, 0.0), (0.0, round_), (half * 1.05, round_), (half * 1.45, round_ * 0.62), (half * 1.72, 0.0)], 8, BRASS)
+    m.only_apart(first)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -418,7 +433,8 @@ def shotgun():
     slide.wall(0, 1).ribs(rect(-9, -0.3, 9, 0.3), 0.22, 0.05, 0)
     pad(m, rounded([(-28.35, 11.6), (-29.7, 11.35), (-30.1, 10.0), (-30.05, 2.2), (-29.6, 1.0), (-28.35, 0.92)], [0.1, 0.5, 1.2, 1.0, 0.4, 0.1], 3), 1.98)
     m.lathe((0, -23.6, 2.95), (0, 0, -1), [(0.0, 0.5), (0.35, 0.5), (0.45, 0.35), (0.45, 0.0)], 10, BLACKENED)
-    faces = grip(m, WALNUT, top=(0.0, 6.6), low=(-4.2, -5.6), reach=(2.45, 2.1), wide=(1.50, 1.66), tang=1.6)
+    # As thick and as steep as the rifle's: the same hand holds them all.
+    faces = grip(m, WALNUT, top=(0.3, 6.5), low=(-3.1, -5.9), reach=(2.35, 2.1))
     guard(m, [(9.4, 6.0), (9.2, 4.6), (8.3, 3.1), (6.9, 2.55), (4.2, 2.5), (2.9, 2.8), (1.4, 3.8)], BLACKENED)
     trigger(m, 4.8, 6.0)
     m.lathe((-1.7, 7.9, 5.95), (1, 0, 0), [(0.0, 0.0), (0.0, 0.34), (0.1, 0.40), (3.3, 0.40), (3.4, 0.34), (3.4, 0.0)], 10, BLACKENED)
@@ -585,10 +601,10 @@ def sniper():
     for run in faces.runs[-2:]:
         run.lay(lambda a, b: np.full(a.shape, -1.0), HOLE)
 
-    # The stock: one outline from the butt through the thumbhole to the forend.
-    stock = rounded([(-28.0, 10.9), (-28.0, 0.2), (-22.4, 0.5), (-15.4, 2.0), (-11.0, -1.4), (-7.4, -5.0), (-4.4, -5.2), (-1.4, 4.8), (1.8, 5.6), (8.6, 5.6), (9.2, 4.6), (17.6, 4.6), (18.4, 5.6), (35.2, 6.3), (37.4, 7.4), (37.4, 9.6), (-5.2, 9.6), (-8.4, 9.1), (-14.0, 9.4), (-18.6, 10.9)],
-                    [0, 0, 2.0, 3.0, 2.0, 0.6, 0.3, 1.0, 0, 0.5, 0.4, 0.4, 0.5, 1.5, 0.8, 0.4, 0.8, 0, 1.6, 1.2], 3)
-    hole = rounded([(-14.2, 7.6), (-5.6, 7.2), (-5.9, 3.4), (-7.9, -1.4), (-11.0, 1.7), (-14.6, 4.4)], [1.2, 1.2, 1.4, 0.8, 1.6, 1.0], 3)
+    # The stock: one outline from the butt, cut through before it, over the hand to the forend.
+    stock = rounded([(-28.0, 10.9), (-28.0, 0.2), (-22.4, 0.5), (-13.6, 5.0), (-9.6, 6.5), (-1.4, 6.5), (0.2, 5.6), (1.8, 5.6), (8.6, 5.6), (9.2, 4.6), (17.6, 4.6), (18.4, 5.6), (35.2, 6.3), (37.4, 7.4), (37.4, 9.6), (-5.2, 9.6), (-8.4, 9.1), (-14.0, 9.4), (-18.6, 10.9)],
+                    [0, 0, 2.0, 2.4, 2.4, 0, 0, 0, 0.5, 0.4, 0.4, 0.5, 1.5, 0.8, 0.4, 0.8, 0, 1.6, 1.2], 3)
+    hole = rounded([(-24.4, 8.2), (-14.0, 7.7), (-15.4, 6.4), (-21.6, 3.2), (-24.4, 2.9)], [1.0, 0.6, 1.2, 1.4, 1.0], 3)
     faces = m.extrude(stock, -2.12, 2.12, OLIVE, 0, holes=[hole], edge=[(0.0, 0.70), (0.20, 0.22), (0.70, 0.0)], shared=False)
     for side in (faces.high, faces.low):
         for k in range(3):
@@ -597,9 +613,9 @@ def sniper():
         side.stipple(poly(rounded([(19.6, 6.05), (34.8, 6.65), (34.8, 7.0), (19.6, 7.0)], 0.1, 1)), 0.17, 0.04)
         side.screw(1.0, 7.6, 0.42).screw(16.4, 7.6, 0.42).cut(line([(-26.9, 1.3), (-26.9, 10.0)], 0.2), 0.06, 0.08)
         side.lift(rect(8.9, 5.0, 17.9, 8.7, 0.6), 0.06, 0.2)
-        side.lift(disc(-21.6, 5.2, 1.0), 0.06, 0.1).lay(disc(-21.6, 5.2, 0.75), BLACKENED).cut(disc(-21.6, 5.2, 0.45), 0.2, 0.08)
+        side.lift(disc(-11.6, 7.9, 1.0), 0.06, 0.1).lay(disc(-11.6, 7.9, 0.75), BLACKENED).cut(disc(-11.6, 7.9, 0.45), 0.2, 0.08)
     faces.low.text('.338', 13.4, 7.6, 0.8, (0.72, 0.72, 0.62), 0.0, worn=0.6)
-    grip(m, OLIVE, top=(-0.6, 5.9), low=(-4.6, -5.6), reach=(2.3, 2.1), wide=(1.55, 1.70))
+    grip(m, OLIVE, top=(0.3, 6.6), low=(-3.1, -5.9), reach=(2.35, 2.1))
     # The cheek piece rises toward the butt along the edge of what an aiming eye sees.
     cheek_top(m.extrude(rounded([(-24.9, 10.6), (-24.3, 12.0), (-19.8, 12.0), (-16.3, 10.75), (-15.7, 9.7)], [0, 0.6, 0.8, 0.4, 0], 2), -1.9, 1.9, REST, 0, edge=[(0.0, 0.85), (0.18, 0.28), (0.8, 0.0)]))
     m.lathe((-2.1, -18.8, 9.4), (-1, 0, 0), [(0.0, 0.70), (0.35, 0.70), (0.45, 0.58), (0.45, 0.0)], 14, BLACKENED, mirror=False)
@@ -849,7 +865,12 @@ def pistol():
     # The magazine's foot, square to the grip.
     first = m.mark()
     m.box((-1.5, -2.55, -0.75), (1.5, 2.75, 0.0), BLACKENED, 0.12, axis='z', corner=0.5, scale=1.1)
+    inside = m.mark()
+    m.box((-0.95, -1.75, 0.0), (0.95, 1.85, 10.2), BLACKENED, 0.12, axis='z', corner=0.4, scale=0.8)
+    feed(m, np.array([0.0, 0.05, 10.2]), -UP, 1.8, 0.95)
+    m.only_apart(inside)
     m.place(first, turn_about('x', -18), (0, -2.45, -5.02))
+    m.comes_off('Magazine', first)
     m.lathe((-1.40, 3.0, 3.7), (-1, 0, 0), [(0.0, 0.42), (0.2, 0.42), (0.26, 0.34), (0.26, 0.0)], 10, BLACKENED, mirror=False).runs[-1].ribs(disc(0, 0, 0.3), 0.15, 0.03, 90)
 
     # The sights: a notch with two dots, a post with one.

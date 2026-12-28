@@ -438,6 +438,14 @@ void UThrowComponent::ShowThrow()
 	UpdateHeldGrenade(false);
 }
 
+void UThrowComponent::ApplyViewpoint(bool bHiddenFromOwner)
+{
+	if (HeldGrenade)
+	{
+		HeldGrenade->SetOwnerNoSee(bHiddenFromOwner);
+	}
+}
+
 void UThrowComponent::UpdateHeldGrenade(bool bShown)
 {
 	const AIronveilCharacter* Character = GetCharacter();

@@ -32,18 +32,31 @@ namespace
 		return TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/Items/Models/SM_Case_%s.SM_Case_%s"), Name, Name)));
 	}
 
-	/** Points a weapon at one of the body's hold styles ("Rifle" or "Pistol") and that style's generated montages. */
-	void UseAnimationSet(FWeaponPresentation& Presentation, const TCHAR* Set)
+	/** Owner: the hold style, or the gun when the clip is made to it alone. */
+	TSoftObjectPtr<UAnimMontage> WeaponMontage(const TCHAR* Owner, const TCHAR* Action)
 	{
-		const FString Root = TEXT("/Game/Characters/Animations");
+		return TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(FString::Printf(TEXT("/Game/Characters/Animations/AM_%s_%s.AM_%s_%s"), Owner, Action, Owner, Action)));
+	}
+
+	/** Points a weapon at one of the body's hold styles ("Rifle" or "Pistol") and that style's generated montages; its kick is the gun's own. */
+	void UseAnimationSet(FWeaponPresentation& Presentation, const TCHAR* Set, const TCHAR* Gun)
+	{
 		Presentation.HoldStyle = Set;
-		auto MontagePath = [&Root, Set](const TCHAR* Action)
-		{
-			return TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(FString::Printf(TEXT("%s/AM_%s_%s.AM_%s_%s"), *Root, Set, Action, Set, Action)));
-		};
-		Presentation.FireMontage = MontagePath(TEXT("Fire"));
-		Presentation.ReloadMontage = MontagePath(TEXT("Reload"));
-		Presentation.ThrowMontage = MontagePath(TEXT("Throw"));
+		Presentation.FireMontage = WeaponMontage(Gun, TEXT("Fire"));
+		Presentation.ThrowMontage = WeaponMontage(Set, TEXT("Throw"));
+	}
+
+	/** How the left hand holds a long gun's magazine: from its left, the fingers round its front edge and the thumb along its side. */
+	const FQuat HandOnMagazine(0.5981, 0.7303, 0.1551, -0.2913);
+
+	/** The left hand pulls the magazine off, has it down to the belt and pushes a full one home. Turn and Wrist: hand_l on it, from the gun's pivot. */
+	void ReloadByMagazine(FWeaponPresentation& Presentation, const TCHAR* Gun, const FQuat& Turn, const FVector& Wrist)
+	{
+		Presentation.ReloadMontage = WeaponMontage(Gun, TEXT("Reload"));
+		Presentation.OpenMesh = GunModel(*FString::Printf(TEXT("%s_Open"), Gun));
+		Presentation.ReloadMesh = GunModel(*FString::Printf(TEXT("%s_Magazine"), Gun));
+		Presentation.ReloadHand = FTransform(Turn.GetNormalized(), Wrist);
+		Presentation.ReloadHandTimes = { 0.13f, 0.74f };
 	}
 
 	/** One of the synthesized weapon sounds the IronveilContent commandlet generates (Content/Weapons/Sounds). */
@@ -66,13 +79,15 @@ namespace
 	// models' pivots are their grips, with the barrel along +Y.
 
 	/**
-	 * Slung across the back: grip behind the right hip, muzzle up past the left shoulder, flat against the back. It
-	 * rides on spine_04, the chest bone, so it turns as the upper back does.
+	 * Slung across the back: grip behind the right hip, muzzle up past the left shoulder, flat against the back and flat
+	 * enough across it that muzzle and sights stay a hand's breadth clear of the hair when he leans into a sprint, turns
+	 * his head or lifts it to crawl, and do not cover it from the side. It rides on spine_04, the chest bone, so it turns as
+	 * the upper back does.
 	 */
 	void CarryOnBack(FWeaponPresentation& Presentation)
 	{
 		Presentation.CarryBone = TEXT("spine_04");
-		Presentation.CarryTransform = FTransform(FRotator(0.f, -90.f, -55.f), FVector(-8.f, -16.f, 118.f));
+		Presentation.CarryTransform = FTransform(FRotator(0.f, -92.f, -36.f), FVector(-6.f, -17.5f, 113.f));
 	}
 
 	/** Muzzle down on the outside of the right thigh. */
@@ -163,32 +178,36 @@ UWeaponDef_AssaultRifle::UWeaponDef_AssaultRifle()
 	AmmoType = UAmmoDef_Rifle::StaticClass();
 
 	Firing.FireMode = EWeaponFireMode::FullAuto;
-	Firing.RoundsPerMinute = 600.f;
+	// Free Fire's rifles fire about 400 a minute: single rounds that can be heard and seen. Five still down an unarmoured body.
+	Firing.RoundsPerMinute = 450.f;
 	Firing.MagazineSize = 30;
 	Firing.ReloadDuration = 2.1f;
 	Firing.EquipDuration = 0.3f;
 	Firing.HolsterDuration = 0.2f;
 	Firing.MaxRange = 15000.f;
 
-	Damage.BaseDamage = 20.f;
+	Damage.BaseDamage = 23.f;
 	Damage.FalloffStartRange = 3000.f;
 	Damage.FalloffEndRange = 7000.f;
 	Damage.MinFalloffMultiplier = 0.7f;
 
 	Accuracy.HipSpread = 0.85f;
 	Accuracy.AimSpread = 0.1f;
-	Accuracy.BloomPerShot = 0.08f;
+	Accuracy.BloomPerShot = 0.13f;
 	Accuracy.MaxBloom = 0.8f;
 	Accuracy.BloomRecoveryPerSecond = 9.f;
+	Accuracy.SteadyShots = 5;
 
-	Recoil.PitchPerShot = 0.18f;
-	Recoil.YawRange = 0.06f;
-	Recoil.AimMultiplier = 0.6f;
+	Recoil.PitchPerShot = 0.3f;
+	Recoil.YawRange = 0.08f;
+	// Scoped, the sight jumps and the target stays where it is.
+	Recoil.AimMultiplier = 0.35f;
+	Recoil.ViewKick = 0.36f;
 
 	Presentation.WorldMesh = GunModel(TEXT("Rifle"));
 	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
-	UseAnimationSet(Presentation, TEXT("Rifle"));
-	Presentation.LeftHandShift = FVector(-3.5f, -1.0f, 9.3f);
+	UseAnimationSet(Presentation, TEXT("Rifle"), TEXT("Rifle"));
+	ReloadByMagazine(Presentation, TEXT("Rifle"), HandOnMagazine, FVector(5.4f, 8.7f, -6.9f));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	// Iron sights; a sight attachment brings more.
@@ -230,10 +249,11 @@ UWeaponDef_Pistol::UWeaponDef_Pistol()
 	Presentation.PlaceholderColor = FLinearColor(0.32f, 0.32f, 0.36f);
 	Presentation.WorldMesh = GunModel(TEXT("Pistol"));
 	Presentation.CaseMesh = CaseModel(TEXT("Pistol"));
-	UseAnimationSet(Presentation, TEXT("Pistol"));
+	UseAnimationSet(Presentation, TEXT("Pistol"), TEXT("Pistol"));
+	// Its foot on the open palm.
+	ReloadByMagazine(Presentation, TEXT("Pistol"), FQuat(0.3500, 0.6628, -0.5130, -0.4184), FVector(8.2f, -7.2f, -8.3f));
 	Presentation.HudIcon = TEXT("Pistol");
-	Presentation.SightDistance = 42.f;
-	Presentation.LeftHandShift = FVector(1.0f, -1.0f, 4.5f);
+	Presentation.SightDistance = 30.f;
 	CarryInThighHolster(Presentation);
 	UseSounds(Presentation, TEXT("S_Pistol_Fire"), TEXT("S_Pistol_Reload"));
 	Presentation.ScopeZoomLevels = { 1.2f };
@@ -262,20 +282,23 @@ UWeaponDef_SMG::UWeaponDef_SMG()
 
 	Accuracy.HipSpread = 1.f;
 	Accuracy.AimSpread = 0.25f;
-	Accuracy.BloomPerShot = 0.07f;
+	Accuracy.BloomPerShot = 0.11f;
 	Accuracy.MaxBloom = 0.9f;
 	Accuracy.BloomRecoveryPerSecond = 10.f;
+	Accuracy.SteadyShots = 6;
 
-	Recoil.PitchPerShot = 0.14f;
-	Recoil.YawRange = 0.08f;
-	Recoil.AimMultiplier = 0.6f;
+	Recoil.PitchPerShot = 0.2f;
+	Recoil.YawRange = 0.09f;
+	Recoil.AimMultiplier = 0.35f;
+	Recoil.ViewKick = 0.28f;
 
 	Presentation.PlaceholderColor = FLinearColor(0.36f, 0.26f, 0.12f);
 	Presentation.WorldMesh = GunModel(TEXT("SMG"));
 	Presentation.CaseMesh = CaseModel(TEXT("Pistol"));
-	UseAnimationSet(Presentation, TEXT("Rifle"));
+	UseAnimationSet(Presentation, TEXT("Rifle"), TEXT("SMG"));
 	// Behind the hand stop of its short guard.
-	Presentation.LeftHandShift = FVector(-3.5f, -8.5f, 10.1f);
+	Presentation.LeftHandShift = FVector(0.1f, -5.3f, 1.6f);
+	ReloadByMagazine(Presentation, TEXT("SMG"), FQuat(0.5628, 0.7648, 0.1312, -0.2848), FVector(5.9f, 6.8f, -6.1f));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_SMG_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.HudIcon = TEXT("SMG");
@@ -323,9 +346,15 @@ UWeaponDef_Shotgun::UWeaponDef_Shotgun()
 	Presentation.WorldMesh = GunModel(TEXT("Shotgun"));
 	Presentation.CaseMesh = CaseModel(TEXT("Shotgun"));
 	Presentation.HudIcon = TEXT("Shotgun");
-	UseAnimationSet(Presentation, TEXT("Rifle"));
+	UseAnimationSet(Presentation, TEXT("Rifle"), TEXT("Shotgun"));
 	// Round the pump.
-	Presentation.LeftHandShift = FVector(-3.3f, -3.0f, 9.5f);
+	Presentation.LeftHandShift = FVector(1.f, -1.1f, 1.9f);
+	// Three shells from the belt, one after the other, up through the gate ahead of the trigger guard.
+	Presentation.ReloadMontage = WeaponMontage(TEXT("Shotgun"), TEXT("Reload"));
+	Presentation.ReloadMesh = Presentation.CaseMesh;
+	Presentation.ReloadMeshSpot = FTransform(FQuat(FVector::XAxisVector, FMath::DegreesToRadians(-76.0)), FVector(0.f, 13.2f, 5.f));
+	Presentation.ReloadHand = FTransform(FQuat(-0.0670, 0.7654, -0.5333, -0.3538).GetNormalized(), FVector(5.f, 15.7f, -6.f));
+	Presentation.ReloadHandTimes = { 0.16f, 0.3f, 0.42f, 0.56f, 0.68f, 0.82f };
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.15f };
@@ -368,8 +397,9 @@ UWeaponDef_DMR::UWeaponDef_DMR()
 	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
 	Presentation.CaseScale = 1.15f;
 	Presentation.HudIcon = TEXT("DMR");
-	UseAnimationSet(Presentation, TEXT("Rifle"));
-	Presentation.LeftHandShift = FVector(-3.6f, 0.0f, 10.5f);
+	UseAnimationSet(Presentation, TEXT("Rifle"), TEXT("DMR"));
+	Presentation.LeftHandShift = FVector(0.25f, -0.7f, 2.f);
+	ReloadByMagazine(Presentation, TEXT("DMR"), HandOnMagazine, FVector(5.6f, 6.7f, -4.6f));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.5f };
@@ -415,9 +445,10 @@ UWeaponDef_Sniper::UWeaponDef_Sniper()
 	Presentation.CaseMesh = CaseModel(TEXT("Rifle"));
 	Presentation.CaseScale = 1.5f;
 	Presentation.HudIcon = TEXT("Sniper");
-	UseAnimationSet(Presentation, TEXT("Rifle"));
+	UseAnimationSet(Presentation, TEXT("Rifle"), TEXT("Sniper"));
 	// Behind the bipod.
-	Presentation.LeftHandShift = FVector(-3.5f, -4.0f, 9.5f);
+	Presentation.LeftHandShift = FVector(0.3f, -0.6f, 0.3f);
+	ReloadByMagazine(Presentation, TEXT("Sniper"), HandOnMagazine, FVector(5.4f, 8.4f, -1.2f));
 	CarryOnBack(Presentation);
 	UseSounds(Presentation, TEXT("S_Rifle_Fire"), TEXT("S_Rifle_Reload"));
 	Presentation.ScopeZoomLevels = { 1.5f };
@@ -587,6 +618,8 @@ UAttachmentDef_RedDot::UAttachmentDef_RedDot()
 {
 	DisplayName = LOCTEXT("RedDot", "Red Dot Sight");
 	MakeSight(*this, { 1.25f }, 0.9f, TEXT("RedDot"));
+	// Its frame fills 39% of a 20:9 picture's height, as in Free Fire; true to size it would be 25%.
+	ScaleAtEye = 1.5f;
 }
 
 UAttachmentDef_Holo::UAttachmentDef_Holo()

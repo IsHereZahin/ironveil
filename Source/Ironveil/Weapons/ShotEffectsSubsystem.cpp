@@ -8,7 +8,7 @@
 
 namespace
 {
-	/** A beam shows for a twentieth of a second: enough for a shotgun's eight and a rifle beside it. */
+	/** A bolt is there within a tenth of a second: enough for a shotgun's eight and a rifle beside it. */
 	constexpr int32 MaxTracers = 12;
 	/** Holes stay for eight seconds, so sustained fire takes back the oldest: decals must not pile up on a phone. */
 	constexpr int32 MaxImpacts = 40;

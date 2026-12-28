@@ -148,13 +148,15 @@ public:
 	void PlayDrawSound() const;
 	void PlayHolsterSound() const;
 
-	/** Hidden from the player controlling the owner while they look through a scope's lens; shown in every other view. */
-	void ApplyViewpoint(bool bHiddenFromOwner);
+	/** Hidden from the player controlling the owner while they look through a scope's lens; shown in every other view. At the eye they look over it. */
+	void ApplyViewpoint(bool bHiddenFromOwner, bool bInAtEye);
 	/**
 	 * Where the sight in use is on the body that holds this weapon, in that body's component space: X along the barrel,
 	 * Z up. False unless the weapon is in the hand.
 	 */
 	bool GetSightOnBody(const USkeletalMeshComponent& Body, FTransform& OutSight) const;
+	/** How far ahead of that sight what is laid on the target stands (cm): the front post, or the dot in the optic's own window. */
+	float GetPostAheadOfSight() const;
 	/** An optic is mounted: its window shows a dot. Without one the aim goes over the weapon's own iron sights. */
 	bool HasMountedSight() const { return bSightMounted; }
 
@@ -290,6 +292,12 @@ private:
 	void FinishReload();
 	void FinishEquip();
 	void ClearTimers();
+	/** Cosmetic: over a reload of Duration seconds what it changes goes from the weapon into the left hand and back (FWeaponPresentation::ReloadHandTimes). */
+	void StartMagazineChange(float Duration);
+	void UpdateMagazineChange();
+	void ShowMagazineInHand(bool bInHand);
+	/** The weapon whole and nothing in the left hand, however the reload ended. */
+	void EndMagazineChange();
 	void SetMagazineAmmo(int32 NewAmmo);
 	/** Plays Sound at Location (the weapon by default), its pitch varied a little so repeats never sound identical. */
 	void PlaySound(const TSoftObjectPtr<USoundBase>& Sound) const;
@@ -328,6 +336,8 @@ private:
 	float AttachmentProduct(float UAttachmentDefinition::*Multiplier) const;
 	/** Shows the attachments' models on the weapon (sight on top, suppressor at the muzzle, grip underneath). */
 	void ApplyAttachmentModels();
+	/** The optic at its true size, or at its size at the eye (UAttachmentDefinition::ScaleAtEye), and where its window is then. */
+	void SizeMountedSight();
 
 	/** Other players' reloads arrive only as this state, so their reload motion starts here. */
 	UFUNCTION()
@@ -352,6 +362,17 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_WeaponState)
 	EWeaponState WeaponState = EWeaponState::Equipping;
 
+	/** The weapon's model, the same without its magazine, and the magazine: loaded together, so that no reload waits for them. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> WholeModel;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> OpenModel;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> ReloadModel;
+	/** The magazine in the left hand: made for the weapon's first reload, drawn only while a hand has it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> HandMagazine;
+
 	/** The muzzle in WeaponMesh's space: the far end of the model's long axis from the grip. */
 	FVector LocalMuzzle = FVector(25.f, 0.f, 0.f);
 	/** The spent case each shot throws out, loaded with the model so that the first shot already has it. */
@@ -360,6 +381,14 @@ private:
 	/** What the eye looks over or through, in WeaponMesh's space: the mounted sight's window, or the iron sights' line. */
 	FVector LocalSight = FVector::ZeroVector;
 	bool bSightMounted = false;
+	/** The optic on the rail, for as long as there is one: its foot in WeaponMesh's space, its window from there at its true size, and its size at the eye. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> MountedSight;
+	FVector SightFoot = FVector::ZeroVector;
+	FVector SightWindow = FVector::ZeroVector;
+	float SightScaleAtEye = 1.f;
+	/** The player of this machine looks over this weapon. */
+	bool bAtEye = false;
 	/** The muzzle flash's resting orientation in WeaponMesh's space (its Y along the barrel); each shot spins it about the barrel. */
 	FQuat MuzzleFlashRest = FQuat::Identity;
 
@@ -375,6 +404,10 @@ private:
 	FTimerHandle ReloadTimer;
 	FTimerHandle EquipTimer;
 	FTimerHandle MuzzleFlashTimer;
+	FTimerHandle MagazineTimer;
+	/** When the reload shown began, and the seconds FWeaponPresentation::ReloadHandTimes are shares of. */
+	double MagazineChangeStart = 0.0;
+	float MagazineChangeSeconds = 0.f;
 
 	/** Authoritative on the server; the owning client's predicted value otherwise. */
 	int32 MagazineAmmo = 0;
@@ -386,6 +419,8 @@ private:
 	/** The enemy shot assistance last bent toward, on the machine resolving or predicting the shots. */
 	FShotAssistMemory ShotAssistMemory;
 	float CurrentBloom = 0.f;
+	/** Rounds since the spread last came to rest (FWeaponAccuracyStats::SteadyShots). The shooter and the server count alike. */
+	int32 BurstRounds = 0;
 	/** On the shooter's own machine: how much of the recoil's kick is still to settle back (degrees). */
 	FRotator RecoilToSettle = FRotator::ZeroRotator;
 	int32 ShotCounter = 0;

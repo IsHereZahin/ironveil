@@ -59,6 +59,9 @@ public:
 	/** The carried throwable bursts where it first lands (the arc then ends there). */
 	bool BurstsOnImpact() const;
 
+	/** What is in the hand to be thrown is left out of its own player's picture with the body. */
+	void ApplyViewpoint(bool bHiddenFromOwner);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
