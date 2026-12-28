@@ -36,5 +36,8 @@ public class Ironveil : ModuleRules
 
 		// The list of what lies in a folder, to have a match's things ready before they are needed (Core/IronveilMatchAssets).
 		PrivateDependencyModuleNames.Add("AssetRegistry");
+
+		// The grip of a limp body on the ground (Characters/IronveilCharacterDeath.cpp).
+		PrivateDependencyModuleNames.Add("PhysicsCore");
 	}
 }

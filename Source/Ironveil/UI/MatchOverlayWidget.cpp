@@ -40,13 +40,19 @@ namespace
 	constexpr float ResultsMaxWidth = 1480.f;
 	constexpr float ResultsSideRoom = 120.f;
 	constexpr float ResultsRewardsHeight = 224.f;
-	constexpr float ResultsPanelGap = 12.f;
+	/** Between the panels and between the buttons under them, which stand edge to edge. */
+	constexpr float ResultsPanelGap = IronveilUIStyle::StackedButtonGap;
 	constexpr float ResultsFigureHeight = 126.f;
 	constexpr int32 LeadingOneSpacing = -65;
 	constexpr float ResultsWeaponGlyphSize = 58.f;
 	constexpr float ResultsCauseGlyphSize = 26.f;
 	/** The empty part of a weapon's square glyph above and below its silhouette, taken out of the row. */
 	constexpr float ResultsWeaponGlyphOverhang = -26.f;
+	/** How far over and under its face a finger finds one of the results' buttons: more than StackedButtonReach, for with a full table of squads over them the whole sheet is drawn smaller (FitSheetToScreen). */
+	constexpr float ResultsButtonReach = 44.f;
+	constexpr float ResultsButtonsGap = 32.f;
+	/** The results come up over the stick, under a thumb that was steering: a finger that comes down on their buttons within this time presses nothing. */
+	constexpr float ResultsSettleSeconds = 0.4f;
 	constexpr float ResultsButtonWidth = 210.f;
 	constexpr float ResultsPrimaryButtonWidth = 256.f;
 
@@ -171,11 +177,11 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	Sheet = SheetOverlay;
 	Column->SetRenderTransformPivot(FVector2D(0.5f));
 	ContentColumn = Column;
-	auto AddCentered = [Column](UWidget* Child, float TopPadding)
+	auto AddCentered = [Column](UWidget* Child, float TopPadding, float BottomPadding = 0.f)
 	{
 		UVerticalBoxSlot* ChildSlot = Column->AddChildToVerticalBox(Child);
 		ChildSlot->SetHorizontalAlignment(HAlign_Center);
-		ChildSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
+		ChildSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, BottomPadding));
 	};
 
 	TitleText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Title);
@@ -206,7 +212,8 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	AddCentered(StatusText, 22.f);
 
 	ResultsButtons = BuildResultsButtons();
-	AddCentered(ResultsButtons, 32.f);
+	// What a finger has of them reaches past the room their faces take in the column.
+	AddCentered(ResultsButtons, ResultsButtonsGap - ResultsButtonReach, -ResultsButtonReach);
 
 	SettingsPanel = WidgetTree->ConstructWidget<USettingsPanelWidget>(USettingsPanelWidget::StaticClass(), TEXT("SettingsPanel"));
 	AddCentered(SettingsPanel, 24.f);
@@ -221,16 +228,19 @@ void UMatchOverlayWidget::BuildDefaultLayout()
 	};
 	AddToMenu(MakeWordmark(WidgetTree, 34.f), 0.f);
 	AddToMenu(MakeText(WidgetTree, LOCTEXT("MenuDetail", "The match keeps running while this menu is open."), ETextStyle::Label, MutedTextColor), 14.f);
-	ResumeButton = MakeButton(WidgetTree, LOCTEXT("Resume", "Resume"), EButtonStyle::Primary, IronveilIcons::Play, MenuButtonWidth);
-	AddToMenu(ResumeButton, 40.f);
-	SettingsButton = MakeButton(WidgetTree, LOCTEXT("SettingsButton", "Settings"), EButtonStyle::Secondary, IronveilIcons::Settings, MenuButtonWidth);
-	AddToMenu(SettingsButton, 12.f);
-	RestartButton = MakeButton(WidgetTree, LOCTEXT("Restart", "Restart match"), EButtonStyle::Secondary, IronveilIcons::Replay, MenuButtonWidth);
-	AddToMenu(RestartButton, 12.f);
-	MainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home, MenuButtonWidth);
-	AddToMenu(MainMenuButton, 12.f);
-	QuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, IronveilIcons::Power, MenuButtonWidth);
-	AddToMenu(QuitButton, 12.f);
+	// What a finger has of one ends where the next one's begins.
+	const auto AddMenuButton = [this, AddToMenu](const FText& Label, EButtonStyle Style, TCHAR Icon, float TopPadding = 0.f)
+	{
+		UButton* Button = MakeButton(WidgetTree, Label, Style, Icon, MenuButtonWidth, ColumnButtonReach);
+		SetButtonHeight(Button, ColumnButtonHeight);
+		AddToMenu(Button, TopPadding);
+		return Button;
+	};
+	ResumeButton = AddMenuButton(LOCTEXT("Resume", "Resume"), EButtonStyle::Primary, IronveilIcons::Play, 40.f - ColumnButtonReach);
+	SettingsButton = AddMenuButton(LOCTEXT("SettingsButton", "Settings"), EButtonStyle::Secondary, IronveilIcons::Settings);
+	RestartButton = AddMenuButton(LOCTEXT("Restart", "Restart match"), EButtonStyle::Secondary, IronveilIcons::Replay);
+	MainMenuButton = AddMenuButton(LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, IronveilIcons::Home);
+	QuitButton = AddMenuButton(LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, IronveilIcons::Power);
 	AddToCanvas(Content, Menu, FAnchors(0.f, 0.5f), FVector2D(0.f, 0.5f), FVector2D(MenuInset, 0.f));
 	MenuColumn = Menu;
 }
@@ -331,11 +341,11 @@ UWidget* UMatchOverlayWidget::BuildResultsButtons()
 	// The buttons share the cards' width, however many of them show (no Quit on phones, no Play again for a client of a
 	// server), so four of them stand under the four figures. Only the main action wears an icon and the colour.
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	ResultsQuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
-	ResultsMainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
-	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
-	SummaryButton = MakeButton(WidgetTree, LOCTEXT("SummaryButton", "Summary"), EButtonStyle::Secondary, 0, ResultsButtonWidth);
-	PlayAgainButton = MakeButton(WidgetTree, LOCTEXT("PlayAgain", "Play again"), EButtonStyle::Primary, IronveilIcons::Replay, ResultsPrimaryButtonWidth);
+	ResultsQuitButton = MakeButton(WidgetTree, LOCTEXT("Quit", "Quit to desktop"), EButtonStyle::Secondary, 0, ResultsButtonWidth, ResultsButtonReach);
+	ResultsMainMenuButton = MakeButton(WidgetTree, LOCTEXT("MainMenu", "Main menu"), EButtonStyle::Secondary, 0, ResultsButtonWidth, ResultsButtonReach);
+	ScoreboardButton = MakeButton(WidgetTree, LOCTEXT("ScoreboardButton", "Scoreboard"), EButtonStyle::Secondary, 0, ResultsButtonWidth, ResultsButtonReach);
+	SummaryButton = MakeButton(WidgetTree, LOCTEXT("SummaryButton", "Summary"), EButtonStyle::Secondary, 0, ResultsButtonWidth, ResultsButtonReach);
+	PlayAgainButton = MakeButton(WidgetTree, LOCTEXT("PlayAgain", "Play again"), EButtonStyle::Primary, IronveilIcons::Replay, ResultsPrimaryButtonWidth, ResultsButtonReach);
 	CentreButtonContent(PlayAgainButton);
 	for (UButton* Button : { ResultsQuitButton.Get(), ResultsMainMenuButton.Get(), ScoreboardButton.Get(), SummaryButton.Get(), PlayAgainButton.Get() })
 	{
@@ -344,10 +354,12 @@ UWidget* UMatchOverlayWidget::BuildResultsButtons()
 			// They stand on a photograph here: on their usual breath of white a wall or an awning shows through the words.
 			SetButtonGround(Button, 0.85f);
 		}
+		SetButtonHeight(Button, StackedButtonHeight);
 		UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button);
 		ButtonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		ButtonSlot->SetVerticalAlignment(VAlign_Center);
 		ButtonSlot->SetPadding(FMargin(ResultsPanelGap * 0.5f, 0.f));
+		Button->OnPressed.AddDynamic(this, &ThisClass::HandleResultsPressed);
 	}
 	USizeBox* RowBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 	RowBox->SetWidthOverride(ResultsMinWidth + ResultsPanelGap);
@@ -537,6 +549,7 @@ void UMatchOverlayWidget::ShowResults(const FMatchResultsView& Results)
 	if (Screen != EScreen::Results)
 	{
 		bResultsShowScoreboard = false;
+		ResultsSettleLeft = ResultsSettleSeconds;
 	}
 	ShownNextMatchSeconds = INDEX_NONE;
 	SetStatus(Results.bWaitingForHost ? LOCTEXT("WaitingForHost", "The host starts the next match.") : FText::GetEmpty());
@@ -647,7 +660,12 @@ void UMatchOverlayWidget::ApplyScreen(EScreen NewScreen, EMatchOverlayMode NewMo
 	SetShown(TitleText, Screen == EScreen::Lobby || Screen == EScreen::Countdown || (bResults && bResultsShowScoreboard));
 	SetShown(DetailText, Screen == EScreen::Lobby || Screen == EScreen::Countdown);
 	SetShown(SummaryBody, bResults && !bResultsShowScoreboard);
-	SetShown(ResultsButtons, bResults);
+	if (ResultsButtons)
+	{
+		// Never switched again while the results stand: a row whose visibility changed while the screen was being drawn was missing
+		// from the picture. What it must not take in its first moment, HandleResultsPressed turns away.
+		ResultsButtons->SetVisibility(bResults ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	SetShown(Roster, Screen == EScreen::Lobby || (bResults && bResultsShowScoreboard));
 	SetShown(StatusText, bResults && StatusText && !StatusText->GetText().IsEmpty());
 	if (SettingsPanel && Screen != EScreen::Settings)
@@ -772,6 +790,11 @@ void UMatchOverlayWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		Spinner->SetRenderTransformAngle(SpinnerAngle);
 	}
 
+	if (Screen == EScreen::Results && ResultsSettleLeft > 0.f)
+	{
+		// A long first frame, with the photograph to load, does not use it up.
+		ResultsSettleLeft -= FMath::Min(InDeltaTime, ResultsSettleSeconds * 0.1f);
+	}
 	if (Screen == EScreen::Results && !CountUpTween.IsFinished())
 	{
 		CountUpTween.Advance(InDeltaTime);
@@ -800,8 +823,22 @@ void UMatchOverlayWidget::HandleResumeClicked()
 	OnResumeRequested.Broadcast();
 }
 
+void UMatchOverlayWidget::HandleResultsPressed()
+{
+	bResultsPressedEarly = ResultsSettleLeft > 0.f;
+}
+
+bool UMatchOverlayWidget::IsEarlyResultsTap() const
+{
+	return Screen == EScreen::Results && bResultsPressedEarly;
+}
+
 void UMatchOverlayWidget::HandleRestartClicked()
 {
+	if (IsEarlyResultsTap())
+	{
+		return;
+	}
 	// The results' buttons come here too; there the match is over and nothing is lost.
 	if (Screen != EScreen::Menu || EndMatchTap.IsConfirmed(RestartButton, LOCTEXT("RestartConfirm", "Confirm restart")))
 	{
@@ -811,6 +848,10 @@ void UMatchOverlayWidget::HandleRestartClicked()
 
 void UMatchOverlayWidget::HandleMainMenuClicked()
 {
+	if (IsEarlyResultsTap())
+	{
+		return;
+	}
 	if (Screen != EScreen::Menu || EndMatchTap.IsConfirmed(MainMenuButton, LOCTEXT("MainMenuConfirm", "Confirm leave")))
 	{
 		OnMainMenuRequested.Broadcast();
@@ -819,11 +860,18 @@ void UMatchOverlayWidget::HandleMainMenuClicked()
 
 void UMatchOverlayWidget::HandleQuitClicked()
 {
-	OnQuitRequested.Broadcast();
+	if (!IsEarlyResultsTap())
+	{
+		OnQuitRequested.Broadcast();
+	}
 }
 
 void UMatchOverlayWidget::HandleScoreboardClicked()
 {
+	if (IsEarlyResultsTap())
+	{
+		return;
+	}
 	bResultsShowScoreboard = true;
 	ApplyScreen(Screen, Mode);
 }

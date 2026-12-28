@@ -66,6 +66,8 @@ namespace
 	/** The buttons lie straight on the picture, which is as light as their words in places. */
 	constexpr float MapButtonGround = 0.62f;
 	constexpr float MapZoomSignSize = 32.f;
+	/** The least room for the sign: with the button's own at either side of it, the face is as wide as it is high. */
+	constexpr float MapZoomSignWidth = 48.f;
 	constexpr float GridPlateOpacity = 0.6f;
 	constexpr int32 MaxTeammateDots = 8;
 	constexpr float MinimapBadgeSize = 24.f;
@@ -82,26 +84,16 @@ namespace
 	constexpr float MinimapPlaneSize = 30.f;
 	constexpr float FullMapPlaneSize = 44.f;
 	constexpr float FullMapWaySize = 34.f;
-	/** The airfield's sign, the plane on it, and how far beyond the map's edge it stands: far enough not to look like a place in the map's own corner. */
-	constexpr float AirfieldBadgeSize = 48.f;
-	constexpr float AirfieldSignSize = 27.f;
-	constexpr double AirfieldBeyond = 64.0;
-	/** The pointer from the sign on to the real airfield, and how far its middle is from the sign's edge. */
-	constexpr float AirfieldWaySize = 24.f;
-	constexpr double AirfieldWayGap = 16.0;
-	/** The panels and the buttons over the map keep this far from the screen's sides, and one from the other. */
+	/** A landmark's sign, the glyph on it, and how far over its own spot it stands: its name lies there. */
+	constexpr float LandmarkBadgeSize = 34.f;
+	constexpr float LandmarkSignSize = 20.f;
+	constexpr double LandmarkRise = 32.0;
+	/** The panels and the buttons over the map keep this far from the screen's sides. */
 	const FVector2D MapPanelInset(36.f, 45.f);
-	constexpr float MapPanelGap = 14.f;
 	const FMargin MapPanelPadding(24.f, 18.f);
 	/** The room over each entry of the title panel, and round each of the legend's. */
 	constexpr float MapTitleGaps[] = { 0.f, 6.f, 14.f, 4.f };
 	const FMargin MapLegendGap(0.f, 6.f);
-	/** With less room than this beside the whole map (3:2, 16:10, 4:3) the panels would lie on its land. */
-	constexpr double MapPanelRoom = 430.0;
-	/** There each is one line instead, in the margin over or under the map: its distance from the screen's edge, and the room round its entries. */
-	constexpr float MapLineInset = 2.f;
-	const FMargin MapLinePadding(4.f, 3.f);
-	const FMargin MapLineGap(14.f, 0.f);
 	/** The ring where the player will come down: about 12 and 20 pixels across on a 720-tall phone picture. */
 	constexpr float MinimapLandingSize = 16.f;
 	constexpr float FullMapLandingSize = 27.f;
@@ -114,6 +106,9 @@ namespace
 	constexpr float FlightLineShutOpacity = 0.35f;
 	/** The N gives way to a pointer standing in its place. */
 	constexpr double MinimapNorthHalfWidth = 26.0;
+	/** And to the landing ring this near to its middle, which is so far from the top: moved aside, the ring would lie about the place. */
+	constexpr double MinimapNorthClear = 36.0;
+	constexpr double MinimapNorthMiddle = 16.0;
 	constexpr float FullMapPinSize = 40.f;
 	/** Over the picture, its grid and the plane's line: the places' names, then the others, then the player's own marks. */
 	constexpr int32 FullMapNameLayer = 1;
@@ -273,6 +268,9 @@ public:
 			Mark.Size = Measure->Measure(Mark.Words, MarkFont);
 		}
 		PinSize = Measure->Measure(PinWords, PinFont);
+		LeftWords = UIronveilUIResources::GetIconText(IronveilIcons::ArrowLeft).ToString();
+		RightWords = UIronveilUIResources::GetIconText(IronveilIcons::ArrowRight).ToString();
+		PointerSize = Measure->Measure(LeftWords, PinFont);
 		SetHeading(0.f);
 	}
 
@@ -348,14 +346,24 @@ public:
 		PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, BearingWords, BearingFont, BearingSize, Width * 0.5f, BearingTop, Tint * IronveilUIStyle::TextColor);
 		if (MarkerMetres >= 0)
 		{
-			// The marker hangs under the strip; one that is behind or far to a side waits, paler, at that end.
+			// The marker hangs under the strip. One that lies further round than it has room to go waits at that end, behind a
+			// pointer that says which way to turn. As bright as the headings: in the air it is what the player steers by.
 			const float Delta = FMath::FindDeltaAngleDegrees(Heading, MarkerBearing);
-			const float Reach = DegreesShown * 0.5f - 6.f;
-			const float X = Width * 0.5f + FMath::Clamp(Delta, -Reach, Reach) * PixelsPerDegree;
-			const FLinearColor Ink = Tint * MarkerColor.CopyWithNewOpacity(FMath::Abs(Delta) > Reach ? 0.6f : 1.f);
-			const float Across = PinSize.X + MarkerSize.X;
-			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, PinWords, PinFont, PinSize, X - Across * 0.5f + PinSize.X * 0.5f, MarkerTop - 1.f, Ink);
-			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, MarkerWords, MarkFont, MarkerSize, X + Across * 0.5f - MarkerSize.X * 0.5f, MarkerTop, Ink);
+			const float Half = (PinSize.X + MarkerSize.X) * 0.5f;
+			const float Room = PointerSize.X + Half;
+			const float Place = Width * 0.5f + Delta * PixelsPerDegree;
+			const float X = FMath::Clamp(Place, Room, Width - Room);
+			const FLinearColor Ink = Tint * MarkerColor;
+			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, PinWords, PinFont, PinSize, X - Half + PinSize.X * 0.5f, MarkerTop - 1.f, Ink);
+			PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, MarkerWords, MarkFont, MarkerSize, X + Half - MarkerSize.X * 0.5f, MarkerTop, Tint * IronveilUIStyle::TextColor);
+			if (Place < X)
+			{
+				PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, LeftWords, PinFont, PointerSize, X - Half - PointerSize.X * 0.5f, MarkerTop - 1.f, Ink);
+			}
+			else if (Place > X)
+			{
+				PaintWords(OutDrawElements, LayerId + 2, AllottedGeometry, RightWords, PinFont, PointerSize, X + Half + PointerSize.X * 0.5f, MarkerTop - 1.f, Ink);
+			}
 		}
 		return LayerId + 3;
 	}
@@ -420,6 +428,10 @@ private:
 	FSlateFontInfo PinFont;
 	FString PinWords;
 	FVector2D PinSize = FVector2D::ZeroVector;
+	/** The two pointers of a marker further round, drawn like the pin. */
+	FString LeftWords;
+	FString RightWords;
+	FVector2D PointerSize = FVector2D::ZeroVector;
 	FString MarkerWords;
 	FVector2D MarkerSize = FVector2D::ZeroVector;
 	float MarkerBearing = 0.f;
@@ -647,11 +659,11 @@ namespace
 		return Ring;
 	}
 
-	/** In the colour of the mark over the picture. */
-	void ShowLanding(const FMapView& View, UTextBlock* Ring)
+	/** In amber where the land's edge ends the flight, as the mark over the picture. */
+	void ShowLanding(const FMapView& View, UTextBlock* Ring, const FLinearColor& Usual)
 	{
 		Ring->SetVisibility(View.Landing.IsSet() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		IronveilUIStyle::SetColorIfNew(Ring, View.bLandingAtBorder ? IronveilUIStyle::CriticalColor : IronveilUIStyle::AccentColor);
+		IronveilUIStyle::SetColorIfNew(Ring, View.bLandingAtBorder ? IronveilUIStyle::CriticalColor : Usual);
 	}
 }
 
@@ -804,14 +816,17 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 	ShowFlight(View.Flight, FlightLine, PlaneMark, FBox2D(FVector2D(PlaneRoom), FVector2D(Inner - PlaneRoom)),
 		[&](const FVector2D& World) { return ToWindow(World - FVector2D(View.PlayerLocation)); });
 	Show(PlayerArrow, !View.Flight.IsSet() || !View.Flight->bAboard);
-	ShowLanding(View, LandingRing);
-	if (View.Landing.IsSet())
-	{
-		Place(LandingRing, ToWindow(View.Landing.GetValue() - FVector2D(View.PlayerLocation)));
-	}
 	bool bPin = false;
 	bool bPointer = false;
 	bool bNorth = true;
+	// White: so small, a mint ring and the player's own mint arrow on it were one blot.
+	ShowLanding(View, LandingRing, IronveilUIStyle::TextColor);
+	if (View.Landing.IsSet())
+	{
+		const FVector2D Spot = ToWindow(View.Landing.GetValue() - FVector2D(View.PlayerLocation));
+		Place(LandingRing, Spot);
+		bNorth = Spot.Y > MinimapNorthMiddle + MinimapNorthClear || FMath::Abs(Spot.X - Inner * 0.5) > MinimapNorthClear;
+	}
 	if (View.Marker.IsSet())
 	{
 		const FVector2D Spot = ToWindow(View.Marker.GetValue() - FVector2D(View.PlayerLocation));
@@ -834,7 +849,7 @@ void UMapHUDWidget::Refresh(const FMapView& View)
 			const FVector2D Border = PlayerSpot + Way * FMath::Min(Reach(PlayerSpot.X, Way.X), Reach(PlayerSpot.Y, Way.Y));
 			Place(MarkerPointer, Border);
 			MarkerPointer->SetRenderTransformAngle(View.GetMarkerBearing());
-			bNorth = Border.Y > MinimapNorthHalfWidth || FMath::Abs(Border.X - Inner * 0.5) > MinimapNorthHalfWidth;
+			bNorth &= Border.Y > MinimapNorthHalfWidth || FMath::Abs(Border.X - Inner * 0.5) > MinimapNorthHalfWidth;
 		}
 	}
 	Show(MarkerPin, bPin);
@@ -890,7 +905,6 @@ void UFullMapWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	{
 		BoardSize = Size;
 		KeepOnBoard();
-		PlacePanels(Shown.bOnAirfield);
 		LayOut();
 	}
 }
@@ -1157,19 +1171,6 @@ void UFullMapWidget::BuildLayout()
 	WaySlot->SetAutoSize(true);
 	WaySlot->SetAlignment(FVector2D(0.5f));
 	WaySlot->SetZOrder(FullMapPeopleLayer);
-	AirfieldMark = BuildAirfieldMark();
-	AirfieldMark->SetVisibility(ESlateVisibility::Collapsed);
-	UCanvasPanelSlot* AirfieldSlot = Board->AddChildToCanvas(AirfieldMark);
-	AirfieldSlot->SetAutoSize(true);
-	AirfieldSlot->SetAlignment(FVector2D(1.f));
-	AirfieldSlot->SetZOrder(FullMapOwnLayer);
-	AirfieldWay = MakeHudIcon(WidgetTree, IronveilIcons::ArrowUp, AirfieldWaySize, AccentColor);
-	AirfieldWay->SetRenderScale(MapPointerShape);
-	AirfieldWay->SetVisibility(ESlateVisibility::Collapsed);
-	UCanvasPanelSlot* AirfieldWaySlot = Board->AddChildToCanvas(AirfieldWay);
-	AirfieldWaySlot->SetAutoSize(true);
-	AirfieldWaySlot->SetAlignment(FVector2D(0.5f));
-	AirfieldWaySlot->SetZOrder(FullMapOwnLayer);
 
 	UCanvasPanel* Safe = AddSafeCanvas(WidgetTree, Root);
 	SafeCanvas = Safe;
@@ -1235,11 +1236,14 @@ void UFullMapWidget::BuildLayout()
 	// An empty plate: each teammate's own carries their number and colour.
 	TeamLegend = AddLegend(MakeNumberBadge(WidgetTree, 22.f).Root, LOCTEXT("LegendTeam", "Teammates"))->GetParent();
 	TeamLegend->SetVisibility(ESlateVisibility::Collapsed);
-	FlightLegend = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Aircraft, 26.f, TextColor), LOCTEXT("LegendFlight", "Jump while the plane is on the bright line"))->GetParent();
+	FlightLegendText = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Aircraft, 26.f, TextColor), FText::GetEmpty());
+	FlightLegend = FlightLegendText->GetParent();
 	FlightLegend->SetVisibility(ESlateVisibility::Collapsed);
 	WayLegend = AddLegend(MakeIcon(WidgetTree, IronveilIcons::WayTo, 24.f, TextColor), LOCTEXT("LegendWay", "Jump along the bright line"))->GetParent();
 	WayLegend->SetVisibility(ESlateVisibility::Collapsed);
-	LandingLegend = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Landing, 22.f, AccentColor), LOCTEXT("LegendLanding", "Where you will land"))->GetParent();
+	LandingLegendMark = MakeIcon(WidgetTree, IronveilIcons::Landing, 22.f, AccentColor);
+	LandingLegendText = AddLegend(LandingLegendMark, FText::GetEmpty());
+	LandingLegend = LandingLegendText->GetParent();
 	LandingLegend->SetVisibility(ESlateVisibility::Collapsed);
 	MarkerText = AddLegend(MakeIcon(WidgetTree, IronveilIcons::Pin, 26.f, MarkerColor), FText::GetEmpty());
 	// A square of the map's grid: the number beside it is one square's side.
@@ -1253,66 +1257,56 @@ void UFullMapWidget::BuildLayout()
 	ScaleText = AddLegend(GridMark, FText::GetEmpty());
 	LegendPanel = AddPanel(LegendEntries, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(MapPanelInset.X, -MapPanelInset.Y));
 
-	// At the right, under the thumb: close, the zoom and the marker.
-	CloseButton = MakeButton(WidgetTree, LOCTEXT("Close", "Close"), EButtonStyle::Secondary, IronveilIcons::Close, 120.f);
+	// At the right: close and the zoom in one column from the top, and the marker at the foot. Between them stand the drop's own
+	// two buttons, whose places are the thumb's. Pressed in the fall too, where a miss costs height.
+	CloseButton = MakeButton(WidgetTree, LOCTEXT("Close", "Close"), EButtonStyle::Secondary, IronveilIcons::Close, 120.f, ColumnButtonReach);
 	CloseButton->OnClicked.AddDynamic(this, &ThisClass::HandleCloseClicked);
-	SetButtonGround(CloseButton, MapButtonGround);
-	AddToCanvas(Safe, CloseButton, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-36.f, 45.f));
-	UVerticalBox* ZoomColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	ZoomInButton = MakeButton(WidgetTree, FText::AsCultureInvariant(TEXT("+")), EButtonStyle::Secondary, 0, 24.f);
-	ZoomInButton->OnClicked.AddDynamic(this, &ThisClass::HandleZoomInClicked);
-	ZoomColumn->AddChildToVerticalBox(ZoomInButton);
-	ZoomOutButton = MakeButton(WidgetTree, FText::AsCultureInvariant(TEXT("\u2212")), EButtonStyle::Secondary, 0, 24.f);
-	ZoomOutButton->OnClicked.AddDynamic(this, &ThisClass::HandleZoomOutClicked);
-	ZoomColumn->AddChildToVerticalBox(ZoomOutButton)->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
-	for (UButton* ZoomButton : { ZoomInButton.Get(), ZoomOutButton.Get() })
+	const auto MakeZoomButton = [this](const TCHAR* Sign)
 	{
-		SetButtonGround(ZoomButton, MapButtonGround);
-		SetButtonLabelSize(ZoomButton, MapZoomSignSize);
-	}
-	AddToCanvas(Safe, ZoomColumn, FAnchors(1.f, 0.5f), FVector2D(1.f, 0.5f), FVector2D(-36.f, 0.f));
-	RemoveMarkerButton = MakeButton(WidgetTree, LOCTEXT("RemoveMarker", "Remove marker"), EButtonStyle::Secondary, IronveilIcons::Pin, 120.f);
+		// As much room for a finger at its sides as over and under it.
+		UButton* Button = MakeButton(WidgetTree, FText::AsCultureInvariant(Sign), EButtonStyle::Secondary, 0, MapZoomSignWidth, ColumnButtonReach, ColumnButtonReach);
+		SetButtonLabelSize(Button, MapZoomSignSize);
+		return Button;
+	};
+	ZoomInButton = MakeZoomButton(TEXT("+"));
+	ZoomInButton->OnClicked.AddDynamic(this, &ThisClass::HandleZoomInClicked);
+	ZoomOutButton = MakeZoomButton(TEXT("\u2212"));
+	ZoomOutButton->OnClicked.AddDynamic(this, &ThisClass::HandleZoomOutClicked);
+	RemoveMarkerButton = MakeButton(WidgetTree, LOCTEXT("RemoveMarker", "Remove marker"), EButtonStyle::Secondary, IronveilIcons::Pin, 120.f, ColumnButtonReach);
 	RemoveMarkerButton->OnClicked.AddDynamic(this, &ThisClass::HandleRemoveMarkerClicked);
-	SetButtonGround(RemoveMarkerButton, MapButtonGround);
-	AddToCanvas(Safe, RemoveMarkerButton, FAnchors(1.f, 1.f), FVector2D(1.f), FVector2D(-36.f, -45.f));
+	for (UButton* Button : { CloseButton.Get(), ZoomInButton.Get(), ZoomOutButton.Get(), RemoveMarkerButton.Get() })
+	{
+		SetButtonHeight(Button, ColumnButtonHeight);
+		SetButtonGround(Button, MapButtonGround);
+	}
+	UVerticalBox* TopColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	for (UButton* Button : { CloseButton.Get(), ZoomInButton.Get(), ZoomOutButton.Get() })
+	{
+		// The faces keep one edge.
+		UVerticalBoxSlot* ButtonSlot = TopColumn->AddChildToVerticalBox(Button);
+		ButtonSlot->SetHorizontalAlignment(HAlign_Right);
+		ButtonSlot->SetPadding(FMargin(0.f, 0.f, Button == CloseButton ? 0.f : -ColumnButtonReach, 0.f));
+	}
+	AddToCanvas(Safe, TopColumn, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-MapPanelInset.X, MapPanelInset.Y - ColumnButtonReach));
+	AddToCanvas(Safe, RemoveMarkerButton, FAnchors(1.f, 1.f), FVector2D(1.f), FVector2D(-MapPanelInset.X, ColumnButtonReach - MapPanelInset.Y));
 	RemoveMarkerButton->SetVisibility(ESlateVisibility::Collapsed);
 }
 
-UWidget* UFullMapWidget::BuildAirfieldMark()
+void UFullMapWidget::AddLandmark(int32 Glyph, const FVector2D& Location)
 {
 	using namespace IronveilUIStyle;
 
-	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	const auto AddUnder = [Column](UWidget* Part, float Gap)
-	{
-		UVerticalBoxSlot* PartSlot = Column->AddChildToVerticalBox(Part);
-		PartSlot->SetHorizontalAlignment(HAlign_Right);
-		PartSlot->SetPadding(FMargin(0.f, Gap, 0.f, 0.f));
-	};
-	AirfieldName = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
-	AirfieldName->SetJustification(ETextJustify::Right);
-	AddUnder(AirfieldName, 0.f);
-	AirfieldDistance = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
-	AddUnder(AirfieldDistance, -2.f);
-	AddUnder(MakeHudText(WidgetTree, LOCTEXT("YouAreHere", "You are here"), ETextStyle::Caption, AccentColor), -2.f);
-	// The teammates' plate, larger and in the player's own colour, with the plane in the number's place.
-	const FNumberBadge Sign = MakeNumberBadge(WidgetTree, AirfieldBadgeSize);
-	Sign.Plate->SetColorAndOpacity(AccentColor);
-	Sign.Number->SetFont(UIronveilUIResources::GetFont(EIronveilFont::Icon, AirfieldSignSize));
-	Sign.Number->SetText(UIronveilUIResources::GetIconText(IronveilIcons::Aircraft));
-	AddUnder(Sign.Root, 6.f);
-	return Column;
-}
-
-void UFullMapWidget::SetAirfield(const FText& Name, const FVector2D& Location)
-{
-	AirfieldLocation = Location;
-	AirfieldLine = FText::Format(LOCTEXT("WhereAirfield", "You are at {0}"), Name);
-	AirfieldName->SetText(Name);
-	FNumberFormattingOptions OneDecimal;
-	OneDecimal.SetMinimumFractionalDigits(1).SetMaximumFractionalDigits(1);
-	const double Metres = FVector2D::Distance(Location, WorldMin + FVector2D(WorldSize * 0.5)) / 100.0;
-	AirfieldDistance->SetText(FText::Format(LOCTEXT("AirfieldAway", "{0} km away"), FText::AsNumber(Metres / 1000.0, &OneDecimal)));
+	// The teammates' plate with a glyph in the number's place.
+	const FNumberBadge Sign = MakeNumberBadge(WidgetTree, LandmarkBadgeSize);
+	Sign.Plate->SetColorAndOpacity(TextColor);
+	Sign.Number->SetFont(UIronveilUIResources::GetFont(EIronveilFont::Icon, LandmarkSignSize));
+	Sign.Number->SetText(UIronveilUIResources::GetIconText(Glyph));
+	UCanvasPanelSlot* SignSlot = Board->AddChildToCanvas(Sign.Root);
+	SignSlot->SetAutoSize(true);
+	SignSlot->SetAlignment(FVector2D(0.5f));
+	SignSlot->SetZOrder(FullMapNameLayer);
+	Names.Add({ SignSlot, ToUV(Location), FVector2D(0.0, -LandmarkRise) });
+	LayOut();
 }
 
 void UFullMapWidget::SetMap(const AIronveilMapInfo* Info)
@@ -1338,19 +1332,17 @@ void UFullMapWidget::SetMap(const AIronveilMapInfo* Info)
 	TitleText->SetText(Info->MapName);
 	ScaleText->SetText(FText::Format(LOCTEXT("GridScale", "One square is {0} m"), FMath::RoundToInt(WorldSize / GridCells / 100.f)));
 	// Place names: the big places first, then the small ones, each kept inside the frame and clear of every name
-	// already placed. Unplaced, names ran into each other and off the edge. A map of one place carries its name as the
-	// title: a label would only cover its buildings.
-	if (Info->Places.Num() > 1)
+	// already placed. Unplaced, names ran into each other and off the edge. A map of one big place carries its name as
+	// the title: a label would only cover its buildings.
+	const bool bOneBigPlace = Info->Places.FilterByPredicate([](const FIronveilMapPlace& Place) { return Place.bMajor; }).Num() == 1;
+	TArray<FBox2D> Taken;
+	for (const bool bMajorPass : { true, false })
 	{
-		TArray<FBox2D> Taken;
-		for (const bool bMajorPass : { true, false })
+		for (const FIronveilMapPlace& Place : Info->Places)
 		{
-			for (const FIronveilMapPlace& Place : Info->Places)
+			if (Place.bMajor == bMajorPass && !(bMajorPass && bOneBigPlace))
 			{
-				if (Place.bMajor == bMajorPass)
-				{
-					AddPlaceLabel(Place, Taken);
-				}
+				AddPlaceLabel(Place, Taken);
 			}
 		}
 	}
@@ -1437,8 +1429,6 @@ void UFullMapWidget::LayOut()
 			PlacedSlot->SetPosition(Position);
 		}
 	};
-	// Zoomed in, the grid's letters and numbers wait at the screen's edge for their column and row, clear of the title's line.
-	const double LettersFrom = Panels == EPanels::Lines ? FullMapMargin : 0.0;
 	Put(MapImage, Low, FVector2D(Units));
 	Put(WideImage, ToBoard(FVector2D(0.5 - WideScale * 0.5)), FVector2D(Units * WideScale));
 	const double Cell = Units / GridCells;
@@ -1452,9 +1442,10 @@ void UFullMapWidget::LayOut()
 	Put(FrameLines[1], FVector2D(Low.X, Low.Y - Line), FVector2D(Units, Line));
 	Put(FrameLines[2], FVector2D(High.X, Low.Y - Line), FVector2D(Line, Units + 2.0 * Line));
 	Put(FrameLines[3], FVector2D(Low.X, High.Y), FVector2D(Units, Line));
+	// Zoomed in, the grid's letters and numbers wait at the screen's edge for their column and row.
 	for (int32 Index = 0; Index < GridCells; ++Index)
 	{
-		Move(ColumnLetters[Index], FVector2D(Low.X + (Index + 0.5) * Cell, FMath::Max(Low.Y, LettersFrom) + GridPlateInset));
+		Move(ColumnLetters[Index], FVector2D(Low.X + (Index + 0.5) * Cell, FMath::Max(Low.Y, 0.0) + GridPlateInset));
 		Move(RowNumbers[Index], FVector2D(FMath::Max(Low.X, 0.0) + GridPlateInset, Low.Y + (Index + 0.5) * Cell));
 	}
 	for (const FPinned& Name : Names)
@@ -1537,10 +1528,6 @@ void UFullMapWidget::PlacePeople()
 	{
 		PlaceWayMark(OnBoard);
 	}
-	if (Shown.bOnAirfield)
-	{
-		PlaceAirfield();
-	}
 }
 
 void UFullMapWidget::PlaceWayMark(const FBox2D& OnBoard)
@@ -1548,11 +1535,10 @@ void UFullMapWidget::PlaceWayMark(const FBox2D& OnBoard)
 	const FVector2D Opens = ToBoard(ToUV(Shown.Flight->DoorOpens));
 	const FVector2D Way = ToBoard(ToUV(Shown.Flight->DoorCloses)) - Opens;
 	FVector2D Spot = KeepOnLine(Opens, Way, OnBoard);
-	// A line that begins under one of the panels or buttons would lose its direction. Those at the right stand close together,
-	// and the way out of one may lead under the next.
+	// A line that begins under one of the panels or buttons would lose its direction. Those at the upper right are one column.
 	const FGeometry& Ground = Board->GetCachedGeometry();
 	const FVector2D Clear(FullMapWaySize);
-	const UWidget* const Covers[] = { RemoveMarkerButton, ZoomInButton->GetParent(), CloseButton, LegendPanel, TitlePanel };
+	const UWidget* const Covers[] = { RemoveMarkerButton, CloseButton->GetParent(), LegendPanel, TitlePanel };
 	for (const UWidget* Cover : Covers)
 	{
 		if (Cover->IsVisible())
@@ -1567,82 +1553,6 @@ void UFullMapWidget::PlaceWayMark(const FBox2D& OnBoard)
 	WayMark->SetRenderTransformAngle(Shown.Flight->Heading);
 }
 
-void UFullMapWidget::PlaceAirfield()
-{
-	const FVector2D Middle = ToBoard(FVector2D(0.5));
-	const FVector2D Way = (ToBoard(ToUV(AirfieldLocation)) - Middle).GetSafeNormal();
-	const double Whole = GetMapUnits() / Zoom;
-	const auto BeyondEdge = [&Way](double Side) { return Way * (Side * 0.5 / FMath::Max(Way.GetAbsMax(), UE_DOUBLE_SMALL_NUMBER) + AirfieldBeyond); };
-	const FVector2D Half(AirfieldBadgeSize * 0.5);
-	// The sign is the lower right corner of what stands there. A name too long for the room at its left goes on two
-	// lines, and what is still too wide moves in: as much at every zoom, so that it does not slide along the map's edge.
-	const FVector2D SafeLow = Board->GetCachedGeometry().AbsoluteToLocal(SafeCanvas->GetCachedGeometry().GetAbsolutePosition());
-	const double Room = FMath::Max(BoardSize.X * 0.5 + BeyondEdge(Whole).X + Half.X - SafeLow.X - MapPanelInset.X, 1.0);
-	AirfieldName->SetWrapTextAt(static_cast<float>(Room));
-	const FVector2D In(FMath::Max(AirfieldMark->GetDesiredSize().X - Room, 0.0), 0.0);
-	// Zoomed in, it goes off the screen with the map's edge: kept on it, it would say "You are here" in the middle of a field.
-	const FVector2D Sign = Middle + BeyondEdge(GetMapUnits()) + In;
-	CastChecked<UCanvasPanelSlot>(AirfieldMark->Slot)->SetPosition(Sign + Half);
-	CastChecked<UCanvasPanelSlot>(AirfieldWay->Slot)->SetPosition(Sign + Way * (AirfieldBadgeSize * 0.5 + AirfieldWayGap));
-	AirfieldWay->SetRenderTransformAngle(FMath::RadiansToDegrees(FMath::Atan2(Way.X, -Way.Y)));
-}
-
-void UFullMapWidget::PlacePanels(bool bOnAirfield)
-{
-	using namespace IronveilUIStyle;
-
-	const bool bNarrow = BoardSize.X > 0.0 && (BoardSize.X - BoardSize.Y) * 0.5 + FullMapMargin < MapPanelRoom;
-	const EPanels Wanted = !bOnAirfield ? EPanels::Corners : bNarrow ? EPanels::Lines : EPanels::AirfieldCorners;
-	if (Panels == Wanted)
-	{
-		return;
-	}
-	Panels = Wanted;
-	const bool bLines = Panels == EPanels::Lines;
-	const auto Stand = [bLines](UBorder* Panel, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
-	{
-		UCanvasPanelSlot* PanelSlot = CastChecked<UCanvasPanelSlot>(Panel->Slot);
-		PanelSlot->SetAnchors(Anchors);
-		PanelSlot->SetAlignment(Alignment);
-		PanelSlot->SetPosition(Position);
-		Panel->SetPadding(bLines ? MapLinePadding : MapPanelPadding);
-	};
-	switch (Panels)
-	{
-	case EPanels::Corners:
-		Stand(TitlePanel, FAnchors(0.f, 0.f), FVector2D(0.0, 0.0), MapPanelInset);
-		Stand(LegendPanel, FAnchors(0.f, 1.f), FVector2D(0.0, 1.0), FVector2D(MapPanelInset.X, -MapPanelInset.Y));
-		break;
-	case EPanels::AirfieldCorners:
-		// The legend keeps the place of the marker's button free under it, so that it does not jump when a marker is set.
-		Stand(TitlePanel, FAnchors(0.f, 0.f), FVector2D(0.0, 0.0), MapPanelInset);
-		Stand(LegendPanel, FAnchors(1.f, 1.f), FVector2D(1.0, 1.0), FVector2D(-MapPanelInset.X, -MapPanelInset.Y - ButtonMinHeight - MapPanelGap));
-		break;
-	case EPanels::Lines:
-	{
-		// From the map's left edge on: in the middle they would shift with every second of the clock among their words.
-		const double FromMiddle = FullMapMargin - BoardSize.Y * 0.5;
-		Stand(TitlePanel, FAnchors(0.5f, 0.f), FVector2D(0.0, 0.0), FVector2D(FromMiddle, MapLineInset));
-		Stand(LegendPanel, FAnchors(0.5f, 1.f), FVector2D(0.0, 1.0), FVector2D(FromMiddle, -MapLineInset));
-		break;
-	}
-	}
-	for (UStackBox* Entries : { TitleEntries.Get(), LegendEntries.Get() })
-	{
-		Entries->SetOrientation(bLines ? Orient_Horizontal : Orient_Vertical);
-		for (int32 Index = 0; Index < Entries->GetChildrenCount(); ++Index)
-		{
-			const FMargin Stacked = Entries == TitleEntries ? FMargin(0.f, MapTitleGaps[Index], 0.f, 0.f) : MapLegendGap;
-			CastChecked<UStackBoxSlot>(Entries->GetChildAt(Index)->Slot)->SetPadding(bLines ? MapLineGap : Stacked);
-		}
-	}
-	TitleText->SetFont(GetFont(bLines ? ETextStyle::Heading : ETextStyle::Title));
-	DropText->SetFont(bLines ? GetFont(ETextStyle::Heading) : GetMapDropFont());
-	SetButtonLabel(RemoveMarkerButton, bLines ? LOCTEXT("RemoveMarkerShort", "Remove") : LOCTEXT("RemoveMarker", "Remove marker"));
-	// The grid's letters make room for the line over the map.
-	LayOut();
-}
-
 void UFullMapWidget::Refresh(const FMapView& View)
 {
 	if (!PlayerArrow)
@@ -1650,18 +1560,20 @@ void UFullMapWidget::Refresh(const FMapView& View)
 		return;
 	}
 	Shown = View;
-	// In the plane its mark stands for the player, and on the airfield that one's.
-	const bool bArrow = View.bHasPlayer && !View.bOnAirfield && !(View.Flight.IsSet() && View.Flight->bAboard);
+	// In the plane its mark stands for the player.
+	const bool bArrow = View.bHasPlayer && !(View.Flight.IsSet() && View.Flight->bAboard);
 	PlayerArrow->SetVisibility(bArrow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	YouLegend->SetVisibility(bArrow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	FlightLegend->SetVisibility(View.Flight.IsSet() && View.Flight->bPlaneThere ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	// Its words stay short: on a 16:9 screen the panel ends where the map begins.
+	const bool bMayJump = View.Flight.IsSet() && View.Flight->bAboard;
+	IronveilUIStyle::SetTextIfNew(FlightLegendText, bMayJump ? LOCTEXT("LegendFlight", "Jump on the bright line") : LOCTEXT("LegendPlane", "The plane"));
 	const bool bAhead = View.Flight.IsSet() && View.Flight->bAhead;
 	WayMark->SetVisibility(bAhead ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	WayLegend->SetVisibility(bAhead ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	const ESlateVisibility AirfieldSeen = View.bOnAirfield ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
-	AirfieldMark->SetVisibility(AirfieldSeen);
-	AirfieldWay->SetVisibility(AirfieldSeen);
-	ShowLanding(View, LandingRing);
+	ShowLanding(View, LandingRing, IronveilUIStyle::AccentColor);
+	ShowLanding(View, LandingLegendMark, IronveilUIStyle::AccentColor);
+	IronveilUIStyle::SetTextIfNew(LandingLegendText, View.bLandingAtBorder ? LOCTEXT("LegendLandingEdge", "You will land at the map's edge") : LOCTEXT("LegendLanding", "Where you will land"));
 	LandingLegend->SetVisibility(View.Landing.IsSet() ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	PlayerArrow->SetRenderTransformAngle(View.PlayerYaw);
 	for (int32 Index = 0; Index < TeammateBadges.Num(); ++Index)
@@ -1683,15 +1595,13 @@ void UFullMapWidget::Refresh(const FMapView& View)
 	const bool bMarked = View.Marker.IsSet();
 	MarkerPin->SetVisibility(bMarked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	RemoveMarkerButton->SetVisibility(bMarked ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	PlacePanels(View.bOnAirfield);
-	// From the airfield it is a jump away, not a walk: only where it stands counts.
+	// Before the flight it is a jump away, not a walk: only where it stands counts.
 	IronveilUIStyle::SetTextIfNew(MarkerText, !bMarked ? LOCTEXT("MarkerHint", "Tap to set your marker")
-		: View.bOnAirfield ? FText::Format(LOCTEXT("MarkerGrid", "Marker {0}"), GridName(ToUV(View.Marker.GetValue())))
+		: View.bBeforeFlight ? FText::Format(LOCTEXT("MarkerGrid", "Marker {0}"), GridName(ToUV(View.Marker.GetValue())))
 		: FText::Format(LOCTEXT("MarkerWhere", "Marker {0}, {1} m {2}"), GridName(ToUV(View.Marker.GetValue())), View.GetMarkerMetres(), CompassWords(View.GetMarkerBearing())));
 
 	const FText Grid = GridName(ToUV(FVector2D(View.PlayerLocation)));
-	IronveilUIStyle::SetTextIfNew(WhereText, View.bOnAirfield ? AirfieldLine
-		: View.PlaceName.IsEmpty() ? FText::Format(LOCTEXT("WhereGrid", "Grid {0}"), Grid)
+	IronveilUIStyle::SetTextIfNew(WhereText, View.PlaceName.IsEmpty() ? FText::Format(LOCTEXT("WhereGrid", "Grid {0}"), Grid)
 		: FText::Format(LOCTEXT("WherePlace", "{0}, grid {1}"), View.PlaceName, Grid));
 	PlacePeople();
 }
@@ -1732,7 +1642,8 @@ void UFullMapWidget::ShowDrop(const FIronveilHUDViewData& Data, bool bTouch)
 		}
 		else if (Button)
 		{
-			Button->SetShown(false);
+			// At once: the map may have closed with it still up, and would open again with a dead button fading out.
+			Button->SetShown(false, /*bAtOnce*/ true);
 		}
 	};
 	// Down is held, which the map cannot be left open for; a press that jumps or opens closes it.

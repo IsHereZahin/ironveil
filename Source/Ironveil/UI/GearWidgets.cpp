@@ -51,7 +51,7 @@ namespace IronveilGearWidgetsDetail
 
 	/**
 	 * The colour a magazine reads in: amber in its last quarter; empty, the accent of the reload button that asks to be
-	 * pressed, or its amber while something else asks louder (bQuiet); red only with nothing left to load, when no press helps any more.
+	 * pressed, or amber while no button asks (bQuiet); red only with nothing left to load, when no press helps any more.
 	 */
 	FLinearColor AmmoColor(const FIronveilWeaponSlotView& View, int32 MagazineSize, const FLinearColor& Normal, bool bQuiet)
 	{

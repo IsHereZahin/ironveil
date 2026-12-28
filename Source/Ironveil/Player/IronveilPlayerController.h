@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Combat/AimFollow.h"
 #include "Combat/CombatFeedback.h"
 #include "GameFramework/PlayerController.h"
 #include "Input/IronveilStickProcessor.h"
@@ -229,6 +230,8 @@ private:
 	bool HandleLookTouch(const FTouchId TouchId, ETouchType::Type Type, const FVector2D& TouchLocation);
 	/** Turns the view for a drag of DeltaPixels on screen (drag-to-look and drag-to-aim). */
 	void ApplyTouchLook(float DeltaTime);
+	/** Turns the view after the enemy a thumb is firing at, this frame's part of it. */
+	void FollowAim(float DeltaTime);
 	/** Turns the view back after a throw was called off, this frame's part of it. What the player turns meanwhile adds to it. */
 	void ReturnThrowView(float DeltaTime);
 	/** Moves the character by the touch stick for this frame (PlayerTick, before the pawn's movement ticks). */
@@ -298,6 +301,8 @@ private:
 	FVector2D PendingTouchLook = FVector2D::ZeroVector;
 	/** The drag's speed in screen heights a second, evened out over a few frames: only the gain reads it, never the view itself. */
 	float TouchLookSpeed = 0.f;
+
+	FIronveilAimFollow AimFollow;
 
 	/** Where the view goes back to when the throw being aimed is called off, what of that way is left, and for how long. */
 	FRotator ThrowView = FRotator::ZeroRotator;

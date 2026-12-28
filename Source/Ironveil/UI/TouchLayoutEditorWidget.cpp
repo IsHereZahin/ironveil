@@ -7,6 +7,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Overlay.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
@@ -23,14 +24,15 @@ namespace IronveilLayoutEditorDetail
 	/** Over the HUD, the menus and every dialog. */
 	constexpr int32 LayerOrder = 500;
 	constexpr int32 SpotCount = static_cast<int32>(EIronveilTouchSpot::Count);
-	/** The title and buttons stay above the controls, so one dragged under them can never bury Done. */
+	/** The title and buttons stay above the controls on a plate of their own, so one dragged under them can never bury Done or run into the words. */
 	constexpr int32 WordsLayer = 10;
+	constexpr float WordsPlateOpacity = 0.92f;
+	const FMargin WordsPlatePadding(32.f, 18.f, 32.f, 28.f);
+	/** Down the screen, of its height: over all of the thumbs' controls at their largest. */
+	constexpr float WordsAnchor = 0.3f;
 	/** Two controls may touch; further in than this and a finger hits the wrong one. */
 	constexpr float OverlapSlack = 6.f;
 	constexpr float ActionWidth = 170.f;
-	/** Between a control's edge and its name, and the height a name needs. */
-	constexpr float NameGap = 8.f;
-	constexpr float NameRoom = 44.f;
 	/** What goes with another control, against those that can be moved. */
 	constexpr float FollowerOpacity = 0.4f;
 
@@ -95,27 +97,29 @@ void UTouchLayoutEditorWidget::BuildLayout()
 	{
 		AddControl(static_cast<EIronveilTouchSpot>(Index));
 	}
-	ChosenName = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, AccentColor);
-	ChosenName->SetVisibility(ESlateVisibility::Collapsed);
-	AddToCanvas(Area, ChosenName, FAnchors(0.5f), FVector2D(0.5f, 1.f), FVector2D::ZeroVector)->SetZOrder(WordsLayer - 1);
 
 	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	const auto AddLine = [Words](UWidget* Child, float TopPadding)
+	const auto AddLine = [Words](UWidget* Child, float TopPadding, float BottomPadding = 0.f)
 	{
 		UVerticalBoxSlot* LineSlot = Words->AddChildToVerticalBox(Child);
 		LineSlot->SetHorizontalAlignment(HAlign_Center);
-		LineSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, 0.f));
+		LineSlot->SetPadding(FMargin(0.f, TopPadding, 0.f, BottomPadding));
 	};
 	AddLine(MakeText(WidgetTree, LOCTEXT("LayoutTitle", "Button Layout"), ETextStyle::Title), 0.f);
 	HintText = MakeText(WidgetTree, FText::GetEmpty(), ETextStyle::Label, MutedTextColor);
+	HintText->SetJustification(ETextJustify::Center);
 	AddLine(HintText, 6.f);
 	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	ResetButton = MakeButton(WidgetTree, LOCTEXT("LayoutReset", "Reset"), EButtonStyle::Secondary, 0, ActionWidth);
-	Actions->AddChildToHorizontalBox(ResetButton)->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
-	DoneButton = MakeButton(WidgetTree, LOCTEXT("LayoutDone", "Done"), EButtonStyle::Primary, 0, ActionWidth);
+	ResetButton = MakeButton(WidgetTree, LOCTEXT("LayoutReset", "Reset"), EButtonStyle::Secondary, 0, ActionWidth, StackedButtonReach);
+	Actions->AddChildToHorizontalBox(ResetButton)->SetPadding(FMargin(0.f, 0.f, StackedButtonGap, 0.f));
+	DoneButton = MakeButton(WidgetTree, LOCTEXT("LayoutDone", "Done"), EButtonStyle::Primary, 0, ActionWidth, StackedButtonReach);
 	Actions->AddChildToHorizontalBox(DoneButton);
-	AddLine(Actions, 26.f);
-	AddToCanvas(Area, Words, FAnchors(0.5f, 0.36f), FVector2D(0.5f), FVector2D::ZeroVector)->SetZOrder(WordsLayer);
+	SetButtonHeight(ResetButton, StackedButtonHeight);
+	SetButtonHeight(DoneButton, StackedButtonHeight);
+	// What a finger has of the two reaches over the words above them, and down to the plate's edge.
+	AddLine(Actions, 22.f - StackedButtonReach, -StackedButtonReach);
+	UWidget* Plate = MakeStrip(WidgetTree, Words, WordsPlatePadding, WordsPlateOpacity);
+	AddToCanvas(Area, Plate, FAnchors(0.5f, WordsAnchor), FVector2D(0.5f), FVector2D::ZeroVector)->SetZOrder(WordsLayer);
 }
 
 void UTouchLayoutEditorWidget::AddControl(EIronveilTouchSpot Spot)
@@ -146,6 +150,7 @@ void UTouchLayoutEditorWidget::AddControl(EIronveilTouchSpot Spot)
 		}
 	};
 	IronveilUIStyle::AddToCanvas(Area, Control, FAnchors(Info.Anchor.X, Info.Anchor.Y), FVector2D(0.5f), FVector2D::ZeroVector);
+	Control->SetCaption(IronveilTouchControls::GetSpotName(Spot));
 	Controls.Add(Control);
 }
 
@@ -177,44 +182,79 @@ void UTouchLayoutEditorWidget::ShowSpots()
 	IronveilTouchControls::PlaceNextThrow(*NextThrow, Places, Places.GetAnchor(EIronveilTouchSpot::Grenade));
 	if (UCanvasPanelSlot* WeaponsSlot = Cast<UCanvasPanelSlot>(Weapons->Slot))
 	{
-		WeaponsSlot->SetPosition(FVector2D(IronveilTouchControls::GetWeaponBarLeft(Places, /*bOneCard*/ false), WeaponsSlot->GetPosition().Y));
+		WeaponsSlot->SetPosition(FVector2D(IronveilTouchControls::GetWeaponBarLeft(Places), WeaponsSlot->GetPosition().Y));
 	}
 	Controls[static_cast<int32>(EIronveilTouchSpot::Zoom)]->SetShown(!DoesPickUpCarryZoom(), /*bAtOnce*/ true);
-	PlaceName();
+	Controls[static_cast<int32>(EIronveilTouchSpot::PickUp)]->SetCaption(DoesPickUpCarryZoom()
+		? LOCTEXT("LayoutPickUpAndZoom", "Take, open, zoom") : IronveilTouchControls::GetSpotName(EIronveilTouchSpot::PickUp));
+	NameBoxes.Reset();
+	NameBoxes.SetNum(Controls.Num());
+	for (int32 Index = 0; Index < Controls.Num(); ++Index)
+	{
+		PlaceName(static_cast<EIronveilTouchSpot>(Index));
+	}
 	ShowOverlaps();
 }
 
 void UTouchLayoutEditorWidget::Choose(EIronveilTouchSpot Spot)
 {
-	Chosen = Spot;
 	for (int32 Index = 0; Index < Controls.Num(); ++Index)
 	{
 		Controls[Index]->SetToggled(Index == static_cast<int32>(Spot));
 	}
-	const bool bNamed = Spot != EIronveilTouchSpot::Count;
-	IronveilUIStyle::SetTextIfNew(ChosenName, Spot == EIronveilTouchSpot::PickUp && DoesPickUpCarryZoom()
-		? LOCTEXT("LayoutPickUpAndZoom", "Pick up, zoom") : IronveilTouchControls::GetSpotName(Spot));
-	ChosenName->SetVisibility(bNamed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	PlaceName();
 }
 
-void UTouchLayoutEditorWidget::PlaceName()
+FBox2D UTouchLayoutEditorWidget::GetNameBox(int32 Index, UTouchButtonWidget::ECaptionPlace Place) const
 {
-	using namespace IronveilLayoutEditorDetail;
+	return Controls[Index]->GetCaptionBox(Place).ShiftBy(ShownAnchors[Index] * LaidOutSize);
+}
 
-	UCanvasPanelSlot* NameSlot = Cast<UCanvasPanelSlot>(ChosenName->Slot);
-	const int32 Index = static_cast<int32>(Chosen);
-	if (!NameSlot || !ShownAnchors.IsValidIndex(Index))
+bool UTouchLayoutEditorWidget::IsFreeForName(int32 Index, const FBox2D& Name) const
+{
+	if (Name.Min.X < 0.0 || Name.Min.Y < 0.0 || Name.Max.X > LaidOutSize.X || Name.Max.Y > LaidOutSize.Y)
 	{
+		return false;
+	}
+	const double Size = UIronveilInterfaceSettings::Get().ControlSize;
+	for (int32 Other = 0; Other < Controls.Num(); ++Other)
+	{
+		const double Radius = 0.5 * Size * IronveilTouchControls::GetSpot(static_cast<EIronveilTouchSpot>(Other)).Diameter;
+		if (Other == Index || !Controls[Other]->IsWanted())
+		{
+			continue;
+		}
+		if (Name.ComputeSquaredDistanceToPoint(ShownAnchors[Other] * LaidOutSize) < FMath::Square(Radius) || (NameBoxes[Other].IsSet() && Name.Intersect(NameBoxes[Other].GetValue())))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void UTouchLayoutEditorWidget::PlaceName(EIronveilTouchSpot Spot)
+{
+	using EPlace = UTouchButtonWidget::ECaptionPlace;
+	const int32 Index = static_cast<int32>(Spot);
+	if (LaidOutSize.IsZero())
+	{
+		// Before the first layout nothing can be told of what is in the way.
 		return;
 	}
-	const FVector2D Anchor = ShownAnchors[Index];
-	const double Radius = 0.5 * IronveilTouchControls::GetSpot(Chosen).Diameter * UIronveilInterfaceSettings::Get().ControlSize;
-	const double AreaHeight = Area->GetCachedGeometry().GetLocalSize().Y;
-	const bool bUnder = Anchor.Y * AreaHeight < Radius + NameGap + NameRoom;
-	NameSlot->SetAnchors(FAnchors(Anchor.X, Anchor.Y));
-	NameSlot->SetAlignment(FVector2D(0.5f, bUnder ? 0.f : 1.f));
-	NameSlot->SetPosition(FVector2D(0.0, (Radius + NameGap) * (bUnder ? 1.0 : -1.0)));
+	const bool bOnLeft = ShownAnchors[Index].X < 0.5;
+	const EPlace Inward = bOnLeft ? EPlace::Right : EPlace::Left;
+	const EPlace Outward = bOnLeft ? EPlace::Left : EPlace::Right;
+	// With no place free it runs over a neighbour under its control, but never off the screen.
+	EPlace Found = GetNameBox(Index, EPlace::Below).Max.Y <= LaidOutSize.Y ? EPlace::Below : Inward;
+	for (const EPlace Place : { EPlace::Below, Outward, Inward })
+	{
+		if (IsFreeForName(Index, GetNameBox(Index, Place)))
+		{
+			Found = Place;
+			break;
+		}
+	}
+	Controls[Index]->SetCaptionPlace(Found);
+	NameBoxes[Index] = GetNameBox(Index, Found);
 }
 
 void UTouchLayoutEditorWidget::Drag(EIronveilTouchSpot Spot, const FVector2D& Delta)
@@ -241,7 +281,7 @@ void UTouchLayoutEditorWidget::Drag(EIronveilTouchSpot Spot, const FVector2D& De
 	{
 		IronveilTouchControls::PlaceNextThrow(*NextThrow, Places, Anchor);
 	}
-	PlaceName();
+	PlaceName(Spot);
 	ShowOverlaps();
 }
 
@@ -293,7 +333,7 @@ void UTouchLayoutEditorWidget::ShowOverlaps()
 		Controls[Index]->SetWarning(Marked[Index]);
 	}
 	IronveilUIStyle::SetTextIfNew(HintText, bAny ? LOCTEXT("LayoutOverlap", "The marked controls stand on each other.")
-		: LOCTEXT("LayoutHint", "Drag each control to where your thumbs rest. What you have not moved makes room."));
+		: LOCTEXT("LayoutHint", "Drag each control to where your thumbs rest.\nWhat you have not moved makes room."));
 	IronveilUIStyle::SetColorIfNew(HintText, bAny ? IronveilUIStyle::CriticalColor : IronveilUIStyle::MutedTextColor);
 }
 

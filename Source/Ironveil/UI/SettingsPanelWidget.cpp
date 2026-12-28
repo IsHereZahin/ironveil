@@ -28,13 +28,17 @@ namespace IronveilSettingsDetail
 {
 	constexpr float LabelWidth = 290.f;
 	constexpr float ValueWidth = 96.f;
-	constexpr float ControlWidth = 390.f;
+	/** With the value's column, four choices of a thumb's width side by side. */
+	constexpr float ControlWidth = 480.f;
 	constexpr float RowWidth = LabelWidth + ControlWidth + ValueWidth;
-	/** A row and its gap are 100 units: a thumb that takes one row never takes the next. */
-	constexpr float PanelRowHeight = 96.f;
-	constexpr float RowGap = 4.f;
+	/**
+	 * The rows meet, so that no finger falls between two. They are lower than IronveilUIStyle::MatchTouchTarget on purpose: the
+	 * longest page has seven of them, and a phone's screen leaves the page room for not even four of that height; at this one it
+	 * shows five and a half. Nothing here is pressed in a hurry, and a slip is seen at once and put right by the next tap.
+	 */
+	constexpr float PanelRowHeight = 100.f;
 	/** The longest page scrolls: the row cut through its words at the window's end shows that it goes on. */
-	constexpr float TouchPageHeight = 552.f;
+	constexpr float TouchPageHeight = 550.f;
 	constexpr int32 DesktopRowCount = 5;
 
 	constexpr float SliderStep = 0.05f;
@@ -52,9 +56,12 @@ namespace IronveilSettingsDetail
 	/** What a finger can hit round the drawn switch: wider and taller than the track. */
 	constexpr float SwitchHitWidth = 160.f;
 
-	constexpr float ChoiceHeight = IronveilUIStyle::MinTouchTarget;
+	/** A choice as drawn; a finger finds it over the whole height of its row and up to the middle of the gap to the next. */
+	constexpr float ChoiceHeight = 66.f;
 	constexpr float ChoiceGap = 8.f;
-	constexpr float TabHeight = IronveilUIStyle::MinTouchTarget;
+	/** A tab as drawn; a finger finds it this far over its words and under its line as well. */
+	constexpr float TabHeight = 66.f;
+	constexpr float TabReach = (IronveilUIStyle::MatchTouchTarget - TabHeight) * 0.5f;
 	constexpr float TabPadding = 12.f;
 	/** A drag along a slider is one save, not sixty a second. */
 	constexpr float InterfaceSaveDelay = 0.6f;
@@ -95,9 +102,9 @@ namespace IronveilSettingsDetail
 	UVerticalBox* MakePage(UWidgetTree* Tree, const TArray<UWidget*>& Rows)
 	{
 		UVerticalBox* Page = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		for (int32 Index = 0; Index < Rows.Num(); ++Index)
+		for (UWidget* Row : Rows)
 		{
-			Page->AddChildToVerticalBox(Rows[Index])->SetPadding(FMargin(0.f, Index > 0 ? RowGap : 0.f, 0.f, 0.f));
+			Page->AddChildToVerticalBox(Row);
 		}
 		return Page;
 	}
@@ -246,12 +253,14 @@ UWidget* USettingsPanelWidget::BuildChoiceRow(const FText& Label, const TArray<F
 		NameSlot->SetHorizontalAlignment(HAlign_Center);
 		NameSlot->SetVerticalAlignment(VAlign_Center);
 		Face->SetVisibility(ESlateVisibility::HitTestInvisible);
-		UButton* Button = IronveilLobbyStyle::MakeFlatButton(WidgetTree, MakeCell(WidgetTree, Face, Width, ChoiceHeight), PanelRaisedColor.CopyWithNewOpacity(0.4f), 0.08f);
+		UButton* Button = IronveilLobbyStyle::MakeFlatButton(WidgetTree, MakeCell(WidgetTree, Face, Width, ChoiceHeight), PanelRaisedColor.CopyWithNewOpacity(0.4f), 0.08f, FMargin(0.f),
+			(PanelRowHeight - ChoiceHeight) * 0.5f, ChoiceGap * 0.5f);
 		Button->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 		const int32 Value = Values[Index];
 		ClickRelays.Add(ULobbyClickRelay::Bind(this, Button, [OnPicked, Value] { OnPicked(Value); }));
 		UHorizontalBoxSlot* ButtonSlot = Line->AddChildToHorizontalBox(Button);
-		ButtonSlot->SetPadding(FMargin(Index > 0 ? ChoiceGap : 0.f, 0.f, 0.f, 0.f));
+		// The first face begins where the sliders do.
+		ButtonSlot->SetPadding(FMargin(Index > 0 ? 0.f : -ChoiceGap * 0.5f, 0.f, 0.f, 0.f));
 		ButtonSlot->SetVerticalAlignment(VAlign_Center);
 		OutChoice.Buttons.Add(Button);
 		OutChoice.Values.Add(Value);
@@ -318,15 +327,15 @@ void USettingsPanelWidget::BuildLayout()
 	Titles->AddChildToVerticalBox(NoteText)->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 	UHorizontalBoxSlot* TitlesSlot = Header->AddChildToHorizontalBox(Titles);
 	TitlesSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	CloseButton = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close);
+	CloseButton = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close, MatchTouchTarget);
 	AllButtons.Add(CloseButton);
-	// The cross lines up with the panel's edge; its hit area reaches past it.
+	// The cross lines up with the panel's edge; its hit area reaches past it, and down to where the tabs' begins.
 	UHorizontalBoxSlot* CloseSlot = Header->AddChildToHorizontalBox(CloseButton);
 	CloseSlot->SetVerticalAlignment(VAlign_Top);
-	CloseSlot->SetPadding(FMargin(0.f, -12.f, -20.f, 0.f));
+	CloseSlot->SetPadding(FMargin(0.f, -52.f, -56.f, -36.f));
 	Column->AddChildToVerticalBox(Header);
 
-	Column->AddChildToVerticalBox(BuildTabs())->SetPadding(FMargin(0.f, 14.f, 0.f, 16.f));
+	Column->AddChildToVerticalBox(BuildTabs())->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 
 	Pages = WidgetTree->ConstructWidget<UWidgetSwitcher>(UWidgetSwitcher::StaticClass());
 	Pages->AddChild(BuildControlsPage());
@@ -344,15 +353,18 @@ void USettingsPanelWidget::BuildLayout()
 	Column->AddChildToVerticalBox(PageBox);
 
 	UHorizontalBox* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	ResetButton = MakeButton(WidgetTree, LOCTEXT("Reset", "Reset"), EButtonStyle::Secondary, 0, 200.f);
-	Actions->AddChildToHorizontalBox(ResetButton)->SetPadding(FMargin(0.f, 0.f, 16.f, 0.f));
-	DoneButton = MakeButton(WidgetTree, LOCTEXT("Done", "Done"), EButtonStyle::Primary, 0, 240.f);
+	ResetButton = MakeButton(WidgetTree, LOCTEXT("Reset", "Reset"), EButtonStyle::Secondary, 0, 200.f, StackedButtonReach);
+	Actions->AddChildToHorizontalBox(ResetButton)->SetPadding(FMargin(0.f, 0.f, StackedButtonGap, 0.f));
+	DoneButton = MakeButton(WidgetTree, LOCTEXT("Done", "Done"), EButtonStyle::Primary, 0, 240.f, StackedButtonReach);
 	Actions->AddChildToHorizontalBox(DoneButton);
+	SetButtonHeight(ResetButton, StackedButtonHeight);
+	SetButtonHeight(DoneButton, StackedButtonHeight);
 	AllButtons.Add(ResetButton);
 	AllButtons.Add(DoneButton);
 	UVerticalBoxSlot* ActionsSlot = Column->AddChildToVerticalBox(Actions);
 	ActionsSlot->SetHorizontalAlignment(HAlign_Right);
-	ActionsSlot->SetPadding(FMargin(0.f, 32.f, 0.f, 0.f));
+	// What a finger has of the two reaches up to the page and down over the panel's own padding.
+	ActionsSlot->SetPadding(FMargin(0.f, 0.f, 0.f, -StackedButtonReach));
 }
 
 UWidget* USettingsPanelWidget::BuildTabs()
@@ -383,7 +395,7 @@ UWidget* USettingsPanelWidget::BuildTabs()
 		MarkSlot->SetHorizontalAlignment(HAlign_Fill);
 		MarkSlot->SetVerticalAlignment(VAlign_Bottom);
 		Face->SetVisibility(ESlateVisibility::HitTestInvisible);
-		UButton* Tab = IronveilLobbyStyle::MakeFlatButton(WidgetTree, MakeCell(WidgetTree, Face, 0.f, TabHeight), FLinearColor::Transparent, 0.f);
+		UButton* Tab = IronveilLobbyStyle::MakeFlatButton(WidgetTree, MakeCell(WidgetTree, Face, 0.f, TabHeight), FLinearColor::Transparent, 0.f, FMargin(0.f), TabReach);
 		ClickRelays.Add(ULobbyClickRelay::Bind(this, Tab, [this, Index] { ShowPage(static_cast<EPage>(Index)); }));
 		UHorizontalBoxSlot* TabSlot = Row->AddChildToHorizontalBox(Tab);
 		TabSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -419,6 +431,13 @@ UWidget* USettingsPanelWidget::BuildControlsPage()
 		Current.bSwiftTurn = !Current.bSwiftTurn;
 		ReportChange();
 	}));
+	UButton* AimFollow = nullptr;
+	TouchRows.Add(BuildSwitchRow(LOCTEXT("AimFollow", "View follows the enemy"), AimFollow, AimFollowSwitch));
+	ClickRelays.Add(ULobbyClickRelay::Bind(this, AimFollow, [this]
+	{
+		Current.bAimFollow = !Current.bAimFollow;
+		ReportChange();
+	}));
 	TouchRows.Add(MakeSliderRow(LOCTEXT("ControlSize", "Button size"), FIronveilInterfaceChoices::MinControlSize, FIronveilInterfaceChoices::MaxControlSize, SizeSlider, SizeValueText));
 	TouchRows.Add(MakeSliderRow(LOCTEXT("ControlOpacity", "Button opacity"), FIronveilInterfaceChoices::MinControlOpacity, 1.f, OpacitySlider, OpacityValueText));
 	UButton* LeftFire = nullptr;
@@ -428,8 +447,9 @@ UWidget* USettingsPanelWidget::BuildControlsPage()
 		Current.bLeftFireButton = !Current.bLeftFireButton;
 		ReportChange();
 	}));
-	UButton* Edit = MakeButton(WidgetTree, LOCTEXT("EditLayout", "Edit"), EButtonStyle::Secondary, IronveilIcons::Layout, 120.f);
+	UButton* Edit = MakeButton(WidgetTree, LOCTEXT("EditLayout", "Edit"), EButtonStyle::Secondary, IronveilIcons::Layout, 120.f, (PanelRowHeight - StackedButtonHeight) * 0.5f);
 	CentreButtonContent(Edit);
+	SetButtonHeight(Edit, StackedButtonHeight);
 	Edit->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 	AllButtons.Add(Edit);
 	ClickRelays.Add(ULobbyClickRelay::Bind(this, Edit, [this] { OpenLayoutEditor(); }));
@@ -584,7 +604,7 @@ void USettingsPanelWidget::SetSettings(const FIronveilControlSettings& Settings,
 	{
 		TouchRow->SetVisibility(bShowTouchOptions ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
-	PageBox->SetHeightOverride(bShowTouchOptions ? TouchPageHeight : DesktopRowCount * PanelRowHeight + (DesktopRowCount - 1) * RowGap);
+	PageBox->SetHeightOverride(bShowTouchOptions ? TouchPageHeight : DesktopRowCount * PanelRowHeight);
 	ShowPage(EPage::Controls);
 	ShowValues();
 }
@@ -627,6 +647,7 @@ void USettingsPanelWidget::ShowValues()
 	VolumeValueText->SetText(FText::AsPercent(Interface.Volume));
 	ShowSwitch(LeftFireSwitch, Current.bLeftFireButton);
 	ShowSwitch(SwiftTurnSwitch, Current.bSwiftTurn);
+	ShowSwitch(AimFollowSwitch, Current.bAimFollow);
 	ShowSwitch(VibrationSwitch, Interface.bVibration);
 	ShowSwitch(ReadoutSwitch, Interface.bPerformanceReadout);
 	for (int32 Index = 0; Index < LootButtons.Num(); ++Index)
@@ -743,6 +764,7 @@ void USettingsPanelWidget::HandleResetClicked()
 		Current.ScopeSensitivity = Defaults.ScopeSensitivity;
 		Current.bLeftFireButton = Defaults.bLeftFireButton;
 		Current.bSwiftTurn = Defaults.bSwiftTurn;
+		Current.bAimFollow = Defaults.bAimFollow;
 		ChangeInterface([](FIronveilInterfaceChoices& Settings)
 		{
 			const FIronveilInterfaceChoices Shipped;

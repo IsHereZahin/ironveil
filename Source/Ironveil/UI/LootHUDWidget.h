@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
-#include "Components/Button.h"
+#include "UI/ReachButton.h"
 #include "LootHUDWidget.generated.h"
 
 class AIronveilItemPickup;
@@ -70,7 +70,7 @@ DECLARE_DELEGATE_OneParam(FNearbyRowTapped, int32 /*Index*/);
 
 /** One row of the Nearby list: a button that knows which row it is. */
 UCLASS()
-class UNearbyRowButton : public UButton
+class UNearbyRowButton : public UReachButton
 {
 	GENERATED_BODY()
 
@@ -103,6 +103,9 @@ public:
 
 	/** The absolute X of the phone list's left edge while it shows (as last drawn), so the HUD can keep clear of it. */
 	TOptional<float> GetTouchListLeftEdge() const;
+
+	/** The list shows rows, but not the one that Interact takes: whoever leafed on must read elsewhere what that is. */
+	bool IsMarkedRowOutOfSight() const;
 
 	FNearbyTakeEvent OnTake;
 
@@ -176,8 +179,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> MoreButton;
 
-	/** How many the list holds now. */
+	/** How many the list holds now, and which of them Interact takes; INDEX_NONE without one. */
 	int32 ListedRows = 0;
+	int32 MarkedRow = INDEX_NONE;
 	/** What the list held last time: anything new goes back to its head, where the best is, but taking a row leaves it be. */
 	TArray<TWeakObjectPtr<AIronveilItemPickup>> ListedItems;
 	bool bListedHurt = false;

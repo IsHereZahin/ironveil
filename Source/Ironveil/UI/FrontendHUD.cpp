@@ -31,13 +31,14 @@ namespace
 
 	/**
 	 * The hero's framing: their 180 cm take FrontendHeroShare of the screen's height, feet FrontendFootRoom up from
-	 * the bottom (clear of the hint under them). The camera sits low and looks a little up, a portrait's heroic
-	 * angle: the horizon drops to the hero's hips and their upper body stands against the sky.
+	 * the bottom (clear of the hint under them). The camera sits at the hero's chest and looks a little down: from
+	 * there the wooded hills stand behind the whole head. Lower, the head was before the bright clouds, whose tone skin
+	 * has too, and its outline was lost.
 	 */
 	constexpr float FrontendHeroHeight = 180.f;
 	constexpr float FrontendHeroShare = 0.8f;
 	constexpr float FrontendFootRoom = 0.13f;
-	constexpr float FrontendCameraRise = -32.f;
+	constexpr float FrontendCameraRise = 36.f;
 	/** The camera drifts this far (cm) and turns this much (degrees) over a slow cycle, so the scene feels alive. */
 	constexpr float FrontendDrift = 5.f;
 	constexpr float FrontendSway = 0.5f;
@@ -182,17 +183,10 @@ void AFrontendHUD::UpdateBackdropCamera(float DeltaSeconds)
 	if (bLobbyScene)
 	{
 		LobbyTime += DeltaSeconds;
-		// The horizontal field of view that gives the fixed vertical one on this screen.
-		const APlayerController* PlayerController = GetOwningPlayerController();
-		int32 Width = 0;
-		int32 Height = 0;
-		if (PlayerController)
-		{
-			PlayerController->GetViewportSize(Width, Height);
-		}
-		const float Aspect = Height > 0 ? static_cast<float>(Width) / Height : 16.f / 9.f;
+		// The engine keeps the vertical angle on every screen, and takes it from the camera's own shape, not the
+		// screen's: the horizontal angle is worked out for that shape, or the hero shrinks on a wide phone.
 		const float HalfVertical = FMath::DegreesToRadians(LobbyVerticalFieldOfView * 0.5f);
-		Camera->SetFieldOfView(FMath::RadiansToDegrees(2.f * FMath::Atan(FMath::Tan(HalfVertical) * Aspect)));
+		Camera->SetFieldOfView(FMath::RadiansToDegrees(2.f * FMath::Atan(FMath::Tan(HalfVertical) * Camera->AspectRatio)));
 
 		// Far enough that the hero fills their share of the height; aimed so their feet sit just above the bottom.
 		const float VisibleHeight = FrontendHeroHeight / FrontendHeroShare;

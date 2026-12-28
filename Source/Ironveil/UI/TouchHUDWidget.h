@@ -6,6 +6,7 @@
 #include "UI/InterfaceSettings.h"
 #include "UI/IronveilHUDWidget.h"
 #include "UI/IronveilTouchRules.h"
+#include "UI/IronveilUIStyle.h"
 #include "TouchHUDWidget.generated.h"
 
 class AIronveilPlayerController;
@@ -80,7 +81,7 @@ namespace IronveilTouchControls
 	/** Puts that button beside the grenade, wherever the player has that: towards the middle of the screen, or the next way round that is free. */
 	void PlaceNextThrow(UTouchButtonWidget& Button, const FPlaces& Places, const FVector2D& GrenadeAnchor);
 	/** Where the weapon cards start, from the middle of the screen: clear of the player's own figure and of the sights, and of any button that stands beside them. */
-	float GetWeaponBarLeft(const FPlaces& Places, bool bOneCard);
+	float GetWeaponBarLeft(const FPlaces& Places);
 	/** How far up from the safe area's lower edge the health and the weapon cards reach. */
 	float GetBottomLineHeight();
 	/** What cannot be moved (minimap and system buttons, health, weapons), for the layout editor. MapPicture may be null. Gives back the weapons, which GetWeaponBarLeft places. */
@@ -136,6 +137,8 @@ protected:
 	virtual bool TurnsView() const { return false; }
 	/** The movement of a finger whose control has gone. */
 	virtual void OnLeftFingerMove(const FVector2D& ScreenDelta) {}
+	/** The control the finger on this one has turned out to mean, which takes it over with all it has done since it landed; null as long as it means this one. */
+	virtual UTouchControlWidget* FindHeir() const { return nullptr; }
 
 	virtual FReply NativeOnTouchStarted(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent) override;
 	virtual FReply NativeOnTouchMoved(const FGeometry& InGeometry, const FPointerEvent& InGestureEvent) override;
@@ -144,7 +147,8 @@ protected:
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
-	FReply TakeFinger(const FGeometry& Geometry, const FPointerEvent& Event);
+	/** LandedAt is where it came down, in Slate's absolute space: not where it is any more, when it comes from another control. */
+	FReply TakeFinger(const FPointerEvent& Event, const FGeometry& Geometry, const FVector2D& LandedAt);
 	/** The control has nothing to see and no finger to wait for. */
 	bool IsDone() const { return !bWanted && FadeShare <= 0.f && !LeftFinger.IsSet(); }
 
@@ -163,7 +167,7 @@ private:
 /**
  * A round button: an icon (or a short label) on dark glass in a fine ring, with an optional word under it and a count on its
  * rim. How it looks is the touch rules' answer for it (ShowState); a press goes out the moment the finger lands, whatever it
- * looks like, and one that would do nothing says why in a word.
+ * looks like, and one that would do nothing says why in a word. The one exception is ShareRimWith.
  */
 UCLASS()
 class IRONVEIL_API UTouchButtonWidget : public UTouchControlWidget
@@ -184,6 +188,10 @@ public:
 	/** Where that word stands; under the disc unless told otherwise. */
 	enum class ECaptionPlace : uint8 { Below, Left, Right };
 	void SetCaptionPlace(ECaptionPlace InPlace);
+	/** Where it lies there, in layout units from the button's middle. */
+	FBox2D GetCaptionBox(ECaptionPlace Place) const;
+	/** The stretch across the screen a word under the disc keeps to (from X to Y, in layout units), for one with neighbours beside it. */
+	void SetCaptionSpan(const FVector2D& Span);
 	/** Takes back at once what a press that did nothing had it say. */
 	void EndRefusal();
 	/** The caption's size in points, where the usual one is too small for what it says. */
@@ -212,6 +220,12 @@ public:
 	void SetBare();
 	/** The move stick's picture in place of a disc, for the layout editor; Setup it without an icon. */
 	void ShowAsStick();
+	/**
+	 * The room round its ring, where nothing is drawn, is where a thumb may come down for Neighbour too. A finger that lands
+	 * there is Neighbour's, from where it landed, as soon as it slides; one that lifts without sliding was a tap, and presses
+	 * then. On the ring and in it a press goes out at once, and round it as well while Neighbour would not take the finger.
+	 */
+	void ShareRimWith(UTouchControlWidget& Neighbour) { RimNeighbour = &Neighbour; }
 	/** Takes no finger for a moment: what a press does has just changed under a thumb that may already be on its way. */
 	void GuardFor(float Seconds) { GuardLeft = FMath::Max(GuardLeft, Seconds); }
 	/** Shakes and says why a press does nothing, while it does nothing: for its own press, and for one that asks the same elsewhere. */
@@ -235,14 +249,17 @@ protected:
 	virtual void OnFingerMove(const FVector2D& LocalPosition, const FVector2D& LocalSize, const FVector2D& ScreenDelta) override;
 	virtual void OnFingerUp() override;
 	virtual void OnFingerLost() override;
-	virtual bool TurnsView() const override { return static_cast<bool>(OnDragged); }
+	virtual bool TurnsView() const override { return OnDragged && !bUndecided; }
 	virtual void OnLeftFingerMove(const FVector2D& ScreenDelta) override;
+	virtual UTouchControlWidget* FindHeir() const override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	/** The ring of what runs, the ring a press or a call sends out, and the level's marks. */
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements,
 		int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 
 	void ApplyLook();
+	/** The finger still lies on it, but its press does nothing any more: it looks as it does untouched, until the next one comes down. */
+	void SetPressDone(bool bDone);
 
 private:
 	/** What a finger has rolled since it landed: it turns the view only once that is more than a tap ever does. */
@@ -252,8 +269,13 @@ private:
 		FVector2D Rolled = FVector2D::ZeroVector;
 		bool bPastTap = false;
 	};
+	/** Follows the finger, and says whether it has moved more than a tap does by now. */
+	bool RollsPastTap(FRoll& InOutRoll, const FVector2D& ScreenDelta) const;
 	void TurnView(FRoll& InOutRoll, const FVector2D& ScreenDelta) const;
+	/** Sends the press, and shows that it was one. */
+	void Press();
 
+	bool LooksHeld() const { return IsHeld() && !bPressDone; }
 	bool IsLarge() const;
 	/** The icon's or the label's size, the disc's, the count's place and the caption's, for the diameter now. */
 	void ApplySize();
@@ -261,6 +283,8 @@ private:
 	void ShowCaption();
 	/** Beside or under the disc; under it at the screen's edge as far aside as keeps all of it on the screen. */
 	void PlaceCaption();
+	/** The point of the caption that is held, as shares of its size, and where, from the button's middle. */
+	void FindCaptionSpot(ECaptionPlace Place, FVector2D& OutAlignment, FVector2D& OutPosition) const;
 	float GetCaptionShift() const;
 	/** A press does something again, or something else stands in its way: the words of the refusal follow. */
 	void KeepRefusalTrue(bool bNewReason);
@@ -299,9 +323,14 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> CountText;
 
+	/** See ShareRimWith; null for almost all. */
+	UPROPERTY(Transient)
+	TObjectPtr<UTouchControlWidget> RimNeighbour;
+
 	FIronveilTouchState Look;
 	FText OwnCaption;
 	ECaptionPlace CaptionPlace = ECaptionPlace::Below;
+	FVector2D CaptionSpan = FVector2D(0.0, TNumericLimits<double>::Max());
 	TOptional<FLinearColor> SignalColor;
 
 	/** As built, and with the player's size factor on it. */
@@ -317,6 +346,9 @@ private:
 	TCHAR ShownIcon = 0;
 	bool bBare = false;
 	bool bCallsAloud = false;
+	bool bPressDone = false;
+	/** The finger came down round the ring and has neither lifted nor slid yet: it may still be RimNeighbour's. */
+	bool bUndecided = false;
 
 	float PressScale = 1.f;
 	/** Seconds since the last press and since the call began; below 0 without one. */
@@ -485,6 +517,8 @@ public:
 	void Setup(const FVector2D& CardSize);
 	void ShowState(const FIronveilTouchState& State);
 	void SetView(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress, bool bQuiet);
+	/** Takes up at least this width, the weapon at its left end; 0 for no more than the weapon itself. */
+	void SetLeastWidth(float Width);
 
 	TFunction<void(bool /*bInHand*/)> OnTapped;
 	/** The weapon in hand's card, held long enough to mean it. */
@@ -501,6 +535,12 @@ protected:
 private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UWeaponCardWidget> Card;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class USizeBox> Place;
+	float LeastWidth = 0.f;
+	/** The card's own height: a finger finds it over and under that as well. */
+	float DrawnHeight = 0.f;
 
 	bool bInHand = false;
 	/** Seconds since a finger landed on the weapon in hand; below 0 once it has been put away, or without one. */
@@ -546,7 +586,7 @@ public:
 
 	/** One of the other healing items was picked after holding the heal button; AIronveilHUD uses it in place of any other. */
 	TFunction<void(TSubclassOf<UHealingDefinition> /*Item*/)> OnHealChosen;
-	/** Leave Match, shown while the player is out of a match still running; AIronveilHUD decides what leaving shows. */
+	/** Leave Match, tapped twice while the player is out of a match still running; AIronveilHUD decides what leaving shows. */
 	TFunction<void()> OnLeaveRequested;
 
 protected:
@@ -731,9 +771,15 @@ private:
 	UFUNCTION()
 	void HandleMapTapped();
 
-	/** Bottom left while eliminated: leaves the match being watched (OnLeaveRequested). */
+	/** Bottom left while eliminated: leaves the match being watched (OnLeaveRequested), once a second tap has confirmed it. */
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> LeaveButton;
+
+	IronveilUIStyle::FSecondTap LeaveTap;
+	/** How long it has been offered, up to the time it takes its first tap. */
+	float LeaveUpSeconds = 0.f;
+	/** Brings it up, forgets the question when it is not answered or the button goes. */
+	void UpdateLeave(float DeltaSeconds);
 
 	UFUNCTION()
 	void HandleLeaveClicked();

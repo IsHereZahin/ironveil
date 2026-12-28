@@ -23,8 +23,12 @@ namespace IronveilLobbyStyle
 	/** A flat panel in the theme's colours with a hairline edge. */
 	UBorder* MakePanel(UWidgetTree* Tree, const FLinearColor& Fill, float EdgeLightness = 0.14f);
 
-	/** A button showing Content, flat Fill with a hairline edge (none when EdgeLightness is 0), brighter when hovered. */
-	UButton* MakeFlatButton(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Fill, float EdgeLightness = 0.14f, const FMargin& Padding = FMargin(0.f));
+	/**
+	 * A button showing Content, flat Fill with a hairline edge (none when EdgeLightness is 0), brighter when hovered. A finger finds
+	 * it so far over and under its face as well as Reach says, and to either side of it as SideReach does (UReachButton).
+	 */
+	UButton* MakeFlatButton(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Fill, float EdgeLightness = 0.14f, const FMargin& Padding = FMargin(0.f),
+		float Reach = 0.f, float SideReach = 0.f);
 
 	/** A bare icon that answers with a faint wash when touched; its hit area is a button's height (IronveilUIStyle::ButtonMinHeight) on each side. */
 	UButton* MakeIconButton(UWidgetTree* Tree, TCHAR Icon, float Size = 72.f, float IconSize = 30.f);

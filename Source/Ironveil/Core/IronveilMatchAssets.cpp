@@ -1,5 +1,7 @@
 #include "Core/IronveilMatchAssets.h"
 
+#include "Algo/AnyOf.h"
+#include "Algo/Transform.h"
 #include "Animation/AnimMontage.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -14,67 +16,137 @@ namespace
 	const FName Folders[] = { TEXT("/Game/Weapons/Effects"), TEXT("/Game/Weapons/Sounds"), TEXT("/Game/Items/Models"), TEXT("/Game/Items/Sounds") };
 	/** Here only the moves that are asked for by name; the body's animation blueprint brings the rest itself. */
 	const FName MovesFolder = TEXT("/Game/Characters/Animations");
-	/** How a body falls (AIronveilCharacter). */
-	const TCHAR* const Falls[] = { TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01"), TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Back_01.MM_Death_Back_01") };
 
-#if !UE_BUILD_SHIPPING
-	/** Before this the match itself is still coming into being (seconds). */
-	constexpr double WatchedAfter = 5.0;
+	/** What lies elsewhere and is asked for by name: the players' body and its shade, how a bot thinks, and how well one is seen. */
+	const TCHAR* const MatchAlsoNeeds[] = {
+		TEXT("/Game/Characters/Rigger/SKM_Rigger.SKM_Rigger"),
+		TEXT("/Game/Characters/Animations/ABP_IronveilBody.ABP_IronveilBody_C"),
+		TEXT("/Game/Characters/Rigger/SM_ContactShade.SM_ContactShade"),
+		TEXT("/Game/AI/ST_Bot.ST_Bot"),
+		TEXT("/Game/Maps/MPC_Sight.MPC_Sight"),
+	};
+	/** The same for the opening: the parachutes' packs, the cloth of one that is let go, and the cloud on the way up. */
+	const TCHAR* const OpeningAlsoNeeds[] = {
+		TEXT("/Game/Characters/Rigger/SKM_Rigger_Pack.SKM_Rigger_Pack"),
+		TEXT("/Game/Characters/Rigger/SKM_Rigger_PackOpen.SKM_Rigger_PackOpen"),
+		TEXT("/Game/Items/Sheets/MI_DropCloth_Going.MI_DropCloth_Going"),
+		TEXT("/Game/Items/Sheets/M_DepartureCloud.M_DepartureCloud"),
+	};
+	/** What in the folders is the opening's alone is known by its name: the bunker's gate, the aircraft, the way aboard and the drop. */
+	const TCHAR* const OpeningNames[] = { TEXT("S_Gate_"), TEXT("S_Plane_"), TEXT("S_Step_"), TEXT("S_Drop_"), TEXT("SM_Drop_"), TEXT("SK_Drop_"), TEXT("AM_Board_"), TEXT("AM_Drop_") };
+
+	bool IsForOpening(const FAssetData& Asset)
+	{
+		const FString Name = Asset.AssetName.ToString();
+		return Algo::AnyOf(OpeningNames, [&Name](const TCHAR* Beginning) { return Name.StartsWith(Beginning, ESearchCase::CaseSensitive); });
+	}
+
+	TArray<FAssetData> FindInFolders()
+	{
+		IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+#if WITH_EDITOR
+		// Run from the project's own files, the registry is still going through them as the first match opens, and knows a few of these only.
+		TArray<FString> Paths = { MovesFolder.ToString() };
+		Algo::Transform(Folders, Paths, [](const FName& Folder) { return Folder.ToString(); });
+		Registry.ScanPathsSynchronous(Paths);
 #endif
+		TArray<FAssetData> Found;
+		Registry.GetAssetsByPaths(TArray<FName>(Folders, UE_ARRAY_COUNT(Folders)), Found);
+		FARFilter Moves;
+		Moves.PackagePaths.Add(MovesFolder);
+		Moves.ClassPaths.Add(UAnimMontage::StaticClass()->GetClassPathName());
+		Registry.GetAssets(Moves, Found);
+		return Found;
+	}
+}
+
+FIronveilMatchAssets::~FIronveilMatchAssets()
+{
+	SetSeen(false);
+	Release();
 }
 
 void FIronveilMatchAssets::Hold()
 {
-	if (Held)
+	if (ForMatch && ForOpening)
 	{
 		return;
 	}
-	const IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
-	TArray<FAssetData> Found;
-	Registry.GetAssetsByPaths(TArray<FName>(Folders, UE_ARRAY_COUNT(Folders)), Found);
-	FARFilter Moves;
-	Moves.PackagePaths.Add(MovesFolder);
-	Moves.ClassPaths.Add(UAnimMontage::StaticClass()->GetClassPathName());
-	Registry.GetAssets(Moves, Found);
+	TArray<FSoftObjectPath> MatchPaths;
+	TArray<FSoftObjectPath> OpeningPaths;
+	for (const FAssetData& Asset : FindInFolders())
+	{
+		(IsForOpening(Asset) ? OpeningPaths : MatchPaths).Add(Asset.GetSoftObjectPath());
+	}
+	Algo::Transform(MatchAlsoNeeds, MatchPaths, [](const TCHAR* Path) { return FSoftObjectPath(Path); });
+	Algo::Transform(OpeningAlsoNeeds, OpeningPaths, [](const TCHAR* Path) { return FSoftObjectPath(Path); });
+	UE_LOG(LogIronveil, Display, TEXT("Match assets: %d to hold, and %d for its opening%s."), MatchPaths.Num(), OpeningPaths.Num(), ForMatch ? TEXT(" again") : TEXT(""));
 
-	TArray<FSoftObjectPath> Paths;
-	Paths.Reserve(Found.Num() + UE_ARRAY_COUNT(Falls));
-	for (const FAssetData& Asset : Found)
+	FStreamableManager& Manager = UAssetManager::GetStreamableManager();
+	if (!ForMatch)
 	{
-		Paths.Add(Asset.GetSoftObjectPath());
+		ForMatch = Manager.RequestAsyncLoad(MoveTemp(MatchPaths));
 	}
-	for (const TCHAR* const Fall : Falls)
+	if (!ForOpening)
 	{
-		Paths.Add(FSoftObjectPath(Fall));
+		ForOpening = Manager.RequestAsyncLoad(MoveTemp(OpeningPaths));
 	}
-	UE_LOG(LogIronveil, Display, TEXT("Match assets: %d to hold."), Paths.Num());
-	Held = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths));
-#if !UE_BUILD_SHIPPING
-	HeldSince = FPlatformTime::Seconds();
-	Watching = FCoreDelegates::OnSyncLoadPackage.AddRaw(this, &FIronveilMatchAssets::Watch);
-#endif
+}
+
+bool FIronveilMatchAssets::IsReady() const
+{
+	return (!ForMatch || ForMatch->HasLoadCompleted()) && (!ForOpening || ForOpening->HasLoadCompleted());
+}
+
+void FIronveilMatchAssets::WaitUntilReady()
+{
+	const double Began = FPlatformTime::Seconds();
+	for (const TSharedPtr<FStreamableHandle>& Held : { ForMatch, ForOpening })
+	{
+		if (Held)
+		{
+			Held->WaitUntilComplete();
+		}
+	}
+	UE_LOG(LogIronveil, Display, TEXT("Match assets: all there, waited for %.2f s as the map opened."), FPlatformTime::Seconds() - Began);
+}
+
+void FIronveilMatchAssets::ReleaseOpening()
+{
+	if (ForOpening)
+	{
+		UE_LOG(LogIronveil, Display, TEXT("Match assets: the opening's are let go."));
+		ForOpening->ReleaseHandle();
+		ForOpening.Reset();
+	}
 }
 
 void FIronveilMatchAssets::Release()
 {
-#if !UE_BUILD_SHIPPING
-	FCoreDelegates::OnSyncLoadPackage.Remove(Watching);
-	Watching.Reset();
-#endif
-	if (Held)
+	ReleaseOpening();
+	if (ForMatch)
 	{
-		Held->ReleaseHandle();
-		Held.Reset();
+		ForMatch->ReleaseHandle();
+		ForMatch.Reset();
 	}
 }
 
-#if !UE_BUILD_SHIPPING
-void FIronveilMatchAssets::Watch(const FString& Package) const
+void FIronveilMatchAssets::SetSeen(bool bSeen)
 {
-	const double Since = FPlatformTime::Seconds() - HeldSince;
-	if (Since > WatchedAfter)
+#if !UE_BUILD_SHIPPING
+	FCoreDelegates::OnSyncLoadPackage.Remove(Watching);
+	Watching.Reset();
+	if (bSeen)
 	{
-		UE_LOG(LogIronveil, Display, TEXT("Match assets: %s was read at once, %.1f s into the match."), *Package, Since);
+		SeenSince = FPlatformTime::Seconds();
+		Watching = FCoreDelegates::OnSyncLoadPackage.AddRaw(this, &FIronveilMatchAssets::ReportReadAtOnce);
 	}
+#endif
+}
+
+#if !UE_BUILD_SHIPPING
+void FIronveilMatchAssets::ReportReadAtOnce(const FString& Package) const
+{
+	UE_LOG(LogIronveil, Display, TEXT("Match assets: %s was read at once, %.1f s into the match."), *Package, FPlatformTime::Seconds() - SeenSince);
 }
 #endif

@@ -193,6 +193,7 @@ private:
 	TArray<bool> SwitchOn;
 	int32 LeftFireSwitch = INDEX_NONE;
 	int32 SwiftTurnSwitch = INDEX_NONE;
+	int32 AimFollowSwitch = INDEX_NONE;
 	int32 FirstLootSwitch = INDEX_NONE;
 	int32 VibrationSwitch = INDEX_NONE;
 	int32 ReadoutSwitch = INDEX_NONE;

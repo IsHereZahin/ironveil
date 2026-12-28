@@ -74,7 +74,7 @@ struct FIronveilHealView
 	bool bUseful = false;
 };
 
-/** How far the opening of a match on the airfield is, for whoever plays or watches it; None once its flight is over the land, and in every other match. */
+/** How far the opening of a match at the bunker is, for whoever plays or watches it; None once its flight is over the land, and in every other match. */
 enum class EIronveilDeparturePhase : uint8
 {
 	None,
@@ -157,14 +157,17 @@ struct FIronveilHUDViewData
 	/** Of the revive given or received. */
 	float ReviveSecondsLeft = 0.f;
 
-	/** What Interact does here and now: in full for a line of words, in one word and a pictogram for the touch button. */
+	/**
+	 * What Interact does here and now: in full for a line of words, in one word and a pictogram for the touch button. While the row
+	 * of the item it takes is out of sight in the Nearby list, the item's name stands in the word's place.
+	 */
 	EIronveilInteraction Interaction = EIronveilInteraction::None;
 	FText InteractCaption;
 	FText InteractWord;
 	TCHAR InteractGlyph = 0;
 	/** Which thing it would act on (the actor's own number), to tell two of the same kind apart; 0 for none. */
 	uint32 InteractTarget = 0;
-	/** It helps a teammate on the ground: amber, as they are marked everywhere else. */
+	/** It would help a teammate on the ground: amber, as they are marked everywhere else. Under way it is the accent, as the bar of it. */
 	bool bInteractHelps = false;
 
 	/** Facing something vaultable within reach: a jump now goes over or through it. */
@@ -183,7 +186,7 @@ struct FIronveilHUDViewData
 	bool bDropHeld = false;
 	/** Low enough to open the canopy by hand. The touch layer has a button for that alone, a key does both. */
 	bool bCanOpenCanopy = false;
-	/** One line the player should know at this moment: the door, the canopy, before the flight the call to board; in amber when there is hardly time left. */
+	/** One line the player should know at this moment: the door, the canopy, a landing at the map's edge, before the flight the call to board; in amber when they must act now. */
 	FText DropNote;
 	bool bDropNoteUrgent = false;
 	/** The player steers out over the land's edge, and the wind holds them back; and how far to the right the land's middle is of the way they look (degrees). */
@@ -223,6 +226,8 @@ struct FIronveilHUDViewData
 	float ScopeZoom = 1.f;
 	/** Through a glass that magnifies: it covers the screen, and what stands on it makes room. Over iron sights and a dot nothing has to. */
 	bool bThroughLens = false;
+	/** A shot's kick: the scope stands this share nearer to the eye (AIronveilCharacter::GetSightKick). */
+	float SightKick = 0.f;
 	/** Aiming over the weapon itself: nothing of a sight is drawn, only the dot an optic shows. */
 	bool bOverSight = false;
 	bool bSightMounted = false;
@@ -481,9 +486,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UAirStreaksWidget> AirStreaks;
 
-	/** The gradient behind the top edge, lighter while in the air. */
+	/** The gradients behind the top and the bottom edge, lighter while in the air. */
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> TopScrim;
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> BottomScrim;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UProgressBar> SpectatedArmorBar;
@@ -577,21 +584,19 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> DamageIndicator;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> ScopeLensPanel;
-
-	/** Sized to the screen's height each time it changes, so the lens stays round and fills the view top to bottom. */
+	/** Sized to the screen's height each time that changes (IronveilScopeArt). */
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> ScopeLensBox;
+
+	/** The scope's aiming point: the crosshair's own light, and red on an enemy like it. */
+	UPROPERTY(Transient)
+	TObjectPtr<UImage> ScopeDot;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> RedDotSight;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UImage> RedDot;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UImage> ScopeVignette;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ScopeZoomText;
@@ -616,12 +621,12 @@ private:
 	struct FDamageNumberState
 	{
 		FVector WorldLocation = FVector::ZeroVector;
-		/** Spreads numbers from quick shots apart so they do not cover each other. */
+		/** Its row in the column beside the target. */
 		FVector2D Offset = FVector2D::ZeroVector;
 		float Age = 0.f;
-		/** Time since the last hit added to this number; the pop restarts from it on every hit. */
+		/** Time since the last pellet added to this number; the pop restarts from it. */
 		float PunchAge = 0.f;
-		/** Damage of every hit merged into this number. */
+		/** Damage of every pellet in this number. */
 		float Total = 0.f;
 		float PeakScale = 1.f;
 		bool bHeadshot = false;
@@ -700,6 +705,8 @@ private:
 	float HitMarkerPeakScale = 1.f;
 	int32 DamageNumbersShown = 0;
 	bool bCrosshairOnEnemy = false;
+	bool bScopeDotOnEnemy = false;
+	float AppliedSightKick = 0.f;
 	float DamageFlashTimeLeft = 0.f;
 	float DamageIndicatorTimeLeft = 0.f;
 	float CenterMessageTimeLeft = 0.f;

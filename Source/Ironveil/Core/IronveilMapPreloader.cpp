@@ -3,6 +3,7 @@
 #include "Core/IronveilLog.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GameModes/IronveilGameState.h"
 #include "UObject/Package.h"
 
 namespace
@@ -10,6 +11,13 @@ namespace
 	constexpr float PreloadMaxProgressPerSecond = 0.6f;
 	/** The last step belongs to the map itself. */
 	constexpr float PreloadMostBeforeDone = 0.99f;
+
+	/** A client learns of the game state only later, and joins nothing but matches; a dedicated server shows and plays nothing. */
+	bool ShowsMatch(const UWorld& World)
+	{
+		const ENetMode Mode = World.GetNetMode();
+		return Mode == NM_Client || (Mode != NM_DedicatedServer && World.GetGameState<AIronveilGameState>());
+	}
 }
 
 UIronveilMapPreloader* UIronveilMapPreloader::Get(const UObject* WorldContextObject)
@@ -22,12 +30,17 @@ UIronveilMapPreloader* UIronveilMapPreloader::Get(const UObject* WorldContextObj
 void UIronveilMapPreloader::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	PreLoadMapHandle = FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &ThisClass::HandlePreLoadMap);
+	ActorsInitializedHandle = FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &ThisClass::HandleActorsInitialized);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
 }
 
 void UIronveilMapPreloader::Deinitialize()
 {
+	FCoreUObjectDelegates::PreLoadMap.Remove(PreLoadMapHandle);
+	FWorldDelegates::OnWorldInitializedActors.Remove(ActorsInitializedHandle);
 	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
+	MatchAssets.SetSeen(false);
 	Release();
 	Super::Deinitialize();
 }
@@ -44,7 +57,8 @@ void UIronveilMapPreloader::Preload(const FSoftObjectPath& Map)
 	{
 		return;
 	}
-	Release();
+	ReleaseMap();
+	HoldMatchAssets();
 	RequestedPackage = PackageName;
 	bFinished = false;
 
@@ -82,7 +96,7 @@ void UIronveilMapPreloader::HandlePackageLoaded(const FName& PackageName, UPacka
 bool UIronveilMapPreloader::IsFinished(const FSoftObjectPath& Map) const
 {
 	const FName PackageName = GetPackageName(Map);
-	return PackageName.IsNone() || (PackageName == RequestedPackage && bFinished);
+	return (PackageName.IsNone() || (PackageName == RequestedPackage && bFinished)) && MatchAssets.IsReady();
 }
 
 float UIronveilMapPreloader::AdvanceProgress(const FSoftObjectPath& Map, float DeltaSeconds)
@@ -105,7 +119,26 @@ float UIronveilMapPreloader::AdvanceProgress(const FSoftObjectPath& Map, float D
 	return Progress;
 }
 
+void UIronveilMapPreloader::HoldMatchAssets()
+{
+	if (!GetGameInstance()->IsDedicatedServerInstance())
+	{
+		MatchAssets.Hold();
+	}
+}
+
+void UIronveilMapPreloader::ReleaseOpening()
+{
+	MatchAssets.ReleaseOpening();
+}
+
 void UIronveilMapPreloader::Release()
+{
+	ReleaseMap();
+	MatchAssets.Release();
+}
+
+void UIronveilMapPreloader::ReleaseMap()
 {
 	LoadedPackage = nullptr;
 	LoadedWorld = nullptr;
@@ -115,8 +148,31 @@ void UIronveilMapPreloader::Release()
 	MostWaiting = 0;
 }
 
+void UIronveilMapPreloader::HandlePreLoadMap(const FString& Map)
+{
+	MatchAssets.SetSeen(false);
+}
+
+void UIronveilMapPreloader::HandleActorsInitialized(const FActorsInitializedParams& Params)
+{
+	const UWorld* const World = Params.World;
+	if (!World || World->GetGameInstance() != GetGameInstance())
+	{
+		return;
+	}
+	if (!ShowsMatch(*World))
+	{
+		MatchAssets.Release();
+		return;
+	}
+	// Still inside LoadMap, and before anything in the new world begins to play: a wait here is part of the loading screen.
+	HoldMatchAssets();
+	MatchAssets.WaitUntilReady();
+}
+
 void UIronveilMapPreloader::HandlePostLoadMap(UWorld* OpenedWorld)
 {
 	// The map that opened is held by the engine now (or a different one opened); either way this hold is done.
-	Release();
+	ReleaseMap();
+	MatchAssets.SetSeen(OpenedWorld && ShowsMatch(*OpenedWorld));
 }

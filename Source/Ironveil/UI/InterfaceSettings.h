@@ -69,7 +69,7 @@ struct IRONVEIL_API FIronveilInterfaceChoices
 	UPROPERTY()
 	bool bVibration = true;
 
-	/** The frame rate and what the frames spend their time on, at the bottom left of a match (UPerformanceReadoutWidget). */
+	/** The frame rate and what the frames spend their time on, along the lower edge of a match (UPerformanceReadoutWidget). */
 	UPROPERTY()
 	bool bPerformanceReadout = false;
 

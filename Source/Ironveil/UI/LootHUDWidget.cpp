@@ -29,15 +29,19 @@
 // A named namespace: the module builds in unity mode, where other files keep helpers of the same names.
 namespace IronveilLootHUDDetail
 {
-	// Wide enough for an item's second line ("Fits your Marksman Rifle"), and tall enough for a thumb
-	// (IronveilUIStyle::MinTouchTarget).
+	/**
+	 * Wide enough for an item's second line ("Fits your Marksman Rifle"). Drawn with a gap between them, which belongs to the
+	 * nearer one: 100 units for a finger. That is the one thing in a match under IronveilUIStyle::MatchTouchTarget, on purpose:
+	 * three names at a glance are worth more here, for what the list marks is taken by the round button, which has all of it.
+	 */
 	constexpr float NearbyRowWidth = 372.f;
 	constexpr float NearbyRowHeight = 84.f;
 	constexpr float NearbyRowGap = 16.f;
+	constexpr float NearbyRowStep = NearbyRowHeight + NearbyRowGap;
 	/** Beside the rows, for the bar of a list that scrolls; always there, so the rows never shift. */
 	constexpr float NearbyBarGutter = IronveilUIStyle::ScrollBarWidth + IronveilUIStyle::ScrollBarGap;
 	/** From the rows to the discs of the menu and scoreboard column: what a thumb has round those, and the bar of this list. */
-	constexpr float NearbyColumnGap = 40.f;
+	constexpr float NearbyColumnGap = 48.f;
 	/** Weapons' pictures are twice as wide as high. */
 	constexpr float NearbyTileWidth = 84.f;
 	constexpr float NearbyTileHeight = 60.f;
@@ -64,13 +68,15 @@ namespace IronveilLootHUDDetail
 	constexpr float ToastBaselinePerPoint = 4.f / 3.f;
 	/** One step for every notice, whether it carries a number or not. */
 	constexpr float ToastLineHeight = 36.f;
-	// Where the list and the notices sit: on PC by the crosshair; on a phone to the left of the touch HUD's settings,
-	// scoreboard and menu column beside the minimap, under the compass and clear of the fire buttons and the middle of
-	// the view. Both layers anchor in the safe area, so a screen notch moves the list and the column together.
+	// Where the list and the notices sit: on PC by the crosshair; on a phone to the left of the touch HUD's menu and
+	// scoreboard column beside the minimap (IronveilTouchControls::GetSystemButtonPosition), under the compass and clear of
+	// the fire buttons and the middle of the view. Both layers anchor in the safe area, so a screen notch moves the list and
+	// the column together. The first row begins half a gap under the list's upper edge.
 	const FAnchors TouchListAnchor(1.f, 0.f);
 	const FVector2D TouchListAlignment(1.f, 0.f);
-	const FVector2D TouchListOffset(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + 12.f + 76.f + NearbyColumnGap - NearbyBarGutter), 84.f);
+	const FVector2D TouchListOffset(-(UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + 34.f + 76.f + NearbyColumnGap - NearbyBarGutter), 66.f);
 	const FAnchors DesktopListAnchor(0.64f, 0.42f);
+	const FVector2D DesktopListOffset(0.f, -0.5f * NearbyRowGap);
 	/** To the right of the stick's lock marker, which stays as far from the edge as the thumb, whatever the screen's shape. */
 	const FAnchors TouchToastAnchor(0.f, 0.3f);
 	const FVector2D TouchToastOffset(440.f, 0.f);
@@ -153,7 +159,9 @@ void ULootHUDWidget::BuildLayout()
 	RowWindow = Sized(WidgetTree, RowScroll, NearbyRowWidth + NearbyBarGutter, 0.f);
 	RowBox->AddChildToVerticalBox(RowWindow);
 	MoreText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-	MoreButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
+	UReachButton* NewMoreButton = WidgetTree->ConstructWidget<UReachButton>(UReachButton::StaticClass());
+	NewMoreButton->SetReach(NearbyRowGap * 0.5f);
+	MoreButton = NewMoreButton;
 	// On the rows' own ground, with an arrow: bare words over grass did not look like something to tap.
 	MoreButton->SetStyle(MakeRowStyle(ScrimColor.A));
 	UOverlay* MoreLine = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
@@ -164,7 +172,7 @@ void ULootHUDWidget::BuildLayout()
 	UOverlaySlot* MoreArrowSlot = MoreLine->AddChildToOverlay(Sized(WidgetTree, MoreArrow, NearbyTileWidth, 0.f));
 	MoreArrowSlot->SetVerticalAlignment(VAlign_Center);
 	MoreArrowSlot->SetPadding(FMargin(4.f, 0.f, 0.f, 0.f));
-	if (UButtonSlot* MoreSlot = Cast<UButtonSlot>(MoreButton->AddChild(Sized(WidgetTree, MoreLine, NearbyRowWidth, MinTouchTarget))))
+	if (UButtonSlot* MoreSlot = Cast<UButtonSlot>(MoreButton->AddChild(Sized(WidgetTree, MoreLine, NearbyRowWidth, NearbyRowHeight))))
 	{
 		MoreSlot->SetPadding(FMargin(0.f));
 	}
@@ -190,6 +198,7 @@ void ULootHUDWidget::AddRow()
 	using namespace IronveilLootHUDDetail;
 	FRowWidgets& Row = Rows.AddDefaulted_GetRef();
 	UNearbyRowButton* Button = WidgetTree->ConstructWidget<UNearbyRowButton>(UNearbyRowButton::StaticClass());
+	Button->SetReach(NearbyRowGap * 0.5f);
 	Button->SetStyle(MakeRowStyle(ScrimColor.A));
 	UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	// The item's tile: its picture on a ground in its level's colour.
@@ -237,7 +246,7 @@ void ULootHUDWidget::AddRow()
 	UHorizontalBoxSlot* ActionSlot = NameLine->AddChildToHorizontalBox(Action);
 	ActionSlot->SetVerticalAlignment(VAlign_Bottom);
 	ActionSlot->SetPadding(FMargin(8.f, 0.f, 0.f, 0.f));
-	// No slot padding: the row is exactly its size, so the list keeps clear of the middle of the view.
+	// No slot padding: the row is drawn exactly its size, so the list keeps clear of the middle of the view.
 	if (UButtonSlot* RowSlot = Cast<UButtonSlot>(Button->AddChild(Sized(WidgetTree, Line, NearbyRowWidth, NearbyRowHeight))))
 	{
 		RowSlot->SetPadding(FMargin(0.f));
@@ -251,7 +260,6 @@ void ULootHUDWidget::AddRow()
 	if (UScrollBoxSlot* ButtonSlot = Cast<UScrollBoxSlot>(RowScroll->AddChild(Button)))
 	{
 		ButtonSlot->SetHorizontalAlignment(HAlign_Left);
-		ButtonSlot->SetPadding(FMargin(0.f, 0.f, 0.f, NearbyRowGap));
 	}
 	Row.Button = Button;
 	Row.Tile = Tile;
@@ -275,7 +283,7 @@ void ULootHUDWidget::Refresh(const FLootHUDView& View, float DeltaSeconds)
 		bTouchLayout = View.bTouch;
 		RowBoxSlot->SetAnchors(bTouchLayout ? TouchListAnchor : DesktopListAnchor);
 		RowBoxSlot->SetAlignment(bTouchLayout ? TouchListAlignment : FVector2D::ZeroVector);
-		RowBoxSlot->SetPosition(bTouchLayout ? TouchListOffset : FVector2D::ZeroVector);
+		RowBoxSlot->SetPosition(bTouchLayout ? TouchListOffset : DesktopListOffset);
 		ToastSlot->SetAnchors(bTouchLayout ? TouchToastAnchor : DesktopToastAnchor);
 		ToastSlot->SetPosition(bTouchLayout ? TouchToastOffset : FVector2D::ZeroVector);
 	}
@@ -301,19 +309,25 @@ FBox2D ULootHUDWidget::GetTouchListBox(const FVector2D& AreaSize)
 {
 	using namespace IronveilLootHUDDetail;
 	const FVector2D UpperRight(AreaSize.X + TouchListOffset.X, TouchListOffset.Y);
-	const FVector2D Size(NearbyRowWidth + NearbyBarGutter, RowsInSight * (NearbyRowHeight + NearbyRowGap) + IronveilUIStyle::MinTouchTarget);
+	const FVector2D Size(NearbyRowWidth + NearbyBarGutter, (RowsInSight + 1) * NearbyRowStep);
 	return FBox2D(FVector2D(UpperRight.X - Size.X, UpperRight.Y), FVector2D(UpperRight.X, UpperRight.Y + Size.Y));
 }
 
 int32 ULootHUDWidget::GetFirstRow() const
 {
 	using namespace IronveilLootHUDDetail;
-	return FMath::RoundToInt32(RowScroll->GetScrollOffset() / (NearbyRowHeight + NearbyRowGap));
+	// The scroll box keeps the place it was sent to even when rows are taken and it can no longer be that far down.
+	return FMath::Clamp(FMath::RoundToInt32(RowScroll->GetScrollOffset() / NearbyRowStep), 0, FMath::Max(ListedRows - RowsInSight, 0));
 }
 
 int32 ULootHUDWidget::CountRowsBelow() const
 {
 	return FMath::Max(ListedRows - RowsInSight - GetFirstRow(), 0);
+}
+
+bool ULootHUDWidget::IsMarkedRowOutOfSight() const
+{
+	return bTouchLayout && MarkedRow != INDEX_NONE && (MarkedRow < GetFirstRow() || MarkedRow >= GetFirstRow() + RowsInSight);
 }
 
 void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
@@ -338,12 +352,13 @@ void ULootHUDWidget::UpdateRows(const FLootHUDView& View)
 	// On PC there is no finger to scroll with: the first few, nearest and most wanted, are the list.
 	const int32 Shown = View.bTouch ? View.Nearby.Num() : FMath::Min(View.Nearby.Num(), RowsInSight);
 	ListedRows = Shown;
+	MarkedRow = View.Nearby.IndexOfByPredicate([](const FLootRowView& Row) { return Row.bInteract; });
 	while (Rows.Num() < Shown)
 	{
 		AddRow();
 	}
 	RowBox->SetVisibility(Shown > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	RowWindow->SetMaxDesiredHeight(RowsInSight * (NearbyRowHeight + NearbyRowGap));
+	RowWindow->SetMaxDesiredHeight(RowsInSight * NearbyRowStep);
 	// Out of sight while aiming, so out of a thumb's way as well.
 	const ESlateVisibility Touchable = View.bTouch && !View.bAiming ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible;
 	RowScroll->SetVisibility(Touchable);
@@ -504,7 +519,7 @@ void ULootHUDWidget::HandleMore()
 		return;
 	}
 	// The last three stay together: a page that holds one row alone would look like the end of something else.
-	RowScroll->SetScrollOffset((GetFirstRow() + FMath::Min(Below, RowsInSight)) * (NearbyRowHeight + NearbyRowGap));
+	RowScroll->SetScrollOffset((GetFirstRow() + FMath::Min(Below, RowsInSight)) * NearbyRowStep);
 }
 
 #undef LOCTEXT_NAMESPACE

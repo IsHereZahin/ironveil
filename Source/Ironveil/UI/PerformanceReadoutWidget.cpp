@@ -3,8 +3,9 @@
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/TextBlock.h"
-#include "Components/VerticalBox.h"
 #include "DynamicRHI.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformTime.h"
@@ -20,8 +21,10 @@ namespace IronveilPerformanceDetail
 {
 	/** Long enough for figures that can be read, short enough to follow what the player does. */
 	constexpr double StretchSeconds = 1.0;
-	/** Under the backpack button, clear of a rounded screen corner. */
-	const FVector2D ReadoutOffset(36.f, -6.f);
+	/** Along the screen's lower edge, under the health and the weapon cards: from beside the backpack button in the corner, which reaches this far at its largest. */
+	const FVector2D ReadoutOffset(172.f, -6.f);
+	/** Between its two halves. */
+	constexpr float ReadoutGap = 18.f;
 
 	FText Whole(double Value)
 	{
@@ -42,14 +45,12 @@ void UPerformanceReadoutWidget::BuildLayout()
 
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Root;
-	UVerticalBox* Lines = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	RateText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
+	Line->AddChildToHorizontalBox(RateText)->SetPadding(FMargin(0.f, 0.f, IronveilPerformanceDetail::ReadoutGap, 0.f));
 	DeviceText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Caption);
-	for (UTextBlock* Line : { RateText.Get(), DeviceText.Get() })
-	{
-		Lines->AddChildToVerticalBox(Line);
-	}
-	AddToCanvas(AddSafeCanvas(WidgetTree, Root), Lines, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), IronveilPerformanceDetail::ReadoutOffset);
+	Line->AddChildToHorizontalBox(DeviceText);
+	AddToCanvas(AddSafeCanvas(WidgetTree, Root), Line, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), IronveilPerformanceDetail::ReadoutOffset);
 }
 
 void UPerformanceReadoutWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -81,8 +82,6 @@ void UPerformanceReadoutWidget::ShowFigures(double Now)
 {
 	using namespace IronveilPerformanceDetail;
 
-	// The first line ends before the health number, on a narrow screen and with a slow phone's long figures too; the second
-	// passes under the health bar.
 	const FVector2D Screen = UWidgetLayoutLibrary::GetViewportSize(this) * (UIronveilInterfaceSettings::GetResolutionInUse() / 100.0);
 	RateText->SetText(FText::Format(LOCTEXT("Rate", "{0} fps, worst {1} ms, {2}×{3}, detail {4}"), Whole(Frames / (Now - StretchStart)), Whole(SlowestFrame * 1000.0),
 		Whole(Screen.X), Whole(Screen.Y), FText::AsNumber(UIronveilInterfaceSettings::GetDetailInUse())));

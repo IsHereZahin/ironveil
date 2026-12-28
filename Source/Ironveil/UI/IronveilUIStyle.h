@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Styling/SlateBrush.h"
+#include "Styling/SlateTypes.h"
 #include "UI/IronveilUIResources.h"
 #include "Widgets/Layout/Anchors.h"
 
@@ -140,7 +141,8 @@ namespace IronveilUIStyle
 	/**
 	 * Gives a widget its size for what it says now, before it is next drawn: in the scale of Frame, one round it that is always
 	 * drawn. ForceLayoutPrepass takes the widget's own, and what has been hidden so far may still hold that of a screen without
-	 * a size, in which words come out several times too large.
+	 * a size, in which words come out several times too large. What holds it is told when that size is another: Slate compares
+	 * the sizes only when it draws, and would by then see the new one on both sides and leave the widget its old place.
 	 */
 	void MeasureNow(UWidget& Widget, const UWidget& Frame);
 	void SetColorIfNew(UTextBlock* Block, const FLinearColor& Color);
@@ -165,23 +167,29 @@ namespace IronveilUIStyle
 	/** A plain rectangle with no rounding, for bars, lines and full-screen tints. */
 	UBorder* MakeFill(UWidgetTree* Tree, const FLinearColor& Color);
 
-	/** Label plus an optional leading icon (0 for none). Buttons are at least MinWidth wide and ButtonMinHeight tall. */
-	UButton* MakeButton(UWidgetTree* Tree, const FText& Label, EButtonStyle Style = EButtonStyle::Secondary, TCHAR Icon = 0, float MinWidth = 300.f);
+	/**
+	 * Label plus an optional leading icon (0 for none). Buttons are at least MinWidth wide and ButtonMinHeight tall. A finger finds
+	 * one so far over and under its face as well as Reach says, and to either side of it as SideReach does, and it takes up that
+	 * much more (UReachButton).
+	 */
+	UButton* MakeButton(UWidgetTree* Tree, const FText& Label, EButtonStyle Style = EButtonStyle::Secondary, TCHAR Icon = 0, float MinWidth = 300.f, float Reach = 0.f,
+		float SideReach = 0.f);
 	/** Changes the leading icon of a button MakeButton made with one; a button made without an icon is left as it is. */
 	void SetButtonIcon(UButton* Button, TCHAR Icon);
 	/** Changes the words of a button MakeButton made. */
 	void SetButtonLabel(UButton* Button, const FText& Label);
 	/** Draws those words at another size, in points, for a button that carries one sign instead of a word. */
 	void SetButtonLabelSize(UButton* Button, float Points);
+	/** Makes the whole face of a button MakeButton made at least this tall, where the usual height is too little for what a slip costs. */
+	void SetButtonHeight(UButton* Button, float Height);
 	/** Sets the icon and words of a button MakeButton made together in its middle, for one that stands beside buttons without an icon. */
 	void CentreButtonContent(UButton* Button);
 	/** Gives a secondary button a dark face of its own, for one that lies straight on a picture or the scene. */
 	void SetButtonGround(UButton* Button, float Opacity);
-	/** Marks a secondary button as asking for its second tap: its line and words turn amber, so the question is not taken for the first press. */
-	void SetButtonAsking(UButton* Button, bool bAsking);
 	/**
 	 * Asks for a second tap before a secondary button throws something away: a stray tap only shows the question, in amber,
-	 * for a few seconds. One of these serves several buttons, and only the last one tapped is asking.
+	 * for a few seconds, and what follows on its heels does not answer it. One of these serves several buttons, and only the
+	 * last one tapped is asking.
 	 */
 	class FSecondTap
 	{
@@ -196,6 +204,8 @@ namespace IronveilUIStyle
 	private:
 		TWeakObjectPtr<UButton> Asked;
 		FText OwnLabel;
+		/** With its ground, where SetButtonGround gave it one. */
+		FButtonStyle OwnStyle;
 		float SecondsLeft = 0.f;
 	};
 	/** Switches a primary button MakeButton made on or off: off, its face is gone, so its dark words turn light. */
@@ -220,7 +230,7 @@ namespace IronveilUIStyle
 	/** The bar beside a scrolling list, and the room between the two. */
 	inline constexpr float ScrollBarWidth = 6.f;
 	inline constexpr float ScrollBarGap = 8.f;
-	/** A slim bar beside a scrolling list, there only when the list holds more than it shows. */
+	/** A slim bar beside a scrolling list, there only when the list holds more than it shows, and no shadow at the list's edges. */
 	void StyleScrollBox(UScrollBox* Box);
 	void SetItemArt(UImage* Picture, UTextBlock* Glyph, const UItemDefinition* Item, const FVector2D& Box);
 
@@ -246,6 +256,15 @@ namespace IronveilUIStyle
 
 	/** The smallest a thumb can hit reliably on a phone: every tappable widget is at least this in both axes. */
 	inline constexpr float MinTouchTarget = 66.f;
+	/** What is pressed in a fight, without a look: 48 dp on the smallest phones, whose screens are 360 dp high. */
+	inline constexpr float MatchTouchTarget = 144.f;
 	/** Buttons stand a little taller than the touch floor, so their labels never crowd the edge. */
 	inline constexpr float ButtonMinHeight = 72.f;
+	/** Buttons side by side on the match's own screens, the room between two of them, and how far over and under its face a finger finds one: MatchTouchTarget in all. */
+	inline constexpr float StackedButtonHeight = 84.f;
+	inline constexpr float StackedButtonGap = 16.f;
+	inline constexpr float StackedButtonReach = (MatchTouchTarget - StackedButtonHeight) * 0.5f;
+	/** The same for those one under the other: taller faces, with only as much room between two that what a finger has of them meets there. */
+	inline constexpr float ColumnButtonHeight = 108.f;
+	inline constexpr float ColumnButtonReach = (MatchTouchTarget - ColumnButtonHeight) * 0.5f;
 }

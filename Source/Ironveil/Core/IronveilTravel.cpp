@@ -1,6 +1,7 @@
 #include "Core/IronveilTravel.h"
 
 #include "Core/IronveilLog.h"
+#include "Core/IronveilMapPreloader.h"
 #include "Core/IronveilSettings.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -22,6 +23,11 @@ namespace
 
 void IronveilTravel::OpenFrontend(const UObject* WorldContextObject)
 {
+	// The lobby is loaded into the room the match leaves, with nothing kept that only a match needs.
+	if (UIronveilMapPreloader* Preloader = UIronveilMapPreloader::Get(WorldContextObject))
+	{
+		Preloader->Release();
+	}
 	OpenMap(WorldContextObject, GetDefault<UIronveilSettings>()->FrontendMap, TEXT("Frontend"));
 }
 

@@ -78,6 +78,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Map")
 	float WorldSize = 200000.f;
 
+	/** The land players can reach (world cm), where it is not the picture's own square: nobody flies, lands or walks beyond it. */
+	UPROPERTY(EditAnywhere, Category = "Map")
+	FBox2D PlayBox = FBox2D(ForceInit);
+
+	FBox2D GetPlayBox() const { return PlayBox.bIsValid ? PlayBox : FBox2D(WorldMin, WorldMin + FVector2D(WorldSize)); }
+
 	/** The country round the map, seen from the same height about the same middle, WideScale times as wide; null without one. */
 	UPROPERTY(EditAnywhere, Category = "Map")
 	TObjectPtr<UTexture2D> WideMapTexture;

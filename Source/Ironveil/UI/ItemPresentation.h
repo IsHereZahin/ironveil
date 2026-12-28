@@ -44,7 +44,14 @@ namespace IronveilItemPresentation
 	/** Taking it would improve on what is worn: better armour for its slot, a bigger backpack. Character may be null. */
 	bool IsUpgrade(const FItemGrant& Grant, const AIronveilCharacter* Character);
 
-	/** There is any point in taking it: something carried uses it, or it is better than what is worn. */
+	/**
+	 * How many rounds taking the weapon again gives a player who carries it, after the server's own rule
+	 * (AIronveilItemPickup::GiveItem): a magazine, or what they still have room for, and with no room it stays where it is.
+	 * Unset for a weapon they do not carry, and for everything else.
+	 */
+	TOptional<int32> GetRoundsFrom(const FItemGrant& Grant, const AIronveilCharacter* Character);
+
+	/** There is any point in taking it: something carried uses it, it is better than what is worn, or its rounds still fit. */
 	bool IsUseful(const FItemGrant& Grant, const AIronveilCharacter& Character);
 
 	/**
@@ -63,8 +70,9 @@ namespace IronveilItemPresentation
 	FText GetName(const FItemGrant& Grant);
 
 	/**
-	 * What a player would want to know before taking it: what ammunition a weapon takes, what an attachment fits
-	 * ("Fits your SMG", "No weapon for it"), what is left of a piece of armour, what a healing item does.
+	 * What a player would want to know before taking it: what ammunition a weapon takes, or how many rounds the one they
+	 * already carry would give them, what an attachment fits ("Fits your SMG", "No weapon for it"), what is left of a piece of
+	 * armour, what a healing item does.
 	 * Character may be null (no comparison then).
 	 */
 	FText GetDetail(const FItemGrant& Grant, const AIronveilCharacter* Character);

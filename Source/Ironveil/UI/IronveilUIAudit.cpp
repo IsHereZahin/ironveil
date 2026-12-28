@@ -8,6 +8,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
 #include "Layout/ArrangedChildren.h"
+#include "Layout/WidgetPath.h"
 #include "Slate/SObjectWidget.h"
 #include "Types/ReflectionMetadata.h"
 #include "UI/IronveilUIResources.h"
@@ -30,6 +31,8 @@ namespace IronveilUIAuditDetail
 	{
 		/** One layout unit (of the 1080-tall layout) in the screen's absolute units. */
 		float UnitScale = 1.f;
+		/** The least a control may measure either way, in layout units. */
+		float Floor = IronveilUIStyle::MinTouchTarget;
 		FSlateRect Screen;
 		/** Icons are glyphs drawn with a text block, not text, so they are left out of the text check. */
 		const FCompositeFont* IconFont = nullptr;
@@ -85,6 +88,26 @@ namespace IronveilUIAuditDetail
 		return FString();
 	}
 
+	/** Is this mark drawn on it? */
+	bool HasIcon(const SWidget& Widget, const FGeometry& Geometry, TCHAR Icon, const FAudit& Audit)
+	{
+		const STextBlock* Text = AsText(Widget);
+		if (Text && Text->GetFont().CompositeFont.Get() == Audit.IconFont && Text->GetText().ToString() == UIronveilUIResources::GetIconText(Icon).ToString())
+		{
+			return true;
+		}
+		FArrangedChildren Children(EVisibility::Visible);
+		Widget.ArrangeChildren(Geometry, Children);
+		for (int32 Index = 0; Index < Children.Num(); ++Index)
+		{
+			if (HasIcon(*Children[Index].Widget, Children[Index].Geometry, Icon, Audit))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	void CheckText(const STextBlock& Text, float Scale, FAudit& Audit)
 	{
 		const FSlateFontInfo Font = Text.GetFont();
@@ -106,7 +129,7 @@ namespace IronveilUIAuditDetail
 	{
 		++Audit.Targets;
 		const FVector2D Size = FVector2D(Geometry.GetLocalSize()) * Scale;
-		const float Floor = IronveilUIStyle::MinTouchTarget - Tolerance;
+		const float Floor = Audit.Floor - Tolerance;
 		if (Size.X < Floor || Size.Y < Floor)
 		{
 			++Audit.SmallTargets;
@@ -151,8 +174,9 @@ namespace IronveilUIAuditDetail
 	}
 
 	/**
-	 * 'ironveil.UIAudit [screen name]': every visible text under IronveilUIStyle::MinTextSize and every visible control
-	 * a finger can press under MinTouchTarget in either axis, in the 1080-tall layout's units, on what is on screen now.
+	 * 'ironveil.UIAudit [floor] [screen name]': every visible text under IronveilUIStyle::MinTextSize and every visible control
+	 * a finger can press under the floor in either axis, in the 1080-tall layout's units, on what is on screen now. The floor is
+	 * MinTouchTarget; what is pressed in a fight is asked for MatchTouchTarget, 144.
 	 */
 	void AuditUI(const TArray<FString>& Args, UWorld* World)
 	{
@@ -162,6 +186,10 @@ namespace IronveilUIAuditDetail
 		}
 		FAudit Audit;
 		Audit.IconFont = UIronveilUIResources::GetFont(EIronveilFont::Icon, IronveilUIStyle::MinTextSize).CompositeFont.Get();
+		if (Args.Num() > 0 && Args[0].IsNumeric())
+		{
+			Audit.Floor = FCString::Atof(*Args[0]);
+		}
 
 		TArray<UUserWidget*> Screens;
 		UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, Screens, UUserWidget::StaticClass(), /*TopLevelOnly*/ true);
@@ -186,7 +214,7 @@ namespace IronveilUIAuditDetail
 
 	FAutoConsoleCommandWithWorldAndArgs CmdAuditUI(
 		TEXT("ironveil.UIAudit"),
-		TEXT("Development builds only. 'ironveil.UIAudit [screen name]': logs every visible text under the smallest allowed size and every visible control too small for a finger."),
+		TEXT("Development builds only. 'ironveil.UIAudit [floor] [screen name]': logs every visible text under the smallest allowed size and every visible control too small for a finger, or under the floor given."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AuditUI));
 
 	/** No real finger or mouse uses these, so a test never fights the person at the machine. */
@@ -242,43 +270,70 @@ namespace IronveilUIAuditDetail
 		SendFinger(From, To, Args.Num() % 2 == 1 ? FCString::Atof(*Args.Last()) : TapSeconds, Finger);
 	}
 
-	/** The middle, in Slate's absolute space, of the control with exactly this label that a finger could press now. */
-	TOptional<FVector2D> FindControl(const SWidget& Widget, const FGeometry& Geometry, const FSlateRect& Window, float Opacity, const FString& Label, const FAudit& Audit)
+	/** What a cross without words is called here. */
+	const TCHAR* const CrossLabel = TEXT("cross");
+
+	/** A control to press, and its middle in Slate's absolute space. */
+	struct FFoundControl
+	{
+		const SWidget* Widget = nullptr;
+		FVector2D Middle = FVector2D::ZeroVector;
+	};
+
+	bool IsCalled(const SWidget& Widget, const FGeometry& Geometry, const FString& Label, const FAudit& Audit)
+	{
+		const FString Own = FindLabel(Widget, Geometry, Audit);
+		return Own == Label || (Own.IsEmpty() && Label == CrossLabel && HasIcon(Widget, Geometry, IronveilIcons::Close, Audit));
+	}
+
+	/** The control with exactly this label that a finger could press now; the first Skip of them are passed over. */
+	TOptional<FFoundControl> FindControl(const SWidget& Widget, const FGeometry& Geometry, const FSlateRect& Window, float Opacity, const FString& Label,
+		const FAudit& Audit, int32& Skip)
 	{
 		const float Shown = Opacity * Widget.GetRenderOpacity();
 		if (Shown < FadedOpacity)
 		{
-			return TOptional<FVector2D>();
+			return TOptional<FFoundControl>();
 		}
 		const EVisibility Visibility = Widget.GetVisibility();
 		const FVector2D Middle(Geometry.GetAbsolutePositionAtCoordinates(FVector2D(0.5)));
-		if (Visibility.IsHitTestVisible() && IsControl(Widget) && Window.ContainsPoint(Middle) && FindLabel(Widget, Geometry, Audit) == Label)
+		if (Visibility.IsHitTestVisible() && IsControl(Widget) && Window.ContainsPoint(Middle) && IsCalled(Widget, Geometry, Label, Audit) && --Skip < 0)
 		{
-			return Middle;
+			return FFoundControl{ &Widget, Middle };
 		}
 		// What a list has scrolled out of its window cannot be pressed.
 		bool bInWindow = true;
 		const FSlateRect Inside = Widget.GetClipping() == EWidgetClipping::ClipToBounds ? Geometry.GetLayoutBoundingRect().IntersectionWith(Window, bInWindow) : Window;
 		if (!bInWindow || !Visibility.AreChildrenHitTestVisible())
 		{
-			return TOptional<FVector2D>();
+			return TOptional<FFoundControl>();
 		}
 		FArrangedChildren Children(EVisibility::Visible);
 		Widget.ArrangeChildren(Geometry, Children);
 		for (int32 Index = 0; Index < Children.Num(); ++Index)
 		{
-			if (const TOptional<FVector2D> Found = FindControl(*Children[Index].Widget, Children[Index].Geometry, Inside, Shown, Label, Audit))
+			if (const TOptional<FFoundControl> Found = FindControl(*Children[Index].Widget, Children[Index].Geometry, Inside, Shown, Label, Audit, Skip))
 			{
 				return Found;
 			}
 		}
-		return TOptional<FVector2D>();
+		return TOptional<FFoundControl>();
 	}
 
-	/** 'ironveil.Tap <label>': a finger's tap on the button with this label, wherever the screen has it. */
+	/**
+	 * 'ironveil.Tap [#2] <label>': a finger's tap on the button with this label, wherever the screen has it; #2 is the second
+	 * of that name. It says so when something else would get the touch: what is drawn and what takes a finger can differ.
+	 */
 	void TapLabel(const TArray<FString>& Args, UWorld* World)
 	{
-		const FString Label = FString::Join(Args, TEXT(" "));
+		TArray<FString> Words = Args;
+		int32 Skip = 0;
+		if (Words.Num() > 1 && Words[0].StartsWith(TEXT("#")))
+		{
+			Skip = FMath::Max(FCString::Atoi(*Words[0] + 1) - 1, 0);
+			Words.RemoveAt(0);
+		}
+		const FString Label = FString::Join(Words, TEXT(" "));
 		if (!World || Label.IsEmpty() || !FSlateApplication::IsInitialized())
 		{
 			return;
@@ -295,10 +350,17 @@ namespace IronveilUIAuditDetail
 				continue;
 			}
 			const FGeometry& Geometry = Root->GetTickSpaceGeometry();
-			if (const TOptional<FVector2D> Found = FindControl(*Root, Geometry, Geometry.GetLayoutBoundingRect(), 1.f, Label, Audit))
+			if (const TOptional<FFoundControl> Found = FindControl(*Root, Geometry, Geometry.GetLayoutBoundingRect(), 1.f, Label, Audit, Skip))
 			{
-				UE_LOG(LogIronveil, Log, TEXT("ironveil.Tap: '%s' on %s at %s."), *Label, *Screen->GetClass()->GetName(), *Found->ToString());
-				SendFinger(*Found, *Found, TapSeconds, TestFinger);
+				UE_LOG(LogIronveil, Log, TEXT("ironveil.Tap: '%s' on %s at %s."), *Label, *Screen->GetClass()->GetName(), *Found->Middle.ToString());
+				FSlateApplication& Slate = FSlateApplication::Get();
+				const FWidgetPath Under = Slate.LocateWindowUnderMouse(Found->Middle, Slate.GetInteractiveTopLevelWindows(), /*bIgnoreEnabledStatus*/ true);
+				if (!Under.ContainsWidget(Found->Widget))
+				{
+					UE_LOG(LogIronveil, Warning, TEXT("ironveil.Tap: '%s' does not get this touch, it lands on %s."), *Label,
+						Under.IsValid() ? *FReflectionMetaData::GetWidgetPath(*Under.GetLastWidget()) : TEXT("nothing"));
+				}
+				SendFinger(Found->Middle, Found->Middle, TapSeconds, TestFinger);
 				return;
 			}
 		}
@@ -307,7 +369,7 @@ namespace IronveilUIAuditDetail
 
 	FAutoConsoleCommandWithWorldAndArgs CmdTap(
 		TEXT("ironveil.Tap"),
-		TEXT("Development builds only. 'ironveil.Tap <label>': a finger's tap on the button with exactly this label, wherever it stands; a warning when there is none to press."),
+		TEXT("Development builds only. 'ironveil.Tap [#2] <label>': a finger's tap on the button with exactly this label (the second of that name; 'cross' for a bare cross), wherever it stands; a warning when there is none to press or something lies over it."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TapLabel));
 
 	FAutoConsoleCommand CmdFinger(

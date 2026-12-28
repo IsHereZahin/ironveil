@@ -226,7 +226,8 @@ namespace
 		case EIronveilUITexture::TouchFaceFilled:
 			return EvaluateTouchPlate(X, Y, HalfLine, Edge);
 		case EIronveilUITexture::TouchFaceBare:
-			return EvaluateTouchFace(X, Y, { HalfLine, 0.f, 0.26f, 0.f, 0.f, false, 0.f }, Edge);
+			// Quieter than a button of the fight, yet still a disc over leaves and fields of middle brightness.
+			return EvaluateTouchFace(X, Y, { HalfLine, 0.4f, 0.42f, 0.f, 0.f, false, 0.f }, Edge);
 		default:
 			return EvaluateTouchFace(X, Y, { HalfLine, bLarge ? 0.95f : 0.72f, bLarge ? 0.36f : 0.42f, 0.f, 0.f, bLarge, Inner }, Edge);
 		}
@@ -299,6 +300,74 @@ namespace
 		return Over(Tinted(FVector3f(0.3f, 0.62f, 0.52f), 0.75f * Coverage(CutBoxDistance(X, Y - 216.f, 26.f, 2.f, 1.f), 1.5f)), Out);
 	}
 
+	/** One straight line of the reticle, out from the centre along Along from Start on; Across is the way over it. */
+	float ReticleLine(float Across, float Along, float Start, float HalfWidth)
+	{
+		return Coverage(FMath::Abs(Across) - HalfWidth, 1.6f) * Coverage(Start - FMath::Abs(Along), 1.6f);
+	}
+
+	/** A knob of a scope's from behind, its grooves across Around. */
+	FTexel EvaluateScopeKnob(float X, float Y, float HalfWidth, float HalfHeight, float Around)
+	{
+		const float Shape = CutBoxDistance(X, Y, HalfWidth, HalfHeight, 7.f);
+		const bool bGroove = Shape < -3.f && FMath::Abs(FMath::Fmod(Around + 400.f, 11.f) - 5.5f) < 1.3f;
+		const float Tone = 0.085f + 0.07f * FMath::Clamp(1.f - (Y + HalfHeight) / 13.f, 0.f, 1.f) - (bGroove ? 0.035f : 0.f);
+		return Tinted(FVector3f(0.95f, 1.f, 1.04f) * Tone, 0.985f * Coverage(Shape, 2.2f));
+	}
+
+	/**
+	 * A telescopic sight as the shooter sees it: clear glass in a turned ring lit from above, two knobs, the base it stands on,
+	 * and one short mark in the game's green. Fine lines that leave the middle open, posts toward the rim and three marks for
+	 * long shots; the dot in the middle is the HUD's own, for it changes colour. In layout units from the centre.
+	 */
+	FTexel EvaluateScope(float U, float V)
+	{
+		using namespace IronveilScopeArt;
+		const float X = (U - 0.5f) * Width;
+		const float Y = V * Height - CentreFromTop;
+		const float Distance = FMath::Sqrt(X * X + Y * Y);
+		const auto Metal = [](float Tone) { return FVector3f(0.95f, 1.f, 1.04f) * Tone; };
+		const FVector3f Pit(0.02f, 0.022f, 0.022f);
+		const FVector3f Line(0.03f, 0.035f, 0.035f);
+
+		// The glass: shaded only at its rim, and one soft reflection high up.
+		const float InGlass = Coverage(Distance - GlassRadius, 2.f);
+		FTexel Out = Tinted(Line, InGlass * (0.02f + 0.26f * FMath::SmoothStep(GlassRadius - 46.f, GlassRadius, Distance)));
+		Out = Over(Tinted(FVector3f(0.8f, 0.92f, 0.95f), 0.06f * InGlass * FMath::Exp(-FMath::Square((X * 0.62f + Y + 290.f) / 46.f))), Out);
+
+		// The reticle, on a breath of light that parts it from dark woods, and a dark bed for the dot.
+		constexpr float Open = 16.f;
+		constexpr float PostsFrom = 236.f;
+		const float Halo = FMath::Max(ReticleLine(Y, X, Open, 2.6f), ReticleLine(X, Y, Open, 2.6f));
+		float Drawn = FMath::Max(ReticleLine(Y, X, Open, 1.1f), ReticleLine(X, Y, Open, 1.1f));
+		Drawn = FMath::Max(Drawn, FMath::Max(ReticleLine(Y, X, PostsFrom, 4.2f), Y > 0.f ? ReticleLine(X, Y, PostsFrom, 4.2f) : 0.f));
+		for (int32 Mark = 1; Mark <= 3; ++Mark)
+		{
+			Drawn = FMath::Max(Drawn, Coverage(FMath::Abs(Y - 60.f * Mark) - 1.1f, 1.6f) * Coverage(FMath::Abs(X) - (18.f - 3.f * Mark), 1.6f));
+		}
+		Out = Over(Tinted(FVector3f(0.85f, 0.88f, 0.86f), 0.16f * Halo * InGlass), Out);
+		Out = Over(Tinted(Line, 0.88f * Drawn * InGlass), Out);
+		Out = Over(Tinted(Line, 0.55f * Coverage(Distance - 6.8f, 2.4f)), Out);
+
+		// The base under it runs off the picture; the knobs stand out from behind the ring.
+		if (Distance > GlassRadius)
+		{
+			Out = Over(Tinted(Metal(0.075f + 0.05f * FMath::Clamp(1.f - (Y - 440.f) / 30.f, 0.f, 1.f)), 0.985f * Coverage(CutBoxDistance(X, Y - 500.f, 120.f, 96.f, 16.f), 2.2f)), Out);
+			Out = Over(EvaluateScopeKnob(X, Y + 466.f, 52.f, 20.f, X), Out);
+			Out = Over(EvaluateScopeKnob(X - 466.f, Y, 20.f, 52.f, Y), Out);
+		}
+
+		// The ring: round in section, a dark step in it and one against the glass, a bright lip along its outer top edge.
+		const float Up = FMath::Clamp(-Y / FMath::Max(Distance, 1.f), 0.f, 1.f);
+		const float Round = FMath::Sin(PI * FMath::Clamp((Distance - GlassRadius) / (RingRadius - GlassRadius), 0.f, 1.f));
+		Out = Over(Tinted(Metal(0.055f + (0.04f + 0.09f * Up) * Round), 0.99f * Coverage(FMath::Max(Distance - RingRadius, GlassRadius - Distance), 2.f)), Out);
+		Out = Over(Tinted(FVector3f(0.46f, 0.5f, 0.52f), (0.1f + 0.6f * Up) * RingCoverage(Distance, RingRadius - 2.2f, 0.9f, 1.6f)), Out);
+		Out = Over(Tinted(Pit, 0.9f * RingCoverage(Distance, GlassRadius + 18.f, 1.4f, 1.6f)), Out);
+		Out = Over(Tinted(Pit, 0.9f * RingCoverage(Distance, GlassRadius + 2.2f, 2.2f, 1.6f)), Out);
+		Out = Over(Tinted(FVector3f(0.4f, 0.44f, 0.46f), (0.05f + 0.28f * Up) * RingCoverage(Distance, GlassRadius + 20.6f, 0.8f, 1.6f)), Out);
+		return Over(Tinted(FVector3f(0.3f, 0.62f, 0.52f), 0.8f * Coverage(CutBoxDistance(X, Y - GlassRadius - 35.f, 26.f, 2.f, 1.f), 1.5f)), Out);
+	}
+
 	FTexel EvaluateTexel(EIronveilUITexture Texture, float X, float Y, float U, float V, float Edge)
 	{
 		const float Distance = FMath::Sqrt(X * X + Y * Y);
@@ -369,20 +438,7 @@ namespace
 			// A bright, solid plate, plain on any ground: the ring's line does not run through it.
 			return EvaluateTouchFace(X, Y, { 0.02f, 1.f, 1.f, 0.78f, 0.f, false, 0.f }, Edge);
 		case EIronveilUITexture::ScopeLens:
-		{
-			const FVector3f Black(0.f);
-			// Black beyond the lens, darkening toward its rim.
-			const FTexel Surround = Tinted(Black, 1.f - Coverage(Distance - 0.97f, Edge));
-			const FTexel RimShade = Tinted(Black, 0.45f * FMath::SmoothStep(0.78f, 0.97f, Distance));
-			// Duplex reticle: fine lines across the centre, thick posts toward the rim.
-			const float AbsX = FMath::Abs(X);
-			const float AbsY = FMath::Abs(Y);
-			const float HalfWidth = FMath::Max(AbsX, AbsY) > 0.45f ? 0.012f : 0.0035f;
-			const float Line = FMath::Max(Coverage(AbsY - HalfWidth, Edge) * (AbsX > 0.02f ? 1.f : 0.f), Coverage(AbsX - HalfWidth, Edge) * (AbsY > 0.02f ? 1.f : 0.f));
-			const FTexel Reticle = Tinted(Black, 0.9f * Line * Coverage(Distance - 0.97f, Edge));
-			const FTexel CentreDot = Tinted(FVector3f(1.f, 0.16f, 0.12f), Coverage(Distance - 0.008f, Edge));
-			return Over(CentreDot, Over(Reticle, Over(RimShade, Surround)));
-		}
+			return EvaluateScope(U, V);
 		case EIronveilUITexture::RedDot:
 		{
 			// A core burnt almost white, for autumn leaves are as red and orange as the light round it; then the red itself and
@@ -426,8 +482,8 @@ namespace
 		{
 		case EIronveilUITexture::HorizontalFade: return FIntPoint(256, 4);
 		case EIronveilUITexture::VerticalFade: return FIntPoint(4, 256);
-		// Drawn the full height of the screen, so its reticle lines need the extra resolution.
-		case EIronveilUITexture::ScopeLens: return FIntPoint(1024, 1024);
+		// Drawn nearly the full height of the screen, so its reticle's lines need the resolution.
+		case EIronveilUITexture::ScopeLens: return FIntPoint(1000, 1040);
 		case EIronveilUITexture::RedDot: return FIntPoint(64, 64);
 		case EIronveilUITexture::RedDotSight: return FIntPoint(384, 672);
 		case EIronveilUITexture::Frame:

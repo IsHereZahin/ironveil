@@ -30,7 +30,9 @@ public:
 		{
 			return;
 		}
-		if (InView.bPointer && (InView.Metres != View.Metres || Words.IsEmpty()))
+		// The ring says all there is to say by itself. Why it is amber stands under the compass (AIronveilHUD::GatherDropData):
+		// beside the ring those words lay on the lines and on the player's own body.
+		if (InView.bPointer && (Words.IsEmpty() || InView.Metres != View.Metres))
 		{
 			Words = FText::Format(LOCTEXT("LandsAway", "Lands {0} m away"), InView.Metres).ToString();
 			WordsSize = FVector2f(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Words, Font));
@@ -71,8 +73,15 @@ private:
 	static constexpr float ArrowHalf = 18.f;
 	static constexpr float WordsFontSize = 26.f;
 	static constexpr float WordsGap = 6.f;
-	/** Beside the ring they stand to its right, unless it is farther right than this share of the screen, by the button. */
-	static constexpr float WordsRightUntil = 0.62f;
+	/** They keep between these shares of the screen's width, clear of the stick and of the button. */
+	static constexpr float WordsStartAt = 0.2f;
+	static constexpr float WordsEndBy = 0.84f;
+	/**
+	 * Beside the pointer they stand to its right until they would end past the first of these, and come back only once they would
+	 * end that much short of it: in a turn they went from one side to the other with every picture (drop gate 6, 2026-12-28).
+	 */
+	static constexpr float WordsTurnAt = 0.76f;
+	static constexpr float WordsComeBack = 0.08f;
 
 	void Line(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, const TArray<FVector2f>& Points, const FLinearColor& Tint) const
 	{
@@ -104,6 +113,22 @@ private:
 		Line(Out, Layer, Geometry, Run, Tint);
 	}
 
+	/** Beside the pointer, on the side that has room for them. */
+	void PaintWordsBeside(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, const FVector2f& Middle, const FLinearColor& Tint) const
+	{
+		const float Aside = PointerRadius + WordsGap + LineEdge;
+		bWordsLeft = Middle.X + Aside + WordsSize.X > Geometry.GetLocalSize().X * (bWordsLeft ? WordsTurnAt - WordsComeBack : WordsTurnAt);
+		PaintWords(Out, Layer, Geometry, Middle + FVector2f(bWordsLeft ? -Aside - WordsSize.X : Aside, -WordsSize.Y * 0.5f), Tint);
+	}
+
+	void PaintWords(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, const FVector2f& At, const FLinearColor& Tint) const
+	{
+		FSlateFontInfo Faded = Font;
+		Faded.OutlineSettings.OutlineColor.A *= Tint.A;
+		FSlateDrawElement::MakeText(Out, Layer + 1, Geometry.ToPaintGeometry(WordsSize, FSlateLayoutTransform(At)), Words, Faded, ESlateDrawEffect::None,
+			Tint * IronveilUIStyle::TextColor);
+	}
+
 	void PaintPointer(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, const FLinearColor& Tint) const
 	{
 		const FVector2f Middle = View.PointerAt * FVector2f(Geometry.GetLocalSize());
@@ -119,19 +144,24 @@ private:
 		const FVector2f Across(-Along.Y, Along.X);
 		Line(Out, Layer, Geometry, { Middle + Along * ArrowFoot + Across * ArrowHalf, Middle + Along * ArrowTip, Middle + Along * ArrowFoot - Across * ArrowHalf }, Tint);
 		// How far, under the ring; with the arrow there, beside it: over it they lay on the player's own boots.
-		const bool bBeside = Along.Y > 0.3f;
-		const float Beside = View.PointerAt.X > WordsRightUntil ? -PointerRadius - WordsGap - WordsSize.X : PointerRadius + WordsGap;
-		const FVector2f WordsAt = bBeside ? FVector2f(Beside, -WordsSize.Y * 0.5f) : FVector2f(-WordsSize.X * 0.5f, PointerRadius + WordsGap);
-		FSlateFontInfo Faded = Font;
-		Faded.OutlineSettings.OutlineColor.A *= Tint.A;
-		FSlateDrawElement::MakeText(Out, Layer + 1, Geometry.ToPaintGeometry(WordsSize, FSlateLayoutTransform(Middle + WordsAt)), Words, Faded,
-			ESlateDrawEffect::None, Tint * IronveilUIStyle::TextColor);
+		if (Along.Y > 0.3f)
+		{
+			PaintWordsBeside(Out, Layer, Geometry, Middle, Tint);
+		}
+		else
+		{
+			const float Wide = Geometry.GetLocalSize().X;
+			const float Left = FMath::Max(FMath::Min(Middle.X - WordsSize.X * 0.5f, Wide * WordsEndBy - WordsSize.X), Wide * WordsStartAt);
+			PaintWords(Out, Layer, Geometry, FVector2f(Left, Middle.Y + PointerRadius + WordsGap), Tint);
+		}
 	}
 
 	FIronveilLandingView View;
 	FSlateFontInfo Font;
 	FString Words;
 	FVector2f WordsSize = FVector2f::ZeroVector;
+	/** The side they were last painted on, which only the painting knows. */
+	mutable bool bWordsLeft = false;
 };
 
 TSharedRef<SWidget> ULandingMarkWidget::RebuildWidget()

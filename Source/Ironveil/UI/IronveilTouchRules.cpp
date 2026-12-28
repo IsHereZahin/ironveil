@@ -289,7 +289,7 @@ namespace IronveilTouchRulesDetail
 		}
 		if (!Moment.bWaiting)
 		{
-			// On the airfield its own screen has the map and the menu (UDepartureWidget).
+			// Before the flight the opening's screen has the map and the menu (UDepartureWidget).
 			States[EControl::System] = Seen(Data.bScoreboardShown);
 			States[EControl::MapTap] = Seen();
 		}

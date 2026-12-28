@@ -61,6 +61,10 @@ struct IRONVEIL_API FIronveilControlSettings
 	UPROPERTY()
 	bool bSwiftTurn = true;
 
+	/** Touch: the view turns to the enemy near the crosshair while firing (FIronveilAimFollow). */
+	UPROPERTY()
+	bool bAimFollow = true;
+
 	UPROPERTY()
 	FIronveilLootPreferences Loot;
 

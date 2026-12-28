@@ -14,7 +14,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
-#include "Drop/IronveilDeparture.h"
+#include "Drop/IronveilDropClock.h"
 #include "UI/IronveilUIResources.h"
 #include "UI/IronveilUIStyle.h"
 #include "UI/MapWidgets.h"
@@ -41,16 +41,17 @@ namespace
 	const FLinearColor DepartureRuleColor(1.f, 1.f, 1.f, 0.35f);
 	/** Two fine lines of a phone's picture: any less is lost over cloud. */
 	constexpr float DepartureProgressHeight = 6.f;
-	constexpr float DepartureProgressGap = 4.f;
 	const FLinearColor DepartureProgressTrack(1.f, 1.f, 1.f, 0.18f);
 	/** Under all that stands here, darker than the notes of the drop: its small words and signs lie on white cloud as often as on blue. */
 	constexpr float DepartureGround = 0.7f;
 
-	/** This many seconds before the call the board makes way for the seconds alone. */
+	/** The board makes way for this many seconds, counted alone: the run aboard. */
+	constexpr int32 DepartureCounted = static_cast<int32>(IronveilDropClock::CountEnds - IronveilDropClock::BoardingFrom);
+	/** This many before them whoever reads the map is told to look up. */
 	constexpr int32 DepartureLastCall = 5;
 	constexpr float DepartureStripHeight = 46.f;
-	/** Room for "Boarding" and the longest seat, so it stands still while its words change. */
-	constexpr float DepartureStripWidth = 296.f;
+	/** Room for "Take-off in 11" and the longest seat, so it stands still while its words change. */
+	constexpr float DepartureStripWidth = 372.f;
 	/** Between its words and the seat's number, to both sides of a rule of its own. */
 	constexpr float DepartureStripGap = 16.f;
 	constexpr float DepartureStripRule = 22.f;
@@ -109,6 +110,8 @@ namespace
 		PartSlot->SetVerticalAlignment(VAlign_Center);
 		PartSlot->SetPadding(FMargin(GapBefore, 0.f, 0.f, 0.f));
 	}
+
+	int32 DepartureSecondsUntil(double Time, double Seconds) { return FMath::Max(FMath::CeilToInt32(Time - Seconds), 0); }
 
 	/** Takes a part some way towards shown or gone; one that is gone costs nothing. */
 	void FadeDeparturePart(UWidget* Part, float& Share, bool bShown, float DeltaSeconds)
@@ -181,8 +184,7 @@ UWidget* UDepartureWidget::BuildBoard()
 	UVerticalBox* Words = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	PlaceText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Heading);
 	Words->AddChildToVerticalBox(PlaceText)->SetHorizontalAlignment(HAlign_Right);
-	NextText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Label);
-	Words->AddChildToVerticalBox(NextText)->SetHorizontalAlignment(HAlign_Right);
+	Words->AddChildToVerticalBox(MakeHudText(WidgetTree, LOCTEXT("BoardingIn", "Boarding in"), ETextStyle::Label))->SetHorizontalAlignment(HAlign_Right);
 
 	ClockText = MakeHudText(WidgetTree, FText::GetEmpty(), ETextStyle::Number);
 
@@ -221,23 +223,10 @@ UWidget* UDepartureWidget::BuildProgress()
 {
 	using namespace IronveilUIStyle;
 
-	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	// As long as the time it stands for.
-	const auto AddStretch = [this, Row](double Lasts, float GapBefore)
-	{
-		UProgressBar* Bar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
-		StyleProgressBar(Bar, DepartureProgressTrack);
-		Bar->SetFillColorAndOpacity(AccentColor);
-		UHorizontalBoxSlot* BarSlot = Row->AddChildToHorizontalBox(Bar);
-		FSlateChildSize Width(ESlateSizeRule::Fill);
-		Width.Value = static_cast<float>(Lasts);
-		BarSlot->SetSize(Width);
-		BarSlot->SetPadding(FMargin(GapBefore, 0.f, 0.f, 0.f));
-		return Bar;
-	};
-	LandingBar = AddStretch(IronveilDeparture::TouchesDown, 0.f);
-	CallBar = AddStretch(IronveilDeparture::BoardingFrom - IronveilDeparture::TouchesDown, DepartureProgressGap);
-	return WithDepartureHeight(WidgetTree, Row, DepartureProgressHeight);
+	CallBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
+	StyleProgressBar(CallBar, DepartureProgressTrack);
+	CallBar->SetFillColorAndOpacity(AccentColor);
+	return WithDepartureHeight(WidgetTree, CallBar, DepartureProgressHeight);
 }
 
 UWidget* UDepartureWidget::BuildStrip()
@@ -331,18 +320,14 @@ void UDepartureWidget::SetPlayers(int32 Here, int32 Expected)
 
 void UDepartureWidget::Refresh(const FDepartureScreenView& View, float DeltaSeconds)
 {
-	if (View.Phase != ShownPhase)
-	{
-		ShownPhase = View.Phase;
-		StripText->SetText(View.Phase == EIronveilDeparturePhase::Boarding ? LOCTEXT("Boarding", "Boarding") : LOCTEXT("BoardingIn", "Boarding in"));
-	}
+	ShownPhase = View.Phase;
 	if (View.Seconds.IsSet())
 	{
 		UpdateWait(View.Seconds.GetValue());
+		UpdateStrip(View.Seconds.GetValue());
 	}
-	bLastCall = View.Phase == EIronveilDeparturePhase::Waiting && bShownLanded && ShownLeft <= DepartureLastCall;
-	// Before the call only the word of the server can be here already, ahead of this machine's clock.
-	ShowSeat(View.Phase == EIronveilDeparturePhase::Boarding ? View.SeatNumber : 0);
+	// Beside the counted seconds it would be one number too many.
+	ShowSeat(ShownLeft == 0 ? View.SeatNumber : 0);
 	LiftCurtain(View, DeltaSeconds);
 	ShowParts(View, DeltaSeconds);
 	Beat(DeltaSeconds);
@@ -361,6 +346,11 @@ void UDepartureWidget::Refresh(const FDepartureScreenView& View, float DeltaSeco
 bool UDepartureWidget::IsOver() const
 {
 	return ShownPhase == EIronveilDeparturePhase::None && CurtainLift.IsFinished();
+}
+
+bool UDepartureWidget::IsLastCall() const
+{
+	return ShownLeft != INDEX_NONE && ShownLeft <= DepartureCounted + DepartureLastCall;
 }
 
 void UDepartureWidget::LiftCurtain(const FDepartureScreenView& View, float DeltaSeconds)
@@ -384,25 +374,33 @@ void UDepartureWidget::LiftCurtain(const FDepartureScreenView& View, float Delta
 
 void UDepartureWidget::UpdateWait(double Seconds)
 {
-	const bool bLanded = Seconds >= IronveilDeparture::TouchesDown;
-	const int32 Left = FMath::Max(FMath::CeilToInt32((bLanded ? IronveilDeparture::BoardingFrom : IronveilDeparture::TouchesDown) - Seconds), 0);
-	if (Left == ShownLeft && bLanded == bShownLanded)
+	const int32 Left = DepartureSecondsUntil(IronveilDropClock::CountEnds, Seconds);
+	if (Left == ShownLeft)
 	{
 		return;
 	}
 	ShownLeft = Left;
-	bShownLanded = bLanded;
 	const FText Clock = IronveilUIStyle::FormatClock(Left);
-	NextText->SetText(bLanded ? LOCTEXT("BoardingIn", "Boarding in") : LOCTEXT("LandsIn", "Transport lands in"));
 	ClockText->SetText(Clock);
-	WaitLine = FText::Format(bLanded ? LOCTEXT("BoardingInLine", "Boarding in {0}") : LOCTEXT("LandsInLine", "Transport lands in {0}"), Clock);
-	LandingBar->SetPercent(static_cast<float>(Seconds / IronveilDeparture::TouchesDown));
-	CallBar->SetPercent(static_cast<float>((Seconds - IronveilDeparture::TouchesDown) / (IronveilDeparture::BoardingFrom - IronveilDeparture::TouchesDown)));
+	WaitLine = FText::Format(LOCTEXT("BoardingInLine", "Boarding in {0}"), Clock);
+	CallBar->SetPercent(static_cast<float>(Seconds / IronveilDropClock::CountEnds));
 	if (Left > 0)
 	{
 		CountText->SetText(FText::AsNumber(Left));
 		CountBeat.Restart();
 	}
+}
+
+void UDepartureWidget::UpdateStrip(double Seconds)
+{
+	const int32 ToTakeOff = DepartureSecondsUntil(IronveilDropClock::RunBegins, Seconds);
+	// Gone from then on: it keeps its last words while it fades.
+	if (ShownLeft > 0 || ToTakeOff == 0 || ToTakeOff == ShownToTakeOff)
+	{
+		return;
+	}
+	ShownToTakeOff = ToTakeOff;
+	StripText->SetText(FText::Format(LOCTEXT("TakeOffIn", "Take-off in {0}"), ToTakeOff));
 }
 
 void UDepartureWidget::ShowSeat(int32 Number)
@@ -421,12 +419,13 @@ void UDepartureWidget::ShowParts(const FDepartureScreenView& View, float DeltaSe
 	// Coming in after the pre-match screen has gone, not from under it.
 	const bool bWaiting = View.Phase == EIronveilDeparturePhase::Waiting && !View.bBeforeMatch;
 	// The server's clock can come a moment after the match: without it the board would have nothing to say.
-	const bool bBoard = bWaiting && View.Seconds.IsSet() && !bLastCall;
-	// With the ramp shut everybody is aboard, and the pictures of the take-off need no words.
-	const bool bBoarding = View.Phase == EIronveilDeparturePhase::Boarding && View.Seconds.IsSet() && View.Seconds.GetValue() < IronveilDeparture::RampShut;
+	const bool bCounts = View.Seconds.IsSet() && ShownLeft > 0 && ShownLeft <= DepartureCounted;
+	const bool bBoard = bWaiting && View.Seconds.IsSet() && !bCounts;
+	// The pictures of the take-off need no words.
+	const bool bBoarding = View.Phase == EIronveilDeparturePhase::Boarding && View.Seconds.IsSet() && View.Seconds.GetValue() < IronveilDropClock::RunBegins;
 	FadeDeparturePart(Board, BoardShare, bBoard, DeltaSeconds);
-	FadeDeparturePart(Strip, StripShare, bLastCall || bBoarding, DeltaSeconds);
-	FadeDeparturePart(Count, CountShare, bLastCall, DeltaSeconds);
+	FadeDeparturePart(Strip, StripShare, bCounts || bBoarding, DeltaSeconds);
+	FadeDeparturePart(Count, CountShare, bCounts, DeltaSeconds);
 	for (UTouchButtonWidget* Button : Buttons)
 	{
 		Button->SetShown(bWaiting);

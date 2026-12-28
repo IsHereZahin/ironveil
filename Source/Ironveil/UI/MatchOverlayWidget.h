@@ -143,6 +143,13 @@ private:
 	void UpdateResultsCountUp();
 	void SetStatus(const FText& Status);
 
+	/** A finger came down on one of the results' buttons. */
+	UFUNCTION()
+	void HandleResultsPressed();
+
+	/** Whether the tap that has just ended began before the results' buttons take any. */
+	bool IsEarlyResultsTap() const;
+
 	UFUNCTION()
 	void HandleResumeClicked();
 
@@ -316,4 +323,8 @@ private:
 	bool bLobbyWaiting = false;
 	bool bMenuCanRestart = true;
 	bool bResultsShowScoreboard = false;
+	/** Until the results' buttons take a tap. */
+	float ResultsSettleLeft = 0.f;
+	/** The finger on them came down before that: its tap does nothing, whenever it ends. */
+	bool bResultsPressedEarly = false;
 };

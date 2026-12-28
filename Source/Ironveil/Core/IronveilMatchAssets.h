@@ -5,28 +5,37 @@
 struct FStreamableHandle;
 
 /**
- * What a match may need from one moment to the next (a shot's sound and flash, a weapon's model, a move of the body), read in the
- * background while the players still wait, and held until the match is over. Each of them, read only when it was first needed,
- * stopped the picture for a moment in the middle of a fight; and whatever nobody held, the next collection threw out again.
+ * What a match needs besides its map, from the players' bodies to a shot's sound, read in the background while they still
+ * wait and held as long as it is needed. Each of them, read only when it was first needed, stopped the picture for a moment;
+ * and whatever nobody held, the next collection threw out again. Held in two parts: what only the opening shows, from the
+ * bunker to the landing, goes again once everybody is down. UIronveilMapPreloader has it, from one match to the next.
  */
 class FIronveilMatchAssets
 {
 public:
 	FIronveilMatchAssets() = default;
-	~FIronveilMatchAssets() { Release(); }
+	~FIronveilMatchAssets();
 	UE_NONCOPYABLE(FIronveilMatchAssets);
 
-	/** Begins to read. Not for a dedicated server: it shows and plays nothing. */
+	/** Begins to read whatever of it is not held yet. */
 	void Hold();
+	/** All that is held is there. */
+	bool IsReady() const;
+	/** Stops the game until it is: only while nothing is shown. */
+	void WaitUntilReady();
+	void ReleaseOpening();
 	void Release();
 
+	/** From here on the match is seen, or no longer: in between, the log names whatever is still read at once, a stop of the picture somebody has to mend. */
+	void SetSeen(bool bSeen);
+
 private:
-	TSharedPtr<FStreamableHandle> Held;
+	TSharedPtr<FStreamableHandle> ForMatch;
+	TSharedPtr<FStreamableHandle> ForOpening;
 #if !UE_BUILD_SHIPPING
-	/** Names in the log whatever is still read at once while the match is on: a stop of the picture somebody has to mend. */
-	void Watch(const FString& Package) const;
+	void ReportReadAtOnce(const FString& Package) const;
 
 	FDelegateHandle Watching;
-	double HeldSince = 0.0;
+	double SeenSince = 0.0;
 #endif
 };

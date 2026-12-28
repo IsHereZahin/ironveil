@@ -15,9 +15,11 @@
 #include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
+#include "Components/SizeBoxSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Core/IronveilLog.h"
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformTime.h"
 #include "Items/HealingDefinition.h"
@@ -32,7 +34,6 @@
 #include "Widgets/Input/SVirtualJoystick.h"
 
 #if !UE_BUILD_SHIPPING
-#include "Core/IronveilLog.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
@@ -60,18 +61,20 @@ namespace
 	constexpr double TouchMakeRoomTurn = 15.0;
 	constexpr double TouchMakeRoomFurthest = 700.0;
 
-	/** The scoreboard and the menu: in the corner on a map without a picture, else in a column beside the minimap. */
+	/** The menu and the scoreboard: in a column beside the minimap, or on a map without a picture side by side, so far from the corner. */
 	constexpr float TouchSystemDiameter = 76.f;
-	const FVector2D TouchScoreboardAnchor(0.912f, 0.075f);
-	const FVector2D TouchMenuAnchor(0.969f, 0.075f);
-	constexpr float TouchBesideMapGap = 12.f;
-	/** Between the middles of the two in that column: a thumb that means one of them never finds the other. */
-	constexpr float TouchSystemStep = 158.f;
+	constexpr float TouchSystemCorner = 80.f;
+	/** From their discs to the minimap, which takes taps of its own: as much as a thumb has round them. */
+	constexpr float TouchBesideMapGap = 34.f;
+	/** Between the middles of the two in that column: a thumb that means one of them never finds the other, and has all of the first below the screen's edge. */
+	constexpr float TouchSystemStep = 150.f;
 	/** Leave Match, in the bottom-left corner the stick and the bag leave free once the player is out. */
-	const FVector2D TouchLeaveButtonSize(320.f, 96.f);
+	const FVector2D TouchLeaveButtonSize(320.f, 128.f);
+	/** A finger finds it so far over and under that as well. */
+	constexpr float TouchLeaveReach = 8.f;
 	const FVector2D TouchLeaveButtonInset(40.f, -40.f);
-	/** The same button above the two lines of the performance readout, while that is on. */
-	const FVector2D TouchLeaveButtonInsetOverReadout(40.f, -88.f);
+	/** It comes up under a thumb that was playing a moment ago: this long it only fades in and takes no tap. */
+	constexpr float TouchLeaveSettleSeconds = 1.f;
 
 	// Along the bottom, on one line: health to the left of the player's own figure and the weapons to the right of it and of the
 	// weapon they hold up to the eye. One place for both: a thumb that changes weapons in a fight must not have to look for them.
@@ -82,6 +85,9 @@ namespace
 	/** On a narrow screen the buttons push them this far in and no further. */
 	constexpr float TouchWeaponBarLeast = -46.f;
 	const FVector2D TouchCardSize(280.f, 96.f);
+	/** A finger finds a card this far over it and under it as well: 48 dp in all on the smallest phones. More of it below, where nothing else is; above, the largest reload button's reach ends just over it. */
+	constexpr float TouchCardAbove = 10.f;
+	constexpr float TouchCardBelow = 38.f;
 	/** Between the cards and a round button beside them. */
 	constexpr float TouchCardButtonGap = 14.f;
 	constexpr float TouchWeaponBarGap = 26.f;
@@ -108,9 +114,9 @@ namespace
 	/** Down, or back up, in about 80 ms. The press itself is sent the moment the finger lands. */
 	constexpr float TouchPressedScale = 0.94f;
 	constexpr float TouchPressSpeed = 38.f;
-	/** A finger landing just outside the drawn disc still counts, and none of the controls is ever smaller to a thumb than this radius. */
+	/** A finger landing just outside the drawn disc still counts, and none of the controls is ever smaller to a thumb than this radius: 48 dp across on the smallest phones, whose screens are 360 dp high. */
 	constexpr float TouchReachShare = 0.56f;
-	constexpr float TouchLeastReach = 64.f;
+	constexpr float TouchLeastReach = IronveilUIStyle::MatchTouchTarget * 0.5f;
 	/** Where the ring stands in a round picture, as a share of its radius (IronveilUIResources). */
 	constexpr float TouchRimShare = 0.94f;
 	/** Coming and going, for the eye alone. */
@@ -131,6 +137,10 @@ namespace
 	constexpr float TouchCaptionGap = 6.f;
 	constexpr float TouchCaptionSideGap = 14.f;
 	constexpr float TouchCaptionEdgeGap = 24.f;
+	/** What a line of it takes up, of its size; what is left to a disc beside it; and how far aside, in the button's own radius, that begins to be beside. */
+	constexpr float TouchCaptionLine = 1.2f;
+	constexpr float TouchCaptionDiscGap = 6.f;
+	constexpr float TouchCaptionBeside = 1.25f;
 
 	/** What runs goes round the button from the top, clockwise. */
 	constexpr float TouchProgressWidth = 5.f;
@@ -173,6 +183,8 @@ namespace
 	constexpr double TouchVaultLingers = 0.2;
 	/** Cancel stands this far to the side of the grenade and as far under it: past what an aim ever takes, and not straight below, where one that is lowered goes. */
 	constexpr float TouchCancelAside = 210.f;
+	/** Between the word under Cancel and the weapon cards, where it stands over them. */
+	constexpr float TouchCancelOverCards = 45.f;
 	/** The grenade's finger has gone to Cancel, and was not put down there, once it is this far from where it landed (layout units). */
 	constexpr float TouchCancelTravel = 40.f;
 	/** So far outside Cancel's own reach that finger already leaves the view alone: it aims at the button now. */
@@ -205,9 +217,9 @@ namespace
 	constexpr float TouchHealChoicesSeconds = 4.f;
 	constexpr int32 TouchHealChoices = 3;
 	constexpr float TouchHealChoiceDiameter = 112.f;
-	/** Their column: off the heal button's rim, how much lower than it (to stay clear of the grenade over it), and off the screen's top and bottom. */
+	/** Their column: off the heal button's rim, how much lower than it (between the Nearby list over it and the weapon cards under it), and off the screen's top and bottom. */
 	constexpr float TouchHealChoiceGap = 24.f;
-	constexpr float TouchHealChoicesLower = 26.f;
+	constexpr float TouchHealChoicesLower = 16.f;
 	constexpr float TouchHealChoicesEdge = 10.f;
 	/** Between what a thumb has of one of them and of the next. */
 	constexpr float TouchHealChoiceApart = 4.f;
@@ -259,10 +271,11 @@ namespace
 	constexpr float TouchStickLockedReach = 1.4f;
 	/**
 	 * How far from the resting base a finger still finds the stick, in layout units: over the whole left of the screen but its
-	 * uppermost quarter, under the buttons there. To the right it reaches past the middle of any screen and is cut off where
-	 * touches start to turn the view (AcceptsTouchAt).
+	 * uppermost quarter, under the buttons there; to its left and its lower edge on a tablet, beside a camera's cut-out and at
+	 * the smallest size too, which shrinks this as well. To the right it reaches past the middle of any screen and is cut off
+	 * where touches start to turn the view (AcceptsTouchAt).
 	 */
-	const FMargin TouchStickCatch(420.f, 520.f, 1200.f, 320.f);
+	const FMargin TouchStickCatch(600.f, 520.f, 1200.f, 490.f);
 	/**
 	 * A finger further out than this (in base radii) drags the steering's centre along, so turning back answers after the
 	 * same short way wherever the thumb has got to, not only once it has come all the way back over the base.
@@ -396,7 +409,8 @@ IronveilTouchControls::FSpot IronveilTouchControls::GetSpot(EIronveilTouchSpot S
 	case EIronveilTouchSpot::Reload: return { FVector2D(0.773f, 0.78f), 126.f, IronveilIcons::Reload };
 	case EIronveilTouchSpot::Heal: return { FVector2D(0.765f, 0.63f), 112.f, IronveilIcons::Medkit };
 	case EIronveilTouchSpot::Grenade: return { FVector2D(0.788f, 0.504f), 112.f, IronveilIcons::Grenade };
-	case EIronveilTouchSpot::Backpack: return { FVector2D(0.048f, 0.87f), 112.f, IronveilIcons::Backpack };
+	// As deep in the corner as its touch area still lies on the screen at every size: the thumb that moves comes down between here and the stick.
+	case EIronveilTouchSpot::Backpack: return { FVector2D(0.036f, 0.925f), 112.f, IronveilIcons::Backpack };
 	default: return FSpot();
 	}
 }
@@ -417,7 +431,7 @@ FText IronveilTouchControls::GetSpotName(EIronveilTouchSpot Spot)
 	case EIronveilTouchSpot::Reload: return LOCTEXT("SpotReload", "Reload");
 	case EIronveilTouchSpot::Heal: return LOCTEXT("SpotHeal", "Heal");
 	case EIronveilTouchSpot::Grenade: return LOCTEXT("SpotGrenade", "Grenade");
-	case EIronveilTouchSpot::PickUp: return LOCTEXT("SpotPickUp", "Pick up");
+	case EIronveilTouchSpot::PickUp: return LOCTEXT("SpotPickUp", "Take, open, revive");
 	case EIronveilTouchSpot::Backpack: return LOCTEXT("SpotBackpack", "Backpack");
 	default: return FText::GetEmpty();
 	}
@@ -450,6 +464,12 @@ namespace
 		return UMapHUDWidget::MinimapOffset.X + UMapHUDWidget::MinimapSize + TouchBesideMapGap + TouchSystemDiameter;
 	}
 
+	/** Where a finger begins to find the cards, on a safe area so high. */
+	double GetCardsTouchTop(const FVector2D& AreaSize)
+	{
+		return AreaSize.Y - TouchBottomInset - TouchCardSize.Y - TouchCardAbove;
+	}
+
 	double GetTwoCardsWidth()
 	{
 		return TouchCardSize.X * (1.0 + UWeaponCardWidget::CarriedWidthShare) + TouchWeaponBarGap;
@@ -458,7 +478,7 @@ namespace
 	/** Does a round control there touch what never moves: the line along the bottom, the minimap's corner, the Nearby list? */
 	bool IsOnFixedPart(const FVector2D& Middle, double Reach, const FVector2D& AreaSize)
 	{
-		const double BottomLineTop = AreaSize.Y - TouchBottomInset - TouchCardSize.Y;
+		const double BottomLineTop = GetCardsTouchTop(AreaSize);
 		const double CornerLeft = AreaSize.X - GetMinimapCornerWidth() - (TouchLeastReach - TouchSystemDiameter * 0.5);
 		const FBox2D Parts[] = {
 			FBox2D(FVector2D(AreaSize.X * 0.5 - TouchHealthStripReach, BottomLineTop), FVector2D(AreaSize.X * 0.5 + TouchWeaponBarLeft + GetTwoCardsWidth(), AreaSize.Y)),
@@ -610,21 +630,23 @@ void IronveilTouchControls::PlaceNextThrow(UTouchButtonWidget& Button, const FPl
 	ButtonSlot->SetPosition(Way);
 }
 
-float IronveilTouchControls::GetWeaponBarLeft(const FPlaces& Places, bool bOneCard)
+float IronveilTouchControls::GetWeaponBarLeft(const FPlaces& Places)
 {
 	const FVector2D& Room = Places.GetArea();
-	const double CardsWidth = bOneCard ? TouchCardSize.X : GetTwoCardsWidth();
+	const double CardsWidth = GetTwoCardsWidth();
 	const double CardTop = Room.Y - TouchBottomInset - TouchCardSize.Y - TouchCardButtonGap;
+	const double TouchTop = GetCardsTouchTop(Room);
 	double Left = TouchWeaponBarLeft;
 	for (uint8 Index = 0; Index < static_cast<uint8>(EIronveilTouchSpot::Count); ++Index)
 	{
 		const EIronveilTouchSpot Spot = static_cast<EIronveilTouchSpot>(Index);
 		const FVector2D Middle = Places.GetMiddle(Spot);
 		const double Radius = GetSpot(Spot).Diameter * 0.5 * Places.GetSizeFactor();
-		if (Middle.X > Room.X * 0.5 && Middle.Y + Radius > CardTop)
+		const double Reach = Places.GetTouchRadius(Spot);
+		if (Middle.X > Room.X * 0.5 && (Middle.Y + Radius > CardTop || Middle.Y + Reach > TouchTop))
 		{
-			// It reaches down beside the cards, which end before it.
-			Left = FMath::Min(Left, Middle.X - Radius - TouchCardButtonGap - CardsWidth - Room.X * 0.5);
+			// It reaches down beside the cards, which end before it, and before what a thumb has of it.
+			Left = FMath::Min(Left, Middle.X - FMath::Max(Radius + TouchCardButtonGap, Reach) - CardsWidth - Room.X * 0.5);
 		}
 	}
 	return static_cast<float>(FMath::Max(Left, static_cast<double>(TouchWeaponBarLeast)));
@@ -655,6 +677,54 @@ namespace
 		return true;
 	}
 
+	/** How low Cancel may stand at that distance across the screen, so that its word and the weapon in the card under it do not crowd each other. */
+	double FindLowestOverCards(const IronveilTouchControls::FPlaces& Places, double X)
+	{
+		const FVector2D& AreaSize = Places.GetArea();
+		const double Radius = 0.5 * IronveilTouchControls::GetSpot(EIronveilTouchSpot::Reload).Diameter * Places.GetSizeFactor();
+		const double Left = AreaSize.X * 0.5 + IronveilTouchControls::GetWeaponBarLeft(Places);
+		if (X + Radius < Left || X - Radius > Left + GetTwoCardsWidth())
+		{
+			return AreaSize.Y;
+		}
+		const double Word = Radius * TouchRimShare + TouchCaptionGap + TouchCaptionLine * TouchCaptionSize / TouchPointsPerUnit;
+		return AreaSize.Y - TouchBottomInset - TouchCardSize.Y - TouchCancelOverCards - Word;
+	}
+
+	/** The room across the screen for the word under what the player stands at, between the discs on either side of it. */
+	FVector2D FindWordRoom(const IronveilTouchControls::FPlaces& Places)
+	{
+		const FVector2D Middle = Places.GetMiddle(EIronveilTouchSpot::PickUp);
+		const double Size = Places.GetSizeFactor();
+		const double Own = 0.5 * IronveilTouchControls::GetSpot(EIronveilTouchSpot::PickUp).Diameter * Size;
+		const double Top = Middle.Y + Own * TouchRimShare + TouchCaptionGap;
+		const double Foot = Top + TouchCaptionLine * TouchCaptionSize / TouchPointsPerUnit;
+		FVector2D Room(0.0, Places.GetArea().X);
+		for (uint8 Index = 0; Index < static_cast<uint8>(EIronveilTouchSpot::Count); ++Index)
+		{
+			const EIronveilTouchSpot Spot = static_cast<EIronveilTouchSpot>(Index);
+			const FVector2D Other = Places.GetMiddle(Spot);
+			const double Aside = Other.X - Middle.X;
+			const double Radius = 0.5 * IronveilTouchControls::GetSpot(Spot).Diameter * Size + TouchCaptionDiscGap;
+			const double Level = Other.Y - FMath::Clamp(Other.Y, Top, Foot);
+			// From what lies over or under the word no step aside gets it away. The button itself is one of those.
+			if (FMath::Abs(Level) >= Radius || FMath::Abs(Aside) <= Own * TouchCaptionBeside)
+			{
+				continue;
+			}
+			const double Reach = FMath::Sqrt(FMath::Square(Radius) - FMath::Square(Level));
+			if (Aside > 0.0)
+			{
+				Room.Y = FMath::Min(Room.Y, Other.X - Reach);
+			}
+			else
+			{
+				Room.X = FMath::Max(Room.X, Other.X + Reach);
+			}
+		}
+		return Room;
+	}
+
 	/** Cancel's middle in layout units: towards the middle of the screen and down from the grenade, wherever the player has that, or the next corner round it that is free. */
 	FVector2D FindCancelPlace(const IronveilTouchControls::FPlaces& Places)
 	{
@@ -663,9 +733,11 @@ namespace
 		const double Inwards = Grenade.X < Places.GetArea().X * 0.5 ? Step : -Step;
 		for (const FVector2D& Way : { FVector2D(Inwards, Step), FVector2D(Inwards, -Step), FVector2D(-Inwards, Step), FVector2D(-Inwards, -Step) })
 		{
-			if (IsFreeForCancel(Places, Grenade + Way))
+			const FVector2D Place = Grenade + Way;
+			if (IsFreeForCancel(Places, Place))
 			{
-				return Grenade + Way;
+				const FVector2D Raised(Place.X, FMath::Min(Place.Y, FindLowestOverCards(Places, Place.X)));
+				return IsFreeForCancel(Places, Raised) ? Raised : Place;
 			}
 		}
 		// Reload is away while a throw is aimed.
@@ -819,14 +891,14 @@ FReply UTouchControlWidget::NativeOnTouchStarted(const FGeometry& InGeometry, co
 	const FVector2D ScreenPosition = InGestureEvent.GetScreenSpacePosition();
 	if (bWanted && AcceptsTouchAt(InGeometry.AbsoluteToLocal(ScreenPosition), InGeometry.GetLocalSize()))
 	{
-		return TakeFinger(InGeometry, InGestureEvent);
+		return TakeFinger(InGestureEvent, InGeometry, ScreenPosition);
 	}
 	// Slate has found this box, and asks no other one the finger is in as well: the round shapes sort that out here.
 	UTouchControlWidget* Neighbour = FindNeighbourAt ? FindNeighbourAt(*this, ScreenPosition) : nullptr;
-	return Neighbour ? Neighbour->TakeFinger(Neighbour->GetCachedGeometry(), InGestureEvent) : FReply::Unhandled();
+	return Neighbour ? Neighbour->TakeFinger(InGestureEvent, Neighbour->GetCachedGeometry(), ScreenPosition) : FReply::Unhandled();
 }
 
-FReply UTouchControlWidget::TakeFinger(const FGeometry& Geometry, const FPointerEvent& Event)
+FReply UTouchControlWidget::TakeFinger(const FPointerEvent& Event, const FGeometry& Geometry, const FVector2D& LandedAt)
 {
 	if (Finger.IsSet())
 	{
@@ -834,9 +906,14 @@ FReply UTouchControlWidget::TakeFinger(const FGeometry& Geometry, const FPointer
 		return FReply::Handled();
 	}
 	Finger = Event.GetPointerIndex();
+	LandedScreenPosition = LandedAt;
 	LastScreenPosition = Event.GetScreenSpacePosition();
-	LandedScreenPosition = LastScreenPosition;
-	OnFingerDown(Geometry.AbsoluteToLocal(LastScreenPosition), Geometry.GetLocalSize());
+	OnFingerDown(Geometry.AbsoluteToLocal(LandedAt), Geometry.GetLocalSize());
+	const FVector2D Since = LastScreenPosition - LandedAt;
+	if (!Since.IsZero())
+	{
+		OnFingerMove(Geometry.AbsoluteToLocal(LastScreenPosition), Geometry.GetLocalSize(), Since);
+	}
 	// Capture keeps this finger's moves and lift coming here even once it slides off the control.
 	return FReply::Handled().CaptureMouse(TakeWidget());
 }
@@ -858,6 +935,12 @@ FReply UTouchControlWidget::NativeOnTouchMoved(const FGeometry& InGeometry, cons
 	const FVector2D ScreenDelta = ScreenPosition - LastScreenPosition;
 	LastScreenPosition = ScreenPosition;
 	OnFingerMove(InGeometry.AbsoluteToLocal(ScreenPosition), InGeometry.GetLocalSize(), ScreenDelta);
+	if (UTouchControlWidget* const Heir = FindHeir())
+	{
+		Finger.Reset();
+		OnFingerLost();
+		return Heir->TakeFinger(InGestureEvent, Heir->GetCachedGeometry(), LandedScreenPosition);
+	}
 	return FReply::Handled();
 }
 
@@ -1053,6 +1136,12 @@ void UTouchButtonWidget::SetCaptionPlace(ECaptionPlace InPlace)
 	PlaceCaption();
 }
 
+void UTouchButtonWidget::SetCaptionSpan(const FVector2D& Span)
+{
+	CaptionSpan = Span;
+	PlaceCaption();
+}
+
 void UTouchButtonWidget::ShowCaption()
 {
 	const FText& Words = RefusedAge >= 0.f && !Look.Reason.IsEmpty() ? Look.Reason : OwnCaption;
@@ -1072,13 +1161,39 @@ float UTouchButtonWidget::GetCaptionShift() const
 	const UCanvasPanel* Screen = Cast<UCanvasPanel>(GetParent());
 	const FGeometry& Own = GetCachedGeometry();
 	const double Width = Screen ? FVector2D(Screen->GetCachedGeometry().GetLocalSize()).X : 0.0;
-	const double Room = 0.5 * CaptionText->GetDesiredSize().X + TouchCaptionEdgeGap;
-	if (Width <= 2.0 * Room || FVector2D(Own.GetLocalSize()).X <= 0.0)
+	if (Width <= 0.0 || FVector2D(Own.GetLocalSize()).X <= 0.0)
 	{
 		return 0.f;
 	}
+	const double Half = 0.5 * CaptionText->GetDesiredSize().X;
+	const double Left = FMath::Max<double>(CaptionSpan.X, TouchCaptionEdgeGap) + Half;
+	const double Right = FMath::Min<double>(CaptionSpan.Y, Width - TouchCaptionEdgeGap) - Half;
 	const double Middle = FVector2D(Screen->GetCachedGeometry().AbsoluteToLocal(Own.GetAbsolutePositionAtCoordinates(FVector2D(0.5f)))).X;
-	return static_cast<float>(FMath::Clamp(Middle, Room, Width - Room) - Middle);
+	// Longer than its room, it goes over both ends of it alike.
+	return static_cast<float>((Left <= Right ? FMath::Clamp(Middle, Left, Right) : 0.5 * (Left + Right)) - Middle);
+}
+
+void UTouchButtonWidget::FindCaptionSpot(ECaptionPlace Place, FVector2D& OutAlignment, FVector2D& OutPosition) const
+{
+	const float Rim = Diameter * 0.5f * TouchRimShare;
+	if (Place == ECaptionPlace::Below)
+	{
+		OutAlignment = FVector2D(0.5f, 0.f);
+		OutPosition = FVector2D(GetCaptionShift(), Rim + TouchCaptionGap);
+		return;
+	}
+	const bool bLeft = Place == ECaptionPlace::Left;
+	OutAlignment = FVector2D(bLeft ? 1.f : 0.f, 0.5f);
+	OutPosition = FVector2D((Rim + TouchCaptionSideGap) * (bLeft ? -1.f : 1.f), 0.f);
+}
+
+FBox2D UTouchButtonWidget::GetCaptionBox(ECaptionPlace Place) const
+{
+	FVector2D Alignment;
+	FVector2D Position;
+	FindCaptionSpot(Place, Alignment, Position);
+	const FVector2D Size(CaptionText->GetDesiredSize());
+	return FBox2D(Position - Alignment * Size, Position + (FVector2D::UnitVector - Alignment) * Size);
 }
 
 void UTouchButtonWidget::PlaceCaption()
@@ -1088,15 +1203,9 @@ void UTouchButtonWidget::PlaceCaption()
 	{
 		return;
 	}
-	const float Rim = Diameter * 0.5f * TouchRimShare;
-	FVector2D Alignment(0.5f, 0.f);
-	FVector2D Position(GetCaptionShift(), Rim + TouchCaptionGap);
-	if (CaptionPlace != ECaptionPlace::Below)
-	{
-		const bool bLeft = CaptionPlace == ECaptionPlace::Left;
-		Alignment = FVector2D(bLeft ? 1.f : 0.f, 0.5f);
-		Position = FVector2D((Rim + TouchCaptionSideGap) * (bLeft ? -1.f : 1.f), 0.f);
-	}
+	FVector2D Alignment;
+	FVector2D Position;
+	FindCaptionSpot(CaptionPlace, Alignment, Position);
 	if (!CaptionSlot->GetAlignment().Equals(Alignment))
 	{
 		CaptionSlot->SetAlignment(Alignment);
@@ -1228,6 +1337,20 @@ bool UTouchButtonWidget::AcceptsTouchAt(const FVector2D& LocalPosition, const FV
 void UTouchButtonWidget::OnFingerDown(const FVector2D& LocalPosition, const FVector2D& LocalSize)
 {
 	Roll = FRoll();
+	bPressDone = false;
+	bUndecided = RimNeighbour && FVector2D::Distance(LocalPosition, LocalSize * 0.5) > Diameter * 0.5f * TouchRimShare
+		&& !RimNeighbour->IsHeld() && RimNeighbour->TakesFingerAt(GetLandingPosition());
+	if (bUndecided)
+	{
+		// It answers to the eye already.
+		ApplyLook();
+		return;
+	}
+	Press();
+}
+
+void UTouchButtonWidget::Press()
+{
 	EchoAge = 0.f;
 	EndRefusal();
 	TellWhyNot();
@@ -1242,7 +1365,18 @@ void UTouchButtonWidget::OnFingerDown(const FVector2D& LocalPosition, const FVec
 
 void UTouchButtonWidget::OnFingerMove(const FVector2D& LocalPosition, const FVector2D& LocalSize, const FVector2D& ScreenDelta)
 {
+	if (bUndecided)
+	{
+		RollsPastTap(Roll, ScreenDelta);
+		return;
+	}
 	TurnView(Roll, ScreenDelta);
+}
+
+UTouchControlWidget* UTouchButtonWidget::FindHeir() const
+{
+	// Another finger may have come down on the neighbour meanwhile.
+	return bUndecided && Roll.bPastTap && !RimNeighbour->IsHeld() && RimNeighbour->TakesFingerAt(GetLandingPosition()) ? RimNeighbour.Get() : nullptr;
 }
 
 void UTouchButtonWidget::OnLeftFingerMove(const FVector2D& ScreenDelta)
@@ -1252,20 +1386,32 @@ void UTouchButtonWidget::OnLeftFingerMove(const FVector2D& ScreenDelta)
 
 void UTouchButtonWidget::TurnView(FRoll& InOutRoll, const FVector2D& ScreenDelta) const
 {
-	if (!OnDragged || ScreenDelta.IsNearlyZero())
-	{
-		return;
-	}
-	InOutRoll.Rolled += ScreenDelta;
-	InOutRoll.bPastTap |= InOutRoll.Rolled.Size() >= DragSlack * GetCachedGeometry().Scale;
-	if (InOutRoll.bPastTap)
+	if (OnDragged && !ScreenDelta.IsNearlyZero() && RollsPastTap(InOutRoll, ScreenDelta))
 	{
 		OnDragged(ScreenDelta);
 	}
 }
 
+bool UTouchButtonWidget::RollsPastTap(FRoll& InOutRoll, const FVector2D& ScreenDelta) const
+{
+	InOutRoll.Rolled += ScreenDelta;
+	InOutRoll.bPastTap |= InOutRoll.Rolled.Size() >= DragSlack * GetCachedGeometry().Scale;
+	return InOutRoll.bPastTap;
+}
+
 void UTouchButtonWidget::OnFingerUp()
 {
+	if (bUndecided)
+	{
+		bUndecided = false;
+		if (Roll.bPastTap)
+		{
+			// It slid, and nobody was there to take it: not a tap.
+			ApplyLook();
+			return;
+		}
+		Press();
+	}
 	ApplyLook();
 	if (OnPressChanged)
 	{
@@ -1276,6 +1422,13 @@ void UTouchButtonWidget::OnFingerUp()
 void UTouchButtonWidget::OnFingerLost()
 {
 	LeftRoll = Roll;
+	if (bUndecided)
+	{
+		// It has pressed nothing yet, so there is nothing to let go of.
+		bUndecided = false;
+		ApplyLook();
+		return;
+	}
 	if (OnTaken)
 	{
 		ApplyLook();
@@ -1328,7 +1481,7 @@ void UTouchButtonWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 		// Before the button was first drawn nobody could say how near the edge it stands.
 		PlaceCaption();
 	}
-	const float Target = IsHeld() ? TouchPressedScale : 1.f;
+	const float Target = LooksHeld() ? TouchPressedScale : 1.f;
 	bool bDraws = false;
 	if (!FMath::IsNearlyEqual(PressScale, Target, 0.001f))
 	{
@@ -1431,7 +1584,7 @@ EIronveilUITexture UTouchButtonWidget::GetFace() const
 	{
 		return bLarge ? EIronveilUITexture::TouchFaceLargeLit : EIronveilUITexture::TouchFaceLit;
 	}
-	if (IsHeld())
+	if (LooksHeld())
 	{
 		return bLarge ? EIronveilUITexture::TouchFaceLargePressed : EIronveilUITexture::TouchFacePressed;
 	}
@@ -1446,6 +1599,15 @@ EIronveilUITexture UTouchButtonWidget::GetFace() const
 	return bLarge ? EIronveilUITexture::TouchFaceLarge : EIronveilUITexture::TouchFace;
 }
 
+void UTouchButtonWidget::SetPressDone(bool bDone)
+{
+	if (bDone != bPressDone)
+	{
+		bPressDone = bDone;
+		ApplyLook();
+	}
+}
+
 void UTouchButtonWidget::ApplyLook()
 {
 	using namespace IronveilUIStyle;
@@ -1456,7 +1618,7 @@ void UTouchButtonWidget::ApplyLook()
 	const FLinearColor Signal = GetSignal();
 	// The brush keeps its size; only the art changes.
 	Disc->SetBrushFromTexture(UIronveilUIResources::GetTexture(GetFace()));
-	const float Tone = IsHeld() ? TouchFilledPressed : 1.f;
+	const float Tone = LooksHeld() ? TouchFilledPressed : 1.f;
 	Disc->SetColorAndOpacity(bSolid ? Signal * FLinearColor(Tone, Tone, Tone, TouchFilledOpacity) : bSignals ? Signal : FLinearColor::White);
 	if (UTextBlock* Content = IconText ? IconText : LabelText)
 	{
@@ -1764,11 +1926,30 @@ void UTouchStickWidget::ApplyLook()
 
 void UTouchWeaponCardWidget::Setup(const FVector2D& CardSize)
 {
+	DrawnHeight = static_cast<float>(CardSize.Y);
 	Card = WidgetTree->ConstructWidget<UWeaponCardWidget>(UWeaponCardWidget::StaticClass());
 	Card->Setup(CardSize);
 	Card->SetRenderTransformPivot(FVector2D(0.5f));
-	WidgetTree->RootWidget = Card;
+	Place = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	if (USizeBoxSlot* CardSlot = Cast<USizeBoxSlot>(Place->AddChild(Card)))
+	{
+		CardSlot->SetHorizontalAlignment(HAlign_Left);
+		CardSlot->SetPadding(FMargin(0.f, TouchCardAbove, 0.f, TouchCardBelow));
+	}
+	Place->SetVisibility(ESlateVisibility::HitTestInvisible);
+	WidgetTree->RootWidget = Place;
+	// A press makes the card smaller about its own middle, not about that of what a finger has.
+	SetRenderTransformPivot(FVector2D(0.5f, (TouchCardAbove + DrawnHeight * 0.5f) / (TouchCardAbove + DrawnHeight + TouchCardBelow)));
 	SetVisibility(ESlateVisibility::Visible);
+}
+
+void UTouchWeaponCardWidget::SetLeastWidth(float Width)
+{
+	if (Place && Width != LeastWidth)
+	{
+		LeastWidth = Width;
+		Place->SetMinDesiredWidth(Width);
+	}
 }
 
 void UTouchWeaponCardWidget::ShowState(const FIronveilTouchState& State)
@@ -1841,18 +2022,19 @@ int32 UTouchWeaponCardWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		return Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
 	}
 	const FLinearColor Tint = InWidgetStyle.GetColorAndOpacityTint();
-	const FVector2f CardSize(AllottedGeometry.GetLocalSize());
+	const FVector2f CardSize(FVector2f(AllottedGeometry.GetLocalSize()).X, DrawnHeight);
+	const FGeometry Drawn = AllottedGeometry.MakeChild(CardSize, FSlateLayoutTransform(FVector2f(0.f, TouchCardAbove)));
 	// Behind the weapon, out to the frame.
 	static const FSlateColorBrush Ground(FLinearColor::White);
 	const FVector2f Around(TouchCardFrameGap, TouchCardFrameGap);
-	FSlateDrawElement::MakeBox(OutDrawElements, LayerId, AllottedGeometry.ToPaintGeometry(CardSize + Around * 2.f, FSlateLayoutTransform(-Around)), &Ground, ESlateDrawEffect::None,
+	FSlateDrawElement::MakeBox(OutDrawElements, LayerId, Drawn.ToPaintGeometry(CardSize + Around * 2.f, FSlateLayoutTransform(-Around)), &Ground, ESlateDrawEffect::None,
 		Tint * IronveilUIStyle::AccentColor.CopyWithNewOpacity(TouchCardCallGround));
 	const int32 Layer = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId + 1, InWidgetStyle, bParentEnabled) + 1;
 	const auto PaintFrame = [&](float Reach, float Opacity)
 	{
 		TArray<FVector2f> Corners = { FVector2f(-Reach, -Reach), FVector2f(CardSize.X + Reach, -Reach), CardSize + FVector2f(Reach, Reach),
 			FVector2f(-Reach, CardSize.Y + Reach), FVector2f(-Reach, -Reach) };
-		FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), MoveTemp(Corners), ESlateDrawEffect::None,
+		FSlateDrawElement::MakeLines(OutDrawElements, Layer, Drawn.ToPaintGeometry(), MoveTemp(Corners), ESlateDrawEffect::None,
 			Tint * IronveilUIStyle::AccentColor.CopyWithNewOpacity(Opacity), true, TouchEchoWidth * AllottedGeometry.Scale);
 	};
 	const float Echo = GetTouchEcho(CallAge, TouchCallEchoSeconds);
@@ -1904,6 +2086,7 @@ void UTouchHUDWidget::ApplyInterfaceSettings()
 	};
 	SpeakInward(*ReloadButton, EIronveilTouchSpot::Reload);
 	SpeakInward(*HealButton, EIronveilTouchSpot::Heal);
+	InteractButton->SetCaptionSpan(FindWordRoom(Places));
 	struct FMovable
 	{
 		EIronveilTouchSpot Spot;
@@ -1936,10 +2119,6 @@ void UTouchHUDWidget::ApplyInterfaceSettings()
 	PlacedControls.Add(DropButton);
 	PlacedControls.Add(OpenButton);
 	CoveredShares.Init(1.f, PlacedControls.Num());
-	if (UCanvasPanelSlot* LeaveSlot = Cast<UCanvasPanelSlot>(LeaveButton->Slot))
-	{
-		LeaveSlot->SetPosition(Settings.bPerformanceReadout ? TouchLeaveButtonInsetOverReadout : TouchLeaveButtonInset);
-	}
 }
 
 void UTouchHUDWidget::PlaceCancelThrow()
@@ -1983,16 +2162,15 @@ TOptional<FBox2D> UTouchHUDWidget::GetLockMarkerBox() const
 void UTouchHUDWidget::SetMinimapShown(bool bShown)
 {
 	bMinimapShown = bShown;
-	const auto Place = [bShown](const UWidget* Button, const FVector2D& AloneAnchor, int32 Row)
+	const auto Place = [bShown](const UWidget* Button, int32 Row)
 	{
 		if (UCanvasPanelSlot* ButtonSlot = Cast<UCanvasPanelSlot>(Button->Slot))
 		{
-			ButtonSlot->SetAnchors(bShown ? FAnchors(1.f, 0.f) : FAnchors(AloneAnchor.X, AloneAnchor.Y));
-			ButtonSlot->SetPosition(bShown ? IronveilTouchControls::GetSystemButtonPosition(Row) : FVector2D::ZeroVector);
+			ButtonSlot->SetPosition(bShown ? IronveilTouchControls::GetSystemButtonPosition(Row) : FVector2D(-TouchSystemCorner - Row * TouchSystemStep, TouchSystemCorner));
 		}
 	};
-	Place(MenuButton, TouchMenuAnchor, 0);
-	Place(ScoreboardButton, TouchScoreboardAnchor, 1);
+	Place(MenuButton, 0);
+	Place(ScoreboardButton, 1);
 }
 
 void UTouchHUDWidget::HandleMapTapped()
@@ -2140,6 +2318,7 @@ void UTouchHUDWidget::BuildButtons(UCanvasPanel* Canvas)
 	LetFingerTurnView(ReloadButton, TouchTapSlack);
 	BackpackButton = AddButton(Canvas, EIronveilTouchSpot::Backpack);
 	BindAction(BackpackButton, EIronveilTouchAction::Bag, TouchTapSlack);
+	BackpackButton->ShareRimWith(*Stick);
 
 	// As large as reload, which is away as long as this is there; ApplyInterfaceSettings gives it its place.
 	const IronveilTouchControls::FSpot ReloadSpot = IronveilTouchControls::GetSpot(EIronveilTouchSpot::Reload);
@@ -2235,12 +2414,15 @@ void UTouchHUDWidget::BuildSystemButtons(UCanvasPanel* Canvas)
 {
 	using namespace IronveilUIStyle;
 
-	ScoreboardButton = AddButton(Canvas, IronveilIcons::Leaderboard, TouchScoreboardAnchor, TouchSystemDiameter);
+	const FVector2D Corner(1.0, 0.0);
+	ScoreboardButton = AddButton(Canvas, IronveilIcons::Leaderboard, Corner, TouchSystemDiameter);
 	BindAction(ScoreboardButton, EIronveilTouchAction::Scoreboard, TouchTapSlack);
 	ScoreboardButton->SetBare();
-	MenuButton = AddButton(Canvas, IronveilIcons::Pause, TouchMenuAnchor, TouchSystemDiameter);
+	MenuButton = AddButton(Canvas, IronveilIcons::Pause, Corner, TouchSystemDiameter);
 	BindAction(MenuButton, EIronveilTouchAction::Menu, TouchTapSlack);
 	MenuButton->SetBare();
+	// Until the HUD says that there is a minimap for them to stand beside.
+	SetMinimapShown(false);
 
 	MapTapArea = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
 	FButtonStyle Invisible;
@@ -2255,14 +2437,14 @@ void UTouchHUDWidget::BuildSystemButtons(UCanvasPanel* Canvas)
 	AddToCanvas(Canvas, MapTapBox, FAnchors(1.f, 0.f), FVector2D(1.f, 0.f), FVector2D(-UMapHUDWidget::MinimapOffset.X, UMapHUDWidget::MinimapOffset.Y));
 	MapTapBox->SetVisibility(ESlateVisibility::Collapsed);
 
-	LeaveButton = MakeButton(WidgetTree, LOCTEXT("LeaveMatch", "Leave match"), EButtonStyle::Secondary, IronveilIcons::Leave, 0.f);
+	LeaveButton = MakeButton(WidgetTree, LOCTEXT("LeaveMatch", "Leave match"), EButtonStyle::Secondary, IronveilIcons::Leave, 0.f, TouchLeaveReach);
 	// A tap, not a press: a thumb sliding across the corner must not take the player out of the match.
 	LeaveButton->SetTouchMethod(EButtonTouchMethod::PreciseTap);
 	SetButtonGround(LeaveButton, 0.6f);
 	LeaveButton->OnClicked.AddDynamic(this, &ThisClass::HandleLeaveClicked);
-	UCanvasPanelSlot* LeaveSlot = AddToCanvas(Canvas, LeaveButton, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), TouchLeaveButtonInset);
+	UCanvasPanelSlot* LeaveSlot = AddToCanvas(Canvas, LeaveButton, FAnchors(0.f, 1.f), FVector2D(0.f, 1.f), TouchLeaveButtonInset + FVector2D(0.0, TouchLeaveReach));
 	LeaveSlot->SetAutoSize(false);
-	LeaveSlot->SetSize(TouchLeaveButtonSize);
+	LeaveSlot->SetSize(TouchLeaveButtonSize + FVector2D(0.0, 2.0 * TouchLeaveReach));
 	LeaveButton->SetVisibility(ESlateVisibility::Collapsed);
 }
 
@@ -2369,8 +2551,32 @@ void UTouchHUDWidget::UpdateHealChoices(const FIronveilHUDViewData& Data, float 
 	}
 }
 
+void UTouchHUDWidget::UpdateLeave(float DeltaSeconds)
+{
+	// A menu over the match hides the whole layer: what was asked before it is not waiting behind it.
+	if (!States[EIronveilTouchControl::Leave].TakesTouch() || !IsVisible())
+	{
+		LeaveTap.Forget();
+		LeaveUpSeconds = 0.f;
+		SetWidgetShown(LeaveButton, false);
+		return;
+	}
+	LeaveTap.Advance(DeltaSeconds);
+	LeaveUpSeconds = FMath::Min(LeaveUpSeconds + DeltaSeconds, TouchLeaveSettleSeconds);
+	const bool bSettled = LeaveUpSeconds >= TouchLeaveSettleSeconds;
+	LeaveButton->SetRenderOpacity(bSettled ? 1.f : LeaveUpSeconds / TouchLeaveSettleSeconds);
+	SetWidgetShown(LeaveButton, true, bSettled ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible);
+}
+
 void UTouchHUDWidget::HandleLeaveClicked()
 {
+	// The same question as the menu's, for the same step.
+	if (!LeaveTap.IsConfirmed(LeaveButton, LOCTEXT("LeaveMatchConfirm", "Confirm leave")))
+	{
+		UE_LOG(LogIronveil, Log, TEXT("Leave match: asks for a second tap."));
+		return;
+	}
+	UE_LOG(LogIronveil, Log, TEXT("Leave match: confirmed."));
 	if (OnLeaveRequested)
 	{
 		OnLeaveRequested();
@@ -2405,7 +2611,7 @@ void UTouchHUDWidget::BuildWeaponBar(UCanvasPanel* Canvas)
 	}
 
 	Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	AddToCanvas(Canvas, Bar, FAnchors(0.5f, 1.f), FVector2D(0.f, 1.f), FVector2D(TouchWeaponBarLeft, -TouchBottomInset));
+	AddToCanvas(Canvas, Bar, FAnchors(0.5f, 1.f), FVector2D(0.f, 1.f), FVector2D(TouchWeaponBarLeft, TouchCardBelow - TouchBottomInset));
 	WeaponBar = Bar;
 }
 
@@ -2484,6 +2690,7 @@ void UTouchHUDWidget::Refresh(const FIronveilHUDViewData& Data)
 	UpdateWeapons(Data);
 	UpdateVitals(Data);
 	UpdateOpacity(DeltaSeconds);
+	UpdateLeave(DeltaSeconds);
 	IronveilUIStyle::UpdatePressFeedback(LeaveButton, DeltaSeconds);
 
 	if (!Controller)
@@ -2557,7 +2764,6 @@ void UTouchHUDWidget::ApplyStates()
 	MenuButton->SetShown(States[EControl::System].TakesTouch());
 	InspectPreviousButton->SetShown(States[EControl::Arrows].TakesTouch());
 	SetWidgetShown(MapTapArea->GetParent(), bMinimapShown && States[EControl::MapTap].TakesTouch(), ESlateVisibility::Visible);
-	SetWidgetShown(LeaveButton, States[EControl::Leave].TakesTouch(), ESlateVisibility::Visible);
 	SetWidgetShown(VitalsStrip, States[EControl::Vitals].TakesTouch());
 }
 
@@ -2744,15 +2950,18 @@ void UTouchHUDWidget::UpdateWeapons(const FIronveilHUDViewData& Data)
 {
 	if (UCanvasPanelSlot* BarSlot = Cast<UCanvasPanelSlot>(WeaponBar->Slot))
 	{
-		// Through a lens it is mostly the weapon in hand alone, which has a place of its own; else the two never move, aimed or not.
-		const bool bOneCard = Data.bThroughLens && !(States[EIronveilTouchControl::PrimaryCard].TakesTouch() && States[EIronveilTouchControl::SidearmCard].TakesTouch());
-		BarSlot->SetPosition(FVector2D(IronveilTouchControls::GetWeaponBarLeft(Places, bOneCard), -TouchBottomInset));
+		// The two never move, not through a lens either, where the weapon in hand mostly stands alone: a thumb that knows the
+		// pistol's place would press the rifle there.
+		BarSlot->SetPosition(FVector2D(IronveilTouchControls::GetWeaponBarLeft(Places), TouchCardBelow - TouchBottomInset));
 	}
+	// With neither in hand the first keeps the width it has there, so that the second stands where a thumb has learned it.
+	const bool bHandsFree = !Data.WeaponSlots[0].bActive && !Data.WeaponSlots[1].bActive && States[EIronveilTouchControl::SidearmCard].TakesTouch();
+	WeaponCards[0]->SetLeastWidth(bHandsFree ? TouchCardSize.X : 0.f);
 	for (int32 Index = 0; Index < WeaponCards.Num(); ++Index)
 	{
 		if (WeaponCards[Index]->IsWanted())
 		{
-			WeaponCards[Index]->SetView(Data.WeaponSlots[Index], Data.bReloading, Data.ReloadProgress, States[EIronveilTouchControl::Reload].bWarning);
+			WeaponCards[Index]->SetView(Data.WeaponSlots[Index], Data.bReloading, Data.ReloadProgress, !States[EIronveilTouchControl::Reload].bCalling);
 		}
 	}
 }
@@ -2835,6 +3044,11 @@ void UTouchDropButtonWidget::ShowDrop(const FIronveilHUDViewData& Data, const FI
 {
 	Place();
 	const bool bComesUp = State.TakesTouch() && !IsWanted();
+	if (Data.DropStage == EIronveilDropStage::None)
+	{
+		// On the ground it goes at once: jump and fire come up in its place, and it would fade out on top of them.
+		SetShown(false, /*bAtOnce*/ true);
+	}
 	ShowState(State);
 	if (Part == EPart::Open)
 	{
@@ -2845,6 +3059,8 @@ void UTouchDropButtonWidget::ShowDrop(const FIronveilHUDViewData& Data, const FI
 		return;
 	}
 	bInPlane = Data.DropStage == EIronveilDropStage::Aboard;
+	// Lit while it takes the body down. The press that jumped, or that was held as the canopy opened, does that no more.
+	SetPressDone(IsHeld() && !bInPlane && !Data.bDropHeld);
 	if (!State.TakesTouch())
 	{
 		bDoorShut = false;
@@ -2997,6 +3213,8 @@ void UTouchHUDWidget::LogStates() const
 		const EIronveilTouchControl Control = static_cast<EIronveilTouchControl>(Index);
 		UE_LOG(LogIronveil, Log, TEXT("TouchState|%s|%s"), IronveilTouchRules::GetName(Control), *IronveilTouchRules::Describe(States[Control]));
 	}
+	const bool bInteracts = States[EIronveilTouchControl::Interact].TakesTouch();
+	UE_LOG(LogIronveil, Log, TEXT("TouchState|word|%s"), bInteracts ? *ShownInteractWord.ToString() : TEXT("hidden"));
 }
 
 namespace

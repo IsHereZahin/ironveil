@@ -178,8 +178,30 @@ namespace IronveilItemPresentation
 		return false;
 	}
 
+	TOptional<int32> GetRoundsFrom(const FItemGrant& Grant, const AIronveilCharacter* Character)
+	{
+		const UWeaponDefinition* Weapon = Grant.Item ? Cast<UWeaponDefinition>(GetDefault<UItemDefinition>(Grant.Item)) : nullptr;
+		const AController* Controller = Character ? Character->GetController() : nullptr;
+		const UInventoryComponent* Inventory = Controller ? Controller->FindComponentByClass<UInventoryComponent>() : nullptr;
+		if (!Weapon || !Inventory || Inventory->GetItemCount(Grant.Item) <= 0)
+		{
+			return TOptional<int32>();
+		}
+		if (!Weapon->AmmoType)
+		{
+			return 0;
+		}
+		const int32 Limit = Inventory->GetCarryLimit(Weapon->AmmoType);
+		const int32 Room = Limit > 0 ? Limit - Inventory->GetItemCount(Weapon->AmmoType) : Weapon->Firing.MagazineSize;
+		return FMath::Clamp(Room, 0, Weapon->Firing.MagazineSize);
+	}
+
 	bool IsUseful(const FItemGrant& Grant, const AIronveilCharacter& Character)
 	{
+		if (GetRoundsFrom(Grant, &Character).Get(1) == 0)
+		{
+			return false;
+		}
 		if (Grant.Item && Grant.Item->IsChildOf(UBackpackDefinition::StaticClass()))
 		{
 			return IsUpgrade(Grant, &Character);
@@ -239,7 +261,17 @@ namespace IronveilItemPresentation
 		if (const UWeaponDefinition* Weapon = Cast<UWeaponDefinition>(Item))
 		{
 			const UItemDefinition* Ammo = Weapon->AmmoType ? GetDefault<UItemDefinition>(Weapon->AmmoType) : nullptr;
-			return Ammo ? FText::Format(LOCTEXT("WeaponDetail", "Uses {0}"), Ammo->DisplayName) : FText::GetEmpty();
+			if (!Ammo)
+			{
+				return FText::GetEmpty();
+			}
+			const TOptional<int32> Rounds = GetRoundsFrom(Grant, Character);
+			if (!Rounds.IsSet())
+			{
+				return FText::Format(LOCTEXT("WeaponDetail", "Uses {0}"), Ammo->DisplayName);
+			}
+			return Rounds.GetValue() > 0 ? FText::Format(LOCTEXT("WeaponRounds", "{0} rounds for yours"), FText::AsNumber(Rounds.GetValue()))
+				: LOCTEXT("WeaponNoRoom", "No room for its rounds");
 		}
 		if (Item->IsA<UAmmoDefinition>())
 		{

@@ -39,14 +39,26 @@ namespace
 	/** The silhouette's glyph, in points, and the box it is shown in: wide and short in a square glyph, as on the weapon cards. */
 	constexpr float WeaponIconSize = 230.f;
 	const FVector2D WeaponIconBox(300.f, 150.f);
-	constexpr float WeaponRowHeight = 230.f;
+	constexpr float BagActionHeight = 110.f;
+	/** Over and under its buttons a finger finds them this far off their faces, for a thumb's height in all: a slip here throws something away. */
+	constexpr float BagActionReach = (IronveilUIStyle::MatchTouchTarget - BagActionHeight) * 0.5f;
+	constexpr float BagActionGap = 20.f;
+	/** Drop all stands off the others. */
+	constexpr float BagDropAllGap = 40.f;
+	constexpr float WeaponDropHeight = 96.f;
+	constexpr float WeaponDropReach = (IronveilUIStyle::MatchTouchTarget - WeaponDropHeight) * 0.5f;
+	/** The least room for its word: with the button's own at either side of it, a thumb's width. */
+	constexpr float WeaponDropWordWidth = 84.f;
+	constexpr float WeaponDropGap = 12.f;
+	constexpr float BagCloseSize = IronveilUIStyle::MatchTouchTarget;
+	/** The line with the name and Drop, and the weapon under it. */
+	constexpr float WeaponRowHeight = WeaponDropHeight + 150.f;
 	constexpr float GearIconSize = 48.f;
 	const FVector2D GearPictureBox(96.f, 96.f);
 	constexpr float BagUnitsPerPoint = 96.f / 72.f;
 	// Leaves room under it for a name on two lines ("Extended Magazine") above the count.
 	constexpr float TileIconSize = 84.f;
 	const FVector2D TilePictureBox(192.f, 124.f);
-	constexpr float ActionBarHeight = 104.f;
 
 	USizeBox* Sized(UWidgetTree* Tree, UWidget* Child, const FVector2D& Size)
 	{
@@ -129,13 +141,13 @@ void UBagScreenWidget::BuildLayout()
 	CapacitySlot->SetVerticalAlignment(VAlign_Center);
 	CapacitySlot->SetPadding(FMargin(24.f, 6.f, 0.f, 0.f));
 	CapacitySlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	CloseButton = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close);
+	CloseButton = IronveilLobbyStyle::MakeIconButton(WidgetTree, IronveilIcons::Close, BagCloseSize);
 	CloseButton->OnClicked.AddDynamic(this, &ThisClass::HandleCloseClicked);
 	AllButtons.Add(CloseButton);
 	UHorizontalBoxSlot* CloseSlot = Header->AddChildToHorizontalBox(CloseButton);
 	CloseSlot->SetVerticalAlignment(VAlign_Center);
-	// The cross lines up with the page's edge; its hit area reaches past it.
-	CloseSlot->SetPadding(FMargin(0.f, 0.f, -20.f, 0.f));
+	// The cross lines up with the page's edge; its hit area reaches past it, and past the header's line of words.
+	CloseSlot->SetPadding(FMargin(0.f, -36.f, -56.f, -36.f));
 	Column->AddChildToVerticalBox(Header);
 	Column->AddChildToVerticalBox(MakeHairline(WidgetTree, FVector2D(0.f, 1.f)))->SetPadding(FMargin(0.f, 12.f, 0.f, 24.f));
 
@@ -257,7 +269,8 @@ UWidget* UBagScreenWidget::BuildWeaponRow(int32 WeaponSlot)
 	InfoSlot->SetVerticalAlignment(VAlign_Center);
 	InfoSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 
-	UButton* Drop = MakeButton(WidgetTree, LOCTEXT("DropWeapon", "Drop"), EButtonStyle::Secondary, 0, 60.f);
+	UButton* Drop = MakeButton(WidgetTree, LOCTEXT("DropWeapon", "Drop"), EButtonStyle::Secondary, 0, WeaponDropWordWidth, WeaponDropReach);
+	SetButtonHeight(Drop, WeaponDropHeight);
 	// AddDynamic names the function from its argument's text, so each button gets its own call (a choice between
 	// two functions in one argument binds to neither).
 	if (WeaponSlot == 0)
@@ -269,12 +282,21 @@ UWidget* UBagScreenWidget::BuildWeaponRow(int32 WeaponSlot)
 		Drop->OnClicked.AddDynamic(this, &ThisClass::HandleDropSidearmClicked);
 	}
 	AllButtons.Add(Drop);
-	// At the end of the name's line, which leaves the weapon the whole width under it.
-	UHorizontalBoxSlot* DropSlot = Top->AddChildToHorizontalBox(Drop);
-	DropSlot->SetVerticalAlignment(VAlign_Center);
-	DropSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
+	// At the end of the name's line, which leaves the weapon the whole width under it. It lies over the row, for the row's edge
+	// cuts off all that reaches past it, a finger's room as well; the line keeps the place free.
+	USpacer* DropPlace = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
+	DropPlace->SetSize(FVector2D(WeaponDropGap + MatchTouchTarget, WeaponDropHeight));
+	Top->AddChildToHorizontalBox(DropPlace);
 	UVerticalBoxSlot* BodySlot = Column->AddChildToVerticalBox(Body);
 	BodySlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	UOverlay* Row = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	UOverlaySlot* ColumnSlot = Row->AddChildToOverlay(Column);
+	ColumnSlot->SetHorizontalAlignment(HAlign_Fill);
+	ColumnSlot->SetVerticalAlignment(VAlign_Fill);
+	UOverlaySlot* DropSlot = Row->AddChildToOverlay(Drop);
+	DropSlot->SetHorizontalAlignment(HAlign_Right);
+	DropSlot->SetVerticalAlignment(VAlign_Top);
+	DropSlot->SetPadding(FMargin(0.f, -WeaponDropReach, 0.f, 0.f));
 
 	Widgets.Picture = Picture;
 	Widgets.Icon = Icon;
@@ -285,7 +307,7 @@ UWidget* UBagScreenWidget::BuildWeaponRow(int32 WeaponSlot)
 	Widgets.EmptyText = Empty;
 	Widgets.DropButton = Drop;
 	Widgets.SlotRow = SlotRow;
-	return Sized(WidgetTree, Column, FVector2D(0.f, WeaponRowHeight));
+	return Sized(WidgetTree, Row, FVector2D(0.f, WeaponRowHeight));
 }
 
 UWidget* UBagScreenWidget::BuildGearTile(FGearTileWidgets& Tile, TCHAR Glyph)
@@ -365,26 +387,28 @@ UWidget* UBagScreenWidget::BuildActionBar()
 	NameSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
 
 	// Centred at their own height: stretched to the row's, they grew and shrank with the words beside them.
-	const auto AddButton = [Row](UButton* Button)
+	const auto AddButton = [Row](UButton* Button, float Gap)
 	{
+		SetButtonHeight(Button, BagActionHeight);
 		UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button);
-		ButtonSlot->SetPadding(FMargin(12.f, 0.f, 0.f, 0.f));
+		// The bar is as high as their faces.
+		ButtonSlot->SetPadding(FMargin(Gap, -BagActionReach, 0.f, -BagActionReach));
 		ButtonSlot->SetVerticalAlignment(VAlign_Center);
 	};
-	UseButton = MakeButton(WidgetTree, LOCTEXT("Use", "Use"), EButtonStyle::Primary, IronveilIcons::Medkit, 130.f);
+	UseButton = MakeButton(WidgetTree, LOCTEXT("Use", "Use"), EButtonStyle::Primary, IronveilIcons::Medkit, 130.f, BagActionReach);
 	CentreButtonContent(UseButton);
 	UseButton->OnClicked.AddDynamic(this, &ThisClass::HandleUseClicked);
-	AddButton(UseButton);
-	DropButton = MakeButton(WidgetTree, LOCTEXT("Drop", "Drop"), EButtonStyle::Secondary, 0, 110.f);
+	AddButton(UseButton, BagActionGap);
+	DropButton = MakeButton(WidgetTree, LOCTEXT("Drop", "Drop"), EButtonStyle::Secondary, 0, 110.f, BagActionReach);
 	DropButton->OnClicked.AddDynamic(this, &ThisClass::HandleDropClicked);
-	AddButton(DropButton);
-	DropAllButton = MakeButton(WidgetTree, LOCTEXT("DropAll", "Drop all"), EButtonStyle::Secondary, 0, 130.f);
+	AddButton(DropButton, BagActionGap);
+	DropAllButton = MakeButton(WidgetTree, LOCTEXT("DropAll", "Drop all"), EButtonStyle::Secondary, 0, 130.f, BagActionReach);
 	DropAllButton->OnClicked.AddDynamic(this, &ThisClass::HandleDropAllClicked);
-	AddButton(DropAllButton);
+	AddButton(DropAllButton, BagDropAllGap);
 	AllButtons.Append({ UseButton, DropButton, DropAllButton });
-	// Three lines' height whatever is selected, so nothing moves from one item to the next.
+	// The buttons' height whatever is selected, which holds the three lines beside them too: nothing moves from one item to the next.
 	USizeBox* Bar = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	Bar->SetMinDesiredHeight(ActionBarHeight);
+	Bar->SetMinDesiredHeight(BagActionHeight);
 	Bar->SetContent(Row);
 	return Bar;
 }

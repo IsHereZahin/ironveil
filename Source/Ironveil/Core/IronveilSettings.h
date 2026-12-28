@@ -7,9 +7,9 @@
 /**
  * Free Fire-style shot assistance ("bullet magnetism"): a human player's shot that would just miss a visible enemy
  * bends toward the body: the torso, or the head when the miss is high (over the shoulders), so aiming at the upper body
- * and dragging up while firing finds headshots, as Free Fire players expect. Only the shot bends; the camera and
- * crosshair never move and nothing locks on. The pull is strongest near the crosshair and fades smoothly toward the
- * edge of the capture cone and with range.
+ * and dragging up while firing finds headshots, as Free Fire players expect. Here only the shot bends; the view follows
+ * by FAimFollowSettings. The pull is strongest near the crosshair and fades smoothly toward the edge of the capture cone
+ * and with range.
  */
 USTRUCT()
 struct IRONVEIL_API FShotAssistSettings
@@ -54,6 +54,40 @@ struct IRONVEIL_API FShotAssistSettings
 	/** The enemy assisted last stays preferred this long, so the pull does not flick between two enemies. */
 	UPROPERTY(EditAnywhere, Category = "Shot Assistance", meta = (ClampMin = "0.0", Units = "s"))
 	float StickySeconds = 0.8f;
+};
+
+/**
+ * The view that turns to the enemy as a thumb fires (FIronveilAimFollow). Free Fire's was measured from film on 2026-12-28:
+ * 2.5 to 5.2 degrees within four pictures of the press, then with the enemy as long as the button stays down. Whom it takes
+ * and how far off is shot assistance's to say (FShotAssistSettings); with that off, this is off.
+ */
+USTRUCT()
+struct IRONVEIL_API FAimFollowSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Aim Follow")
+	bool bEnabled = true;
+
+	/** The furthest off the crosshair an enemy may be, divided by the magnification of a sight. */
+	UPROPERTY(EditAnywhere, Category = "Aim Follow", meta = (ClampMin = "0.0", ClampMax = "45.0", Units = "deg"))
+	float MaxAngle = 6.f;
+
+	/** How quickly the way left is closed, as a rate a second: as the button goes down (nine tenths of it in 0.07 s)... */
+	UPROPERTY(EditAnywhere, Category = "Aim Follow", meta = (ClampMin = "0.0"))
+	float CatchRate = 36.f;
+
+	/** ...for this long, also if the thumb is up again by then... */
+	UPROPERTY(EditAnywhere, Category = "Aim Follow", meta = (ClampMin = "0.0", Units = "s"))
+	float CatchSeconds = 0.15f;
+
+	/** ...and after it: a hand on the enemy's shoulder, no lock. Someone who runs across stays ahead of the crosshair. */
+	UPROPERTY(EditAnywhere, Category = "Aim Follow", meta = (ClampMin = "0.0"))
+	float FollowRate = 14.f;
+
+	/** A thumb that turns the view itself, in screen heights a second: from X on it is let go, at Y altogether. */
+	UPROPERTY(EditAnywhere, Category = "Aim Follow")
+	FVector2D YieldSpeed = FVector2D(0.5, 1.4);
 };
 
 /**
@@ -168,6 +202,10 @@ public:
 	/** Free Fire-style shot assistance for human players; the server applies it, the shooter predicts it. */
 	UPROPERTY(config, EditAnywhere, Category = "Shot Assistance")
 	FShotAssistSettings ShotAssist;
+
+	/** The view's own part of it, on the player's machine: touch only, and the player can turn it off. */
+	UPROPERTY(config, EditAnywhere, Category = "Shot Assistance")
+	FAimFollowSettings AimFollow;
 
 	UPROPERTY(config, EditAnywhere, Category = "Bots")
 	FBotPressureSettings BotPressure;

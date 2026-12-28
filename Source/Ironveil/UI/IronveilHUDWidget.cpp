@@ -2,6 +2,7 @@
 
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -79,13 +80,21 @@ namespace
 	constexpr float CrosshairBarLength = 11.f;
 	constexpr float CrosshairBarThickness = 2.f;
 	constexpr float RedDotSize = 30.f;
+	constexpr float ScopeDotSize = 8.5f;
 	constexpr float HealthBarWidth = 360.f;
 	constexpr float SpectateBarWidth = 210.f;
 	constexpr float HealthBarHeight = 6.f;
 	/** The gradient behind the bottom edge, as TopShadeHeight is at the top: every edge of the HUD reads over them. */
 	constexpr float BottomScrimHeight = 230.f;
-	/** In the air the whole horizon lies behind the top edge, and at full strength the shade was a storm front along it. */
-	constexpr float TopShadeInTheAir = 0.5f;
+	/**
+	 * In the air the whole horizon lies behind the top edge, and at full strength the shade was a storm front along it, at half
+	 * still a dark band. At the bottom it took a third of the light off the clouds and the land a player falls toward (the
+	 * drop's world, round 3). The words there have dark edges of their own.
+	 */
+	constexpr float TopShadeInTheAir = 0.25f;
+	constexpr float BottomShadeInTheAir = 0.4f;
+	/** They change over a good second: at once, the picture's edges darkened in the moment the feet touched the ground. */
+	constexpr float ShadePerSecond = 0.6f;
 	constexpr float GhostHoldSeconds = 0.45f;
 	constexpr float GhostDrainPerSecond = 0.7f;
 	constexpr float ScreenMargin = 40.f;
@@ -119,17 +128,24 @@ namespace
 	/** Anything but a weapon (a skull, a grenade, a fall) fills its glyph, so it stands no taller than the names. */
 	constexpr float FeedMarkGlyphSize = 17.f;
 
-	// Damage numbers: a burst's damage adds up where it hit, then rises and fades once the burst ends.
+	// Damage numbers: one for every hit, short-lived, in a column beside the target.
 	constexpr int32 DamageNumberPoolSize = 12;
-	constexpr float DamageNumberLifetime = 0.9f;
-	constexpr float DamageNumberPopTime = 0.12f;
-	constexpr float DamageNumberFadeTime = 0.3f;
-	constexpr float DamageNumberRise = 54.f;
+	constexpr float DamageNumberLifetime = 0.55f;
+	constexpr float DamageNumberPopTime = 0.1f;
+	constexpr float DamageNumberFadeTime = 0.2f;
+	constexpr float DamageNumberRise = 14.f;
+	/**
+	 * Rounds take the column's rows in turn, a row high enough for its number: the rifle comes round to one when its number is gone.
+	 * Aside is how far beside the hit, and how much further every other row, in layout units.
+	 */
+	constexpr int32 DamageNumberRows = 5;
+	constexpr float DamageNumberRowHeight = 28.f;
+	const FVector2D DamageNumberAside(42.f, 20.f);
 	constexpr float DamageNumberFontSize = 27.f;
 	/** Headshot numbers are drawn this much larger, so the hit zone reads at a glance as well as by colour. */
 	constexpr float DamageNumberHeadScale = 1.2f;
-	/** A hit this soon after the last one on the same target adds to its number instead of starting a new one. */
-	constexpr float DamageNumberMergeWindow = 0.4f;
+	/** One shot's pellets come within this and share a number; the fastest weapon's next round comes after it. */
+	constexpr float DamageNumberMergeWindow = 0.035f;
 	/** How close two hits must land (cm) to count as the same target: one body, not the next player over. */
 	constexpr float DamageNumberMergeDistance = 150.f;
 	/** The number plate of a teammate who is out: grey enough to say so, light enough for the figure on it. */
@@ -265,7 +281,8 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 	UCanvasPanelSlot* TopScrimSlot = Root->AddChildToCanvas(TopScrim);
 	TopScrimSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 0.f));
 	TopScrimSlot->SetOffsets(FMargin(0.f, 0.f, 0.f, TopShadeHeight));
-	UCanvasPanelSlot* BottomScrimSlot = Root->AddChildToCanvas(MakeImage(WidgetTree, EIronveilUITexture::VerticalFade, FVector2D(256.f), ScrimColor));
+	BottomScrim = MakeImage(WidgetTree, EIronveilUITexture::VerticalFade, FVector2D(256.f), ScrimColor);
+	UCanvasPanelSlot* BottomScrimSlot = Root->AddChildToCanvas(BottomScrim);
 	BottomScrimSlot->SetAnchors(FAnchors(0.f, 1.f, 1.f, 1.f));
 	BottomScrimSlot->SetOffsets(FMargin(0.f, -BottomScrimHeight, 0.f, BottomScrimHeight));
 
@@ -302,7 +319,7 @@ void UIronveilHUDWidget::BuildDefaultLayout()
 
 	// Left of the falling body, clear of the open canopy and of the stick.
 	DropHeight = WidgetTree->ConstructWidget<UDropHeightWidget>(UDropHeightWidget::StaticClass());
-	AddToCanvas(Root, DropHeight, FAnchors(0.5f), FVector2D(1.f, 0.5f), FVector2D(-480.f, -30.f));
+	AddToCanvas(Root, DropHeight, FAnchors(0.5f), FVector2D(1.f, 0.5f), FVector2D(-480.f, -75.f));
 	DropHeight->SetVisibility(ESlateVisibility::Collapsed);
 	// Under the compass and the marker's line below it.
 	UVerticalBox* Notes = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -775,20 +792,20 @@ void UIronveilHUDWidget::BuildScope(UCanvasPanel* Root)
 {
 	using namespace IronveilUIStyle;
 
-	// A soft darkening at the edges whenever scoped, so the view reads as looking down a sight.
-	ScopeVignette = MakeImage(WidgetTree, EIronveilUITexture::RadialVignette, FVector2D(256.f), FLinearColor(0.f, 0.f, 0.f, 0.55f));
-	AddFullScreen(Root, ScopeVignette);
-	ScopeVignette->SetVisibility(ESlateVisibility::Collapsed);
-
-	// The full scope: the lens in the middle, black to either side of it.
-	UHorizontalBox* Lens = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	Lens->AddChildToHorizontalBox(MakeFill(WidgetTree, FLinearColor::Black))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	ScopeLensBox = MakeSized(WidgetTree, MakeImage(WidgetTree, EIronveilUITexture::ScopeLens, FVector2D(1024.f)), FVector2D(1024.f));
-	Lens->AddChildToHorizontalBox(ScopeLensBox)->SetVerticalAlignment(VAlign_Center);
-	Lens->AddChildToHorizontalBox(MakeFill(WidgetTree, FLinearColor::Black))->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	ScopeLensPanel = Lens;
-	AddFullScreen(Root, Lens);
-	Lens->SetVisibility(ESlateVisibility::Collapsed);
+	// The scope stands before the one picture of the world, as in Free Fire: nothing round it is black, so whoever comes from
+	// the side is seen, and it costs a phone no more than its own square.
+	const FVector2D ScopeSize(IronveilScopeArt::Width, IronveilScopeArt::Height);
+	const FVector2D ScopeCentre(0.5f, IronveilScopeArt::CentreFromTop / IronveilScopeArt::Height);
+	ScopeLensBox = MakeSized(WidgetTree, MakeImage(WidgetTree, EIronveilUITexture::ScopeLens, ScopeSize), ScopeSize);
+	ScopeLensBox->SetRenderTransformPivot(ScopeCentre);
+	AddToCanvas(Root, ScopeLensBox, FAnchors(0.5f), ScopeCentre, FVector2D::ZeroVector);
+	ScopeLensBox->SetVisibility(ESlateVisibility::Collapsed);
+	// Rounded by the shader: a texture's edge would be steps at this size, and this is what the player looks at.
+	ScopeDot = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+	ScopeDot->SetBrush(FSlateRoundedBoxBrush(FLinearColor::White, 0.5f * ScopeDotSize, FVector2f(ScopeDotSize)));
+	ScopeDot->SetColorAndOpacity(CrosshairColor);
+	AddToCanvas(Root, ScopeDot, FAnchors(0.5f), FVector2D(0.5f), FVector2D::ZeroVector);
+	ScopeDot->SetVisibility(ESlateVisibility::Collapsed);
 
 	// The sight stands round the dot, its rail running off the bottom edge.
 	RedDotSight = MakeImage(WidgetTree, EIronveilUITexture::RedDotSight, FVector2D(IronveilSightArt::Width, IronveilSightArt::Height));
@@ -1029,10 +1046,15 @@ void UIronveilHUDWidget::ShowLanding(const FIronveilLandingView& View)
 void UIronveilHUDWidget::UpdateDrop(const FIronveilHUDViewData& Data, float DeltaSeconds)
 {
 	const bool bInTheAir = Data.bAlive && IsOverTheLand(Data.DropStage);
-	if (const float Shade = bInTheAir ? TopShadeInTheAir : 1.f; TopScrim && TopScrim->GetRenderOpacity() != Shade)
+	auto EaseShade = [DeltaSeconds](UImage* Scrim, float Shade)
 	{
-		TopScrim->SetRenderOpacity(Shade);
-	}
+		if (Scrim && Scrim->GetRenderOpacity() != Shade)
+		{
+			Scrim->SetRenderOpacity(FMath::FInterpConstantTo(Scrim->GetRenderOpacity(), Shade, DeltaSeconds, ShadePerSecond));
+		}
+	};
+	EaseShade(TopScrim, bInTheAir ? TopShadeInTheAir : 1.f);
+	EaseShade(BottomScrim, bInTheAir ? BottomShadeInTheAir : 1.f);
 	ShowIf(DropHeight, bInTheAir && !Data.bViewCovered);
 	if (bInTheAir && DropHeight)
 	{
@@ -1054,7 +1076,7 @@ void UIronveilHUDWidget::UpdateDrop(const FIronveilHUDViewData& Data, float Delt
 	if (DropEdgePanel && bEdge)
 	{
 		DropEdgeArrow->SetRenderTransformAngle(Data.DropWayBack);
-		IronveilUIStyle::SetTextIfNew(DropEdgeText, DropEdgeFor < DropEdgeWordsFor ? LOCTEXT("DropEdge", "Edge of the map: turn back") : LOCTEXT("DropEdgeShort", "Map edge"));
+		IronveilUIStyle::SetTextIfNew(DropEdgeText, DropEdgeFor < DropEdgeWordsFor ? LOCTEXT("DropEdge", "Edge of the map: turn back") : LOCTEXT("DropEdgeShort", "Turn back"));
 		DropEdgePanel->SetRenderOpacity(FMath::Min(DropEdgeLeft / DropEdgeFades, 1.f));
 	}
 	if (UCanvasPanelSlot* NotesSlot = bInTheAir && DropNotes ? Cast<UCanvasPanelSlot>(DropNotes->Slot) : nullptr)
@@ -1270,7 +1292,7 @@ void UIronveilHUDWidget::UpdateStatus(const FIronveilHUDViewData& Data)
 		SetColorIfNew(StatusTitle, Data.bBeingRevived ? AccentColor : TextColor);
 		StatusBar->SetPercent(Data.bBeingRevived ? Data.ReviveProgress : Data.KnockHealthNormalized);
 		StatusBar->SetFillColorAndOpacity(Data.bBeingRevived ? AccentColor : DangerColor);
-		SetTextIfNew(StatusCaption, Data.bBeingRevived ? LOCTEXT("StayDown", "Stay down, a teammate is on it")
+		SetTextIfNew(StatusCaption, Data.bBeingRevived ? LOCTEXT("StayStill", "Stay still, a teammate is on it")
 			: LOCTEXT("Bleeding", "Crawl to cover and wait for a teammate"));
 	}
 	else
@@ -1324,13 +1346,14 @@ void UIronveilHUDWidget::UpdateScope(const FIronveilHUDViewData& Data)
 			Widget->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		}
 	};
-	Show(ScopeVignette, bScoped && !bLens);
-	Show(ScopeLensPanel, bLens);
-	// Over a sight mounted on the weapon only its dot is drawn. Bare iron sights get none: the front post is the aim, and a
-	// dot would stand in front of its bead.
+	Show(ScopeLensBox, bLens);
+	// Over a sight mounted on the weapon only its dot is drawn. Bare iron sights have none while they look for somebody: the
+	// front post is the aim, and a dot would stand in front of its bead. Once the post is on an enemy its tip lights up red.
+	const bool bPostOnEnemy = bScoped && !bLens && Data.bOverSight && !Data.bSightMounted && Data.bAimOnEnemy;
+	Show(ScopeDot, bLens || bPostOnEnemy);
 	Show(RedDotSight, bScoped && !bLens && !Data.bOverSight);
 	Show(RedDot, bScoped && !bLens && (!Data.bOverSight || Data.bSightMounted));
-	// The two lens scopes only: at 1x or 2x there is nothing to read off.
+	// Through a lens only: over a sight there is nothing to read off.
 	Show(ScopeZoomText, bLens);
 
 	if (bLens && ScopeLensBox)
@@ -1339,9 +1362,20 @@ void UIronveilHUDWidget::UpdateScope(const FIronveilHUDViewData& Data)
 		if (ScreenHeight > 0.f && !FMath::IsNearlyEqual(ScreenHeight, AppliedScopeLensSize, 1.f))
 		{
 			AppliedScopeLensSize = ScreenHeight;
-			ScopeLensBox->SetWidthOverride(ScreenHeight);
-			ScopeLensBox->SetHeightOverride(ScreenHeight);
+			ScopeLensBox->SetWidthOverride(IronveilScopeArt::Width * ScreenHeight / IronveilScopeArt::ScreenHeight);
+			ScopeLensBox->SetHeightOverride(IronveilScopeArt::Height * ScreenHeight / IronveilScopeArt::ScreenHeight);
 		}
+		// The shot is seen at the scope: it jumps toward the eye and settles, and the target stays where it is.
+		if (!FMath::IsNearlyEqual(Data.SightKick, AppliedSightKick, 0.001f))
+		{
+			AppliedSightKick = Data.SightKick;
+			ScopeLensBox->SetRenderScale(FVector2D(1.f / (1.f - AppliedSightKick)));
+		}
+	}
+	if (ScopeDot && Data.bAimOnEnemy != bScopeDotOnEnemy)
+	{
+		bScopeDotOnEnemy = Data.bAimOnEnemy;
+		ScopeDot->SetColorAndOpacity(bScopeDotOnEnemy ? IronveilUIStyle::DangerColor : CrosshairColor);
 	}
 	if (bScoped && ScopeZoomText && !FMath::IsNearlyEqual(Data.ScopeZoom, DisplayedScopeZoom))
 	{
@@ -1380,8 +1414,7 @@ void UIronveilHUDWidget::ShowDamageNumber(const FVector& WorldLocation, float Am
 		return;
 	}
 
-	// A burst on one target adds up into one number that stays on the target and punches with every hit. Separate
-	// numbers per bullet piled into an unreadable clump ("2220 20") at automatic fire rates.
+	// A shotgun's eight pellets make one number.
 	for (int32 Index = 0; Index < DamageNumbers.Num(); ++Index)
 	{
 		FDamageNumberState& Existing = DamageNumbers[Index];
@@ -1390,10 +1423,8 @@ void UIronveilHUDWidget::ShowDamageNumber(const FVector& WorldLocation, float Am
 		{
 			Existing.Total += Amount;
 			Existing.PunchAge = 0.f;
-			// The rise waits until the burst ends, so the number does not crawl away while hits still land.
-			Existing.Age = FMath::Min(Existing.Age, DamageNumberPopTime);
 			Existing.bHeadshot |= bHeadshot;
-			Existing.PeakScale = bKilled ? 1.9f : (Existing.bHeadshot ? 1.5f : 1.3f);
+			Existing.PeakScale = bKilled ? 1.7f : (Existing.bHeadshot ? 1.35f : 1.25f);
 			UTextBlock* Merged = DamageNumberTexts[Index];
 			Merged->SetText(FText::AsNumber(FMath::Max(1, FMath::RoundToInt(Existing.Total))));
 			Merged->SetColorAndOpacity(FSlateColor(GetDamageNumberColor(Existing.bHeadshot, bKilled)));
@@ -1416,15 +1447,25 @@ void UIronveilHUDWidget::ShowDamageNumber(const FVector& WorldLocation, float Am
 		}
 	}
 
-	// Quick shots fan out over five places a little apart, so each bullet's number stays readable.
-	const int32 Sequence = DamageNumbersShown++;
+	const int32 Row = DamageNumbersShown++ % DamageNumberRows;
+	const FVector2D Offset(DamageNumberAside.X + (Row % 2) * DamageNumberAside.Y, (Row - DamageNumberRows / 2) * DamageNumberRowHeight);
+	for (int32 Index = 0; Index < DamageNumbers.Num(); ++Index)
+	{
+		// The SMG comes round to a row before its last number is gone.
+		FDamageNumberState& Before = DamageNumbers[Index];
+		if (Before.bActive && Before.Offset.Equals(Offset) && FVector::DistSquared(Before.WorldLocation, WorldLocation) < FMath::Square(DamageNumberMergeDistance))
+		{
+			Before.bActive = false;
+			DamageNumberTexts[Index]->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
 	FDamageNumberState& State = DamageNumbers[Chosen];
 	State.WorldLocation = WorldLocation;
-	State.Offset = FVector2D(((Sequence % 5) - 2) * 18.f, -18.f - ((Sequence / 5) % 3) * 12.f);
+	State.Offset = Offset;
 	State.Age = 0.f;
 	State.PunchAge = 0.f;
 	State.Total = Amount;
-	State.PeakScale = bKilled ? 1.9f : (bHeadshot ? 1.7f : 1.45f);
+	State.PeakScale = bKilled ? 1.7f : (bHeadshot ? 1.35f : 1.25f);
 	State.bHeadshot = bHeadshot;
 	State.bActive = true;
 
@@ -1461,7 +1502,7 @@ void UIronveilHUDWidget::UpdateDamageNumbers(float DeltaSeconds)
 			continue;
 		}
 
-		// Pops in large, settles, drifts up and fades at the end.
+		// Pops in larger, settles, rises a little and fades at the end.
 		const float Life = State.Age / DamageNumberLifetime;
 		const float Settle = IronveilUIMotion::EaseOutCubic(FMath::Clamp(State.PunchAge / DamageNumberPopTime, 0.f, 1.f));
 		const float Scale = FMath::Lerp(State.PeakScale, 1.f, Settle) * (State.bHeadshot ? DamageNumberHeadScale : 1.f);

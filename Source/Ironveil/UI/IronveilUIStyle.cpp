@@ -21,6 +21,7 @@
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
 #include "Styling/SlateTypes.h"
+#include "UI/ReachButton.h"
 
 namespace
 {
@@ -187,8 +188,14 @@ void IronveilUIStyle::MeasureNow(UWidget& Widget, const UWidget& Frame)
 {
 	if (const TSharedPtr<SWidget> Drawn = Widget.GetCachedWidget())
 	{
+		const FVector2D Before(Drawn->GetDesiredSize());
 		Drawn->MarkPrepassAsDirty();
 		Drawn->SlatePrepass(Frame.GetCachedGeometry().Scale);
+		const TSharedPtr<SWidget> Holder = Drawn->GetParentWidget();
+		if (Holder && FVector2D(Drawn->GetDesiredSize()) != Before)
+		{
+			Holder->Invalidate(EInvalidateWidgetReason::Layout);
+		}
 	}
 }
 
@@ -313,9 +320,9 @@ UBorder* IronveilUIStyle::MakeFill(UWidgetTree* Tree, const FLinearColor& Color)
 	return Fill;
 }
 
-UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EButtonStyle Style, TCHAR Icon, float MinWidth)
+UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EButtonStyle Style, TCHAR Icon, float MinWidth, float Reach, float SideReach)
 {
-	UButton* Button = Tree->ConstructWidget<UButton>(UButton::StaticClass());
+	UButton* Button = UReachButton::Make(Tree, Reach, SideReach);
 	Button->SetStyle(MakeButtonStyle(Style));
 	Button->SetRenderTransformPivot(FVector2D(0.5f));
 
@@ -357,8 +364,9 @@ UButton* IronveilUIStyle::MakeButton(UWidgetTree* Tree, const FText& Label, EBut
 
 namespace
 {
-	/** How long a button waits for its second tap. */
+	/** How long a button waits for its second tap, and how soon one is still part of the first: a thumb that drums on the glass. */
 	constexpr float SecondTapSeconds = 3.f;
+	constexpr float SecondTapSoonest = 0.35f;
 
 	/** The words of a button MakeButton made: the last part of its row, with or without an icon before them. */
 	UTextBlock* FindButtonLabel(const UButton* Button)
@@ -366,6 +374,43 @@ namespace
 		const USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr;
 		const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr;
 		return Row && Row->GetChildrenCount() > 0 ? Cast<UTextBlock>(Row->GetChildAt(Row->GetChildrenCount() - 1)) : nullptr;
+	}
+
+	/** A secondary button's own look with its line in amber, so that the question is not taken for the first press. */
+	FButtonStyle MakeAskingStyle(const FButtonStyle& Own)
+	{
+		FButtonStyle Asking = Own;
+		if (Own.Normal.DrawAs == ESlateBrushDrawType::RoundedBox)
+		{
+			// It lies on the scene or a picture (SetButtonGround): the ground stays under the question.
+			Asking.Normal.OutlineSettings.Color = FSlateColor(IronveilUIStyle::CriticalColor);
+			Asking.Normal.OutlineSettings.Width = 2.f;
+		}
+		else
+		{
+			Asking.SetNormal(IronveilUIStyle::MakeFrameBrush(IronveilUIStyle::CriticalColor));
+		}
+		Asking.SetHovered(Asking.Normal);
+		return Asking;
+	}
+
+	/** Puts a look on a button MakeButton made, and its icon and words in a colour. */
+	void DressAsking(UButton& Button, const FButtonStyle& Style, const FLinearColor& Ink)
+	{
+		Button.SetStyle(Style);
+		// The button hands Slate the same style as before, only with other contents, which Slate does not count as a change.
+		if (const TSharedPtr<SWidget> Drawn = Button.GetCachedWidget())
+		{
+			Drawn->Invalidate(EInvalidateWidgetReason::Paint);
+		}
+		const USizeBox* Size = Cast<USizeBox>(Button.GetContent());
+		if (const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr)
+		{
+			for (UWidget* Part : Row->GetAllChildren())
+			{
+				IronveilUIStyle::SetColorIfNew(Cast<UTextBlock>(Part), Ink);
+			}
+		}
 	}
 }
 
@@ -396,6 +441,14 @@ void IronveilUIStyle::SetButtonLabelSize(UButton* Button, float Points)
 		FSlateFontInfo Font = LabelText->GetFont();
 		Font.Size = Points;
 		LabelText->SetFont(Font);
+	}
+}
+
+void IronveilUIStyle::SetButtonHeight(UButton* Button, float Height)
+{
+	if (USizeBox* Size = Button ? Cast<USizeBox>(Button->GetContent()) : nullptr)
+	{
+		Size->SetMinDesiredHeight(Height - ButtonPadding.GetTotalSpaceAlong<Orient_Vertical>());
 	}
 }
 
@@ -438,32 +491,13 @@ void IronveilUIStyle::SetButtonGround(UButton* Button, float Opacity)
 	Button->SetStyle(ButtonStyle);
 }
 
-void IronveilUIStyle::SetButtonAsking(UButton* Button, bool bAsking)
-{
-	if (!Button)
-	{
-		return;
-	}
-	FButtonStyle ButtonStyle = MakeButtonStyle(EButtonStyle::Secondary);
-	if (bAsking)
-	{
-		ButtonStyle.SetNormal(MakeFrameBrush(CriticalColor));
-		ButtonStyle.SetHovered(ButtonStyle.Normal);
-	}
-	Button->SetStyle(ButtonStyle);
-	const USizeBox* Size = Cast<USizeBox>(Button->GetContent());
-	if (const UHorizontalBox* Row = Size ? Cast<UHorizontalBox>(Size->GetContent()) : nullptr)
-	{
-		for (UWidget* Part : Row->GetAllChildren())
-		{
-			SetColorIfNew(Cast<UTextBlock>(Part), bAsking ? CriticalColor : TextColor);
-		}
-	}
-}
-
 bool IronveilUIStyle::FSecondTap::IsConfirmed(UButton* Button, const FText& Question)
 {
 	const bool bAsked = Button && Asked == Button;
+	if (bAsked && SecondTapSeconds - SecondsLeft < SecondTapSoonest)
+	{
+		return false;
+	}
 	Forget();
 	const UTextBlock* LabelText = FindButtonLabel(Button);
 	// A button without words of its own cannot ask, so it acts at once.
@@ -473,9 +507,10 @@ bool IronveilUIStyle::FSecondTap::IsConfirmed(UButton* Button, const FText& Ques
 	}
 	Asked = Button;
 	OwnLabel = LabelText->GetText();
+	OwnStyle = Button->GetStyle();
 	SecondsLeft = SecondTapSeconds;
 	SetButtonLabel(Button, Question);
-	SetButtonAsking(Button, true);
+	DressAsking(*Button, MakeAskingStyle(OwnStyle), CriticalColor);
 	return false;
 }
 
@@ -484,7 +519,7 @@ void IronveilUIStyle::FSecondTap::Forget()
 	if (UButton* Button = Asked.Get())
 	{
 		SetButtonLabel(Button, OwnLabel);
-		SetButtonAsking(Button, false);
+		DressAsking(*Button, OwnStyle, TextColor);
 	}
 	Asked.Reset();
 }
@@ -542,6 +577,9 @@ void IronveilUIStyle::StyleScrollBox(UScrollBox* Box)
 		.SetVerticalBackgroundImage(None).SetVerticalTopSlotImage(None).SetVerticalBottomSlotImage(None)
 		.SetHorizontalBackgroundImage(None).SetHorizontalTopSlotImage(None).SetHorizontalBottomSlotImage(None);
 	Box->SetWidgetBarStyle(BarStyle);
+	FScrollBoxStyle BoxStyle = Box->GetWidgetStyle();
+	BoxStyle.SetTopShadowBrush(None).SetBottomShadowBrush(None).SetLeftShadowBrush(None).SetRightShadowBrush(None);
+	Box->SetWidgetStyle(BoxStyle);
 	Box->SetScrollbarThickness(FVector2D(ScrollBarWidth, ScrollBarWidth));
 	Box->SetScrollbarPadding(FMargin(ScrollBarGap, 0.f, 0.f, 0.f));
 	Box->SetAlwaysShowScrollbar(false);

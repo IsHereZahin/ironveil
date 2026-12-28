@@ -50,10 +50,13 @@ private:
 	bool DoesPickUpCarryZoom() const;
 	/** Marks the controls that stand on each other. */
 	void ShowOverlaps();
-	/** The control last touched: lit, with its name beside it. EIronveilTouchSpot::Count for none. */
+	/** The control last touched is lit. EIronveilTouchSpot::Count for none. */
 	void Choose(EIronveilTouchSpot Spot);
-	/** Puts the name by the chosen control: over it, or under one near the top. */
-	void PlaceName();
+	/** Puts a control's name under it, or beside it where another control or the screen's end is in the way. */
+	void PlaceName(EIronveilTouchSpot Spot);
+	/** Where it would lie there, in layout units, and whether nothing else does and the screen holds all of it. */
+	FBox2D GetNameBox(int32 Index, UTouchButtonWidget::ECaptionPlace Place) const;
+	bool IsFreeForName(int32 Index, const FBox2D& Name) const;
 
 	UFUNCTION()
 	void HandleResetClicked();
@@ -79,10 +82,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HintText;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> ChosenName;
-
-	EIronveilTouchSpot Chosen = EIronveilTouchSpot::Count;
 	/** The layout as it is set, and the area's size and the settings' revision it was worked out for. */
 	IronveilTouchControls::FPlaces Places;
 	FVector2D LaidOutSize = FVector2D::ZeroVector;
@@ -99,4 +98,6 @@ private:
 	/** Where each finger wants its control, which may be past the edge the control itself stops at. */
 	TArray<FVector2D> WantedAnchors;
 	TArray<FVector2D> ShownAnchors;
+	/** Where the names lie, for those that have found their place. */
+	TArray<TOptional<FBox2D>> NameBoxes;
 };

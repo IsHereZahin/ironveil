@@ -224,6 +224,13 @@ void UMatchRewardsWidget::SetView(const FMatchRewardsView& View)
 			LineRows.Add(Row);
 		}
 	}
+	if (IronText)
+	{
+		// As wide as its last figure from the start: the word after it must not be run into when a digit is added.
+		IronText->SetText(IronveilMatchRewardsDetail::Signed(View.Iron));
+		IronText->ForceLayoutPrepass();
+		IronText->SetMinDesiredWidth(IronText->GetDesiredSize().X);
+	}
 	if (LevelUpChip)
 	{
 		// Hidden, not collapsed: its space stays, so nothing shifts when it pops.

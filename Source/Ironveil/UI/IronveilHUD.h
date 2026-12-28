@@ -123,7 +123,7 @@ private:
 	void UpdatePickupToasts();
 	void UpdateLootBox(const FIronveilHUDViewData& Data);
 	FMapView GatherMapView() const;
-	/** Where a match that opens on the airfield is by the clock. */
+	/** Where a match that opens at the bunker is by the clock. */
 	EIronveilDeparturePhase FindDeparturePhase() const;
 	void UpdateDeparturePhase();
 	/** The opening's own screen: there from the pre-match screen on, gone once the flight is over the land. */
@@ -136,6 +136,10 @@ private:
 	/** Sets or takes away the player's marker, and finds the ground under it for the pin in the world. */
 	void SetMapMarker(const TOptional<FVector2D>& Marker);
 	void ShowMapLayer(APlayerController* PlayerController);
+	/** Puts one of our screens on the viewport, and has RestateLayers follow it. */
+	void AddScreen(UUserWidget& Screen, int32 Order);
+	/** The frame after a screen was added: takes the layers hidden in that same frame out of the touches' way. */
+	void RestateLayers();
 	/** Puts the performance readout on the screen or takes it off, as the settings say. */
 	void UpdatePerformanceReadout();
 	void HandleBagDrop(TSubclassOf<UItemDefinition> Item, int32 Count);
@@ -233,8 +237,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UDepartureWidget> DepartureWidget;
 
+	/** The frame in which the last screen was added, until RestateLayers has dealt with it. */
+	TOptional<uint64> ScreenAddedAt;
+
 	EIronveilDeparturePhase DeparturePhase = EIronveilDeparturePhase::None;
-	/** The second of the opening at which the players on the airfield were last counted. A clock a little behind the server's begins below 0. */
+	/** The second of the opening at which the waiting players were last counted. A clock a little behind the server's begins below 0. */
 	int32 DepartureCountedAt = MIN_int32;
 
 	TWeakObjectPtr<const AIronveilMapInfo> MapInfo;
@@ -269,6 +276,8 @@ private:
 	bool bScoreboardHeld = false;
 	bool bScoreboardToggled = false;
 	float ScoreboardRefreshTimeLeft = 0.f;
+	/** The landing mark was a pointer in the last picture, not the ring. */
+	bool bLandingPointed = false;
 	/** The Nearby list steps back for this much longer after a shot. */
 	float ShotQuietLeft = 0.f;
 	int32 LastMagazineAmmo = 0;

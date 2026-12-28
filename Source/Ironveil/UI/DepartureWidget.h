@@ -14,11 +14,11 @@ class UProgressBar;
 class UTextBlock;
 class UWidget;
 
-/** What the airfield's screen goes by, gathered by AIronveilHUD every frame. */
+/** What the opening's screen goes by, gathered by AIronveilHUD every frame. */
 struct FDepartureScreenView
 {
 	EIronveilDeparturePhase Phase = EIronveilDeparturePhase::None;
-	/** IronveilDeparture's clock; unset until the players stand on the airfield. */
+	/** The departure's clock (IronveilDropClock); unset until the players stand on the apron. */
 	TOptional<double> Seconds;
 	/** The pre-match screen is still up, on a dark ground of its own. */
 	bool bBeforeMatch = false;
@@ -45,10 +45,10 @@ protected:
 };
 
 /**
- * The screen of a match's opening on the airfield, in the place of the HUD, the minimap and every fight control. While the
- * players wait: a board along the top with the airfield's name, what comes next, how long until then and how many players
- * are there; its last seconds large, one by one. While they go aboard: one small line with the number of their seat, until
- * the ramp is shut. After that nothing but the picture. On touch it brings the two buttons a waiting player needs: the
+ * The screen of a match's opening at the bunker, in the place of the HUD, the minimap and every fight control. While the
+ * players wait: a board along the top with the bunker's name, what comes next, how long until then and how many players
+ * are there. Its last five seconds are the run aboard, large, one by one. Then one small line: how long until the take-off,
+ * and the number of the own seat. From the take-off on nothing but the picture. On touch it brings the two buttons a waiting player needs: the
  * map and the menu.
  *
  * It also lifts the pre-match screen's dark from the picture, which would otherwise be cut off in one frame. A match that
@@ -71,7 +71,7 @@ public:
 	/** "Boarding in 0:18", for the whole map, which stands over the board; empty until the clock runs. */
 	const FText& GetWaitLine() const { return WaitLine; }
 	/** The call to board is seconds away. */
-	bool IsLastCall() const { return bLastCall; }
+	bool IsLastCall() const;
 
 	TFunction<void()> OnMapRequested;
 	TFunction<void()> OnMenuRequested;
@@ -82,7 +82,7 @@ protected:
 private:
 	void BuildLayout();
 	UWidget* BuildBoard();
-	/** Along the board's lower edge: one stretch until the transport touches down, one until the call. */
+	/** Along the board's lower edge: how much of the time until the call has gone. */
 	UWidget* BuildProgress();
 	UWidget* BuildStrip();
 	UWidget* BuildCount();
@@ -92,6 +92,7 @@ private:
 	void LiftCurtain(const FDepartureScreenView& View, float DeltaSeconds);
 	/** The words, the clock and the progress; they change once a second. */
 	void UpdateWait(double Seconds);
+	void UpdateStrip(double Seconds);
 	void ShowSeat(int32 Number);
 	void ShowParts(const FDepartureScreenView& View, float DeltaSeconds);
 	void Beat(float DeltaSeconds);
@@ -110,28 +111,22 @@ private:
 	TObjectPtr<UTextBlock> PlaceText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> NextText;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ClockText;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> PlayersText;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UProgressBar> LandingBar;
-
-	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> CallBar;
 
-	/** The one line of the last seconds and of the boarding. */
+	/** The one line of the last seconds and of the time until the take-off. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> Strip;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StripText;
 
-	/** Beside it while they board: the player's own seat. */
+	/** Beside it after them: the player's own seat. */
 	UPROPERTY(Transient)
 	TObjectPtr<UWidget> SeatPart;
 
@@ -152,10 +147,9 @@ private:
 	TArray<TObjectPtr<UTouchButtonWidget>> Buttons;
 
 	EIronveilDeparturePhase ShownPhase = EIronveilDeparturePhase::None;
-	/** Whole seconds until the next thing happens, as last shown, and whether that is the call to board already. */
+	/** Whole seconds until everybody goes up the ramp, and until the take-off, as last shown. */
 	int32 ShownLeft = INDEX_NONE;
-	bool bShownLanded = false;
-	bool bLastCall = false;
+	int32 ShownToTakeOff = INDEX_NONE;
 	FText WaitLine;
 	int32 ShownSeat = 0;
 

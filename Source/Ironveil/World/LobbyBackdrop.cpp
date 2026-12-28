@@ -1,18 +1,21 @@
 #include "World/LobbyBackdrop.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SpotLightComponent.h"
 
 namespace
 {
 	/**
-	 * Where the rims stand: behind the hero (away from the camera), to either side, just above the head (cm). From higher
-	 * up, or with a wider cone, they light the road round the feet and wash the hero's shadow out.
+	 * Where the lights stand (cm): how far behind the hero, seen from the camera (minus: on the camera's side), how far to
+	 * the picture's right, how high. The sun comes over the camera's right shoulder and leaves the left of him in shade:
+	 * one light beside him there, never far behind him (MakeLight), and one next to the camera at the height of his chin,
+	 * which reaches in under the brows and is mirrored in both eyes.
 	 */
-	constexpr float BackdropRimBehind = 360.f;
-	constexpr float BackdropRimSide = 190.f;
-	constexpr float BackdropRimHeight = 205.f;
-	constexpr float BackdropShoulderHeight = 140.f;
+	const FVector BackdropSideSpot(60.f, -400.f, 190.f);
+	const FVector BackdropFillSpot(-420.f, -80.f, 140.f);
+	/** What they are aimed at: high on the chest, so the cone holds the hero from head to foot. */
+	constexpr float BackdropAimHeight = 105.f;
 
 	/** The lens: an aperture that keeps the hero's depth sharp, the sharp band past the hero, and the ramp to full blur. */
 	constexpr float LobbyFstop = 4.f;
@@ -20,7 +23,7 @@ namespace
 	constexpr float LobbyBlurRamp = 900.f;
 }
 
-USpotLightComponent* ALobbyBackdrop::MakeRim(AActor* Owner, const TCHAR* Name, const FLinearColor& Color, float Candelas)
+USpotLightComponent* ALobbyBackdrop::MakeLight(AActor* Owner, const TCHAR* Name, const FLinearColor& Color, float Candelas)
 {
 	USpotLightComponent* Light = Owner->CreateDefaultSubobject<USpotLightComponent>(Name);
 	Light->SetupAttachment(Owner->GetRootComponent());
@@ -29,12 +32,14 @@ USpotLightComponent* ALobbyBackdrop::MakeRim(AActor* Owner, const TCHAR* Name, c
 	Light->SetIntensity(Candelas);
 	Light->SetLightColor(Color);
 	Light->SetAttenuationRadius(900.f);
-	Light->SetInnerConeAngle(10.f);
-	Light->SetOuterConeAngle(19.f);
-	// No shadows: a lobby light costs next to nothing on a phone this way. A low specular share keeps the rim a soft
-	// edge of light: at full strength the phone drew it as a white outline round the hero.
+	Light->SetInnerConeAngle(16.f);
+	Light->SetOuterConeAngle(24.f);
+	// No shadows: a lobby light costs next to nothing on a phone this way. Its shine cannot be turned down there: the
+	// phones' renderer takes every light's specular scale as one. A light from behind is mirrored at that flat angle by
+	// every surface, skin and hair as well as cloth, in a pale band along the outline, so none stands there.
 	Light->SetCastShadows(false);
-	Light->SetSpecularScale(0.2f);
+	// The second channel, which nothing but the hero is in (LightUp).
+	Light->SetLightingChannels(false, true, false);
 	return Light;
 }
 
@@ -42,21 +47,29 @@ ALobbyBackdrop::ALobbyBackdrop()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Stage")));
-	// Cool against the warm low sun in front; a fainter warm kick from the other side.
-	CoolRim = MakeRim(this, TEXT("CoolRim"), FLinearColor(0.7f, 0.83f, 1.f), 170.f);
-	WarmRim = MakeRim(this, TEXT("WarmRim"), FLinearColor(1.f, 0.76f, 0.52f), 100.f);
+	// Both warm, as skin in this light is. At the hero they are about 1.5 lux each beside the sun's 5: the shaded half of
+	// the face reads, and still is the shaded half.
+	SideLight = MakeLight(this, TEXT("SideLight"), FLinearColor(1.f, 0.84f, 0.66f), 26.f);
+	Fill = MakeLight(this, TEXT("Fill"), FLinearColor(1.f, 0.88f, 0.76f), 32.f);
 }
 
 void ALobbyBackdrop::SetUp(const FVector& HeroSpot, const FVector& CameraDirection)
 {
 	const FVector Back = -CameraDirection.GetSafeNormal2D();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Back);
-	const FVector Shoulders = HeroSpot + FVector(0.f, 0.f, BackdropShoulderHeight);
-	for (const TPair<USpotLightComponent*, float>& Rim : { TPair<USpotLightComponent*, float>(CoolRim, 1.f), TPair<USpotLightComponent*, float>(WarmRim, -1.f) })
+	const FVector Aim = HeroSpot + FVector(0.f, 0.f, BackdropAimHeight);
+	const auto Stand = [&](USpotLightComponent& Light, const FVector& Place)
 	{
-		const FVector Spot = HeroSpot + Back * BackdropRimBehind + Right * (BackdropRimSide * Rim.Value) + FVector(0.f, 0.f, BackdropRimHeight);
-		Rim.Key->SetWorldLocationAndRotation(Spot, (Shoulders - Spot).Rotation());
-	}
+		const FVector Spot = HeroSpot + Back * Place.X + Right * Place.Y + FVector(0.f, 0.f, Place.Z);
+		Light.SetWorldLocationAndRotation(Spot, (Aim - Spot).Rotation());
+	};
+	Stand(*SideLight, BackdropSideSpot);
+	Stand(*Fill, BackdropFillSpot);
+}
+
+void ALobbyBackdrop::LightUp(UPrimitiveComponent& Part)
+{
+	Part.SetLightingChannels(true, true, false);
 }
 
 void ALobbyBackdrop::ApplyLens(UCameraComponent& Camera, float FocusDistance)
@@ -105,7 +118,7 @@ void ALobbyBackdrop::ApplyLens(UCameraComponent& Camera, float FocusDistance)
 	Lens.ColorGainHighlights = FVector4(1.05f, 1.f, 0.93f, 1.f);
 	Lens.bOverride_VignetteIntensity = true;
 	Lens.VignetteIntensity = 0.4f;
-	// Low bloom: on phones a strong one turned the rim lights into a white halo round the hero.
+	// Low bloom: on phones a strong one put a white halo round the hero wherever the sky is behind them.
 	Lens.bOverride_BloomIntensity = true;
 	Lens.BloomIntensity = 0.15f;
 }

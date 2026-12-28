@@ -371,7 +371,9 @@ void AIronveilPlayerController::HandleTouchAction(EIronveilTouchAction Action, b
 	switch (Action)
 	{
 	case EIronveilTouchAction::Fire:
+		// The round goes first and is bent to the enemy as it is; the view comes after it.
 		bPressed ? HandleFireStarted() : HandleFireCompleted();
+		bPressed ? AimFollow.Press() : AimFollow.Release();
 		break;
 	case EIronveilTouchAction::Jump:
 		bPressed ? HandleJumpStarted() : HandleJumpCompleted();
@@ -421,6 +423,7 @@ void AIronveilPlayerController::PlayerTick(float DeltaTime)
 	ReturnThrowView(DeltaTime);
 	// Before the engine turns the controller by this frame's input, so a drag shows in this frame's picture.
 	ApplyTouchLook(DeltaTime);
+	FollowAim(DeltaTime);
 	Super::PlayerTick(DeltaTime);
 	ApplyTouchStick();
 }
@@ -1008,8 +1011,27 @@ void AIronveilPlayerController::ApplyTouchLook(float DeltaTime)
 	AddPitchInput(-Degrees.Y);
 }
 
+void AIronveilPlayerController::FollowAim(float DeltaTime)
+{
+	const AIronveilCharacter* IronveilCharacter = GetControllableCharacter();
+	if (!IronveilCharacter || !GetControlSettings().bAimFollow)
+	{
+		return;
+	}
+	FVector ViewLocation;
+	FRotator Shown;
+	GetPlayerViewPoint(ViewLocation, Shown);
+	// Where the player looks by now, not the picture before: that one is a turn behind, and the view would swing past.
+	const FRotator Step = AimFollow.Update(*IronveilCharacter, ViewLocation, GetControlRotation(), TouchLookSpeed, DeltaTime);
+	if (!Step.IsZero())
+	{
+		SetControlRotation(GetControlRotation() + Step);
+	}
+}
+
 void AIronveilPlayerController::ReleaseCharacterInputs()
 {
+	AimFollow.Release();
 	TouchStick.Reset();
 	bTouchSprintApplied = false;
 	bFireHeld = false;

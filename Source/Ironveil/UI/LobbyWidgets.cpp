@@ -14,6 +14,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "UI/IronveilUIStyle.h"
+#include "UI/ReachButton.h"
 
 namespace
 {
@@ -78,7 +79,7 @@ UBorder* IronveilLobbyStyle::MakeRule(UWidgetTree* Tree, const FVector2D& Size, 
 	return Rule;
 }
 
-UButton* IronveilLobbyStyle::MakeFlatButton(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Fill, float EdgeLightness, const FMargin& Padding)
+UButton* IronveilLobbyStyle::MakeFlatButton(UWidgetTree* Tree, UWidget* Content, const FLinearColor& Fill, float EdgeLightness, const FMargin& Padding, float Reach, float SideReach)
 {
 	using namespace IronveilUIStyle;
 	auto Brush = [EdgeLightness](const FLinearColor& Color, float ExtraEdge)
@@ -99,7 +100,7 @@ UButton* IronveilLobbyStyle::MakeFlatButton(UWidgetTree* Tree, UWidget* Content,
 	Style.SetNormalPadding(Padding);
 	Style.SetPressedPadding(Padding);
 
-	UButton* Button = Tree->ConstructWidget<UButton>(UButton::StaticClass());
+	UButton* Button = UReachButton::Make(Tree, Reach, SideReach);
 	Button->SetStyle(Style);
 	Button->SetRenderTransformPivot(FVector2D(0.5f));
 	if (UButtonSlot* ContentSlot = Cast<UButtonSlot>(Button->AddChild(Content)))

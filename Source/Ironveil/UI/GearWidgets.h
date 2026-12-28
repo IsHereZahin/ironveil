@@ -29,7 +29,7 @@ public:
 
 	/** Builds the card at CardSize (layout units); call once, before it is shown. */
 	void Setup(const FVector2D& CardSize);
-	/** With bQuiet something else asks louder than an empty magazine, and what the card says of it is amber as the reload button is then. */
+	/** With bQuiet no reload button calls for the empty magazine, which is quiet, dimmed or away itself: what the card says of it is amber. */
 	void SetView(const FIronveilWeaponSlotView& View, bool bReloading, float ReloadProgress, bool bQuiet = false);
 	/** The weapon on the back is the one to take now: it stands as bright as the one in hand. */
 	void SetCalling(bool bCalling);

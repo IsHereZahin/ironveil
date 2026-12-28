@@ -7,8 +7,8 @@
 class UTextBlock;
 
 /**
- * What this device makes of the game, in two small lines at the bottom left: the frame rate with its slowest frame and
- * how long each part of the work takes, then the graphics chip, what it is asked for and the memory in use. Switched on
+ * What this device makes of the game, in one small line along the screen's lower edge: the frame rate with its slowest frame
+ * and how long each part of the work takes, then the graphics chip, what it is asked for and the memory in use. Switched on
  * in the settings (Video and Sound), in every build, so a player whose phone struggles can send a picture of the screen
  * that says why.
  */

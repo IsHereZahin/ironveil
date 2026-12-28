@@ -8,11 +8,14 @@
 #include "Characters/IronveilCharacterMovementComponent.h"
 #include "Combat/DamagePipeline.h"
 #include "Combat/DamageTypes.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilGameplayTags.h"
 #include "Core/IronveilLog.h"
 #include "Core/IronveilPlaceholderArt.h"
+#include "Engine/DirectionalLight.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -36,9 +39,30 @@
 namespace
 {
 	/**
+	 * Where somebody of this size stands at a spot: on whatever lies under it, or at its own height where nothing does. In the
+	 * open, on the highest thing there: a slope rises over the viewer, and from inside it more land is found far below.
+	 */
+	FVector StandingSpot(const UWorld& World, const FVector& Spot, const AIronveilCharacter& Who, const APawn& Viewer, bool bInTheOpen)
+	{
+		FCollisionQueryParams Ignore(SCENE_QUERY_STAT(PlaceTestTarget), /*bInTraceComplex*/ false, &Who);
+		Ignore.AddIgnoredActor(&Viewer);
+		FHitResult Ground;
+		const FVector Reach(0.0, 0.0, 5000.0);
+		// Down from just over the viewer's own height, so that a roof there is not what the target ends up on; from far above
+		// only where that finds nothing, for the spot then lies inside a slope.
+		const FVector Head = Spot + FVector(0.0, 0.0, 100.0);
+		if ((bInTheOpen || !World.LineTraceSingleByChannel(Ground, Head, Head - Reach, ECC_WorldStatic, Ignore))
+			&& !World.LineTraceSingleByChannel(Ground, Head + Reach, bInTheOpen ? Head - Reach : Head, ECC_WorldStatic, Ignore))
+		{
+			return Spot;
+		}
+		return Ground.ImpactPoint + FVector(0.0, 0.0, Who.GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + UCharacterMovementComponent::MIN_FLOOR_DIST);
+	}
+
+	/**
 	 * Moves the first hostile bot (or, with a third argument 'teammate', the first bot on the player's team) to
-	 * Distance cm in front of the local player and Right cm to its right, facing the player, and stops its brain, so it
-	 * stands still as a target for aim tests. Runs only where the bot is simulated (single player or the host).
+	 * Distance cm in front of the local player and Right cm to its right, on the ground there, facing the player, and stops
+	 * its brain, so it stands still as a target for aim tests. A last argument 'open' says that the spot is under the open sky. Runs only where the bot is simulated (single player or the host).
 	 */
 	void PlaceTestTarget(const TArray<FString>& Args, UWorld* World)
 	{
@@ -52,6 +76,7 @@ namespace
 		const float Distance = Args.IsValidIndex(0) ? FCString::Atof(*Args[0]) : 1000.f;
 		const float Right = Args.IsValidIndex(1) ? FCString::Atof(*Args[1]) : 0.f;
 		const bool bTeammate = Args.IsValidIndex(2) && Args[2] == TEXT("teammate");
+		const bool bInTheOpen = Args.Contains(TEXT("open"));
 		const int32 ViewerTeam = AIronveilPlayerState::GetTeamIdOf(Viewer);
 		const FRotator Facing(0.f, Player->GetControlRotation().Yaw, 0.f);
 
@@ -64,7 +89,7 @@ namespace
 			{
 				continue;
 			}
-			const FVector Location = Viewer->GetActorLocation() + Facing.RotateVector(FVector(Distance, Right, 0.f));
+			const FVector Location = StandingSpot(*World, Viewer->GetActorLocation() + Facing.RotateVector(FVector(Distance, Right, 0.f)), *Bot, *Viewer, bInTheOpen);
 			const FRotator TowardPlayer = Facing + FRotator(0.f, 180.f, 0.f);
 			// The bot's controller restarts its brain every tick, so the controller is paused as well.
 			Brain->SetActorTickEnabled(false);
@@ -77,7 +102,8 @@ namespace
 			Brain->SetControlRotation(TowardPlayer);
 			Bot->TeleportTo(Location, TowardPlayer, /*bIsATest*/ false, /*bNoCheck*/ true);
 			Bot->GetCharacterMovement()->StopMovementImmediately();
-			UE_LOG(LogIronveil, Log, TEXT("Test target: %s placed %.0f cm ahead, %.0f cm right of %s."), *Bot->GetName(), Distance, Right, *Viewer->GetName());
+			UE_LOG(LogIronveil, Log, TEXT("Test target: %s placed %.0f cm ahead, %.0f cm right of %s, %.0f cm higher."), *Bot->GetName(), Distance, Right, *Viewer->GetName(),
+				Location.Z - Viewer->GetActorLocation().Z);
 			return;
 		}
 		UE_LOG(LogIronveil, Warning, TEXT("ironveil.PlaceTestTarget found no %s bot."), bTeammate ? TEXT("teammate") : TEXT("hostile"));
@@ -85,7 +111,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdPlaceTestTarget(
 		TEXT("ironveil.PlaceTestTarget"),
-		TEXT("Development builds only. 'ironveil.PlaceTestTarget <cm ahead> <cm right> [teammate]': parks the first hostile (or teammate) bot there, facing the local player, as a still aim-test target (single player or host)."),
+		TEXT("Development builds only. 'ironveil.PlaceTestTarget <cm ahead> <cm right> [teammate] [open]': parks the first hostile (or teammate) bot there, facing the local player, as a still aim-test target (single player or host)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PlaceTestTarget));
 
 	/**
@@ -337,6 +363,39 @@ namespace
 		TEXT("ironveil.ViewFrom"),
 		TEXT("Development builds only. 'ironveil.ViewFrom <X> <Y> <Z> <pitch> <yaw>': look through a still camera there; no arguments to stop."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ViewFrom));
+
+	/**
+	 * 'ironveil.MapSun <metres> <shade>': the sun's shadows reach that far from the camera and are that dark (0 to 1), for a
+	 * photograph of a map from above. The engine takes no r.Shadow.DistanceScale over 2, so from 3 km up nothing threw a
+	 * shadow but what the short contact shadows drew, and every tree stood on the map without one (2026-12-28).
+	 */
+	void SetMapSun(const TArray<FString>& Args, UWorld* World)
+	{
+		// The first piece of the way down holds only air: the second, its last tenth, gets as fine a shadow map of its own.
+		constexpr int32 Pieces = 2;
+		constexpr float LastTenth = 0.1f;
+		if (!World || Args.Num() < 2)
+		{
+			return;
+		}
+		for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+		{
+			if (UDirectionalLightComponent* Sun = Cast<UDirectionalLightComponent>(It->GetLightComponent()))
+			{
+				Sun->SetDynamicShadowDistanceMovableLight(FCString::Atof(*Args[0]) * 100.f);
+				Sun->SetDynamicShadowCascades(Pieces);
+				Sun->SetCascadeDistributionExponent(LastTenth);
+				Sun->SetCascadeTransitionFraction(0.f);
+				Sun->SetShadowDistanceFadeoutFraction(0.f);
+				Sun->SetShadowAmount(FCString::Atof(*Args[1]));
+			}
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs CmdMapSun(
+		TEXT("ironveil.MapSun"),
+		TEXT("Development builds only. 'ironveil.MapSun <metres> <shade 0 to 1>': the sun's shadows reach that far and are that dark, for a photograph of the map from above."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SetMapSun));
 
 	/** ViewFrom, looking at the drop's plane, the local player or the nearest other one: so far off, turned so far from their front, so far below. */
 	void ViewBeside(const TArray<FString>& Args, UWorld* World)
@@ -715,7 +774,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs CmdDepartAt(
 		TEXT("ironveil.DepartAt"),
-		TEXT("Puts the clock of the match's opening on the airfield to so many seconds (IronveilDeparture.h has the times). Usage: ironveil.DepartAt <seconds>"),
+		TEXT("Puts the clock of the match's opening to so many seconds (IronveilDropClock.h has the times). Usage: ironveil.DepartAt <seconds>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (AIronveilBattleRoyaleGameMode* Mode = World ? World->GetAuthGameMode<AIronveilBattleRoyaleGameMode>() : nullptr; Mode && !Args.IsEmpty())

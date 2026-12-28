@@ -74,7 +74,7 @@ enum class EIronveilUITexture : uint8
 	TouchStickThumb,
 	/** The same under a finger. */
 	TouchStickThumbHeld,
-	/** A scope seen from behind: clear lens with a duplex reticle, black all around it. */
+	/** A telescopic sight from behind, on its base: a turned ring round clear glass with its reticle, open all round (IronveilScopeArt). */
 	ScopeLens,
 	/** A red-dot sight's glowing dot. */
 	RedDot,
@@ -93,6 +93,20 @@ namespace IronveilSightArt
 	constexpr float Width = 440.f;
 	constexpr float Height = 770.f;
 	constexpr float DotFromTop = 220.f;
+}
+
+/**
+ * EIronveilUITexture::ScopeLens, likewise, on a screen this high: the glass takes 74% of it, so that the player sees who comes
+ * from either side.
+ */
+namespace IronveilScopeArt
+{
+	constexpr float ScreenHeight = 1080.f;
+	constexpr float Width = 1000.f;
+	constexpr float Height = 1040.f;
+	constexpr float CentreFromTop = 496.f;
+	constexpr float GlassRadius = 400.f;
+	constexpr float RingRadius = 452.f;
 }
 
 /** EIronveilUITexture::CutPlate in layout units: what is cut off each corner along either side. */
@@ -284,7 +298,7 @@ namespace IronveilIcons
 	inline constexpr TCHAR EmoteWave = 0xF320;   // a raised open hand
 	inline constexpr TCHAR EmoteSalute = 0xF321; // a soldier saluting
 	inline constexpr TCHAR EmoteCheer = 0xF322;  // arms up in a V
-	inline constexpr TCHAR EmoteSpar = 0xF323;   // a fist
+	inline constexpr TCHAR EmoteGearUp = 0xF323; // a fist
 	inline constexpr TCHAR Invite = 0xF324;      // a person with a plus
 	inline constexpr TCHAR Chat = 0xF325;        // a speech bubble
 	inline constexpr TCHAR Manual = 0xF326;      // a field manual

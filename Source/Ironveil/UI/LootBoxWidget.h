@@ -68,7 +68,7 @@ protected:
 private:
 	void BuildLayout();
 	UWidget* BuildRow(int32 Index, const FItemGrant& Entry, const UItemDefinition& Item, uint8 Standing);
-	/** What the looker's own gear makes of an entry (EStanding's bits): no room for more of it, a swap, of no use. */
+	/** What the looker's own gear makes of an entry (EStanding's bits): no room for it, a swap, of no use. */
 	uint8 GetStanding(const FItemGrant& Entry) const;
 	/** The most the looker can carry of it, once they carry that many; 0 while there is room. */
 	int32 GetFullAt(const FItemGrant& Entry) const;
@@ -117,6 +117,8 @@ private:
 	TArray<FItemGrant> Shown;
 	/** The rows' standing as built: what the looker carries can change while the box does not. */
 	TArray<uint8> ShownStanding;
+	/** What the rows say the looker's own weapons would give in rounds; unset for everything else. */
+	TArray<TOptional<int32>> ShownRounds;
 	bool bShownOnce = false;
 
 	/** Who is looking, for what fits them. */
