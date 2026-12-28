@@ -14,17 +14,14 @@
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Weapons/WeaponDefinition.h"
+#include "World/LobbyBackdrop.h"
 
 namespace
 {
 	const TCHAR* LobbyBodyMeshPath = TEXT("/Game/Characters/Rigger/SKM_Rigger.SKM_Rigger");
-	const TCHAR* LobbyIdlePath = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle");
-	/** The spar emote: the unarmed combo, one clip after another. */
-	const TCHAR* LobbySparPaths[] = {
-		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"),
-		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"),
-		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03"),
-	};
+	/** Both made by the IronveilContent commandlet (IronveilLobbyAnimations). */
+	const TCHAR* LobbyIdlePath = TEXT("/Game/Characters/Animations/A_Lobby_Idle.A_Lobby_Idle");
+	const TCHAR* LobbyGearUpPath = TEXT("/Game/Characters/Animations/A_Lobby_GearUp.A_Lobby_GearUp");
 
 	/** The body faces its own +Y: turned a quarter, it faces the way the actor points. */
 	constexpr float LobbyBodyYawOffset = -90.f;
@@ -58,6 +55,9 @@ ALobbyHero::ALobbyHero()
 	Rifle->SetupAttachment(Body);
 	Rifle->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+	ALobbyBackdrop::LightUp(*Body);
+	ALobbyBackdrop::LightUp(*Rifle);
+
 	ContactShade = CreateDefaultSubobject<UContactShadeComponent>(TEXT("ContactShade"));
 	ContactShade->SetupAttachment(GetRootComponent());
 }
@@ -77,15 +77,9 @@ bool ALobbyHero::SetUp()
 	// (r.SkeletalMeshLODBias in Config/Android/AndroidScalability.ini). The first LOD is 1 here.
 	Body->SetForcedLOD(1);
 	Body->SetAnimInstanceClass(ULobbyHeroAnimInstance::StaticClass());
-	TArray<UAnimSequence*> Spar;
-	for (const TCHAR* Path : LobbySparPaths)
-	{
-		Spar.Add(LoadObject<UAnimSequence>(nullptr, Path));
-	}
-	SparClipCount = Spar.FilterByPredicate([](const UAnimSequence* Clip) { return Clip != nullptr; }).Num();
 	if (ULobbyHeroAnimInstance* Animation = Cast<ULobbyHeroAnimInstance>(Body->GetAnimInstance()))
 	{
-		Animation->SetClips(Idle, Spar);
+		Animation->SetClips(Idle, LoadObject<UAnimSequence>(nullptr, LobbyGearUpPath));
 	}
 
 	const int32 HeadIndex = Body->GetMaterialIndex(FOwnLook::HeadSlot);
@@ -194,7 +188,8 @@ bool ALobbyHero::IsEmoting() const
 
 bool ALobbyHero::CanEmote(ELobbyEmote Emote) const
 {
-	return Body->GetAnimInstance() && ULobbyHeroAnimInstance::IsAvailable(Emote, SparClipCount);
+	const ULobbyHeroAnimInstance* Animation = Cast<ULobbyHeroAnimInstance>(Body->GetAnimInstance());
+	return Animation && Animation->IsAvailable(Emote);
 }
 
 bool ALobbyHero::IsUnderScreenPoint(const APlayerController& Viewer, const FVector2D& ScreenPosition) const

@@ -28,6 +28,10 @@ struct FIronveilBodyFacing
 		float SprintSpeed = 1.f;
 		/** Fighting, or in a stance that follows the view. */
 		bool bFaceView = false;
+		/** Only because it lies down, with nothing to shoot at: it comes round to the view on its way to the ground instead of at once. */
+		bool bLiesAtEase = false;
+		/** On bent knees, whose steps are made upright: their trunk has its own lean, and more would put the front foot in the ground. */
+		bool bCrouched = false;
 		bool bInAir = false;
 		/** On the way down from the plane, which has poses of its own: the body leans into nothing. */
 		bool bDropping = false;
@@ -63,6 +67,8 @@ struct FIronveilBodyFacing
 private:
 	/** Toward the way it runs. */
 	void TurnToRun(float Way, float DeltaSeconds);
+	/** Toward the view, at once to fight. */
+	void TurnToView(const FInput& Input, float DeltaSeconds);
 
 	float Yaw = 0.f;
 	/** Forward, and to the right (degrees). */
@@ -81,6 +87,9 @@ private:
 	float TurnLeft = 0.f;
 	float TurnsIn = 0.f;
 	float TurnSeconds = 0.f;
+	/** Going down on the ground: how fast it comes round to the view (degrees a second), and 0 once it has. */
+	float LyingTurnRate = 0.f;
+	bool bWasAtEase = false;
 	/** Led along a way: how far it still faces off it, from where it faced when that began (degrees). */
 	float LedOff = 0.f;
 	bool bLed = false;

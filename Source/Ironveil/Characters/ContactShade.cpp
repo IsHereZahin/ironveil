@@ -32,6 +32,8 @@ namespace
 	/** From the ankle to the middle of the sole. */
 	constexpr double SoleAhead = 6.0;
 	constexpr int32 FootSpots = 2;
+	/** The hold's lamps are right over them: there the trunk keeps this much more of the light off the floor than under the sky, or its dark pattern swallows the shade. */
+	constexpr float TrunkAboard = 1.5f;
 }
 
 UContactShadeComponent::UContactShadeComponent()
@@ -51,6 +53,13 @@ void UContactShadeComponent::LieUnder(USkeletalMeshComponent* InBody)
 {
 	Body = InBody;
 	SetStaticMesh(Cast<UStaticMesh>(FSoftObjectPath(TEXT("/Game/Characters/Rigger/SM_ContactShade.SM_ContactShade")).TryLoad()));
+}
+
+bool UContactShadeComponent::IsAboard() const
+{
+	const ACharacter* const Wearer = Cast<ACharacter>(GetOwner());
+	const UIronveilCharacterMovementComponent* const Led = Wearer ? Cast<UIronveilCharacterMovementComponent>(Wearer->GetCharacterMovement()) : nullptr;
+	return Led && Led->GetDropStage() == EIronveilDropStage::Boarding && Led->GetBoardingPose().bAboard;
 }
 
 bool UContactShadeComponent::FindFloor(FVector& OutPoint, FVector& OutNormal) const
@@ -106,6 +115,7 @@ void UContactShadeComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	// The body faces along its component's y; the square's x goes that way, so that the spots of the feet lie along the soles.
 	const FVector Ahead = Body->GetComponentQuat().GetRightVector();
 	const FQuat Turn = FRotationMatrix::MakeFromZX(Normal, Ahead).ToQuat();
+	const float OfTrunk = IsAboard() ? TrunkAboard : 1.f;
 	const FTransform Square(Turn, Floor + Normal * Lift);
 	SetWorldLocationAndRotation(Square.GetLocation(), Turn);
 	for (int32 Index = 0; Index < SpotCount; ++Index)
@@ -119,6 +129,6 @@ void UContactShadeComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		const float Near = 1.f - static_cast<float>(FMath::Clamp((Place.Z + Lift - Spot.Rests) / (Spot.Fades - Spot.Rests), 0.0, 1.0));
 		SetCustomPrimitiveDataFloat(Index * FloatsASpot, static_cast<float>(Place.X / HalfSize));
 		SetCustomPrimitiveDataFloat(Index * FloatsASpot + 1, static_cast<float>(Place.Y / HalfSize));
-		SetCustomPrimitiveDataFloat(Index * FloatsASpot + 2, Spot.Darkest * Near);
+		SetCustomPrimitiveDataFloat(Index * FloatsASpot + 2, Spot.Darkest * Near * (Index < FootSpots ? 1.f : OfTrunk));
 	}
 }

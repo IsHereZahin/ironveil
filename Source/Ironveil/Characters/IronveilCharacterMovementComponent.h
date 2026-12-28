@@ -9,8 +9,8 @@
 class AIronveilMapInfo;
 
 /**
- * Adds sprint, aim and prone speeds on top of the engine's predicted character movement.
- * bWantsToSprint / bIsAiming / bWantsToProne travel as compressed flags in FSavedMove_Ironveil, so the server replays
+ * Adds sprint, aim, firing and prone speeds on top of the engine's predicted character movement.
+ * bWantsToSprint / bIsAiming / bWantsToProne / bIsFiring travel as compressed flags in FSavedMove_Ironveil, so the server replays
  * them with each move and corrections stay in sync. Prone is a deeper crouch: it keeps the crouched capsule and only
  * applies while crouched. In a map's water (AIronveilMapInfo) the character wades: slower, with no sprint and no
  * lying down. The water is part of the map, so the owner and the server agree on it without sending anything.
@@ -22,7 +22,7 @@ class AIronveilMapInfo;
  *
  * The jump from the plane (IronveilCharacterMovementDrop.cpp) is three more custom modes: aboard, where the body rides
  * the match's flight, free fall and canopy. The jump button leaves the plane, takes the body down and opens the canopy.
- * A fourth, boarding, comes before them: from the airfield's apron into a seat, all of it by the clock (IronveilDeparture).
+ * A fourth, boarding, comes before them: from the bunker's apron into a seat, all of it by the clock (IronveilDeparture).
  *
  * Speeds, acceleration, friction and the jump come from UIronveilMovementTuning (DefaultGame.ini). Development builds
  * log the local player's every move with ironveil.MoveLog 1, to measure the feel (see OnMovementUpdated).
@@ -52,6 +52,15 @@ public:
 
 	void SetAiming(bool bNewAiming) { bIsAiming = bNewAiming; }
 	bool IsAiming() const { return bIsAiming; }
+
+	/** Firing, or just after a shot: slowed to FireWalkSpeed. The owner's machine knows it by the shots, the server by the moves. */
+	void SetFiring(bool bNewFiring) { bIsFiring = bNewFiring; }
+	bool IsFiring() const { return bIsFiring; }
+	/**
+	 * Server: a remote player's shot was accepted. An honest machine sends a move that says it is firing between any two of
+	 * its shots, whatever its connection; one that never does would run on at full speed, and is slowed here instead.
+	 */
+	void NoteShotSeen() { ++SilentShots; }
 
 	void SetWantsToProne(bool bNewWantsToProne) { bWantsToProne = bNewWantsToProne; }
 	bool WantsToProne() const { return bWantsToProne; }
@@ -89,23 +98,31 @@ public:
 		FVector Palm = FVector::ZeroVector;
 		/** How far the feet go up to pass over the top. */
 		float Rise = 0.f;
-		/** Along the way: the near face, and where the body is clear of the far one. */
+		/** Along the way: the near face, the far one, and where the body is clear of that. */
 		float Face = 0.f;
+		float Back = 0.f;
 		float Past = 0.f;
 		/** How much further off a face that is not square to the way keeps a round body (1 for square). */
 		float Slant = 1.f;
 		float Elapsed = 0.f;
 		/** How far along the way the body was once it had risen. */
 		float RisenAt = 0.f;
+		/** When it started down (as Elapsed; below zero: not yet), and how far below the top the ground is where it comes down (0: too far for a step). */
+		float DownAt = -1.f;
+		float Fall = 0.f;
 		/** Tucked into the crouched capsule until the feet touch the ground again. */
 		bool bTuck = false;
 	};
 	const FVaultState& GetVaultState() const { return Vault; }
 	void SetVaultState(const FVaultState& State) { Vault = State; }
-	/** 0 to 1 while the body rises, 1 to 2 while it passes over the top. */
+	/** 0 to 1 while the body rises, 1 to 2 while it passes over the top, 2 to 3 on the way down. */
 	float GetVaultProgress() const;
+	/** From the top of what it goes over the body is down in this long (seconds), faster than it would fall. */
+	static constexpr float VaultDownSeconds = 0.18f;
 	/** Vaulting, or coming down from it: until the feet are on the ground again. */
 	bool IsGoingOver() const { return bGoingOver; }
+	/** In the crouched capsule only to go over something: the player did not crouch, and nothing keeps him from standing. */
+	bool IsTucked() const;
 	/** Told to stand up, the body found no room over it. It tries again with every move, so it rises by itself further on. */
 	bool LacksRoomToStand() const { return bLacksRoomToStand; }
 
@@ -119,6 +136,11 @@ public:
 	const FIronveilBoarderPose& GetBoardingPose() const { return BoardingPose; }
 	/** Aboard with the door open: a jump now leaves the plane. */
 	bool MayJumpFromPlane() const;
+	/** Nobody steers this body: it is to leave by the ramp's left (-1) or right (1) edge, not down its middle as players do. */
+	void LeaveBySide(float Side) { RampSide = Side; }
+	float GetRampSide() const { return RampSide; }
+	/** How long before this server time the body went out of the plane, by the place it did; far back if it has not. */
+	double GetSecondsOut(double ServerTime) const;
 	/** From the feet to whatever is straight below: ground, a roof, a tree's trunk. NothingBelow past the land's edge. */
 	float GetHeightAboveGround() const;
 	/** Where nothing is found below, the ground counts as this far down (cm): high enough that nothing opens. */
@@ -169,6 +191,10 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float AimWalkSpeed;
+
+	/** Standing, while firing from the hip and just after. */
+	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
+	float FireWalkSpeed;
 
 	/** Crawling, whether aiming or not. */
 	UPROPERTY(EditDefaultsOnly, Category = "Ironveil Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
@@ -285,11 +311,20 @@ private:
 
 	/** VaultReach at the speed the body now goes toward Forward. */
 	float GetVaultReach(const FVector& Forward) const;
-	void PhysVault(float DeltaTime);
-	void EndVault();
+	void PhysVault(float DeltaTime, int32 Iterations);
+	/** Lets the body fall from here, on over the far side: DownSpeed (cm/s) it already has. */
+	void EndVault(float DownSpeed);
+	/** Along the way: a run's, faster over something deep, and past the far edge slowing down already unless the stick is held. */
+	float GetVaultOnSpeed(float Along) const;
+	/** From the top down to the ground where the body will be by then; 0 for a real drop. */
+	float FindVaultFall() const;
 	float GetVaultRiseSeconds() const { return VaultRiseTime + VaultRiseTimePerCm * Vault.Rise; }
+	/** How far along its way the vault starts down: from the far face on, but not before the body has had time to pass over. */
+	float GetVaultTurn() const;
+	/** How far below the top the feet are to be by now, so far along. */
+	float GetVaultDrop(float Along) const;
 
-	/** The speed for the stance (sprint, prone, aim, crouch or walk), before water slows it. */
+	/** The speed for the stance (sprint, prone, aim, firing, crouch or walk), before water slows it. */
 	float GetStanceSpeed() const;
 
 #if !UE_BUILD_SHIPPING
@@ -304,6 +339,9 @@ private:
 	bool bWantsToProne = false;
 	bool bOnlyDives = false;
 	bool bLacksRoomToStand = false;
+	bool bIsFiring = false;
+	/** Server: a remote player's shots since their last move that said it was firing. */
+	int32 SilentShots = 0;
 
 	/** How long a press on jump waits for the ground. */
 	static constexpr float JumpAskSeconds = 0.15f;
@@ -312,6 +350,7 @@ private:
 	FVaultState Vault;
 	bool bGoingOver = false;
 	FDropState Drop;
+	float RampSide = 0.f;
 	FIronveilBoarderPose BoardingPose;
 	/** World seconds at which this machine sent the body to its seat, and how far it then stood from where it should. */
 	double BoardingSince = 0.0;

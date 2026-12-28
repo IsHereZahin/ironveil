@@ -3,6 +3,7 @@
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
 #include "Factories/AnimMontageFactory.h"
 #include "IronveilEditorAssets.h"
 #include "Misc/PackageName.h"
@@ -67,7 +68,7 @@ namespace IronveilPoseCraft
 		{
 			if (Bones->BoneIsChildOf(Index, Top))
 			{
-				Local[Index] = Other.Local[Index];
+				Local[Index].SetRotation(Other.Local[Index].GetRotation());
 			}
 		}
 		UpdateComponent();
@@ -111,6 +112,33 @@ namespace IronveilPoseCraft
 			Component[Index] = Parent == INDEX_NONE ? Local[Index] : Local[Index] * Component[Parent];
 		}
 	}
+
+	static USkeletalMesh* LoadOwnBody() { return LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Rigger/SKM_Rigger.SKM_Rigger")); }
+
+	FReferenceSkeleton GetOwnBones(const USkeleton& Skeleton)
+	{
+		FReferenceSkeleton Bones = Skeleton.GetReferenceSkeleton();
+		const USkeletalMesh* const Body = LoadOwnBody();
+		if (!Body)
+		{
+			UE_LOG(LogIronveilContent, Warning, TEXT("No SKM_Rigger yet: its hands and feet will be a little off the ground and what they hold."));
+			return Bones;
+		}
+		const FReferenceSkeleton& Own = Body->GetRefSkeleton();
+		{
+			FReferenceSkeletonModifier Modifier(Bones, &Skeleton);
+			for (int32 Index = 0; Index < Bones.GetRawBoneNum(); ++Index)
+			{
+				const int32 OwnIndex = Own.FindBoneIndex(Bones.GetBoneName(Index));
+				if (OwnIndex != INDEX_NONE)
+				{
+					Modifier.UpdateRefPoseTransform(Index, Own.GetRefBonePose()[OwnIndex]);
+				}
+			}
+		}
+		return Bones;
+	}
+
 	float Ease(float Alpha)
 	{
 		const float A = FMath::Clamp(Alpha, 0.f, 1.f);
@@ -215,10 +243,36 @@ namespace IronveilPoseCraft
 			{ TEXT("thigh"), TEXT("calf"), TEXT("foot"), true }, { TEXT("thigh"), TEXT("calf"), TEXT("foot"), false },
 			{ TEXT("upperarm"), TEXT("lowerarm"), TEXT("hand"), true }, { TEXT("upperarm"), TEXT("lowerarm"), TEXT("hand"), false },
 		};
+
+		/**
+		 * The player's own body when Local stands on its bones, null when it stands on those of the clips' skeleton. The shin
+		 * tells the two apart: ours is three centimetres shorter.
+		 */
+		USkeletalMesh* FindBodyPosed(const USkeleton& Skeleton, const TArray<FTransform>& Local)
+		{
+			USkeletalMesh* const Body = LoadOwnBody();
+			const FReferenceSkeleton& Bones = Skeleton.GetReferenceSkeleton();
+			const int32 Index = Bones.FindBoneIndex(TEXT("foot_l"));
+			const int32 OwnIndex = Body ? Body->GetRefSkeleton().FindBoneIndex(TEXT("foot_l")) : INDEX_NONE;
+			if (Index == INDEX_NONE || OwnIndex == INDEX_NONE)
+			{
+				return nullptr;
+			}
+			const double Shin = Local[Index].GetTranslation().Size();
+			const double Own = Body->GetRefSkeleton().GetRefBonePose()[OwnIndex].GetTranslation().Size();
+			const double Theirs = Bones.GetRefBonePose()[Index].GetTranslation().Size();
+			return FMath::Abs(Shin - Own) < FMath::Abs(Shin - Theirs) ? Body : nullptr;
+		}
 	}
 
 	UAnimSequence* WriteClip(const FString& Name, USkeleton* Skeleton, const TArray<FKeyPose>& Keys, int32 Rate, EBetweenKeys Between)
 	{
+		// The engine quietly makes a bone's own space of a turn that is no number: the body is bent and nothing says why.
+		if (Keys.ContainsByPredicate([](const FKeyPose& Key) { return Key.Local.ContainsByPredicate([](const FTransform& Bone) { return Bone.ContainsNaN(); }); }))
+		{
+			UE_LOG(LogIronveilContent, Error, TEXT("%s: a bone's place or turn is no number."), *Name);
+			return nullptr;
+		}
 		UPackage* Package = Keys.Num() >= 2 ? IronveilEditorAssets::MakeFreshPackage(OutputRoot / Name, FPackageName::GetAssetPackageExtension()) : nullptr;
 		if (!Package)
 		{
@@ -226,6 +280,14 @@ namespace IronveilPoseCraft
 		}
 		UAnimSequence* Clip = NewObject<UAnimSequence>(Package, *Name, RF_Public | RF_Standalone);
 		Clip->SetSkeleton(Skeleton);
+		// The game stretches a clip's bones from the body it was made on to the one that shows it. Not told, it takes them for
+		// those of the clips' skeleton and stretches our own lengths a second time: the legs end four centimetres over the
+		// ground and the neck sinks into the collar.
+		if (USkeletalMesh* const Posed = FindBodyPosed(*Skeleton, Keys[0].Local))
+		{
+			Clip->SetRetargetSourceAsset(Posed);
+			Clip->UpdateRetargetSourceAssetData();
+		}
 
 		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
 		const int32 BoneCount = Bones.GetNum();
@@ -285,9 +347,22 @@ namespace IronveilPoseCraft
 		return IronveilEditorAssets::SaveAsset(Clip) ? Clip : nullptr;
 	}
 
-	UAnimMontage* MakeSectionedMontage(const FString& Name, UAnimSequence* Clip, USkeleton* Skeleton, const TArray<FMontageSection>& Sections, FName Slot, float BlendIn, float BlendOut)
+	bool MakeAdditive(UAnimSequence& Clip, UAnimSequence& Level)
 	{
-		UPackage* Package = (Clip && !Sections.IsEmpty()) ? IronveilEditorAssets::MakeFreshPackage(OutputRoot / Name, FPackageName::GetAssetPackageExtension()) : nullptr;
+		Clip.AdditiveAnimType = AAT_RotationOffsetMeshSpace;
+		Clip.RefPoseType = ABPT_AnimFrame;
+		Clip.RefPoseSeq = &Level;
+		Clip.RefFrameIndex = 0;
+		// As the details panel does it, so that the clip is compressed anew.
+		FPropertyChangedEvent Changed(FindFProperty<FProperty>(UAnimSequence::StaticClass(), GET_MEMBER_NAME_CHECKED(UAnimSequence, AdditiveAnimType)));
+		Clip.PostEditChangeProperty(Changed);
+		return IronveilEditorAssets::SaveAsset(&Clip);
+	}
+
+	UAnimMontage* MakeSectionedMontage(const FString& Name, UAnimSequence* Clip, USkeleton* Skeleton, const TArray<FMontageSection>& Sections, FName Slot, float BlendIn, float BlendOut, const TArray<FMontageTrack>& Beside)
+	{
+		const bool bWhole = Clip && !Sections.IsEmpty() && !Beside.ContainsByPredicate([](const FMontageTrack& Track) { return !Track.Clip; });
+		UPackage* Package = bWhole ? IronveilEditorAssets::MakeFreshPackage(OutputRoot / Name, FPackageName::GetAssetPackageExtension()) : nullptr;
 		if (!Package)
 		{
 			return nullptr;
@@ -304,6 +379,12 @@ namespace IronveilPoseCraft
 		Montage->BlendIn.SetBlendTime(BlendIn);
 		Montage->BlendOut.SetBlendTime(BlendOut);
 		Montage->SlotAnimTracks[0].SlotName = Slot;
+		for (const FMontageTrack& Track : Beside)
+		{
+			FAnimSegment Whole;
+			Whole.SetAnimReference(Track.Clip, /*bInitialize*/ true);
+			Montage->AddSlot(Track.Slot).AnimTrack.AnimSegments.Add(Whole);
+		}
 		// The factory's one section becomes the first; the rest are added after it.
 		Montage->CompositeSections[0].SectionName = Sections[0].Name;
 		for (int32 Index = 1; Index < Sections.Num(); ++Index)
@@ -425,7 +506,8 @@ namespace IronveilPoseCraft
 
 	void RestJoints(FPose& Pose)
 	{
-		constexpr double KneeRests = 7.0;
+		// Of a knee, its pad between it and the ground.
+		constexpr double KneeRests = 9.5;
 		constexpr double ElbowRests = 5.0;
 		constexpr double ToesRest = 1.0;
 		for (const FLimbBones& Limb : LimbBones)
@@ -465,6 +547,76 @@ namespace IronveilPoseCraft
 		}
 	}
 
+	namespace
+	{
+		/** The underside of our own boot from the ball of its foot, in the rest pose: the toes' part, which bends with them, and the rest up to the heel. */
+		const FVector ToeTip(0.0, 7.2, -3.4);
+		const FVector SoleOfToes[] = { ToeTip, FVector(4.5, 7.2, -3.4), FVector(-4.5, 7.2, -3.4), FVector(4.5, 6.5, 2.0), FVector(-4.5, 6.5, 2.0), FVector(0.0, 0.0, -3.4) };
+		const FVector SoleOfFoot[] = { FVector(4.0, -20.5, -3.4), FVector(-4.0, -20.5, -3.4), FVector(4.0, -1.0, -3.4), FVector(-4.0, -1.0, -3.4), FVector(4.0, -1.0, 4.0), FVector(-4.0, -1.0, 4.0) };
+
+		/** How Bone has turned from the rest pose. */
+		FQuat TurnedFromRest(const FPose& Pose, const FPose& Rest, FName Bone)
+		{
+			return Pose.Transform(Bone).GetRotation() * Rest.Transform(Bone).GetRotation().Inverse();
+		}
+
+		double LowestOfSole(const FPose& Pose, const FPose& Rest, bool bLeft)
+		{
+			const FName Ball = Sided(TEXT("ball"), bLeft);
+			const FQuat Toes = TurnedFromRest(Pose, Rest, Ball);
+			const FQuat Foot = TurnedFromRest(Pose, Rest, Sided(TEXT("foot"), bLeft));
+			const double BallHeight = Pose.Position(Ball).Z;
+			double Lowest = BallHeight;
+			for (const FVector& Point : SoleOfToes)
+			{
+				Lowest = FMath::Min(Lowest, BallHeight + Toes.RotateVector(Point).Z);
+			}
+			for (const FVector& Point : SoleOfFoot)
+			{
+				Lowest = FMath::Min(Lowest, BallHeight + Foot.RotateVector(Point).Z);
+			}
+			return Lowest;
+		}
+	}
+
+	void BendToes(FPose& Pose, const FPose& Rest)
+	{
+		constexpr double MostBend = 60.0;
+		for (const bool bLeft : { true, false })
+		{
+			const FName Ball = Sided(TEXT("ball"), bLeft);
+			const FQuat Turned = TurnedFromRest(Pose, Rest, Ball);
+			const FVector Tip = Turned.RotateVector(ToeTip);
+			const double Height = Pose.Position(Ball).Z;
+			if (Height + Tip.Z >= 0.0)
+			{
+				continue;
+			}
+			const double Length = Tip.Size();
+			const double Up = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(-Height / Length, -1.0, 1.0)) - FMath::Asin(FMath::Clamp(Tip.Z / Length, -1.0, 1.0)));
+			const FVector Hinge = FVector::CrossProduct(Turned.RotateVector(FVector(0.0, 1.0, 0.0)), FVector::UpVector).GetSafeNormal(UE_SMALL_NUMBER, FVector(1.0, 0.0, 0.0));
+			Pose.Turn(Ball, FQuat(Hinge, FMath::DegreesToRadians(FMath::Clamp(Up, 0.0, MostBend))));
+		}
+	}
+
+	void RestSoles(FPose& Pose, const FPose& Rest)
+	{
+		BendToes(Pose, Rest);
+		for (const bool bLeft : { true, false })
+		{
+			const double Lowest = LowestOfSole(Pose, Rest, bLeft);
+			if (Lowest >= 0.0)
+			{
+				continue;
+			}
+			const FName Calf = Sided(TEXT("calf"), bLeft);
+			const FName Foot = Sided(TEXT("foot"), bLeft);
+			const FQuat Facing = Pose.Transform(Foot).GetRotation();
+			Pose.Reach(Sided(TEXT("thigh"), bLeft), Calf, Foot, Pose.Position(Foot) - FVector(0.0, 0.0, Lowest), Pose.Position(Calf));
+			Pose.Orient(Foot, Facing);
+		}
+	}
+
 	void LayPalm(FPose& Pose, const FPose& Rest, bool bLeft, float FingersOut)
 	{
 		const FName Hand = Sided(TEXT("hand"), bLeft);
@@ -476,14 +628,58 @@ namespace IronveilPoseCraft
 		Pose.Orient(Hand, Twist(bLeft ? -FingersOut : FingersOut) * Flat * Held.Inverse() * Rest.Transform(Hand).GetRotation());
 	}
 
+	FHandAxes::FHandAxes(const FPose& Pose, bool bLeft)
+		: Along((Pose.Position(Sided(TEXT("middle_01"), bLeft)) - Pose.Position(Sided(TEXT("hand"), bLeft))).GetSafeNormal())
+		, Across((Pose.Position(Sided(TEXT("index_01"), bLeft)) - Pose.Position(Sided(TEXT("pinky_01"), bLeft))).GetSafeNormal())
+		, Palm(FVector::CrossProduct(Along, Across).GetSafeNormal() * (bLeft ? -1.0 : 1.0))
+	{
+	}
+
+	void PointHand(FPose& Pose, bool bLeft, const FVector& Along, const FVector& ThumbSide, float Share)
+	{
+		const FHandAxes Hand(Pose, bLeft);
+		const FQuat Held = FRotationMatrix::MakeFromXY(Hand.Along, Hand.Across).ToQuat();
+		const FQuat Wanted = FRotationMatrix::MakeFromXY(Along, ThumbSide).ToQuat();
+		Pose.Turn(Sided(TEXT("hand"), bLeft), FQuat::Slerp(FQuat::Identity, Wanted * Held.Inverse(), Share));
+	}
+
+	void StraightenWrist(FPose& Pose, bool bLeft, float Share)
+	{
+		// Square up to the forearm in its own upright plane: the thumb is above an arm that points ahead, and ahead of one that hangs.
+		constexpr float PalmDown = 35.f;
+		const FVector Forearm = (Pose.Position(Sided(TEXT("hand"), bLeft)) - Pose.Position(Sided(TEXT("lowerarm"), bLeft))).GetSafeNormal();
+		const FVector Above = FVector::CrossProduct(FVector::XAxisVector, Forearm);
+		PointHand(Pose, bLeft, Forearm, FQuat(Forearm, FMath::DegreesToRadians(bLeft ? -PalmDown : PalmDown)).RotateVector(Above), Share);
+	}
+
+	FQuat HandFromPalmUp(const FPose& Rest, bool bLeft, const FQuat& Turned)
+	{
+		const FHandAxes Open(Rest, bLeft);
+		const FQuat Held = FRotationMatrix::MakeFromXZ(Open.Along, Open.Palm).ToQuat();
+		const FQuat PalmUp = FRotationMatrix::MakeFromXZ(FVector(0.0, 1.0, 0.0), FVector::UpVector).ToQuat();
+		return Turned * PalmUp * Held.Inverse() * Rest.Transform(Sided(TEXT("hand"), bLeft)).GetRotation();
+	}
+
+	namespace
+	{
+		constexpr const TCHAR* FingerNames[] = { TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
+
+		/** The thumb's two outer joints, over the fingers and across the palm. */
+		void BendThumb(FPose& Pose, bool bLeft, const FVector& Across, float SecondJoint, float LastJoint)
+		{
+			const FVector Thumb = (Pose.Position(Sided(TEXT("thumb_03"), bLeft)) - Pose.Position(Sided(TEXT("thumb_02"), bLeft))).GetSafeNormal();
+			const FVector Over = FVector::CrossProduct(Thumb, -Across).GetSafeNormal();
+			Pose.Turn(Sided(TEXT("thumb_02"), bLeft), FQuat(Over, FMath::DegreesToRadians(SecondJoint)));
+			Pose.Turn(Sided(TEXT("thumb_03"), bLeft), FQuat(Over, FMath::DegreesToRadians(LastJoint)));
+		}
+	}
+
 	void CloseHand(FPose& Pose, bool bLeft, float Share)
 	{
-		const FVector Along = (Pose.Position(Sided(TEXT("middle_01"), bLeft)) - Pose.Position(Sided(TEXT("hand"), bLeft))).GetSafeNormal();
-		const FVector Across = (Pose.Position(Sided(TEXT("index_01"), bLeft)) - Pose.Position(Sided(TEXT("pinky_01"), bLeft))).GetSafeNormal();
-		const FVector Palm = FVector::CrossProduct(Along, Across).GetSafeNormal() * (bLeft ? -1.0 : 1.0);
-		const FVector Hinge = FVector::CrossProduct(Along, Palm).GetSafeNormal();
+		const FHandAxes Hand(Pose, bLeft);
+		const FVector Hinge = FVector::CrossProduct(Hand.Along, Hand.Palm).GetSafeNormal();
 		constexpr float Bends[] = { 62.f, 70.f, 40.f };
-		for (const TCHAR* Finger : { TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") })
+		for (const TCHAR* Finger : FingerNames)
 		{
 			for (int32 Joint = 0; Joint < UE_ARRAY_COUNT(Bends); ++Joint)
 			{
@@ -492,12 +688,37 @@ namespace IronveilPoseCraft
 		}
 		if (Share > 0.f)
 		{
-			// The thumb closes over them, across the palm.
-			const FVector Thumb = (Pose.Position(Sided(TEXT("thumb_03"), bLeft)) - Pose.Position(Sided(TEXT("thumb_02"), bLeft))).GetSafeNormal();
-			const FVector Over = FVector::CrossProduct(Thumb, -Across).GetSafeNormal();
-			Pose.Turn(Sided(TEXT("thumb_02"), bLeft), FQuat(Over, FMath::DegreesToRadians(28.f * Share)));
-			Pose.Turn(Sided(TEXT("thumb_03"), bLeft), FQuat(Over, FMath::DegreesToRadians(34.f * Share)));
+			BendThumb(Pose, bLeft, Hand.Across, 28.f * Share, 34.f * Share);
 		}
+	}
+
+	void ShapeHand(FPose& Pose, bool bLeft, const FHandShape& Shape)
+	{
+		const FHandAxes Hand(Pose, bLeft);
+		const FVector Flat = FVector::CrossProduct(Hand.Along, Hand.Palm).GetSafeNormal();
+		const FVector TowardThumb = FVector::CrossProduct(Hand.Along, Hand.Across).GetSafeNormal();
+		const FVector Hinge = FQuat(Hand.Along, FMath::DegreesToRadians(Shape.Lean)).RotateVector(Flat);
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(FingerNames); ++Index)
+		{
+			const FHandShape::FFinger& Finger = Shape.Fingers[Index];
+			auto Joint = [&](int32 Number) { return Sided(*FString::Printf(TEXT("%s_%02d"), FingerNames[Index], Number), bLeft); };
+			Pose.Turn(Joint(1), FQuat(TowardThumb, FMath::DegreesToRadians(Finger.Spread)));
+			for (int32 Bend = 0; Bend < UE_ARRAY_COUNT(Finger.Bends); ++Bend)
+			{
+				Pose.Turn(Joint(Bend + 1), FQuat(Hinge, FMath::DegreesToRadians(Finger.Bends[Bend])));
+			}
+		}
+		Pose.Turn(Sided(TEXT("thumb_01"), bLeft), FQuat(Flat, FMath::DegreesToRadians(Shape.ThumbIn)) * FQuat(TowardThumb, FMath::DegreesToRadians(Shape.ThumbOut)));
+		BendThumb(Pose, bLeft, Hand.Across, Shape.ThumbBends[0], Shape.ThumbBends[1]);
+	}
+
+	void LoosenHand(FPose& Pose, bool bLeft)
+	{
+		// Over what the body's own hand is bent by as it was modelled, which is about half of it.
+		// The knuckles give the most and the ends the least: bent at their ends the fingers are hooks on a flat board.
+		static const FHandShape Loose = { { { -4.f, { 14.f, 1.f, -2.f } }, { -2.f, { 10.f, -4.f, -3.f } }, { 2.f, { 10.f, -4.f, -4.f } }, { 6.f, { 11.f, -1.f, -3.f } } },
+			-9.f, -39.f, { -5.f, 2.f }, 0.f };
+		ShapeHand(Pose, bLeft, Loose);
 	}
 
 	void StrideLeg(FPose& Pose, const FPose& Rest, const FStride& Stride, bool bLeft, float Phase, FShortfall& Short)
@@ -524,8 +745,8 @@ namespace IronveilPoseCraft
 		const FVector From = Sole.AnkleOver(OffLine + Way * (Stride.Front - Stride.Pace * Stride.Contact), Stride.LeavingHeel);
 		const FVector To = Sole.AnkleOver(OffLine + Way * Stride.Front, Stride.LandingHeel);
 		// It leaves and lands going back with the ground, a good part as fast.
-		const double GroundWay = -Stride.Pace * (1.f - Stride.Contact) * 0.42f;
-		const double Along = FMath::CubicInterp(From | Way, GroundWay, To | Way, GroundWay, static_cast<double>(Share));
+		const double GroundWay = -Stride.Pace * (1.f - Stride.Contact);
+		const double Along = FMath::CubicInterp(From | Way, GroundWay * Stride.Trail, To | Way, GroundWay * 0.42, static_cast<double>(Share));
 		FVector Ankle = FMath::Lerp(From, To, Share);
 		Ankle += Way * (Along - (Ankle | Way));
 		Ankle.Z += Stride.Kick * FMath::Sin(UE_PI * FMath::Pow(Share, 0.82f));
@@ -537,29 +758,41 @@ namespace IronveilPoseCraft
 		Pose.Orient(Foot, Sole.Rotation(Heel));
 	}
 
-	void PumpArms(FPose& Pose, float Phase, float Pump, FShortfall& Short)
+	void PumpArms(FPose& Pose, float Phase, float Pump, FShortfall& Short, float Hanging)
 	{
 		for (const bool bLeft : { true, false })
 		{
 			const float Forward = -Wave(Phase + 0.05f + (bLeft ? 0.f : 0.5f)) * Pump;
-			const FVector Middle(3.f, 7.f, -31.f);
-			const FVector Swing(-6.f, 27.f, Forward > 0.f ? 16.f : 3.f);
-			PlaceArm(Pose, bLeft, Pose.Position(Sided(TEXT("upperarm"), bLeft)) + Side(Middle + Swing * Forward, bLeft), Side(FVector(16.f, -44.f, -26.f), bLeft), Short);
+			const FVector Middle = FMath::Lerp(FVector(3.f, 7.f, -31.f), FVector(8.f, 9.f, -52.5f), Hanging);
+			const FVector Swing = FMath::Lerp(FVector(-6.f, 27.f, Forward > 0.f ? 16.f : 3.f), FVector(-5.f, 32.f, Forward > 0.f ? 9.f : -3.f), Hanging);
+			const FVector Elbow = FMath::Lerp(FVector(16.f, -44.f, -26.f), FVector(24.f, -60.f, -20.f), Hanging);
+			PlaceArm(Pose, bLeft, Pose.Position(Sided(TEXT("upperarm"), bLeft)) + Side(Middle + Swing * Forward, bLeft), Side(Elbow, bLeft), Short);
+			// As the arm takes the hand along it hooked down at the front of each swing.
+			StraightenWrist(Pose, bLeft, 1.f - Hanging);
 		}
+	}
+
+	FQuat WeaponAtRest(bool bLong) { return bLong ? Twist(8.f) * Lift(12.f) * Roll(-16.f) : Twist(3.5f) * Lift(8.f); }
+
+	FCarried Across(const FCarried& Weapon)
+	{
+		constexpr float Turn = 32.f;
+		constexpr float Down = 5.5f;
+		const FVector Grip(17.5f, 15.5f, 8.5f);
+		return { Weapon.ToLeft + Turn, Weapon.Up - Down, Weapon.Grip + Grip, FVector(-36.f, -10.f, -33.f), FVector(14.f, 6.f, -64.f) };
 	}
 
 	void CarryWeapon(FPose& Pose, const FPose& Hold, bool bLong, const FCarried& Carried, FShortfall& Short)
 	{
-		const FQuat Aim = Twist(-Carried.ToLeft) * Lift(Carried.Up) * Roll(bLong ? -8.f : 0.f);
+		const FQuat Aim = Twist(-Carried.ToLeft) * Lift(Carried.Up) * Roll(bLong ? -8.f : 0.f) * WeaponAtRest(bLong);
 		const FTransform& HoldRight = Hold.Transform(TEXT("hand_r"));
 		const FTransform LeftInRight = Hold.Transform(TEXT("hand_l")).GetRelativeTransform(HoldRight);
 		const FVector Between = (Pose.Position(TEXT("upperarm_l")) + Pose.Position(TEXT("upperarm_r"))) * 0.5f;
 		const FTransform Right(Aim * HoldRight.GetRotation(), Between + Carried.Grip);
 		const FTransform Left = LeftInRight * Right;
-		PlaceArm(Pose, false, Right.GetLocation(), bLong ? FVector(-34.f, -40.f, -22.f) : FVector(-34.f, -40.f, -26.f), Short);
+		PlaceArm(Pose, false, Right.GetLocation(), bLong ? Carried.RightElbow : FVector(-37.f, -31.f, -28.f), Short);
 		Pose.Orient(TEXT("hand_r"), Right.GetRotation());
-		// The left elbow by the ribs, not out to the side.
-		PlaceArm(Pose, true, Left.GetLocation(), bLong ? FVector(30.f, -14.f, -40.f) : FVector(44.f, -10.f, -34.f), Short);
+		PlaceArm(Pose, true, Left.GetLocation(), bLong ? Carried.LeftElbow : FVector(44.f, -10.f, -34.f), Short);
 		Pose.Orient(TEXT("hand_l"), Left.GetRotation());
 	}
 

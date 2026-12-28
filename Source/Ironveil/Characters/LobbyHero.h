@@ -67,5 +67,4 @@ private:
 	float FlingSpeed = 0.f;
 	/** Set by FaceFront: ease round slowly instead of following a finger. */
 	bool bReturning = false;
-	int32 SparClipCount = 0;
 };

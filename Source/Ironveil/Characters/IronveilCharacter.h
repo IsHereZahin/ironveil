@@ -2,6 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Characters/IronveilBodyFacing.h"
+#include "Characters/IronveilDeathView.h"
+#include "Characters/IronveilFallGround.h"
+#include "Characters/IronveilHitPose.h"
+#include "Characters/IronveilSightSway.h"
 #include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropPoses.h"
 #include "Drop/IronveilDropStage.h"
@@ -16,7 +20,6 @@ class AIronveilLootBox;
 class AIronveilWeapon;
 class UAnimInstance;
 class UAnimMontage;
-class UAnimSequenceBase;
 class UArmorComponent;
 class UCameraComponent;
 class UCapsuleComponent;
@@ -26,15 +29,18 @@ class UEquipmentComponent;
 class AIronveilItemPickup;
 class UHealingDefinition;
 class UHealthComponent;
+class UIronveilCameraArm;
 class UIronveilCanopyComponent;
 class UIronveilPackComponent;
 class UIronveilCharacterMovementComponent;
 class UIronveilDropAir;
+class UIronveilHitPlaces;
 class ULagCompensationComponent;
 class UMaterialInstanceDynamic;
 class USkeletalMesh;
 class USphereComponent;
 class USpringArmComponent;
+class UStaticMeshComponent;
 class UThrowComponent;
 class UWeaponCarryComponent;
 enum class EWeaponSlot : uint8;
@@ -147,11 +153,11 @@ public:
 	const FIronveilLandingSpot& GetLandingSpot() const { return LandingSpot; }
 	/** Server: starts this life in the plane (AIronveilBattleRoyaleGameMode). */
 	void BoardPlane();
-	/** Server: sends them from the airfield's apron to their seat in the transport, on every machine by the same clock. */
+	/** Server: sends them from the bunker's apron to their seat in the transport, on every machine by the same clock. */
 	void GoAboard(const FIronveilBoarder& Way);
-	/** Their way aboard; not set before it, nor in a match without the airfield. */
+	/** Their way aboard; not set before it, nor in a match that begins in the plane. */
 	const FIronveilBoarder& GetBoarder() const { return Boarder; }
-	/** Waiting on the airfield or on the way over: free to run about there, with nothing in the hands and nobody to fight. */
+	/** Waiting before the bunker or on the way aboard: free to run about there, with nothing in the hands and nobody to fight. */
 	bool IsOffDuty() const;
 	/** What the server grants a machine that asks: no weapon is drawn before the match, on the way aboard or in the plane. */
 	bool MayDraw() const;
@@ -200,6 +206,8 @@ public:
 	/** The middle of the head hitbox, where shot assistance bends a shot that just misses high (rewound like the torso). */
 	FVector GetHeadCentre() const;
 	bool IsAiming() const { return bIsAiming; }
+	/** Aiming, just after a shot, or throwing: the weapon is up in whatever stance, and the body faces the view. */
+	bool IsFighting() const;
 	bool IsSprinting() const;
 
 	/** Where the drawn body faces, and whether it runs that way with the weapon carried (FIronveilBodyFacing). */
@@ -208,6 +216,8 @@ public:
 	void UpdateBodyFacing(float DeltaSeconds);
 	/** A shot was fired from this body's hands (on whichever machine sees it): it faces the view for a moment. */
 	void NoteShotFired();
+	/** So shortly after a shot that the legs still go at the pace of firing. */
+	bool IsSlowedByFire() const;
 	/** Lying down. The owner and the server know it from the moves; other machines from bIsProneReplicated. */
 	bool IsProne() const;
 
@@ -229,24 +239,30 @@ public:
 	 * and weapon are hidden from them. Otherwise, and for everyone else (spectators included), the body is seen.
 	 */
 	bool IsViewedInFirstPerson() const { return bIsAiming && IsLocallyControlled() && IsPlayerControlled(); }
-	/** From this magnification the view is through a scope's lens; below it, over the weapon's sight in the player's own hands. */
-	static constexpr float ScopeLensMinZoom = 3.f;
+	/**
+	 * From this magnification the view is through a scope's lens; below it, over the weapon's sight in the player's own hands.
+	 * Every scope with a tube is on this side: its glass is a solid part of the model, and would stand before the enemy.
+	 */
+	static constexpr float ScopeLensMinZoom = 2.f;
 	/** Looking over the weapon itself, held up in front of the eye (this machine's player only). */
 	bool IsAimingOverSight() const { return bSightViewApplied; }
-	/** Through a lens nothing of the body or its weapon is in the way, nor with a wall pushing the camera into its back. */
+	/** Through a lens nothing of the body or its weapon is in the way, nor with the camera so near that the head would fill the picture. */
 	bool IsBodyHiddenFromPlayer() const { return (IsViewedInFirstPerson() || bCameraInBody) && !bSightViewApplied; }
+	/** The camera of this machine that looks along this player, their own or a spectator's, is so near: the camera manager decides, for everybody alike. */
+	void SetCameraInBody(bool bIn);
 
 	/** The camera the local player sees from now (the scope's eye camera while scoped), and the shoulder camera's boom. */
 	const UCameraComponent* GetActiveCamera() const;
 	const USpringArmComponent* GetCameraBoom() const;
-	/** The shoulder camera looks down over the player's head now (UIronveilCameraArm::LookOver), not where they look. */
-	bool IsViewedFromOver() const;
+	const UIronveilCameraArm& GetCameraArm() const;
 
 	/** A weapon becomes the one in hand (its draw may still be under way). */
 	void HandleWeaponEquipped(const AIronveilWeapon& Weapon);
 
 	/** Cosmetic, the local player's view only: a shot's kick (1 = a full one) pushes the camera back a little and settles. */
 	void AddFireKick(float Strength);
+	/** How much nearer to the eye that kick has the sight or the scope, as a share of its distance. */
+	float GetSightKick() const;
 
 	/** Cosmetic: plays an upper-body montage, stretched to Duration seconds when given. */
 	void PlayWeaponMontage(const TSoftObjectPtr<UAnimMontage>& Montage, float Duration = 0.f);
@@ -282,6 +298,12 @@ private:
 	void ApplyViewpoint();
 	/** Starts or ends aiming over the weapon's own sight. */
 	void SetSightView(bool bShown);
+	/** The weapon coming up to the eye and stirring there. */
+	void UpdateSight(float DeltaSeconds);
+	/** The arms are still down by the body as the weapon is put before the eye: their sleeves would lie across the lens, so for these few pictures only the weapon is drawn. */
+	bool AreArmsBehindSight() const;
+	/** Over the sight the body is drawn without its head, and its shadow on the ground would have none either: a stand-in gives it one. */
+	void SetHeadShadow(bool bShown);
 	/**
 	 * Brings the body round the eye so that the sight of the weapon in its hands stands on the view's axis. The shot and
 	 * the camera stay where they are: only the drawn body moves, right after its bones have, so nothing trails a frame.
@@ -291,8 +313,6 @@ private:
 	void UpdateLocalView(float DeltaSeconds);
 	/** The local player's shoulder camera on the way down: round the plane, behind the falling body, under the canopy. */
 	void UpdateDropView(float DeltaSeconds);
-	/** Pressed between the camera and a wall behind it, the player is looked at from over their head while they leave the view alone. */
-	void UpdateLookOver(float DeltaSeconds);
 	/** Turns the local player's view down to what matters as each stage begins, until they look round themselves. */
 	void UpdateDropLook(float DeltaSeconds);
 	/** The stick under the canopy as a way to fly: ahead where the player looks, to a side a turn, back the brakes. */
@@ -301,9 +321,15 @@ private:
 	void UpdateDropAir(float DeltaSeconds);
 	/** Lays the drawn body flat in free fall and turns the canopy with it. Returns the tilt over its facing. */
 	FQuat UpdateDropPose(float DeltaSeconds);
+	/** On this machine, high over the ground: a body, or its wing, about to pass right by the eye, or between it and the player looked at or that one's wing. */
+	bool IsInViewersWay() const;
+	/** The middle of the canopy they hang under, if they do. */
+	TOptional<FVector> GetWingMiddle() const;
+	/** Is not drawn for as long as that is so. */
+	void KeepOutOfViewersWay();
 	/** The same on the way to the seat and in it: as the floor under the feet lies. */
 	FQuat UpdateBoardingPose();
-	/** The canopy, the pack and the drop's moves, read and made while there is time: waiting on the airfield, or aboard. */
+	/** The canopy, the pack and the drop's moves, read and made while there is time: waiting for the transport, or aboard. */
 	void GetReadyToDrop();
 	/** The pack and the canopy in it, on the body from the waiting on. */
 	void WearPack(bool bOpen);
@@ -330,10 +356,11 @@ private:
 	void UpdateDeathView(float DeltaSeconds);
 	/**
 	 * How far the shoulder camera is still under or over where the feet have come to: it follows them up and down a
-	 * moment late, so that a jump lifts the body in the picture and not the whole view, and steps do not shake it.
+	 * moment late, so that a jump lifts the body in the picture and not the whole view, and steps do not shake it. Over a
+	 * wall it goes with the hips instead.
 	 */
 	float UpdateViewRise(float DeltaSeconds);
-	/** Hitboxes follow the stance. They are fixed shapes, so the server never needs to animate the body. */
+	/** The hitboxes and the eyes' height go with the stance. */
 	void ApplyHitboxStance();
 	void HandleDeath(const FDamageResult& KillingBlow);
 	void HandleKnockedDownChanged(UHealthComponent* HealthComponent, bool bKnockedDown);
@@ -355,7 +382,14 @@ private:
 	UFUNCTION()
 	void OnRep_BlownOver();
 	void HandleDeathStateChanged(UHealthComponent* HealthComponent, bool bIsDead);
-	void PlayDeath();
+	/** bLongAgo: this machine only now hears of it, and finds the body lying. */
+	void PlayDeath(bool bLongAgo);
+	/** Every machine but a dedicated server: down to the ground out of the stance and the speed (Going) it had, flat where there is level room to lie, else limp. */
+	void FallOver(const FVector& Going, bool bOnGround, bool bLongAgo);
+	/** Every tick of a body in a clip: turns it over to the ground's slope and rides it down on that, and keeps it there however its player looks round. */
+	void UpdateFall(float DeltaSeconds);
+	/** Where it lies: known from the moment of death where a clip lays it down, else where it is now. */
+	FIronveilDeathView::FLying GetLying() const;
 	/** Every machine but a dedicated server: gives the body over to its own weight. False without the bodies for it. */
 	bool GoLimp();
 	/** Limp on the ground, pushed on (Push over 0) or back as it was falling. */
@@ -435,10 +469,14 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "30.0", ClampMax = "120.0"))
 	float HipFieldOfView = 90.f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0"))
-	float FieldOfViewInterpSpeed = 22.f;
+	/**
+	 * Into a scope the view's angle narrows evenly over this time, and widens again on the way out while the camera draws back
+	 * over the shoulder: a straight line from the first picture on, as in Free Fire, and sooner there than its 0.18 to 0.2 s.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.01", Units = "s"))
+	float ScopeSeconds = 0.12f;
 
-	/** A full shot kick: how far it pushes the shoulder camera back, how much it widens the view, how fast it settles. */
+	/** A full shot kick from the hip: how far it pushes the shoulder camera back, how much it widens the view, how fast it settles. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0", Units = "cm"))
 	float FireKickPullback = 6.f;
 
@@ -460,12 +498,18 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
 	TSoftClassPtr<UAnimInstance> BodyAnimClass;
 
-	/** Falls played on death, picked by whether the body was moving backwards. */
+	/** Falls played on death, picked by how the body was moving (FallOver); how far each reaches is with that code. */
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
-	TSoftObjectPtr<UAnimSequenceBase> DeathForwardAnimation;
+	TSoftObjectPtr<UAnimMontage> DeathForwardAnimation;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
-	TSoftObjectPtr<UAnimSequenceBase> DeathBackwardAnimation;
+	TSoftObjectPtr<UAnimMontage> DeathRunningAnimation;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
+	TSoftObjectPtr<UAnimMontage> DeathBackwardAnimation;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Appearance")
+	TSoftObjectPtr<UAnimMontage> DeathLyingAnimation;
 
 	/** How long a bot's body stays after death. Human bodies stay so the death view has something to show. */
 	UPROPERTY(EditDefaultsOnly, Category = "Death", meta = (ClampMin = "0.0", Units = "s"))
@@ -521,9 +565,9 @@ private:
 	/** The stance the hitboxes and eye height were last placed for, so they move once per change. */
 	bool bProneApplied = false;
 
-	/** Eyes above the floor while lying down (a little over the head, so the third-person view clears low cover). */
+	/** Eyes above the floor while lying down, where the prone clips have them. */
 	UPROPERTY(EditDefaultsOnly, Category = "Camera", meta = (ClampMin = "0.0", Units = "cm"))
-	float ProneEyeHeightAboveFloor = 42.f;
+	float ProneEyeHeightAboveFloor = 40.5f;
 
 	/** Server time the current healing use completes; 0 while not healing. */
 	UPROPERTY(Replicated)
@@ -563,14 +607,34 @@ private:
 
 	/** Aiming, just after a shot, throwing, or in a stance that follows the view: the body faces where the player looks. */
 	bool ShouldBodyFaceView() const;
-	/** Puts the hitboxes over the body as it is turned and leaning, standing or crouched; prone has its own (ApplyHitboxStance). */
+#if !UE_BUILD_SHIPPING
+	/** ironveil.DrawHitboxes 2: how far the head's hitbox is off the drawn skull. */
+	void LogHitFit() const;
+#endif
+	/** How far the player looks up (degrees), the same on every machine. */
+	double GetViewPitch() const;
+	/** Where the head is now, by the clips' measures (HitPlaces). Every machine, the server too, which animates no body. */
+	void UpdateHitPose(float DeltaSeconds);
+	/** Puts the hitboxes over the body as it is turned and leaning, or lies along the ground. */
 	void PlaceHitboxes();
+	/** The scope's field of view for this frame. */
+	void UpdateScopeZoom(float DeltaSeconds);
+
+	/** Turns a body that lies down to the ground under it, or on a slope one end is in it and the other over it. The server too, for the hitboxes. */
+	void UpdateLyingSlope(float DeltaSeconds);
 
 	FIronveilBodyFacing BodyFacing;
+	UPROPERTY(Transient)
+	TObjectPtr<const UIronveilHitPlaces> HitPlaces;
+	FIronveilHitPose HitPose;
+	/** From level to how the body lies on the ground, in the world. */
+	FQuat LyingSlope = FQuat::Identity;
 	/** Whether the player crouched when they last lay down by the button; the owner's machine only. */
 	bool bLayDownCrouched = false;
 	/** World seconds of the last shot this machine saw from this character. */
 	double LastShotFiredTime = -100.0;
+	/** The weapon is still up from that shot. */
+	bool bHeldUpAfterShot = false;
 
 	/** This life starts in the plane. The owner's machine is told; the others see it by the replicated movement mode. */
 	UPROPERTY(ReplicatedUsing = OnRep_StartsAboard)
@@ -639,23 +703,54 @@ private:
 
 	/** Local player only: which of the weapon's scope magnifications is in use. */
 	int32 ScopeZoomIndex = 0;
-	/** Local player only: the current shot kick (see AddFireKick) and the scope's field of view before it. */
+	/** Local player only: the current shot kick (see AddFireKick). */
 	float FireKick = 0.f;
+	/** Local player only: the scope's field of view, where it goes, and how fast (degrees a second). */
 	float ScopeFieldOfView = 0.f;
+	float ScopeFieldOfViewTo = 0.f;
+	float ScopeFieldOfViewSpeed = 0.f;
+	/** Local player only: how much of the way out of a scope is left, 1 to 0, and the field of view it began with. */
+	float ScopeLeaving = 0.f;
+	float ScopeLeftFieldOfView = 0.f;
 	/** Local player only: the cameras' height above the floor, easing toward the eyes' real height. */
 	float ViewHeight = -1.f;
-	/** Local player only: how far the picture is turned from the way the player looks, a hair or down on themselves. Their aim is not. */
+	/** Local player only: how far the picture is turned from the way the player looks (the drop's shake, a hair). Their aim is not. */
 	FRotator ViewTilt = FRotator::ZeroRotator;
 	/** Local player only: the height in the world the shoulder camera takes the feet to be at (see UpdateViewRise). */
 	TOptional<float> ViewFeet;
-	/** Local player only: how far the camera has drawn back over the player's own body, 0 to 1. */
-	float DeathView = 0.f;
+	/** Local player only: where the body is in its clip over a wall (UIronveilAnimInstance::GetVaultTime). */
+	float ViewVaultTime = 0.f;
+	/** Local player only: how much longer the view gives with the knees after it (seconds). */
+	float ViewLandedLeft = 0.f;
+	/** Local player only: the camera over the player's own body. */
+	FIronveilDeathView DeathView;
 	bool bScopeViewApplied = false;
-	/** Local player only: a wall behind has pushed the shoulder camera so near that the body would fill the view. */
+	/** The camera that looks along this player has been pushed so near that their body is left out of its picture. */
 	bool bCameraInBody = false;
 	bool bSightViewApplied = false;
 	/** Local player only: 0 as the weapon starts to come up to the eye, 1 once it is there. */
 	float SightRaise = 0.f;
+	/** Local player only: how the weapon stirs before the eye. */
+	FIronveilSightSway SightSway;
 	FDelegateHandle BonesFinalizedHandle;
+	/** Local player only: made the first time they aim over a sight. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> HeadShadow;
 	bool bDeathPlayed = false;
+
+	/** Dead, and going down or lying by a clip. */
+	struct FFall
+	{
+		FIronveilFallGround Ground;
+		/** How long since, how long the clip takes, and from when to when the body turns to the ground's slope (seconds). */
+		float Age = 0.f;
+		float Lasts = 0.f;
+		FVector2f Turns = FVector2f::ZeroVector;
+		/** The height of the body's own base in the capsule: at the start, and lying on the ground. */
+		double From = 0.0;
+		double To = 0.0;
+		/** Where it comes to rest; unset if its own weight will finish the fall. */
+		TOptional<FIronveilDeathView::FLying> Rest;
+	};
+	TOptional<FFall> Fall;
 };

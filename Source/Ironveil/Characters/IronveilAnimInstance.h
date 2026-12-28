@@ -56,6 +56,9 @@ public:
 	/** The hold style with nothing in the hands: every weapon put away. */
 	static const FName UnarmedHoldStyle;
 
+	/** The upper body's slot on bent knees, over DefaultSlot: a montage that has a clip in both changes from one to the other with the legs. */
+	static const FName CrouchedSlot;
+
 	/** The graph's last slot: a montage in it takes the whole body, the weapon hold included (the drop's moves). */
 	static const FName WholeBodySlot;
 
@@ -68,13 +71,75 @@ public:
 	static constexpr float GetUpSeconds = 0.3f;
 	static constexpr float GetUpKneeling = 0.15f;
 	/** A crouched step's cycle at the crouched speed. */
-	static constexpr float CrouchCycleSeconds = 0.55f;
-	/** The clip over a wall is one second long: risen beside it at the first of these, past it at the second, feet down at 1. */
+	static constexpr float CrouchCycleSeconds = 0.5f;
+	/** The crawl's at the prone speed. */
+	static constexpr float CrawlCycleSeconds = 0.85f;
+	/** How long the graph eases between what the legs do standing up, into the end of a run, and down from the weapon held up to standing with it low. */
+	static constexpr float LegsEaseSeconds = 0.07f;
+	static constexpr float SettleEaseSeconds = 0.06f;
+	static constexpr float WeaponDownSeconds = 0.18f;
+	/** The clip over a wall is one second long: risen beside it at the first of these, on the way down behind it from the second, feet down at 1. */
 	static constexpr float VaultTop = 0.35f;
 	static constexpr float VaultPast = 0.7f;
+	/** With the ground lower than that it goes on for so long, reaching for it. */
+	static constexpr float VaultReachSeconds = 1.05f;
+	/** The hips over the tucked body's underside in that clip (IronveilStanceAnimations writes them into it): the view goes over the wall with them. */
+	struct FVaultHips
+	{
+		float Time;
+		float Height;
+	};
+	static constexpr FVaultHips VaultHips[] = {
+		{ 0.f, 84.f }, { VaultTop * 0.3f, 64.f }, { VaultTop * 0.65f, 30.f }, { VaultTop, 13.f }, { 0.525f, 14.f }, { VaultPast, 16.f }, { 0.76f, 29.f }, { 1.f, 84.5f },
+	};
+	/** Where in it a body is that goes over a wall, from where it was so long ago (seconds). */
+	static float GetVaultTime(const UIronveilCharacterMovementComponent& Movement, float Before, float DeltaSeconds);
+	/** VaultHips at Time, as the clip goes from one to the next. */
+	static float GetVaultHips(float Time);
 	/** Each of the clips in the air is one second long: 0 going up at the first of these speeds (cm/s), 1 coming down at the second. */
 	static constexpr float AirClipUp = 430.f;
 	static constexpr float AirClipDown = 470.f;
+	/** With the ground farther down than a jump's, or no jump at all, the body goes on into a clip of its fall (IronveilFallAnimations writes it to these times): all of it by the first, from there round and round (seconds). */
+	static constexpr float FallBegun = 0.55f;
+	static constexpr float FallRound = 1.f;
+	/** Where in it a body is that was at Before so long ago (seconds). */
+	static float GetFallTime(float Before, float DeltaSeconds);
+
+	// What decides which clip the body is in and how far. FIronveilHitPose goes by it too, on machines that draw no body.
+	/** Lying down from a crouch, the clip begins on the way (seconds). */
+	static constexpr float LieDownFromKnees = 0.09f;
+	/** Getting up into a run, the run takes over before the body is quite straight; getting up to a crouch, just past the knee. */
+	static constexpr float GetUpToRun = 0.22f;
+	static constexpr float GetUpToCrouch = GetUpKneeling + 0.03f;
+	/** Crawling slower than this (cm/s) he holds the weapon up again: a crawl that ends is under it within two pictures. The first to begin with, the second going on. */
+	static constexpr float CrawlsLowFrom = 30.f;
+	static constexpr float CrawlsLowUntil = 20.f;
+	/** The run's legs lose the speed they show no faster than this while it goes on (cm/s^2): a turn is over sooner. */
+	static constexpr float RunPoseSlowing = 1800.f;
+	/** How quickly the knees bend and straighten, evenly (whole bends a second). */
+	static constexpr float RunDipSpeed = 10.f;
+	static constexpr float LandedDipSeconds = 0.09f;
+	/** How deep a landing at a run bends the knees, and a start or a turn: 1 is the run's lowest cycles. */
+	static constexpr float MostLandedDip = 0.8f;
+	/** Faster than any jump comes down on level ground they begin to give for longer (cm/s), and from the second, a fall of 2.5 m, for this long and 11 cm deep; the run goes on over them all the same. */
+	static constexpr float JumpLandedUpTo = 560.f;
+	static constexpr float HardLandedFrom = 767.f;
+	static constexpr float HardLandedDip = 0.85f;
+	static constexpr float HardLandedDipSeconds = 0.2f;
+	/** For how long, and how deep, after coming down at Down (cm/s). */
+	static FVector2f GetLandedDip(float Down);
+	/** Down from a wall, pushed onto the feet rather than fallen: 8 cm whatever the speed. */
+	static constexpr float VaultLandedDip = 0.62f;
+	static constexpr float PushDip = 0.7f;
+	/** Jumping faster than this (cm/s) is a leap. */
+	static constexpr float LeapsFrom = 300.f;
+	/** A slower run (cm/s) just stands still when it ends. */
+	static constexpr float StopFrom = 330.f;
+	/** Going up faster than this (cm/s) is a jump, not a step off an edge; coming down slower than this is no landing. */
+	static constexpr float JumpedFrom = 150.f;
+	static constexpr float LandedFrom = 220.f;
+	/** Slower than this (cm/s) a landing is one on the spot. */
+	static constexpr float LandedStanding = 200.f;
 
 	/** What the legs do standing up: the inputs of the graph's blend, in order. */
 	enum class ELegs : uint8
@@ -90,13 +155,16 @@ public:
 		Count,
 	};
 
-	/** The clips in the air, in the order of the graph's blend: on the spot, at a run off either foot, and over a wall. */
+	/** The clips in the air, in the order of the graph's blend: on the spot, at a run off either foot, over a wall, and what the first three go on into where they end over nothing. */
 	enum class EAir : uint8
 	{
 		OnTheSpot,
 		LeapRight,
 		LeapLeft,
 		Vault,
+		Fall,
+		FallRight,
+		FallLeft,
 		Count,
 	};
 
@@ -134,7 +202,24 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	int32 Legs = 0;
 
-	/** Where in its cycle any step is, running, fighting or crouched (0 to 1): 0 as the left foot comes down, 0.5 as the right does. */
+	/**
+	 * How long the graph eases into Run or FacingView, Settle and Ready now, and from the weapon held up to carried (seconds):
+	 * not at all in the frame the body comes back to them from a clip that had it whole. They still stand there as they were
+	 * left, before he lay down say, and eased out of that the weapon would come up to the shoulder with no shot.
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	float LegsEase = LegsEaseSeconds;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	float SettleEase = SettleEaseSeconds;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	float ReadyEase = WeaponDownSeconds;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	float WeaponDownEase = WeaponDownSeconds;
+
+	/** Where in its cycle any step is, running, fighting, crouched or crawling (0 to 1): 0 as the left foot comes down, 0.5 as the right does. */
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	float RunPhase = 0.f;
 
@@ -157,6 +242,10 @@ public:
 	/** EAir. */
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	int32 AirClip = 0;
+
+	/** Where in the fall's clip the body is (seconds). */
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	float FallTime = 0.f;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	bool bIsCrouched = false;
@@ -183,6 +272,10 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	float StanceTime = 0.f;
 
+	/** Crawling with nobody to shoot at: on the forearms, the weapon low in the right hand. It is up at the shoulder again for a shot, the sights or a throw, and lying still. */
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	bool bCrawlsLow = false;
+
 	/** 1 on its feet: the weapon-holding upper body and the aim offset apply; 0 where a clip has the whole body. */
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	float UpperBodyWeight = 1.f;
@@ -192,17 +285,12 @@ public:
 	bool bIsCarrying = false;
 
 	/**
-	 * The aim offset's weight: none lying down, and none carrying the weapon low, since the offset holds the hips
-	 * turned to the side for a shooter's stance even where it looks straight ahead.
+	 * The aim offset's weight: none lying down, and none carrying the weapon low.
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Aim")
 	float AimOffsetWeight = 1.f;
 
-	/** 1 moving or crouched: the hips and legs stay square to the way, out of the aim offset's stance. */
-	UPROPERTY(BlueprintReadOnly, Category = "Aim")
-	float SquareLegsWeight = 0.f;
-
-	/** Up/down look from -1 (straight down) to 1 (straight up): the scale of the mannequin aim offsets' pitch axis. */
+	/** Up/down look from -1 (straight down) to 1 (straight up): the scale of the aim offsets' pitch axis. */
 	UPROPERTY(BlueprintReadOnly, Category = "Aim")
 	float AimPitchNormalized = 0.f;
 
@@ -265,12 +353,14 @@ private:
 
 	/** AimOffsetWeight before lying down. */
 	float AimLayer = 1.f;
+	/** For how long the graph has shown no upright legs (seconds). */
+	float LegsHiddenFor = 0.f;
 	/** In the air: whether it was a jump, whether it hung under its canopy, and how fast the body last came down (cm/s). */
 	bool bJumped = false;
 	bool bHung = false;
 	float DownSpeed = 0.f;
 	bool bIsSettling = false;
-	/** How long a landing still presses the run down, and how deep. */
+	/** How long a landing still presses the run down (seconds), and how deep. */
 	float LandedFor = 0.f;
 	float LandedDip = 0.f;
 
@@ -279,8 +369,8 @@ private:
 	bool bVaultTuck = false;
 	bool bStanceKnown = false;
 	bool bWasMoving = false;
-	/** SquareLegsWeight before the aim offset's own weight. */
-	float LegsSquare = 0.f;
+	/** Up from the low crawl the left hand is wanted on the weapon as soon as that is at the shoulder. */
+	bool bTakesGripBack = false;
 
 	/** Lying down and getting up. */
 	void UpdateStance(const AIronveilCharacter& Character, float DeltaSeconds);
@@ -289,16 +379,20 @@ private:
 	void UpdateVault(const UIronveilCharacterMovementComponent& Movement, bool bBegins, float DeltaSeconds);
 
 	bool IsVaultShown() const { return bIsInAir && AirClip == static_cast<int32>(EAir::Vault); }
+	bool IsFallShown() const { return AirClip >= static_cast<int32>(EAir::Fall); }
 	bool IsOnFeet() const { return Stance == static_cast<int32>(EStance::OnFeet); }
 
+	/** How fast the graph may ease now, and how much of the body holds the weapon. */
+	void UpdateEasing(float DeltaSeconds);
 	/** The run, its end, standing, the jump and the landing. */
 	void UpdateRun(const AIronveilCharacter& Character, float DeltaSeconds);
 	/** Going up or down, which clip in the air and where in it. True when the body has just landed. */
 	bool UpdateAir(const AIronveilCharacter& Character, float DeltaSeconds);
 	/** How many of the run's cycles a second carry it over the ground at Speed with no foot sliding. */
 	float GetRunCadence(float Speed) const;
-	/** The same on bent knees. */
+	/** The same on bent knees, and crawling. */
 	float GetCrouchCadence(float Speed) const;
+	float GetCrawlCadence(float Speed) const;
 
 	/** The same in whatever stance the legs are in; standing still, a breath. */
 	float GetCadence() const;

@@ -3,6 +3,7 @@
 
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Characters/IronveilCameraArm.h"
 #include "Characters/IronveilCharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -14,6 +15,7 @@
 #include "Drop/IronveilDust.h"
 #include "Drop/IronveilPackComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameModes/IronveilGameState.h"
@@ -50,7 +52,13 @@ namespace
 	constexpr float DiveWider = 6.f;
 	/** Back until the whole canopy is in the picture, its wearer in the middle and the ground past them. */
 	constexpr float CanopyArm = 900.f;
-	constexpr float CanopyRise = 150.f;
+	/**
+	 * Over the wearer by the first height while the player looks this far down (degrees) or less, by the second from there on.
+	 * The wing is a thin arc: from level with it nothing shows but its edge. So its underside is seen from well below, its top
+	 * from well above, and the eye is quickly past what lies between.
+	 */
+	const FVector2f CanopyRise(75.f, 195.f);
+	const FVector2f CanopyRiseLook(12.f, 24.f);
 	/** Leaning over this far (degrees) it takes more room: so much farther back, and that far toward the side it leans to. */
 	const FVector2f CanopyLeans(12.f, 30.f);
 	constexpr float LeaningArm = 100.f;
@@ -123,18 +131,22 @@ namespace
 	}
 
 	/**
-	 * Pale brown, the dry earth's under the grass; on a roof or a floor half of its hue is that surface's own. Redder than it
-	 * is to look: the picture as a whole takes red out of what gives its own light.
+	 * Pale brown, the dry earth's under the grass, off roofs and floors a light grey, half of its hue the roof's own, and off
+	 * tarmac and concrete far lighter than those are, or it would not show there. Redder than they are to look: the picture as
+	 * a whole takes red out of what gives its own light.
 	 */
 	const FLinearColor LandingDust(0.43f, 0.313f, 0.192f);
+	const FLinearColor LandingDustHard(0.429f, 0.382f, 0.319f);
+	const FLinearColor LandingDustPaved(0.62f, 0.58f, 0.52f);
 	constexpr float LandingDustHue = 0.5f;
 	/**
-	 * The feet's puff, set down gently and as fast as it goes: how wide, how thick and how long. Low, thin and brief: whoever
-	 * lands must see the ground they stand on, and whoever is there already.
+	 * The puffs beside the boots, set down gently and as fast as it goes: how wide both together, how thick and how long.
+	 * Brief, and between them the ground lies free: whoever lands must see what they stand on, and whoever is there already.
 	 */
-	const FVector2f LandingDustSizes(170.f, 205.f);
-	const FVector2f LandingDustThickness(0.4f, 0.45f);
-	const FVector2f LandingDustSeconds(0.5f, 0.55f);
+	const FVector2f LandingDustSizes(180.f, 210.f);
+	const FVector2f LandingDustThickness(0.5f, 0.56f);
+	constexpr float LandingDustPavedThickness = 0.65f;
+	const FVector2f LandingDustSeconds(0.45f, 0.5f);
 	/** Coming down at full speed it is carried on with the body, this fast (cm/s). */
 	constexpr float LandingDustDrift = 120.f;
 	/** From this haste on the body rolls. */
@@ -145,10 +157,14 @@ namespace
 	{
 		IronveilDust::FPuff Puff;
 		Puff.Where = Feet;
+		Puff.Facing = Ahead;
 		Puff.Color = LandingDust;
+		Puff.HardColor = LandingDustHard;
+		Puff.PavedColor = LandingDustPaved;
 		Puff.GroundHue = LandingDustHue;
 		Puff.Size = FMath::Lerp(LandingDustSizes.X, LandingDustSizes.Y, Haste);
 		Puff.Thickness = FMath::Lerp(LandingDustThickness.X, LandingDustThickness.Y, Haste);
+		Puff.PavedThickness = LandingDustPavedThickness;
 		Puff.Seconds = FMath::Lerp(LandingDustSeconds.X, LandingDustSeconds.Y, Haste);
 		Puff.Drift = Ahead * (LandingDustDrift * Haste);
 		IronveilDust::Throw(World, Puff);
@@ -163,28 +179,48 @@ namespace
 
 	/**
 	 * Shot in the air, a body has nothing under it to topple over, and joints with no weight on them keep the pose they are
-	 * in. So each part is let go with a way of its own (out to its side, ahead, up; cm/s), and trails after the trunk, held
-	 * back by the air by so much more at the speed the fall begins with (cm/s^2).
+	 * in. So each part is let go with a way of its own (out to its side, ahead, up; cm/s), one leg ahead and the other back
+	 * by Apart, and trails after the trunk, held back by the air by so much more at the speed the fall begins with (cm/s^2).
+	 * The air holds the arms back as hard as the legs, each about the body's middle: with the legs held harder it swung round
+	 * in a second, head down and stretched like somebody diving. So it falls trunk first, limbs trailing.
 	 */
 	struct FLimpPart
 	{
 		const TCHAR* Bone;
 		FVector LetGo;
+		float Apart;
 		float Trails;
 	};
 	const FLimpPart LimpParts[] = {
-		{ TEXT("head"), FVector(0.0, 150.0, -60.0), 70.f },
-		{ TEXT("upperarm"), FVector::ZeroVector, 130.f }, { TEXT("lowerarm"), FVector(110.0, 30.0, -90.0), 340.f }, { TEXT("hand"), FVector(260.0, 60.0, -220.0), 600.f },
-		{ TEXT("thigh"), FVector::ZeroVector, 30.f }, { TEXT("calf"), FVector(0.0, -30.0, 0.0), 140.f }, { TEXT("foot"), FVector(0.0, -60.0, 0.0), 270.f } };
-	/** The whole of it goes over forward and a little to one side (radians a second); no slower than this counts for the air (cm/s). */
-	const FVector2D LimpTumble(1.4, 0.6);
-	constexpr double LimpSlowest = 900.0;
+		{ TEXT("head"), FVector(0.0, 120.0, -80.0), 0.f, 250.f },
+		{ TEXT("upperarm"), FVector::ZeroVector, 0.f, 300.f }, { TEXT("lowerarm"), FVector(90.0, 40.0, -120.0), 0.f, 600.f }, { TEXT("hand"), FVector(200.0, 80.0, -260.0), 0.f, 900.f },
+		{ TEXT("thigh"), FVector::ZeroVector, 60.f, 20.f }, { TEXT("calf"), FVector(0.0, 0.0, 30.0), -70.f, 120.f }, { TEXT("foot"), FVector::ZeroVector, -120.f, 220.f } };
+	/** The shot throws the whole of it over backward and to one side (radians a second); no slower than this counts for the air (cm/s). */
+	const FVector2D LimpTumble(-1.7, 1.3);
+	constexpr double LimpSlowest = 1200.0;
+	/** In the air a part keeps its turning, or the tumble would die away in a second; enough that it lies still on the ground. */
+	constexpr float LimpTurnDamping = 0.2f;
 	/** The fingers come off the brakes within this long. */
 	constexpr float LimpLetsGo = 0.15f;
 
 	/** A landing goes on over a fall from no higher than this (cm), off what stands in a yard, not off a roof; and is over within so long (seconds). */
 	constexpr float StepsOffUnder = 110.f;
 	constexpr float StepsOffWithin = 1.f;
+
+	/**
+	 * Falling or under a canopy, another body this near the eye is not drawn, nor one this near the line from it to the viewer's
+	 * own player: a body to the body, a wing to the other's body and a wing to the wing (two half spans); a wing's middle hangs
+	 * so far over the body's. Once gone, not again until it is that much farther off (cm). Players pass through one another up
+	 * there, and one going through one's own wing hides the way down. Lower than the last of them everybody shows: down there
+	 * they can fight.
+	 */
+	constexpr double InWayOfEye = 900.0;
+	constexpr double InWayOfPlayer = 250.0;
+	constexpr double InWayWithCanopy = 550.0;
+	constexpr double InWayBothCanopies = 650.0;
+	constexpr double CanopyMiddle = 450.0;
+	constexpr double OutOfWayAgain = 200.0;
+	constexpr float EverybodyShowsUnder = 2500.f;
 
 	/** A player high up is a speck to look at from the ground, but must be there to look at. */
 	constexpr float AirNetCullDistance = 100000.f;
@@ -328,6 +364,11 @@ void AIronveilCharacter::HandleDropStageChanged()
 			WearPack(Stage == EIronveilDropStage::Canopy);
 		}
 		GetMesh()->SetHiddenInGame(bAboard, /*bPropagateToChildren*/ true);
+		if (Canopy)
+		{
+			// Whatever kept it out of somebody's view on the way down (KeepOutOfViewersWay).
+			Canopy->SetHiddenInGame(false);
+		}
 		if (Canopy && Stage == EIronveilDropStage::Canopy)
 		{
 			Canopy->Open(BodyFacing.GetYaw());
@@ -446,7 +487,7 @@ void AIronveilCharacter::UpdateDropMoves(float DeltaSeconds)
 		const FIronveilBoarderPose& Way = GetIronveilMovement()->GetBoardingPose();
 		// Sent aboard, but not yet put on their way: no seat to go down on.
 		const int32 Seat = Way.Feet.IsZero() ? INDEX_NONE : static_cast<int32>(Boarder.Seat);
-		DropPoses.Update(*Body, ShownDropStage, { GetVelocity(), static_cast<float>(DropLean.Roll), DropFall.IsFlaring(), DropFall.IsDiving(), Touchdown.IsRolling(), GetDropSeed(), Seat, IronveilBoardingSteps::GetAlong(Way.Feet), Way.SitsIn, DeltaSeconds });
+		DropPoses.Update(*Body, ShownDropStage, { GetVelocity(), static_cast<float>(DropLean.Roll), DropFall.IsFlaring(), DropFall.IsDiving(), Touchdown.IsRolling(), GetDropSeed(), Seat, Way.Along, Way.SitsIn, DeltaSeconds });
 #if !UE_BUILD_SHIPPING
 		// MoveLog|down|frame|time|age|mode|velZ|speed2D|reachedAt|runsOn|rolls|facesView|crouched|floor|montage|position: the
 		// first second on the ground out of the canopy, for what the body shows of it and what puts an end to that.
@@ -501,6 +542,7 @@ void AIronveilCharacter::FallFromAir(const FVector& Going)
 		return;
 	}
 	USkeletalMeshComponent* const Body = GetMesh();
+	Body->SetHiddenInGame(false, /*bPropagateToChildren*/ true);
 	if (UAnimInstance* const Pose = Body->GetAnimInstance())
 	{
 		Pose->StopAllMontages(LimpLetsGo);
@@ -508,7 +550,8 @@ void AIronveilCharacter::FallFromAir(const FVector& Going)
 	// It comes down on the land at up to 40 m/s: through it, from one picture to the next.
 	Body->SetAllUseCCD(true);
 	const FQuat Facing = FRotator(0.f, BodyFacing.GetYaw(), 0.f).Quaternion();
-	const FVector Tumble = Facing.RotateVector(FVector(GetDropSeed() % 2 == 0 ? LimpTumble.Y : -LimpTumble.Y, LimpTumble.X, 0.0));
+	const double Over = GetDropSeed() % 2 == 0 ? 1.0 : -1.0;
+	const FVector Tumble = Facing.RotateVector(FVector(LimpTumble.Y * Over, LimpTumble.X, 0.0));
 	const FVector Middle = Body->GetBoneLocation(TEXT("pelvis"));
 	for (FBodyInstance* const Part : Body->Bodies)
 	{
@@ -516,6 +559,8 @@ void AIronveilCharacter::FallFromAir(const FVector& Going)
 		{
 			Part->SetLinearVelocity(Going + FVector::CrossProduct(Tumble, Part->GetCOMPosition() - Middle), /*bAddToCurrent*/ false);
 			Part->SetAngularVelocityInRadians(Tumble, /*bAddToCurrent*/ false);
+			Part->AngularDamping = LimpTurnDamping;
+			Part->UpdateDampingProperties();
 		}
 	}
 	const double Speed = FMath::Max(Going.Size(), LimpSlowest);
@@ -526,7 +571,7 @@ void AIronveilCharacter::FallFromAir(const FVector& Going)
 			const TCHAR* const Suffix = Side < 0.0 ? TEXT("_l") : Side > 0.0 ? TEXT("_r") : TEXT("");
 			if (FBodyInstance* const Part = Body->GetBodyInstance(FName(FString(Limp.Bone) + Suffix)))
 			{
-				Part->AddImpulse(Facing.RotateVector(FVector(Limp.LetGo.Y, Limp.LetGo.X * Side, Limp.LetGo.Z)), /*bVelChange*/ true);
+				Part->AddImpulse(Facing.RotateVector(FVector(Limp.LetGo.Y + Limp.Apart * Side * Over, Limp.LetGo.X * Side, Limp.LetGo.Z)), /*bVelChange*/ true);
 				Part->LinearDamping += static_cast<float>(Limp.Trails / Speed);
 				Part->UpdateDampingProperties();
 			}
@@ -534,9 +579,63 @@ void AIronveilCharacter::FallFromAir(const FVector& Going)
 	}
 }
 
+bool AIronveilCharacter::IsInViewersWay() const
+{
+	const APlayerController* const Viewer = GetWorld()->GetFirstPlayerController();
+	const AIronveilCharacter* const Seen = Viewer && Viewer->PlayerCameraManager ? Viewer->GetPawn<AIronveilCharacter>() : nullptr;
+	const EIronveilDropStage SeenStage = Seen && Seen != this && Seen->IsAlive() ? Seen->GetDropStage() : EIronveilDropStage::None;
+	if (SeenStage != EIronveilDropStage::FreeFall && SeenStage != EIronveilDropStage::Canopy)
+	{
+		return false;
+	}
+	const FVector Eye = Viewer->PlayerCameraManager->GetCameraLocation();
+	const double More = GetMesh()->bHiddenInGame ? OutOfWayAgain : 0.0;
+	const auto StandsBefore = [&Eye, More](const FVector& Place, const FVector& Own, double Clear)
+	{
+		return FMath::PointDistToSegmentSquared(Place, Eye, Own) < FMath::Square(Clear + More);
+	};
+	const FVector Body = GetActorLocation();
+	const FVector OwnBody = Seen->GetActorLocation();
+	const TOptional<FVector> Wing = GetWingMiddle();
+	const TOptional<FVector> OwnWing = Seen->GetWingMiddle();
+	const bool bInWay = FVector::DistSquared(Wing.Get(Body), Eye) < FMath::Square(InWayOfEye + More)
+		|| StandsBefore(Body, OwnBody, InWayOfPlayer)
+		|| (Wing.IsSet() && StandsBefore(Wing.GetValue(), OwnBody, InWayWithCanopy))
+		|| (OwnWing.IsSet() && StandsBefore(Body, OwnWing.GetValue(), InWayWithCanopy))
+		|| (Wing.IsSet() && OwnWing.IsSet() && StandsBefore(Wing.GetValue(), OwnWing.GetValue(), InWayBothCanopies));
+	return bInWay && GetIronveilMovement()->GetHeightAboveGround() > EverybodyShowsUnder;
+}
+
+TOptional<FVector> AIronveilCharacter::GetWingMiddle() const
+{
+	if (ShownDropStage != EIronveilDropStage::Canopy)
+	{
+		return TOptional<FVector>();
+	}
+	// Leaning over in a turn it hangs far beside them.
+	return GetActorLocation() + (Canopy ? Canopy->GetUpVector() : FVector::UpVector) * CanopyMiddle;
+}
+
+void AIronveilCharacter::KeepOutOfViewersWay()
+{
+	if (ShownDropStage != EIronveilDropStage::FreeFall && ShownDropStage != EIronveilDropStage::Canopy)
+	{
+		return;
+	}
+	if (const bool bInWay = IsInViewersWay(); bInWay != static_cast<bool>(GetMesh()->bHiddenInGame))
+	{
+		GetMesh()->SetHiddenInGame(bInWay, /*bPropagateToChildren*/ true);
+		if (Canopy)
+		{
+			Canopy->SetHiddenInGame(bInWay);
+		}
+	}
+}
+
 FQuat AIronveilCharacter::UpdateDropPose(float DeltaSeconds)
 {
 	DropStageFor += DeltaSeconds;
+	KeepOutOfViewersWay();
 	if (Canopy)
 	{
 		Canopy->Follow(DeltaSeconds, BodyFacing.GetYaw(), GetVelocity());
@@ -549,11 +648,16 @@ FQuat AIronveilCharacter::UpdateDropPose(float DeltaSeconds)
 			WearPack(/*bOpen*/ false);
 		}
 	}
-	else if (Pack && Pack->IsAway())
+	else if (Pack && Pack->IsAway() && (!Canopy || Canopy->IsAway()))
 	{
-		// Out of sight: nothing has to follow the body for the rest of the match.
+		// Out of sight: nothing has to follow the body, or be kept for it, for the rest of the match.
 		Pack->DestroyComponent();
 		Pack = nullptr;
+		if (Canopy)
+		{
+			Canopy->DestroyComponent();
+			Canopy = nullptr;
+		}
 	}
 	else if (Pack && Pack->IsWorn() && ShownDropStage == EIronveilDropStage::None && DropStageFor > (Canopy && Canopy->GetHaste() > LandingRolls ? PackOffAfterRoll : PackOffAfter))
 	{
@@ -563,7 +667,7 @@ FQuat AIronveilCharacter::UpdateDropPose(float DeltaSeconds)
 	{
 		LandingSpot.Update(*this, DeltaSeconds, GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), GetVelocity(), GetIronveilMovement()->GetLand());
 	}
-	else if (LandingSpot.IsShown())
+	else
 	{
 		LandingSpot.Clear();
 	}
@@ -577,7 +681,7 @@ FQuat AIronveilCharacter::UpdateDropPose(float DeltaSeconds)
 		return FQuat::Identity;
 	}
 	DropLean = ShownDropStage == EIronveilDropStage::FreeFall ? DropFall.GetLean()
-		: FMath::RInterpTo(DropLean, Canopy && !bDown ? Canopy->GetLean() : FRotator::ZeroRotator, DeltaSeconds, HangRate);
+		: FMath::RInterpTo(DropLean, Canopy && !bDown ? Canopy->GetWearerLean() : FRotator::ZeroRotator, DeltaSeconds, HangRate);
 	// Straightened up to land, however the canopy still swings.
 	const FQuat Tilt = (DropLean * (1.f - Touchdown.GetReach())).Quaternion();
 	if (GetLocalRole() == ROLE_SimulatedProxy)
@@ -623,7 +727,7 @@ FQuat AIronveilCharacter::UpdateBoardingPose()
 		return FQuat::Identity;
 	}
 	// The clips of walking to the seat and taking it hold the body about its place as the clock has it: for them the run's lean is let go.
-	const float Led = Pose.bAboard ? 1.f : IronveilBoardingSteps::GetWalkShare(IronveilBoardingSteps::GetAlong(Pose.Feet));
+	const float Led = Pose.bAboard ? 1.f : IronveilBoardingSteps::GetWalkShare(GetBoarder().Seat, Pose.Along);
 	return FQuat::Slerp(FQuat::Identity, BodyFacing.GetRotation().Quaternion().Inverse() * Pose.Facing, Led);
 }
 
@@ -730,6 +834,11 @@ void AIronveilCharacter::UpdateDropAir(float DeltaSeconds)
 		DropAir = NewObject<UIronveilDropAir>(this, TEXT("DropAir"), RF_Transient);
 		DropAir->RegisterComponent();
 	}
+	if (Stage == EIronveilDropStage::Boarding)
+	{
+		DropAir->Climb(State->GetDepartureSeconds());
+		return;
+	}
 	const FIronveilFlight& Flight = State->GetFlight();
 	const FVector Velocity = Stage == EIronveilDropStage::Aboard ? Flight.GetVelocity() : GetVelocity();
 	DropAir->Update(DeltaSeconds, Stage, Movement->GetHeightAboveGround(), Flight.Start.Z, Flight.Height, Velocity, GetControlRotation());
@@ -738,9 +847,10 @@ void AIronveilCharacter::UpdateDropAir(float DeltaSeconds)
 void AIronveilCharacter::UpdateDropView(float DeltaSeconds)
 {
 	const EIronveilDropStage Stage = GetDropStage();
-	// The way aboard has a view of its own (AIronveilPlayerCameraManager).
+	// The way aboard has a view of its own (AIronveilPlayerCameraManager); only the air of its climb is the drop's.
 	if (Stage == EIronveilDropStage::Boarding || (Stage == EIronveilDropStage::None && !bDropView))
 	{
+		UpdateDropAir(DeltaSeconds);
 		return;
 	}
 	UpdateDropLook(DeltaSeconds);
@@ -759,7 +869,9 @@ void AIronveilCharacter::UpdateDropView(float DeltaSeconds)
 	case EIronveilDropStage::Canopy:
 	{
 		const float Leaning = FMath::GetMappedRangeValueClamped(CanopyLeans, FVector2f(0.f, 1.f), FMath::Abs(static_cast<float>(DropLean.Roll)));
-		Want = { CanopyArm + LeaningArm * Leaning, FVector(0.0, LeaningAside * Leaning * FMath::Sign(DropLean.Roll), CanopyRise), 0.f, 3.f };
+		const float LooksDown = -FRotator::NormalizeAxis(static_cast<float>(GetControlRotation().Pitch));
+		const float Rise = FMath::Lerp(CanopyRise.X, CanopyRise.Y, FMath::SmoothStep(CanopyRiseLook.X, CanopyRiseLook.Y, LooksDown));
+		Want = { CanopyArm + LeaningArm * Leaning, FVector(0.0, LeaningAside * Leaning * FMath::Sign(DropLean.Roll), Rise), 0.f, 3.f };
 		if (DropEye.DrawBack(DropStageFor, Want.Arm, Want.Offset))
 		{
 			Want.Rate = 0.f;

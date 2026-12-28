@@ -53,10 +53,13 @@ namespace IronveilRunAnimations
 	};
 
 	/** The share of a cycle each foot is on the ground: the same at every speed and any way, so a blend of two stays true. */
-	inline constexpr float RunContact = 0.25f;
+	inline constexpr float RunContact = 0.24f;
 
 	/** Each cycle's ground speed (cm/s) and length (seconds), slowest first. */
 	TArray<FVector2f> Cycles();
+
+	/** A_Unarmed_Idle, a loop: standing with nothing in the hands. What free hands hold in every other clip is taken from it. */
+	UAnimSequence* BuildFreeIdle(USkeleton* Skeleton);
 
 	/** The run as its right foot comes down: where a move that ends in the run ends. */
 	TArray<FTransform> ComingDown(const FReferenceSkeleton& Bones, const IronveilPoseCraft::FPose& Hold, ECarry Carry);

@@ -12,8 +12,6 @@ namespace
 {
 	constexpr float EmoteBlendInSeconds = 0.3f;
 	constexpr float EmoteBlendOutSeconds = 0.45f;
-	/** Consecutive clips of a chain overlap by this much, the next fading in over the last. */
-	constexpr float EmoteChainCrossfadeSeconds = 0.15f;
 
 	constexpr float EmoteWaveSeconds = 2.8f;
 	constexpr float EmoteSaluteSeconds = 2.5f;
@@ -38,7 +36,7 @@ FText LobbyEmotes::GetName(ELobbyEmote Emote)
 	case ELobbyEmote::Wave: return LOCTEXT("Wave", "Wave");
 	case ELobbyEmote::Salute: return LOCTEXT("Salute", "Salute");
 	case ELobbyEmote::Cheer: return LOCTEXT("Cheer", "Cheer");
-	case ELobbyEmote::Spar: return LOCTEXT("Spar", "Spar");
+	case ELobbyEmote::GearUp: return LOCTEXT("GearUp", "Gear Up");
 	default: return FText::GetEmpty();
 	}
 }
@@ -50,7 +48,7 @@ TCHAR LobbyEmotes::GetIcon(ELobbyEmote Emote)
 	case ELobbyEmote::Wave: return IronveilIcons::EmoteWave;
 	case ELobbyEmote::Salute: return IronveilIcons::EmoteSalute;
 	case ELobbyEmote::Cheer: return IronveilIcons::EmoteCheer;
-	case ELobbyEmote::Spar: return IronveilIcons::EmoteSpar;
+	case ELobbyEmote::GearUp: return IronveilIcons::EmoteGearUp;
 	default: return 0;
 	}
 }
@@ -85,7 +83,8 @@ void FLobbyHeroAnimInstanceProxy::EvaluateClipsAndEmote(FPoseContext& Output)
 	FPoseContext Emote(Output);
 	if (Pose.Clip)
 	{
-		EvaluateClips(Emote, Output);
+		FAnimationPoseData EmoteData(Emote);
+		Pose.Clip->GetAnimationPose(EmoteData, FAnimExtractContext(static_cast<double>(Pose.EmoteTime)));
 	}
 	else
 	{
@@ -95,22 +94,6 @@ void FLobbyHeroAnimInstanceProxy::EvaluateClipsAndEmote(FPoseContext& Output)
 	FAnimationPoseData OutputData(Output);
 	const FAnimationPoseData EmoteData(Emote);
 	FAnimationRuntime::BlendTwoPosesTogetherInPlace(OutputData, EmoteData, 1.f - Pose.EmoteWeight);
-}
-
-void FLobbyHeroAnimInstanceProxy::EvaluateClips(FPoseContext& Emote, const FPoseContext& Idle) const
-{
-	FAnimationPoseData EmoteData(Emote);
-	Pose.Clip->GetAnimationPose(EmoteData, FAnimExtractContext(static_cast<double>(Pose.ClipTime)));
-	if (Pose.PreviousClip && Pose.ClipBlend < 1.f)
-	{
-		FPoseContext Previous(Emote);
-		FAnimationPoseData PreviousData(Previous);
-		Pose.PreviousClip->GetAnimationPose(PreviousData, FAnimExtractContext(static_cast<double>(Pose.PreviousClipTime)));
-		FAnimationRuntime::BlendTwoPosesTogetherInPlace(EmoteData, PreviousData, Pose.ClipBlend);
-	}
-	// The hero keeps to its spot on the stage: any travel in a clip's root is replaced by the idle's.
-	const FCompactPoseBoneIndex Root(0);
-	Emote.Pose[Root] = Idle.Pose[Root];
 }
 
 void FLobbyHeroAnimInstanceProxy::EvaluateProcedural(FPoseContext& Emote) const
@@ -262,35 +245,28 @@ void FLobbyHeroAnimInstanceProxy::CacheArms()
 // ---------------------------------------------------------------------------------------------------------------------
 // The instance (game thread).
 
-void ULobbyHeroAnimInstance::SetClips(UAnimSequence* InIdle, const TArray<UAnimSequence*>& InSparChain)
+void ULobbyHeroAnimInstance::SetClips(UAnimSequence* InIdle, UAnimSequence* InGearUp)
 {
 	Idle = InIdle;
-	SparChain.Reset();
-	for (UAnimSequence* Clip : InSparChain)
-	{
-		if (Clip)
-		{
-			SparChain.Add(Clip);
-		}
-	}
+	GearUp = InGearUp;
 }
 
-bool ULobbyHeroAnimInstance::IsAvailable(ELobbyEmote Emote, int32 SparClipCount)
+bool ULobbyHeroAnimInstance::IsAvailable(ELobbyEmote Emote) const
 {
-	return Emote != ELobbyEmote::Count && (Emote != ELobbyEmote::Spar || SparClipCount > 0);
+	return Emote != ELobbyEmote::Count && (Emote != ELobbyEmote::GearUp || GearUp);
 }
 
 bool ULobbyHeroAnimInstance::PlayEmote(ELobbyEmote Emote)
 {
-	if (!IsAvailable(Emote, SparChain.Num()))
+	if (!IsAvailable(Emote))
 	{
 		return false;
 	}
 	Current.Emote = Emote;
 	Current.EmoteTime = 0.f;
 	Current.EmoteWeight = 0.f;
+	Current.Clip = Emote == ELobbyEmote::GearUp ? GearUp : nullptr;
 	EmoteDuration = GetEmoteDuration(Emote);
-	UpdateClipChain();
 	return true;
 }
 
@@ -301,52 +277,8 @@ float ULobbyHeroAnimInstance::GetEmoteDuration(ELobbyEmote Emote) const
 	case ELobbyEmote::Wave: return EmoteWaveSeconds;
 	case ELobbyEmote::Salute: return EmoteSaluteSeconds;
 	case ELobbyEmote::Cheer: return EmoteCheerSeconds;
-	case ELobbyEmote::Spar:
-	{
-		float Total = 0.f;
-		for (const UAnimSequence* Clip : SparChain)
-		{
-			Total += Clip->GetPlayLength();
-		}
-		return FMath::Max(Total - EmoteChainCrossfadeSeconds * (SparChain.Num() - 1), 0.1f);
-	}
+	case ELobbyEmote::GearUp: return GearUp ? GearUp->GetPlayLength() : 0.f;
 	default: return 0.f;
-	}
-}
-
-void ULobbyHeroAnimInstance::UpdateClipChain()
-{
-	Current.Clip = nullptr;
-	Current.PreviousClip = nullptr;
-	Current.ClipBlend = 1.f;
-	if (Current.Emote != ELobbyEmote::Spar)
-	{
-		return;
-	}
-	// Clip i starts where clip i - 1 ends, less the crossfade: find the last one started.
-	float Start = 0.f;
-	float PreviousStart = 0.f;
-	for (int32 Index = 0; Index < SparChain.Num(); ++Index)
-	{
-		const UAnimSequence* Clip = SparChain[Index];
-		const bool bLast = Index == SparChain.Num() - 1;
-		const float NextStart = Start + Clip->GetPlayLength() - EmoteChainCrossfadeSeconds;
-		if (bLast || Current.EmoteTime < NextStart)
-		{
-			const float IntoClip = Current.EmoteTime - Start;
-			Current.Clip = Clip;
-			Current.ClipTime = FMath::Clamp(IntoClip, 0.f, Clip->GetPlayLength());
-			if (Index > 0 && IntoClip < EmoteChainCrossfadeSeconds)
-			{
-				const UAnimSequence* Previous = SparChain[Index - 1];
-				Current.PreviousClip = Previous;
-				Current.PreviousClipTime = FMath::Min(Current.EmoteTime - PreviousStart, Previous->GetPlayLength());
-				Current.ClipBlend = FMath::Clamp(IntoClip / EmoteChainCrossfadeSeconds, 0.f, 1.f);
-			}
-			return;
-		}
-		PreviousStart = Start;
-		Start = NextStart;
 	}
 }
 
@@ -366,12 +298,11 @@ void ULobbyHeroAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			Current.Emote = ELobbyEmote::Count;
 			Current.EmoteWeight = 0.f;
-			UpdateClipChain();
+			Current.Clip = nullptr;
 		}
 		else
 		{
 			Current.EmoteWeight = EmoteSmoothStep(Current.EmoteTime / EmoteBlendInSeconds) * EmoteSmoothStep((EmoteDuration - Current.EmoteTime) / EmoteBlendOutSeconds);
-			UpdateClipChain();
 		}
 	}
 	GetProxyOnGameThread<FLobbyHeroAnimInstanceProxy>().Pose = Current;

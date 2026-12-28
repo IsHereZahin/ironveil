@@ -7,6 +7,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/IronveilLog.h"
 #include "Drop/IronveilBoardingSteps.h"
+#include "Drop/IronveilWayAboard.h"
 #include "EngineUtils.h"
 #include "GameModes/IronveilGameState.h"
 #include "Weapons/EquipmentComponent.h"
@@ -24,48 +25,26 @@ namespace
 	constexpr float AimDownInterpSpeed = 18.f;
 	/** The hold hands over to a clip that has the whole body and takes over again, and the hips square to the way, evenly (a second for all of it). */
 	constexpr float WholeBodyBlendSpeed = 12.5f;
+	/** The graph has eased away from the upright legs for certain after this long, and no longer moves them along (seconds). */
+	constexpr float GraphForgetsAfter = 0.12f;
 	/** The left hand lets go for such a clip (per second). */
 	constexpr float LetGoInterpSpeed = 30.f;
 	/** Faster than this (cm/s) the legs step. */
 	constexpr float StepsFrom = 60.f;
 	/** Standing still, one breath for the whole of the steps' cycle (a second). */
 	constexpr float BreathCadence = 0.31f;
-	/** Lying down from a crouch, the clip begins on the way (seconds). */
-	constexpr float LieDownFromKnees = 0.09f;
-	/** Getting up into a run, the run takes over before the body is quite straight; getting up to a crouch, just past the knee. */
-	constexpr float GetUpToRun = 0.22f;
-	constexpr float GetUpToCrouch = UIronveilAnimInstance::GetUpKneeling + 0.03f;
-	/** The last of the clip over a wall, coming down (seconds). */
-	constexpr float VaultFallSeconds = 0.2f;
 	/** The left hand's time on the wall, in the clip over it. */
-	const FVector2f WallHandComes(0.15f, 0.3f);
-	const FVector2f WallHandGoes(0.62f, 0.7f);
+	const FVector2f WallHandComes(0.08f, 0.2f);
+	const FVector2f WallHandGoes(0.55f, 0.68f);
 	/** The wrist over the palm. */
 	constexpr float WristAbovePalm = 7.f;
 	/** A crouch seen for longer than this after a vault is the player's own (seconds). */
 	constexpr float VaultTuckLasts = 0.4f;
 
-	/** The run's legs lose the speed they show no faster than this while it goes on (cm/s^2): a turn is over sooner. */
-	constexpr float RunPoseSlowing = 1800.f;
-	/** How quickly the knees bend and straighten, evenly (whole bends a second). */
-	constexpr float RunDipSpeed = 10.f;
-	constexpr float LandedDipSeconds = 0.09f;
-	/** How deep a landing at a run bends the knees, and a start or a turn: 1 is the run's lowest cycles. */
-	constexpr float MostLandedDip = 0.8f;
-	constexpr float PushDip = 0.7f;
 	/** A run starts with the left foot under the body, pushing. */
 	constexpr float StartPhase = 0.1f;
 	/** The left foot is pushing or was the last to, up to here in the run's cycle from half a cycle before. */
 	constexpr float LeftPushesUntil = 0.47f;
-	/** Jumping faster than this (cm/s) is a leap. */
-	constexpr float LeapsFrom = 300.f;
-	/** A slower run (cm/s) just stands still when it ends. */
-	constexpr float StopFrom = 330.f;
-	/** Going up faster than this (cm/s) is a jump, not a step off an edge; coming down slower than this is no landing. */
-	constexpr float JumpedFrom = 150.f;
-	constexpr float LandedFrom = 220.f;
-	/** Slower than this (cm/s) a landing is one on the spot. */
-	constexpr float LandedStanding = 200.f;
 
 	/** Who has the seat beside this body's in the transport, or null. */
 	const FIronveilBoarder* FindSeatNeighbour(const AIronveilCharacter& Character)
@@ -83,6 +62,7 @@ namespace
 }
 
 const FName UIronveilAnimInstance::UnarmedHoldStyle = TEXT("Unarmed");
+const FName UIronveilAnimInstance::CrouchedSlot = TEXT("Crouched");
 const FName UIronveilAnimInstance::WholeBodySlot = TEXT("WholeBody");
 
 bool FIronveilAnimInstanceProxy::Evaluate(FPoseContext& Output)
@@ -142,20 +122,33 @@ void UIronveilAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		UE_LOG(LogIronveil, Log, TEXT("MoveLog|pose|%llu|legs|%d"), static_cast<uint64>(GFrameCounter), Legs);
 	}
 #endif
-	UpperBodyWeight = FMath::FInterpConstantTo(UpperBodyWeight, IsOnFeet() && !IsVaultShown() ? 1.f : 0.f, DeltaSeconds, WholeBodyBlendSpeed);
+	const bool bHoldWasHidden = UpperBodyWeight <= 0.f;
+	UpdateEasing(DeltaSeconds);
 	// Carrying the weapon low, the back does not bend with the view; else it does as far as the body faces it.
 	const float TowardView = FMath::Cos(FMath::DegreesToRadians(FMath::FindDeltaAngleDegrees(Facing.GetYaw(), Character->GetActorRotation().Yaw)));
-	const float AimInterpSpeed = bIsCarrying ? AimDownInterpSpeed : AimUpInterpSpeed;
+	// Unseen until now, it need not ease (an interpolation at no speed is there at once).
+	const float AimInterpSpeed = bHoldWasHidden ? 0.f : bIsCarrying ? AimDownInterpSpeed : AimUpInterpSpeed;
 	AimPitchShare = FMath::FInterpTo(AimPitchShare, bIsCarrying ? 0.f : FMath::Max(TowardView, 0.f), DeltaSeconds, AimInterpSpeed);
 	AimPitchNormalized = FMath::Clamp(FRotator::NormalizeAxis(Character->GetBaseAimRotation().Pitch) / 90.f, -1.f, 1.f) * AimPitchShare;
 
 	AimLayer = FMath::FInterpTo(AimLayer, bIsCarrying ? 0.f : 1.f, DeltaSeconds, AimInterpSpeed);
 	AimOffsetWeight = AimLayer * UpperBodyWeight;
-	LegsSquare = FMath::FInterpConstantTo(LegsSquare, bIsCrouched || Speed > StepsFrom ? 1.f : 0.f, DeltaSeconds, WholeBodyBlendSpeed);
-	SquareLegsWeight = AimOffsetWeight > UE_KINDA_SMALL_NUMBER ? LegsSquare : 0.f;
 
 	UpdateWeaponHold(*Character, DeltaSeconds);
 	UpdateBodyTouch(*Character, DeltaSeconds);
+}
+
+void UIronveilAnimInstance::UpdateEasing(float DeltaSeconds)
+{
+	const bool bLegsShown = IsOnFeet() && !bIsInAir && !bIsCrouched;
+	const bool bLegsBack = bLegsShown && LegsHiddenFor > GraphForgetsAfter;
+	LegsHiddenFor = bLegsShown ? 0.f : LegsHiddenFor + DeltaSeconds;
+	LegsEase = bLegsBack ? 0.f : LegsEaseSeconds;
+	SettleEase = bLegsBack ? 0.f : SettleEaseSeconds;
+	ReadyEase = bLegsBack ? 0.f : WeaponDownSeconds;
+
+	WeaponDownEase = UpperBodyWeight <= 0.f ? 0.f : WeaponDownSeconds;
+	UpperBodyWeight = FMath::FInterpConstantTo(UpperBodyWeight, IsOnFeet() && !IsVaultShown() ? 1.f : 0.f, DeltaSeconds, WholeBodyBlendSpeed);
 }
 
 float UIronveilAnimInstance::GetRunCadence(float RunSpeed) const
@@ -185,8 +178,17 @@ float UIronveilAnimInstance::GetCrouchCadence(float CrouchedSpeed) const
 	return FMath::Clamp(CrouchedSpeed / GetDefault<UIronveilMovementTuning>()->CrouchSpeed, 1.f, MaxMovePlayRate) / CrouchCycleSeconds;
 }
 
+float UIronveilAnimInstance::GetCrawlCadence(float ProneSpeed) const
+{
+	return FMath::Clamp(ProneSpeed / GetDefault<UIronveilMovementTuning>()->ProneSpeed, 1.f, MaxMovePlayRate) / CrawlCycleSeconds;
+}
+
 float UIronveilAnimInstance::GetCadence() const
 {
+	if (Stance == static_cast<int32>(EStance::Prone) && Speed > MovingSpeedThreshold)
+	{
+		return GetCrawlCadence(Speed);
+	}
 	const bool bRuns = Legs == static_cast<int32>(ELegs::Run);
 	if (Speed < StepsFrom && !(bRuns && !bIsCrouched))
 	{
@@ -206,10 +208,11 @@ float UIronveilAnimInstance::GetStepPhase(float Before, float DeltaSeconds) cons
 	if (Character && Character->GetDropStage() == EIronveilDropStage::Boarding && Character->GetBoarder().IsSet())
 	{
 		// Along the transport's hold the legs show a walk by the ground they cover (FIronveilDropPoses); the run goes on unseen under it.
-		const double Along = IronveilBoardingSteps::GetAlong(Character->GetIronveilMovement()->GetActorFeetLocation());
-		if (IronveilBoardingSteps::GetWalkShare(Along) > 0.f)
+		const double Along = Character->GetIronveilMovement()->GetBoardingPose().Along;
+		const int32 Seat = Character->GetBoarder().Seat;
+		if (IronveilBoardingSteps::GetWalkShare(Seat, Along) > 0.f)
 		{
-			return FMath::Frac(IronveilBoardingSteps::GetWalkPhase(Character->GetBoarder().Seat, Along));
+			return FMath::Frac(IronveilBoardingSteps::GetWalkPhase(Seat, Along));
 		}
 	}
 	if (!Body || !Character || Body->bRecentlyRendered)
@@ -259,21 +262,53 @@ void UIronveilAnimInstance::UpdateStance(const AIronveilCharacter& Character, fl
 		Now = EStance::OnFeet;
 	}
 	Stance = static_cast<int32>(Now);
+	bCrawlsLow = Now == EStance::Prone && Speed > (bCrawlsLow ? CrawlsLowUntil : CrawlsLowFrom) && !Character.IsFighting();
+}
+
+float UIronveilAnimInstance::GetVaultTime(const UIronveilCharacterMovementComponent& Movement, float Before, float DeltaSeconds)
+{
+	if (!Movement.IsVaulting())
+	{
+		// Down at 1, whatever is still to fall: he lands on his feet, and runs only from there.
+		return FMath::Min(FMath::Max(Before, VaultPast) + DeltaSeconds * (1.f - VaultPast) / UIronveilCharacterMovementComponent::VaultDownSeconds, 1.f);
+	}
+	const float Progress = Movement.GetVaultProgress();
+	const float Now = Progress < 1.f ? Progress * VaultTop
+		: Progress < 2.f ? FMath::Lerp(VaultTop, VaultPast, Progress - 1.f)
+		: FMath::Lerp(VaultPast, 1.f, Progress - 2.f);
+	return FMath::Max(Before, Now);
+}
+
+float UIronveilAnimInstance::GetVaultHips(float Time)
+{
+	constexpr int32 Last = UE_ARRAY_COUNT(VaultHips) - 1;
+	int32 Next = 1;
+	while (Next < Last && VaultHips[Next].Time < Time)
+	{
+		++Next;
+	}
+	auto Slope = [](int32 To) { return (VaultHips[To].Height - VaultHips[To - 1].Height) / (VaultHips[To].Time - VaultHips[To - 1].Time); };
+	// Every height but the last is passed at the mean of the slopes either side, never so steep that it overshoots (as the clip is written).
+	auto Through = [&Slope](int32 Key)
+	{
+		const float Before = Slope(Key);
+		const float After = Slope(Key + 1);
+		const float Least = FMath::Min(FMath::Abs(Before), FMath::Abs(After));
+		return Before * After <= 0.f ? 0.f : FMath::Sign(After) * FMath::Min(FMath::Abs(Before + After) * 0.5f, 3.f * Least);
+	};
+	const FVaultHips& From = VaultHips[Next - 1];
+	const FVaultHips& To = VaultHips[Next];
+	const float Seconds = To.Time - From.Time;
+	const float Leaving = Next > 1 ? Through(Next - 1) : Slope(Next);
+	const float Arriving = Next < Last ? Through(Next) : Slope(Next);
+	return FMath::CubicInterp(From.Height, Leaving * Seconds, To.Height, Arriving * Seconds, FMath::Clamp((Time - From.Time) / Seconds, 0.f, 1.f));
 }
 
 void UIronveilAnimInstance::UpdateVault(const UIronveilCharacterMovementComponent& Movement, bool bBegins, float DeltaSeconds)
 {
 	const float Before = bBegins ? 0.f : VaultTime;
-	if (Movement.IsVaulting())
-	{
-		const float Progress = Movement.GetVaultProgress();
-		VaultTime = FMath::Max(Before, Progress < 1.f ? Progress * VaultTop : FMath::Lerp(VaultTop, VaultPast, Progress - 1.f));
-	}
-	else
-	{
-		VaultTime = FMath::Min(FMath::Max(Before, VaultPast) + DeltaSeconds * (1.f - VaultPast) / VaultFallSeconds, 1.f);
-	}
-
+	// Over, with the ground farther down: the clip goes on, reaching for it. The view waits at 1.
+	VaultTime = Before >= 1.f ? FMath::Min(Before + DeltaSeconds, 1.f + VaultReachSeconds) : GetVaultTime(Movement, Before, DeltaSeconds);
 	const UIronveilCharacterMovementComponent::FVaultState& Vault = Movement.GetVaultState();
 	const USkeletalMeshComponent* Body = GetSkelMeshComponent();
 	WallHandAlpha = 0.f;
@@ -282,6 +317,19 @@ void UIronveilAnimInstance::UpdateVault(const UIronveilCharacterMovementComponen
 		WallHandAlpha = FMath::SmoothStep(WallHandComes.X, WallHandComes.Y, VaultTime) * (1.f - FMath::SmoothStep(WallHandGoes.X, WallHandGoes.Y, VaultTime));
 		WallHand = Body->GetComponentTransform().InverseTransformPosition(Vault.Palm + FVector(0.f, 0.f, WristAbovePalm));
 	}
+}
+
+float UIronveilAnimInstance::GetFallTime(float Before, float DeltaSeconds)
+{
+	const float Now = Before + DeltaSeconds;
+	return Now < FallBegun ? Now : FallBegun + FMath::Fmod(Now - FallBegun, FallRound);
+}
+
+FVector2f UIronveilAnimInstance::GetLandedDip(float Down)
+{
+	const float Hard = FMath::GetMappedRangeValueClamped(FVector2f(JumpLandedUpTo, HardLandedFrom), FVector2f(0.f, 1.f), Down);
+	const float Jumped = FMath::Clamp(Down / AirClipDown, 0.5f, 1.f) * MostLandedDip;
+	return FVector2f(FMath::Lerp(LandedDipSeconds, HardLandedDipSeconds, Hard), FMath::Lerp(Jumped, HardLandedDip, Hard));
 }
 
 bool UIronveilAnimInstance::UpdateAir(const AIronveilCharacter& Character, float DeltaSeconds)
@@ -322,6 +370,17 @@ bool UIronveilAnimInstance::UpdateAir(const AIronveilCharacter& Character, float
 		const bool bLeaps = Character.GetBodyFacing().IsRunningFree() && !bIsCrouched && Speed > LeapsFrom;
 		AirClip = static_cast<int32>(!bLeaps ? EAir::OnTheSpot : bLeft ? EAir::LeapLeft : EAir::LeapRight);
 	}
+	if (IsFallShown())
+	{
+		FallTime = GetFallTime(FallTime, DeltaSeconds);
+	}
+	else if (AirTime >= 1.f && !IsOverTheLand(Movement->GetDropStage()))
+	{
+		// The clip has come to its end and the ground has not: the fall's begins with the same picture.
+		const EAir Ended = static_cast<EAir>(AirClip);
+		AirClip = static_cast<int32>(Ended == EAir::LeapLeft ? EAir::FallLeft : Ended == EAir::LeapRight ? EAir::FallRight : EAir::Fall);
+		FallTime = 0.f;
+	}
 	return false;
 }
 
@@ -360,10 +419,10 @@ void UIronveilAnimInstance::UpdateRun(const AIronveilCharacter& Character, float
 	const bool bMoving = Speed > StepsFrom || NewLegs == ELegs::Run;
 	const bool bSetsOff = bMoving && !bWasMoving && !bIsInAir;
 	RunPoseSpeed = Facing.IsLettingGo() ? Speed : FMath::Max(Speed, RunPoseSpeed - RunPoseSlowing * DeltaSeconds);
-	if (bLanded && AirClip != static_cast<int32>(EAir::OnTheSpot))
+	if (bLanded && AirClip != static_cast<int32>(EAir::OnTheSpot) && AirClip != static_cast<int32>(EAir::Fall))
 	{
-		// Down on the foot the leap reached with.
-		RunPhase = AirClip == static_cast<int32>(EAir::LeapLeft) ? 0.f : 0.5f;
+		// Down on the foot the leap or the fall reached with.
+		RunPhase = AirClip == static_cast<int32>(EAir::LeapLeft) || AirClip == static_cast<int32>(EAir::FallLeft) ? 0.f : 0.5f;
 	}
 	else if (bSetsOff)
 	{
@@ -385,8 +444,9 @@ void UIronveilAnimInstance::UpdateRun(const AIronveilCharacter& Character, float
 	LandedFor = FMath::Max(LandedFor - DeltaSeconds, 0.f);
 	if (bLanded)
 	{
-		LandedFor = LandedDipSeconds;
-		LandedDip = FMath::Clamp(DownSpeed / AirClipDown, 0.5f, 1.f) * MostLandedDip;
+		const FVector2f Dip = AirClip == static_cast<int32>(EAir::Vault) ? FVector2f(LandedDipSeconds, VaultLandedDip) : GetLandedDip(DownSpeed);
+		LandedFor = Dip.X;
+		LandedDip = Dip.Y;
 	}
 	RunDip = FMath::FInterpConstantTo(RunDip, FMath::Max(LandedFor > 0.f ? LandedDip : 0.f, Facing.GetPush() * PushDip), DeltaSeconds, RunDipSpeed);
 }
@@ -401,10 +461,11 @@ void UIronveilAnimInstance::TimeBoardingRun(const AIronveilCharacter& Character,
 		BoardingStride = 1.f;
 		return;
 	}
-	BoardingStride = IronveilBoardingSteps::GetStride(IronveilBoardingSteps::GetAlong(Character.GetIronveilMovement()->GetBoardingPose().Feet));
+	BoardingStride = IronveilBoardingSteps::GetStride(Character.GetIronveilMovement()->GetBoardingPose().Along);
 	if (bSetsOff || (!bBoardingTimed && Speed > StepsFrom))
 	{
-		const IronveilBoardingSteps::FRun Timed = IronveilBoardingSteps::TimeRun(Character.GetBoarder(), State->GetDepartureSeconds(), RunPhase, bSetsOff, [this](float RunSpeed) { return GetRunCadence(RunSpeed); });
+		const FIronveilWayAboard Way(State->GetDeparture(), Character.GetBoarder());
+		const IronveilBoardingSteps::FRun Timed = IronveilBoardingSteps::TimeRun(Way, Character.GetBoarder().Seat, State->GetDepartureSeconds(), RunPhase, bSetsOff, [this](float RunSpeed) { return GetRunCadence(RunSpeed); });
 		RunPhase = Timed.Phase;
 		BoardingHaste = Timed.Haste;
 		bBoardingTimed = true;
@@ -423,13 +484,13 @@ FIronveilBodyTouch UIronveilAnimInstance::GetBoardingTouch(const AIronveilCharac
 	}
 	if (!Movement->GetBoardingPose().bAboard)
 	{
-		return IronveilBoardingSteps::GetTouch(Boarder.Seat, Body->GetComponentTransform());
+		return IronveilBoardingSteps::GetTouch(IronveilDeparture::AircraftOnStand(State->GetDeparture().Site), Boarder.Seat, Body->GetComponentTransform());
 	}
 	if (!Seated.IsPlanned())
 	{
-		Seated.Plan(Boarder, FindSeatNeighbour(Character));
+		Seated.Plan(State->GetDeparture(), Boarder, FindSeatNeighbour(Character));
 	}
-	return Seated.Update(State->GetDepartureSeconds());
+	return Seated.Update(State->GetDeparture(), State->GetDepartureSeconds());
 }
 
 void UIronveilAnimInstance::UpdateBodyTouch(const AIronveilCharacter& Character, float DeltaSeconds)
@@ -476,10 +537,12 @@ void UIronveilAnimInstance::UpdateWeaponHold(const AIronveilCharacter& Character
 	// A grenade throw takes the left hand off the weapon (the throw montage moves it).
 	const UThrowComponent* Throw = Character.GetThrow();
 	const bool bThrowing = Throw && Throw->IsThrowPoseActive();
-	// So does going down, getting up and passing a wall: it takes the weight.
-	const bool bHandOnGround = IsVaultShown() || Stance == static_cast<int32>(EStance::LyingDown) || Stance == static_cast<int32>(EStance::GettingUp);
-	LeftHandIKAlpha = FMath::FInterpTo(LeftHandIKAlpha, (bThrowing || bHandOnGround || AreHandsBusy(Held, bChangingWeapon)) ? 0.f : 1.f, DeltaSeconds,
-		bHandOnGround ? LetGoInterpSpeed : (bThrowing ? LeftHandIKInterpSpeed * 2.f : LeftHandIKInterpSpeed));
+	// So does going down, getting up, crawling on the forearms and passing a wall: it takes the weight.
+	const bool bHandOnGround = IsVaultShown() || bCrawlsLow || Stance == static_cast<int32>(EStance::LyingDown) || Stance == static_cast<int32>(EStance::GettingUp);
+	const bool bHandIsBusy = bThrowing || AreHandsBusy(Held, bChangingWeapon);
+	bTakesGripBack = !bHandIsBusy && (bCrawlsLow || (bTakesGripBack && LeftHandIKAlpha < 0.99f));
+	LeftHandIKAlpha = FMath::FInterpTo(LeftHandIKAlpha, bHandIsBusy || bHandOnGround ? 0.f : 1.f, DeltaSeconds,
+		bHandOnGround || bTakesGripBack ? LetGoInterpSpeed : (bThrowing ? LeftHandIKInterpSpeed * 2.f : LeftHandIKInterpSpeed));
 	LeftArmWeaponWeight = FMath::FInterpTo(LeftArmWeaponWeight, bChangingWeapon ? 0.f : 1.f, DeltaSeconds, LeftHandIKInterpSpeed);
 	LeftArmLayerWeight = LeftArmWeaponWeight * UpperBodyWeight;
 	const USkeletalMeshComponent* Body = GetSkelMeshComponent();

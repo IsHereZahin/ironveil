@@ -13,13 +13,14 @@ import struct
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
+from copy import copy
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import numpy as np
 from PIL import Image
-from CharacterCurves import coarse, join, raster, sky, step
-from CharacterFigure import Figure
+from CharacterCurves import coarse, join, raster, sky, step, turn
+from CharacterFigure import WRIST, Figure
 from CharacterMesh import Thin, grid_mesh, round_the_hole, strip, zip_up
 from CharacterPaint import Painter
 
@@ -33,24 +34,26 @@ LODS = 4
 # the left one mirrored, on the same place of the sheet. The steps that are not named here come with the loft: `steps` for all
 # four, `far` for the two coarse ones (CharacterFigure).
 PARTS = {
-    'jacket':  ((1500, 900), BODY, 1.00, 180, False),
+    'jacket':  ((1360, 860), BODY, 1.00, 180, False),
     'strap':   ((), BODY, 0.85, 0, True),
     'collar':  ((), BODY, 0.90, 0, False),
-    'gaiter':  ((120, 60, 0, 0), BODY, 0.55, 180, False),
-    'trouser': ((860, 520), BODY, 1.00, 0, False),
+    'gaiter':  ((84, 52, 0, 0), BODY, 0.55, 180, False),
+    'trouser': ((845, 516), BODY, 1.00, 0, False),
     'boot':    ((400, 230), BODY, 1.05, 270, True),
     'sole':    ((150, 90), BODY, 0.85, 270, True),
-    'sleeve':  ((720, 400), BODY, 1.00, 262, True),
+    'sleeve':  ((760, 410), BODY, 1.00, 262, True),
     'wristband': ((), BODY, 0.90, 0, True),
     'cuff':    ((), BODY, 1.45, 262, True),
     'finger':  ((), BODY, 1.45, 0, True),
     'belt':    ((), BODY, 0.95, 270, False),
     'buckle':  ((), BODY, 1.00, 0, False),
     'plate':   ((), BODY, 1.10, 0, False),
+    'clip':    ((), BODY, 0.80, 0, False),
     'pouch':   ((), BODY, 0.90, 0, False),
     'coil':    ((), BODY, 0.70, 0, False),
     'tie':     ((), BODY, 0.60, 0, False),
     'holster': ((), BODY, 0.80, 135, False),
+    'hood':    ((), BODY, 0.80, 0, False),
     'head':    ((1650, 1000, 400, 120), HEAD, 1.00, 180, False),
     'ear':     ((), HEAD, 1.10, 0, True),
     'hair':    ((780, 430, 200, 70), HEAD, 0.80, 180, False),
@@ -68,12 +71,21 @@ MELT = {1: 1.6, 2: 2.0, 3: 0.55}
 SEWN = {
     'trouser': (tuple(range(19)), (0, 2, 4, 6, 7, 9, 12, 14, 16, 18), (0, 3, 5, 7, 8, 9, 10, 11, 12, 14, 16), (0, 4, 7, 8, 10, 11, 12, 15)),
     'hem': (tuple(range(14)), (0, 1, 3, 4, 6, 7, 8, 10, 11, 13), (0, 1, 3, 4, 6, 7, 8, 10, 11, 13), (0, 2, 4, 6, 8, 10, 12)),
-    'wrist': (tuple(range(16)), tuple(range(16)), tuple(range(0, 16, 2)), (0, 3, 5, 8, 11, 13)),
+    'wrist': WRIST,
     'collar': (tuple(range(18)), (0, 2, 3, 5, 7, 9, 11, 13, 15, 16), (0, 1, 3, 5, 7, 9, 11, 13, 15, 17), tuple(range(0, 18, 3))),
     'sleeve': (tuple(range(18)), (0, 1, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16), tuple(range(0, 18, 2)), tuple(range(0, 18, 3))),
 }
 
 
+# Under the left arm, cm; the right one's is its mirror picture.
+ARMPIT = np.array((17.0, -2.0, 131.0))
+# How far ahead of hanging the arm is lifted for the normals there, degrees: a weapon at the ready and one that aims. They
+# hold up to the first distance from the armpit (cm) and have run out at the second.
+LIFTED = (50.0, 85.0)
+LIFT_REACH = (8.0, 14.0)
+# The hair lies one whole sheet left of its place, where the sheet comes round again: so the head's material tells its vertices
+# from the skin's and gives a player another haircut (IronveilCharacterCommandlet).
+HAIR_ASIDE = 1.0
 # How deep the team's colour is dyed: at 1 daylight makes a pastel of it.
 TEAM_DEPTH = 0.55
 
@@ -169,48 +181,87 @@ def expose(figure):
         out.append(seen[at:at + n].reshape(g.p.shape[:2]))
         at += n
     figure.pose()
-    return out
+    # The coil hangs free, but the coarse trousers that cast the shade swallow its lower turns.
+    return [0.4 + 0.6 * k if g.name in ('coil', 'tie') else k for g, k in zip(figure.parts, out)]
 
 
 def melt(pieces):
     """Where two parts of one garment meet, their normals run into each other, as sewn cloth does."""
     for family, reach in MELT.items():
         # The two hands are far apart and alike: one is enough.
-        mine = [q for q in pieces if FAMILY.get(q.name) == family and not (family == 3 and q.twin)]
-        points = np.concatenate([q.p.reshape(-1, 3) for q in mine])
-        cell = max(reach / 4, 0.16)
-        low = points.min(0) - reach * 2
-        size = np.ceil((points.max(0) + reach * 2 - low) / cell).astype(int) + 2
-        total = np.zeros((*size, 4), np.float32)
-        own = []
-        for q in mine:
-            grid = np.zeros((*size, 4), np.float32)
-            weight = np.clip(q.seen * 5 - 0.15, 0, 1).ravel()
-            at = np.floor((q.p.reshape(-1, 3) - low) / cell).astype(int)
-            flat = np.ravel_multi_index(at.T, size)
-            for k in range(3):
-                grid[..., k] = np.bincount(flat, q.normal.reshape(-1, 3)[:, k] * weight, size.prod()).reshape(size)
-            grid[..., 3] = np.bincount(flat, weight, size.prod()).reshape(size)
-            # Densely laid points count no more than thin ones.
-            grid /= np.maximum(grid[..., 3:], 1.0)
-            r = max(int(round(reach / cell / 2)), 1)
-            for axis in range(3):
-                for _ in range(2):
-                    pad = [(0, 0)] * 4
-                    pad[axis] = (r + 1, r)
-                    c = np.cumsum(np.pad(grid, pad), axis, dtype=np.float32)
-                    n = grid.shape[axis]
-                    grid = (c.take(np.arange(2 * r + 1, 2 * r + 1 + n), axis) - c.take(np.arange(n), axis)) / (2 * r + 1)
-            own.append(grid)
-            total += grid
-        for q, grid in zip(mine, own):
-            at = tuple(np.floor((q.p.reshape(-1, 3) - low) / cell).astype(int).T)
-            all_, here = total[at], grid[at]
-            other = np.maximum(all_[:, 3] - here[:, 3], 0)
-            share = np.clip(2.2 * other / np.maximum(all_[:, 3], 1e-5), 0, 1)
-            share = (share * share * (3 - 2 * share))[:, None]
-            smooth = unit(all_[:, :3])
-            q.normal = unit(q.normal.reshape(-1, 3) * (1 - share) + smooth * share).reshape(q.normal.shape)
+        run_together([q for q in pieces if FAMILY.get(q.name) == family and not (family == 3 and q.twin)], reach)
+
+
+def run_together(mine, reach):
+    """The normals of these parts, melted into each other where they lie less than reach (cm) apart."""
+    points = np.concatenate([q.p.reshape(-1, 3) for q in mine])
+    cell = max(reach / 4, 0.16)
+    low = points.min(0) - reach * 2
+    size = np.ceil((points.max(0) + reach * 2 - low) / cell).astype(int) + 2
+    total = np.zeros((*size, 4), np.float32)
+    own = []
+    for q in mine:
+        grid = np.zeros((*size, 4), np.float32)
+        weight = np.clip(q.seen * 5 - 0.15, 0, 1).ravel()
+        at = np.floor((q.p.reshape(-1, 3) - low) / cell).astype(int)
+        flat = np.ravel_multi_index(at.T, size)
+        for k in range(3):
+            grid[..., k] = np.bincount(flat, q.normal.reshape(-1, 3)[:, k] * weight, size.prod()).reshape(size)
+        grid[..., 3] = np.bincount(flat, weight, size.prod()).reshape(size)
+        # Densely laid points count no more than thin ones.
+        grid /= np.maximum(grid[..., 3:], 1.0)
+        r = max(int(round(reach / cell / 2)), 1)
+        for axis in range(3):
+            for _ in range(2):
+                pad = [(0, 0)] * 4
+                pad[axis] = (r + 1, r)
+                c = np.cumsum(np.pad(grid, pad), axis, dtype=np.float32)
+                n = grid.shape[axis]
+                grid = (c.take(np.arange(2 * r + 1, 2 * r + 1 + n), axis) - c.take(np.arange(n), axis)) / (2 * r + 1)
+        own.append(grid)
+        total += grid
+    for q, grid in zip(mine, own):
+        at = tuple(np.floor((q.p.reshape(-1, 3) - low) / cell).astype(int).T)
+        all_, here = total[at], grid[at]
+        other = np.maximum(all_[:, 3] - here[:, 3], 0)
+        share = np.clip(2.2 * other / np.maximum(all_[:, 3], 1e-5), 0, 1)
+        share = (share * share * (3 - 2 * share))[:, None]
+        smooth = unit(all_[:, :3])
+        q.normal = unit(q.normal.reshape(-1, 3) * (1 - share) + smooth * share).reshape(q.normal.shape)
+
+
+def with_the_arm(q, side, figure):
+    """How much of the jacket's or a sleeve's dense points goes with the upper arm of this side."""
+    if q.name == 'jacket':
+        return figure.shoulder(q.p, side, True)[0]
+    own = figure.own_sleeve(q.l - q.l[:1])
+    return figure.shoulder(q.p, side)[0] * own + figure.shoulder(q.p[:1], side, True)[0] * (1 - own)
+
+
+def lift_the_arm(pieces, figure):
+    """Under the arm the normals are those of the cloth with the arm lifted, turned back to where it hangs. By the rest pose the
+    sleeve looks at the ribs there and the jacket at the sleeve: with a weapon up, both came into view facing away from it, black
+    in the sun and lit from below in the shade."""
+    lifted = [q for q in pieces if q.name in ('jacket', 'sleeve')]
+    for side, mirror in (('left', np.ones(3)), ('right', np.array([-1.0, 1, 1]))):
+        mine = [q for q in lifted if q.side in ('', side)]
+        share = [with_the_arm(q, side, figure) for q in mine]
+        found = [np.zeros(q.p.shape) for q in mine]
+        for ahead in LIFTED:
+            r = turn((0, 0, -1), (0, 1, 0), ahead) * np.outer(mirror, mirror)
+            copies = []
+            for q, k in zip(mine, share):
+                one = copy(q)
+                one.p = q.p + k[..., None] * ((q.p - figure.S * mirror) @ (r - np.eye(3)).T)
+                one.normal = q.g.normals(one.p)
+                copies.append(one)
+            run_together(copies, MELT[1])
+            for sum_, one, k in zip(found, copies, share):
+                bent = np.eye(3) + k[..., None, None] * (r - np.eye(3))
+                sum_ += unit(np.linalg.solve(bent, one.normal[..., None])[..., 0])
+        for q, n in zip(mine, found):
+            there = step(LIFT_REACH[1], LIFT_REACH[0], np.linalg.norm(q.p - ARMPIT * mirror, axis=-1))[..., None]
+            q.normal = unit(q.normal * (1 - there) + unit(n) * there)
 
 
 def over_the_armhole(pieces, reach=5.0):
@@ -270,8 +321,9 @@ def worth(q):
     if q.name == 'jacket':
         w = w * (1 + 0.8 * step(132, 142, z) + 2.5 * step(141.5, 143.5, z))
     if q.name == 'sleeve':
-        # The shoulder's outline is seen all the time, and the elbow bends.
-        w = w * (1 + 3.0 * step(11, 5, q.l) + 2.0 * np.exp(-((q.l - 29.5) / 4.5) ** 2))
+        # The shoulder's outline is seen all the time, and the elbow bends: with fewer corners there, long triangles stood
+        # up in it as ledges, whose shadows looked like cuts in the cloth.
+        w = w * (1 + 3.0 * step(11, 5, q.l) + 6.0 * np.exp(-((q.l - 29.5) / 5.5) ** 2))
     if q.name == 'cuff':
         # The wrist bends, and its strap shows how.
         w = w * (1 + 1.5 * np.exp(-((q.l - 54.6) / 2.2) ** 2))
@@ -694,6 +746,9 @@ def bake(q, painters):
         share = part_of(painters[2])
         if q.name in ('head', 'ear'):
             own = (1 - share) * (1 - (painters[0].eyes_at if q.name == 'head' else 0))
+        if q.name == 'head':
+            # Nothing here is steel: that channel says where the iris is, for eyes of another colour.
+            metal = painters[0].iris_at
     elif q.name == 'trouser':
         own = np.clip(part_of(painters[3]) * 1.15, 0, 1)
     n = unit(q.read(q.normal, r, c))
@@ -927,15 +982,18 @@ def blend(knots, value):
     return out
 
 
-def bind(q, p, l, far, figure):
-    """Which bones hold a part's points, and how much each: {bone: shares}. `l` runs along the part, `far` is counted from
-    its first row."""
+def bind(q, p, l, start, figure):
+    """Which bones hold a part's points, and how much each: {bone: shares}. `l` runs along the part, and `start` is where the
+    same column starts: its place in the first row and `l` there."""
     side = {'left': 'l', 'right': 'r'}.get(q.side, '')
     x, y, z = p.T
     one = np.ones(len(p))
     rig = q.g.rig
-    if q.name == 'holster':
+    if q.name in ('holster', 'hood'):
         return {'thigh_r': one}
+    if q.name == 'clip':
+        # With the weapon in it, which hangs on that bone.
+        return {'spine_04': one}
     if rig in ('torso', 'collar'):
         w = trunk_shares(z)
         for s in 'lr':
@@ -963,7 +1021,8 @@ def bind(q, p, l, far, figure):
         for name, k in figure.hip(p, q.side).items():
             w['thigh_' + name[0]] = k
         w['pelvis'] = 1 - sum(w.values())
-        below = blend([(44.5, 'calf_' + side), (54.5, 'thigh_' + side)], z)
+        # In front the pad stretches over a longer way, so that at a right angle it still sits on the kneecap.
+        below = blend([(44.5, 'calf_' + side), (54.5, 'thigh_' + side)], 49.5 + (z - 49.5) * (1 - 0.25 * step(-1, 5, y)))
         w['calf_' + side] = w['thigh_' + side] * below['calf_' + side]
         w['thigh_' + side] = w['thigh_' + side] * below['thigh_' + side]
         return w
@@ -979,7 +1038,11 @@ def bind(q, p, l, far, figure):
         ends = np.r_[0, np.cumsum(bones)]
         s = l + ends[-1]
         return blend([(-0.6, f'hand_{side}'), (0.7, f'{name}_01_{side}'), (ends[1] - 0.55, f'{name}_01_{side}'), (ends[1] + 0.55, f'{name}_02_{side}'), (ends[2] - 0.5, f'{name}_02_{side}'), (ends[2] + 0.5, f'{name}_03_{side}')], s)
-    n = figure.J['upperarm_len']
+    n, along = figure.J['upperarm_len'], l
+    if q.name == 'sleeve':
+        # The patch on the elbow sits on the forearm's bone: behind, the forearm takes over sooner.
+        behind = -((p * [1 if side == 'l' else -1, 1, 1] - figure.E) @ figure.fore_f)
+        l = l + figure.d['skin']['shoulder']['elbow_patch_with_the_forearm'] * step(-2.5, 5.2, behind) * np.exp(-((l - n) / 9) ** 2)
     w = blend([(3, 'upperarm_twist_01_' + side), (13.5, 'upperarm_twist_02_' + side), (n - 5.5, 'upperarm_' + side), (n + 5.5, 'lowerarm_' + side),
                (n + 11, 'lowerarm_twist_02_' + side), (n + 19, 'lowerarm_twist_01_' + side), (n + 27.5, 'hand_' + side)], l)
     if q.name == 'sleeve':
@@ -988,9 +1051,9 @@ def bind(q, p, l, far, figure):
         w['clavicle_' + side] = bone
         for b, v in trunk_shares(z).items():
             w[b] = v * (1 - arm - bone)
-        own = figure.own_sleeve(far)
-        arm, bone = figure.shoulder(p, {'l': 'left', 'r': 'right'}[side], True)
-        sewn = {b: v * (1 - arm - bone) for b, v in trunk_shares(z).items()}
+        seam, own = start[:, :3], figure.own_sleeve(along - start[:, 3])
+        arm, bone = figure.shoulder(seam, {'l': 'left', 'r': 'right'}[side], True)
+        sewn = {b: v * (1 - arm - bone) for b, v in trunk_shares(seam[:, 2]).items()}
         sewn['clavicle_' + side], sewn['upperarm_twist_01_' + side] = bone, arm
         w = {b: w.get(b, 0) * own + sewn.get(b, 0) * (1 - own) for b in {**w, **sewn}}
     return w
@@ -1038,6 +1101,7 @@ def build(folder=OUT, log=print):
         pieces.append(q)
     sew(pieces, figure)
     melt(pieces)
+    lift_the_arm(pieces, figure)
     for q in pieces:
         if q.twin:
             q.seen = np.maximum(q.seen, q.twin.seen) if q.seen.shape == q.twin.seen.shape else q.twin.seen
@@ -1052,6 +1116,13 @@ def build(folder=OUT, log=print):
         if q.name == 'tuft':
             # What of a lock lies in the hair does not darken what stands out of it.
             q.shade = np.maximum(q.shade, 0.85)
+        if q.name in ('finger', 'cuff'):
+            # The hand was painted hanging, its fingers side by side: open and in the light they stayed black between.
+            q.shade = q.shade + (1 - q.shade) * (0.5 if q.name == 'finger' else 0.3)
+        if q.name in ('jacket', 'sleeve'):
+            # An arm that aims lifts out of the shade it was painted with: at full depth that stayed on it as a black hole.
+            away = np.linalg.norm(np.abs(q.p * (1, 0, 0)) + q.p * (0, 1, 1) - ARMPIT, axis=-1)
+            q.shade = q.shade + (1 - q.shade) * 0.7 * step(14.0, 6.0, away)
         # How far the surface stands out of its own surroundings, times how strongly that is painted.
         far, much = {'head': (0.9, 0.75), 'jacket': (2.6, 0.55), 'sleeve': (2.2, 0.55), 'trouser': (2.4, 0.55), 'boot': (1.8, 0.5), 'cuff': (0.9, 0.7), 'finger': (0.5, 0.7), 'ear': (0.5, 0.6)}.get(q.name, (0, 0))
         q.relief = np.zeros(q.seen.shape)
@@ -1123,17 +1194,21 @@ def assemble(pieces, i, figure, skeleton):
             q.over, q.down, q.place, q.scale, q.size = (getattr(q.twin, k) for k in ('over', 'down', 'place', 'scale', 'size'))
         p, n, t, s, uv = corners(source, i)
         r, c = source.steps[i]
-        l, far = (source.read(v, r.astype(float), c.astype(float)) for v in (source.l, source.l - source.l[:1]))
+        if q.name in ('hair', 'tuft'):
+            uv = uv - (HAIR_ASIDE, 0)
+        l = source.read(source.l, r.astype(float), c.astype(float))
+        start = source.read(np.concatenate([source.p, source.l[..., None]], -1), np.zeros(r.shape), c.astype(float))
         if source is not q:
             p, n, t, s = p * [-1, 1, 1], n * [-1, 1, 1], t * [-1, 1, 1], -s
+            start = start * [-1, 1, 1, 1]
         flat = lambda v: v.reshape(-1, v.shape[-1]) if v.ndim == 3 else v.ravel()
         # A loft's triangles all go round the same way, and as a whole they face where its normals point: one by one they would
         # turn over at a sharp fold. The engine takes the other turn round than numpy's cross.
         face = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
         order = np.broadcast_to([0, 2, 1] if (face * n.sum(1)).sum() > 0 else [0, 1, 2], (len(p), 3))
         take = lambda v: np.take_along_axis(v, order if v.ndim == 2 else order[..., None], 1)
-        p, n, t, s, uv, l, far = (take(v) for v in (p, n, t, s, uv, l, far))
-        bone, share = held(bind(q, flat(p), flat(l), flat(far), figure), skeleton)
+        p, n, t, s, uv, l, start = (take(v) for v in (p, n, t, s, uv, l, start))
+        bone, share = held(bind(q, flat(p), flat(l), flat(start), figure), skeleton)
         for k, v in (('p', flat(p)), ('n', flat(n)), ('t', flat(t)), ('s', flat(s)), ('uv', flat(uv)), ('bone', bone), ('share', share)):
             out[k].append(v)
         out['material'].append(np.full(len(r), q.sheet))

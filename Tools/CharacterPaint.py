@@ -21,6 +21,9 @@ class Painter:
         t = np.linspace(0, 2 * np.pi, 721)
         x, y = section(t, 5.7, 14.6, 14.6, 2.5, 2.5)
         self.round_the_sole = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(y)))]
+        # How far down the instep a ring of the boot meets it, counted on from the shaft's heights: there it runs nearly level.
+        z, front = np.array([(r['z'], r['cy'] + r['hd']) for r in figure.d['worn']['boot']['stations'] if r['z'] <= 13]).T
+        self.instep = z[::-1], (13 - np.r_[0, np.cumsum(np.hypot(np.diff(z), np.diff(front)))])[::-1]
 
     def cloth(self, base, p, strength=0.10, size=7.0, seed=0):
         broad, small = noise(p, size, seed), noise(p, 0.5, seed + 1, 2)
@@ -48,6 +51,10 @@ class Painter:
         brushed = noise(p, (0.10, 5.0, 2.0), 1, 2) - 0.5
         c = self.c['steel'] * (1 + 0.16 * brushed + 0.10 * (noise(p, 1.2, 4, 2) - 0.5))[:, None]
         return lay(c, np.array([0.72, 0.72, 0.71]), bevel * 0.8)
+
+    def webbing(self, along, depth=0.95):
+        """The straps that hold the holster: ribs across the band."""
+        return self.c['graphite'] * (depth + 0.2 * np.abs(np.sin(along / 0.2 * 1.57)))[:, None]
 
     def __call__(self, name, p, t, l, side):
         n = len(p)
@@ -92,8 +99,11 @@ class Painter:
         h = h + 0.10 * cover(pipe, 0.2)
         color = lay(color, team * 0.70, self.stitch(-yoke, x, 0.95) * 0.7)
         # The mark: an outlined octagon, small, on the left breast of the yoke.
-        mark = np.abs(octagon(11.2, 136.6, 1.25, 1.25, 0.74)(x, z)) - 0.18
-        color = lay(color, c['cord'], cover(mark, 0.1) * front)
+        mark = self.f.d['gear']['mark']
+        stations = self.f.d['worn']['jacket']['stations']
+        at, along, up, _ = self.f.surface(stations, self.f.angle_at(stations, *mark['at']), mark['at'][1])
+        mark = np.abs(octagon(0, 0, mark['half'], mark['half'], mark['half'] * 0.59)((p - at) @ along, (p - at) @ up)) - mark['line'] / 2
+        color = lay(color, c['cord'], cover(mark, 0.1) * front * (x > 0))
         # Placket and octagon snaps.
         placket = np.where(z < self.f.band_top, 9.0, rect(-1.2, self.f.band_top - 2, 2.6, 150, 0.2)(x, z))
         color = lay(color, color * 0.62, cover(np.abs(placket) - 0.07) * front)
@@ -137,13 +147,13 @@ class Painter:
         end = self.f.d['yoke']['sleeve_end']
         color, h = self.cloth(c['canvas'], p, 0.12, 7, 1)
         a = np.radians((t - 180 + 180) % 360 - 180) * 5.8
-        patch = octagon(0, 30.0, 4.6, 6.6, 2.2)(a, s)
-        pad, _ = self.cloth(c['graphite'] * 1.55, p, 0.12, 4, 2)
+        patch = self.f.elbow_patch(t, s)
+        pad, _ = self.cloth(c['graphite'] * 1.45, p, 0.12, 4, 2)
         color = lay(color, pad, cover(patch))
         color = lay(color, color * 0.6, cover(np.abs(patch) - 0.08))
         color = lay(color, color * 1.35, self.stitch(-patch, a + s, 0.4) * 0.8)
         under = np.abs((t - 262 + 180) % 360 - 180) * 0.1
-        color = lay(color, color * 0.65, cover(under - 0.07) * (s > end) * 0.8)
+        color = lay(color, color * 0.80, cover(under - 0.05, 0.2) * (s > end) * 0.7)
         team, _ = self.cloth(self.team, p, 0.10, 6.0, 3)
         color = lay(color, team, cover(s - end))
         color = lay(color, team * 0.70, self.stitch(end - s, a, 0.95) * 0.7)
@@ -157,9 +167,12 @@ class Painter:
     def p_collar(self, p, t, l, side):
         inside = l > 0.645
         color, h = self.cloth(self.team, p, 0.10, 6.0, 3)
-        color = np.where(inside[:, None], self.c['graphite'] * 1.1, color)
+        # Inside it is dark, darker the further down: the gap round the neck shows as shade and never as a hole.
+        color = np.where(inside[:, None], self.c['graphite'] * np.interp(l, [0.64, 0.80], [0.85, 0.35])[:, None], color)
         edge = np.abs(l - 0.61) * 13
-        color = lay(color, self.c['cord'], cover(edge - 0.52, 0.12))
+        # Its light edge stays behind and at the sides: in front, small and seen from afar, it broke into beads.
+        behind = step(48, 72, np.abs((t + 180) % 360 - 180))
+        color = lay(color, self.c['piping'], cover(edge - 0.52, 0.12) * behind)
         color = lay(color, color * 0.7, cover(np.abs(l - 0.44) * 13 - 0.05) * (np.mod(t / 4, 1) < 0.6) * 0.8)
         color = lay(color, color * 0.66, step(0.10, 0.0, l))
         return color, 0.95, 0.0, h
@@ -167,7 +180,9 @@ class Painter:
     def p_gaiter(self, p, t, l, side):
         color, rib = self.knit(np.radians(t) * 6.4, p, 0.55)
         fold = np.sin(l * 2.4 + np.sin(np.radians(t) * 2) * 0.7)
-        return color, 0.92, 0.0, rib + 0.10 * fold
+        # What turns in to the neck is as dark as the collar's inside: behind the neck the sun drew a striped rag of it.
+        lining = step(1.07, 0.99, np.hypot(p[:, 0] / 5.6, (p[:, 1] + 1.1) / 6.0))
+        return lay(color, color * 0.3, lining), lay_number(np.full(len(p), 0.92), 1.0, lining), 0.0, rib * (1 - lining) + 0.10 * fold
 
     # -- Trousers.
     def p_trouser(self, p, t, z, side):
@@ -184,14 +199,14 @@ class Painter:
             color = lay(color, color * 1.45, self.stitch(seam, z, 0.4) * 0.6 * on)
         color, h = self.hips(color, h, x, y, z)
         # Knee: a moulded octagon in a sewn frame.
-        frame = octagon(0.0, 51.7, 6.6, 9.8, 3.4)(a, z)
+        frame = octagon(0.0, 50.9, 6.6, 9.8, 3.4)(a, z)
         color = lay(color, c['ink'] * 1.18, cover(frame))
         color = lay(color, color * 0.55, cover(np.abs(frame) - 0.07))
         color = lay(color, color * 1.4, self.stitch(-frame, a + z, 0.42) * 0.7)
-        knee = octagon(0.0, 51.2, 4.9, 6.3, 2.7)(a, z)
+        knee = self.f.knee_pad(t, z) + 0.2
         pad = cover(knee)
         color = lay(color, c['graphite'] * 1.02, pad)
-        ribs = np.abs(np.mod((z - 51.2) / 2.4 + 0.5, 1) - 0.5) * 2.4
+        ribs = np.abs(np.mod((z - self.f.d['gear']['knee_pad']['z']) / 2.4 + 0.5, 1) - 0.5) * 2.4
         groove = cover(ribs - 0.16) * (knee < -1.5)
         color = lay(color, color * 0.55, groove)
         h = h - 0.15 * groove
@@ -209,11 +224,12 @@ class Painter:
             color = lay(color, c['steel'] * 0.6, cover(snap))
             color = lay(color, color * 0.62, cover(np.abs(b) - 0.08) * (box < -0.3) * (z < 71.4))
         else:
-            for zz in (80.5, 71.0):
-                band = np.abs(z - zz - 0.6 * np.sin(np.radians(t))) - 1.5
-                color = lay(color, c['graphite'] * (0.95 + 0.2 * np.abs(np.sin(a / 0.2 * 1.57)))[:, None], cover(band))
+            band, _ = self.f.thigh_strap(t % 360, z)
+            down = np.abs(z - 89.5) < 6.8
+            color = lay(color, self.webbing(np.where(down, z, a)), cover(band))
+            color = lay(color, color * 1.5, self.stitch(-band, np.where(down, z, a), 0.3) * 0.5)
         dusty = step(46, 28, z) * (0.35 + 0.65 * noise(p, 5.0, 12))
-        return lay(color, np.array([0.40, 0.37, 0.32]), dusty * 0.28), rough, 0.0, h
+        return lay(color, np.array([0.40, 0.37, 0.32]), dusty * 0.22), rough, 0.0, h
 
     def hips(self, color, h, x, y, z):
         """What is sewn on round the hips: the seam between the legs, the fly, the yoke behind, a pocket on each buttock and the
@@ -255,37 +271,45 @@ class Painter:
             color = lay(color, color * 0.50, cover(np.abs(far) - 0.07) * on)
             color = lay(color, color * 1.55, self.stitch(np.abs(far), along, 0.35) * on * 0.7)
         # Toe cap, heel counter and the panel up the shaft.
-        cap = 12.8 - 0.020 * (f / 10) ** 2 * 10 - y + 0.25 * (z - 3)
-        low = step(9.4, 9.0, z)
-        color = lay(color, color * 0.88, cover(cap) * low)
-        seam(cap, a, low)
+        cap = 12.2 - 0.07 * x ** 2 + 0.2 * (6 - z) - y
+        color = lay(color, color * 0.93, cover(cap))
+        h = h + 0.06 * cover(cap, 0.12)
+        for off in (0.12, 0.5):
+            seam(cap + off, x + z, 1.0)
         seam(y + 3.4 + 0.35 * (z - 5), z, (z > 4.4) * (z < 12.6))
         seam(z - (17.0 + 2.2 * np.cos(np.radians(f))), a, np.abs(f) > 34)
         seam(np.abs(np.abs(f) - 62) * 0.1, z, (z > 17.0 + 2.2 * np.cos(np.radians(f))) * (z < top - 1.5))
-        # Three creases where the ankle bends.
-        for k, deep in ((9.7, 0.7), (11.3, 1.0), (14.7, 0.9)):
+        # Creases where the ankle bends, and two behind the toes.
+        for k, deep in ((15.0, 0.8), (17.8, 0.6)):
             line_ = np.exp(-((z - k - 0.12 * np.abs(a)) / 0.16) ** 2) * step(95, 40, np.abs(f)) * deep
             color = lay(color, color * 0.62, line_ * 0.8)
             h = h - 0.12 * line_
-        # Tongue, laces in relief and their hooks.
-        opening = np.interp(z, [8, 14, 30], [1.1, 1.7, 2.3])
-        tongue = np.maximum(np.abs(a) - opening, 12.6 - z)
-        color = lay(color, color * 0.66, cover(tongue))
-        h = h - 0.10 * cover(tongue, 0.2)
-        on = (tongue < 0.55) & (z > 13.2) & (z < top - 1.6)
+        for k, deep in ((8.9, 0.7), (10.5, 1.0)):
+            line_ = np.exp(-((y - k + 0.05 * x ** 2 + 0.7 * (noise(p, 2.4, 15) - 0.5)) / 0.26) ** 2) * step(3.2, 4.8, z) * deep
+            color = lay(color, color * 0.66, line_ * 0.8)
+            h = h - 0.12 * line_
+        # Tongue, laces in relief, their hooks up the shaft and their eyelets down the instep.
+        v = np.where(z < 13, np.interp(z, *self.instep), z)
+        strap = np.abs(z - 12.9 + 0.9 * np.cos(np.radians(f))) - 0.95
+        opening = np.interp(v, [6, 9, 14, 30], [0.95, 1.2, 1.7, 2.3])
+        tongue = np.maximum(np.abs(a) - opening, 5.9 - v)
+        facing = np.maximum(np.abs(a) - opening - 1.25, 4.9 - v)
+        color = lay(color, color * 0.62, cover(tongue))
+        h = h - 0.10 * cover(tongue, 0.2) + 0.07 * cover(facing, 0.12)
+        seam(facing, v + a, (z < top - 1.5) * (y > 0))
+        on = (tongue < 0.55) & (v > 6.3) & (z < top - 1.6) & (strap > 0)
         for way in (1, -1):
-            lace = np.abs(np.mod(z / 2.2 + way * a / (2 * opening + 0.6) * 0.5, 1) - 0.5) * 2.2 - 0.22
+            lace = np.abs(np.mod(v / 2.2 + way * a / (2 * opening + 0.6) * 0.5, 1) - 0.5) * 2.2 - 0.22
             color = lay(color, c['leather'] * 0.74, cover(lace, 0.10) * on)
             h = np.where(on & (lace < 0.25), np.maximum(h, 0.16 * np.sqrt(np.clip(1 - ((lace + 0.22) / 0.30) ** 2, 0, 1))), h)
-        hooks = np.hypot(np.abs(a) - opening - 0.55, (np.mod(z / 2.2 + 0.25, 1) - 0.5) * 2.2) - 0.24
-        color = lay(color, c['steel'] * 0.8, cover(hooks, 0.10) * (z > 13.2) * (z < top - 1.6))
+        hooks = np.hypot(np.abs(a) - opening - 0.55, (np.mod(v / 2.2 + 0.25, 1) - 0.5) * 2.2) - 0.24
+        color = lay(color, c['steel'] * 0.8, cover(hooks, 0.10) * (v > 6.3) * (z < top - 1.6) * (y > 0))
         # The padded top edge.
         pad = z - (top - 1.5)
         color = lay(color, color * 0.80, cover(-pad))
         color = lay(color, color * 0.45, cover(np.abs(pad) - 0.08))
         h = h + 0.10 * cover(np.abs(pad - 0.8) - 0.35, 0.6)
         # Ankle strap with a steel clasp on the outer side.
-        strap = np.abs(z - 12.9 + 0.9 * np.cos(np.radians(f))) - 0.95
         color = lay(color, c['boot'] * 0.62, cover(strap))
         color = lay(color, c['boot'] * 1.25, self.stitch(-strap, a, 0.28, 0.55) * 0.8)
         h = h + 0.16 * cover(strap, 0.25)
@@ -298,9 +322,12 @@ class Painter:
         color = lay(color, self.team, cover(tab))
         color = lay(color, color * 0.62, self.stitch(-tab, z + a, 0.28, 0.5))
         h = h + 0.18 * cover(tab, 0.3)
-        # The rand over the sole, scuffs and dust.
-        color = lay(color, c['boot'] * 0.55, cover(z - 3.9))
-        color = lay(color, np.array([0.42, 0.37, 0.30]), step(11, 3, z) * noise(p, 3.0, 5) * 0.30)
+        # The rand over the sole, scuffs where the leather meets the world, and dust.
+        color = lay(color, c['boot'] * 0.55, cover(z - 3.2))
+        worn = step(0.50, 0.80, noise(p * [1.0, 0.45, 1.6], 0.42, 16, 3)) * np.maximum(step(13.5, 18.5, y), step(3.6, 4.9, np.abs(x)) * step(6.0, 3.6, z))
+        color = lay(color, np.array([0.45, 0.35, 0.27]), 0.42 * worn)
+        rough = rough + 0.15 * worn
+        color = lay(color, np.array([0.42, 0.37, 0.30]), step(8, 2.5, z) * noise(p, 3.0, 5) * 0.20)
         return color, np.where(clasp > 0.5, 0.35, rough), clasp, h
 
     def p_sole(self, p, t, z, side):
@@ -309,14 +336,18 @@ class Painter:
         along = np.interp(np.radians(t % 360), np.linspace(0, 2 * np.pi, 721), self.round_the_sole)
         pitch = self.round_the_sole[-1] / 34
         groove = np.abs(np.mod(along / pitch, 1) - 0.5) * pitch - 0.24
-        on = cover(z - 1.6, 0.15) * cover(0.05 - z, 0.1)
+        on = cover(z - 1.3, 0.15) * cover(0.05 - z, 0.1)
         color = lay(color, color * 0.50, cover(groove) * on)
         h = h - 0.12 * cover(groove, 0.2) * on
-        color = lay(color, color * 0.62, cover(np.abs(z - 1.95) - 0.08))
+        color = lay(color, color * 0.62, cover(np.abs(z - 1.6) - 0.08))
+        # The welt the upper is sewn to, its stitches as light as the sole.
+        welt = cover(2.12 - z, 0.06)
+        color = lay(color, self.c['boot'] * 0.75, welt)
+        color = lay(color, self.c['gum'] * 0.95, cover(np.abs(z - 2.34) - 0.045, 0.05) * (np.mod(along / 0.45, 1) < 0.6))
         # Underneath: bars across the foot and an octagon of the team's colour at the heel.
         bottom = z < 0.12
         x, y = np.abs(p[:, 0]) - 11.6, p[:, 1]
-        color = lay(color, color * 0.62, step(-0.9, -0.4, y) * step(6.4, 4.6, y) * step(1.7, 1.1, z))
+        color = lay(color, color * 0.62, step(-0.9, -0.4, y) * step(6.4, 4.6, y) * step(1.4, 0.9, z))
         bars = np.abs(np.mod((y + 0.5 * np.abs(x)) / 2.4, 1) - 0.5) * 2.4 - 0.30
         heel = octagon(0, 0, 2.3, 2.3, 1.3)(x, y + 4.6)
         color = lay(color, color * 0.50, cover(bars) * bottom * (heel > 0.3))
@@ -336,8 +367,8 @@ class Painter:
     def glove_hide(self, p):
         """The gloves' leather: a fine grain, rubbed lighter where it stands out."""
         color, h = self.hide(self.c['glove'], p, 0.16, 3.0, 5)
-        grain = noise(p, 0.17, 12, 2) - 0.5
-        return color * (1 + 0.16 * grain)[:, None], h + 0.022 * grain
+        grain = noise(p, 0.15, 12, 2) - 0.5
+        return color * (1 + 0.08 * grain)[:, None], h + 0.009 * grain
 
     def sewn(self, color, h, far, along, on):
         """A seam: the groove, and a row of stitches beside it."""
@@ -366,17 +397,23 @@ class Painter:
         palm = octagon(0, 60.2, 3.6, 3.6, 1.2)(np.radians((t - 270 + 180) % 360 - 180) * 3.9, s)
         color = lay(color, color * 0.84, cover(palm))
         color, h = self.sewn(color, h, palm, b + s, ~back)
-        return color, 0.70, 0.0, h
+        return color, 0.80, 0.0, h
 
     def p_finger(self, p, t, s, side):
         color, h = self.glove_hide(p)
         f = (t + 180) % 360 - 180
         # Down both sides runs a seam; the pad of the tip is a second layer.
         color, h = self.sewn(color, h, (np.abs(f) - 90) * 0.0168, s, step(-0.35, -0.7, s))
+        # Where it bends the hide is creased, over the knuckle and inside: the finger is told by its length.
+        bones = min((k['bones'] for k in self.f.d['hand']['fingers']), key=lambda k: abs(sum(k) + s.min()))
+        for joint in (-bones[2], -bones[2] - bones[1]):
+            for at, deep in ((-0.36, 0.6), (0.0, 1.0), (0.36, 0.6)):
+                crease = np.exp(-((s - joint - at - 0.06 * np.cos(np.radians(t) * 2)) / 0.07) ** 2) * deep * step(20, 60, np.abs(np.abs(f) - 90))
+                color, h = lay(color, color * 0.55, crease * 0.8), h - 0.02 * crease
         pad = np.maximum(np.abs(f) * 0.0168 - 1.15, np.abs(s + 1.15) - 0.95)
         color = lay(color, color * 0.82, cover(pad))
         color, h = self.sewn(color, h, pad, f * 0.0168 + s, 1.0)
-        return color, 0.70, 0.0, h
+        return color, 0.80, 0.0, h
 
     # -- Belt and steel.
     def p_belt(self, p, t, z, side):
@@ -392,13 +429,32 @@ class Painter:
         return web, 0.78, 0.0, 0.14 * cover(loop, 0.25)
 
     def p_buckle(self, p, t, l, side):
-        return self.steel(p, step(0.17, 0.24, l) * step(0.62, 0.55, l)), 0.42, 1.0, 0.0
+        color, metal = self.steel(p, step(0.17, 0.24, l) * step(0.62, 0.55, l)), np.ones(len(p))
+        k = self.f.d['harness']['adjusters']
+        if p[:, 2].min() < 130 or np.abs(p[:, 0]).min() < 2:
+            return color, 0.48, 1.0, 0.0
+        # A ladder lock: the webbing comes up through the one slot, over the bar and down through the other.
+        turn = np.radians(k['turn'])
+        x, z = np.abs(p[:, 0]) - k['x'], p[:, 2] - k['z']
+        across, along = x * np.cos(turn) + z * np.sin(turn), z * np.cos(turn) - x * np.sin(turn)
+        opening = np.maximum(np.abs(across) - 1.85, np.abs(along) - 0.72)
+        web = self.webbing(along, 1.3)
+        web = lay(web, web * 0.25, step(0.16, 0.0, np.abs(np.abs(along) - 0.60)))
+        on = cover(opening, 0.10)
+        return lay(color, web, on), lay_number(np.full(len(p), 0.48), 0.8, on), metal * (1 - on), 0.0
 
     def p_plate(self, p, t, l, side):
         bevel = np.maximum(step(0.10, 0.15, l) * step(0.39, 0.34, l), step(0.58, 0.62, l) * step(0.76, 0.72, l))
         hole = l > 0.84
         c = np.where(hole[:, None], self.c['graphite'] * 0.75, self.steel(p, bevel))
-        return c, np.where(hole, 0.9, 0.42), np.where(hole, 0.0, 1.0), 0.0
+        return c, np.where(hole, 0.9, 0.46), np.where(hole, 0.0, 1.0), 0.0
+
+    def p_clip(self, p, a, b, side):
+        """The rifle's clip: its bar moulded, dark; its hooks steel, worn where the weapon slides in."""
+        k = self.f.d['gear']['rifle_clip']
+        hook = cover(p[:, 1] - k['bar_to_y'] + 0.1, 0.1)
+        color = lay(self.c['graphite'] * (1.3 + 0.3 * (noise(p, 1.0, 5) - 0.5))[:, None], self.steel(p, step(0.8, 0.95, np.abs(a) / k['wide'])), hook)
+        return color, lay_number(np.full(len(p), 0.62), 0.46, hook), hook, 0.0
 
     def p_pouch(self, p, a, b, side):
         color, h = self.cloth(self.c['graphite'] * 1.45, p, 0.12, 3.0, 4)
@@ -420,23 +476,54 @@ class Painter:
         return c, 0.85, 0.0, 0.10 * twist ** 0.6
 
     def p_tie(self, p, a, b, side):
-        return self.c['graphite'] * (1.0 + 0.2 * np.abs(np.sin(b * 8)))[:, None], 0.8, 0.0, 0.0
+        """The line's end wound round the coil, and the strap it hangs by."""
+        tie = self.f.d['gear']['coil']['tie']
+        turn = np.abs(np.sin((b + 0.10 * a) / 1.1 * np.pi)) ** 0.6
+        laid_ = np.abs(np.sin((a * 1.3 + b) * np.pi)) ** 0.6
+        rope = self.c['rope'] * (0.42 + 0.42 * turn + 0.18 * laid_)[:, None]
+        wound = p[:, 2] < tie['z'] + tie['half'][1] + 0.05
+        return np.where(wound[:, None], rope, self.webbing(b)), 0.85, 0.0, np.where(wound, 0.16 * turn, 0.0)
 
-    def p_holster(self, p, t, z, side):
-        c = self.c['graphite'] * (1.10 + 0.10 * noise(p, 2.0, 2))[:, None]
-        edge = np.minimum(np.abs(z - 84.8), np.abs(z - 66.8)) - 0.1
-        c = lay(c, c * 0.5, cover(edge))
-        c = lay(c, c * 1.35, self.stitch(edge, np.radians(t) * 4.5, 0.35) * 0.8)
-        rim = step(0.9, 0.2, np.abs(z - 86.6)) + step(28, 12, np.abs(np.mod(t, 90) - 45)) * 0.35
+    def p_holster(self, p, t, l, side):
+        """Moulded sheet: its edges rubbed lighter, riveted along the back, the thigh's straps through slots there."""
+        k = self.f.d['gear']['holster']
+        x, y, z = p.T
+        c = self.c['graphite'] * (1.0 + 0.12 * noise(p, 2.2, 2))[:, None]
+        outer = step(k['x'] - 0.6, k['x'] - 1.0, x)
+        back = np.interp(z, *np.array(k['back_z_y'][::-1]).T)
+        # The step between the slide's channel and the flat part.
+        ridge = np.abs(y - np.mean(k['thick']['between_y'])) * (z < 85.5)
+        c = lay(c, c * 0.62, step(0.55, 0.0, ridge) * outer)
+        c = lay(c, c * 1.15, step(0.35, 0.0, np.abs(y - k['thick']['between_y'][1] - 0.15)) * outer * 0.8)
+        for at in k['strap_z']:
+            band = np.maximum(np.abs(z - at) - k['strap_width'] / 2, y - back - 2.1)
+            c = lay(c, self.webbing(y, 1.15), cover(band) * outer)
+            c = lay(c, c * 0.30, cover(np.abs(y - back - 2.2) - 0.14) * (np.abs(z - at) < k['strap_width'] / 2 + 0.2) * outer)
+        rivets = np.min([np.hypot(y - back - 0.75, z - at) for at in (83.0, 75.8, 68.6)], axis=0)
+        c = lay(c, self.c['steel'] * 0.55, cover(rivets - 0.33, 0.1) * outer)
+        # Rubbed where hands and doorposts touch it: the rim of its mouth, the outline, the foot.
+        worn = step(0.10, 0.0, np.abs(l - 0.3)) * 0.55 + step(0.55, 0.1, np.minimum(np.abs(y - back), z - 64.4)) * 0.35
+        c = lay(c, c * 1.3, np.clip(worn, 0, 1))
         # Nobody sees far into its mouth.
-        c = lay(c, c * 0.35, step(1.75, 1.55, np.abs(p[:, 0] + 20.6)) * (z > 83.9) * (np.abs(p[:, 1] + 1.9) < 6.15))
-        return lay(c, c * 1.7, np.clip(rim, 0, 1) * 0.6), 0.50, 0.0, 0.0
+        return lay(c, c * 0.3, step(0.215, 0.18, l)), 0.58, 0.0, 0.0
+
+    def p_hood(self, p, t, l, side):
+        """The tab that holds the pistol, with its snap."""
+        c = self.webbing(p[:, 1], 1.25)
+        snap = np.hypot(p[:, 1] - self.f.d['gear']['holster']['hood']['y'], l - 2.4) - 0.42
+        return lay(c, self.c['steel'] * 0.55, cover(snap, 0.1)), 0.7, 0.0, 0.0
 
     # -- Head.
     def hair_colour(self, p):
         """The same strands on the hair and on the scalp round it, so that nobody sees where the one begins."""
-        fine, mid = self.f.strands(p, 0.17, 3), self.f.strands(p, 0.62, 2)
-        return self.c['hair'] * (0.80 + 0.34 * fine + 0.24 * mid)[:, None], fine
+        fine, mid = self.f.strands(p, 0.065, 3, 1, 6.0), self.f.strands(p, 0.32, 2, 2, 7.0)
+        high, number = self.f.locks(p)
+        # Deep between the locks, light where one stands up, and each a little lighter or darker than its neighbour.
+        # Where the head turns over to its sides the strands catch the sky in one broad band.
+        # A lock stands out for a finger's length and is lost among the others: drawn from brow to nape they look like planks.
+        clear = np.clip(2.2 * noise(p, 2.0, 31, 1) - 0.45, 0.1, 1.2)
+        turn = np.exp(-((p[:, 2] - 170.4 - 0.12 * p[:, 1]) / 1.5) ** 2)
+        return self.c['hair'] * (0.85 + (0.22 * (high - 0.5) + 0.13 * (number - 0.5)) * clear + 0.36 * fine + 0.06 * mid + 0.30 * turn * (fine - 0.10))[:, None], fine
 
     def fallen(self, color, h, p):
         """The locks on the brow: each a bundle of strands that part at its end, with its shadow on the skin."""
@@ -478,23 +565,32 @@ class Painter:
         blotch, pore = noise(p, 2.6, 3) - 0.5, noise(p, 0.22, 4, 2) - 0.5
         color = skin * (1 + 0.06 * blotch + 0.04 * pore)[:, None]
         spot = lambda cx, cz, sx, sz: np.exp(-((ax - cx) / sx) ** 2 - ((z - cz) / sz) ** 2) * front
-        # Warm where blood shows.
-        color = lay(color, np.array([0.80, 0.46, 0.36]), 0.13 * spot(4.6, 159.4, 2.0, 1.7) + 0.26 * spot(0, 158.6, 1.1, 0.9))
+        # Warm where blood shows: the nose and its wings most of all.
+        color = lay(color, np.array([0.76, 0.40, 0.32]), 0.12 * spot(4.6, 159.4, 2.0, 1.7) + 0.24 * spot(0, 159.0, 1.0, 0.9) + 0.14 * spot(1.4, 158.6, 0.5, 0.6))
         # A painter's shade: the sockets, beside the nose, under it and under the lip, under the cheekbone; all of it a warm brown.
         shade_ = np.array([0.52, 0.31, 0.22])
-        color = lay(color, shade_, 0.34 * spot(2.0, 162.9, 1.0, 0.7) + 0.20 * spot(3.4, 163.5, 1.5, 0.35) + 0.16 * spot(3.4, 160.9, 1.4, 0.3) + 0.20 * spot(1.85, 158.3, 0.30, 0.8) + 0.06 * spot(0, 156.8, 0.3, 0.45) + 0.20 * spot(0, 153.9, 1.2, 0.35))
-        color = lay(color, shade_, 0.12 * np.exp(-((z - 157.6 + 0.35 * (y - 5)) / 1.3) ** 2) * step(4.2, 5.6, ax) * step(1.0, 4.0, y))
+        color = lay(color, shade_, 0.32 * spot(1.8, 162.8, 0.8, 0.8) + 0.24 * spot(3.3, 163.3, 1.7, 0.40) + 0.14 * spot(3.2, 162.3, 2.2, 1.3) + 0.12 * spot(2.8, 160.9, 1.3, 0.3) + 0.20 * spot(1.85, 158.8, 0.30, 0.7) + 0.06 * spot(0, 157.1, 0.3, 0.45) + 0.18 * spot(0, 154.0, 1.2, 0.35))
+        color = lay(color, shade_, 0.13 * np.exp(-((z - 157.6 + 0.35 * (y - 5)) / 1.3) ** 2) * step(4.0, 5.6, ax) * step(1.0, 4.0, y))
+        # The jaw throws its shade on the neck: without it the edge shows as a pale line from ear to chin.
+        away, jaw = np.abs((t + 180) % 360 - 180), d['jaw']
+        under = pchip(np.array(jaw['t'], float), np.array(jaw['z'], float), away) - z
+        color = lay(color, np.array([0.46, 0.335, 0.275]), 0.34 * step(-0.9, 0.5, under) * step(6.0, 1.2, under) * step(116, 98, away))
+        # The fold from the nose's wing to the corner of the mouth.
+        fold = line([(1.75, 158.9), (2.25, 157.9), (2.75, 156.7), (2.95, 155.7)], 0.0)(ax, z)
+        color = lay(color, shade_, 0.20 * np.exp(-(fold / 0.20) ** 2) * front)
         # And its light: brow, bridge and tip of the nose, cheekbones, chin.
         light = np.array([0.90, 0.68, 0.53])
-        color = lay(color, light, 0.24 * spot(2.6, 166.4, 2.6, 1.0) + 0.14 * spot(0, 161.0, 0.42, 2.0) + 0.16 * spot(0, 158.8, 0.5, 0.4) + 0.14 * spot(4.5, 160.8, 1.6, 1.0) + 0.18 * spot(0, 153.0, 1.1, 0.5) + 0.22 * spot(3.2, 164.0, 1.4, 0.28))
-        color = self.beard(color, p, z)
+        color = lay(color, light, 0.24 * spot(2.6, 166.4, 2.6, 1.0) + 0.06 * spot(0, 161.4, 0.5, 1.6) + 0.12 * spot(0, 159.4, 0.5, 0.4) + 0.14 * spot(4.5, 160.8, 1.6, 1.0) + 0.14 * spot(0, 152.7, 1.1, 0.5) + 0.12 * spot(3.2, 163.6, 1.4, 0.25))
+        # The jaw's edge catches every light: between beard and shade it drew a pale line.
+        color = lay(color, np.array([0.46, 0.335, 0.275]), 0.30 * np.exp(-((under + 0.45) / 0.55) ** 2) * step(118, 100, away) * step(12, 30, away))
+        color, stubble = self.beard(color, p, z, under)
         color = self.mouth(color, ax, z, front)
         # Nostrils: drops that lean outward.
-        a, b = ax - 0.76, z - 157.62
+        a, b = ax - 0.76, z - 158.2
         a, b = a * 0.82 + b * 0.57, -a * 0.57 + b * 0.82
         nostril = np.hypot(a / 0.27, b / (0.12 * (1 - 0.35 * np.clip(a / 0.27, -1, 1)))) - 1
         color = lay(color, np.array([0.30, 0.16, 0.12]), step(0.7, -0.45, nostril) * front * 0.75)
-        color, eyes = self.eyes(color, x, ax, z, front)
+        color, eyes, self.iris_at = self.eyes(color, x, ax, z, front)
         self.eyes_at = eyes
         # Brows, hair by hair, thin at their edges.
         q = d['brow_hair']
@@ -510,55 +606,60 @@ class Painter:
         old = step(0.11, 0.02, scar) * front
         color = lay(color, np.minimum(skin * 1.04, 1), old * 0.6)
         # The hair's own roots and the short sides.
-        away = np.abs((t + 180) % 360 - 180)
         long_edge = self.f.hair_edge(away, p)
         hairline = pchip([0, 34, 46, 60, 74, 84, 96, 112, 135, 180], [168.2, 168.9, 167.0, 165.4, 162.6, 160.6, 163.2, 158.2, 156.0, 155.4], away)
         # In front it begins with single hairs, over a centimetre, not with an edge.
         roots, ahead = self.f.strands(p, 0.13, 31, 1) - 0.5, step(46, 30, away)
-        hairline = hairline + 0.5 * (noise(p, 1.1, 21, 2) - 0.5) + 1.5 * roots * ahead
+        hairline = hairline + 0.5 * (noise(p, 1.1, 21, 2) - 0.5)
+        # How far a place is into the hair: single strands reach out of it, each running to a point.
+        into = (z - hairline) + 2.3 * roots * ahead
         hair, _ = self.hair_colour(p)
         speck = noise(p, 0.13, 6, 1) - 0.5
         short = step(hairline - 0.75 + 0.3 * ahead, hairline + 0.75 - 0.2 * ahead, z) * (0.50 + 0.34 * step(hairline, hairline + 4.0, z)) * (1 + 0.16 * speck)
-        full = step(long_edge - 2.4, long_edge - 0.5, z) * step(hairline - 0.25, hairline + 0.4, z)
+        full = step(long_edge - 2.4, long_edge - 0.5, z) * step(-0.25 - 0.35 * ahead, 0.4 + 0.75 * ahead, into)
         color = lay(color, self.c['hair'] * 1.3, np.clip(short, 0, 1))
         color = lay(color, hair, full)
         color, h = self.fallen(color, 0.008 * pore - 0.035 * old, p)
-        rough = 0.56 + 0.10 * (blotch + 0.5) - 0.06 * spot(0, 160, 1.0, 3)
-        rough = lay_number(rough, 0.84, np.maximum(full, np.clip(short, 0, 1)))
+        # The nose and the forehead shine, the cheeks do not.
+        rough = 0.62 + 0.06 * blotch + 0.05 * stubble - 0.17 * spot(0, 160.0, 1.1, 2.4) - 0.14 * spot(0, 167.0, 4.0, 1.8) - 0.18 * spot(0, 155.5, 2.0, 0.8)
+        rough = lay_number(rough, 0.76, np.maximum(full, np.clip(short, 0, 1)))
         # The eye's own light is painted; a broad gloss over it would veil the iris.
         return color, lay_number(rough, 0.95, eyes), 0.0, h
 
-    def beard(self, color, p, z):
-        """The shadow of a shave: weak, brown, gone over two centimetres."""
+    def beard(self, color, p, z, under):
+        """A day's growth, darker and cooler than the skin: over the lip, on the chin and along the jaw up to the short sides,
+        thin at its edge on the cheek and gone some centimetres down the neck. Also how thick it stands."""
         ax, y = np.abs(p[:, 0]), p[:, 1]
-        on = step(159.4, 156.4, z + 0.5 * np.clip(3.2 - ax, -4, 3.2) * 0.35 + 0.8 * (noise(p, 0.8, 14) - 0.5)) * step(150.4, 152.4, z) * step(-1.5, 1.5, y)
-        on = np.maximum(on, 0.4 * step(1.3, 0.4, np.abs(z - 156.75)) * step(2.9, 1.7, ax) * step(0.10, 0.5, ax) * step(1.5, 4.0, y))
-        return lay(color, np.array([0.44, 0.285, 0.215]), on * (0.25 + 0.10 * (noise(p, 0.13, 6, 1) - 0.5)))
+        edge = np.interp(y, [-1.0, 1.5, 4.0, 7.0, 9.0], [160.6, 159.4, 157.5, 156.3, 155.8])
+        on = step(1.0, -0.9, z - edge + 1.1 * (noise(p, 0.8, 14) - 0.5)) * step(3.6, 0.8, under) * step(-2.4, -0.8, y)
+        lip = step(0.95, 0.35, np.abs(z - 157.05 + 0.10 * ax)) * step(3.0, 2.2, ax) * (1 - 0.5 * step(0.35, 0.05, ax)) * step(1.5, 4.0, y)
+        on = np.maximum(on * (1 - 0.35 * step(0.8, 0.2, np.abs(z - 154.2)) * step(0.5, 1.2, ax) * step(2.6, 1.8, ax)), lip)
+        # It stands thickest round the mouth and on the chin.
+        thick = 0.24 + 0.17 * np.exp(-(ax / 2.9) ** 4 - ((z - 154.8) / 2.7) ** 4) * step(1.5, 4.0, y)
+        return lay(color, np.array([0.27, 0.225, 0.20]), on * (thick + 0.20 * (noise(p, 0.15, 6, 1) - 0.5))), on
 
     def mouth(self, color, ax, z, front):
         m = self.f.d['head']['mouth']
         wide = np.clip(1 - (ax / m['half_width']) ** 2, 0, 1)
         # Two low peaks with a dip between them.
-        bow = 1 - 0.30 * np.exp(-(ax / 0.30) ** 2) + 0.14 * np.exp(-((ax - 0.62) / 0.34) ** 2)
+        bow = 1 - 0.42 * np.exp(-(ax / 0.30) ** 2) + 0.20 * np.exp(-((ax - 0.62) / 0.34) ** 2)
         above, below = m['line_z'] + m['upper'] * wide ** 0.75 * bow, m['line_z'] - m['lower'] * wide ** 0.6
         upper, lower = np.maximum(z - above, m['line_z'] - z), np.maximum(below - z, z - m['line_z'])
         on = lambda far: step(0.16, -0.20, np.maximum(far, ax - m['half_width'])) * front
-        color = lay(color, np.array([0.60, 0.355, 0.30]), on(upper) * 0.75)
-        color = lay(color, np.array([0.70, 0.43, 0.365]), on(lower) * 0.70)
-        color = lay(color, np.array([0.82, 0.55, 0.46]), np.exp(-(ax / 1.1) ** 2 - ((z - m['line_z'] + 0.45) / 0.17) ** 2) * front * 0.35)
+        color = lay(color, np.array([0.58, 0.345, 0.29]), on(upper) * 0.75)
+        color = lay(color, np.array([0.68, 0.42, 0.355]), on(lower) * 0.70)
+        color = lay(color, np.array([0.80, 0.54, 0.45]), np.exp(-(ax / 1.1) ** 2 - ((z - m['line_z'] + 0.45) / 0.17) ** 2) * front * 0.30)
         gape = np.abs(z - m['line_z'] - m['corners_up'] * (ax / m['half_width']) ** 2 + 0.06 * np.cos(ax * 1.6)) - 0.03 - 0.015 * wide
         return lay(color, np.array([0.30, 0.15, 0.12]), step(0.09, -0.02, gape) * step(m['half_width'] + 0.1, m['half_width'] - 0.35, ax) * front)
 
     def eyes(self, color, x, ax, z, front):
-        """Both eyes with their lids and lashes; also where they lie."""
+        """Both eyes with their lids and lashes; also where they lie, and of that the iris."""
         e = self.f.d['head']['eye']
-        u = (ax - e['at'][0]) / e['half_width']
-        v = z - e['at'][1] - e['corner_lift'] * u
-        lid = np.clip(1 - np.abs(u) ** 2.2, 0, 1)
-        top, low = e['open_above'] * lid ** 0.62 * (1 - 0.10 * u), -e['open_below'] * lid ** 0.75 * (1 + 0.12 * u)
+        u, v, top, low = self.f.eye_opening(ax, z)
         inside = np.where(np.abs(u) < 1, np.maximum(v - top, low - v), 1.0)
-        white = np.array([0.61, 0.555, 0.505])
-        eye = white * (1 - 0.16 * np.abs(u) ** 2)[:, None]
+        # An eyeball lies in the shade of its socket: painted white it stares out of the face.
+        white = np.array([0.555, 0.52, 0.485])
+        eye = white * (1 - 0.26 * np.abs(u) ** 2)[:, None]
         eye = lay(eye, np.array([0.74, 0.46, 0.39]), step(-0.74, -1.0, u) * 0.8)
         r = np.hypot(ax - e['at'][0], v - 0.05)
         iris = self.c['eye'] * (0.72 + 0.22 * step(0.22, 0.5, r) + 0.30 * step(0.2, -0.4, v))[:, None]
@@ -566,36 +667,37 @@ class Painter:
         eye = lay(eye, self.c['eye'] * 0.36, cover(np.abs(r - e['iris'] + 0.02) - 0.065, 0.10) * 0.9)
         eye = lay(eye, np.array([0.03, 0.025, 0.02]), cover(r - e['pupil'], 0.08))
         # The lid's shade lies over the iris too, so that he looks at you and does not stare.
-        eye = lay(eye, eye * np.array([0.52, 0.46, 0.42]), step(0.36, 0.0, top - v) * 0.9)
+        eye = lay(eye, eye * np.array([0.45, 0.40, 0.37]), step(0.40, 0.02, top - v) * 0.92)
         glint = np.hypot(x - np.sign(x) * e['at'][0] + 0.18, v - 0.17) - 0.07
         eye = lay(eye, np.array([0.95, 0.95, 0.94]), cover(glint, 0.08))
         there = cover(inside, 0.09) * front
+        iris_ = there * cover(r - e['iris'], 0.09) * (1 - cover(glint, 0.08))
         color = lay(color, eye, there)
-        dark, mild = np.array([0.20, 0.125, 0.095]), np.array([0.50, 0.31, 0.24])
+        dark, mild = np.array([0.10, 0.065, 0.055]), np.array([0.50, 0.31, 0.24])
         across = step(1.03, 0.94, np.abs(u)) * front
-        lash = np.abs(v - top - 0.02) - 0.05 - 0.025 * np.clip(u, 0, 1)
+        lash = np.abs(v - top - 0.03) - 0.075 - 0.03 * np.clip(u, 0, 1)
         color = lay(color, dark, step(0.05, -0.03, lash) * across)
         color = lay(color, mild, step(0.08, -0.03, np.abs(v - low + 0.03) - 0.02) * across * 0.6)
         crease = np.exp(-((v - top - 0.36) / 0.085) ** 2) * step(1.05, 0.8, np.abs(u)) * front
         color = lay(color, mild, crease * 0.70)
         color = lay(color, np.array([0.86, 0.63, 0.50]), np.exp(-((v - top - 0.17) / 0.07) ** 2) * step(0.95, 0.6, np.abs(u)) * front * 0.30)
-        return color, there
+        return color, there, iris_
 
     def p_ear(self, p, t, l, side):
         color = self.c['skin'] * (1 + 0.05 * (noise(p, 1.0, 2) - 0.5))[:, None]
-        color = lay(color, np.array([0.78, 0.47, 0.37]), 0.18 * step(0.7, 0.95, l))
+        color = lay(color, np.array([0.76, 0.41, 0.33]), 0.14 + 0.22 * step(0.6, 0.95, l))
         color = lay(color, np.array([0.50, 0.30, 0.22]), step(0.42, 0.12, l) * 0.6)
         return color, 0.58, 0.0, 0.0
 
     def p_hair(self, p, t, l, side):
         color, fine = self.hair_colour(p)
-        color, h = self.fallen(color, 0.07 * fine, p)
-        return color, 0.80, 0.0, h
+        color, h = self.fallen(color, 0.04 * fine, p)
+        return color, 0.73, 0.0, h
 
     def p_tuft(self, p, t, s, side):
         """Strand beside strand, from root to tip."""
         strand = noise(np.stack([np.radians(t) * 1.4, s * 0.5, 0 * s], -1), 0.4, 8, 2)
-        return self.c['hair'] * (0.74 + 0.46 * strand)[:, None], 0.80, 0.0, 0.05 * strand
+        return self.c['hair'] * (0.90 + 0.46 * strand)[:, None], 0.73, 0.0, 0.05 * strand
 
     def p_bare(self, p, t, l, side):
         return np.broadcast_to(np.array([0.62, 0.60, 0.58]), p.shape).copy(), 0.8, 0.0, 0.0

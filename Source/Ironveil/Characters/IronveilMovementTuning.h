@@ -25,6 +25,10 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float AimWalkSpeed = 380.f;
 
+	/** Firing from the hip: a little under two thirds of the run, as in Free Fire. Crouched and lying down are slower still. */
+	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
+	float FireWalkSpeed = 380.f;
+
 	UPROPERTY(config, EditAnywhere, Category = "Speed", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float CrouchSpeed = 330.f;
 

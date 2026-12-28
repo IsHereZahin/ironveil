@@ -28,17 +28,36 @@ namespace
 	constexpr uint8 FlagAiming = FSavedMove_Character::FLAG_Custom_1;
 	constexpr uint8 FlagWantsToProne = FSavedMove_Character::FLAG_Custom_2;
 	constexpr uint8 FlagOnlyDives = FSavedMove_Character::FLAG_Custom_3;
+	// The four custom bits are taken. The engine (5.8) sets and reads this one nowhere; look again when the engine changes.
+	constexpr uint8 FlagFiring = FSavedMove_Character::FLAG_Reserved_2;
+
+	/** This many shots without one move that owns up to firing, and the server slows the shooter by itself (NoteShotSeen). */
+	constexpr int32 MostSilentShots = 3;
 
 	/** A vault never lasts longer than this, whatever happens (it ends in a fall). */
 	constexpr float VaultMaxSeconds = 1.2f;
-	/** How deep an obstacle may be (a wall, a sill, a row of sandbags) for the far side to be within one vault. */
+	/** How deep an obstacle is looked at from behind (a wall, a sill, a row of sandbags), and how deep it may be (a trunk, crossed at a slant) for the far side to be within one vault. */
 	constexpr float VaultObstacleDepth = 45.f;
+	constexpr float VaultDeepest = 105.f;
+	/** Over something deep the body goes faster, to be at its far edge this long into the vault; but no more than so much faster. */
+	constexpr float VaultOverMostSeconds = 0.36f;
+	constexpr float VaultOverFastest = 1.3f;
 	/** Leaving the far side with the stick let go, the character keeps this much forward speed as it comes down. */
 	constexpr float VaultExitSpeed = 380.f;
-	/** Down on the far side in about this long, pushed down at no more than this speed, from no higher than this. */
-	constexpr float VaultDownSeconds = 0.19f;
-	constexpr float VaultDownSpeed = 450.f;
+	/** Over something thin the body does not start down before this long into the vault: it has an arm and two legs to bring over. */
+	constexpr float VaultOverSeconds = 0.3f;
+	/** The way down begins at this share of its mean speed, and gathers more. */
+	constexpr float VaultDownStart = 0.6f;
+	/** Pushed down on the far side at no more than this speed, from no higher than this. */
+	constexpr float VaultDownSpeed = 900.f;
 	constexpr float VaultPutDownFrom = 180.f;
+	/** From higher it is let go at this speed, or it would hang over the far side for a moment. */
+	constexpr float VaultLetGoSpeed = 250.f;
+	/** The way down ends this far under the ground (cm), so that the ground is met and not hovered over; and so near above it what it meets is the ground. */
+	constexpr float VaultIntoGround = 3.f;
+	constexpr float VaultNearGround = 12.f;
+	/** Getting on by less than this share of its step over the top, someone has stepped into its way. */
+	constexpr float VaultLeastOn = 0.25f;
 	/** What a vault is taken for whose wall another machine cannot find: a waist-high one. */
 	constexpr float VaultUnseenRise = 105.f;
 	constexpr float VaultUnseenPast = 130.f;
@@ -53,7 +72,7 @@ namespace
 		return Response;
 	}
 
-	/** A saved move that also records sprint and aim, so replays and the server use the same speed rules. */
+	/** A saved move that also records sprint, aim and firing, so replays and the server use the same speed rules. */
 	class FSavedMove_Ironveil : public FSavedMove_Character
 	{
 		using Super = FSavedMove_Character;
@@ -66,6 +85,7 @@ namespace
 			bSavedAiming = false;
 			bSavedWantsToProne = false;
 			bSavedOnlyDives = false;
+			bSavedFiring = false;
 			SavedVault = UIronveilCharacterMovementComponent::FVaultState();
 			SavedDrop = UIronveilCharacterMovementComponent::FDropState();
 		}
@@ -79,6 +99,7 @@ namespace
 				bSavedAiming = Movement->IsAiming();
 				bSavedWantsToProne = Movement->WantsToProne();
 				bSavedOnlyDives = Movement->IsOnlyDiving();
+				bSavedFiring = Movement->IsFiring();
 				SavedVault = Movement->GetVaultState();
 				SavedDrop = Movement->GetDropState();
 			}
@@ -93,6 +114,7 @@ namespace
 				Movement->SetAiming(bSavedAiming);
 				Movement->SetWantsToProne(bSavedWantsToProne);
 				Movement->SetOnlyDives(bSavedOnlyDives);
+				Movement->SetFiring(bSavedFiring);
 				Movement->SetVaultState(SavedVault);
 				Movement->SetDropState(SavedDrop);
 			}
@@ -102,8 +124,8 @@ namespace
 		{
 			const FSavedMove_Ironveil* Other = static_cast<const FSavedMove_Ironveil*>(NewMove.Get());
 			if (bSavedWantsToSprint != Other->bSavedWantsToSprint || bSavedAiming != Other->bSavedAiming || bSavedWantsToProne != Other->bSavedWantsToProne
-				|| bSavedOnlyDives != Other->bSavedOnlyDives || SavedVault.bTuck || Other->SavedVault.bTuck || SavedDrop.bHeld != Other->SavedDrop.bHeld
-				|| SavedDrop.bSpent != Other->SavedDrop.bSpent || SavedDrop.bOnlyDives != Other->SavedDrop.bOnlyDives)
+				|| bSavedOnlyDives != Other->bSavedOnlyDives || bSavedFiring != Other->bSavedFiring || SavedVault.bTuck || Other->SavedVault.bTuck
+				|| SavedDrop.bHeld != Other->SavedDrop.bHeld || SavedDrop.bSpent != Other->SavedDrop.bSpent || SavedDrop.bOnlyDives != Other->SavedDrop.bOnlyDives)
 			{
 				return false;
 			}
@@ -129,6 +151,10 @@ namespace
 			{
 				Flags |= FlagOnlyDives;
 			}
+			if (bSavedFiring)
+			{
+				Flags |= FlagFiring;
+			}
 			return Flags;
 		}
 
@@ -137,6 +163,7 @@ namespace
 		bool bSavedAiming = false;
 		bool bSavedWantsToProne = false;
 		bool bSavedOnlyDives = false;
+		bool bSavedFiring = false;
 		UIronveilCharacterMovementComponent::FVaultState SavedVault;
 		UIronveilCharacterMovementComponent::FDropState SavedDrop;
 	};
@@ -162,6 +189,7 @@ UIronveilCharacterMovementComponent::UIronveilCharacterMovementComponent()
 	MaxWalkSpeed = Tuning->RunSpeed;
 	SprintSpeed = Tuning->SprintSpeed;
 	AimWalkSpeed = Tuning->AimWalkSpeed;
+	FireWalkSpeed = Tuning->FireWalkSpeed;
 	MaxWalkSpeedCrouched = Tuning->CrouchSpeed;
 	ProneSpeed = Tuning->ProneSpeed;
 	MaxAcceleration = Tuning->RunAcceleration;
@@ -184,6 +212,12 @@ void UIronveilCharacterMovementComponent::TickComponent(float DeltaTime, ELevelT
 {
 	JumpWhenDoorShuts();
 	TakeAskedJump(DeltaTime);
+	const AIronveilCharacter* Shooter = Cast<AIronveilCharacter>(CharacterOwner);
+	if (Shooter && Shooter->IsLocallyControlled())
+	{
+		// A shot is fired before the move of its frame, so the body slows in the same picture.
+		bIsFiring = Shooter->IsSlowedByFire();
+	}
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	CarryRemotePlayer(DeltaTime);
 	if (AIronveilCharacter* Owner = Cast<AIronveilCharacter>(CharacterOwner))
@@ -498,14 +532,21 @@ bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, co
 	for (const float Height : { VaultMinHeight - 5.f, SillHeight * 0.6f, SillHeight - 4.f })
 	{
 		const FVector Front = Feet + FVector(0.f, 0.f, Height);
-		const FVector Behind = Front + Forward * (KneeFace + VaultObstacleDepth);
 		FHitResult Side;
-		if (World->LineTraceSingleByChannel(Side, Front, Behind, Channel, Params, ObstaclesOnly))
+		if (World->LineTraceSingleByChannel(Side, Front, Front + Forward * (KneeFace + VaultObstacleDepth), Channel, Params, ObstaclesOnly))
 		{
 			Face = FMath::Min(Face, static_cast<float>(FVector::DotProduct(Side.ImpactPoint - Feet, Forward)));
-			// Deeper than a wall: it is come down on instead.
-			const bool bClear = World->LineTraceSingleByChannel(Side, Behind, Front, Channel, Params, ObstaclesOnly) && !Side.bStartPenetrating;
-			Back = FMath::Max(Back, bClear ? static_cast<float>(FVector::DotProduct(Side.ImpactPoint - Feet, Forward)) : KneeFace + VaultObstacleDepth);
+			// Deeper than a trunk: it is come down on instead.
+			float Far = KneeFace + VaultObstacleDepth;
+			for (const float Depth : { VaultObstacleDepth, VaultDeepest })
+			{
+				if (World->LineTraceSingleByChannel(Side, Front + Forward * (KneeFace + Depth), Front, Channel, Params, ObstaclesOnly) && !Side.bStartPenetrating)
+				{
+					Far = static_cast<float>(FVector::DotProduct(Side.ImpactPoint - Feet, Forward));
+					break;
+				}
+			}
+			Back = FMath::Max(Back, Far);
 		}
 	}
 
@@ -514,6 +555,7 @@ bool UIronveilCharacterMovementComponent::ProbeVault(const FVector& Location, co
 	Out.Way = Forward;
 	Out.Slant = 1.f / FMath::Max(static_cast<float>(FMath::Abs(Forward | Wall.ImpactNormal.GetSafeNormal2D())), 0.6f);
 	Out.Face = Face;
+	Out.Back = Back;
 	Out.Past = Back + Radius * Out.Slant + 2.f;
 	Out.Rise = SillHeight + VaultClearance;
 	const FVector Left(Forward.Y, -Forward.X, 0.f);
@@ -539,7 +581,7 @@ void UIronveilCharacterMovementComponent::PhysCustom(float DeltaTime, int32 Iter
 {
 	if (CustomMovementMode == CustomMoveVault)
 	{
-		PhysVault(DeltaTime);
+		PhysVault(DeltaTime, Iterations);
 		return;
 	}
 	switch (GetDropStage())
@@ -567,11 +609,72 @@ float UIronveilCharacterMovementComponent::GetVaultProgress() const
 	{
 		return FMath::Max(Risen, 0.f);
 	}
+	if (Vault.DownAt >= 0.f)
+	{
+		return 2.f + FMath::Min((Vault.Elapsed - Vault.DownAt) / VaultDownSeconds, 1.f);
+	}
 	const float Along = static_cast<float>((UpdatedComponent->GetComponentLocation() - Vault.From) | Vault.Way);
-	return 1.f + FMath::Clamp((Along - Vault.RisenAt) / FMath::Max(Vault.Past - Vault.RisenAt, 1.f), 0.f, 1.f);
+	return 1.f + FMath::Clamp((Along - Vault.RisenAt) / FMath::Max(GetVaultTurn() - Vault.RisenAt, 1.f), 0.f, 1.f);
 }
 
-void UIronveilCharacterMovementComponent::PhysVault(float DeltaTime)
+float UIronveilCharacterMovementComponent::GetVaultTurn() const
+{
+	return FMath::Clamp(Vault.RisenAt + VaultSpeed * FMath::Max(VaultOverSeconds - GetVaultRiseSeconds(), 0.f), Vault.Back, Vault.Past);
+}
+
+float UIronveilCharacterMovementComponent::GetVaultDrop(float Along) const
+{
+	const float Share = Vault.DownAt < 0.f ? 0.f : FMath::Clamp((Vault.Elapsed - Vault.DownAt) / VaultDownSeconds, 0.f, 1.f);
+	const float Down = Vault.Fall * Share * FMath::Lerp(VaultDownStart, 1.f, Share);
+	// As the round underside lets it down past the far edge, and no faster.
+	const float Radius = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	const float Clear = FMath::Max((Along - Vault.Back) / Vault.Slant, 0.f);
+	return Clear >= Radius ? Down : FMath::Min(Down, VaultClearance - 1.f + Radius - FMath::Sqrt(FMath::Square(Radius) - FMath::Square(Clear)));
+}
+
+float UIronveilCharacterMovementComponent::GetVaultOnSpeed(float Along) const
+{
+	if (Along >= Vault.Past)
+	{
+		return (Acceleration | Vault.Way) > 0.0 ? VaultSpeed : VaultExitSpeed;
+	}
+	const float RiseSeconds = GetVaultRiseSeconds();
+	return Vault.Elapsed < RiseSeconds || Vault.DownAt >= 0.f ? VaultSpeed
+		: FMath::Clamp((Vault.Back - Vault.RisenAt) / FMath::Max(VaultOverMostSeconds - RiseSeconds, 0.05f), VaultSpeed, VaultSpeed * VaultOverFastest);
+}
+
+float UIronveilCharacterMovementComponent::FindVaultFall() const
+{
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilVaultDown), /*bTraceComplex*/ false, CharacterOwner);
+	FCollisionResponseParams Response;
+	InitCollisionParams(Params, Response);
+	const ECollisionChannel Channel = UpdatedComponent->GetCollisionObjectType();
+	const FCollisionShape Body = FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight());
+	// Where the body comes down, clear of what it went over. Looked for straight below it, a trunk's round side or a
+	// foot that stands out was the ground: the body was let go there, and sank past it with nothing but its weight.
+	const FVector Here = UpdatedComponent->GetComponentLocation();
+	const float Along = static_cast<float>((Here - Vault.From) | Vault.Way);
+	FVector There = Here + Vault.Way * FMath::Max(Vault.Past - Along, VaultSpeed * VaultDownSeconds);
+	FHitResult Hit;
+	if (GetWorld()->SweepSingleByChannel(Hit, Here, There, UpdatedComponent->GetComponentQuat(), Channel, Body, Params, Response))
+	{
+		There = Hit.Location;
+	}
+	if (!GetWorld()->SweepSingleByChannel(Hit, There, There - FVector(0.f, 0.f, VaultPutDownFrom), UpdatedComponent->GetComponentQuat(), Channel, Body, Params, Response))
+	{
+		return 0.f;
+	}
+	const float Top = static_cast<float>(Vault.From.Z) + Vault.Rise + Capsule->GetScaledCapsuleHalfHeight();
+	return FMath::Max(Top - static_cast<float>(Hit.Location.Z), 0.f) + VaultIntoGround;
+}
+
+bool UIronveilCharacterMovementComponent::IsTucked() const
+{
+	return bGoingOver || (IsCrouching() && !bWantsToCrouch && !bLacksRoomToStand);
+}
+
+void UIronveilCharacterMovementComponent::PhysVault(float DeltaTime, int32 Iterations)
 {
 	if (DeltaTime <= 0.f)
 	{
@@ -580,28 +683,40 @@ void UIronveilCharacterMovementComponent::PhysVault(float DeltaTime)
 	const float RiseSeconds = GetVaultRiseSeconds();
 	const bool bWasRisen = Vault.Elapsed >= RiseSeconds;
 	Vault.Elapsed += DeltaTime;
+	const bool bRisen = Vault.Elapsed >= RiseSeconds;
 	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
-	const FVector Feet = UpdatedComponent->GetComponentLocation() - FVector(0.f, 0.f, Capsule->GetScaledCapsuleHalfHeight());
+	const FVector Location = UpdatedComponent->GetComponentLocation();
+	const FVector Feet = Location - FVector(0.f, 0.f, Capsule->GetScaledCapsuleHalfHeight());
 	const float Along = static_cast<float>((Feet - Vault.From) | Vault.Way);
 	if (!bWasRisen)
 	{
 		Vault.RisenAt = Along;
 	}
+	const bool bProxy = CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
+	const float OnSpeed = GetVaultOnSpeed(Along);
+	const float Beyond = Along + OnSpeed * DeltaTime - GetVaultTurn();
+	if (bRisen && Vault.DownAt < 0.f && Beyond > 0.f && (bProxy || IsCrouching()))
+	{
+		// From the moment inside this step on at which it came to the far edge: the same way down at every frame rate.
+		Vault.DownAt = Vault.Elapsed - FMath::Min(Beyond / OnSpeed, DeltaTime);
+		Vault.Fall = bProxy ? 0.f : FindVaultFall();
+	}
 	FHitResult Hit;
-	if (CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy)
+	if (bProxy)
 	{
 		// Where the server says, and on at the speed it had until it says more: it also says when this ends.
 		SafeMoveUpdatedComponent(Velocity * DeltaTime, UpdatedComponent->GetComponentQuat(), /*bSweep*/ true, Hit);
 		return;
 	}
 
-	// Up, and on at once: only as close as the round underside may come to the top's edge until it is over it.
+	// Up, and on at once: only as close as the round underside may come to the top's edge until it is over it. Then down
+	// again round the far edge in the same way: carried on level until it was clear of it, the body hung in the air.
 	const float Share = FMath::SmoothStep(0.f, 1.f, FMath::Min(Vault.Elapsed / RiseSeconds, 1.f));
-	const bool bRisen = Vault.Elapsed >= RiseSeconds;
-	const float Height = Vault.Rise * Share;
+	float Height = Vault.Rise * Share;
 	const float Radius = Capsule->GetScaledCapsuleRadius();
 	const float Under = Vault.Rise - VaultClearance - Height;
-	float Limit = Vault.Past;
+	const float Step = OnSpeed * DeltaTime;
+	float Limit = Along + Step;
 	if (Under > 0.f)
 	{
 		const float Depth = FMath::Min(Under, Radius);
@@ -612,41 +727,66 @@ void UIronveilCharacterMovementComponent::PhysVault(float DeltaTime)
 		// Clear of the edge, but not off the far side before the rise and the tuck are done.
 		Limit = FMath::Max(Vault.Past - 2.f, 0.f);
 	}
-	const float NewAlong = FMath::Max(Along, FMath::Min(Along + VaultSpeed * DeltaTime, Limit));
+	const float NewAlong = FMath::Max(Along, FMath::Min(Along + Step, Limit));
+	const bool bDown = Vault.DownAt >= 0.f;
+	if (bDown)
+	{
+		Height = FMath::Max(Height - GetVaultDrop(NewAlong), static_cast<float>(Feet.Z - Vault.From.Z) - VaultDownSpeed * DeltaTime);
+	}
 	const FVector Target = Vault.From + Vault.Aside * Share + Vault.Way * NewAlong + FVector(0.f, 0.f, Height);
 	const FVector Delta = Target - Feet;
-	Velocity = Delta / DeltaTime;
 	SafeMoveUpdatedComponent(Delta, UpdatedComponent->GetComponentQuat(), /*bSweep*/ true, Hit);
-	const bool bCaught = Hit.IsValidBlockingHit();
-	if (bCaught && !bRisen)
+	const auto GetFeetUp = [this, &Location, &Feet]() { return static_cast<float>(UpdatedComponent->GetComponentLocation().Z - Location.Z + Feet.Z - Vault.From.Z); };
+	const float Ground = Vault.Rise - Vault.Fall;
+	bool bLands = false;
+	float Left = 0.f;
+	if (Hit.IsValidBlockingHit())
 	{
-		// On rising ground, or against something that stands out of the face: up along it.
-		SlideAlongSurface(Delta, 1.f - Hit.Time, Hit.Normal, Hit, /*bHandleImpact*/ false);
+		bLands = bDown && IsWalkable(Hit) && ((Vault.Fall > 0.f && GetFeetUp() < Ground + VaultNearGround) || Vault.Elapsed - Vault.DownAt >= VaultDownSeconds);
+		Left = 1.f - Hit.Time;
+		if (!bLands)
+		{
+			// Going up, against something that stands out of the face or on rising ground; going down, against what it has
+			// just crossed where that reaches further than it did in the middle: along it, and on. Let go there, the body
+			// hung over the far side with no speed downward.
+			SlideAlongSurface(Delta, Left, Hit.Normal, Hit, /*bHandleImpact*/ false);
+		}
 	}
-	// Anything in the way over the top (someone stepping into it) or a vault that runs long ends it in a fall from there.
-	if ((bCaught && bRisen) || Vault.Elapsed > VaultMaxSeconds || (bRisen && NewAlong >= Vault.Past - 0.1f))
+	const FVector Moved = UpdatedComponent->GetComponentLocation() - Location;
+	Velocity = Moved / DeltaTime;
+	const float DownSpeed = FMath::Clamp(static_cast<float>(-Delta.Z) / DeltaTime, 0.f, VaultDownSpeed);
+	if (bLands)
 	{
-		EndVault();
+		EndVault(DownSpeed);
+		StartNewPhysics(DeltaTime * Left, Iterations);
+	}
+	else if (Vault.Elapsed > VaultMaxSeconds || (bRisen && Moved.Size() < VaultLeastOn * Delta.Size()))
+	{
+		// Someone has stepped into its way over the top, or it runs long.
+		EndVault(0.f);
+	}
+	else if (bDown && Vault.Fall <= 0.f && NewAlong >= Vault.Past - 0.1f)
+	{
+		EndVault(VaultLetGoSpeed);
+	}
+	else if (bDown && Vault.Fall > 0.f && GetFeetUp() <= Ground + 0.1f)
+	{
+		// The ground is further down than it was where the body was to come down: on to there, unless it is as good as reached.
+		const float Fall = FindVaultFall();
+		if (Fall > Vault.Fall + VaultNearGround)
+		{
+			Vault.Fall = Fall;
+		}
+		else
+		{
+			EndVault(DownSpeed);
+		}
 	}
 }
 
-void UIronveilCharacterMovementComponent::EndVault()
+void UIronveilCharacterMovementComponent::EndVault(float DownSpeed)
 {
-	// Running on with the stick held; else slowing down already.
-	Velocity = Vault.Way * ((Acceleration | Vault.Way) > 0.0 ? VaultSpeed : VaultExitSpeed);
-	// Put down on the far side rather than dropped there, unless it is a real drop.
-	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(IronveilVaultDown), /*bTraceComplex*/ false, CharacterOwner);
-	FCollisionResponseParams Response;
-	InitCollisionParams(Params, Response);
-	FHitResult Ground;
-	const FVector Location = UpdatedComponent->GetComponentLocation();
-	if (GetWorld()->SweepSingleByChannel(Ground, Location, Location - FVector(0.f, 0.f, VaultPutDownFrom), UpdatedComponent->GetComponentQuat(), UpdatedComponent->GetCollisionObjectType(),
-		FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight()), Params, Response))
-	{
-		const float ByGravity = 0.5f * FMath::Abs(GetGravityZ()) * FallGravityScale * FMath::Square(VaultDownSeconds);
-		Velocity.Z = -FMath::Clamp((Ground.Distance - ByGravity) / VaultDownSeconds, 0.f, VaultDownSpeed);
-	}
+	Velocity = Vault.Way * GetVaultOnSpeed(Vault.Past) - FVector(0.f, 0.f, DownSpeed);
 	SetMovementMode(MOVE_Falling);
 }
 
@@ -694,6 +834,7 @@ void UIronveilCharacterMovementComponent::OnMovementModeChanged(EMovementMode Pr
 			Vault.From = UpdatedComponent->GetComponentLocation() - FVector(0.f, 0.f, CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 			Vault.Way = UpdatedComponent->GetForwardVector().GetSafeNormal2D();
 			Vault.Rise = VaultUnseenRise;
+			Vault.Back = VaultUnseenPast - CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleRadius();
 			Vault.Past = VaultUnseenPast;
 		}
 	}
@@ -830,10 +971,16 @@ float UIronveilCharacterMovementComponent::GetStanceSpeed() const
 		{
 			return ProneSpeed;
 		}
+		// Down from a vault, a move ends still in its tuck: braked to a crouched walk there, the run began anew.
+		const bool bTucked = IsTucked();
 		// Crouched (the engine's crouch speed) is the slowest stance, whether aiming or not.
-		if (bIsAiming && !IsCrouching())
+		if ((bIsAiming || bIsFiring) && (!IsCrouching() || bTucked))
 		{
-			return AimWalkSpeed;
+			return bIsAiming ? AimWalkSpeed : FireWalkSpeed;
+		}
+		if (bTucked)
+		{
+			return MaxWalkSpeed;
 		}
 	}
 	return Super::GetMaxSpeed();
@@ -857,6 +1004,7 @@ void UIronveilCharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 	bIsAiming = (Flags & FlagAiming) != 0;
 	bWantsToProne = (Flags & FlagWantsToProne) != 0;
 	bOnlyDives = (Flags & FlagOnlyDives) != 0;
+	bIsFiring = (Flags & FlagFiring) != 0;
 
 	// The server learns a remote player's aim only from their moves; mirror it so spread and other clients agree.
 	if (CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_Authority)
@@ -864,6 +1012,14 @@ void UIronveilCharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 		if (AIronveilCharacter* IronveilCharacter = Cast<AIronveilCharacter>(CharacterOwner))
 		{
 			IronveilCharacter->SetAimingFromMovement(bIsAiming);
+			if (bIsFiring)
+			{
+				SilentShots = 0;
+			}
+			else if (SilentShots >= MostSilentShots)
+			{
+				bIsFiring = IronveilCharacter->IsSlowedByFire();
+			}
 		}
 	}
 }
@@ -875,6 +1031,7 @@ bool UIronveilCharacterMovementComponent::ClientUpdatePositionAfterServerUpdate(
 	const bool bRealAiming = bIsAiming;
 	const bool bRealWantsToProne = bWantsToProne;
 	const bool bRealOnlyDives = bOnlyDives;
+	const bool bRealFiring = bIsFiring;
 	const bool bRealPressedJump = CharacterOwner && CharacterOwner->bPressedJump;
 
 	const bool bResult = Super::ClientUpdatePositionAfterServerUpdate();
@@ -883,6 +1040,7 @@ bool UIronveilCharacterMovementComponent::ClientUpdatePositionAfterServerUpdate(
 	bIsAiming = bRealAiming;
 	bWantsToProne = bRealWantsToProne;
 	bOnlyDives = bRealOnlyDives;
+	bIsFiring = bRealFiring;
 	// The engine keeps a press that a replay ended with, for a single move. Held in the air it would never be let go.
 	if (GetDropStage() != EIronveilDropStage::None)
 	{

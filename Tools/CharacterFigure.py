@@ -6,6 +6,8 @@ from CharacterCurves import *
 
 L, F, U = np.eye(3)
 SKIN_UP = {}
+# The corners in which a sleeve ends on its knitted band, and which of them each step of detail keeps.
+WRIST = tuple(range(24)), tuple(k for k in range(24) if k % 3 < 2), tuple(range(0, 24, 3)), tuple(range(0, 24, 4))
 
 
 def table(rows, keys):
@@ -164,6 +166,24 @@ class Figure:
         c = np.array([np.interp(-b, -between(jacket.base, np.full(half, a), np.arange(half))[:, 1], np.arange(half)) for a, b in zip(r, y)])
         return r, c
 
+    def elbow_patch(self, t, s):
+        """How far a place on a sleeve lies outside the patch on its elbow, cm."""
+        k = self.d['gear']['elbow_patch']
+        return octagon(0, k['s'], *k['half'], k['cut'])(np.radians((t - k['t'] + 180) % 360 - 180) * 5.8, s)
+
+    def knee_pad(self, t, z):
+        """How far a place on a trouser leg lies outside the pad on its knee, cm."""
+        k = self.d['gear']['knee_pad']
+        return octagon(0.0, k['z'], *k['half'], k['cut'])(np.radians((t + 180) % 360 - 180) * 8.0, z)
+
+    def thigh_strap(self, t, z):
+        """How far a place on the right trouser leg lies outside the holster's webbing: two straps round the thigh and one down
+        from the belt; and how far they stand off the cloth. At the holster they run out to its back."""
+        round_ = np.min([np.abs(z - at - 0.6 * np.sin(np.radians(t))) for at in self.d['gear']['holster']['strap_z']], axis=0) - self.d['gear']['holster']['strap_width'] / 2
+        down = np.maximum(np.abs(np.radians(t - 78.0)) * 9.2 - 1.3, 81.0 - z)
+        out = step(34, 62, t) * step(166, 134, t) * np.interp(t, [62, 128], [0.55, 1.25])
+        return np.minimum(round_, down), self.d['gear']['holster']['strap_proud'] + out * (round_ < down)
+
     def sleeve(self, jacket, band, side):
         w = self.d['worn']['sleeve']
         q = table(w['stations'], ('s', 'out', 'fore', 'hw', 'hd', 'sq'))
@@ -201,7 +221,7 @@ class Figure:
         fade = step(0.2, 3.0, np.linalg.norm(p - ring, axis=2))
         h = self.relief('sleeve', np.broadcast_to(np.degrees(t)[None], long.shape), long, r, side) * fade
         end = self.d['yoke']['sleeve_end']
-        patch = octagon(0, 30.0, 4.6, 6.6, 2.2)(np.radians((g.u - 180 + 180) % 360 - 180) * 5.8, long)
+        patch = self.elbow_patch(g.u, long)
         h = h + self.d['yoke']['lift'] * step(0.15, -0.15, long - end) * fade + 0.22 * step(0.2, -0.2, patch)
         last = w['stations'][-1]['s']
         g.p = p + g.normals(p) * (h * step(last, last - 1.5, long))[..., None]
@@ -456,15 +476,15 @@ class Figure:
             r = 8.0
             a = np.radians((t + 180) % 360 - 180) * r
             h = np.zeros(a.shape)
-            knee = octagon(0.0, 51.2, 5.1, 6.5, 2.8)(a, z)
+            knee = self.knee_pad(t, z)
             h += 1.0 * step(0.35, -0.45, knee) - 0.18 * np.exp(-((knee + 2.2) / 0.3) ** 2) * (knee < 0)
             if side == 'left':
                 b = np.radians((t - 96 + 180) % 360 - 180) * 9.6
                 box = octagon(0, 68.8, 7.4, 8.2, 1.6)(b, z)
                 h += 1.25 * step(0.4, -0.7, box) + 0.35 * step(0.15, -0.2, octagon(0, 74.4, 7.7, 3.0, 1.2)(b, z))
             else:
-                for zz in (80.5, 71.0):
-                    h += 0.35 * step(0.15, -0.15, np.abs(z - zz - 0.6 * np.sin(np.radians(t))) - 1.5)
+                far, proud = self.thigh_strap(t % 360, z)
+                h += proud * step(0.15, -0.15, far)
             return h
         return lay
 
@@ -480,7 +500,10 @@ class Figure:
         add(self.loft('jacket', w['jacket']['stations'], 420, 380, 'jacket', lay=self.jacket_lay, calm=self.calm), 'torso')
         jacket = self.parts[-1]
         # Its columns stand over the belt's, so that neither looks out between the other's corners.
-        jacket.far = [self.loops(jacket, (147.4, 145.4, 143.2, 138.5, 134.0, 129.0, 122.0, 114.0, 106.5, 102.6, 101.5, 96.4), evenly(16)), self.loops(jacket, (147.4, 144.3, 136.0, 127.0, 116.0, 104.0, 101.5, 96.4), evenly(8))]
+        # Far off the yoke's colour, which says whose side he is on, comes further down than it does near by.
+        jacket.far = [self.loops(jacket, rows, evenly(n)) + self.loops(jacket, worn, evenly(n))[:1] for rows, worn, n in (
+            ((147.4, 145.4, 143.2, 138.5, 134.0, 129.0, 122.0, 114.0, 106.5, 102.6, 101.5, 96.4), (147.4, 145.4, 143.2, 139.5, 136.7, 134.0, 124.0, 114.0, 106.5, 102.6, 101.5, 96.4), 16),
+            ((147.4, 144.3, 136.0, 127.0, 116.0, 104.0, 101.5, 96.4), (147.4, 144.3, 141.0, 138.0, 134.0, 104.0, 101.5, 96.4), 8))]
         for side in ('left', 'right'):
             for name in self.webs:
                 add(self.webbing(jacket, name, side), 'torso', side)
@@ -505,17 +528,21 @@ class Figure:
             boot, sole = foot
             # The toe is blunt at every distance, and boot and sole have their corners at the same places.
             ten, six = (270, 312, 340, 20, 48, 90, 128, 162, 198, 232), (270, 335, 25, 90, 150, 210)
-            boot.far = [self.loops(boot, (30, 22, 14.2, 10.2, 6.6, 3.4), ten), self.loops(boot, (30, 14, 8.5, 3.4), six)]
+            boot.far = [self.loops(boot, (30, 22, 14.2, 9.8, 5.9, 3.2), ten), self.loops(boot, (30, 14, 7.6, 3.2), six)]
             sole.far = [self.loops(sole, (0, 0.12, 0.5, 1), ten, True), self.loops(sole, (0, 0.5, 1), six, True)]
             put(self.trouser(side, boot), 'leg')
             for g in foot:
                 put(g, 'foot')
             band = self.limb('wristband', w['wristband']['stations'], 70, 96, group='sleeve')
-            band.steps = [self.loops(band, *one) for one in (((48.2, 50.4, 52.55, 52.85, -52.55, -49.5), 16), ((48.2, 52.7, -52.7, -50.6), 16), ((49.1, 52.85), 8))] + [None]
+            # The sleeve ends corner on corner with it, from the corner over the sleeve's seam on.
+            corner = lambda step_: tuple(sorted((17 + k) % 24 * 4 for k in WRIST[step_]))
+            band.steps = [(self.loops(band, rows, 1)[0], corner(i)) for i, rows in enumerate(((48.2, 50.4, 52.55, -52.75, -49.5), (48.2, 52.7, -52.7, -50.6), (49.1, 52.85)))] + [None]
             sleeve = self.sleeve(jacket, band, 'left')
-            # Far off the yoke's colour, which says whose side he is on, runs on down to the elbow.
-            far, worn = (2.2, 6.0, 12.0, 20.0, 26.5, 31.5, 47.8, 49.3), (2.2, 5.0, 8.5, 13.0, d['yoke']['sleeve_end'], 31.5, 47.8, 49.3)
-            sleeve.far = [self.loops(sleeve, (2.2, 6.0, 11.0, 17.5, 23.5, 27.5, 31.5, 36.0, 47.8, 49.3), None), self.loops(sleeve, far, None) + self.loops(sleeve, worn, None)[:1]]
+            # And on the sleeve past the elbow, at last to the wrist.
+            end = d['yoke']['sleeve_end']
+            sleeve.far = [self.loops(sleeve, rows, None) + self.loops(sleeve, worn, None)[:1] for rows, worn in (
+                ((2.2, 6.0, 11.0, 17.5, 23.5, 29.5, 36.0, 36.8, 47.8, 49.3), (2.2, 5.0, 8.2, 12.0, 15.4, 18.6, end - 0.7, end + 0.8, 47.8, 49.3)),
+                ((2.2, 6.0, 12.0, 20.0, 29.5, 36.0, 47.8, 49.3), (2.2, 5.0, 8.0, 12.0, 16.0, 18.0, end - 0.7, 49.3)))]
             put(sleeve, 'arm')
             put(band, 'arm')
             glove = self.palm(self.limb('cuff', w['glove_cuff']['stations'], 130, 120, group='glove'))
@@ -737,34 +764,114 @@ class Figure:
             c_, s_ = np.cos(np.radians(-sign * h['adjusters']['turn'])), np.sin(np.radians(-sign * h['adjusters']['turn']))
             add(self.plate('buckle', p, a * c_ + u * s_, u * c_ - a * s_, (2.55, 1.2), 0.5, 0.45, None), 'torso')
         # The coil of line on the left hip.
-        p, a, u, o = self.surface(self.d['worn']['seat']['stations'], 100, 86.8, 0.8)
+        rope = self.d['gear']['coil']
+        p, a, u, o = self.surface(self.d['worn']['seat']['stations'], rope['t'], rope['z'], 0.6)
         turns = np.linspace(0, 2 * np.pi, 90, endpoint=False)
-        for k, (off, rx, rz, dz) in enumerate(((0.0, 3.6, 6.6, 0.0), (0.95, 3.9, 7.0, -0.5), (0.5, 2.6, 5.6, 0.2), (1.75, 3.2, 6.3, -0.35))):
-            c = p + np.outer(np.sign(np.sin(turns)) * np.abs(np.sin(turns)) ** 0.8 * rx, a) + np.outer(np.cos(turns) * rz + dz, [0, 0, 1]) + np.outer(off + 0.25 * np.sin(turns * 2 + k), o)
-            ahead = np.roll(c, -1, 0) - np.roll(c, 1, 0)
-            ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
-            n1 = np.broadcast_to(o, ahead.shape)
-            n2 = np.cross(ahead, n1)
-            q = np.arange(16) * 2 * np.pi / 16
-            ring = c[:, None] + 0.70 * (n1[:, None] * np.cos(q)[None, :, None] + n2[:, None] * np.sin(q)[None, :, None])
-            ring = np.concatenate([ring, ring[:1]])
-            g = Grid('coil', ring, np.degrees(q)[None], np.linspace(0, 40, 91)[:, None], flip=True)
-            if ((g.normals(g.p) * (g.p - np.concatenate([c, c[:1]])[:, None])).sum(-1)).mean() < 0:
-                g.flip = not g.flip
-            g.steps = [(np.round(np.linspace(0, 90, n)).astype(int), sides) if n else None for n, sides in ((15, (0, 5, 11)), (11, (0, 5, 11)), (9 if k == 1 else 0, (0, 5, 11)), (0, ()))]
+        for k, (off, rx, rz) in enumerate(rope['rings']):
+            # The winding draws the turns together; below it they lie side by side.
+            near = np.clip(np.cos(turns), 0, 1) ** 6
+            up = np.cos(turns) * rz
+            drawn = 1 - rope['tie']['draws_in'] * np.exp(-((up - rope['tie']['z'] + rope['z']) / 2.4) ** 2)
+            c = p + np.outer(np.sin(turns) * rx * drawn, a) + np.outer(up, [0, 0, 1]) + np.outer(off * (1 - 0.35 * near) + 0.18 * np.sin(turns * 2 + k), o)
+            g = self.cord(np.concatenate([c, c[:1]]), o, rope['cord_radius'], True)
+            g.steps = [(np.round(np.linspace(0, 90, n)).astype(int), sides) if n else None for n, sides in ((13, (0, 5, 11)), (9, (0, 5, 11)), (9 if k == 2 else 0, (0, 5, 11)), (0, ()))]
             add(g, 'pelvis')
-        g = self.block('tie', p + np.array([0, 0, 6.4]) - o * 0.9, a, [0, 0, 1.0], (1.9, 2.9), 4.1, puff=0.1)
-        g.steps = [g.steps[1], g.steps[2], None, None]
-        add(g, 'pelvis')
-        # Holster on the right thigh: from the floor of its mouth over the rim down to the closed foot.
-        t = np.arange(120) * 2 * np.pi / 120
-        q = np.array(self.d['gear']['holster']['rings_z_x_y_hw_hd'], float)
-        k = np.linspace(0, len(q) - 1, 10 * (len(q) - 1) + 1)
-        s = np.stack([pchip(np.arange(len(q)), q[:, i], k) for i in range(5)], 1)
-        x, y = section(t[None], s[:, 3:4], s[:, 4:5], s[:, 4:5], 4.0, 4.0)
-        g = Grid('holster', np.stack([x + s[:, 1:2], y + s[:, 2:3], np.repeat(s[:, :1], 120, 1)], -1), np.degrees(t)[None], s[:, :1])
-        corners, round_ = tuple(k // 3 for k in (45, 135, 225, 315)), tuple(k // 3 for k in (45, 135, 213, 237, 303, 327))
-        g.steps = [((0, 10, 20, 30, 60, 70, 80), round_), ((0, 20, 30, 65, 80), round_), ((0, 25, 65, 80), corners), ((0, 25, 65, 80), corners)]
+        for aside, off, low in rope['ends']:
+            # Out of the winding, over the turns and down past them; the last bit is whipped, a little thicker, and cut off.
+            s = np.linspace(0, 1, 91)
+            c = p + np.outer(aside * (1 + 0.8 * s) + 0.25 * np.sin(s * 5), a) + np.outer(rope['tie']['z'] - 1.0 - rope['z'] + s * (low - rope['tie']['z'] + 1.0), [0, 0, 1]) + np.outer(off - 1.0 * step(0.5, 1, s), o)
+            thick = rope['cord_radius'] * (0.85 + 0.3 * step(0.86, 0.88, s)) * np.maximum(step(1.0, 0.98, s), 0.02)
+            g = self.cord(c, o, thick[:, None, None], False)
+            g.steps = [((0, 38, 78, 88, 90), (0, 5, 11)), ((0, 45, 88, 90), (0, 5, 11)), None, None]
+            add(g, 'pelvis')
+        for band in (rope['tie'], rope['tie']['strap']):
+            g = self.block('tie', p + np.array([0, 0, band['z'] - rope['z']]) - o * 0.7, a, [0, 0, 1.0], band['half'], band['thick'], puff=0.1)
+            # Without its tie the coil is open at the top, a horseshoe.
+            g.steps = [g.steps[2], g.steps[2], g.steps[2] if band is rope['tie'] else None, None]
+            add(g, 'pelvis')
+        self.build_holster(add)
+        self.build_rifle_clip(add)
+
+    def cord(self, c, out, radius, closed):
+        """A length of line along the points c; out: a way that is nowhere along it."""
+        ahead = np.gradient(c, axis=0)
+        if closed:
+            ahead[0] = ahead[-1] = c[1] - c[-2]
+        ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+        n2 = np.cross(ahead, out)
+        n2 /= np.linalg.norm(n2, axis=1, keepdims=True)
+        n1 = np.cross(n2, ahead)
+        q = np.arange(16) * 2 * np.pi / 16
+        ring = c[:, None] + radius * (n1[:, None] * np.cos(q)[None, :, None] + n2[:, None] * np.sin(q)[None, :, None])
+        g = Grid('coil', ring, np.degrees(q)[None], np.linspace(0, 40, len(c))[:, None], flip=True)
+        if (g.normals(g.p) * (g.p - c[:, None])).sum(-1).mean() < 0:
+            g.flip = not g.flip
+        return g
+
+    def build_rifle_clip(self, add):
+        """What the rifle on the back hangs in, on the harness: a bar behind it with a hook at each end."""
+        k = self.d['gear']['rifle_clip']
+        turned = np.radians(k['muzzle_up_deg'])
+        along, up = np.array([np.cos(turned), 0, np.sin(turned)]), np.array([-np.sin(turned), 0, np.cos(turned)])
+        low, high = k['edges']
+        for at, half, to in (((low + high) / 2, (high - low) / 2 + 2 * k['hook'], k['bar_to_y']), (low - k['hook'], k['hook'], k['hooks_to_y']), (high + k['hook'], k['hook'], k['hooks_to_y'])):
+            middle = np.array([k['grip'][0], k['back_y'], k['grip'][1]]) + along * k['along'] + up * at
+            g = self.block('clip', middle, along, up, (k['wide'], half), k['back_y'] - to, puff=0.0)
+            g.steps = [g.steps[2], g.steps[2], None, None]
+            add(g, 'torso')
+
+    def build_holster(self, add):
+        """The holster on the right thigh, moulded on the pistol in it, and its hood."""
+        k = self.d['gear']['holster']
+        # Round it from the back's outer corner, evenly.
+        fine = np.linspace(0, 2 * np.pi, 4001)
+        x, y = section(fine, 1.9, 5.6, 5.6, 4.5, 4.5)
+        far = np.r_[0, np.cumsum(np.hypot(np.diff(x), np.diff(y)))]
+        t = np.interp((np.arange(120) / 120 + 0.375) % 1 * far[-1], far, fine)
+        side, along = section(t, 1, 1, 1, 4.5, 4.5)
+
+        def ring(z, inset=0.0):
+            """At a height, or at its mouth, which rises to the front."""
+            m = k['mouth']
+            at = m['slide'] if z is None else z
+            front, back = (np.interp(at, *np.array(k[e][::-1]).T) for e in ('front_z_y', 'back_z_y'))
+            y = (front + back) / 2 + along * ((front - back) / 2 - inset)
+            slide = step(*k['thick']['between_y'], y)
+            out = np.where(side < 0, k['thick']['behind'] + (k['thick']['slide'] - k['thick']['behind']) * slide, k['thick']['to_the_leg'])
+            high = m['behind'] + (m['slide'] - m['behind']) * step(*m['between_y'], y) if z is None else np.full(120, float(z))
+            return np.stack([k['x'] + side * (out - inset), y, high], -1)
+
+        rim, inner, foot = ring(None), ring(None, 0.4), ring(64.4)
+        floor = inner - [0, 0, 3.0]
+        shut = lambda r: r.mean(0) + (r - r.mean(0)) * 0.02
+        rows = [shut(floor), floor, inner - [0, 0, 0.12], rim, *(ring(z) for z in (80.0, 74.0, 69.5, 66.6, 65.0)), foot, shut(foot)]
+        at = np.linspace(0, len(rows) - 1, 6 * (len(rows) - 1) + 1)
+        i = np.minimum(at.astype(int), len(rows) - 2)
+        p = np.stack(rows)[i] * (1 - (at - i))[:, None, None] + np.stack(rows)[i + 1] * (at - i)[:, None, None]
+        g = Grid('holster', p, np.degrees(t)[None], np.linspace(0, 1, len(p))[:, None])
+        if (g.normals(g.p)[30] * (g.p[30] - g.p[30].mean(0))).sum(-1).mean() < 0:
+            g.flip = True
+        outer, level = side < -0.9, rim[:, 1]
+        nearest = lambda y: int(np.argmin(np.where(outer, np.abs(level - y), 99)))
+        corner = lambda s, a: int(np.argmin(np.hypot(side - s, along - a)))
+        four = [corner(1, -1), corner(1, 1), corner(-0.94, 0.97), corner(-0.94, -0.97)]
+        eight = tuple(sorted(four + [nearest(k['thick']['between_y'][0]), nearest(k['thick']['between_y'][1])]))
+        four = tuple(sorted(four))
+        g.steps = [((6, 12, 18, 24, 36, 42, 48, 54), eight), ((6, 18, 24, 42, 54), eight), ((12, 18, 42, 54), four), ((12, 18, 42, 54), four)]
+        add(g, 'leg', 'right')
+        h = k['hood']
+        path = np.array(h['path_x_z'], float)
+        path = np.stack([np.interp(np.arange(6 * len(path) - 5) / 6, np.arange(len(path)), path[:, i]) for i in (0, 1)], 1)
+        way = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+        ahead = np.gradient(path, way, axis=0)
+        ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
+        out, a = np.stack([-ahead[:, 1], ahead[:, 0]], 1), np.arange(24) * 2 * np.pi / 24
+        x, y = section(a, h['thick'] / 2, h['width'] / 2, h['width'] / 2, 8, 8)
+        ring_ = lambda i: np.stack([path[i, 0] + out[i, 0] * x, h['y'] + y, path[i, 1] + out[i, 1] * x], -1)
+        g = Grid('hood', np.stack([ring_(i) for i in range(len(path))]), np.degrees(a)[None], way[:, None])
+        if (g.normals(g.p) * (g.p - g.p.mean(1, keepdims=True))).sum(-1).mean() < 0:
+            g.flip = True
+        g.steps = [(tuple(range(0, len(path), 6)), (3, 9, 15, 21)), ((0, 12, 24, 36), (3, 9, 15, 21)), None, None]
         add(g, 'leg', 'right')
 
     def loops(self, g, rows, sides, share=False):
@@ -802,8 +909,8 @@ class Figure:
             toward /= np.linalg.norm(toward)
             across = np.cross(along, toward)
             joints = np.r_[0, np.cumsum(f['bones'])]
-            total, blunt = joints[-1], 0.55
-            # The tip is blunt: nearly full to its end, then round within half a centimetre.
+            total, blunt = joints[-1], 0.8
+            # The tip is nearly full to its end, then round within less than a centimetre.
             s = np.r_[np.linspace(-1.1, total - blunt, 150), total - blunt + blunt * np.sin(np.linspace(0, 1, 12)[1:] * np.pi / 2)]
             angle = np.zeros(len(s))
             for j, deg in enumerate(bend):
@@ -818,7 +925,7 @@ class Figure:
             # Leather creases where a finger bends, three lines over the knuckle and one inside, and the tip is flat over its pad.
             dent = np.zeros((len(s), 48))
             for j in joints[1:3]:
-                for at, deep, over in ((-0.34, 0.045, -1), (0.0, 0.06, -1), (0.34, 0.045, -1), (0.0, 0.07, 1)):
+                for at, deep, over in ((-0.36, 0.06, -1), (0.0, 0.085, -1), (0.36, 0.06, -1), (0.0, 0.10, 1)):
                     dent += deep * np.exp(-((s[:, None] - j - at) / 0.10) ** 2) * step(-0.1, 0.6, over * np.cos(t))[None]
             thick = 0.96 - 0.15 * step(total - 2.0, total - 0.7, s)[:, None]
             ring = c[:, None] + (r[:, None] - dent)[..., None] * (up[:, None] * (np.cos(t)[None] * thick)[..., None] + across * np.sin(t)[None, :, None])
@@ -830,7 +937,7 @@ class Figure:
             g.look[-2:] = way[-1]
             row = lambda *at: tuple(int(np.argmin(np.abs(s - k))) for k in at) + (len(s) - 1,)
             _, j1, j2, _ = joints
-            g.steps = [(row(-1.1, j1 - 0.5, j1 + 0.5, j2 - 0.45, j2 + 0.45, total - 0.50, total - 0.12), tuple(range(0, 48, 6))),
+            g.steps = [(row(-1.1, j1 - 0.5, j1 + 0.5, j2 - 0.45, j2 + 0.45, total - 0.66, total - 0.20), tuple(range(0, 48, 6))),
                        (row(-1.1, j1 - 0.45, j1 + 0.45, j2, total - 0.25), tuple(range(0, 48, 8))),
                        (row(-1.1, j1, total - 0.25), (0, 12, 24, 36)), (row(-1.1, total - 0.3), (0, 16, 32))]
             g.fan = True
@@ -874,6 +981,15 @@ class Figure:
             self.sculpt(g)
         return g
 
+    def eye_opening(self, ax, z):
+        """Where a place lies in the opening of the eye: across it (-1 at the nose to 1), up from its middle line, and how
+        high the upper lid's edge stands and the lower one's there."""
+        e = self.d['head']['eye']
+        u = (ax - e['at'][0]) / e['half_width']
+        v = z - e['at'][1] - e['corner_lift'] * u
+        lid = np.clip(1 - np.abs(u) ** 2.2, 0, 1)
+        return u, v, e['open_above'] * lid ** 0.62 * (1 - 0.10 * u), -e['open_below'] * lid ** 0.75 * (1 + 0.12 * u)
+
     def sculpt(self, g):
         h = self.d['head']
         x, y, z = np.moveaxis(g.p, -1, 0)
@@ -888,7 +1004,11 @@ class Figure:
         n = h['nose']
         along = pchip(np.array(n['z'][::-1]), np.array(n['push'][::-1]), z) * (z < n['z'][0]) * (z > n['z'][-1])
         width = pchip(np.array(n['z'][::-1]), np.array(n['half_width'][::-1]), z)
-        push += along * np.exp(-(np.abs(x) / width) ** 2.3)
+        push += along * np.exp(-(np.abs(x) / width) ** 2.1)
+        # The lids lie over the ball and have an edge: the upper one shades the eye, the lower one catches light.
+        u, v, top, low = self.eye_opening(np.abs(x), z)
+        within = np.minimum(top - v, v - low)
+        push += np.where(np.abs(u) < 1.15, 0.13 * step(0.10, -0.02, within) * np.exp(-(np.maximum(-within, 0) / 0.42) ** 2), 0) * step(1.15, 0.8, np.abs(u))
         side = np.zeros(x.shape)
         for k in h['side_strokes']:
             c, s = np.cos(np.radians(k['lean'])), np.sin(np.radians(k['lean']))
@@ -933,8 +1053,8 @@ class Figure:
             back = c + (fwd * a[-1][..., None] + up * b[-1][..., None]) * q + outw * (0.0 - 1.2 * (1 - q)) + (fwd * 0.35 - outw * 0.75) * lobe[-1]
             pts = np.concatenate([top, back])
             g = Grid('ear', pts, np.degrees(t), np.r_[r[:, 0], 1 + np.linspace(0, 1, 7)][:, None], group='ear')
-            twelve, eight = tuple(range(0, 72, 6)), tuple(range(0, 72, 9))
-            g.steps = [((0, 9, 16, 21, 24, 32), twelve), ((0, 14, 21, 25, 32), eight), ((0, 22, 32), eight[::2]), None]
+            round_, eight = tuple(range(0, 72, 4)), tuple(range(0, 72, 9))
+            g.steps = [((0, 12, 20, 24, 32), round_), ((0, 14, 21, 25, 32), eight), ((0, 22, 32), eight[::2]), None]
             if (g.normals(g.p)[12] @ outw).mean() < 0:
                 g.flip = True
             if sign < 0:
@@ -950,14 +1070,42 @@ class Figure:
         x, y, z = np.moveaxis(p, -1, 0)
         round_ = np.arctan2(x, np.maximum(z - 160.0, 0.6))
         # Behind, a strand comes down where it came over the top or round the side; it does not run to one point at the nape.
-        down = np.arctan2(x, 13.0 * np.sqrt(np.clip(1 - (x / 7.6) ** 2, 0.002, 1)))
+        down = np.sign(x) * pchip(*np.array(self.d['hair']['comes_down']).T, np.minimum(np.abs(x), 7.6)).reshape(np.shape(x))
         behind = step(-2.0, -7.5, y)
-        return (round_ * (1 - behind) + down * behind) * 8.2 + 0.24 * np.maximum(y, -5.0) + 0.7 * np.sin(y * 0.42 + x * 0.25), y - 0.5 * z
+        # On top they drift to the right; down the sides both ways fall a little towards the back.
+        # The change is slow, or the strands of the right side would run in rings like the grain of wood.
+        drift = np.interp(x, [-7.5, 1.0, 7.0], [-0.16, 0.24, 0.16])
+        back = np.where(y > -2, y, -2 - 3.5 * (1 - np.exp(np.minimum(y + 2, 0) / 3.5)))
+        return (round_ * (1 - behind) + down * behind) * 8.2 + drift * back, y - 0.5 * z
 
-    def strands(self, p, width, seed, octaves=2):
-        """Hair by hair, 0 to 1: long streaks in the comb's direction, `width` cm across."""
+    def strands(self, p, width, seed, octaves=2, long_=8.0):
+        """Hair by hair, 0 to 1: streaks in the comb's direction, `width` cm across and about `long_` long."""
         across, along = self.comb(p)
-        return noise(np.stack([across, along * 0.11, 0 * along], -1), (width, 0.9, 0.8), seed, octaves)
+        return noise(np.stack([across, along * 0.9 / long_, 0 * along], -1), (width, 0.9, 0.8), seed, octaves)
+
+    def locks(self, p):
+        """The locks of the long hair: how high a place stands on its lock (0 between them to 1) and a number of its lock's own."""
+        x, y, z = np.moveaxis(p, -1, 0)
+        k = self.d['hair']['locks_over']
+        across = self.comb(p)[0] + 0.55 * (noise(p, 4.5, 23, 1) - 0.5)
+        # The way back over the skull, in cm.
+        along = 9.6 * np.arctan2(-(y + 0.5), z - 163.0 + 0.35 * np.abs(x))
+        own = lambda i, seed: np.modf(np.abs(np.sin(i * 12.9898 + seed * 78.233)) * 43758.5453)[0]
+        high, number = np.zeros(x.shape), np.zeros(x.shape)
+        for seed, (wide, long_) in enumerate(zip(k['wide'], k['long'])):
+            a = across / wide + 0.37 * seed
+            i = np.floor(a)
+            s = along / long_ + own(i, seed)
+            j = np.floor(s)
+            f = s - j
+            # Broad at its root and pointed at its tip, where it lies highest.
+            half = 0.52 * (1 - 0.86 * f ** 2.4)
+            lock = np.sqrt(np.clip(1 - ((a - i - 0.5) / half) ** 2, 0, 1)) * (0.42 + 0.58 * step(0, 0.6, f)) - 0.12 * seed
+            number = np.where(lock > high, own(i * 7 + j, seed + 3), number)
+            high = np.maximum(high, lock)
+        # Down the sides the hair is short and lies flat: high locks there looked like the grain of wood.
+        flat = 0.72 * step(2.8, 6.2, np.abs(x)) + 0.35 * step(-3.0, -7.5, y) * step(6.2, 2.8, np.abs(x))
+        return high + (0.62 - high) * flat, 0.5 + (number - 0.5) * (1 - flat)
 
     def hair_edge(self, away, p=None):
         """How high the long hair begins, by the angle from the front; with the places p given, broken into locks behind."""
@@ -972,7 +1120,9 @@ class Figure:
         p, n = base.p[keep], base.normals(base.p)[keep]
         t = np.broadcast_to(base.u, base.p.shape[:2])[keep]
         x, y, z = np.moveaxis(p, -1, 0)
-        big, strand = self.strands(p, 1.7, 5) - 0.5, self.strands(p, 0.62, 2) - 0.5
+        big = (self.strands(p, 3.0, 5) - 0.5) * (1 - 0.7 * step(2.8, 6.2, np.abs(x)))
+        strand = self.strands(p, 0.45, 2) - 0.5
+        high, _ = self.locks(p)
         a = np.abs((t + 180) % 360 - 180)
         full = pchip(np.array(k['thick']['y'][::-1], float), np.array(k['thick']['by'][::-1], float), y)
         full = full * (1 - k['thinner_at_the_sides'] * step(2.5, 7.0, np.abs(x)))
@@ -983,15 +1133,17 @@ class Figure:
         thick = full * (up * (2 - up) * 0.25 + up * up * (3 - 2 * up) * 0.75)
         part = k['parting_x']
         parting = np.exp(-((x - part - 0.10 * (y - 4)) / 0.32) ** 2) * step(-1.0, 2.5, y)
-        lift = thick * (1 + 0.62 * big + 0.38 * strand - 0.42 * parting) * (1 - 0.30 * step(part - 0.4, part + 0.8, x))
+        lift = thick * (1 + 0.45 * big + 0.06 * strand - 0.42 * parting) * (1 - 0.30 * step(part - 0.4, part + 0.8, x))
+        lift = lift + k['locks_over']['stand'] * (high - 0.55) * step(0.10, 0.55, rise)
         lift = np.where(rise > 0, np.maximum(lift, 0.02), -1.0 * step(0, -0.15, rise))
         points = p + n * lift[..., None]
         # The crown is one point, not a small hole.
         points[0] = points[0].mean(0)
         g = Grid('hair', points, t, z)
         g.ground = p + n * np.maximum(lift, 0)[..., None]
-        # At its edge it is lit as the skin it grows out of.
-        own = step(0.0, 0.3, rise)[..., None]
+        # At its edge it is lit as the skin it grows out of, and all of it half as the head under it: strands scatter light,
+        # locks lit as solid things look like clay.
+        own = 0.55 * step(0.0, 0.3, rise)[..., None]
         g.look = n * (1 - own) + g.normals(g.p) * own
         g.look /= np.linalg.norm(g.look, axis=-1, keepdims=True)
         add(g, 'head')
@@ -1022,7 +1174,7 @@ class Figure:
         smooth = np.vander(s[:, 0], 4) @ np.linalg.pinv(np.vander(s[:, 0], 4))
         out, ahead = (unit(smooth @ np.array(v)) for v in zip(*(way(p) for p in on)))
         side = np.cross(out, ahead)[:, None]
-        middle = smooth @ on + out * (k['off'] * step(0.25, 0.85, s) - 0.6 * (1 - s) ** 1.5)
+        middle = smooth @ on + out * (k['off'] * step(0.2, 0.75, s) * (1 - 0.3 * step(0.7, 1, s)) - 0.6 * (1 - s) ** 1.5)
         half = np.maximum(1 - np.clip((s - 0.3) / 0.7, 0, 1) ** 1.5, 0.01) * k['wide'] / 2
         ring = middle[:, None] + (side * np.sin(t)[:, None]) * half[..., None] + (out[:, None] * np.cos(t)[:, None]) * half[..., None] * 0.30
         g = Grid('tuft', ring, np.degrees(t)[None], s)
@@ -1107,7 +1259,8 @@ class Figure:
 
     def own_sleeve(self, far):
         """How much of a sleeve's place, this far from the armhole, goes its own way: on the seam it goes exactly with the jacket,
-        or the armpit tears open as soon as the arm is lifted."""
+        or the armpit tears open as soon as the arm is lifted. The rest of it goes with the place on the seam it hangs from:
+        by its own height the cloth just below the seam went with the arm less than the seam, and folded back over it."""
         return step(0, self.d['skin']['shoulder']['sleeve_own_by'], far)
 
     def hip(self, p, side):
@@ -1180,8 +1333,9 @@ class Figure:
         if g.name == 'sleeve':
             arm, bone = (w[..., None] for w in self.shoulder(p, side))
             out = out * arm + go('clavicle_' + side) * bone + self.mix(p, trunk, z) * (1 - arm - bone)
-            arm, bone = (w[..., None] for w in self.shoulder(p, side, True))
-            sewn = go('upper0_' + side) * arm + go('clavicle_' + side) * bone + self.mix(p, trunk, z) * (1 - arm - bone)
+            seam = np.broadcast_to(p[:1], p.shape)
+            arm, bone = (w[..., None] for w in self.shoulder(seam, side, True))
+            sewn = go('upper0_' + side) * arm + go('clavicle_' + side) * bone + self.mix(p, trunk, seam[..., 2]) * (1 - arm - bone)
             own = self.own_sleeve(g.v - g.v[:1])[..., None]
             out = out * own + sewn * (1 - own)
         return out

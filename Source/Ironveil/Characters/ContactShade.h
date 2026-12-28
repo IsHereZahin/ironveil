@@ -34,6 +34,8 @@ public:
 private:
 	/** The floor under the body as its movement knows it; false in the air. */
 	bool FindFloor(FVector& OutPoint, FVector& OutNormal) const;
+	/** In the transport, up its ramp or on a seat. */
+	bool IsAboard() const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> Body;

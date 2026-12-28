@@ -8,6 +8,7 @@
 #include "Drop/IronveilDropPhysics.h"
 #include "Drop/IronveilDropTuning.h"
 #include "Drop/IronveilFlight.h"
+#include "Drop/IronveilWayAboard.h"
 #include "Engine/World.h"
 #include "GameModes/IronveilGameState.h"
 #include "World/IronveilMapInfo.h"
@@ -27,6 +28,13 @@ namespace
 	/** The door is a ramp at the back: the body starts this far behind the plane's middle and under it, clear of its tail. */
 	constexpr float DoorBehindPlane = 1700.f;
 	constexpr float DoorBelowPlane = 400.f;
+	/**
+	 * Leaving by one side of the ramp (LeaveBySide): this far off its middle, a shoulder's breadth inside its edge, and at
+	 * this speed (cm/s) farther out, which the air takes up within a second: they stay behind the ramp till they have fallen
+	 * clear of it.
+	 */
+	constexpr double RampSideAt = 70.0;
+	constexpr double RampSideStep = 100.0;
 	/** Sent aboard, a body that stood somewhere else here than on the server comes on to its way as it runs; farther off, it is put there. */
 	constexpr double JoinWayWithin = 400.0;
 	/** Up or down it does so at once. */
@@ -54,7 +62,7 @@ namespace
 		IronveilDropPhysics::FBorder Border;
 		if (Info)
 		{
-			Border.Land = FBox2D(Info->WorldMin, Info->WorldMin + FVector2D(Info->WorldSize));
+			Border.Land = Info->GetPlayBox();
 		}
 		return Border;
 	}
@@ -101,14 +109,14 @@ void UIronveilCharacterMovementComponent::PhysBoarding()
 		return;
 	}
 	const double Seconds = State->GetDepartureSeconds();
-	if (Seconds >= IronveilDeparture::Ends && Owner->IsLocallyControlled() && FindFlight(GetWorld()))
+	if (Seconds >= IronveilDropClock::Ends && Owner->IsLocallyControlled() && FindFlight(GetWorld()))
 	{
 		// Over the land now, by the same clock as the picture: the server's word would be a moment late.
 		BoardPlane();
 		PhysAboard(0.f);
 		return;
 	}
-	BoardingPose = IronveilDeparture::BoarderAt(Owner->GetBoarder(), FMath::Min(Seconds, IronveilDeparture::Ends));
+	BoardingPose = FIronveilWayAboard(State->GetDeparture(), Owner->GetBoarder()).At(FMath::Min(Seconds, IronveilDropClock::Ends));
 	Velocity = BoardingPose.Velocity;
 	// The capsule's own size: with its collision off, as here, the actor's simple collision height is 0.
 	const FVector Stands = BoardingPose.Feet + FVector(0.f, 0.f, Owner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
@@ -214,8 +222,10 @@ bool UIronveilCharacterMovementComponent::LeavePlane(bool bReplayingMoves, float
 		JumpTime = FMath::Clamp(JumpTime, Flight->StartTime + Flight->DoorOpens, Flight->StartTime + Flight->DoorCloses);
 		Drop.LeftAt = Flight->GetLocation(JumpTime) - Flight->GetVelocity().GetSafeNormal2D() * DoorBehindPlane - FVector(0.f, 0.f, DoorBelowPlane);
 	}
-	UpdatedComponent->SetWorldLocation(Drop.LeftAt, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
-	Velocity = Flight->GetVelocity();
+	// Never a player's own jump: it goes where and when they made it.
+	const FVector Aside = CharacterOwner->IsPlayerControlled() ? FVector::ZeroVector : FVector::CrossProduct(FVector::UpVector, Flight->GetDirection()) * RampSide;
+	UpdatedComponent->SetWorldLocation(Drop.LeftAt + Aside * RampSideAt, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+	Velocity = Flight->GetVelocity() + Aside * RampSideStep;
 	Drop.bHeld = true;
 	Drop.bSpent = true;
 	SetMovementMode(MOVE_Custom, CustomMoveFreeFall);
@@ -223,6 +233,12 @@ bool UIronveilCharacterMovementComponent::LeavePlane(bool bReplayingMoves, float
 	// of the jump. It has done its work and ends with this move (AIronveilCharacter::ClearJumpInput).
 	CharacterOwner->bPressedJump = true;
 	return true;
+}
+
+double UIronveilCharacterMovementComponent::GetSecondsOut(double ServerTime) const
+{
+	const FIronveilFlight* Flight = Drop.LeftAt.IsZero() ? nullptr : FindFlight(GetWorld());
+	return Flight ? ServerTime - Flight->GetTimeNear(Drop.LeftAt + Flight->GetDirection() * DoorBehindPlane) : TNumericLimits<double>::Max();
 }
 
 bool UIronveilCharacterMovementComponent::IsJumpHeldInDrop() const

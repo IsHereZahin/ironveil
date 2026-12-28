@@ -246,11 +246,13 @@ def sky(points, normals, tris, count=40, size=230, ground=True, caster=None):
     lit, total = np.zeros(len(points)), np.zeros(len(points))
     for d in spread(count):
         f = normals @ d
-        weight = 1.0 if d[2] > 0 else 0.55
+        # The engine's sky light is already darker from below: told a second time here, every upright surface was a third too
+        # dark in the shade.
+        weight = 1.0 if d[2] > 0 else 0.75
         use = np.nonzero(f > 0.03)[0]
         total[use] += f[use]
         if ground and d[2] < -0.15:
-            weight = 0.35
+            weight = 0.6
         side, up, _ = basis(d, (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0))
         flat = np.stack([caster @ side, caster @ up], 1)
         low = flat.min(0)

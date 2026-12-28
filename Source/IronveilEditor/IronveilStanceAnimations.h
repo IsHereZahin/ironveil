@@ -33,21 +33,28 @@ namespace IronveilStanceAnimations
 	/** One hold style off its feet. */
 	struct FClips
 	{
-		/** Lying face down: still (breathing), and crawling (one cycle, for every direction). */
+		/** Lying face down behind the weapon: still (breathing), and crawling every way at the prone speed (one cycle, UIronveilAnimInstance::CrawlCycleSeconds). Free hands lie and crawl on the forearms. */
 		UAnimSequence* ProneIdle = nullptr;
-		UAnimSequence* ProneCrawl = nullptr;
+		TArray<FMoveClip> ProneCrawl;
+		/** The same on the forearms with the weapon low in the right hand, nobody to shoot at. None with free hands, whose own clips are that already. */
+		UAnimSequence* LowIdle = nullptr;
+		TArray<FMoveClip> LowCrawl;
 		/** From the feet to lying down and back, over the right knee and the left hand (UIronveilAnimInstance::LieDownSeconds, GetUpSeconds). */
 		UAnimSequence* LieDown = nullptr;
 		UAnimSequence* GetUp = nullptr;
 		/** Over a wall on the left hand, both legs passing to the right (UIronveilAnimInstance::VaultTime). */
 		UAnimSequence* Vault = nullptr;
 
-		bool IsWhole() const { return ProneIdle && ProneCrawl && LieDown && GetUp && Vault; }
+		bool IsWhole() const
+		{
+			auto Lacks = [](const TArray<FMoveClip>& Ways) { return Ways.ContainsByPredicate([](const FMoveClip& Way) { return !Way.Clip; }); };
+			return ProneIdle && !ProneCrawl.IsEmpty() && !Lacks(ProneCrawl) && (LowIdle != nullptr) == !LowCrawl.IsEmpty() && !Lacks(LowCrawl) && LieDown && GetUp && Vault;
+		}
 	};
 
 	/**
-	 * A_<Style>_Prone_Idle, _Prone_Crawl, _LieDown, _GetUp and _Vault. Hold is the style's standing pose: with a weapon, the
-	 * hands hold it as it does (lying down, level at the eye); with free hands the forearms rest on the ground.
+	 * A_<Style>_Prone_Idle, _Prone_<way>, _LieDown, _GetUp and _Vault, and with a weapon _Crawl_Idle and _Crawl_<way>. Hold
+	 * is the style's standing pose: the hands hold a weapon as it does (lying down, level at the eye; crawling low, the right one).
 	 */
 	FClips Build(USkeleton* Skeleton, const FString& StyleName, const UAnimSequence& Hold, IronveilRunAnimations::ECarry Carry);
 }

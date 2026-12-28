@@ -53,6 +53,8 @@ namespace IronveilCharacterDetail
 		{ TEXT("Pack.body"), TEXT("SKM_Rigger_Pack"), { TEXT("Pack") }, { 1.f, 0.08f } },
 		{ TEXT("PackOpen.body"), TEXT("SKM_Rigger_PackOpen"), { TEXT("Pack") }, { 1.f, 0.08f } },
 	};
+	/** The switch in M_Rigger that only the head's instance turns on: the player's own face, eyes and haircut (FOwnLook). */
+	const FName OwnFace = TEXT("Own Face");
 	constexpr int32 FileVersion = 1;
 	/** As many levels of detail as the engine takes. */
 	constexpr int32 MostSteps = 8;
@@ -132,11 +134,11 @@ namespace IronveilCharacterDetail
 			{
 				return false;
 			}
-			TArray<ANSICHAR> Name;
-			Name.SetNumZeroed(Length + 1);
-			File.Serialize(Name.GetData(), Length);
+			TArray<ANSICHAR> Letters;
+			Letters.SetNumZeroed(Length + 1);
+			File.Serialize(Letters.GetData(), Length);
 			FBone& Bone = Out.Bones.AddDefaulted_GetRef();
-			Bone.Name = FName(ANSI_TO_TCHAR(Name.GetData()));
+			Bone.Name = FName(ANSI_TO_TCHAR(Letters.GetData()));
 			double Numbers[7] = {};
 			File << Bone.Parent;
 			File.Serialize(Numbers, sizeof(Numbers));
@@ -192,6 +194,9 @@ namespace IronveilCharacterDetail
 		Texture->SRGB = bColor;
 		Texture->CompressionSettings = bNormal ? TC_Normalmap : TC_Default;
 		Texture->LODGroup = bNormal ? TEXTUREGROUP_CharacterNormalMap : TEXTUREGROUP_Character;
+		// Always whole in memory: every player on the map wears the same six, so it costs a few megabytes once. Streamed, they
+		// follow a jump of the camera (the scope, a kill, the lobby) some frames late, eyes and seams a blur till then.
+		Texture->NeverStream = true;
 		Texture->PostEditChange();
 		return IronveilEditorAssets::SaveAsset(Texture) ? Texture : nullptr;
 	}
@@ -199,7 +204,9 @@ namespace IronveilCharacterDetail
 	/**
 	 * M_Rigger: the painted sheets. The mask's blue says what is dyed: the yoke, the collar and the boots' tabs in the team's
 	 * colour, on the head's sheet the hair in the player's own. Where its alpha is empty lies what else is the player's own
-	 * (FOwnLook): the trousers, or the skin.
+	 * (FOwnLook): the trousers, or the skin. The head's vertices are pushed to the shape of the player's face and haircut as
+	 * well: that costs a few sums a vertex and no memory, where morphs or more heads would. Nothing on the head is steel, so
+	 * the mask's green, which says that on the body, says there where the iris is.
 	 */
 	UMaterial* MakeMaterial(UTexture2D* Color, UTexture2D* Normal, UTexture2D* Mask)
 	{
@@ -215,17 +222,43 @@ namespace IronveilCharacterDetail
 		const FPin UV = Graph.TexCoord(0);
 		const FPin Painted = Graph.TextureParameter(TEXT("Color"), Color, UV);
 		const FPin Sheet = Graph.TextureParameter(TEXT("Mask"), Mask, UV);
+		const FPin EyesAndCut = Graph.ColorParameter(FOwnLook::EyesAndCut, FLinearColor(1.f, 1.f, 1.f, 0.f));
+		const FPin Iris = Graph.StaticSwitch(OwnFace, Graph.Lerp(Graph.Color(FLinearColor::White), EyesAndCut, FPin{ Sheet.Expression, 2 }), Graph.Color(FLinearColor::White));
 		// The dyed cloth is painted grey about 0.8; the strength (1.25) brings the team's colour back to its own.
-		Graph.Output(Graph.Custom(*FString::Printf(TEXT("return Paint * (1.0 - Share + Dye * %.2f * Share) * lerp(Own, 1.0, Plain);"), FOwnLook::DyeStrength),
+		Graph.Output(Graph.Custom(*FString::Printf(TEXT("return Paint * (1.0 - Share + Dye * %.2f * Share) * lerp(Own, 1.0, Plain) * Iris;"), FOwnLook::DyeStrength),
 			{ { TEXT("Paint"), Graph.Mask(Painted, true, true, true) }, { TEXT("Share"), FPin{ Sheet.Expression, 3 } },
 				{ TEXT("Dye"), Graph.ColorParameter(UniformPaint::Tint, UniformPaint::Neutral) },
-				{ TEXT("Plain"), FPin{ Sheet.Expression, 4 } }, { TEXT("Own"), Graph.ColorParameter(FOwnLook::Tint, FLinearColor::White) } }, 3), MP_BaseColor);
+				{ TEXT("Plain"), FPin{ Sheet.Expression, 4 } }, { TEXT("Own"), Graph.ColorParameter(FOwnLook::Tint, FLinearColor::White) },
+				{ TEXT("Iris"), Iris } }, 3), MP_BaseColor);
 		Graph.Output(FPin{ Sheet.Expression, 1 }, MP_Roughness);
-		Graph.Output(FPin{ Sheet.Expression, 2 }, MP_Metallic);
+		Graph.Output(Graph.StaticSwitch(OwnFace, Graph.Scalar(0.f), FPin{ Sheet.Expression, 2 }), MP_Metallic);
 		Graph.Output(FPin{ Painted.Expression, 4 }, MP_AmbientOcclusion);
-		// Cloth and skin shine less than the default, or the dark parts turn sky blue in the shade.
-		Graph.Output(Graph.Scalar(0.4f), MP_Specular);
+		// Cloth, skin and hair shine less than half as much as the default: at 0.4 the sky still lay on them as a grey blue
+		// film, on the dark parts and in the shade most of all, and took the colour out of the yoke. Hair is the darkest of all
+		// and turned navy by it: it has a third of that.
+		const FPin HairShare{ Sheet.Expression, 3 };
+		Graph.Output(Graph.StaticSwitch(OwnFace, Graph.Lerp(Graph.Scalar(0.22f), Graph.Scalar(0.08f), HairShare), Graph.Scalar(0.22f)), MP_Specular);
 		Graph.Output(Graph.TextureParameter(TEXT("Normal"), Normal, UV, /*bNormalMap*/ true), MP_Normal);
+		// Where jaw, nose, brow and cheeks lie, in cm (head in Tools/CharacterStations.json; z up from the ground, y ahead); the
+		// chin goes with the jaw. The eyes, the ears and the hair's edge stay where they are.
+		const FPin Pushed = Graph.Custom(TEXT(
+			"float Side = abs(Rest.x);"
+			"float4 Up = (Rest.z - float4(153.8, 159.2, 164.7, 158.2)) / float4(2.8, 1.5, 1.0, 1.7);"
+			"float3 Out = (Side - float3(0.0, 2.2, 4.9)) / float3(1.7, 2.6, 1.7);"
+			"float4 Ahead = smoothstep(float4(-3.0, 7.6, 5.0, 2.0), float4(0.0, 9.2, 7.0, 5.0), Rest.yyyy);"
+			"float4 Where = exp(-Up * Up) * float4(smoothstep(3.0, 5.4, Side), exp(-Out * Out)) * Ahead;"
+			"float2 Chin = float2(Rest.z - 152.4, Side) / float2(1.5, 2.6);"
+			"Where.x += 0.6 * exp(-dot(Chin, Chin)) * smoothstep(4.0, 7.0, Rest.y);"
+			// The haircut: the hair lies left of the sheet's edge (HAIR_ASIDE in Tools/BuildCharacter.py). Short, all of it comes
+			// down; full, the top rises. Both draw the front back from the forehead.
+			"float High = smoothstep(167.0, 172.0, Rest.z);"
+			"float Front = smoothstep(5.0, 8.5, Rest.y) * smoothstep(174.0, 170.0, Rest.z);"
+			"float Hair = Cut > 0.0 ? lerp(-0.2, 0.9, High) : lerp(-0.5, -1.4, High);"
+			"return Normal * (dot(Where, Shape) + (UV.x < 0.0 ? abs(Cut) * (Hair - 1.3 * Front) : 0.0));"),
+			{ { TEXT("Rest"), Graph.MeshPosition() }, { TEXT("Normal"), Graph.VertexNormal() }, { TEXT("UV"), UV },
+				{ TEXT("Shape"), FPin{ Graph.ColorParameter(FOwnLook::FaceShape, FLinearColor::Transparent).Expression, 5 } },
+				{ TEXT("Cut"), FPin{ EyesAndCut.Expression, 4 } } }, 3);
+		Graph.Output(Graph.StaticSwitch(OwnFace, Pushed, Graph.Color(FLinearColor::Black)), MP_WorldPositionOffset);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 
@@ -246,6 +279,7 @@ namespace IronveilCharacterDetail
 		{
 			// The hair as painted, where nobody gives it a colour of its own.
 			Look->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(UniformPaint::Tint), FLinearColor::White / FOwnLook::DyeStrength);
+			Look->SetStaticSwitchParameterValueEditorOnly(FMaterialParameterInfo(OwnFace), true);
 		}
 		Look->PostEditChange();
 		return IronveilEditorAssets::SaveAsset(Look) ? Look : nullptr;

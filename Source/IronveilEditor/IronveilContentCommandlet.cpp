@@ -16,9 +16,7 @@
 #include "AnimGraphNode_UseCachedPose.h"
 #include "BoneControllers/AnimNode_ModifyBone.h"
 #include "BoneControllers/AnimNode_TwoBoneIK.h"
-#include "Animation/AimOffsetBlendSpace.h"
 #include "Animation/AnimBlueprint.h"
-#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Skeleton.h"
@@ -27,12 +25,18 @@
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "Factories/AnimBlueprintFactory.h"
-#include "Factories/AnimMontageFactory.h"
 #include "HAL/FileManager.h"
+#include "IronveilAimAnimations.h"
+#include "IronveilHitPlacesContent.h"
+#include "IronveilDeathAnimations.h"
 #include "IronveilDropSoundsContent.h"
 #include "IronveilEditorAssets.h"
+#include "IronveilFallAnimations.h"
+#include "IronveilFireAnimations.h"
+#include "IronveilLobbyAnimations.h"
 #include "IronveilPoseCraft.h"
 #include "IronveilProceduralAnimations.h"
+#include "IronveilReloadAnimations.h"
 #include "IronveilStanceAnimations.h"
 #include "IronveilRunAnimations.h"
 #include "IronveilWeaponEffectsContent.h"
@@ -51,18 +55,16 @@ namespace
 	const FString OutputRoot = TEXT("/Game/Characters/Animations");
 	const TCHAR* SkeletonPath = TEXT("/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin");
 
-	/** The crawl clips play at their natural rate at the prone speed (UIronveilCharacterMovementComponent::ProneSpeed). */
-	constexpr float ProneSampleSpeed = 100.f;
 	/** Into and out of the clips that lie down and get up: they begin and end in the poses either side of them. */
 	constexpr float StanceBlendTime = 0.07f;
-	/** Into the stop: the raised foot is down by then. Off the ground and back on it: quick, since each has its own first pose. */
-	constexpr float SettleBlendTime = 0.06f;
-	/** Between running, standing and turning to the view. */
-	constexpr float LegsBlendTime = 0.07f;
-	/** The weapon goes down at ease, and up to fight at once. */
-	constexpr float LowerWeaponTime = 0.18f;
+	/** The weapon comes up to fight at once; how it goes down is the anim instance's (UIronveilAnimInstance::WeaponDownEase). */
 	constexpr float RaiseWeaponTime = 0.05f;
+	/** Lying down, off the shoulder as a crawl begins. */
+	constexpr float LowerWeaponLyingTime = 0.1f;
+	/** Off the ground and back on it: quick, since each has its own first pose. */
 	constexpr float AirBlendTime = 0.07f;
+	/** Between standing and bent knees: the legs, and with them the trunk of whoever holds a weapon up. */
+	constexpr float CrouchBlendTime = 0.1f;
 
 	/**
 	 * Where the upper-body weapon pose takes over from the legs. It eases in over UpperBodyBlendDepth spine bones, so
@@ -72,7 +74,6 @@ namespace
 	const FName UpperBodyRootBone = TEXT("spine_01");
 	constexpr int32 UpperBodyBlendDepth = 4;
 	// The left hand is held on the weapon relative to the right hand, which holds it; the elbow bends as it already does.
-	const FName HipsBone = TEXT("pelvis");
 	const FName RightHandBone = TEXT("hand_r");
 	const FName LeftHandBone = TEXT("hand_l");
 	const FName LeftElbowBone = TEXT("lowerarm_l");
@@ -83,30 +84,14 @@ namespace
 
 	using IronveilStanceAnimations::FMoveClip;
 
-	/**
-	 * One hold style's clips in Epic's mannequin pack (the rifle and pistol aim folders are named slightly
-	 * differently). Without an aim folder it is the free-hands style: movement only, nothing held up.
-	 */
+	/** One hold style: with free hands it is movement only, nothing held up. */
 	struct FHoldStyleClips
 	{
 		FString Name;
-		FString AimFolder;
 		IronveilRunAnimations::ECarry Carry;
 
-		bool IsArmed() const { return !AimFolder.IsEmpty(); }
+		bool IsArmed() const { return Carry != IronveilRunAnimations::ECarry::Free; }
 	};
-
-	template <typename AssetT>
-	AssetT* LoadAsset(const FString& PackageName)
-	{
-		const FString ObjectPath = PackageName + TEXT(".") + FPackageName::GetShortName(PackageName);
-		AssetT* Asset = LoadObject<AssetT>(nullptr, *ObjectPath);
-		if (!Asset)
-		{
-			UE_LOG(LogIronveilContent, Error, TEXT("Missing source asset %s."), *ObjectPath);
-		}
-		return Asset;
-	}
 
 	UPackage* MakeFreshPackage(const FString& PackageName)
 	{
@@ -194,27 +179,6 @@ namespace
 		AddIdleRow(Samples, Clips[0].Clip);
 		AddMoves(Samples, TConstArrayView<FMoveClip>(Clips).RightChop(1));
 		return MakeMoveBlendSpace(TEXT("BS_Crouch_Move"), Skeleton, Samples, Clips.Last().Speed);
-	}
-
-	UAnimMontage* MakeMontage(const FString& Name, UAnimSequence* Clip, USkeleton* Skeleton)
-	{
-		UPackage* Package = Clip ? MakeFreshPackage(OutputRoot / Name) : nullptr;
-		if (!Package)
-		{
-			return nullptr;
-		}
-		UAnimMontageFactory* Factory = NewObject<UAnimMontageFactory>();
-		Factory->SourceAnimation = Clip;
-		Factory->TargetSkeleton = Skeleton;
-		UAnimMontage* Montage = Cast<UAnimMontage>(Factory->FactoryCreateNew(UAnimMontage::StaticClass(), Package, *Name,
-			RF_Public | RF_Standalone | RF_Transactional, nullptr, GWarn));
-		if (!Montage)
-		{
-			return nullptr;
-		}
-		Montage->BlendIn.SetBlendTime(0.1f);
-		Montage->BlendOut.SetBlendTime(0.2f);
-		return SaveAsset(Montage) ? Montage : nullptr;
 	}
 
 	/** Places nodes and wires pins in a graph, reporting any pin it cannot find. */
@@ -348,12 +312,16 @@ namespace
 		/** Facing the view, by speed and direction; and running where the body faces, by speed. */
 		UBlendSpace* StandMove = nullptr;
 		IronveilRunAnimations::FClips Run;
+		/** Off a height, where the jump's clips end. */
+		IronveilFallAnimations::FClips Fall;
 		/** Down to the ground, up again, and over a wall. */
 		IronveilStanceAnimations::FClips Low;
-		/** Lying down: still, or crawling (the clip holds the weapon itself). */
+		/** Lying down: still, or crawling (the clip holds the weapon itself). With a weapon there is the crawl on the forearms too, with it low. */
 		UBlendSpace* ProneMove = nullptr;
-		/** The weapon held up to aim: the upper body's pose facing the view. None with the hands free. */
+		UBlendSpace* LowCrawl = nullptr;
+		/** The weapon held up to aim: the upper body's pose facing the view, on straight legs and on bent ones. None with the hands free. */
 		UAnimSequence* AimPose = nullptr;
+		UAnimSequence* CrouchedAimPose = nullptr;
 		UBlendSpace* AimOffset = nullptr;
 		/** Where the left hand holds the weapon, in the right hand's space (measured from AimPose). */
 		FVector LeftHandInRightHand = FVector::ZeroVector;
@@ -432,12 +400,33 @@ namespace
 		return *FString::Printf(TEXT("BlendPose_%d"), static_cast<int32>(Input));
 	}
 
+	template <typename EnumType>
+	FName BlendTimeInput(EnumType Input)
+	{
+		return *FString::Printf(TEXT("BlendTime_%d"), static_cast<int32>(Input));
+	}
+
+	/** Crouched or standing: every such choice in the graph eases alike, or the trunk would come down before the knees. */
+	UAnimGraphNode_BlendListByBool* AddCrouchBlend(FGraphBuilder& Build, UEdGraphPin* Crouched, UEdGraphPin* Standing, int32 X, int32 Y)
+	{
+		UAnimGraphNode_BlendListByBool* Blend = Build.Add<UAnimGraphNode_BlendListByBool>(X, Y, [](UAnimGraphNode_BlendListByBool&) {});
+		Build.Connect(Build.Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsCrouched), X - 200, Y - 160), Build.Pin(Blend, TEXT("bActiveValue")));
+		Build.Connect(Crouched, Build.Pin(Blend, TEXT("BlendPose_0")));
+		Build.Connect(Standing, Build.Pin(Blend, TEXT("BlendPose_1")));
+		for (const TCHAR* BlendTimePin : { TEXT("BlendTime_0"), TEXT("BlendTime_1") })
+		{
+			SetPinDefault(Build, Blend, BlendTimePin, FString::SanitizeFloat(CrouchBlendTime));
+		}
+		return Blend;
+	}
+
 	/**
 	 * ABP_IronveilBody, the body's graph, left to right:
 	 * - per hold style, the legs: with nobody to fight the run (by speed), the stop that ends it and standing; facing the
 	 *   view, crouched or prone, movement by speed and direction; or a jump in the air; the hold style in use eased in;
 	 * - per hold style, the upper body: the weapon held up, or carried low (the moving body's own arms, as with the hands
-	 *   free); the montage slot, so fire and reload move the arms only;
+	 *   free); the montage slot, so fire and reload move the arms only, and over it, on bent knees, a slot for what a
+	 *   montage does otherwise there;
 	 * - that upper body laid over the moving body from spine_01, with the left arm on its own layer so it can hang free
 	 *   while the weapon changes; both layers fade out lying down (UpperBodyWeight), where the prone clips are whole;
 	 * - the hold style's aim offset for looking up and down (faded out lying down too);
@@ -484,7 +473,7 @@ namespace
 		{
 			const FHoldStyleAssets& Style = Styles[Index];
 			const int32 Y = -1200 + Index * 600;
-			// Facing the view, the legs step any way in the run's own rhythm, so that a shot does not break its stride.
+			// Facing the view, the legs step any way in the run's own rhythm, so that a shot does not break its stride; crouched and crawling, as fast as the ground goes by.
 			auto AddSteps = [&Build, &Variable](UBlendSpace* Steps, FName SpeedVariable, int32 StepsY)
 			{
 				UAnimGraphNode_BlendSpaceEvaluator* Evaluator = Build.Add<UAnimGraphNode_BlendSpaceEvaluator>(-3600, StepsY, [Steps](UAnimGraphNode_BlendSpaceEvaluator& Node)
@@ -512,31 +501,24 @@ namespace
 			});
 			UAnimGraphNode_SequenceEvaluator* Settle = AddClipAt(Build, Style.Run.Settle, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, SettleTime), -3900, Y - 420);
 			using ELegs = UIronveilAnimInstance::ELegs;
-			float LegsBlendTimes[static_cast<int32>(ELegs::Count)];
-			LegsBlendTimes[static_cast<int32>(ELegs::FacingView)] = LegsBlendTime;
-			LegsBlendTimes[static_cast<int32>(ELegs::Run)] = LegsBlendTime;
-			LegsBlendTimes[static_cast<int32>(ELegs::Ready)] = LowerWeaponTime;
-			LegsBlendTimes[static_cast<int32>(ELegs::Settle)] = SettleBlendTime;
-			UAnimGraphNode_BlendListByInt* Upright = AddBlendByInt(Build, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Legs), -3400, Y - 200, LegsBlendTimes);
-			Build.Connect(Build.PoseOut(Stand), Build.Pin(Upright, BlendInput(ELegs::FacingView)));
-			Build.Connect(Build.PoseOut(Run), Build.Pin(Upright, BlendInput(ELegs::Run)));
-			Build.Connect(Build.PoseOut(Ready), Build.Pin(Upright, BlendInput(ELegs::Ready)));
-			Build.Connect(Build.PoseOut(Settle), Build.Pin(Upright, BlendInput(ELegs::Settle)));
+			const float EasedByInstance[static_cast<int32>(ELegs::Count)] = {};
+			UAnimGraphNode_BlendListByInt* Upright = AddBlendByInt(Build, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Legs), -3400, Y - 200, EasedByInstance);
+			auto AddLegs = [&](ELegs Which, UEdGraphPin* Pose, FName Ease)
+			{
+				Build.Connect(Pose, Build.Pin(Upright, BlendInput(Which)));
+				Build.Connect(Variable(Ease, -3650, Y - 420 + 40 * static_cast<int32>(Which)), Build.Pin(Upright, BlendTimeInput(Which)));
+			};
+			AddLegs(ELegs::FacingView, Build.PoseOut(Stand), GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LegsEase));
+			AddLegs(ELegs::Run, Build.PoseOut(Run), GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, LegsEase));
+			AddLegs(ELegs::Ready, Build.PoseOut(Ready), GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, ReadyEase));
+			AddLegs(ELegs::Settle, Build.PoseOut(Settle), GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, SettleEase));
 
 			UAnimGraphNode_BlendSpaceEvaluator* Crouch = AddSteps(CrouchMove, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Speed), Y + 220);
 
-			UAnimGraphNode_BlendListByBool* Ground = Build.Add<UAnimGraphNode_BlendListByBool>(-3200, Y + 100, [](UAnimGraphNode_BlendListByBool&) {});
-			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsCrouched), -3400, Y - 60), Build.Pin(Ground, TEXT("bActiveValue")));
-			Build.Connect(Build.PoseOut(Crouch), Build.Pin(Ground, TEXT("BlendPose_0")));
-			Build.Connect(Build.PoseOut(Upright), Build.Pin(Ground, TEXT("BlendPose_1")));
+			UAnimGraphNode_BlendListByBool* Ground = AddCrouchBlend(Build, Build.PoseOut(Crouch), Build.PoseOut(Upright), -3200, Y + 100);
 
 			// Lying down takes over from the crouched or standing movement, by a clip that goes down and one that gets up.
-			UAnimGraphNode_BlendSpacePlayer* Prone = Build.Add<UAnimGraphNode_BlendSpacePlayer>(-3600, Y + 440, [&Style](UAnimGraphNode_BlendSpacePlayer& Node)
-			{
-				Node.SetAnimationAsset(Style.ProneMove);
-			});
-			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Direction), -3900, Y + 440), Build.Pin(Prone, TEXT("X")));
-			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Speed), -3900, Y + 500), Build.Pin(Prone, TEXT("Y")));
+			UAnimGraphNode_BlendSpaceEvaluator* Prone = AddSteps(Style.ProneMove, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Speed), Y + 440);
 			using EStance = UIronveilAnimInstance::EStance;
 			float StanceBlendTimes[static_cast<int32>(EStance::Count)];
 			for (float& Time : StanceBlendTimes)
@@ -545,7 +527,19 @@ namespace
 			}
 			UAnimGraphNode_BlendListByInt* Stance = AddBlendByInt(Build, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Stance), -3050, Y + 250, StanceBlendTimes);
 			Build.Connect(Build.PoseOut(Ground), Build.Pin(Stance, BlendInput(EStance::OnFeet)));
-			Build.Connect(Build.PoseOut(Prone), Build.Pin(Stance, BlendInput(EStance::Prone)));
+			UEdGraphPin* Lying = Build.PoseOut(Prone);
+			if (Style.IsArmed())
+			{
+				// Crawling with nobody to shoot at the weapon comes off the shoulder; it is back there as fast as from a run.
+				UAnimGraphNode_BlendListByBool* LowOrUp = Build.Add<UAnimGraphNode_BlendListByBool>(-3250, Y + 460, [](UAnimGraphNode_BlendListByBool&) {});
+				Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bCrawlsLow), -3450, Y + 400), Build.Pin(LowOrUp, TEXT("bActiveValue")));
+				Build.Connect(Build.PoseOut(AddSteps(Style.LowCrawl, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, Speed), Y + 530)), Build.Pin(LowOrUp, TEXT("BlendPose_0")));
+				Build.Connect(Lying, Build.Pin(LowOrUp, TEXT("BlendPose_1")));
+				SetPinDefault(Build, LowOrUp, TEXT("BlendTime_0"), FString::SanitizeFloat(LowerWeaponLyingTime));
+				SetPinDefault(Build, LowOrUp, TEXT("BlendTime_1"), FString::SanitizeFloat(RaiseWeaponTime));
+				Lying = Build.PoseOut(LowOrUp);
+			}
+			Build.Connect(Lying, Build.Pin(Stance, BlendInput(EStance::Prone)));
 			Build.Connect(Build.PoseOut(AddClipAt(Build, Style.Low.LieDown, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, StanceTime), -3300, Y + 300)), Build.Pin(Stance, BlendInput(EStance::LyingDown)));
 			Build.Connect(Build.PoseOut(AddClipAt(Build, Style.Low.GetUp, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, StanceTime), -3300, Y + 380)), Build.Pin(Stance, BlendInput(EStance::GettingUp)));
 
@@ -560,6 +554,12 @@ namespace
 				Build.Connect(Build.PoseOut(InAir), Build.Pin(Jump, BlendInput(Clip.Key)));
 			}
 			Build.Connect(Build.PoseOut(AddClipAt(Build, Style.Low.Vault, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, VaultTime), -3600, Y + 560 + 80 * static_cast<int32>(EAir::Vault))), Build.Pin(Jump, BlendInput(EAir::Vault)));
+			const TPair<EAir, UAnimSequence*> FallClips[] = { { EAir::Fall, Style.Fall.OnTheSpot }, { EAir::FallRight, Style.Fall.Right }, { EAir::FallLeft, Style.Fall.Left } };
+			for (const TPair<EAir, UAnimSequence*>& Clip : FallClips)
+			{
+				UAnimGraphNode_SequenceEvaluator* Falling = AddClipAt(Build, Clip.Value, GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, FallTime), -3600, Y + 560 + 80 * static_cast<int32>(Clip.Key));
+				Build.Connect(Build.PoseOut(Falling), Build.Pin(Jump, BlendInput(Clip.Key)));
+			}
 			UAnimGraphNode_BlendListByBool* Air = Build.Add<UAnimGraphNode_BlendListByBool>(-2900, Y + 150, [](UAnimGraphNode_BlendListByBool&) {});
 			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsInAir), -3100, Y - 20), Build.Pin(Air, TEXT("bActiveValue")));
 			Build.Connect(Build.PoseOut(Jump), Build.Pin(Air, TEXT("BlendPose_0")));
@@ -597,15 +597,21 @@ namespace
 				Build.Connect(Build.PoseOut(UseCached(Locomotion, -2600, Y)), StyleInput);
 				continue;
 			}
-			UAnimGraphNode_SequencePlayer* AimPose = Build.Add<UAnimGraphNode_SequencePlayer>(-2900, Y + 150, [&Style](UAnimGraphNode_SequencePlayer& Node)
+			auto AddAim = [&Build](UAnimSequence* Clip, int32 AimY)
 			{
-				Node.SetAnimationAsset(Style.AimPose);
-			});
+				UAnimGraphNode_SequencePlayer* Player = Build.Add<UAnimGraphNode_SequencePlayer>(-3300, AimY, [Clip](UAnimGraphNode_SequencePlayer& Node)
+				{
+					Node.SetAnimationAsset(Clip);
+				});
+				return Build.PoseOut(Player);
+			};
+			// Only the one in use is worked out.
+			UAnimGraphNode_BlendListByBool* AimPose = AddCrouchBlend(Build, AddAim(Style.CrouchedAimPose, Y + 230), AddAim(Style.AimPose, Y + 150), -2900, Y + 150);
 			UAnimGraphNode_BlendListByBool* CarryOrAim = Build.Add<UAnimGraphNode_BlendListByBool>(-2600, Y + 50, [](UAnimGraphNode_BlendListByBool&) {});
 			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, bIsCarrying), -2850, Y - 100), Build.Pin(CarryOrAim, TEXT("bActiveValue")));
 			Build.Connect(Build.PoseOut(UseCached(Locomotion, -2900, Y)), Build.Pin(CarryOrAim, TEXT("BlendPose_0")));
 			Build.Connect(Build.PoseOut(AimPose), Build.Pin(CarryOrAim, TEXT("BlendPose_1")));
-			SetPinDefault(Build, CarryOrAim, TEXT("BlendTime_0"), FString::SanitizeFloat(LowerWeaponTime));
+			Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, WeaponDownEase), -2850, Y - 60), Build.Pin(CarryOrAim, TEXT("BlendTime_0")));
 			SetPinDefault(Build, CarryOrAim, TEXT("BlendTime_1"), FString::SanitizeFloat(RaiseWeaponTime));
 			Build.Connect(Build.PoseOut(CarryOrAim), StyleInput);
 		}
@@ -616,12 +622,25 @@ namespace
 		});
 		Build.Connect(Build.PoseOut(StylePose), Build.Pin(Slot, TEXT("Source")));
 
+		// A montage made for bent knees too (the reload) goes over to that clip with the legs; any other passes through.
+		UAnimGraphNode_SaveCachedPose* Handled = Build.Add<UAnimGraphNode_SaveCachedPose>(-1800, 500, [](UAnimGraphNode_SaveCachedPose& Node)
+		{
+			Node.CacheName = TEXT("WeaponHandled");
+		});
+		Build.Connect(Build.PoseOut(Slot), Build.Pin(Handled, TEXT("Pose")));
+		UAnimGraphNode_Slot* CrouchedSlot = Build.Add<UAnimGraphNode_Slot>(-1800, 700, [](UAnimGraphNode_Slot& Node)
+		{
+			Node.Node.SlotName = UIronveilAnimInstance::CrouchedSlot;
+		});
+		Build.Connect(Build.PoseOut(UseCached(Handled, -2100, 700)), Build.Pin(CrouchedSlot, TEXT("Source")));
+		UAnimGraphNode_BlendListByBool* HandledLow = AddCrouchBlend(Build, Build.PoseOut(CrouchedSlot), Build.PoseOut(UseCached(Handled, -1800, 850)), -1600, 500);
+
 		// The upper body feeds two layers below, so it is evaluated once and shared.
 		UAnimGraphNode_SaveCachedPose* WeaponPose = Build.Add<UAnimGraphNode_SaveCachedPose>(-1500, 300, [](UAnimGraphNode_SaveCachedPose& Node)
 		{
 			Node.CacheName = TEXT("WeaponUpperBody");
 		});
-		Build.Connect(Build.PoseOut(Slot), Build.Pin(WeaponPose, TEXT("Pose")));
+		Build.Connect(Build.PoseOut(HandledLow), Build.Pin(WeaponPose, TEXT("Pose")));
 
 		UAnimGraphNode_LayeredBoneBlend* Layered = Build.Add<UAnimGraphNode_LayeredBoneBlend>(-1000, 0, [](UAnimGraphNode_LayeredBoneBlend& Node)
 		{
@@ -678,27 +697,6 @@ namespace
 			Build.Connect(Build.PoseOut(AimOffset), StyleInput);
 		}
 
-		// The aim offset turns the hips to a shooter's stance too. That is for standing: moving, they go back to where the
-		// steps had them, square to the way, and only what is over them keeps to the aim.
-		UAnimGraphNode_SaveCachedPose* AimedBody = Build.Add<UAnimGraphNode_SaveCachedPose>(50, -300, [](UAnimGraphNode_SaveCachedPose& Node)
-		{
-			Node.CacheName = TEXT("AimedBody");
-		});
-		Build.Connect(Build.PoseOut(Aim), Build.Pin(AimedBody, TEXT("Pose")));
-		UAnimGraphNode_LayeredBoneBlend* SquareLegs = Build.Add<UAnimGraphNode_LayeredBoneBlend>(150, -150, [](UAnimGraphNode_LayeredBoneBlend& Node)
-		{
-			Node.Node.bMeshSpaceRotationBlend = true;
-			FBranchFilter Hips;
-			Hips.BoneName = HipsBone;
-			FBranchFilter ButNotTheBack;
-			ButNotTheBack.BoneName = UpperBodyRootBone;
-			ButNotTheBack.BlendDepth = -1;
-			Node.Node.LayerSetup[0].BranchFilters = { Hips, ButNotTheBack };
-		});
-		Build.Connect(Build.PoseOut(UseCached(AimedBody, 100, -400)), Build.Pin(SquareLegs, TEXT("BasePose")));
-		Build.Connect(Build.PoseOut(UseCached(BodyPose, 100, -250)), Build.Pin(SquareLegs, TEXT("BlendPoses_0")));
-		Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, SquareLegsWeight), 0, -150), Build.Pin(SquareLegs, TEXT("BlendWeights_0")));
-
 		// Reaching for a carried weapon: the right hand turns to hold it as it lies, then IK takes the hand there.
 		UAnimGraphNode_ModifyBone* HandTurn = Build.Add<UAnimGraphNode_ModifyBone>(300, 0, [&Build](UAnimGraphNode_ModifyBone& Node)
 		{
@@ -713,7 +711,7 @@ namespace
 		});
 		Build.SetPinShown(*HandTurn, GET_MEMBER_NAME_CHECKED(FAnimNode_ModifyBone, Translation), false);
 		Build.SetPinShown(*HandTurn, GET_MEMBER_NAME_CHECKED(FAnimNode_ModifyBone, Scale), false);
-		Build.Connect(Build.PoseOut(SquareLegs), Build.Pin(HandTurn, TEXT("ComponentPose")));
+		Build.Connect(Build.PoseOut(Aim), Build.Pin(HandTurn, TEXT("ComponentPose")));
 		Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, RightHandReachRotation), 250, 250), Build.Pin(HandTurn, TEXT("Rotation")));
 		Build.Connect(Variable(GET_MEMBER_NAME_CHECKED(UIronveilAnimInstance, RightHandReachAlpha), 250, 350), Build.Pin(HandTurn, TEXT("Alpha")));
 
@@ -800,45 +798,48 @@ namespace
 		return SaveAsset(Blueprint) ? Blueprint : nullptr;
 	}
 
-	/** Loads one hold style's clips, makes its movement blend space and, for a weapon, its fire and reload montages. */
+	/** Makes one hold style's clips and its movement blend space. */
 	bool BuildHoldStyle(const FHoldStyleClips& Clips, USkeleton* Skeleton, TConstArrayView<FMoveClip> Fighting, FHoldStyleAssets& OutStyle)
 	{
-		const FString Folder = IronveilPoseCraft::MannequinAnims / Clips.Name;
 		OutStyle.Name = *Clips.Name;
 		bool bOk = true;
 
-		// Weapons idle with the weapon up; free hands with the plain idle.
-		UAnimSequence* Idle = Clips.IsArmed()
-			? LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MF_%s_Idle_ADS"), *Clips.Name))
-			: LoadAsset<UAnimSequence>(Folder / TEXT("MM_Idle"));
+		// Weapons idle with the weapon up; free hands with the arms hanging.
+		const bool bLong = Clips.Carry == IronveilRunAnimations::ECarry::Long;
+		const IronveilAimAnimations::FClips Aim = Clips.IsArmed() ? IronveilAimAnimations::Build(Skeleton, Clips.Name, bLong) : IronveilAimAnimations::FClips();
+		UAnimSequence* Idle = Clips.IsArmed() ? Aim.Aim : IronveilRunAnimations::BuildFreeIdle(Skeleton);
 		TArray<FMoveClip> Samples;
 		AddIdleRow(Samples, Idle);
 		AddMoves(Samples, Fighting);
 		bOk &= Idle != nullptr && !Fighting.IsEmpty();
 		OutStyle.StandMove = bOk ? MakeMoveBlendSpace(FString::Printf(TEXT("BS_%s_Move"), *Clips.Name), Skeleton, Samples, Fighting.Last().Speed) : nullptr;
 		OutStyle.Run = Idle ? IronveilRunAnimations::Build(Skeleton, Clips.Name, *Idle, Clips.Carry) : IronveilRunAnimations::FClips();
+		OutStyle.Fall = Idle ? IronveilFallAnimations::Build(Skeleton, Clips.Name, *Idle, OutStyle.Run, Clips.Carry) : IronveilFallAnimations::FClips();
 		// Lying down: still at rest, crawling at the prone speed in every direction.
 		OutStyle.Low = Idle ? IronveilStanceAnimations::Build(Skeleton, Clips.Name, *Idle, Clips.Carry) : IronveilStanceAnimations::FClips();
 		if (OutStyle.Low.IsWhole())
 		{
-			TArray<FMoveClip> ProneSamples;
-			AddIdleRow(ProneSamples, OutStyle.Low.ProneIdle);
-			for (const float Direction : { -180.f, -135.f, -90.f, -45.f, 0.f, 45.f, 90.f, 135.f, 180.f })
+			auto MakeCrawl = [&Clips, Skeleton](const TCHAR* Move, UAnimSequence* Still, const TArray<FMoveClip>& Ways)
 			{
-				ProneSamples.Add({ OutStyle.Low.ProneCrawl, Direction, ProneSampleSpeed });
-			}
-			OutStyle.ProneMove = MakeMoveBlendSpace(FString::Printf(TEXT("BS_%s_Prone"), *Clips.Name), Skeleton, ProneSamples, ProneSampleSpeed);
+				TArray<FMoveClip> Crawl;
+				AddIdleRow(Crawl, Still);
+				AddMoves(Crawl, Ways);
+				return MakeMoveBlendSpace(FString::Printf(TEXT("BS_%s_%s"), *Clips.Name, Move), Skeleton, Crawl, Ways.Last().Speed);
+			};
+			OutStyle.ProneMove = MakeCrawl(TEXT("Prone"), OutStyle.Low.ProneIdle, OutStyle.Low.ProneCrawl);
+			OutStyle.LowCrawl = OutStyle.Low.LowIdle ? MakeCrawl(TEXT("Crawl"), OutStyle.Low.LowIdle, OutStyle.Low.LowCrawl) : nullptr;
 		}
-		bOk &= OutStyle.ProneMove != nullptr;
-		bOk &= OutStyle.StandMove && OutStyle.Run.IsWhole();
+		bOk &= OutStyle.ProneMove != nullptr && (OutStyle.LowCrawl != nullptr) == Clips.IsArmed();
+		bOk &= OutStyle.StandMove && OutStyle.Run.IsWhole() && OutStyle.Fall.IsWhole();
 		if (!Clips.IsArmed())
 		{
 			return bOk;
 		}
 
-		OutStyle.AimPose = Idle;
-		OutStyle.AimOffset = LoadAsset<UBlendSpace>(Folder / Clips.AimFolder / FString::Printf(TEXT("AO_%s"), *Clips.Name));
-		bOk &= OutStyle.AimOffset != nullptr;
+		OutStyle.AimPose = Aim.Aim;
+		OutStyle.CrouchedAimPose = Aim.CrouchedAim;
+		OutStyle.AimOffset = Aim.Look;
+		bOk &= OutStyle.CrouchedAimPose && OutStyle.AimOffset;
 		if (OutStyle.AimPose)
 		{
 			const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
@@ -847,12 +848,18 @@ namespace
 			OutStyle.LeftHandInRightHand = Left.GetRelativeTransform(Right).GetLocation();
 			UE_LOG(LogIronveilContent, Display, TEXT("  %s: left hand at %s in the right hand's space."), *Clips.Name, *OutStyle.LeftHandInRightHand.ToCompactString());
 		}
-		for (const TCHAR* Action : { TEXT("Fire"), TEXT("Reload") })
-		{
-			UAnimSequence* Clip = LoadAsset<UAnimSequence>(Folder / FString::Printf(TEXT("MM_%s_%s"), *Clips.Name, Action));
-			bOk &= MakeMontage(FString::Printf(TEXT("AM_%s_%s"), *Clips.Name, Action), Clip, Skeleton) != nullptr;
-		}
 		return bOk;
+	}
+
+	/** Where the graph's clips take the head, for the shapes that shots hit. */
+	bool MeasureHitPlaces(const USkeleton& Skeleton, const UBlendSpace* CrouchMove, const TArray<FHoldStyleAssets>& Styles)
+	{
+		TArray<IronveilHitPlacesContent::FStyle> Clips;
+		for (const FHoldStyleAssets& Style : Styles)
+		{
+			Clips.Add({ Style.Name, Style.StandMove, CrouchMove, Style.ProneMove, Style.LowCrawl, Style.Run, Style.Fall, Style.Low, Style.AimPose, Style.CrouchedAimPose, Style.AimOffset });
+		}
+		return IronveilHitPlacesContent::Build(Skeleton, Clips, UpperBodyBlendDepth);
 	}
 }
 
@@ -888,14 +895,19 @@ int32 UIronveilContentCommandlet::Main(const FString& Params)
 
 	// The hold styles, in the order the body's graph blends them (FWeaponPresentation::HoldStyle names a weapon's).
 	TArray<FHoldStyleAssets> Styles;
-	for (const FHoldStyleClips& Clips : { FHoldStyleClips{ TEXT("Rifle"), TEXT("AIM"), IronveilRunAnimations::ECarry::Long },
-		FHoldStyleClips{ TEXT("Pistol"), TEXT("Aim"), IronveilRunAnimations::ECarry::Short },
-		FHoldStyleClips{ UIronveilAnimInstance::UnarmedHoldStyle.ToString(), FString(), IronveilRunAnimations::ECarry::Free } })
+	for (const FHoldStyleClips& Clips : { FHoldStyleClips{ TEXT("Rifle"), IronveilRunAnimations::ECarry::Long },
+		FHoldStyleClips{ TEXT("Pistol"), IronveilRunAnimations::ECarry::Short },
+		FHoldStyleClips{ UIronveilAnimInstance::UnarmedHoldStyle.ToString(), IronveilRunAnimations::ECarry::Free } })
 	{
 		bOk &= BuildHoldStyle(Clips, Skeleton, Fighting, Styles.AddDefaulted_GetRef());
 	}
 	bOk = bOk && MakeBodyAnimBlueprint(Skeleton, CrouchMove, Styles) != nullptr;
+	bOk = bOk && MeasureHitPlaces(*Skeleton, CrouchMove, Styles);
 	bOk &= IronveilProceduralAnimations::Build(Skeleton);
+	bOk &= IronveilFireAnimations::Build(Skeleton);
+	bOk &= IronveilDeathAnimations::Build(Skeleton);
+	bOk &= IronveilReloadAnimations::Build(Skeleton);
+	bOk &= IronveilLobbyAnimations::Build(Skeleton);
 
 	// -AnimationsOnly: the body's clips and graph alone.
 	if (!Params.Contains(TEXT("-AnimationsOnly")))

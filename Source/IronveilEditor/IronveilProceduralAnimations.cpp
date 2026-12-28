@@ -70,9 +70,9 @@ bool IronveilProceduralAnimations::Build(USkeleton* Skeleton)
 		bool bLeftHand;
 	};
 	const FThrowSource Throws[] = {
-		{ TEXT("AM_Rifle_Throw"), MannequinAnims / TEXT("Rifle/MF_Rifle_Idle_ADS"), true },
-		{ TEXT("AM_Pistol_Throw"), MannequinAnims / TEXT("Pistol/MF_Pistol_Idle_ADS"), true },
-		{ TEXT("AM_Unarmed_Throw"), MannequinAnims / TEXT("Unarmed/MM_Idle"), false },
+		{ TEXT("AM_Rifle_Throw"), TEXT("/Game/Characters/Animations/A_Rifle_Aim"), true },
+		{ TEXT("AM_Pistol_Throw"), TEXT("/Game/Characters/Animations/A_Pistol_Aim"), true },
+		{ TEXT("AM_Unarmed_Throw"), TEXT("/Game/Characters/Animations/A_Unarmed_Idle"), false },
 	};
 	for (const FThrowSource& Throw : Throws)
 	{

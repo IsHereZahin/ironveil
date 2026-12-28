@@ -32,6 +32,8 @@ namespace IronveilRunAnimationsDetail
 		float Bob;
 		/** How far the ankle is picked up behind on its way forward. */
 		float Kick;
+		/** The heel over the toes as they leave the ground (FStride::LeavingHeel). */
+		float Heel;
 		/** The whole trunk forward, of which the hips take their share. */
 		float Trunk;
 		/** The hips stay near square to the way; the shoulders turn against them, and go down and over to the bearing side. */
@@ -49,25 +51,28 @@ namespace IronveilRunAnimationsDetail
 		const float Run = Tuning.RunSpeed;
 		// Seconds a cycle: whole frames, about 3.5 steps a second at the run and 4.1 at the sprint.
 		return {
-			{ Run / 3.f, 44.f / RunRate, 14.f, 4.f, 1.4f, 14.f, 14.f, 3.f, 5.f, 2.f, 1.5f, 0.45f },
-			{ Run * 2.f / 3.f, 38.f / RunRate, 21.f, 5.f, 2.4f, 26.f, 30.f, 4.5f, 9.f, 3.5f, 2.5f, 0.75f },
-			{ Run, 34.f / RunRate, 27.f, 5.5f, 3.2f, 40.f, 44.f, 6.f, 13.f, 5.f, 3.5f, 1.f },
-			{ Tuning.SprintSpeed, 29.f / RunRate, 33.f, 6.f, 3.4f, 52.f, 48.f, 7.f, 16.f, 6.f, 4.2f, 1.25f },
+			{ Run / 3.f, 44.f / RunRate, 12.f, 3.5f, 1.4f, 14.f, 46.f, 14.f, 3.f, 5.f, 2.f, 1.5f, 0.45f },
+			{ Run * 2.f / 3.f, 38.f / RunRate, 18.5f, 4.8f, 2.2f, 26.f, 60.f, 30.f, 4.5f, 9.f, 3.5f, 2.5f, 0.75f },
+			{ Run, 34.f / RunRate, 31.f, 7.7f, 2.8f, 40.f, 64.f, 44.f, 6.f, 13.f, 5.f, 3.5f, 1.f },
+			{ Tuning.SprintSpeed, 29.f / RunRate, 36.5f, 9.2f, 3.f, 52.f, 68.f, 48.f, 7.f, 16.f, 6.f, 4.2f, 1.25f },
 		};
 	}
 
 	/** The run's own, of those. */
 	constexpr int32 RunGait = 2;
 
-	/** Before the belly, clear of the knees, its muzzle rising and falling as it swings with the shoulders, a moment after them: from behind, its barrel shows past the left hip and the stock past the right elbow. */
+	/**
+	 * Before the belly, clear of the knees, its muzzle rising and falling as it swings with the shoulders, a moment after them.
+	 * A long one well ahead of sideways and never near level: seen from beside him it stays between 20 and 45 degrees down.
+	 */
 	FCarried SwingWeapon(const FGait& Gait, bool bLong, float Phase)
 	{
 		constexpr float LagSeconds = 0.05f;
 		const float Late = Wave(Phase - 0.08f - LagSeconds / Gait.Seconds);
 		const float Up = Wave(2.f * Phase + 0.15f);
 		return bLong
-			? FCarried{ 71.f + Gait.ChestTurn * 0.6f * Late, -22.f - 12.f * Gait.Pump * Late + 2.f * Up, FVector(-3.f + 4.f * Gait.Pump * Late, 17.f - 2.f * Late, -26.f + 1.6f * Up) }
-			: FCarried{ 14.f + Gait.ChestTurn * 1.1f * Late, -36.f - 11.f * Gait.Pump * Late, FVector(-5.f + 4.f * Gait.Pump * Late, 20.f, -27.f + 1.5f * Up) };
+			? Across({ 44.f + Gait.ChestTurn * 0.3f * Late, -32.f - 4.f * Gait.Pump * Late + 2.f * Up, FVector(-6.f + 4.f * Gait.Pump * Late, 17.f - 2.f * Late, -23.f + 1.6f * Up) })
+			: FCarried{ 14.f + Gait.ChestTurn * 1.1f * Late, -36.f - 11.f * Gait.Pump * Late, FVector(-5.f + 4.f * Gait.Pump * Late, 22.5f, -27.f + 1.5f * Up) };
 	}
 
 	/** The game leans the whole body forward over its feet: taken out here, so that the ground is level under it there. */
@@ -91,7 +96,7 @@ namespace IronveilRunAnimationsDetail
 		// The hips: lowest just before the foot under them bears the whole weight, so that they are up again as it pushes off, and over
 		// toward it; the leading leg's side forward, the bearing side up.
 		const float Bearing = Phase - RunContact * 0.5f;
-		constexpr float LowestEarly = 0.035f;
+		constexpr float LowestEarly = 0.05f;
 		const float Lead = Wave(Phase + 0.05f);
 		const float TowardLeft = Wave(Bearing);
 		const float HipsTurn = Gait.HipsTurn * Lead;
@@ -110,7 +115,12 @@ namespace IronveilRunAnimationsDetail
 
 		if (Carry == ECarry::Free)
 		{
-			PumpArms(Pose, Phase, Gait.Pump, Short);
+			// The slowest of the cycles is a walk: its arms hang. A runner's elbows are bent and his hands loose fists.
+			const float Hanging = FMath::GetMappedRangeValueClamped(FVector2f(0.45f, 0.75f), FVector2f(1.f, 0.f), Gait.Pump);
+			PumpArms(Pose, Phase, Gait.Pump, Short, Hanging);
+			constexpr float LooseFist = 0.65f;
+			CloseHand(Pose, true, LooseFist * (1.f - Hanging));
+			CloseHand(Pose, false, LooseFist * (1.f - Hanging));
 		}
 		else
 		{
@@ -121,6 +131,8 @@ namespace IronveilRunAnimationsDetail
 		Stride.Contact = RunContact;
 		Stride.Front = Gait.Front;
 		Stride.Kick = Gait.Kick;
+		Stride.LeavingHeel = Gait.Heel;
+		Stride.Trail = 0.8f;
 		StrideLeg(Pose, Rest, Stride, true, Phase, Short);
 		StrideLeg(Pose, Rest, Stride, false, FMath::Frac(Phase + 0.5f), Short);
 		TakeOutLean(Pose, Gait.Speed);
@@ -136,7 +148,7 @@ namespace IronveilRunAnimationsDetail
 	};
 
 	/** Where the weapon rests while nobody fights: low before the belly, its muzzle at the ground ahead to the left. */
-	const FCarried Resting{ 50.f, -32.f, FVector(-14.f, 12.f, -31.f) };
+	const FCarried Resting{ 50.f, -34.f, FVector(-12.5f, 13.f, -29.f) };
 
 	/** The body between runs: stopping, standing, in the air, landing. */
 	struct FBetween
@@ -152,7 +164,7 @@ namespace IronveilRunAnimationsDetail
 		/** Off the middle line. */
 		float Track = 8.f;
 		float Look = 0.f;
-		/** The long weapon; the pistol goes the same way from its own place. */
+		/** The pistol goes the same way from its own place, a long weapon farther across. */
 		FCarried Weapon;
 		/** Free arms: hanging at -1, out for balance to about 1; and the left one swung ahead of the right, -1 to 1. */
 		float ArmsOut = 0.f;
@@ -174,6 +186,7 @@ namespace IronveilRunAnimationsDetail
 		return Result;
 	}
 
+
 	FPose BetweenPose(const FReferenceSkeleton& Bones, const FPose& Hold, ECarry Carry, const FBetween& Shape, FShortfall& Short)
 	{
 		const FPose Rest(Bones);
@@ -191,13 +204,21 @@ namespace IronveilRunAnimationsDetail
 			{
 				const float Ahead = bLeft ? Shape.ArmsSwing : -Shape.ArmsSwing;
 				const FVector Hand(15.f + 9.f * Shape.ArmsOut, 12.f - 6.f * Shape.ArmsOut + 24.f * Ahead, -36.f + 12.f * Shape.ArmsOut + 9.f * FMath::Max(Ahead, 0.f));
-				PlaceArm(Pose, bLeft, Pose.Position(Sided(TEXT("upperarm"), bLeft)) + Side(Hand, bLeft), Side(FVector(40.f, -40.f, -26.f), bLeft), Short);
+				// At rest the upper arm hangs a hand's breadth off the ribs and five degrees ahead, the elbow bent by twenty: the hand beside the trousers' seam.
+				const float Hanging = FMath::Max(-Shape.ArmsOut, 0.f);
+				PlaceArm(Pose, bLeft, Pose.Position(Sided(TEXT("upperarm"), bLeft)) + Side(Hand + FVector(2.f, -6.f, -6.5f) * Hanging, bLeft),
+					Side(FMath::Lerp(FVector(40.f, -40.f, -26.f), FVector(30.f, -60.f, -20.f), FMath::Min(Hanging, 1.f)), bLeft), Short);
+				// Off the seam they are a runner's hands, a little more open.
+				constexpr float HalfClosed = 0.5f;
+				const float Lifted = 1.f - FMath::Min(Hanging, 1.f);
+				StraightenWrist(Pose, bLeft, Lifted);
+				CloseHand(Pose, bLeft, HalfClosed * Lifted);
 			}
 		}
 		else
 		{
 			const bool bLong = Carry == ECarry::Long;
-			CarryWeapon(Pose, Hold, bLong, bLong ? Shape.Weapon : FCarried{ Shape.Weapon.ToLeft * 0.3f, Shape.Weapon.Up - 12.f, Shape.Weapon.Grip + FVector(10.f, 11.f, 5.f) }, Short);
+			CarryWeapon(Pose, Hold, bLong, bLong ? Across(Shape.Weapon) : FCarried{ Shape.Weapon.ToLeft * 0.3f, Shape.Weapon.Up - 12.f, Shape.Weapon.Grip + FVector(8.5f, 12.5f, 3.f) }, Short);
 		}
 		for (const bool bLeft : { true, false })
 		{
@@ -210,17 +231,27 @@ namespace IronveilRunAnimationsDetail
 	}
 
 	/** Standing with nobody to fight, at Share (0 to 1) of a breath: the weapon low, the weight going a little from foot to foot. */
-	FBetween Standing(float Share)
+	FBetween Standing(ECarry Carry, float Share)
 	{
 		const float Breath = FMath::Sin(2.f * UE_PI * Share);
-		FBetween Shape{ -2.f, -3.f - 0.25f * Breath, 8.f - 0.7f * Breath, 9.f, 13.f, { 9.f, 0.f, 0.f }, { -9.f, 0.f, 3.f }, 15.f, -1.f, Resting, -1.f };
+		FBetween Shape{ 0.f, -1.3f - 0.25f * Breath, 9.f - 0.7f * Breath, 9.f, 13.f, { 21.5f, 0.f, 0.f }, { 6.5f, 0.f, 0.f }, 12.f, -1.f, Resting, -1.f };
+		if (Carry == ECarry::Free)
+		{
+			// With nothing to hold ready: straighter, and nearly square to the way he looks.
+			Shape.Trunk -= 4.f;
+			Shape.HipsTurn = 5.f;
+			Shape.ChestTurn = 6.f;
+			Shape.Left.Forward = 16.f;
+			Shape.Right.Forward = 5.f;
+		}
 		Shape.Weapon.Up += 0.9f * Breath;
 		Shape.Weapon.Grip.Z += 0.5f * Breath;
 		Shape.HipsLeft = 1.f + 0.7f * FMath::Sin(2.f * UE_PI * Share + 1.1f);
 		return Shape;
 	}
 
-	UAnimSequence* BuildReady(USkeleton* Skeleton, const FString& StyleName, const FPose& Hold, ECarry Carry, FShortfall& Short)
+	/** A loop of one breath. */
+	UAnimSequence* BuildStanding(const FString& Name, USkeleton* Skeleton, const FReferenceSkeleton& Bones, const FPose& Hold, ECarry Carry, FShortfall& Short)
 	{
 		constexpr float BreathSeconds = 3.2f;
 		constexpr int32 Steps = 16;
@@ -228,44 +259,51 @@ namespace IronveilRunAnimationsDetail
 		for (int32 Step = 0; Step <= Steps; ++Step)
 		{
 			const float Share = static_cast<float>(Step) / Steps;
-			Keys.Add({ Share * BreathSeconds, BetweenPose(Skeleton->GetReferenceSkeleton(), Hold, Carry, Standing(Share), Short).GetLocal() });
+			Keys.Add({ Share * BreathSeconds, BetweenPose(Bones, Hold, Carry, Standing(Carry, Share), Short).GetLocal() });
 		}
-		return WriteClip(FString::Printf(TEXT("A_%s_Ready"), *StyleName), Skeleton, Keys, FramesPerSecond, EBetweenKeys::Through);
+		return WriteClip(Name, Skeleton, Keys, FramesPerSecond, EBetweenKeys::Through);
 	}
 
-	/** The stop, one move: the front foot planted, the weight thrown back over the other one, and up. After it, the landing on the spot. */
-	UAnimSequence* BuildSettle(USkeleton* Skeleton, const FString& StyleName, const FPose& Hold, ECarry Carry, FShortfall& Short)
+	/** The stop, one move: the front foot planted, the weight thrown back, and up as the other foot steps in beside it. After it, the landing on the spot. */
+	UAnimSequence* BuildSettle(USkeleton* Skeleton, const FReferenceSkeleton& Bones, const FString& StyleName, const FPose& Hold, ECarry Carry, FShortfall& Short)
 	{
-		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
 		auto Key = [&](float Time, const FBetween& Shape) { return FKeyPose{ Time, BetweenPose(Bones, Hold, Carry, Shape, Short).GetLocal() }; };
 		constexpr float LandFrom = UIronveilAnimInstance::LandFrom;
 		// Hips forward, hips up, trunk, hips' and chest's turn, left foot, right foot, track, look, weapon, arms.
 		const TArray<FKeyPose> Keys = {
-			Key(0.f, { -8.f, -7.f, 14.f, 7.f, 2.f, { 37.f, 1.f, -10.f }, { -15.f, 0.f, 26.f }, 8.f, -3.f, { 66.f, -26.f, FVector(-7.f, 15.f, -28.f) }, 0.4f }),
-			Key(0.06f, { -9.f, -10.f, 8.f, 8.f, 6.f, { 33.f, 0.f, 0.f }, { -17.f, 0.f, 20.f }, 10.f, -2.f, { 58.f, -30.f, FVector(-11.f, 14.f, -31.f) }, 0.3f }),
-			Key(0.13f, { -4.f, -5.f, 8.f, 9.f, 11.f, { 19.f, 3.f, 8.f }, { -14.f, 0.f, 8.f }, 13.f, -1.f, { 50.f, -33.f, FVector(-14.f, 12.f, -32.f) }, -0.5f }),
-			Key(UIronveilAnimInstance::StopSeconds, Standing(0.f)),
-			Key(LandFrom - 2.f / RunRate, Standing(0.f)),
-			Key(LandFrom, { 0.f, -4.f, 10.f, 4.f, 0.f, { 12.f, 0.f, 0.f }, { -10.f, 0.f, 12.f }, 11.f, 0.f, Resting, 1.f }),
-			Key(LandFrom + 0.07f, { -6.f, -20.f, 26.f, 4.f, 0.f, { 12.f, 0.f, 0.f }, { -12.f, 0.f, 14.f }, 11.f, -4.f, Resting, 1.2f }),
-			Key(LandFrom + 0.16f, { -5.f, -16.f, 20.f, 4.f, 0.f, { 12.f, 0.f, 0.f }, { -12.f, 0.f, 12.f }, 11.f, -4.f, Resting, 0.8f }),
-			Key(LandFrom + UIronveilAnimInstance::LandSeconds, Standing(0.f)),
+			Key(0.f, { -8.f, -7.f, 14.f, 7.f, 2.f, { 37.f, 1.f, -10.f }, { -15.f, 0.f, 26.f }, 8.f, -3.f, { 53.f, -29.f, FVector(-7.5f, 15.5f, -27.f) }, 0.4f }),
+			Key(0.06f, { -9.f, -10.f, 8.f, 8.f, 6.f, { 33.f, 0.f, 0.f }, { -17.f, 0.f, 20.f }, 10.f, -2.f, { 52.f, -31.f, FVector(-10.f, 14.5f, -29.5f) }, 0.3f }),
+			Key(0.13f, { -4.f, -5.f, 8.f, 9.f, 11.f, { 25.f, 0.f, 3.f }, { -4.f, 6.f, 14.f }, 12.f, -1.f, { 50.f, -33.f, FVector(-12.5f, 13.f, -30.f) }, -0.5f }),
+			Key(UIronveilAnimInstance::StopSeconds, Standing(Carry, 0.f)),
+			Key(LandFrom - 2.f / RunRate, Standing(Carry, 0.f)),
+			Key(LandFrom, { 0.f, -4.f, 10.f, 4.f, 0.f, { 26.f, 0.f, 0.f }, { 4.f, 0.f, 12.f }, 11.f, 0.f, Resting, 1.f }),
+			Key(LandFrom + 0.07f, { -6.f, -20.f, 26.f, 4.f, 0.f, { 26.f, 0.f, 0.f }, { 2.f, 0.f, 14.f }, 11.f, -4.f, Resting, 1.2f }),
+			Key(LandFrom + 0.16f, { -5.f, -16.f, 20.f, 4.f, 0.f, { 26.f, 0.f, 0.f }, { 2.f, 0.f, 12.f }, 11.f, -4.f, Resting, 0.8f }),
+			Key(LandFrom + UIronveilAnimInstance::LandSeconds, Standing(Carry, 0.f)),
 			// Held, so that it comes to rest there.
-			Key(LandFrom + UIronveilAnimInstance::LandSeconds + 0.1f, Standing(0.f)),
+			Key(LandFrom + UIronveilAnimInstance::LandSeconds + 0.1f, Standing(Carry, 0.f)),
 		};
 		return WriteClip(FString::Printf(TEXT("A_%s_Settle"), *StyleName), Skeleton, Keys, RunRate, EBetweenKeys::Through);
 	}
 
-	/** Pushed off the back foot with the front knee up, both legs tucked at the top, then down with the feet reaching. */
-	UAnimSequence* BuildAir(USkeleton* Skeleton, const FString& StyleName, const FPose& Hold, ECarry Carry, FShortfall& Short)
+	/**
+	 * Pushed off both feet: the legs long behind the push with the toes last to leave, the knees up by a third of the way,
+	 * and from there on opening again all the way down. No two keys are one shape, and none is where the body rests: a
+	 * tuck that was held through the top was a seated statue in the air. The weapon weighs: it hangs back low as the body
+	 * is thrown up, and floats up as it falls.
+	 */
+	UAnimSequence* BuildAir(USkeleton* Skeleton, const FReferenceSkeleton& Bones, const FString& StyleName, const FPose& Hold, ECarry Carry, FShortfall& Short)
 	{
-		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
 		auto Key = [&](float Time, const FBetween& Shape) { return FKeyPose{ Time, BetweenPose(Bones, Hold, Carry, Shape, Short).GetLocal() }; };
 		const TArray<FKeyPose> Keys = {
-			Key(0.f, { 0.f, 2.f, 15.f, 8.f, -9.f, { 20.f, 40.f, 24.f }, { -34.f, 4.f, 62.f }, 7.f, -3.f, { 50.f, -28.f, FVector(-13.f, 15.f, -29.f) }, 0.6f }),
-			Key(0.32f, { 0.f, 0.f, 22.f, 5.f, -4.f, { 14.f, 44.f, 36.f }, { -22.f, 34.f, 66.f }, 8.f, -5.f, { 48.f, -26.f, FVector(-13.f, 17.f, -23.f) }, 0.9f }),
-			Key(0.72f, { 0.f, 0.f, 20.f, 3.f, 0.f, { 16.f, 36.f, 26.f }, { -16.f, 32.f, 50.f }, 8.f, -6.f, { 46.f, -27.f, FVector(-13.f, 17.f, -24.f) }, 1.f }),
-			Key(1.f, { 0.f, 2.f, 12.f, 5.f, 2.f, { 24.f, 7.f, 0.f }, { -7.f, 9.f, 24.f }, 9.f, -6.f, { 42.f, -31.f, FVector(-13.f, 16.f, -29.f) }, 1.2f }),
+			Key(0.f, { 0.f, 4.f, 9.f, 8.f, -6.f, { 12.f, 0.f, 46.f }, { -6.f, 0.f, 56.f }, 8.f, -3.f, { 50.f, -32.f, FVector(-14.f, 12.f, -32.f) }, -0.2f }),
+			// 0.07 s after the key.
+			Key(0.114f, { 0.f, 5.2f, 7.f, 7.f, -5.f, { 9.f, -2.3f, 60.f }, { -13.f, -2.3f, 66.f }, 8.f, -4.f, { 50.f, -34.f, FVector(-14.f, 13.5f, -34.f) }, 0.1f }),
+			// 0.2 s; the top comes at 0.48 of the clip.
+			Key(0.326f, { 0.f, 1.f, 25.f, 5.f, -3.f, { 15.f, 45.f, 38.f }, { -24.f, 35.f, 68.f }, 8.f, -5.f, { 48.f, -29.f, FVector(-13.f, 17.f, -30.f) }, 0.8f }),
+			Key(0.6f, { 0.f, 0.f, 17.f, 4.f, 0.f, { 21.f, 33.f, 20.f }, { -14.f, 26.f, 50.f }, 8.f, -6.f, { 46.f, -25.f, FVector(-13.f, 18.f, -23.f) }, 1.1f }),
+			Key(0.8f, { 0.f, 1.f, 12.f, 5.f, 1.f, { 25.f, 19.f, 6.f }, { -9.f, 17.f, 36.f }, 8.5f, -6.f, { 43.f, -26.f, FVector(-13.f, 17.f, -22.f) }, 1.25f }),
+			Key(1.f, { 0.f, 2.f, 9.f, 5.f, 2.f, { 24.f, 6.f, 0.f }, { -7.f, 8.f, 24.f }, 9.f, -6.f, { 42.f, -30.f, FVector(-13.f, 15.f, -27.f) }, 1.2f }),
 		};
 		return WriteClip(FString::Printf(TEXT("A_%s_Air"), *StyleName), Skeleton, Keys, RunRate, EBetweenKeys::Through);
 	}
@@ -274,9 +312,8 @@ namespace IronveilRunAnimationsDetail
 	 * A jump at a run: one long step in the air. Off one foot with the other knee driven up and ahead, the legs changing
 	 * over at the top, and down on the foot that pushed off, which is the run itself as that foot comes down.
 	 */
-	UAnimSequence* BuildLeap(USkeleton* Skeleton, const FString& StyleName, const FPose& Hold, ECarry Carry, bool bOffLeft, FShortfall& Short)
+	UAnimSequence* BuildLeap(USkeleton* Skeleton, const FReferenceSkeleton& Bones, const FString& StyleName, const FPose& Hold, ECarry Carry, bool bOffLeft, FShortfall& Short)
 	{
-		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
 		const FGait Run = Gaits()[RunGait];
 		auto Key = [&](float Time, const FBetween& Shape)
 		{
@@ -284,13 +321,14 @@ namespace IronveilRunAnimationsDetail
 			TakeOutLean(Pose, Run.Speed);
 			return FKeyPose{ Time, Pose.GetLocal() };
 		};
-		// Off the right foot.
+		// Off the right foot. The knees stay well apart along the way, and pass each other at once at the top. Until then
+		// they are never still: the front toes go down and that knee closes, and the back foot is carried up and on.
 		const TArray<FKeyPose> Keys = {
-			Key(0.f, { 3.f, 0.f, 30.f, -7.f, 14.f, { 24.f, 40.f, 20.f }, { -40.f, 3.f, 64.f }, 7.f, -4.f, { 66.f, -32.f, FVector(-5.f, 16.f, -27.f) }, 0.3f, -0.9f }),
-			Key(0.22f, { 0.f, 3.f, 16.f, -9.f, 16.f, { 36.f, 44.f, 2.f }, { -32.f, 34.f, 86.f }, 9.f, -4.f, { 60.f, -18.f, FVector(-7.f, 18.f, -17.f) }, 0.6f, -0.7f }),
-			Key(0.44f, { 0.f, 3.f, 12.f, -5.f, 11.f, { 28.f, 30.f, 4.f }, { -24.f, 38.f, 80.f }, 9.f, -5.f, { 60.f, -18.f, FVector(-7.f, 18.f, -17.f) }, 0.7f, -0.3f }),
-			Key(0.66f, { 0.f, 1.f, 20.f, 3.f, 3.f, { -4.f, 20.f, 30.f }, { 14.f, 36.f, 36.f }, 8.f, -5.f, { 64.f, -21.f, FVector(-6.f, 17.f, -21.f) }, 0.5f, 0.3f }),
-			Key(0.86f, { 0.f, 0.f, 30.f, 7.f, -4.f, { -30.f, 22.f, 62.f }, { 36.f, 14.f, 0.f }, 7.f, -6.f, { 69.f, -24.f, FVector(-4.f, 17.f, -25.f) }, 0.3f, 0.8f }),
+			Key(0.f, { 3.f, 0.f, 30.f, -7.f, 14.f, { 24.f, 40.f, 20.f }, { -40.f, 3.f, 64.f }, 7.f, -4.f, { 53.f, -32.f, FVector(-5.f, 16.f, -26.f) }, 0.3f, -0.9f }),
+			Key(0.22f, { 0.f, 3.f, 17.f, -9.f, 16.f, { 38.f, 38.f, 2.f }, { -46.f, 33.f, 84.f }, 9.f, -4.f, { 50.f, -22.f, FVector(-7.f, 18.f, -19.f) }, 0.6f, -0.7f }),
+			Key(0.42f, { 0.f, 3.f, 11.f, -5.f, 11.f, { 23.f, 37.f, 28.f }, { -33.f, 46.f, 84.f }, 9.f, -5.f, { 50.f, -20.f, FVector(-7.f, 19.f, -14.f) }, 0.7f, -0.35f }),
+			Key(0.6f, { 0.f, 1.f, 18.f, 4.f, 2.f, { -14.f, 20.f, 42.f }, { 24.f, 38.f, 20.f }, 8.f, -5.f, { 51.f, -23.f, FVector(-6.f, 17.f, -20.f) }, 0.5f, 0.4f }),
+			Key(0.84f, { 0.f, 0.f, 29.f, 7.f, -4.f, { -36.f, 22.f, 66.f }, { 38.f, 17.f, 0.f }, 7.f, -6.f, { 52.f, -27.f, FVector(-4.f, 17.f, -24.f) }, 0.3f, 0.8f }),
 			{ 1.f, RunPose(Bones, Hold, Carry, Run, 0.f, bOffLeft ? 0.f : 0.5f, Short).GetLocal() },
 		};
 		return WriteClip(FString::Printf(TEXT("A_%s_Leap_%s"), *StyleName, bOffLeft ? TEXT("Left") : TEXT("Right")), Skeleton, Keys, RunRate, EBetweenKeys::Through);
@@ -355,6 +393,18 @@ TArray<FVector2f> IronveilRunAnimations::Cycles()
 	return Result;
 }
 
+UAnimSequence* IronveilRunAnimations::BuildFreeIdle(USkeleton* Skeleton)
+{
+	using namespace IronveilRunAnimationsDetail;
+
+	const FReferenceSkeleton Bones = GetOwnBones(*Skeleton);
+	FPose Loose(Bones);
+	LoosenHand(Loose, true);
+	LoosenHand(Loose, false);
+	FShortfall Short;
+	return BuildStanding(TEXT("A_Unarmed_Idle"), Skeleton, Bones, Loose, ECarry::Free, Short);
+}
+
 TArray<FTransform> IronveilRunAnimations::ComingDown(const FReferenceSkeleton& Bones, const IronveilPoseCraft::FPose& Hold, ECarry Carry)
 {
 	using namespace IronveilRunAnimationsDetail;
@@ -367,7 +417,7 @@ IronveilRunAnimations::FClips IronveilRunAnimations::Build(USkeleton* Skeleton, 
 {
 	using namespace IronveilRunAnimationsDetail;
 
-	const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
+	const FReferenceSkeleton Bones = GetOwnBones(*Skeleton);
 	const UIronveilMovementTuning& Tuning = *GetDefault<UIronveilMovementTuning>();
 	FPose Hold(Bones);
 	Hold.TakeFrom(HoldClip, 0.0);
@@ -410,11 +460,11 @@ IronveilRunAnimations::FClips IronveilRunAnimations::Build(USkeleton* Skeleton, 
 	FShortfall Short;
 	FClips Clips;
 	Clips.Run = MakeRunBlend(FString::Printf(TEXT("BS_%s_Run"), *StyleName), Skeleton, Samples);
-	Clips.Ready = BuildReady(Skeleton, StyleName, Hold, Carry, Short);
-	Clips.Settle = BuildSettle(Skeleton, StyleName, Hold, Carry, Short);
-	Clips.Air = BuildAir(Skeleton, StyleName, Hold, Carry, Short);
-	Clips.LeapRight = BuildLeap(Skeleton, StyleName, Hold, Carry, false, Short);
-	Clips.LeapLeft = BuildLeap(Skeleton, StyleName, Hold, Carry, true, Short);
+	Clips.Ready = BuildStanding(FString::Printf(TEXT("A_%s_Ready"), *StyleName), Skeleton, Bones, Hold, Carry, Short);
+	Clips.Settle = BuildSettle(Skeleton, Bones, StyleName, Hold, Carry, Short);
+	Clips.Air = BuildAir(Skeleton, Bones, StyleName, Hold, Carry, Short);
+	Clips.LeapRight = BuildLeap(Skeleton, Bones, StyleName, Hold, Carry, false, Short);
+	Clips.LeapLeft = BuildLeap(Skeleton, Bones, StyleName, Hold, Carry, true, Short);
 	UE_LOG(LogIronveilContent, Display, TEXT("Run|%s|standing, stop, jumps and landing|%s"), *StyleName, *Short.ToString());
 	return Clips;
 }

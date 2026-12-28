@@ -6,6 +6,8 @@ namespace
 	constexpr float TravelTurnRate = 2400.f;
 	/** Turning to the view to fight: from any way to the aim within three pictures, so the first shot leaves a gun that points there. */
 	constexpr float FightTurnRate = 4800.f;
+	/** Lying down with nobody to fight the same turn takes this long, however far (seconds): the first part of the way down. */
+	constexpr float LyingTurnSeconds = 0.09f;
 
 	/**
 	 * Down on the ground out of the air the feet have to come round first: a turn of more than so much that begins within
@@ -66,6 +68,18 @@ void FIronveilBodyFacing::TurnToRun(float Way, float DeltaSeconds)
 	Yaw = FRotator::NormalizeAxis(Way - TurnLeft);
 }
 
+void FIronveilBodyFacing::TurnToView(const FInput& Input, float DeltaSeconds)
+{
+	const bool bLiesDown = Input.bLiesAtEase && !bWasAtEase;
+	bWasAtEase = Input.bLiesAtEase;
+	const float Off = FMath::Abs(static_cast<float>(FMath::FindDeltaAngleDegrees(Yaw, Input.ViewYaw)));
+	LyingTurnRate = !Input.bLiesAtEase ? 0.f : bLiesDown ? Off / LyingTurnSeconds : LyingTurnRate;
+	const float Rate = LyingTurnRate > 0.f ? LyingTurnRate : FightTurnRate;
+	Yaw = FMath::FixedTurn(Yaw, Input.ViewYaw, Rate * DeltaSeconds);
+	// Round once, it follows the view as closely as ever.
+	LyingTurnRate = Off > Rate * DeltaSeconds ? LyingTurnRate : 0.f;
+}
+
 void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 {
 	const FVector2D Velocity(Input.Velocity);
@@ -104,7 +118,7 @@ void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 	}
 	else if (Input.bFaceView)
 	{
-		Yaw = FMath::FixedTurn(Yaw, Input.ViewYaw, FightTurnRate * DeltaSeconds);
+		TurnToView(Input, DeltaSeconds);
 	}
 	else if (bRunningFree && !bLettingGo)
 	{
@@ -115,6 +129,7 @@ void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 	TurnsIn = TurnsIn < TurnedBefore || TurnedBefore <= 0.f ? TurnsIn : 0.f;
 
 	bLed = Input.LedYaw.IsSet();
+	bWasAtEase = bWasAtEase && Input.bFaceView;
 
 	// The body goes over toward where it is being taken before its weight has followed, and straightens as it has.
 	const FVector2D Change = ((Velocity - Carried) / FMath::Max(Input.RunSpeed, 1.f)).GetClampedToMaxSize(1.0);
@@ -122,7 +137,7 @@ void FIronveilBodyFacing::Update(const FInput& Input, float DeltaSeconds)
 	const bool bLeans = bRunningFree && !bLettingGo && !Input.bDropping && !Input.bGoingOver;
 	const bool bPushes = bLeans && !Input.bInAir;
 	Push = bPushes ? FMath::GetMappedRangeValueClamped(FVector2f(PushFrom, 1.f), FVector2f(0.f, 1.f), static_cast<float>(Change.Size())) : 0.f;
-	const float Steady = bLeans ? LeanAt(Speed, Input.RunSpeed, Input.SprintSpeed) : 0.f;
+	const float Steady = bLeans && !Input.bCrouched ? LeanAt(Speed, Input.RunSpeed, Input.SprintSpeed) : 0.f;
 	// Still coming round to the way it runs, it leans that way all the same.
 	const float SteadyAhead = Steady * FMath::Cos(FMath::DegreesToRadians(TurnLeft));
 	const FVector2D Wanted = Velocity.GetSafeNormal() * Steady + (bPushes ? Change * PushLean : FVector2D::ZeroVector);

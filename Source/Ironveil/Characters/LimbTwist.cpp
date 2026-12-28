@@ -12,10 +12,17 @@ namespace
 	constexpr float ShoulderShare = -0.75f;
 	constexpr float UpperArmShare = -0.4f;
 
-	/** The turn about a bone's length (X, on every bone of the clips) in a rotation, -PI to PI. */
-	double GetRoll(const FQuat& Rotation)
+	/**
+	 * A forearm rolls the hand much further palm up than palm down. Its roll is counted from between the two ends of that
+	 * way, or a hand held far over, as under a rifle's guard, would now and then wring the sleeve the other way round.
+	 */
+	constexpr double LeastForearmRoll = -UE_DOUBLE_PI * 2.0 / 3.0;
+
+	/** The turn about a bone's length (X, on every bone of the clips) in a rotation, counted up from Least for one full turn. */
+	double GetRoll(const FQuat& Rotation, double Least)
 	{
-		return FMath::UnwindRadians(2.0 * FMath::Atan2(Rotation.X, Rotation.W));
+		const double Roll = FMath::UnwindRadians(2.0 * FMath::Atan2(Rotation.X, Rotation.W));
+		return Roll < Least ? Roll + 2.0 * UE_DOUBLE_PI : Roll;
 	}
 }
 
@@ -30,7 +37,7 @@ void FLimbTwist::Apply(FCompactPose& Pose)
 	{
 		const FQuat Posed = Pose[Twist.Source].GetRotation();
 		const FQuat AtRest = Pose.GetRefPose(Twist.Source).GetRotation();
-		const double Roll = GetRoll(Twist.bInParentSpace ? Posed * AtRest.Inverse() : AtRest.Inverse() * Posed);
+		const double Roll = Twist.bInParentSpace ? GetRoll(Posed * AtRest.Inverse(), LeastForearmRoll) : GetRoll(AtRest.Inverse() * Posed, -UE_DOUBLE_PI);
 		for (const FShare& Share : Twist.Shares)
 		{
 			if (Share.Bone.IsValid())
