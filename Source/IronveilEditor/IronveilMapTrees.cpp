@@ -69,7 +69,18 @@ namespace IronveilMapTreesDetail
 
 	/** How nearly edge-on a branchlet may be seen before it goes (the cosine), an instance's own. */
 	const FName LeastSeen(TEXT("LeastSeen"));
-	/** 1 for a shrub's leaves: they stay whole near the eye, for the whole plant bows out of its way (BowsLow). */
+	/**
+	 * LeastSeen for a shrub, which stands beside the player, and a birch, whose twigs hang down to them: seen along its length a
+	 * spray's leaves are drawn out into strokes. At 0.09 those flatter than one in three were still an eleventh of what one saw of a
+	 * bush running past it (plant review 7). High up in another tree's crown it has to stay, or the sky shows.
+	 */
+	constexpr float LeastSeenClose = 0.18f;
+	/**
+	 * And for those other crowns: at a third of this, one spray in fifty seen from under them was a stroke against the sky (plant
+	 * review 8). This leaves half of those, for less than half a hundredth of the crown.
+	 */
+	constexpr float LeastSeenHigh = 0.09f;
+	/** 1 for a shrub's leaves and stems: they stay whole near the eye, for the whole plant bows out of its way (BowsLow). */
 	const FName Bows(TEXT("Bows"));
 
 	/**
@@ -77,6 +88,10 @@ namespace IronveilMapTreesDetail
 	 * between the eye and the player it follows, wherever that one is seen (Player: right, up, ahead in cm; ahead 0: nobody).
 	 * Aside: what is well above or below the eye hides nothing and may stay until it has left the picture. Gone at 2.4 m, a
 	 * whole crown went out against the sky for every tree passed (plant review, 2026-12-27).
+	 * Low: a shrub bows out of the way instead, and only the few twigs that still reach before the player thin, stems and all,
+	 * close round them: they lay over the runner's back (plant review 6). Round the body from the shins to the head and no
+	 * lower, for what lies below them hides nothing, and leaf by leaf, some nearer than others: cleared as an upright column
+	 * without an end, a bowed shrub was a green mat with one ruled edge beside the runner (plant review 7).
 	 */
 	const TCHAR* const BroadleafFade = TEXT(R"(
 		if (GetShadowReplaceState())
@@ -86,18 +101,19 @@ namespace IronveilMapTreesDetail
 		float Away = length(Ray);
 		float Far = saturate((Away - 1200.0) / 1800.0);
 		float EdgeOn = saturate((abs(Seen.x) - lerp(Least, -0.1, Far)) * 8.0) * saturate((abs(dot(Facing, Ray / Away)) - lerp(0.03, -0.1, Far)) * 16.0);
-		if (Away > 700.0 || Low > 0.5)
+		if (Away > 700.0)
 		{
 			return EdgeOn;
 		}
 		float Aside = saturate((abs(Ray.z) - 40.0) / 50.0);
-		float Keep = saturate((Away - lerp(140.0, 70.0, Aside)) / lerp(70.0, 55.0, Aside));
+		float Keep = max(saturate((Away - lerp(140.0, 70.0, Aside)) / lerp(70.0, 55.0, Aside)), Low);
 		if (Player.z > 0.0)
 		{
 			float Depth = max(dot(Ray, ResolvedView.ViewForward), 1.0);
 			float2 Off = float2(dot(Ray, ResolvedView.ViewRight), dot(Ray, ResolvedView.ViewUp)) * (Player.z / Depth) - Player.xy;
-			Off.y = max(Off.y - 70.0, 0.0);
-			Keep *= max(saturate((length(Off) - 45.0) / 55.0), saturate((Depth - Player.z - 40.0) / 80.0));
+			Off.y -= clamp(Off.y, lerp(-1000.0, -45.0, Low), 70.0);
+			float Ragged = frac(dot(floor(UV * 24.0), float2(0.755, 0.57)));
+			Keep *= max(saturate((length(Off) - lerp(45.0, 24.0 + 40.0 * Ragged, Low)) / lerp(55.0, 14.0, Low)), saturate((Depth - Player.z - 40.0) / 80.0));
 		}
 		return EdgeOn * Keep;
 	)");
@@ -108,22 +124,27 @@ namespace IronveilMapTreesDetail
 	 * side it stands on, and rises again behind it; what stands beside the player stays as it is. Thinned away leaf by leaf it
 	 * broke into specks over bare stems, was cut along a ruled line beside the player and still hid them (plant review 4,
 	 * 2026-12-27). FromFoot: the vertex from the plant's own foot. Its shadow stays, and nobody else's picture shows it.
-	 * Way, Step: from the eye to the player and the eye's own step, this picture's or the last one's, whichever is asked for:
-	 * without its own motion the bowing plant smeared into upright streaks (plant review 5).
+	 * It bows the more the nearer it stands to that line, and near the eye from almost two metres beside it: beginning at 135 cm
+	 * and whole at 50, it fell flat within two pictures of a turn (plant review 6).
+	 * Way, Lag: from the eye to the player as the plants follow it, and how far that is off the true one (IronveilSight), this
+	 * picture's or the last one's, whichever is asked for: without its own motion the bowing plant smeared into upright streaks
+	 * (plant review 5). Ray is from the last picture's own eye then; the eye's step added to it once more told the picture of a
+	 * motion that was none, and the leaves smeared again (plant review 6).
 	 */
 	const TCHAR* const BowsLow = TEXT(R"(
 		if (On < 0.5 || Way.w <= 0.0 || FromFoot.z <= 0.0 || GetShadowReplaceState())
 		{
 			return Sway;
 		}
-		float3 Foot = Ray + Step.xyz - FromFoot;
+		float3 Foot = Ray + Lag.xyz - FromFoot;
 		float Long = max(length(Way.xy), 1.0);
 		float2 Along = Way.xy / Long;
 		float2 Across = float2(-Along.y, Along.x);
 		float Ahead = dot(Foot.xy, Along);
 		float Aside = dot(Foot.xy, Across);
-		float Near = (1.0 - smoothstep(50.0, 135.0, abs(Aside))) * (1.0 - smoothstep(Long - 40.0, Long + 230.0, Ahead));
-		float Room = max((Way.z - 45.0) * saturate(Ahead / Long) - Foot.z - 35.0, 18.0);
+		float Share = saturate(Ahead / Long);
+		float Near = (1.0 - smoothstep(20.0 * Share, 190.0 - 20.0 * Share, abs(Aside))) * (1.0 - smoothstep(Long - 40.0, Long + 230.0, Ahead));
+		float Room = max((Way.z - 45.0) * Share - Foot.z - 35.0, 18.0);
 		float Down = FromFoot.z - FromFoot.z / sqrt(1.0 + FromFoot.z * FromFoot.z / (Room * Room));
 		return Sway + Near * float3(Across * (0.5 * Down * Aside / max(abs(Aside), 35.0)), -Down);
 	)");
@@ -131,40 +152,47 @@ namespace IronveilMapTreesDetail
 	/**
 	 * How far a bark's vertex moves: with the wind, and a limb's (LimbMark) in toward the limb's axis where the camera comes near.
 	 * Drawn in to a quarter it goes to the eye itself, where nothing is drawn: thinner, it broke into dots. That is a little nearer
-	 * than its leaves go (BroadleafFade), so that none hangs in the air without its limb. A thin one between the eye and the player
-	 * goes with the leaves it bears there, or it stayed behind bare.
+	 * than its leaves go (BroadleafFade), so that none hangs in the air without its limb. Only where a trunk goes over into a limb
+	 * does it stay at a quarter (StaysMark), and the standing foot ends in a point. A thin one between the eye and the player
+	 * goes with the leaves it bears there, or it stayed behind bare. Before a player who lands (Player.w) every limb goes with the
+	 * leaves that are cleared there, as far and as evenly as they do (ClearOfSight).
 	 */
 	const TCHAR* const LimbDrawsIn = TEXT(R"(
 		float Away = length(Ray);
-		if (Away > 700.0 || Limb.x > -0.5 * Mark || Limb.x < -1.5 * Mark || GetShadowReplaceState())
+		if (Away > 700.0 + 600.0 * Player.w || Limb.x > -0.5 * Mark || Limb.x < -1.5 * Mark || GetShadowReplaceState())
 		{
 			return Sway;
 		}
-		float Gone = lerp(120.0, 65.0, saturate((abs(Ray.z) - 40.0) / 50.0));
-		if (Away < Gone)
-		{
-			return -Ray;
-		}
-		if (Player.z > 0.0 && Limb.y < 4.0)
+		float Gone = lerp(lerp(120.0, 65.0, saturate((abs(Ray.z) - 40.0) / 50.0)), 340.0, Player.w);
+		float Over = 80.0 + 80.0 * Player.w;
+		float Drawn = saturate((Gone + Over - Away) / Over);
+		if (Player.z > 0.0 && (Limb.y < 4.0 || Player.w > 0.0))
 		{
 			float Depth = max(dot(Ray, ResolvedView.ViewForward), 1.0);
 			float2 Off = float2(dot(Ray, ResolvedView.ViewRight), dot(Ray, ResolvedView.ViewUp)) * (Player.z / Depth) - Player.xy;
+			float Beside = length(Off);
+			float Clears = max(saturate((420.0 - Beside) / 220.0), saturate((250.0 - Beside * Depth / Player.z) / 100.0));
+			Drawn = max(Drawn, Player.w * Clears * saturate((Player.z - 40.0 - Depth) / 80.0));
 			Off.y = max(Off.y - 70.0, 0.0);
-			if (length(Off) < 70.0 && Depth < Player.z + 80.0)
+			if (Limb.y < 4.0 && length(Off) < 70.0 && Depth < Player.z + 80.0)
 			{
 				return -Ray;
 			}
 		}
-		return Sway - Out * (Limb.y * length(Up) * 0.75 * saturate((Gone + 80.0 - Away) / 80.0));
+		if (Drawn >= 1.0 && Limb.x < -Whole * Mark)
+		{
+			return -Ray;
+		}
+		return Sway - Out * (Limb.y * length(Up) * 0.75 * Drawn);
 	)");
 
 	/** The offset of a plant that bows (On 1) out of the line of sight, over its Sway; its last place is worked out from the last picture's eye and player. */
 	FPin BowUnder(FIronveilMaterialGraph& Graph, const FPin& Sway, const FPin& On)
 	{
 		const FPin Way = Graph.PreviousFrameSwitch(Graph.SightOf(IronveilSight::Way), Graph.SightOf(IronveilSight::WayWas));
-		const FPin Step = Graph.PreviousFrameSwitch(Graph.Mul(Graph.SightOf(IronveilSight::Step), Graph.Scalar(0.f)), Graph.SightOf(IronveilSight::Step));
+		const FPin Lag = Graph.PreviousFrameSwitch(Graph.SightOf(IronveilSight::Lag), Graph.SightOf(IronveilSight::LagWas));
 		return Graph.Custom(BowsLow, { { TEXT("Sway"), Sway }, { TEXT("On"), On }, { TEXT("Ray"), Graph.CameraRelativePosition() }, { TEXT("FromFoot"), Graph.LocalToWorldVector(Graph.MeshPosition()) },
-			{ TEXT("Way"), Way }, { TEXT("Step"), Step } }, 3);
+			{ TEXT("Way"), Way }, { TEXT("Lag"), Lag } }, 3);
 	}
 
 	/**
@@ -244,7 +272,7 @@ namespace IronveilMapTreesDetail
 				{ { TEXT("Lies"), Lies }, { TEXT("Ray"), FromCamera }, { TEXT("Packed"), Graph.TexCoord(1) }, { TEXT("Mark"), Graph.Scalar(IronveilMapBroadleaves::LimbMark) } }, 2);
 			Graph.Output(Seen, MP_CustomizedUVs1);
 			EdgeOn = Graph.Custom(BroadleafFade, { { TEXT("Seen"), Graph.TexCoord(1) }, { TEXT("Facing"), Graph.FaceNormal() }, { TEXT("Ray"), FromCamera },
-				{ TEXT("Least"), Graph.ScalarParameter(LeastSeen, 0.035f) }, { TEXT("Low"), Graph.ScalarParameter(Bows, 0.f) }, { TEXT("Player"), Graph.SeenPlayer() } }, 1);
+				{ TEXT("Least"), Graph.ScalarParameter(LeastSeen, 0.035f) }, { TEXT("Low"), Graph.ScalarParameter(Bows, 0.f) }, { TEXT("Player"), Graph.SeenPlayer() }, { TEXT("UV"), Graph.TexCoord(0) } }, 1);
 		}
 		else
 		{
@@ -286,6 +314,7 @@ namespace IronveilMapTreesDetail
 		// A limb the camera runs into draws in to its own axis and is gone before it can lie across the picture. This costs a few
 		// steps a vertex; a dithered cut-out like the leaves' would cost every trunk on the screen.
 		const FPin DrawnIn = Graph.Custom(LimbDrawsIn, { { TEXT("Limb"), Graph.TexCoord(1) }, { TEXT("Mark"), Graph.Scalar(IronveilMapBroadleaves::LimbMark) },
+			{ TEXT("Whole"), Graph.Scalar((1.f + IronveilMapBroadleaves::StaysMark) * 0.5f) },
 			{ TEXT("Up"), Graph.LocalToWorldVector(Graph.Color(FLinearColor(0.f, 0.f, 1.f))) }, { TEXT("Ray"), Graph.CameraRelativePosition() }, { TEXT("Out"), Graph.VertexNormal() },
 			{ TEXT("Player"), Graph.SeenPlayer() }, { TEXT("Sway"), Graph.Wind({ Vertex.Expression, 4 }, TreeWindAmplitude, TreeWindSpeed, 1.f) } }, 3);
 		// A shrub's stems bow with its leaves instead; they are marked with twice the number.
@@ -3318,8 +3347,7 @@ namespace IronveilMapTreesDetail
 			const FString Name = FString::Printf(TEXT("MI_BD_Leaves_%s"), Textures::SheetName(static_cast<ESheet>(Index)));
 			const ESheet Sheet = static_cast<ESheet>(Index);
 			const bool bBroad = Sheet == ESheet::Canopy || Sheet == ESheet::Shade || Sheet == ESheet::Birch || Sheet == ESheet::Autumn || Sheet == ESheet::Shrub;
-			// A shrub stands beside the player, and a birch's twigs hang down to them, where a leaf seen nearly edge-on is a long strip; high up in a crown it has to stay, or the sky shows.
-			const TArray<TPair<FName, float>> Seen = Sheet == ESheet::Shrub || Sheet == ESheet::Birch ? TArray<TPair<FName, float>>{ { LeastSeen, 0.09f } } : TArray<TPair<FName, float>>();
+			const TArray<TPair<FName, float>> Seen = bBroad ? TArray<TPair<FName, float>>{ { LeastSeen, Sheet == ESheet::Shrub || Sheet == ESheet::Birch ? LeastSeenClose : LeastSeenHigh } } : TArray<TPair<FName, float>>();
 			LeafMaterials[Index] = Sheets[Index].Normal ? MakeInstance(bBroad ? BroadParent : ScanParent, Name, { { TEXT("Leaves"), Sheets[Index].Texture }, { TEXT("LeavesNormal"), Sheets[Index].Normal } }, Seen)
 				: MakeInstance(LeafParent, Name, { { TEXT("Leaves"), Sheets[Index].Texture } });
 			bOk &= LeafMaterials[Index] != nullptr;
@@ -3327,7 +3355,7 @@ namespace IronveilMapTreesDetail
 		// The thorn tree and the mangroves wear the shrubs' leaves too, but must not bow: their crowns came down to the grass round the trunk.
 		const FSheet& ShrubSheet = Sheets[static_cast<int32>(ESheet::Shrub)];
 		UMaterialInterface* const BowingLeaves = bOk ? MakeInstance(BroadParent, TEXT("MI_BD_Leaves_Shrub_Bows"),
-			{ { TEXT("Leaves"), ShrubSheet.Texture }, { TEXT("LeavesNormal"), ShrubSheet.Normal } }, { { LeastSeen, 0.09f }, { Bows, 1.f } }) : nullptr;
+			{ { TEXT("Leaves"), ShrubSheet.Texture }, { TEXT("LeavesNormal"), ShrubSheet.Normal } }, { { LeastSeen, LeastSeenClose }, { Bows, 1.f } }) : nullptr;
 		bOk &= BowingLeaves != nullptr;
 		for (int32 Index = 0; Index < static_cast<int32>(EBark::Count) && bOk; ++Index)
 		{

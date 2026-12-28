@@ -143,6 +143,8 @@ namespace IronveilMapBroadleaves
 			bool bFaceApart = false;
 			/** The sheet's dense cells for the most part, its thin ones (2 and 3) this often, more of them at the crown's edge. */
 			float Thin = 0.2f;
+			/** No thin one higher than this (cm): under a slim tree's few top sprays they are a gap, and the top hung over it by itself (plant review 6). */
+			float ThinTo = 1.e5f;
 			/** The leaves' tint green in the shade, turned, and gone over: times the sheet's own colour. */
 			FLinearColor Green = FLinearColor(0.4f, 0.8f, 0.9f);
 			FLinearColor Gold = FLinearColor(0.95f, 0.95f, 0.95f);
@@ -166,9 +168,16 @@ namespace IronveilMapBroadleaves
 			float Wind = 1.f;
 			/** Triangles of bark at each LOD. */
 			int32 BarkBudget[4] = { 5400, 1000, 210, 26 };
-			/** Grown too far, a branchlet at 40 m read as one leaf a metre wide (plant review 5, 2026-12-27). */
-			float CardShare[4] = { 1.f, 0.6f, 0.4f, 0.105f };
-			float CardGrow[4] = { 1.f, 1.2f, 1.48f, 2.9f };
+			/**
+			 * How many of its branchlets a LOD draws and how much larger. A branchlet of 1.3 m is a dense oval; from 25 m on nothing
+			 * is seen in it, and drawn whole, the larger the farther, it read as one giant leaf (plant reviews 5 and 6). A tree's
+			 * LOD 1 has every one where it is near by, or the crown is another one where they change (plant review 7); its far ones
+			 * are drawn as two smaller sprays each (AddHalves, AddPair).
+			 */
+			float CardShare[4] = { 1.f, 1.f, 0.62f, 0.3f };
+			float CardGrow[4] = { 1.f, 1.f, 1.6f, 2.5f };
+			/** Its last leaves hang singly and are lost in the sheet's small mips: far off a dense spray no larger than a few of them stands for each branchlet. */
+			bool bSprigs = false;
 		};
 
 		struct FNode
@@ -269,7 +278,10 @@ namespace IronveilMapBroadleaves
 		float TrunkRadiusAt(float Yaw, float Radius, float Height) const;
 		int32 AddBark(FIronveilMeshBuilder* Mesh, const FStem& Stem, int32 LOD) const;
 		void AddRoots(FIronveilMeshBuilder& Mesh, int32 LOD) const;
+		int32 AddLeaf(FIronveilMeshBuilder& Mesh, const FCard& Card, const FVector3f& P, const FVector3f& Facing, const FVector3f& Slope, const FVector2f& UV, float Out, float Own) const;
 		void AddLeaves(FIronveilMeshBuilder& Mesh, const FCard& Card, float Grow, int32 LOD) const;
+		void AddHalves(FIronveilMeshBuilder& Mesh, const FCard& Card) const;
+		void AddPair(FIronveilMeshBuilder& Mesh, const FCard& Card, float Grow) const;
 	};
 
 	int32 FBroadleafPlan::Add(const FVector3f& P, int32 Parent, int32 Mass, bool bLimb)
@@ -903,6 +915,7 @@ namespace IronveilMapBroadleaves
 			const float Edge = FMath::SmoothStep(0.75f, 1.15f, Off.Size());
 			const bool bThin = Random.FRand() < Habit.Thin * (0.6f + 1.1f * Edge);
 			Card.Cell = Mass.bBare ? 3 : (bThin ? (Random.FRand() < 0.7f ? 2 : 3) : Random.RandRange(0, 1));
+			Card.Cell -= Card.Cell > 1 && !Mass.bBare && Here.P.Z > Habit.ThinTo ? 2 : 0;
 			Card.Cell = FMath::Min(Card.Cell, Cells.Num() - 1);
 			Card.Wind = Here.Wind;
 			Card.Turn = Mass.Turn + Random.FRandRange(-1.f, 1.f) * Habit.TurnByChance;
@@ -1349,7 +1362,7 @@ namespace IronveilMapBroadleaves
 				Spans.Add(FVector2f(static_cast<float>(Where), static_cast<float>(To)));
 			}
 		}
-		// The trunk stands where the camera cannot go.
+		// The trunk's foot stands where the camera cannot go; what is over it draws in too (DrawsInAt).
 		const bool bDrawsIn = LOD == 0 && !Stem.bRoot && (!Stem.bTrunk || IsShrub());
 		if (bDrawsIn && !IsShrub())
 		{
@@ -1385,6 +1398,10 @@ namespace IronveilMapBroadleaves
 				Rings.Add(Point);
 			}
 		}
+		// Over its own height a trunk's stem is its stoutest limb, and higher than any camera on foot only one that comes down from the
+		// sky gets near it: left whole it lay across a player who landed behind it (drop gate 6).
+		const float TrunkTo = FMath::Min(Habit.StemHeight, 430.f);
+		auto DrawsInAt = [&](int32 Ring) { return bDrawsIn || (LOD == 0 && Stem.bTrunk && Stem.Points[Rings[Ring]].Z > TrunkTo); };
 
 		// The first ring drawn with the leaves; a limb's bark runs out to a point inside its thin end.
 		int32 LeafyFrom = 0;
@@ -1459,7 +1476,7 @@ namespace IronveilMapBroadleaves
 				const int32 Column = Corner - (bBack ? 1 : 0);
 				const float Yaw = 2.f * PI * (Column % Round) / Round;
 				const FVector3f Radial = A * FMath::Cos(Yaw) + B * FMath::Sin(Yaw);
-				FVector3f P = Center + Radial * Radius;
+				float Girth = Radius;
 				FVector3f Normal = (Radial - Tangent * Taper).GetSafeNormal();
 				FLinearColor Color = Habit.BarkTint;
 				if (Stem.bTrunk && Habit.TrunkRadius > 6.f)
@@ -1470,20 +1487,22 @@ namespace IronveilMapBroadleaves
 					const float Slope = (TrunkRadiusAt(Compass + 0.15f, Radius, Center.Z) - TrunkRadiusAt(Compass - 0.15f, Radius, Center.Z)) / 0.3f;
 					const float Climb = (TrunkRadiusAt(Compass, Radius, Center.Z + 10.f) - TrunkRadiusAt(Compass, Radius, Center.Z - 10.f)) / 20.f;
 					const FVector3f Aside(-Radial.Y, Radial.X, 0.f);
-					P = Center + Radial * Here;
+					Girth = Here;
 					Normal = (Radial - Aside * (Slope / FMath::Max(Here, 1.f)) - Tangent * (Climb + Taper)).GetSafeNormal(UE_SMALL_NUMBER, Radial);
 					// Algae low down on the side away from the sun.
 					const float Green = Habit.Moss * (1.f - FMath::SmoothStep(20.f, 230.f, Center.Z)) * FMath::Clamp(0.35f + 0.75f * FMath::Cos(Compass - 0.6f), 0.f, 1.f);
 					Color = FMath::Lerp(Color, FLinearColor(Color.R * 0.62f, Color.G * 0.86f, Color.B * 0.42f), Green);
 				}
 				const float U = bThin ? (bBack ? Round - Column : Column) * (2.f * PI / Round) * Radius / Tile : static_cast<float>(Column) / Round * Wraps;
-				const int32 Vertex = Mesh->AddVertex(P, Normal, Shaded(Color, Shade, Stem.Winds[Point]), FVector2f(U, V));
+				const int32 Vertex = Mesh->AddVertex(Center + Radial * Girth, Normal, Shaded(Color, Shade, Stem.Winds[Point]), FVector2f(U, V));
 				const FVector3f Across = FVector3f::CrossProduct(Tangent, Normal).GetSafeNormal();
 				Mesh->SetTangent(Vertex, bBack ? -Across : Across, bBack ? 1.f : -1.f);
-				if (bDrawsIn)
+				if (DrawsInAt(Ring))
 				{
+					// Where a trunk begins to it narrows and stays, or the foot would end in an open pipe.
+					const bool bStays = Ring > 0 && !DrawsInAt(Ring - 1);
 					// So far along its normal it lies on the axis: the normal leans with the taper.
-					Mesh->SetData(Vertex, FVector2f(Mark, Radius / FMath::Max(FVector3f::DotProduct(Normal, Radial), 0.5f)));
+					Mesh->SetData(Vertex, FVector2f(Mark * (bStays ? IronveilMapBroadleaves::StaysMark : 1.f), Girth / FMath::Max(FVector3f::DotProduct(Normal, Radial), 0.5f)));
 				}
 				Now.Add(Vertex);
 			}
@@ -1505,7 +1524,7 @@ namespace IronveilMapBroadleaves
 				const FVector3f Tangent = TangentAt(Ring);
 				const int32 Tip = Mesh->AddVertex(Stem.Points[Point] + Tangent * (Stem.Radii[Point] * Out), Tangent, Shaded(bLeafy ? WoodTint : Habit.BarkTint, Shade, Stem.Winds[Point]),
 					bLeafy ? WoodSpot : Mesh->GetVertices()[Before[0]].UV + FVector2f(0.f, 0.03f));
-				if (bLeafy || bDrawsIn)
+				if (bLeafy || DrawsInAt(Ring))
 				{
 					Mesh->SetData(Tip, FVector2f(bLeafy ? IronveilMapBroadleaves::LimbMark : Mark, 0.f));
 				}
@@ -1604,6 +1623,110 @@ namespace IronveilMapBroadleaves
 		}
 	}
 
+	/**
+	 * One corner of a branchlet, at P, Out along it (0 to 1). It is lit as part of its mass and of the crown, its own Slope on
+	 * top, on whichever side of the leaf the light comes from (Facing). Own: how far its light and its colour are its own, 1
+	 * near by; from afar a branchlet that stands out from its neighbours is one great leaf.
+	 */
+	int32 FBroadleafPlan::AddLeaf(FIronveilMeshBuilder& Mesh, const FCard& Card, const FVector3f& P, const FVector3f& Facing, const FVector3f& Slope, const FVector2f& UV, float Out, float Own) const
+	{
+		const FMass& Mass = Habit.Masses[Card.Mass];
+		const FVector3f OfMass = ((P - Mass.Center) / Mass.Half).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
+		const FVector3f OfCrown = ((P - CrownMiddle) / CrownHalf).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
+		const FVector3f Volume = (OfMass * 0.6f + OfCrown * 0.5f + FVector3f(0.f, 0.f, 0.2f)).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
+		const FVector3f Lies = FVector3f::DotProduct(Facing, Volume) < 0.f ? -Slope : Slope;
+		const FVector3f Normal = (Lies.GetSafeNormal() * (0.5f * Own) + Volume * 0.7f).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
+
+		const float Sky = SkyAt(P);
+		const float Turned = FMath::Clamp(Habit.Turned + FMath::Lerp(Mass.Turn, Card.Turn, Own) + Habit.TurnByLight * (Sky - 0.55f), 0.f, 1.f);
+		const FLinearColor Tint = Turned < 0.5f ? FMath::Lerp(Habit.Green, Habit.Gold, Turned * 2.f) : FMath::Lerp(Habit.Gold, Habit.Rust, Turned * 2.f - 1.f);
+		const float Shade = FMath::Lerp(0.94f, Card.Light, Own) * FMath::Lerp(Habit.Deepest, 1.f, FMath::SmoothStep(0.12f, 0.8f, Sky));
+		return Mesh.AddVertex(P, Normal, Shaded(Tint, Shade, Card.Wind + 0.14f * Habit.Wind * FMath::Max(Out, 0.f)), UV);
+	}
+
+	/** How far a far branchlet's light and colour are its own (AddLeaf). */
+	constexpr float FarOwn = 0.55f;
+
+	/**
+	 * A branchlet from some way off (LOD 1): its two halves on a quad each, falling away to both sides of its stalk like a roof,
+	 * so each takes the light its own way and nothing stands where nothing stood near by. Three twigs of it, tipped and spread
+	 * apart, were flat scraps of paper from 25 m on, and the crown changed at a stroke as one came near (plant review 7).
+	 */
+	void FBroadleafPlan::AddHalves(FIronveilMeshBuilder& Mesh, const FCard& Card) const
+	{
+		constexpr float Fall = 0.35f;
+		const IronveilMapPlantTextures::FCardShape& Shape = Cells[Card.Cell];
+		const float Mirror = Card.bMirror ? -1.f : 1.f;
+		const FVector3f Side = FVector3f::CrossProduct(Card.Facing, Card.Axis).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::RightVector);
+		for (const float Half : { -1.f, 1.f })
+		{
+			// The box round what the outline has on this side of the stalk.
+			FBox2f Bounds(ForceInit);
+			for (int32 Index = 0; Index < Shape.Outline.Num(); ++Index)
+			{
+				const FVector2f& From = Shape.Outline[Index];
+				const FVector2f& To = Shape.Outline[(Index + 1) % Shape.Outline.Num()];
+				if (From.X * Half >= 0.f)
+				{
+					Bounds += From;
+				}
+				if (From.X * To.X < 0.f)
+				{
+					Bounds += FVector2f(0.f, FMath::Lerp(From.Y, To.Y, From.X / (From.X - To.X)));
+				}
+			}
+			const FVector3f Across = (Side * FMath::Cos(Fall) - Card.Facing * (Half * Mirror * FMath::Sin(Fall))) * Mirror;
+			const FVector3f Facing = Card.Facing * FMath::Cos(Fall) + Side * (Half * Mirror * FMath::Sin(Fall));
+			auto Vertex = [&](float X, float Y)
+			{
+				const float FromMiddle = Y - Shape.Middle.Y;
+				const FVector3f P = Card.Base + (Across * X + Card.Axis * Y - Card.Facing * (0.6f * Habit.Cup * FromMiddle * FromMiddle)) * Card.Size
+					- FVector3f(0.f, 0.f, Habit.Droop * Card.Size * FMath::Square(FMath::Max(Y, 0.f)));
+				const FVector3f Slope = Facing + Card.Axis * (1.2f * Habit.Cup * FromMiddle);
+				const int32 Index = AddLeaf(Mesh, Card, P, Card.Facing, Slope, Shape.UV(FVector2f(X, Y)), Y, 1.f);
+				Mesh.SetTangent(Index, Across, Mirror);
+				Mesh.SetData(Index, FIronveilMeshBuilder::PackDirection(Slope));
+				return Index;
+			};
+			const int32 A = Vertex(Bounds.Min.X, Bounds.Min.Y);
+			const int32 B = Vertex(Bounds.Max.X, Bounds.Min.Y);
+			const int32 C = Vertex(Bounds.Max.X, Bounds.Max.Y);
+			const int32 D = Vertex(Bounds.Min.X, Bounds.Max.Y);
+			Mesh.AddQuad(LeafSection, A, B, C, D, Facing);
+		}
+	}
+
+	/** A branchlet from far off (LODs 2 and 3): one quad over the sheet's two dense sprays, which lie side by side, so two small ones for the triangles of one large one. */
+	void FBroadleafPlan::AddPair(FIronveilMeshBuilder& Mesh, const FCard& Card, float Grow) const
+	{
+		FBox2f Shown(ForceInit);
+		for (int32 Cell = 0; Cell < 2; ++Cell)
+		{
+			for (const FVector2f& Corner : Cells[Cell].Outline)
+			{
+				Shown += Cells[Cell].UV(Corner);
+			}
+		}
+		const float Mirror = Card.bMirror ? -1.f : 1.f;
+		const FVector3f Side = FVector3f::CrossProduct(Card.Facing, Card.Axis).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::RightVector);
+		const FVector3f Middle = Card.Base + Card.Axis * (Cells[Card.Cell].Middle.Y * Card.Size);
+		const FVector2f UVMiddle = (Shown.Min + Shown.Max) * 0.5f;
+		auto Vertex = [&](float U, float V)
+		{
+			// Grow is the width of the whole sheet's, whose upper half the two take up.
+			const FVector3f P = Middle + Side * ((U - UVMiddle.X) * Mirror * Card.Size * Grow) + Card.Axis * ((UVMiddle.Y - V) * Card.Size * Grow);
+			const int32 Index = AddLeaf(Mesh, Card, P, Card.Facing, Card.Facing, FVector2f(U, V), V == Shown.Min.Y ? 1.f : 0.f, FarOwn);
+			Mesh.SetTangent(Index, Side * Mirror, Mirror);
+			Mesh.SetData(Index, FIronveilMeshBuilder::PackDirection(Card.Facing));
+			return Index;
+		};
+		const int32 A = Vertex(Shown.Min.X, Shown.Max.Y);
+		const int32 B = Vertex(Shown.Max.X, Shown.Max.Y);
+		const int32 C = Vertex(Shown.Max.X, Shown.Min.Y);
+		const int32 D = Vertex(Shown.Min.X, Shown.Min.Y);
+		Mesh.AddQuad(LeafSection, A, B, C, D, Card.Facing);
+	}
+
 	/** A branchlet cut to its painting's outline and bent like a shallow umbrella; its bounding quad alone for the far LODs. */
 	void FBroadleafPlan::AddLeaves(FIronveilMeshBuilder& Mesh, const FCard& Card, float Grow, int32 LOD) const
 	{
@@ -1613,26 +1736,14 @@ namespace IronveilMapBroadleaves
 		const FVector3f Side = FVector3f::CrossProduct(Card.Facing, Card.Axis).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::RightVector);
 		// Grown about its middle, so the crown keeps its outline.
 		const FVector3f Base = Card.Base + Card.Axis * (Shape.Middle.Y * Card.Size * (1.f - Grow));
-		const FMass& Mass = Habit.Masses[Card.Mass];
 		auto Vertex = [&](const FVector2f& Local)
 		{
 			const float FromMiddle = Local.Y - Shape.Middle.Y;
 			const float Bend = LOD < 2 ? Habit.Cup * (Local.X * Local.X + 0.6f * FromMiddle * FromMiddle) : 0.f;
 			const FVector3f P = Base + Side * (Local.X * Mirror * Size) + Card.Axis * (Local.Y * Size) - Card.Facing * (Bend * Size)
 				- FVector3f(0.f, 0.f, Habit.Droop * Size * FMath::Max(Local.Y, 0.f) * FMath::Max(Local.Y, 0.f));
-			// Lit as part of its mass and of the crown, its own slope on top.
-			const FVector3f OfMass = ((P - Mass.Center) / Mass.Half).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
-			const FVector3f OfCrown = ((P - CrownMiddle) / CrownHalf).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
-			const FVector3f Volume = (OfMass * 0.6f + OfCrown * 0.5f + FVector3f(0.f, 0.f, 0.2f)).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
 			const FVector3f Slope = Card.Facing + Side * (2.f * Habit.Cup * Local.X * Mirror) + Card.Axis * (1.2f * Habit.Cup * FromMiddle);
-			const FVector3f Own = FVector3f::DotProduct(Card.Facing, Volume) < 0.f ? -Slope : Slope;
-			const FVector3f Normal = (Own.GetSafeNormal() * 0.5f + Volume * 0.7f).GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
-
-			const float Sky = SkyAt(P);
-			const float Turned = FMath::Clamp(Habit.Turned + Card.Turn + Habit.TurnByLight * (Sky - 0.55f), 0.f, 1.f);
-			const FLinearColor Tint = Turned < 0.5f ? FMath::Lerp(Habit.Green, Habit.Gold, Turned * 2.f) : FMath::Lerp(Habit.Gold, Habit.Rust, Turned * 2.f - 1.f);
-			const float Shade = Card.Light * FMath::Lerp(Habit.Deepest, 1.f, FMath::SmoothStep(0.12f, 0.8f, Sky));
-			const int32 Index = Mesh.AddVertex(P, Normal, Shaded(Tint, Shade, Card.Wind + 0.14f * Habit.Wind * FMath::Max(Local.Y, 0.f)), Shape.UV(Local));
+			const int32 Index = AddLeaf(Mesh, Card, P, Card.Facing, Slope, Shape.UV(Local), Local.Y, 1.f);
 			// Along the painting's right, for its normal map.
 			Mesh.SetTangent(Index, Side * Mirror, Mirror);
 			// Which way the leaf lies here, for its fade when the eye sees it edge-on (MakeLeavesMaterial).
@@ -1883,6 +1994,8 @@ namespace IronveilMapBroadleaves
 				Crown.Tier(FMath::Lerp(415.f, 1040.f, T) * Size, FMath::Lerp(150.f, 34.f, FMath::Pow(T, 1.3f)) * Size, Tier < 5 ? 4 : 3,
 					FVector3f(72.f, 72.f, 78.f) * 1.12f * Size);
 			}
+			// One tuft on the leader itself: without it the top was a notch, two tufts with the bare tip between them (2026-12-28).
+			Crown.Tier(1070.f * Size, 0.f, 1, FVector3f(56.f, 56.f, 66.f) * Size);
 			Habit.Fill = 8.f;
 			Habit.Reach = 27.f;
 			Habit.Straight = 0.7f;
@@ -1905,9 +2018,12 @@ namespace IronveilMapBroadleaves
 			Habit.Outward = 0.15f;
 			Habit.Facing = FVector2f(0.5f, 1.f);
 			Habit.Droop = 0.22f;
+			Habit.ThinTo = 860.f * Size;
 			Habit.Cards = 400;
-			Habit.Green = FLinearColor(0.52f, 0.82f, 0.85f);
-			Habit.Gold = FLinearColor(0.93f, 0.9f, 0.85f);
+			// Deep gold, not lemon: the sky lights both faces of a leaf and the map's grade lifts them again, so against the sky a
+			// lighter one came out pale and flat, like cut paper (2026-12-28).
+			Habit.Green = FLinearColor(0.47f, 0.74f, 0.765f);
+			Habit.Gold = FLinearColor(0.84f, 0.81f, 0.71f);
 			Habit.Rust = FLinearColor(0.92f, 0.7f, 0.62f);
 			Habit.Turned = 0.48f;
 			Habit.Deepest = 0.62f;
@@ -1918,10 +2034,11 @@ namespace IronveilMapBroadleaves
 			Habit.BarkBudget[0] = 3300;
 			Habit.BarkBudget[1] = 700;
 			Habit.BarkBudget[2] = 220;
-			// Slim as it is, far off its few sprays stood apart as loose yellow scraps, and drawn as large as the other trees' as
-			// single giant leaves.
-			Habit.CardShare[3] = 0.22f;
-			Habit.CardGrow[3] = 2.2f;
+			// Slim as it is, far off its few sprays stood apart as loose yellow scraps: larger ones than the other trees', and more
+			// of them last. Their own tufts, with sky between, keep them from reading as single giant leaves.
+			Habit.CardGrow[2] = 2.f;
+			Habit.CardShare[3] = 0.36f;
+			Habit.CardGrow[3] = 2.6f;
 			Habit.LeafFrom = 310.f;
 			return Habit;
 		}
@@ -1940,6 +2057,9 @@ namespace IronveilMapBroadleaves
 			Habit.LimbClimb = 0.3f;
 			Habit.Step = 15.f;
 			FTiers Crown(Habit, 635.f * Size, 60.f);
+			// Held in on both counts: a low crown of few masses, and one thrown past the rest stood off it as a flag on a bare twig.
+			Crown.Farthest = 1.05f;
+			Crown.Loose = 0.5f;
 			Crown.Tier(350.f * Size, 170.f * Size, 5, FVector3f(82.f, 82.f, 48.f) * Size);
 			Crown.Tier(395.f * Size, 62.f * Size, 3, FVector3f(80.f, 80.f, 50.f) * Size);
 			Crown.Tier(440.f * Size, 150.f * Size, 5, FVector3f(84.f, 84.f, 54.f) * Size);
@@ -2268,6 +2388,15 @@ namespace IronveilMapBroadleaves
 			Habit.Coarse = 2.5f;
 			Habit.BarkBudget[0] = 380;
 			Habit.BarkBudget[1] = 150;
+			// Every stem and every leaf from far off as well: with half of them, and those gone in the mips, it faded in out of nothing on
+			// the lawn as one ran toward it (plant review 7).
+			Habit.BarkBudget[2] = 100;
+			Habit.BarkBudget[3] = 40;
+			Habit.bSprigs = true;
+			Habit.CardShare[1] = 1.f;
+			Habit.CardGrow[1] = 1.25f;
+			Habit.CardShare[2] = 1.f;
+			Habit.CardShare[3] = 0.7f;
 			Habit.Green = FLinearColor(0.7f, 0.72f, 0.6f);
 			Habit.Gold = FLinearColor(0.9f, 0.72f, 0.58f);
 			Habit.Rust = FLinearColor(0.85f, 0.5f, 0.42f);
@@ -2424,6 +2553,8 @@ namespace IronveilMapBroadleaves
 
 	void FPlant::Build(FIronveilMeshBuilder& Mesh, int32 LOD) const
 	{
+		// A branchlet with less of the sky than this is deep in the crown, where nobody sees whether it is flat.
+		constexpr float InTheDark = 0.3f;
 		const int32 Detail = FMath::Clamp(LOD, 0, 3);
 		for (const int32 Index : Plan->DrawnStems(Detail))
 		{
@@ -2433,7 +2564,35 @@ namespace IronveilMapBroadleaves
 		const int32 Kept = FMath::Min(FMath::RoundToInt(Plan->Cards.Num() * Plan->Habit.CardShare[Detail]), Plan->Cards.Num());
 		for (int32 Index = 0; Index < Kept; ++Index)
 		{
-			Plan->AddLeaves(Mesh, Plan->Cards[Index], Plan->Habit.CardGrow[Detail], Detail);
+			const FCard& Card = Plan->Cards[Index];
+			const float Grow = Plan->Habit.CardGrow[Detail];
+			if (Plan->Habit.bSprigs && (Detail > 1 || (Detail == 1 && Index % 2 == 1)))
+			{
+				FCard Sprig = Card;
+				Sprig.Cell %= 2;
+				// Each level's as large as keeps the bush as dense as the one before it where they change: the smaller it is drawn, the more
+				// of a small leaf is lost in the mips (plant review 8, 2026-12-28: it thinned out, then filled again at 27 m).
+				const float Large = Detail == 1 ? 0.25f : Detail == 2 ? 0.21f : 0.27f;
+				Plan->AddLeaves(Mesh, Sprig, Large, 2);
+			}
+			// A shrub is never far off for its size.
+			else if (Detail == 0 || Plan->IsShrub())
+			{
+				Plan->AddLeaves(Mesh, Card, Grow, Detail);
+			}
+			else if (Detail == 1 && Plan->SkyAt(Card.Base + Card.Axis * (0.5f * Card.Size)) > InTheDark)
+			{
+				Plan->AddHalves(Mesh, Card);
+			}
+			// The loose sprays (cells 2 and 3) are single leaves on a twig already.
+			else if (Detail == 1 || Card.Cell > 1)
+			{
+				Plan->AddLeaves(Mesh, Card, Grow, 2);
+			}
+			else
+			{
+				Plan->AddPair(Mesh, Card, Grow);
+			}
 		}
 	}
 

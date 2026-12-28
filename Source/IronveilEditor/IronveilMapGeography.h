@@ -110,6 +110,19 @@ public:
 	 */
 	static FRoad MakeRoad(FRoad::EKind Kind, double Width, const TArray<FVector2D>& Corners, double Bend = 0.0);
 
+	/**
+	 * What is laid over a small map's land with a mesh of its own and stood on in the land's place: an aircraft bunker's hill, its apron
+	 * and its strip (IronveilMapBunker).
+	 */
+	struct FOverlay
+	{
+		/** Its surface there, and what the terrain's own mesh keeps under (cm). */
+		double Top = 0.0;
+		double Under = 0.0;
+		/** Nothing grows through it. */
+		bool bBare = false;
+	};
+
 	/** A rectangle levelled for building, in map metres. */
 	struct FLevelledArea
 	{
@@ -204,6 +217,12 @@ public:
 		TFunction<FLinearColor(const FVector2D&)> Mix;
 		/** How charred the ground lies (0 to 1): burnt black at 1. */
 		TFunction<double(const FVector2D&)> Burnt;
+		/** How much of the ground (0 to 1) is as Weights has it, whatever its slope, the water and the ways would wear it to. */
+		TFunction<double(const FVector2D&)> Settled;
+		/** How steep the land there looks to the light, as a share of its true slope (IronveilBunkerModel::TurfGentle); 1 where this is empty. */
+		TFunction<double(const FVector2D&)> Gentle;
+		/** Whether something is laid over the land at a point, and how. */
+		TFunction<bool(const FVector2D&, FOverlay&)> Overlay;
 	};
 	explicit FIronveilMapGeography(const FFlatGround& Flat);
 	bool IsFlat() const { return bFlat; }
@@ -300,12 +319,20 @@ public:
 	bool VergeAt(const FVector2D& Metres, FVerge& Out) const;
 	/** FFlatGround::Mix at a point with the roads' gravel shoulders, mouths and rutted stones over it. */
 	FLinearColor FineMix(const FVector2D& Metres) const;
-	/** Whether the playable square carries finer heights than the grid (a small map with roads and relief of its own). */
+	/** FFlatGround::Settled at a point: how much of the ground there is as the small map has it, worn by nothing. */
+	double SettledAt(const FVector2D& Metres) const { return FlatSettled ? FlatSettled(Metres) : 0.0; }
+	/** How steep a small map's land looks to the light, as a share of its true slope (FFlatGround::Gentle). */
+	double GentleAt(const FVector2D& Metres) const { return FlatGentle ? FlatGentle(Metres) : 1.0; }
+	/** Whether something is laid over a small map's land at a point (map metres), and how. */
+	bool OverlayAt(const FVector2D& Metres, FOverlay& Out) const { return FlatOverlay && FlatOverlay(Metres, Out); }
+	/** Whether the playable land carries finer heights than the grid (a small map with roads and relief of its own). */
 	bool HasFineLand() const { return FineLand.Num() > 0; }
-	/** The finer grid: its spacing, its first point and its points along each side (map metres). */
+	/** The finer grid: its spacing, its first point and its points to the east and to the north (map metres): whole 100 m tiles and a cell round them. */
 	static constexpr double FineSpacing = GridSpacing * 0.5;
-	static constexpr double FineMin = 600.0 - GridSpacing;
-	static constexpr int32 FinePoints = 197;
+	static constexpr double FineMinX = 600.0 - GridSpacing;
+	static constexpr double FineMinY = 500.0 - GridSpacing;
+	static constexpr int32 FinePointsX = 197;
+	static constexpr int32 FinePointsY = 261;
 	/**
 	 * The terrain mesh's height at a fine grid point: the land, but sunk out of the way under the roads' and tracks' own
 	 * meshes. LandHeight is the land itself there, for the normals. Points outside the fine grid read the land.
@@ -410,7 +437,7 @@ private:
 	float NaturalHeight(const FVector2D& Metres) const;
 	/** A small map's finished land at a point, worked out there: its pads, roads and tracks levelled in, then carved. */
 	float SmallMapLand(const FVector2D& Metres) const;
-	/** Lays the fine grid over the playable square and sinks the mesh under the roads (FineLand, FineMesh). */
+	/** Lays the fine grid over the playable land and sinks the mesh under the roads and whatever is laid over it (FineLand, FineMesh). */
 	void BuildFineLand();
 	/** The surface at P by a small map's roads: tarmac, kerb, shoulder, ditch and ruts, Outer (the terrain's) past them. */
 	float VergeSurface(const FVector2D& P, const FVerge& Verge, float Outer) const;
@@ -434,12 +461,19 @@ private:
 	TFunction<double(const FVector2D&)> FlatKerb;
 	TFunction<FLinearColor(const FVector2D&)> FlatMix;
 	TFunction<double(const FVector2D&)> FlatBurnt;
+	TFunction<double(const FVector2D&)> FlatSettled;
+	TFunction<double(const FVector2D&)> FlatGentle;
+	TFunction<bool(const FVector2D&, FOverlay&)> FlatOverlay;
 	TArray<FLevelledArea> Levelled;
 	TArray<FBridge> Bridges;
 
 	int32 GridPoints = 0;
 	TArray<float> Heights;
-	/** The fine grid over a small map's playable square: the land, and the terrain mesh (FineMeshHeight). */
+	/** Whether an index lies on the fine grid, and where in its arrays. */
+	static bool IsOnFineGrid(int32 IX, int32 IY) { return IX >= 0 && IY >= 0 && IX < FinePointsX && IY < FinePointsY; }
+	static int32 FineIndex(int32 IX, int32 IY) { return IY * FinePointsX + IX; }
+	static FVector2D FinePlace(int32 IX, int32 IY) { return FVector2D(FineMinX + IX * FineSpacing, FineMinY + IY * FineSpacing); }
+	/** The fine grid over a small map's playable land: the land, and the terrain mesh (FineMeshHeight). */
 	TArray<float> FineLand;
 	TArray<float> FineMesh;
 };

@@ -59,6 +59,8 @@ namespace IronveilMapBroadleaves
 	 * wherever it is seen from its own height. Without a second channel a mesh reads its first there, which never goes as low.
 	 */
 	constexpr float LimbMark = 64.f;
+	/** A trunk's first ring over its foot has this share of -LimbMark: it narrows like a limb's, but is never gone. */
+	constexpr float StaysMark = 0.75f;
 
 	struct FBroadleafPlan;
 

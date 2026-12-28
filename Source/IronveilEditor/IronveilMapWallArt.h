@@ -71,6 +71,19 @@ namespace IronveilMapWallArt
 		UMaterialInterface* Plain = nullptr;
 	};
 
+	/** Every neutral scan's average grey (T_BD_Wall_*): divided by it, a scan is 1 on average and a look's tint alone sets its colour. */
+	inline constexpr float ScanMean = 0.45f;
+
+	/** M_BD_Wall's own steps (HLSL, each the body of a function), for a material that lays more over them: IronveilBunkerLook. */
+	struct FSteps
+	{
+		const TCHAR* Wear = nullptr;
+		const TCHAR* Foot = nullptr;
+		const TCHAR* Color = nullptr;
+		const TCHAR* Normal = nullptr;
+	};
+	FSteps Steps();
+
 	/** Imports the scans and makes M_BD_Wall and M_BD_Pane. The looks' own instances are made as they are first asked for. */
 	bool Build(TArray<FPlainLook> Looks, UTexture2D* FlatBumps, UTexture2D* SkyClouds);
 

@@ -341,18 +341,23 @@ def tamed(sprites, keep):
     return sprites
 
 
-def branchlet(canvas, seed, leaves, palette, leaf=0.08, side_twigs=12, forks=3, clusters=4, wood=rgb255(74, 58, 44), spread=1.0, hang=0.2, bare=0.0, fan=1.0, lift=0.5):
+def branchlet(canvas, seed, leaves, palette, leaf=0.08, side_twigs=12, forks=3, clusters=4, wood=rgb255(74, 58, 44), spread=1.0, hang=0.2, bare=0.0, fan=1.0, lift=0.5, tuft=1.0, apart=0.0):
     """
     The end of a branch, a metre or more of it: a twig with side twigs off it by turns, each forking again, the leaves in
     twos and threes on their outer halves as they grow, hung in depth and painted back to front, every one throwing a
     soft shadow on those behind it, so the spray has a dark inside and a lit outside of its own. `leaf` is a leaf's length
     as a share of the cell, `clusters` the leaf clusters on a fork, `bare` the share of the twigs that have dropped theirs.
+
+    From 30 m off the sheet's small mips are all that is seen, 20 texels to a cell: leaves spread evenly close up there to
+    one flat oval in one colour, a scrap of paper. So a full spray has few side twigs, each drawn together to a `tuft` (how
+    long its forks are to what they would be) with sky between it and the next, and set `apart` from the next in light:
+    gaps and shades some 100 texels across are there at any distance.
     """
     random = np.random.default_rng(seed)
     size = canvas.unit
     main = curve((0, 0), random.uniform(-0.1, 0.1), size * 0.86, random.uniform(-0.3, 0.3), 14)
     drawn = [(main, 0.0052 * size, 0.0016 * size, 0.0)]
-    ends = [(main, 0.0, False)]
+    ends = [(main, 0.0, False, 1.0)]
     side = 1 if random.random() < 0.5 else -1
     for index in range(side_twigs):
         t = 0.04 + 0.89 * (index + random.uniform(0.15, 0.85)) / side_twigs
@@ -360,22 +365,27 @@ def branchlet(canvas, seed, leaves, palette, leaf=0.08, side_twigs=12, forks=3, 
         # Longest a third of the way out, so the spray is a rounded fan.
         reach = size * fan * (0.21 + 0.25 * math.sin(math.pi * min(1.0, 0.3 + 0.7 * t)) ** 0.8) * random.uniform(0.75, 1.12)
         depth = random.normal(0, 0.42)
+        light = 1.0
         points = curve(start, heading + side * random.uniform(0.55, 1.05) * spread, reach, -side * random.uniform(0.05, 0.55), 9)
+        if apart:
+            # Turned by the golden section, so no twig is lit as its neighbours are; the light ones lie over the dark.
+            light += apart * (2 * (index * 0.618 % 1.0) - 1)
+            depth = (light - 1) * 1.6 + random.normal(0, 0.12)
         stripped = random.random() < bare
         drawn.append((points, 0.0031 * size, 0.0013 * size, depth))
-        ends.append((points, depth, stripped))
+        ends.append((points, depth, stripped, light))
         turn = 1 if random.random() < 0.5 else -1
         for fork in range(forks):
             u = 0.24 + 0.66 * (fork + random.uniform(0.1, 0.9)) / forks
             spot, direction = at(points, u)
             lean = depth + random.normal(0, 0.25)
-            twig = curve(spot, direction + turn * random.uniform(0.45, 1.0), reach * random.uniform(0.3, 0.55), -turn * random.uniform(0.0, 0.6), 6)
+            twig = curve(spot, direction + turn * random.uniform(0.45, 1.0), reach * tuft * random.uniform(0.3, 0.55), -turn * random.uniform(0.0, 0.6), 6)
             drawn.append((twig, 0.0019 * size, 0.0011 * size, lean))
-            ends.append((twig, lean, stripped or random.random() < bare))
+            ends.append((twig, lean, stripped or random.random() < bare, light))
             turn = -turn
         side = -side
     placed = []
-    for number, (points, depth, stripped) in enumerate(ends):
+    for number, (points, depth, stripped, light) in enumerate(ends):
         if stripped and random.random() > 0.12:
             continue
         count = clusters + (clusters if number == 0 else 0)
@@ -387,16 +397,16 @@ def branchlet(canvas, seed, leaves, palette, leaf=0.08, side_twigs=12, forks=3, 
                 own = depth + random.normal(0, 0.22)
                 along = np.array([math.sin(direction), math.cos(direction) - hang, random.normal(0.0, lift)])
                 face = np.array([random.normal(0, 0.55), random.normal(0.3, 0.45), 1.0])
-                placed.append((own, spot + random.normal(0, 0.006 * size, 2), along, face, size * leaf * random.uniform(0.68, 1.16)))
+                placed.append((own, spot + random.normal(0, 0.006 * size, 2), along, face, size * leaf * random.uniform(0.68, 1.16), light))
     placed.sort(key=lambda item: item[0])
     middle = len(placed) * 9 // 20
 
     def paint(items, first_rank):
-        for rank, (_, spot, along, face, reach) in enumerate(items):
+        for rank, (_, spot, along, face, reach, light) in enumerate(items):
             share = (first_rank + rank) / max(len(placed) - 1, 1)
             sprite = leaves[random.integers(len(leaves))]
             canvas.shadow(sprite, spot, along, face, reach, 0.26)
-            canvas.sprite(sprite, spot, along, face, reach, pick(random, palette), 0.9, 0.7 + 0.34 * share ** 0.8, 0.32)
+            canvas.sprite(sprite, spot, along, face, reach, pick(random, palette), 0.9, (0.7 + 0.34 * share ** 0.8) * light, 0.32)
 
     paint(placed[:middle], 0)
     for number, (points, r0, r1, depth) in enumerate(sorted(drawn, key=lambda item: item[3])):
@@ -595,10 +605,13 @@ def build(names):
     # The broadleaves' sheets: two full sprays, a loose one, and twigs that have dropped most of their leaves. Painted at
     # their lightest and goldest: the trees tint them green in the shade and rust where the sun has been
     # (IronveilMapBroadleaves).
-    def sprays(seed, leaves, palette, **how):
+    # `full`: what the two full sprays have of their own.
+    def sprays(seed, leaves, palette, full, **how):
         def draw(canvas, cell):
             own = dict(how)
-            if cell == 2:
+            if cell < 2:
+                own.update(full)
+            elif cell == 2:
                 own.update(side_twigs=how.get('side_twigs', 12) * 3 // 4, forks=2, clusters=3, bare=0.12)
             elif cell == 3:
                 own.update(side_twigs=how.get('side_twigs', 12), forks=3, clusters=2, bare=0.8)
@@ -609,27 +622,33 @@ def build(names):
         # The old ash: narrow leaflets gone yellow, some brown.
         leaves = tamed(leaf_set('LeafSet007', 3) + leaf_set('LeafSet006', 3) + leaf_set('LeafSet008', 3, [2, 3, 4, 5]), 0.5)
         palette = [(rgb255(204, 168, 74), 0.44), (rgb255(180, 146, 66), 0.26), (rgb255(158, 148, 78), 0.18), (rgb255(140, 98, 56), 0.12)]
-        sheet('Autumn', CELLS_QUARTERS, sprays(501, leaves, palette, leaf=0.074, side_twigs=13, forks=4, clusters=6, hang=0.35))
+        sheet('Autumn', CELLS_QUARTERS, sprays(501, leaves, palette, leaf=0.074, side_twigs=13, forks=4, clusters=6, hang=0.35,
+              full=dict(leaf=0.084, side_twigs=7, forks=7, clusters=7, spread=0.95, fan=1.2, tuft=0.42, apart=0.33)))
     if wanted('Shade'):
         # The maple.
         leaves = tamed(leaf_set('LeafSet027', 0) + leaf_set('LeafSet021', 0), 0.35)
         palette = [(rgb255(214, 140, 58), 0.42), (rgb255(196, 116, 50), 0.24), (rgb255(206, 160, 76), 0.22), (rgb255(150, 92, 52), 0.12)]
-        sheet('Shade', CELLS_QUARTERS, sprays(521, leaves, palette, leaf=0.09, side_twigs=14, forks=4, clusters=6, hang=0.3))
+        sheet('Shade', CELLS_QUARTERS, sprays(521, leaves, palette, leaf=0.09, side_twigs=14, forks=4, clusters=6, hang=0.3,
+              full=dict(leaf=0.092, side_twigs=8, forks=6, clusters=5, spread=0.95, fan=1.12, tuft=0.42, apart=0.34)))
     if wanted('Birch'):
-        # The birch: small leaves on fine twigs, the spray longer than wide, hung tip down.
+        # The birch: small leaves on fine twigs, the spray longer than wide, hung tip down. Its crown is open, each spray seen
+        # by itself against the sky, so the full ones are many slim twigs well apart in light: with few broad ones the whole
+        # spray was one pointed yellow scrap from 27 m on (2026-12-28).
         leaves = tamed(leaf_set('LeafSet007', 3) + leaf_set('LeafSet006', 3), 0.5)
         palette = [(rgb255(218, 178, 70), 0.5), (rgb255(200, 156, 62), 0.24), (rgb255(164, 152, 74), 0.18), (rgb255(140, 104, 58), 0.08)]
-        sheet('Birch', CELLS_QUARTERS, sprays(541, leaves, palette, leaf=0.058, side_twigs=17, forks=4, clusters=7, spread=0.75, hang=-0.35, fan=0.8, wood=rgb255(66, 48, 40)))
+        sheet('Birch', CELLS_QUARTERS, sprays(541, leaves, palette, leaf=0.058, side_twigs=17, forks=4, clusters=7, spread=0.75, hang=-0.35, fan=0.8, wood=rgb255(66, 48, 40),
+              full=dict(leaf=0.064, side_twigs=14, forks=5, clusters=9, spread=0.86, fan=1.04, tuft=0.18, apart=0.44)))
     if wanted('Canopy'):
         # The oak: late green gone olive, browning at the edges.
         leaves = tamed(leaf_set('LeafSet016', 0) + leaf_set('LeafSet012', 1), 0.6)
         palette = [(rgb255(134, 138, 68), 0.42), (rgb255(154, 144, 70), 0.26), (rgb255(112, 120, 60), 0.14), (rgb255(172, 122, 62), 0.18)]
-        sheet('Canopy', CELLS_QUARTERS, sprays(561, leaves, palette, leaf=0.09, side_twigs=13, forks=4, clusters=6, hang=0.1))
+        sheet('Canopy', CELLS_QUARTERS, sprays(561, leaves, palette, leaf=0.09, side_twigs=13, forks=4, clusters=6, hang=0.1,
+              full=dict(side_twigs=8, forks=6, spread=0.92, fan=1.12, tuft=0.42, apart=0.32)))
     if wanted('Shrub'):
         # The thorn and the shrubs: small leaves, olive with rust among them.
         leaves = tamed(leaf_set('LeafSet006', 3) + leaf_set('LeafSet008', 3), 0.5)
         palette = [(rgb255(132, 134, 72), 0.44), (rgb255(154, 142, 76), 0.24), (rgb255(112, 116, 62), 0.16), (rgb255(172, 112, 62), 0.16)]
-        sheet('Shrub', CELLS_QUARTERS, sprays(581, leaves, palette, leaf=0.06, side_twigs=16, forks=5, clusters=7, hang=0.0))
+        sheet('Shrub', CELLS_QUARTERS, sprays(581, leaves, palette, leaf=0.06, side_twigs=16, forks=5, clusters=7, hang=0.0, full={}))
     if wanted('Fir'):
         fir = twigs('fir_tree_01', [((972, 1204), 0), ((1630, 1312), 0), ((1630, 418), 0), ((632, 366), 0)])
 

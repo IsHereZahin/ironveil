@@ -1102,7 +1102,9 @@ namespace IronveilMapConifersDetail
 	/**
 	 * A clean trunk, and over its upper half a full crown: tiers of limbs to every side, each limb short and hidden by its
 	 * own pads, with a little sky between the tiers. Limbs spread one by one up the stem, bare to a clump at their ends,
-	 * were sticks with too few leaves (the owner, 2026-12-25).
+	 * were sticks with too few leaves (the owner, 2026-12-25). And all of a tier at one height, its pads flat, was a stack of
+	 * shelves with the sky right through between them, from as far off as one sees a crown level (plant review 7): every
+	 * other limb stands half a tier over its neighbours, and each tier over the gaps of the one below.
 	 */
 	FPlan GrowPine(const FPineDesign& Design)
 	{
@@ -1129,7 +1131,8 @@ namespace IronveilMapConifersDetail
 			const int32 View = Random.FRand() < 0.6f ? 0 : 1;
 			Pad.Views = Length > 1.4f ? Large[View] : Small;
 			Pad.Roll = Range(-0.35f, 0.35f);
-			Pad.Roof = Range(0.05f, 0.3f);
+			// Falling to both sides: a cushion of needles, not a plate, when it is seen from the side.
+			Pad.Roof = Range(0.25f, 0.55f);
 			Pad.Mirror = Random.FRand() < 0.5f ? -1.f : 1.f;
 			Pad.Ends = FVector2f(0.5f, 0.85f);
 			Pad.Axis = Middle;
@@ -1148,15 +1151,16 @@ namespace IronveilMapConifersDetail
 		TArray<FStem> Limbs;
 		float Turn = Range(0.f, 2.f * UE_PI);
 		const float Light = Range(0.f, 2.f * UE_PI);
+		const float Apart = Height * (0.93f - Design.CrownFrom) / FMath::Max(Design.Tiers.Num() - 1, 1);
 		for (int32 Tier = 0; Tier < Design.Tiers.Num(); ++Tier)
 		{
 			const float H = static_cast<float>(Tier) / FMath::Max(Design.Tiers.Num() - 1, 1);
 			const int32 Count = Design.Tiers[Tier];
-			Turn += 1.1f;
+			Turn += UE_PI / Count;
 			for (int32 Index = 0; Index < Count; ++Index)
 			{
 				const float Out = Turn + Index * 2.f * UE_PI / Count + Range(-0.3f, 0.3f);
-				const float Z = Height * FMath::Lerp(Design.CrownFrom, 0.93f, H) + Range(-0.35f, 0.35f);
+				const float Z = Height * FMath::Lerp(Design.CrownFrom, 0.93f, H) + Apart * (Index % 2 ? 0.25f : -0.25f) + Range(-0.25f, 0.25f);
 				const float Uneven = Range(0.82f, 1.14f) * (1.f + Design.Asymmetry * FMath::Cos(Out - Light));
 				const float Reach = Design.Reach * Curve({ { 0.f, 0.84f }, { 0.25f, 1.f }, { 0.55f, 0.88f }, { 0.8f, 0.62f }, { 1.f, 0.36f } }, H) * Uneven;
 				const float Size = Range(Design.Pads.X, Design.Pads.Y) * (1.f - 0.22f * H);
@@ -1432,9 +1436,10 @@ namespace IronveilMapConifersDetail
 		// Grown in the forest: a long bare stem, the green only where the light is.
 		Add(EMapMesh::Fir3, TEXT("SM_BD_FirForestA"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 68; D.Height = 16.6f; D.CrownFrom = 6.2f; D.Reach = 2.7f; D.Slim = 0.72f; D.Gaps = 0.08f; D.Asymmetry = 0.24f; D.Ragged = 0.28f; D.Holes = 2; D.Sparse = 0.3f; D.Girth = 0.0142f; D.Lean = 0.3f; }), 25.f, 560.f, 3.236f);
 		Add(EMapMesh::FirForest2, TEXT("SM_BD_FirForestB"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 66; D.Height = 15.2f; D.CrownFrom = 5.2f; D.Above = 4.6f; D.Reach = 2.9f; D.Slim = 0.78f; D.Droop = 1.2f; D.Gaps = 0.12f; D.Asymmetry = 0.28f; D.Ragged = 0.3f; D.Sparse = 0.35f; D.Girth = 0.0142f; D.Lean = 0.5f; }), 23.f, 560.f, 4.125f);
-		// Young and thin, reaching for a gap in the canopy.
-		Add(EMapMesh::FirThin, TEXT("SM_BD_FirThinA"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 67; D.Height = 11.4f; D.CrownFrom = 4.4f; D.Above = 4.1f; D.Reach = 1.9f; D.Slim = 0.8f; D.Whorl = 0.56f; D.Gaps = 0.1f; D.Asymmetry = 0.25f; D.Ragged = 0.3f; D.Girth = 0.0125f; D.Lean = 0.3f; }), 14.f, 420.f, 2.282f);
-		Add(EMapMesh::FirThin2, TEXT("SM_BD_FirThinB"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 4; D.Height = 9.4f; D.CrownFrom = 4.3f; D.Above = 4.2f; D.Reach = 1.95f; D.Slim = 1.05f; D.Whorl = 0.52f; D.Gaps = 0.08f; D.Asymmetry = 0.24f; D.Ragged = 0.26f; D.Girth = 0.0125f; }), 11.f, 320.f, 1.862f);
+		// Young and thin, reaching for a gap in the canopy. Its stem a third stouter than it grew at first: under a crown lifted
+		// over a player's head it stood there as a bare pole beside trunks nearly three times as thick (plant review 6).
+		Add(EMapMesh::FirThin, TEXT("SM_BD_FirThinA"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 67; D.Height = 11.4f; D.CrownFrom = 4.4f; D.Above = 4.1f; D.Reach = 1.9f; D.Slim = 0.8f; D.Whorl = 0.56f; D.Gaps = 0.1f; D.Asymmetry = 0.25f; D.Ragged = 0.3f; D.Girth = 0.0165f; D.Lean = 0.3f; }), 18.f, 420.f, 2.282f);
+		Add(EMapMesh::FirThin2, TEXT("SM_BD_FirThinB"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 4; D.Height = 9.4f; D.CrownFrom = 4.3f; D.Above = 4.2f; D.Reach = 1.95f; D.Slim = 1.05f; D.Whorl = 0.52f; D.Gaps = 0.08f; D.Asymmetry = 0.24f; D.Ragged = 0.26f; D.Girth = 0.0175f; }), 15.f, 320.f, 1.862f);
 		// Half dead: the crown thinned out, bare at the top, one of them snapped.
 		Add(EMapMesh::FirHalfDead, TEXT("SM_BD_FirHalfDeadA"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 97; D.Height = 14.6f; D.Ragged = 0.35f; D.CrownFrom = 3.6f; D.Reach = 2.4f; D.Slim = 0.7f; D.Gaps = 0.38f; D.Sparse = 0.85f; D.Dead = 0.3f; D.DeadTop = 0.3f; D.Stubs = 14; D.Girth = 0.0142f; D.Lean = 0.5f; }), 22.f, 540.f);
 		Add(EMapMesh::FirHalfDead2, TEXT("SM_BD_FirHalfDeadB"), EStock::Fir, Fir([](FFirDesign& D) { D.Seed = 33; D.Height = 13.4f; D.Ragged = 0.35f; D.CrownFrom = 4.6f; D.Above = 4.2f; D.Reach = 2.6f; D.Slim = 0.6f; D.Whorl = 0.74f; D.Gaps = 0.16f; D.Sparse = 0.55f; D.Dead = 0.14f; D.Girth = 0.0165f; D.bBroken = true; }), 23.f, 520.f, 2.571f);

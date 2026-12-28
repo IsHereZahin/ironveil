@@ -3475,22 +3475,35 @@ FIronveilMaterialPin IronveilMapArt::DryHillsideWeight(FIronveilMaterialGraph& G
 	return Graph.Saturate(Graph.Add(Graph.Mul(Graph.OneMinus(Reach), Graph.Scalar(2.f)), Graph.Mul(Graph.Sub(Noise, Graph.Scalar(0.5f)), Graph.Scalar(0.8f))));
 }
 
-UMaterialInterface* IronveilMapArt::MakeGroundDetailInstance(UMaterialInterface* TerrainDetail, UTexture2D* Detail, const FBox2D& Area, const FString& PackageName)
+UMaterialInterface* IronveilMapArt::MakeGroundDetailInstance(UMaterialInterface* TerrainDetail, UTexture2D* Detail, const FBox2D& Area, UTexture2D* Wide, const FBox2D& WideArea, const FString& PackageName)
 {
-	UPackage* Package = TerrainDetail && Detail ? IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension()) : nullptr;
+	UPackage* Package = TerrainDetail && Detail && Wide ? IronveilEditorAssets::MakeFreshPackage(PackageName, FPackageName::GetAssetPackageExtension()) : nullptr;
 	if (!Package)
 	{
 		return nullptr;
 	}
-	const FVector2D Origin = FIronveilMapGeography::MapToWorld2D(Area.Min);
 	UMaterialInstanceConstant* Instance = NewObject<UMaterialInstanceConstant>(Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone);
 	Instance->SetParentEditorOnly(TerrainDetail);
-	Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TerrainGroundDetail), Detail);
-	const FString MixName = Detail->GetName() + IronveilMapGround::MixSuffix;
-	if (UTexture2D* const Mix = LoadObject<UTexture2D>(nullptr, *FString::Printf(TEXT("%s%s.%s"), *Detail->GetPackage()->GetName(), IronveilMapGround::MixSuffix, *MixName), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	auto LayTextures = [Instance](UTexture2D* Ground, const TCHAR* GroundName, const TCHAR* MixName)
 	{
-		Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapGround::TerrainGroundMix), Mix);
-	}
+		Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(GroundName), Ground);
+		const FString Path = FString::Printf(TEXT("%s%s.%s%s"), *Ground->GetPackage()->GetName(), IronveilMapGround::MixSuffix, *Ground->GetName(), IronveilMapGround::MixSuffix);
+		if (UTexture2D* const Mix = LoadObject<UTexture2D>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet))
+		{
+			Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(MixName), Mix);
+		}
+	};
+	auto SetSquare = [Instance](const FBox2D& Square, const TCHAR* XName, const TCHAR* YName, const TCHAR* SideName)
+	{
+		const FVector2D Origin = FIronveilMapGeography::MapToWorld2D(Square.Min);
+		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(XName), static_cast<float>(Origin.X));
+		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(YName), static_cast<float>(Origin.Y));
+		Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(SideName), static_cast<float>(Square.GetSize().GetMax() * 100.0));
+	};
+	LayTextures(Detail, TerrainGroundDetail, IronveilMapGround::TerrainGroundMix);
+	LayTextures(Wide, IronveilMapGround::TerrainGroundWide, IronveilMapGround::TerrainGroundWideMix);
+	SetSquare(Area, TerrainDetailOriginX, TerrainDetailOriginY, TerrainDetailSize);
+	SetSquare(WideArea, IronveilMapGround::TerrainWideOriginX, IronveilMapGround::TerrainWideOriginY, IronveilMapGround::TerrainWideSize);
 	if (IronveilMapGround::bPaintedNoise && ArtRoot == SliceArtRoot)
 	{
 		// Without it the ground would read the empty default, one flat grey: better no map than that one.
@@ -3501,9 +3514,6 @@ UMaterialInterface* IronveilMapArt::MakeGroundDetailInstance(UMaterialInterface*
 		}
 		Instance->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(IronveilMapGround::TerrainGroundNoise), Noise);
 	}
-	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginX), static_cast<float>(Origin.X));
-	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailOriginY), static_cast<float>(Origin.Y));
-	Instance->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TerrainDetailSize), static_cast<float>(Area.GetSize().GetMax() * 100.0));
 	Instance->PostEditChange();
 	return IronveilEditorAssets::SaveAsset(Instance) ? Instance : nullptr;
 }

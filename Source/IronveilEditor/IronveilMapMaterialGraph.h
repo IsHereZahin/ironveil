@@ -65,6 +65,8 @@ public:
 	 * by custom data, which the engine keeps no earlier values of.
 	 */
 	FPin PreviousFrameSwitch(const FPin& Now, const FPin& Before);
+	/** On in the material instances that turn the static switch Name on, Else in all others, which pay nothing for it. */
+	FPin StaticSwitch(FName Name, const FPin& On, const FPin& Else);
 	FPin Time();
 	/** 0 .. 1, different for every instance of an instanced mesh (0.5 on a single mesh): per-plant variation. */
 	FPin PerInstanceRandom();
@@ -137,8 +139,10 @@ public:
 	/**
 	 * How much of a crown's leaves to draw here, 1 but where they stand between the eye and a player who is landing (the game
 	 * says where, IronveilSight): the arm is long then, and a spruce behind the player hid them just as they came down (drop
-	 * gate 2, 2026-12-27). Open around the player's body and closing outward, leaf by leaf. Pixel shader only; one number
-	 * read and one comparison at any other time. The shadow stays whole.
+	 * gate 2, 2026-12-27). Open around the player's body and closing outward, leaf by leaf; round the way from the eye to
+	 * them; and round the eye itself, which on that arm flies through crowns the player passes beside (drop gate 4). Only on
+	 * the picture of whoever follows that player. Pixel shader only; one number read and one comparison at any other time. The
+	 * shadow stays whole.
 	 */
 	FPin ClearOfSight(const FPin& FromCamera);
 	/** The player as the eye sees them (IronveilSight::Player): right, up, ahead (cm; 0 when nobody is followed), how much is thinned for a landing. */

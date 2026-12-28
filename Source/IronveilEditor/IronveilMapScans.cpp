@@ -1110,7 +1110,12 @@ namespace IronveilMapScansDetail
 		Out.Add({ TEXT("wooden_military_crate"), TEXT("ArmyCrate"), FString(), 1024, Plain, { { EMapScan::ArmyCrate, TEXT("ArmyCrate"), {}, { 3000, 900, 220 }, EStand::Foot, 180.f } } });
 		Out.Add({ TEXT("exterior_aircon_unit"), TEXT("AirCon"), TEXT("exterior_aircon_unit_rusted_01"), 1024, Plain,
 			{ { EMapScan::AirCon, TEXT("AirCon"), { TEXT("rusted") }, { 2600, 800, 200 }, EStand::Mounted, 180.f, FVector3f::ZeroVector, ECollide::None, FVector3f(50.f, -5.f, 0.f), 3 } } });
-		Out.Add({ TEXT("trashbag"), TEXT("TrashBag"), FString(), 512, Plain, { { EMapScan::TrashBag, TEXT("TrashBag"), {}, { 900, 320, 100 } } } });
+		{
+			// Solid as far up as it is full: in a box up to its knot whoever landed beside a heap stood on air (drop gate 6).
+			FPiece Bag{ EMapScan::TrashBag, TEXT("TrashBag"), {}, { 900, 320, 100 } };
+			Bag.Solids = { FBox3f(FVector3f(-22.f, -19.f, 0.f), FVector3f(22.f, 19.f, 26.f)) };
+			Out.Add({ TEXT("trashbag"), TEXT("TrashBag"), FString(), 512, Plain, { Bag } });
+		}
 		{
 			// The bag's bright red and buff dusted down; the maker's name and mark painted out.
 			FGrade Dusty;

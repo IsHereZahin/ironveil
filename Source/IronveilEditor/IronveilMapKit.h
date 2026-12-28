@@ -28,7 +28,9 @@ enum class EMapCollision : uint8
 	 */
 	Railing,
 	/** Unseen and solid to the shoulder camera only: it fills a window's opening. Players, shots, throwables and sight pass. */
-	CameraPane
+	CameraPane,
+	/** Unseen and solid to every camera and to nothing else: round what stands so far off a wall that a camera could hang in it. */
+	CameraSolid
 };
 
 /** How far away a piece stops being drawn. */
@@ -121,6 +123,8 @@ public:
 	void Solid(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size, const FQuat& LocalRotation = FQuat::Identity, EMapCull Cull = EMapCull::Prop);
 	/** Fills a window's opening for the shoulder camera alone (EMapCollision::CameraPane). */
 	void CameraPane(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size);
+	/** Keeps cameras out of something players walk and shoot past (EMapCollision::CameraSolid). */
+	void CameraSolid(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size);
 	/** An upright cylinder Diameter across and Height tall, centred at Center (turned by Rotation). */
 	void Cylinder(EMapSurface Look, const FVector& Center, float Diameter, float Height, const FQuat& Rotation = FQuat::Identity,
 		EMapCollision Collision = EMapCollision::Block, EMapCull Cull = EMapCull::Building);
@@ -170,7 +174,11 @@ public:
 
 	/** Keeps trees and scattered props out of a footprint (map metres; Yaw as for parts). */
 	void Reserve(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, double Clearance = 2.0);
-	bool IsFree(const FVector2D& Metres, double Clearance = 0.0) const;
+	/**
+	 * Whether a point lies at least Clearance metres off all ground that is kept. With bUpToWalls the open ground round a
+	 * building counts as free, only the building itself does not: for what is stacked against its wall.
+	 */
+	bool IsFree(const FVector2D& Metres, double Clearance = 0.0, bool bUpToWalls = false) const;
 	/**
 	 * Something standing on a road on purpose (a vehicle, a gate's boom, a checkpoint's barriers), which the road walks go
 	 * round: footprints in map metres, Yaw as for parts.
@@ -210,6 +218,8 @@ public:
 	 * often a tree's nearest neighbour is of its own kind, so a grove repeating one design shows in the log.
 	 */
 	void LogPlantMix() const;
+	/** Every tree whose trunk stands within Reach metres (20 m or less) of a point (design metres): how far, its crown's reach (metres) and its kind. */
+	void EachTreeNear(const FVector2D& Metres, double Reach, TFunctionRef<void(double Away, double Crown, EMapMesh Kind)> Visit) const;
 	/**
 	 * How far (metres) the nearest tree's trunk stands from a point (design metres), at most Reach (20 m or less), and
 	 * that tree's crown reach (0 when none is that near) and kind (left as it is when none is).
@@ -303,6 +313,7 @@ private:
 		}
 	};
 	void Add(const FGroupKey& Key, const FTransform& Transform);
+	void StopCameras(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size, EMapCollision Collision);
 	/** Takes a part into the merge under way, if it is one a merged mesh draws; its collision stays as a hidden part. */
 	bool Merge(const FGroupKey& Key, const FTransform& Transform);
 
@@ -362,6 +373,8 @@ private:
 		FVector2D HalfSize;
 		double Cos;
 		double Sin;
+		/** How much of HalfSize is the open ground kept round a building (Footprint), in metres. */
+		double Margin = 0.0;
 	};
 
 	TMap<FGroupKey, TArray<FTransform>> Groups;

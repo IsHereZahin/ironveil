@@ -36,6 +36,7 @@
 #include "Materials/MaterialExpressionSaturate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionSine.h"
+#include "Materials/MaterialExpressionStaticSwitchParameter.h"
 #include "Materials/MaterialExpressionStep.h"
 #include "Materials/MaterialExpressionSubtract.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
@@ -308,7 +309,7 @@ namespace
 	bool Fill(UMaterialParameterCollection& Sight)
 	{
 		const FLinearColor Nobody(0.f, 0.f, 0.f, 0.f);
-		const FName Names[] = { IronveilSight::Player, IronveilSight::Way, IronveilSight::WayWas, IronveilSight::Step };
+		const FName Names[] = { IronveilSight::Player, IronveilSight::Way, IronveilSight::WayWas, IronveilSight::Lag, IronveilSight::LagWas };
 		bool bChanged = false;
 		for (const FName Name : Names)
 		{
@@ -380,7 +381,10 @@ FIronveilMaterialPin FIronveilMaterialGraph::SightOf(FName Name)
 
 FIronveilMaterialPin FIronveilMaterialGraph::ClearOfSight(const FPin& FromCamera)
 {
-	// Nothing left within two metres of the player, seen at their distance, and all of it from four.
+	// Nothing left within two metres of the player, seen at their distance, and all of it from four. Near the eye that is a cone
+	// too narrow to see through: a crown it flew into covered three quarters of the picture for most of a second. So nothing
+	// within a metre and a half of the way to the player either, and nothing within three metres of the eye, all of it from
+	// five: a fifth of a second as the canopy flies.
 	return Custom(TEXT(R"(
 if (Player.w <= 0.0 || GetShadowReplaceState())
 {
@@ -388,8 +392,10 @@ if (Player.w <= 0.0 || GetShadowReplaceState())
 }
 float Ahead = max(dot(Ray, ResolvedView.ViewForward), 1.0);
 float2 Off = float2(dot(Ray, ResolvedView.ViewRight), dot(Ray, ResolvedView.ViewUp)) * (Player.z / Ahead) - Player.xy;
+float Beside = length(Off);
+float Open = min(saturate((Beside - 200.0) / 220.0), saturate((Beside * Ahead / Player.z - 150.0) / 100.0));
 float Behind = saturate((Ahead - Player.z + 120.0) / 80.0);
-return 1.0 - Player.w * (1.0 - max(saturate((length(Off) - 200.0) / 220.0), Behind));)"),
+return 1.0 - Player.w * (1.0 - min(saturate((length(Ray) - 300.0) / 200.0), max(Open, Behind)));)"),
 		{ { TEXT("Ray"), FromCamera }, { TEXT("Player"), SeenPlayer() } }, 1);
 }
 
@@ -448,6 +454,16 @@ FIronveilMaterialPin FIronveilMaterialGraph::TextureObject(UTexture* InTexture, 
 	Node->ParameterName = Parameter;
 	Node->Texture = InTexture;
 	Node->SamplerType = Sampler;
+	return { Node };
+}
+
+FIronveilMaterialPin FIronveilMaterialGraph::StaticSwitch(FName Name, const FPin& On, const FPin& Else)
+{
+	auto* Node = New<UMaterialExpressionStaticSwitchParameter>();
+	Node->ParameterName = Name;
+	Node->DefaultValue = false;
+	Node->A.Connect(On.Output, On.Expression);
+	Node->B.Connect(Else.Output, Else.Expression);
 	return { Node };
 }
 

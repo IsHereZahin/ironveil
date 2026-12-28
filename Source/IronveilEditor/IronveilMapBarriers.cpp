@@ -830,8 +830,12 @@ namespace IronveilMapBarriersDetail
 	constexpr float WireSag = 55.f;
 	/** A little thicker than a real conductor. */
 	constexpr float WireRadius = 1.6f;
-	/** At a pixel and a fifth across, a wire's edge still stepped into dashes while the view turned: this makes it 1.7. */
-	constexpr float WireBlunt = 0.25f;
+	/**
+	 * Two pixels across, a whole number: at one and a half a picture's own dots take one row here and two there, a quarter lighter
+	 * and darker along the wire, and it steps so wherever it has only just come into sight (vegetation review, round 7,
+	 * 2026-12-28). It pales as it widens, so it weighs little more.
+	 */
+	constexpr float WireBlunt = 0.4f;
 
 	/** A pole's radius at a height over its foot. */
 	float PoleRadius(float Z)
@@ -971,6 +975,12 @@ namespace IronveilMapBarriersDetail
 	 * in U; in V what its sides want over a six-sided wire's 0.6 of a pixel; and in its colour's red how little of it is
 	 * painted red (1: bare steel).
 	 *
+	 * What is thinner than the pylons' cables is a line along the road, seen from its own height as well, where woods and
+	 * hills stand behind it: in the sky's colour its three were a pale river before the dark wood (round 3). It takes the
+	 * wood's there, and from 72 m on it is drawn in, gone by 102, wherever it does not stand clear against the sky.
+	 * The pylons' cables hang as low where they sag, before woods a few hundred metres off: they take the paler colour those
+	 * have in the haze (plant review 8, 2026-12-28: a white-blue band across every far wood).
+	 *
 	 * With Galvanised, M_BD_ThinSteel: the same for what is also seen from arm's length, so lit, in that photograph of
 	 * weathered zinc; its colour's red is then its tone.
 	 */
@@ -993,27 +1003,31 @@ namespace IronveilMapBarriersDetail
 		// Below: how far it lies under the eye's own height (a direction's Z). Way: how far off it is, in the distances at which it is lost over land.
 		const FString Placed = Drawn + TEXT("float Below = -normalize(Ray).z; float Way = length(Ray) / max(Real * 7500.0, 6000.0); ");
 		// Down: looking down at it by nothing (0) to 4 degrees (1). Keep: how much of its own colour is left over what is behind it.
-		const FString Kept = Placed + TEXT("float Down = smoothstep(0.0, 0.07, Below); "
+		const FString Kept = TEXT("float Down = smoothstep(0.0, 0.07, Below); "
 			"float Keep = lerp(pow(Real / Wide, 0.6), Real / Wide * (1.0 - smoothstep(0.7, 1.0, Way)), Down); "
 			"float3 Behind = lerp(float3(0.27, 0.36, 0.46), float3(0.17, 0.16, 0.1), Down); ");
+		// Roadside: 1 for what is thinner than a pylon's cable. Gone: how far such a wire is drawn in; none of it from 3.5 degrees over the eye
+		// on. That turns within half a degree: left half drawn in, a length of it would be thinner than a pixel and break into dots.
+		const FString Lined = Placed + TEXT("float Roadside = step(Real, 4.0); float Gone = Roadside * smoothstep(0.6, 0.85, Way) * smoothstep(-0.062, -0.052, Below); ");
 		// Landing under a canopy the eye passes within reach of a power wire, which then lay across the whole screen as a black
-		// slab: from 4.5 m on it draws in, and from 1.2 m there is none. Nobody on foot comes so near to one. Nor does anybody on
-		// foot look down on one steeply enough for it to be drawn in where it is lost.
+		// slab: from 4.5 m on it draws in, and from 1.2 m there is none. Nobody on foot comes so near to one.
 		const FString Reach = Galvanised ? Drawn + TEXT("return Out * (Wide - Real);")
-			: Placed + TEXT("float Lost = smoothstep(1.0, 1.15, Way) * smoothstep(0.03, 0.09, Below); return Out * (Wide * smoothstep(120.0, 450.0, length(Ray)) * (1.0 - Lost) - Real);");
+			: Lined + TEXT("float Lost = max(Gone, smoothstep(1.0, 1.15, Way) * smoothstep(0.03, 0.09, Below)); return Out * (Wide * smoothstep(120.0, 450.0, length(Ray)) * (1.0 - Lost) - Real);");
 		Graph.Output(Graph.Custom(*Reach, { { TEXT("Ray"), Ray }, { TEXT("Out"), Graph.VertexNormal() }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 3), MP_WorldPositionOffset);
 		if (Galvanised)
 		{
-			const FIronveilMaterialPin Keep = Graph.Custom(*(Kept + TEXT("return Keep;")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 1);
+			const FIronveilMaterialPin Keep = Graph.Custom(*(Placed + Kept + TEXT("return Keep;")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 1);
 			const FIronveilMaterialPin Zinc = Graph.Texture(Galvanised, Graph.Custom(TEXT("return float2(P.x + P.y, P.z) / 90.0;"), { { TEXT("P"), Graph.WorldPosition() } }, 2));
 			Graph.Output(Graph.Mul(Graph.Mul(Zinc, Graph.Color(FLinearColor(0.255f, 0.262f, 0.272f))), Graph.Mul(Bare, Keep)), MP_BaseColor);
-			Graph.Output(Graph.Custom(*(Kept + TEXT("return Behind * 0.75 * (1.0 - Keep);")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 3), MP_EmissiveColor);
+			Graph.Output(Graph.Custom(*(Placed + Kept + TEXT("return Behind * 0.75 * (1.0 - Keep);")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt } }, 3), MP_EmissiveColor);
 			Graph.Output(Graph.Scalar(0.5f), MP_Roughness);
 			Graph.Output(Graph.Scalar(0.f), MP_Metallic);
 			return IronveilMapMaterials::Finish(Material, Graph);
 		}
 		Material->SetShadingModel(MSM_Unlit);
-		Graph.Output(Graph.Custom(*(Kept + TEXT("return lerp(Behind, lerp(float3(0.05, 0.022, 0.016), float3(0.022, 0.023, 0.025), Bare), Keep);")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt }, { TEXT("Bare"), Bare } }, 3), MP_EmissiveColor);
+		// Behind either: the land, over it a wood in some haze (the farther off, the paler), and the sky from 6 degrees over the eye on.
+		const TCHAR* const BehindLine = TEXT("Behind = lerp(lerp(lerp(float3(0.13, 0.17, 0.21), float3(0.06, 0.09, 0.125), Roadside), float3(0.27, 0.36, 0.46), smoothstep(0.05, 0.1, -Below)), lerp(float3(0.17, 0.16, 0.1), float3(0.115, 0.125, 0.065), Roadside), Down); ");
+		Graph.Output(Graph.Custom(*(Lined + Kept + BehindLine + TEXT("return lerp(Behind, lerp(float3(0.05, 0.022, 0.016), float3(0.022, 0.023, 0.025), Bare), Keep * (1.0 - Gone));")), { { TEXT("Ray"), Ray }, { TEXT("Real"), Real }, { TEXT("Blunt"), Blunt }, { TEXT("Bare"), Bare } }, 3), MP_EmissiveColor);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}
 

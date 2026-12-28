@@ -19,9 +19,6 @@ namespace IronveilMapWallArtDetail
 	using namespace IronveilMapWallArt;
 	using FPin = FIronveilMaterialPin;
 
-	/** Every scan's average is brought to this grey, so a look's tint alone sets its colour. */
-	constexpr float ScanMean = 0.45f;
-
 	/** A scanned finish: its colour (its roughness about the average in the alpha) and its relief. */
 	struct FScan
 	{
@@ -1585,6 +1582,13 @@ return float2(Turn + yaw, clamp(1.0 - up, 0.01, 0.97));
 		Instance->PostEditChange();
 		return IronveilEditorAssets::SaveAsset(Instance) ? Instance : nullptr;
 	}
+}
+
+IronveilMapWallArt::FSteps IronveilMapWallArt::Steps()
+{
+	using namespace IronveilMapWallArtDetail;
+
+	return { WearCode, FootCode, ColorCode, NormalCode };
 }
 
 bool IronveilMapWallArt::Build(TArray<FPlainLook> Looks, UTexture2D* FlatBumps, UTexture2D* SkyClouds)

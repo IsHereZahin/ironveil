@@ -178,8 +178,8 @@ namespace IronveilMapPlots
 				FLine({ { 760.5, 694.0 }, { 768.0, 695.2 }, { 777.0, 695.6 }, { 784.0, 693.8 }, { 797.0, 693.6 }, { 803.0, 698.0 }, { 806.0, 706.0 }, { 808.0, 715.0 } }, 81, 1.0),
 				// The short cut from the gate to the bus shelter.
 				FLine({ { 758.0, 692.3 }, { 748.0, 699.0 }, { 740.0, 704.2 }, { 736.2, 706.3 } }, 82, 1.4),
-				// The pump house, down the baulk to the fields' foot; off it to the bales.
-				FLine({ { 714.5, 702.0 }, { 711.5, 694.0 }, { 709.9, 688.0 }, { 709.6, 666.0 }, { 709.0, 640.0 } }, 83, 0.8),
+				// The pump house, down the baulk to the back way into the bunker's hill.
+				FLine({ { 714.5, 702.0 }, { 711.5, 694.0 }, { 709.9, 688.0 }, { 709.6, 670.0 }, { 711.2, 660.0 }, { 714.0, 651.5 } }, 83, 0.8),
 				// From the shop's side, clear of its pallets, past the lean-to's low eave to the barn; and from the lean-to to the road.
 				FLine({ { 769.6, 730.3 }, { 773.0, 730.0 }, { 777.0, 730.6 }, { 782.0, 732.0 }, { 785.6, 736.4 }, { 790.5, 739.5 } }, 84, 0.6),
 				FLine({ { 778.5, 731.0 }, { 779.5, 720.0 } }, 84, 0.8),
@@ -273,9 +273,6 @@ namespace IronveilMapPlots
 		/** Tipped out in the middle of the ploughed plot for the spring: all there is to get behind between its track and the hedge 45 m on. */
 		const FVector2D MuckAt(784.0, 661.0);
 		constexpr double MuckHalf = 3.4;
-		/** A dry pit in the corn, dug for marl long ago and ploughed round ever since: the only cover out in that field. */
-		const FVector2D PitAt(716.0, 617.0);
-		constexpr double PitHalf = 3.8;
 
 		void Measure(const FVector2D& P, FLand& Out)
 		{
@@ -403,10 +400,8 @@ namespace IronveilMapPlots
 			const double East = Inside(P, 821.0, 733.0, 844.5, 767.0);
 			const double Orchard = Inside(P, 814.0, 694.8, 857.0, 709.0);
 			const double Strip = Inside(P, 659.5, 692.0, 706.8, 701.6);
-			// Laid open when the woods were cleared (2026-12-24): the pasture up the saddle, and the field below the Long Field.
+			// Laid open when the woods were cleared (2026-12-24): the pasture up the saddle.
 			const double Saddle = Inside(P, 659.5, 822.0, 756.5, 872.0);
-			const double FromPit = FVector2D((P.X - PitAt.X) / 1.25, P.Y - PitAt.Y).Size() + 1.5 * (Noise(P / 2.6, 769) - 0.5);
-			const double Corn = Inside(P, 675.0, 603.0, 748.0, 634.5) * Ramp(5.6, 6.6, FromPit);
 			// Out in the common grass: scrapes, most of them by the ways.
 			// Worn through only at their hearts and grass standing in islands all over them, running out thin over some metres: filled
 			// to a drawn edge they lay on the land like a map's countries (2026-12-24).
@@ -432,10 +427,11 @@ namespace IronveilMapPlots
 
 			// Mown and carted: what the rake missed lies loose in patches a stride to a few metres wide, more of it below the road, and
 			// the aftermath comes green between. Its swathes and rows lay across the land like ruled bars (2026-12-25).
+			// It thins out into the grass on every side: with an edge of its own it lay on the meadows in pale flakes from the air (2026-12-27).
 			const double Missed = 0.55 * Noise(Spun(P, -21.0) / 4.6, 735) + 0.3 * Noise(Spun(P, 38.0) / 1.7, 736) + 0.15 * Noise(P / 0.6, 758);
 			Scrape = FMath::Lerp(Scrape, 0.6 * Scrape, Hay);
 			Dry = FMath::Lerp(Dry, FMath::Lerp(-0.35, 0.4, Ramp(0.32, 0.68, Other)), Hay);
-			Out.Straw = 0.62 * FMath::Max(NearHay * Ramp(0.5, 0.7, Missed), FarHay * Ramp(0.56, 0.76, Missed));
+			Out.Straw = 0.42 * FMath::Max(NearHay * Ramp(0.42, 0.82, Missed), FarHay * Ramp(0.48, 0.88, Missed));
 
 			// Wet pasture: green in its hollows, bleached on what stands out of the wet, dark where it was poached.
 			// Two ways still show through it.
@@ -468,15 +464,6 @@ namespace IronveilMapPlots
 			Scrape = FMath::Lerp(Scrape, 0.8 * Worn(0.5, 0.95, Other), Saddle);
 			Dry = FMath::Lerp(Dry, FMath::Lerp(-0.42, 0.42, Ramp(0.22, 0.78, Swell + 0.22 * (Broad - 0.5))), Saddle);
 
-			// Winter corn just through: drilled earth with a faint green haze over it in broad patches, and the wheelings. In green
-			// lines on the brown it lay under the high views like a paddy (the owner, 2026-12-25).
-			const double Drilled = P.X + 0.4 * (Noise(P / 11.0, 768) - 0.5);
-			const double Wheels = 1.0 - Ramp(0.16, 0.46, FMath::Abs(12.6 * FMath::Abs(FMath::Frac(Drilled / 12.6) - 0.5) - 0.9) + 0.25 * Ragged);
-			const double Soil = 0.8 - 0.03 * FMath::Cos(UE_DOUBLE_TWO_PI * Drilled / 1.56) + 0.14 * Ramp(0.36, 0.7, Broad) + 0.08 * Ragged;
-			Scrape = FMath::Lerp(Scrape, FMath::Clamp(FMath::Max(Soil, 0.95 * Wheels), 0.0, 0.95), Corn);
-			Damp = FMath::Lerp(Damp, 0.18 + 0.12 * Wheels, Corn);
-			Dry = FMath::Lerp(Dry, -0.3, Corn);
-
 			// The Long Field's baulk, and its western half with the clover coming through the stubble.
 			const double OnField = (1.0 - Ramp(684.0, 687.0, P.Y)) * Ramp(641.0, 645.0, P.Y);
 			Out.Unsown = OnField * (1.0 - Ramp(1.7, 2.6, FMath::Abs(P.X - 708.4) + 1.4 * (Noise(P / 5.0, 737) - 0.5)));
@@ -487,7 +474,7 @@ namespace IronveilMapPlots
 			// Everywhere but on what is worked: patches 1 to 3 m across bleached to straw, and others the frost and the moles have
 			// left half bare, so no turf lies in one even green (gate 2, 2026-12-24). They gather, a stretch of ground with many
 			// next to one with hardly any: spread evenly they looked like a leopard's skin from the air.
-			const double Turf = (1.0 - Roots) * (1.0 - Rushy) * (1.0 - OnField) * (1.0 - Corn);
+			const double Turf = (1.0 - Roots) * (1.0 - Rushy) * (1.0 - OnField);
 			const double Bleached = 0.62 * Noise(Spun(P, 23.0) / 2.3, 753) + 0.38 * Noise(Spun(P, -37.0) / 0.95, 754);
 			const double Thin = 0.62 * Noise(Spun(P, -19.0) / 2.0, 762) + 0.38 * Noise(P / 0.8, 763);
 			const double Gathered = Ramp(0.3, 0.7, Noise(Spun(P, 31.0) / 15.0, 764));
@@ -531,15 +518,6 @@ namespace IronveilMapPlots
 				Out.Straw = FMath::Max(Out.Straw, 0.5 * Heaped * Ramp(0.55, 0.75, Noise(P / 0.9, 745)));
 			}
 
-			if (FromPit < 9.0)
-			{
-				// Its spoil in a low rim, dry grass on it and down its sides, the floor trodden by sheep.
-				const double Rim = FMath::Exp(-FMath::Square((FromPit - 5.3) / 1.2));
-				Out.Carve += 40.0 * Rim - 88.0 * (1.0 - Ramp(1.8, 4.7, FromPit));
-				Scrape = FMath::Max(Scrape, 0.85 * (1.0 - Ramp(2.0, 3.9, FromPit + 1.3 * Ragged)));
-				Dry = FMath::Lerp(Dry, 0.4, Rim);
-			}
-
 			// Burnt black a stride round the saloon, further out here than there, and the grass killed brown for a metre or two past that.
 			const FVector2D FromWreck = P - WreckAt;
 			if (FromWreck.SizeSquared() < 49.0)
@@ -566,10 +544,10 @@ namespace IronveilMapPlots
 			// 2026-12-25, and looked like corn from every side.
 			Out.Earth *= 1.0 - 0.9 * Out.Wet;
 			Out.Dry = FMath::Lerp(Out.Dry, -0.75, Out.Wet);
-			Out.Kept = FMath::Max3(FMath::Max3(Grazed, Roots, Corn), FMath::Max3(Hay, Paddock, Saddle), FMath::Max(Orchard, Rushy));
+			Out.Kept = FMath::Max3(FMath::Max(Grazed, Roots), FMath::Max3(Hay, Paddock, Saddle), FMath::Max(Orchard, Rushy));
 			Out.Plot = FMath::Max3(Out.Kept, FMath::Max(Rough, Strip), East);
 			Out.Hay = Hay;
-			Out.Dug = FMath::Max(Roots, Corn);
+			Out.Dug = Roots;
 			Out.Damp = FMath::Max3(Out.Damp, Damp, 0.36 * Out.Wet);
 		}
 	}
@@ -607,7 +585,7 @@ namespace IronveilMapPlots
 
 	const TArray<FBox2D>& Heaps()
 	{
-		static const TArray<FBox2D> All = { FBox2D(MuckAt - FVector2D(1.0, MuckHalf - 0.7), MuckAt + FVector2D(1.0, MuckHalf - 0.7)), FBox2D(PitAt - FVector2D(PitHalf, PitHalf), PitAt + FVector2D(PitHalf, PitHalf)) };
+		static const TArray<FBox2D> All = { FBox2D(MuckAt - FVector2D(1.0, MuckHalf - 0.7), MuckAt + FVector2D(1.0, MuckHalf - 0.7)) };
 		return All;
 	}
 }

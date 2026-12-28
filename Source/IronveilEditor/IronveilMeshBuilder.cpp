@@ -626,6 +626,15 @@ UStaticMesh* IronveilMeshAssets::SaveStaticMesh(const FString& PackageName, cons
 			Element.Center = FVector(Capsule.Center);
 			Body->AggGeom.SphylElems.Add(Element);
 		}
+		for (const TArray<FVector3f>& Corners : Shapes.Hulls)
+		{
+			FKConvexElem& Element = Body->AggGeom.ConvexElems.AddDefaulted_GetRef();
+			for (const FVector3f& Corner : Corners)
+			{
+				Element.VertexData.Add(FVector(Corner));
+			}
+			Element.UpdateElemBox();
+		}
 		break;
 	case EIronveilMeshCollision::None:
 		// No shapes, and traces use the (empty) simple ones: nothing to hit.

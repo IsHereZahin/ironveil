@@ -25,8 +25,9 @@
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
 #include "IronveilEditorAssets.h"
-#include "IronveilMapAirfield.h"
 #include "IronveilMapArt.h"
+#include "IronveilMapBunker.h"
+#include "IronveilMapBunkerShowcase.h"
 #include "IronveilMapFoliage.h"
 #include "IronveilMapGeography.h"
 #include "IronveilMapHouses.h"
@@ -36,6 +37,7 @@
 #include "IronveilMapPlaces.h"
 #include "IronveilMapShowcase.h"
 #include "IronveilMapSlice.h"
+#include "IronveilMapStripLand.h"
 #include "IronveilMeshBuilder.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -56,12 +58,12 @@ namespace IronveilMapCommandletDetail
 	const FString HouseCatalogPackage = TEXT("/Game/Maps/Dev/L_HouseCatalog");
 	/** Every reusable object of the map in rows on flat ground, to review and approve them (IronveilMapShowcase). */
 	const FString ShowcasePackage = TEXT("/Game/Maps/Dev/L_AssetShowcase");
+	/** The aircraft bunker's second place, turned and on falling land, to see that it stands anywhere (IronveilMapBunkerShowcase). */
+	const FString BunkerShowcasePackage = TEXT("/Game/Maps/Dev/L_BunkerShowcase");
 	/** Brackenford, the one-place vertical slice brought to shipped quality first (IronveilMapSlice). */
 	const FString SlicePackage = TEXT("/Game/Maps/L_Brackenford");
 	/** The main menu's scene: the hero on Brackenford's country road. */
 	const FString SliceLobbyPackage = TEXT("/Game/Maps/L_BrackenfordLobby");
-	/** Harrow Airfield, where a match opens: streamed in far beyond the match's land (IronveilMapAirfield). */
-	const FString AirfieldPackage = TEXT("/Game/Maps/L_Airfield");
 	const TCHAR* TemplateMapPath = TEXT("/Engine/Maps/Templates/Template_Default.Template_Default");
 
 	UWorld* CopyTemplateWorld(const FString& PackageName)
@@ -822,6 +824,46 @@ namespace IronveilMapCommandletDetail
 		return IronveilEditorAssets::SaveAsset(&World);
 	}
 
+	/** The navigation mesh over a small map's players' land, from under its lowest ground to over the tallest thing on it (world cm). */
+	void AddNavigation(UWorld& World, const FBox2D& Playable, double Low, double High, const TCHAR* Label)
+	{
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		// World X is map north, world Y map east.
+		const FVector2D Middle = FIronveilMapGeography::ToWorld2D(Playable.GetCenter());
+		ANavMeshBoundsVolume* Bounds = World.SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), FTransform(FVector(Middle, (Low + High) * 0.5)), Parameters);
+		UCubeBuilder* Builder = NewObject<UCubeBuilder>();
+		Builder->X = static_cast<float>(Playable.GetSize().Y * 100.0);
+		Builder->Y = static_cast<float>(Playable.GetSize().X * 100.0);
+		Builder->Z = static_cast<float>(High - Low);
+		UActorFactory::CreateBrushForVolumeActor(Bounds, Builder);
+		Bounds->SetActorLabel(Label);
+		BuildMapNavigation(World);
+	}
+
+	/** Whether one gets to the bunker from a place: before its gate, into its hall by the small doors and over its crest; and that nobody is sent into its hollows. */
+	void CheckBunkerNavigation(UWorld& World, const FIronveilMapGeography& Ground, const IronveilMapBunker::FSite& Bunker, const FVector& From)
+	{
+		auto OnFloor = [&Bunker](const FVector2D& Local) { return FVector(FIronveilMapGeography::ToWorld2D(Bunker.ToMap(Local)), Bunker.Level + 50.0); };
+		const TPair<const TCHAR*, FVector> Goals[] = { { TEXT("the apron"), OnFloor(FVector2D(40.0, -6.0)) }, { TEXT("the hall"), OnFloor(FVector2D(-12.0, 9.0)) },
+			{ TEXT("the crest"), Ground.GroundAt(Bunker.ToMap(FVector2D(-18.6, -3.0)), 50.f) } };
+		for (const TPair<const TCHAR*, FVector>& Goal : Goals)
+		{
+			const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(&World, From, Goal.Value);
+			const bool bFound = Path && Path->IsValid() && !Path->IsPartial();
+			UE_LOG(LogIronveilContent, Display, TEXT("Navigation %s, %s: %s (%.0f m)."), Bunker.Name, Goal.Key, bFound ? TEXT("ok") : TEXT("NO PATH"), Path ? Path->GetPathLength() / 100.f : 0.f);
+		}
+		// Under the hall's floor, and over its roof.
+		const UNavigationSystemV1* const Navigation = UNavigationSystemV1::GetCurrent(&World);
+		for (const double Height : { -200.0, 1130.0 })
+		{
+			const FVector Hollow(FIronveilMapGeography::ToWorld2D(Bunker.ToMap(FVector2D(-18.0, 0.0))), Bunker.Level + Height);
+			FNavLocation Found;
+			const bool bOpen = Navigation && Navigation->ProjectPointToNavigation(Hollow, Found, FVector(100.0));
+			UE_LOG(LogIronveilContent, Display, TEXT("Navigation %s, the hollow %.0f m over its floor: %s."), Bunker.Name, Height / 100.0, bOpen ? TEXT("OPEN") : TEXT("ok"));
+		}
+	}
+
 	/**
 	 * L_Brackenford: the vertical slice (IronveilMapSlice), a small map of its own on the same builders as the island:
 	 * its relief and roads as the geography, 3 by 3 terrain tiles played on in the middle of a backdrop of hills, the
@@ -832,11 +874,13 @@ namespace IronveilMapCommandletDetail
 		const double Start = FPlatformTime::Seconds();
 		const FIronveilMapGeography Ground(IronveilMapSlice::Ground());
 		const FBox2D Playable = IronveilMapSlice::PlayableArea();
+		const FBox2D Square = IronveilMapSlice::PaintedSquare();
 		// The place first, so the ground's texture knows where its trees stand.
 		FIronveilMapMarks Marks;
 		FIronveilMapKit Kit(Ground, Art, Marks);
 		IronveilMapSlice::Build(Kit);
-		// The wear over the playable square in a texture (about 30 cm a texel), finer than the terrain's grid can draw it.
+		// The wear over the painted square in a texture (about 15 cm a texel), finer than the terrain's grid can draw it, and over the
+		// country round it in a coarser one: its fields' edges, gates and wheel marks, 44 cm a texel.
 		// Under a grown tree (slice review 10, 2026-12-22: trunks stood on an even floor, lone trees on clean lawn): its
 		// foot in its own shade and damp, a third darker within 1.5-2.5 m of the trunk, and its leaves fallen out to the
 		// crown's edge, thinning there, and kept out of the woods' glades as the floor's own litter is (vegetation review
@@ -849,7 +893,7 @@ namespace IronveilMapCommandletDetail
 		const FVector SunWay = MapSunRotation.Vector();
 		const TArray<FIronveilMapKit::FStructureFootprint> Heavy = Kit.HeavyInShade(-FVector2D(SunWay.Y, SunWay.X).GetSafeNormal());
 		UE_LOG(LogIronveilContent, Display, TEXT("Brackenford: a dark foot under %d things in the buildings' shade."), Heavy.Num());
-		auto UnderTrees = [&Kit, &Heavy](const FVector2D& Metres)
+		auto UnderTrees = [&Ground, &Kit, &Heavy](const FVector2D& Metres)
 		{
 			double Foot = 0.0;
 			for (const FIronveilMapKit::FStructureFootprint& Thing : Heavy)
@@ -862,26 +906,43 @@ namespace IronveilMapCommandletDetail
 					Foot = FMath::Max(Foot, 1.0 - FMath::SmoothStep(-0.2, 0.5, Outside));
 				}
 			}
-			double Crown = 0.0;
-			EMapMesh Kind = EMapMesh::Cube;
-			const double Trunk = Kit.DistanceToTree(Metres, 7.0, &Crown, &Kind);
+			// What every tree over the place drops, not the nearest alone: half way to a smaller neighbour a big crown's litter ended in
+			// a ruled line, and between two of them in a square corner (vegetation review, round 6, 2026-12-27).
+			double Fallen = 0.0;
+			double Trunk = 0.0;
+			Kit.EachTreeNear(Metres, 12.0, [&](double Away, double Crown, EMapMesh Kind)
+			{
+				Trunk = FMath::Max(Trunk, 1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Away));
+				// A dead snag has no leaves to drop.
+				if (Crown > 0.0 && Kind != EMapMesh::Snag && Kind != EMapMesh::Snag2)
+				{
+					Fallen = FMath::Max(Fallen, 1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Away));
+				}
+			});
+			Fallen *= 0.72 * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres));
 			const double Hedge = Kit.DarkFootAt(Metres);
-			const double Light = (1.0 - 0.35 * (1.0 - FMath::SmoothStep(0.3, FMath::Clamp(Crown * 0.5, 1.5, 2.5), Trunk))) * (1.0 - 0.5 * Foot) * (1.0 - 0.4 * Hedge);
-			// A dead snag has no leaves to drop.
-			const double Fallen = Crown > 0.0 && Kind != EMapMesh::Snag && Kind != EMapMesh::Snag2 ? 0.72 * (1.0 - FMath::SmoothStep(Crown * 0.5, Crown * 1.1, Trunk)) * (1.0 - 0.85 * IronveilMapSlice::Glade(Metres)) : 0.0;
+			const double Light = (1.0 - 0.35 * Trunk) * (1.0 - 0.5 * Foot) * (1.0 - 0.4 * Hedge) * FMath::Lerp(IronveilMapSlice::GroundLight(Metres), 1.0, Ground.SettledAt(Metres));
 			return FVector2D(Light, FMath::Max(Fallen, 0.6 * Hedge));
 		};
-		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Playable, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"), UnderTrees);
-		UMaterialInterface* TerrainLook = IronveilMapArt::MakeGroundDetailInstance(Art.TerrainDetail, GroundDetail, Playable, TEXT("/Game/Maps/Slice/MI_Brackenford_Terrain"));
+		UTexture2D* GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Square, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_Ground"), UnderTrees);
+		const FBox2D Country = IronveilMapSlice::CountryArea();
+		UTexture2D* GroundWide = IronveilMapTerrain::BuildGroundDetail(Ground, Country, 1024, TEXT("/Game/Maps/Slice/T_Brackenford_GroundWide"), UnderTrees);
+		UMaterialInterface* TerrainLook = IronveilMapArt::MakeGroundDetailInstance(Art.TerrainDetail, GroundDetail, Square, GroundWide, Country, TEXT("/Game/Maps/Slice/MI_Brackenford_Terrain"));
 		TArray<IronveilMapTerrain::FTile> Tiles;
 		bool bOk = TerrainLook && IronveilMapTerrain::BuildTiles(Ground, TerrainLook, Tiles, TEXT("/Game/Maps/Slice/Terrain"), &Playable);
 		TArray<IronveilMapTerrain::FTile> Roads;
 		bOk &= IronveilMapPlaces::BuildRoadMeshes(Ground, Art.Road, Art.LocalRoad, Art.DirtRoad, Roads, TEXT("/Game/Maps/Slice/Roads/SM_SL_Road_"));
 		TArray<IronveilMapTerrain::FTile> Paths;
 		bOk &= IronveilMapTerrain::BuildPathMeshes(Ground, Art.Path, Paths, TEXT("/Game/Maps/Slice/Roads/SM_SL_Path_"));
-		UTexture2D* Picture = IronveilMapPicture::Build(Ground, Marks, 2048, &Playable, TEXT("/Game/Maps/Slice/T_Brackenford_Map"),
+		const FBox2D Pictured = IronveilMapSlice::PictureSquare();
+		UTexture2D* Picture = IronveilMapPicture::Build(Ground, Marks, 2048, &Pictured, TEXT("/Game/Maps/Slice/T_Brackenford_Map"),
 			FPaths::ProjectDir() / TEXT("Local/Sources/Slice/map_photo.png"));
 		bOk &= Picture != nullptr;
+		// Only now: the bunker's materials read the map's art, which has to be made and saved before they are loaded.
+		const IronveilMapBunker::FSite& Bunker = IronveilMapSlice::Bunker();
+		UStaticMesh* const Strip = IronveilMapBunker::BuildStrip(Ground, Bunker, TEXT("/Game/Maps/Slice/SM_BK_Strip"));
+		bOk &= Strip != nullptr;
+		bool bBunker = true;
 		// The country round the square for the full map's edges, and the loading screen's wide view: both photographed in the
 		// built map (Local/TestTools/map_photo.py).
 		UTexture2D* WidePicture = IronveilMapPhotos::ImportFile(FPaths::ProjectDir() / TEXT("Local/Sources/Slice/map_photo_wide.png"), TEXT("T_Brackenford_MapWide"), 2048, IronveilMapPhotos::EUse::Screen);
@@ -907,6 +968,8 @@ namespace IronveilMapCommandletDetail
 			}
 			PlacePaths(World, Paths, TEXT("SL_Path"), TEXT("Brackenford/Paths"));
 			Kit.Place(World);
+			// In the lobby's level as well: both stand on the same land, which is sunk under its hill.
+			bBunker &= IronveilMapBunker::Place(World, Bunker, TerrainLook, Strip, TEXT("Brackenford"));
 			FActorSpawnParameters Parameters;
 			Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			AIronveilGroundCover* GroundCover = World.SpawnActor<AIronveilGroundCover>(AIronveilGroundCover::StaticClass(), FTransform::Identity, Parameters);
@@ -945,24 +1008,16 @@ namespace IronveilMapCommandletDetail
 		Info->MapTexture = Picture;
 		Info->WideMapTexture = WidePicture;
 		Info->WideScale = 2.6f;
-		Info->WorldMin = FIronveilMapGeography::ToWorld2D(Playable.Min);
-		Info->WorldSize = static_cast<float>(Playable.GetSize().GetMax() * 100.0);
+		Info->WorldMin = FIronveilMapGeography::ToWorld2D(Pictured.Min);
+		Info->WorldSize = static_cast<float>(Pictured.GetSize().GetMax() * 100.0);
+		Info->PlayBox = FBox2D(FIronveilMapGeography::ToWorld2D(Playable.Min), FIronveilMapGeography::ToWorld2D(Playable.Max));
 		Info->Places = IronveilMapSlice::Places();
 		Info->WalkRoutes = Kit.GetRoutes();
 		Info->SetActorLabel(TEXT("SL_MapInfo"));
 
 		if (bNavigation)
 		{
-			// Over the playable square, from under its lowest ground to over the water tower.
-			const FVector2D Middle = FIronveilMapGeography::ToWorld2D(Playable.GetCenter());
-			ANavMeshBoundsVolume* Bounds = World.SpawnActor<ANavMeshBoundsVolume>(ANavMeshBoundsVolume::StaticClass(), FTransform(FVector(Middle, 2500.f)), Parameters);
-			UCubeBuilder* Builder = NewObject<UCubeBuilder>();
-			Builder->X = static_cast<float>(Playable.GetSize().X * 100.0);
-			Builder->Y = static_cast<float>(Playable.GetSize().Y * 100.0);
-			Builder->Z = 6000.f;
-			UActorFactory::CreateBrushForVolumeActor(Bounds, Builder);
-			Bounds->SetActorLabel(TEXT("SL_NavBounds"));
-			BuildMapNavigation(World);
+			AddNavigation(World, Playable, -500.0, 5500.0, TEXT("SL_NavBounds"));
 			// From the start along the country road to the field by the water tower, and into the farmhouse's yard.
 			for (const FVector2D& To : { FVector2D(808.0, 770.0), FVector2D(733.0, 747.0) })
 			{
@@ -972,8 +1027,85 @@ namespace IronveilMapCommandletDetail
 					Path ? Path->GetPathLength() / 100.f : 0.f);
 				bOk &= bFound;
 			}
+			CheckBunkerNavigation(World, Ground, Bunker, Ground.GroundAt(IronveilMapSlice::StartSpot(), 50.f));
 		}
-		return bOk && IronveilEditorAssets::SaveAsset(&World);
+		return bOk && bBunker && IronveilEditorAssets::SaveAsset(&World);
+	}
+
+	/**
+	 * L_BunkerShowcase: the aircraft bunker a second time, by the same four calls, on a bare meadow of its own that falls out before the
+	 * gate (IronveilMapBunkerShowcase). A match can be started on it as on Brackenford. No clumps of grass: those are baked for
+	 * Brackenford's ground alone (IronveilMapGround::BakeCover).
+	 */
+	bool BuildBunkerShowcase(const IronveilMapArt::FLibrary& Art, bool bNavigation)
+	{
+		const FString Folder = TEXT("/Game/Maps/Dev/Bunker");
+		const IronveilMapBunker::FSite& Bunker = IronveilMapBunkerShowcase::Bunker();
+		const FBox2D Playable = IronveilMapBunkerShowcase::PlayableArea();
+		const FBox2D Square = IronveilMapBunkerShowcase::PaintedSquare();
+		const FBox2D Country = IronveilMapBunkerShowcase::CountryArea();
+		const FIronveilMapGeography Ground(IronveilMapBunkerShowcase::Ground());
+		FIronveilMapMarks Marks;
+		FIronveilMapKit Kit(Ground, Art, Marks);
+		IronveilMapBunker::Claim(Kit, Bunker);
+		IronveilMapStripLand::Apron(Kit, Folder / TEXT("Buildings"), Bunker);
+
+		UTexture2D* const GroundDetail = IronveilMapTerrain::BuildGroundDetail(Ground, Square, 1024, Folder / TEXT("T_BunkerShowcase_Ground"));
+		UTexture2D* const GroundWide = IronveilMapTerrain::BuildGroundDetail(Ground, Country, 1024, Folder / TEXT("T_BunkerShowcase_GroundWide"));
+		UMaterialInterface* const Land = IronveilMapArt::MakeGroundDetailInstance(Art.TerrainDetail, GroundDetail, Square, GroundWide, Country, Folder / TEXT("MI_BunkerShowcase_Terrain"));
+		TArray<IronveilMapTerrain::FTile> Tiles;
+		const bool bLand = Land && IronveilMapTerrain::BuildTiles(Ground, Land, Tiles, Folder / TEXT("Terrain"), &Playable);
+		const FBox2D Pictured = Playable.ExpandBy(50.0);
+		UTexture2D* const Picture = IronveilMapPicture::Build(Ground, Marks, 1024, &Pictured, Folder / TEXT("T_BunkerShowcase_Map"));
+		// As on Brackenford after the map's art, which the bunker's materials read.
+		UStaticMesh* const Strip = IronveilMapBunker::BuildStrip(Ground, Bunker, Folder / TEXT("SM_SC_Strip"));
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		UWorld* const Showcase = bLand && Picture && Strip ? CopyTemplateWorld(BunkerShowcasePackage) : nullptr;
+		if (!Showcase)
+		{
+			return false;
+		}
+		UWorld::InitializationValues WorldValues;
+		WorldValues.RequiresHitProxies(false);
+		WorldValues.ShouldSimulatePhysics(false);
+		WorldValues.EnableTraceCollision(false);
+		WorldValues.CreateNavigation(bNavigation);
+		WorldValues.CreateAISystem(false);
+		WorldValues.AllowAudioPlayback(false);
+		WorldValues.CreatePhysicsScene(true);
+		FScopedEditorWorld EditorWorld(Showcase, WorldValues);
+		UWorld& World = *EditorWorld.GetWorld();
+		PrepareTemplate(World, MapSunRotation);
+		for (int32 Index = 0; Index < Tiles.Num(); ++Index)
+		{
+			const IronveilMapTerrain::FTile& Tile = Tiles[Index];
+			PlaceMesh(World, Tile.Mesh, Tile.Location, FString::Printf(TEXT("SC_Terrain_%03d"), Index), TEXT("Bunker/Terrain"), Tile.bPlayable)->GetStaticMeshComponent()->SetCastShadow(false);
+		}
+		Kit.Place(World);
+		const bool bBunker = IronveilMapBunker::Place(World, Bunker, Land, Strip, TEXT("Bunker"));
+		PlacePostProcess(World, SliceGrade());
+		PlaceSky(World, Art, SliceAir());
+
+		// On the meadow to the left of the strip, looking at the gate.
+		const FVector2D Start = Bunker.ToMap(FVector2D(95.0, -40.0));
+		const FVector2D ToGate = FIronveilMapGeography::ToWorld2D(Bunker.Mouth) - FIronveilMapGeography::ToWorld2D(Start);
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		World.SpawnActor<APlayerStart>(APlayerStart::StaticClass(), FTransform(FRotator(0.f, static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(ToGate.Y, ToGate.X))), 0.f), Ground.GroundAt(Start, 120.f)),
+			Parameters);
+		AIronveilMapInfo* const Info = World.SpawnActor<AIronveilMapInfo>(AIronveilMapInfo::StaticClass(), FTransform::Identity, Parameters);
+		Info->MapName = FText::FromString(TEXT("Bunker Showcase"));
+		Info->MapTexture = Picture;
+		Info->WorldMin = FIronveilMapGeography::ToWorld2D(Pictured.Min);
+		Info->WorldSize = static_cast<float>(Pictured.GetSize().GetMax() * 100.0);
+		Info->PlayBox = FBox2D(FIronveilMapGeography::ToWorld2D(Playable.Min), FIronveilMapGeography::ToWorld2D(Playable.Max));
+		Info->WalkRoutes = Kit.GetRoutes();
+		if (bNavigation)
+		{
+			AddNavigation(World, Playable, Bunker.Level - 2000.0, Bunker.Level + 4000.0, TEXT("SC_NavBounds"));
+			CheckBunkerNavigation(World, Ground, Bunker, Ground.GroundAt(Start, 50.f));
+		}
+		return bBunker && IronveilEditorAssets::SaveAsset(&World);
 	}
 
 	/** Everything goes that the template brings, its sun, sky, haze, floor and start: for a level streamed into another, whose light it stands in. */
@@ -996,52 +1128,6 @@ namespace IronveilMapCommandletDetail
 		{
 			Settings->bForceNoPrecomputedLighting = true;
 		}
-	}
-
-	/**
-	 * L_Airfield: the airstrip a match opens on (IronveilMapAirfield), with no light, map info or player start of its own.
-	 * AIronveilDepartureScene streams it into the match's level and takes it out again.
-	 */
-	bool BuildAirfield()
-	{
-		IronveilMapArt::FLibrary Art;
-		TArray<IronveilMapAirfield::FGround> Ground;
-		if (!IronveilMapAirfield::LoadArt(Art) || !IronveilMapAirfield::BuildGround(Art, Ground))
-		{
-			return false;
-		}
-		FIronveilMapGeography::FFlatGround FlatGround;
-		FlatGround.Height = static_cast<float>(IronveilDeparture::GroundHeight);
-		const FIronveilMapGeography Flat(FlatGround);
-		FIronveilMapMarks Marks;
-		FIronveilMapKit Kit(Flat, Art, Marks);
-		if (!IronveilMapAirfield::Build(Kit))
-		{
-			return false;
-		}
-		FAssetCompilingManager::Get().FinishAllCompilation();
-		UWorld* Airfield = CopyTemplateWorld(AirfieldPackage);
-		if (!Airfield)
-		{
-			return false;
-		}
-		UWorld::InitializationValues WorldValues;
-		WorldValues.RequiresHitProxies(false);
-		WorldValues.ShouldSimulatePhysics(false);
-		WorldValues.EnableTraceCollision(false);
-		WorldValues.CreateNavigation(false);
-		WorldValues.CreateAISystem(false);
-		WorldValues.AllowAudioPlayback(false);
-		WorldValues.CreatePhysicsScene(true);
-		FScopedEditorWorld EditorWorld(Airfield, WorldValues);
-		UWorld& World = *EditorWorld.GetWorld();
-		EmptyTemplate(World);
-		for (const IronveilMapAirfield::FGround& Piece : Ground)
-		{
-			PlaceMesh(World, Piece.Mesh, FVector::ZeroVector, Piece.Mesh->GetName(), TEXT("Airfield"), Piece.bSolid)->GetStaticMeshComponent()->SetCastShadow(false);
-		}
-		Kit.Place(World);
-		return IronveilEditorAssets::SaveAsset(&World);
 	}
 
 	bool CheckNavigation(UWorld& World, const FIronveilMapGeography& Geography)
@@ -1080,13 +1166,6 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 {
 	const bool bNavigation = !Params.Contains(TEXT("-NoNavigation"));
 	const double Start = FPlatformTime::Seconds();
-	// -AirfieldOnly builds just the airfield a match opens on, from the slice's art as it was last saved.
-	if (Params.Contains(TEXT("-AirfieldOnly")))
-	{
-		const bool bAirfield = BuildAirfield();
-		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap airfield %s in %.0f s."), bAirfield ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
-		return bAirfield ? 0 : 1;
-	}
 	// The photographs come from Epic's Starter Content where this machine has it (-StarterContent=<its Content
 	// folder>, or the engine's own samples); otherwise the copies already in the project are used.
 	FString StarterContent;
@@ -1102,7 +1181,9 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 	// -SliceOnly builds just Brackenford, the vertical slice, with art of its own: the island keeps the art it has until
 	// the slice's quality is approved for it.
 	const bool bSliceOnly = Params.Contains(TEXT("-SliceOnly"));
-	if (bSliceOnly)
+	// -BunkerShowcase builds just the aircraft bunker's second place, with Brackenford's art, which its materials are made of.
+	const bool bBunkerShowcase = Params.Contains(TEXT("-BunkerShowcase"));
+	if (bSliceOnly || bBunkerShowcase)
 	{
 		IronveilMapArt::ArtRoot = IronveilMapArt::SliceArtRoot;
 	}
@@ -1124,6 +1205,12 @@ int32 UIronveilMapCommandlet::Main(const FString& Params)
 		const bool bCatalog = BuildHouseCatalog(Art, Geography);
 		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap catalog %s in %.0f s."), bCatalog ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
 		return bCatalog ? 0 : 1;
+	}
+	if (bBunkerShowcase)
+	{
+		const bool bBuilt = BuildBunkerShowcase(Art, bNavigation);
+		UE_LOG(LogIronveilContent, Display, TEXT("IronveilMap bunker showcase %s in %.0f s."), bBuilt ? TEXT("finished") : TEXT("FAILED"), FPlatformTime::Seconds() - Start);
+		return bBuilt ? 0 : 1;
 	}
 	if (bSliceOnly)
 	{

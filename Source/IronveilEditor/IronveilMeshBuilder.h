@@ -99,7 +99,7 @@ enum class EIronveilMeshCollision : uint8
 	None,
 	/** Its own triangles (terrain, hulls): exact, for static scenery. */
 	Exact,
-	/** The boxes and capsules given (a tree's trunk). */
+	/** The boxes, capsules and convex bodies given (a tree's trunk). */
 	Simple
 };
 
@@ -114,6 +114,8 @@ struct FIronveilMeshCollisionShapes
 		float Length;
 	};
 	TArray<FCapsule> Capsules;
+	/** Convex bodies, each by its corners. */
+	TArray<TArray<FVector3f>> Hulls;
 };
 
 namespace IronveilMeshAssets

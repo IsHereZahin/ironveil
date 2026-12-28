@@ -21,6 +21,16 @@ namespace IronveilMapGround
 {
 	/** The terrain material's second ground texture (FIronveilMapGeography::FineMix), beside IronveilMapArt::TerrainGroundDetail. */
 	inline constexpr const TCHAR* TerrainGroundMix = TEXT("TerrainGroundMix");
+	/**
+	 * The same two over the country round the playable square, coarser, and the world corner (cm) and side (cm) of what they cover: with
+	 * the land's vertices alone, 12.5 m apart, a player gliding down looked out over soft clouds of green and tan with no edge, rut
+	 * or ditch in them (drop's world, round 3, 2026-12-27).
+	 */
+	inline constexpr const TCHAR* TerrainGroundWide = TEXT("TerrainGroundWide");
+	inline constexpr const TCHAR* TerrainGroundWideMix = TEXT("TerrainGroundWideMix");
+	inline constexpr const TCHAR* TerrainWideOriginX = TEXT("TerrainWideOriginX");
+	inline constexpr const TCHAR* TerrainWideOriginY = TEXT("TerrainWideOriginY");
+	inline constexpr const TCHAR* TerrainWideSize = TEXT("TerrainWideSize");
 	/** What BuildGroundDetail adds to the ground texture's package name for the mix. */
 	inline constexpr const TCHAR* MixSuffix = TEXT("_Mix");
 	/**

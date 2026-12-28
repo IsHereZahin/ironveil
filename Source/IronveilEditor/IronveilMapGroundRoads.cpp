@@ -247,7 +247,7 @@ namespace IronveilMapGroundDetail
 		/** How far before its end the tarmac of a road that runs on into a track begins to break up (metres; read by M_SL_Road). */
 		constexpr double CrumbleReach = 5.0;
 
-		/** A point of tarmac: U and S its place on its road, Relative its place by the mouth, ToEnd how far it is to where a track takes over (see M_SL_Road). */
+		/** A point of tarmac: U and S its place on its road, Relative its place by the mouth, ToEnd how far it is to where a track takes over, and how much shade the woods throw on it (see M_SL_Road). */
 		FPoint TarmacPoint(const FGeo& Geography, const FVector2D& P, double U, double S, double Relative, bool bMain, double ToEnd = 1.0e6)
 		{
 			FPoint Out;
@@ -257,7 +257,9 @@ namespace IronveilMapGroundDetail
 			Out.World = FVector(FGeo::MapToWorld2D(P), Verge.Level + Verge.Crown);
 			// Stored so the shader reads it back evenly (vertex colours are saved as sRGB).
 			const double Crumbling = FMath::Pow(FMath::Clamp(1.0 - ToEnd / CrumbleReach, 0.0, 1.0), 2.2);
-			Out.Color = FLinearColor(bMain ? 1.f : 0.f, 0.f, static_cast<float>(Crumbling), static_cast<float>(Verge.Kerb));
+			// The far woods' shade, which the ground beside the road has in its Data: without it the road shone through the trees in pieces.
+			const double Shaded = FMath::Pow(FMath::Clamp(Geography.FlatDataAt(P).Y, 0.0, 1.0), 2.2);
+			Out.Color = FLinearColor(bMain ? 1.f : 0.f, static_cast<float>(Shaded), static_cast<float>(Crumbling), static_cast<float>(Verge.Kerb));
 			Out.UV = FVector2f(static_cast<float>(U), static_cast<float>(S));
 			Out.Data = FVector2f(static_cast<float>(FMath::Clamp(Verge.Tarmac, -20.0, 20.0)), static_cast<float>(FMath::Clamp(Relative, -60.0, 60.0)));
 			return Out;
@@ -459,8 +461,9 @@ namespace IronveilMapGroundDetail
 
 			static bool OnFineGround(const FVector2D& P)
 			{
-				constexpr double Max = FGeo::FineMin + (FGeo::FinePoints - 1) * FGeo::FineSpacing;
-				return P.X > FGeo::FineMin && P.Y > FGeo::FineMin && P.X < Max && P.Y < Max;
+				constexpr double MaxX = FGeo::FineMinX + (FGeo::FinePointsX - 1) * FGeo::FineSpacing;
+				constexpr double MaxY = FGeo::FineMinY + (FGeo::FinePointsY - 1) * FGeo::FineSpacing;
+				return P.X > FGeo::FineMinX && P.Y > FGeo::FineMinY && P.X < MaxX && P.Y < MaxY;
 			}
 
 			void Paved(int32 Index)

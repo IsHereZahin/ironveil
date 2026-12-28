@@ -4,6 +4,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Core/IronveilCollision.h"
 #include "Definitions/IronveilStarterDefinitions.h"
+#include "Drop/IronveilDepartureScene.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
@@ -29,6 +30,8 @@ namespace
 	constexpr double TreeCellCm = 2000.0;
 	/** Metres: as much as a DarkFoot reaches at the most, so those over a place lie in its cell or in one beside it. */
 	constexpr double DarkFootCell = 4.0;
+	/** The open ground kept round every building (metres), so trees and scattered things leave a way past it. */
+	constexpr double StructureMargin = 2.0;
 	/** How much of two neighbouring crowns' reach their trunks keep apart: in a copse their crowns meet, never merge. */
 	constexpr double TreeCrownShare = 0.65;
 	// Windows run from 85 cm to 2.5 m and are 1.5 m wide, so a player can vault in and out through them (tucked, the
@@ -63,6 +66,15 @@ namespace
 		case EMapCull::Grass: return 5000.f;
 		default: return 0.f;
 		}
+	}
+
+	/**
+	 * What the match's start may leave out of the picture where it stands behind the bunker's hill: houses, props and undergrowth, whose
+	 * absence nobody sees from there. Not the trees and what is always drawn: those stand over the hill, against the sky.
+	 */
+	bool MayBeLeftOut(EMapCull Cull)
+	{
+		return Cull != EMapCull::Tree && Cull != EMapCull::Never;
 	}
 
 	FIntPoint CellOf(const FVector& World)
@@ -249,9 +261,19 @@ void FIronveilMapKit::Solid(const FMapFrame& Frame, const FVector& LocalCenter, 
 
 void FIronveilMapKit::CameraPane(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size)
 {
+	StopCameras(Frame, LocalCenter, Size, EMapCollision::CameraPane);
+}
+
+void FIronveilMapKit::CameraSolid(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size)
+{
+	StopCameras(Frame, LocalCenter, Size, EMapCollision::CameraSolid);
+}
+
+void FIronveilMapKit::StopCameras(const FMapFrame& Frame, const FVector& LocalCenter, const FVector& Size, EMapCollision Collision)
+{
 	FGroupKey Key;
 	Key.Mesh = Art.Mesh(EMapMesh::Cube);
-	Key.Collision = EMapCollision::CameraPane;
+	Key.Collision = Collision;
 	Key.Cull = EMapCull::Prop;
 	Key.bCastShadow = false;
 	Key.bHidden = true;
@@ -470,12 +492,11 @@ bool FIronveilMapKit::HasRoomForTree(const FVector2D& Metres, double Crown, doub
 	return true;
 }
 
-int32 FIronveilMapKit::TreesWithin(const FVector2D& Metres, double Reach) const
+void FIronveilMapKit::EachTreeNear(const FVector2D& Metres, double Reach, TFunctionRef<void(double Away, double Crown, EMapMesh Kind)> Visit) const
 {
 	const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres);
 	const FIntPoint Cell(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm));
 	const int32 Cells = FMath::Max(1, FMath::CeilToInt(Reach * 100.0 / TreeCellCm));
-	int32 Count = 0;
 	for (int32 DY = -Cells; DY <= Cells; ++DY)
 	{
 		for (int32 DX = -Cells; DX <= Cells; ++DX)
@@ -484,46 +505,42 @@ int32 FIronveilMapKit::TreesWithin(const FVector2D& Metres, double Reach) const
 			{
 				for (const int32 Index : *Found)
 				{
-					Count += FVector2D::Distance(World, Trees[Index].World) <= Reach * 100.0 ? 1 : 0;
-				}
-			}
-		}
-	}
-	return Count;
-}
-
-double FIronveilMapKit::DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown, EMapMesh* OutKind) const
-{
-	const FVector2D World = FIronveilMapGeography::ToWorld2D(Metres);
-	const FIntPoint Cell(FMath::FloorToInt(World.X / TreeCellCm), FMath::FloorToInt(World.Y / TreeCellCm));
-	const int32 Cells = FMath::Max(1, FMath::CeilToInt(Reach * 100.0 / TreeCellCm));
-	double Nearest = Reach;
-	double Crown = 0.0;
-	for (int32 DY = -Cells; DY <= Cells; ++DY)
-	{
-		for (int32 DX = -Cells; DX <= Cells; ++DX)
-		{
-			if (const TArray<int32>* Found = TreeCells.Find(Cell + FIntPoint(DX, DY)))
-			{
-				for (const int32 Index : *Found)
-				{
-					const double Distance = FVector2D::Distance(World, Trees[Index].World) / 100.0;
-					if (Distance < Nearest)
+					if (const double Away = FVector2D::Distance(World, Trees[Index].World) / 100.0; Away <= Reach)
 					{
-						Nearest = Distance;
-						Crown = Trees[Index].Crown;
-						if (OutKind)
-						{
-							*OutKind = Trees[Index].Kind;
-						}
+						Visit(Away, Trees[Index].Crown, Trees[Index].Kind);
 					}
 				}
 			}
 		}
 	}
+}
+
+int32 FIronveilMapKit::TreesWithin(const FVector2D& Metres, double Reach) const
+{
+	int32 Count = 0;
+	EachTreeNear(Metres, Reach, [&Count](double, double, EMapMesh) { ++Count; });
+	return Count;
+}
+
+double FIronveilMapKit::DistanceToTree(const FVector2D& Metres, double Reach, double* OutCrown, EMapMesh* OutKind) const
+{
+	double Nearest = Reach;
+	double NearestCrown = 0.0;
+	EachTreeNear(Metres, Reach, [&](double Away, double Crown, EMapMesh Kind)
+	{
+		if (Away < Nearest)
+		{
+			Nearest = Away;
+			NearestCrown = Crown;
+			if (OutKind)
+			{
+				*OutKind = Kind;
+			}
+		}
+	});
 	if (OutCrown)
 	{
-		*OutCrown = Crown;
+		*OutCrown = NearestCrown;
 	}
 	return Nearest;
 }
@@ -975,7 +992,7 @@ bool FIronveilMapKit::IsRoadObstacle(const FVector2D& Design, double Clearance) 
 	return false;
 }
 
-bool FIronveilMapKit::IsFree(const FVector2D& Design, double Clearance) const
+bool FIronveilMapKit::IsFree(const FVector2D& Design, double Clearance, bool bUpToWalls) const
 {
 	const FVector2D Metres = FIronveilMapGeography::Shifted(Design);
 	const TArray<int32>* Candidates = ReservedCells.Find(ReserveCellOf(Metres));
@@ -990,7 +1007,8 @@ bool FIronveilMapKit::IsFree(const FVector2D& Design, double Clearance) const
 		// Local X along (Cos, Sin) in map metres; local Y square to it.
 		const double LocalX = Offset.X * Entry.Cos + Offset.Y * Entry.Sin;
 		const double LocalY = -Offset.X * Entry.Sin + Offset.Y * Entry.Cos;
-		if (FMath::Abs(LocalX) < Entry.HalfSize.X + Clearance && FMath::Abs(LocalY) < Entry.HalfSize.Y + Clearance)
+		const double Kept = Clearance - (bUpToWalls ? Entry.Margin : 0.0);
+		if (FMath::Abs(LocalX) < Entry.HalfSize.X + Kept && FMath::Abs(LocalY) < Entry.HalfSize.Y + Kept)
 		{
 			return false;
 		}
@@ -1000,7 +1018,8 @@ bool FIronveilMapKit::IsFree(const FVector2D& Design, double Clearance) const
 
 void FIronveilMapKit::Footprint(const FVector2D& CenterMetres, const FVector2D& HalfSizeMetres, float Yaw, const FLinearColor& MapColor)
 {
-	Reserve(CenterMetres, HalfSizeMetres, Yaw);
+	Reserve(CenterMetres, HalfSizeMetres, Yaw, StructureMargin);
+	Reserved.Last().Margin = StructureMargin;
 	Marks.AddRect(CenterMetres, HalfSizeMetres, 90.f - Yaw, MapColor);
 	FReserved Entry;
 	Entry.Center = FIronveilMapGeography::Shifted(CenterMetres);
@@ -1109,6 +1128,27 @@ void FIronveilMapKit::Place(UWorld& World) const
 		return Actor;
 	};
 
+	// The pylons, their cables, the mast and the water tower's bracing stand still, their materials only widen them. Marked as
+	// moving all the same, a cable kept the dark of whatever had just passed before it, a leaf or a canopy, for ten pictures: it
+	// came out doubled or in dots (vegetation review, round 7, 2026-12-28). Unmarked, it is drawn afresh there. The power wires
+	// keep the mark: they are what passes before the cables, and it is by theirs that the cables are drawn afresh.
+	auto IsFarSteel = [this](const FGroupKey& Key)
+	{
+		if (Key.Cull != EMapCull::Never || !Key.Mesh)
+		{
+			return false;
+		}
+		for (const EMapMesh Kind : { EMapMesh::PowerWire, EMapMesh::TowerSteel })
+		{
+			const UStaticMesh* const Thin = Art.Mesh(Kind);
+			if (Thin && Thin->GetMaterial(0) == Key.Mesh->GetMaterial(0))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
 	for (const TPair<FGroupKey, TArray<FTransform>>& Group : Groups)
 	{
 		const FGroupKey& Key = Group.Key;
@@ -1143,10 +1183,11 @@ void FIronveilMapKit::Place(UWorld& World) const
 			Component->SetVisibility(false);
 			break;
 		case EMapCollision::CameraPane:
+		case EMapCollision::CameraSolid:
 			Component->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 			Component->SetCollisionObjectType(IronveilCollision::CameraPane);
 			Component->SetCollisionResponseToAllChannels(ECR_Ignore);
-			Component->SetCollisionResponseToChannel(IronveilCollision::CameraPane, ECR_Block);
+			Component->SetCollisionResponseToChannel(Key.Collision == EMapCollision::CameraPane ? IronveilCollision::CameraPane : ECC_Camera, ECR_Block);
 			Component->SetCanEverAffectNavigation(false);
 			break;
 		}
@@ -1155,13 +1196,17 @@ void FIronveilMapKit::Place(UWorld& World) const
 			Component->SetHiddenInGame(true);
 			Component->SetVisibility(false);
 		}
+		else if (MayBeLeftOut(Key.Cull) && Key.Collision != EMapCollision::Invisible && Key.Collision != EMapCollision::Railing)
+		{
+			Component->ComponentTags.Add(AIronveilDepartureScene::LeftOutTag);
+		}
 		UStaticMesh* const Stand = Key.bCastShadow && !Key.bHidden ? Art.ShadowCasters.FindRef(Key.Mesh) : nullptr;
 		Component->SetCastShadow(Key.bCastShadow && !Stand);
 		Component->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
 		// Only what stands big in the picture writes its own motion in the wind (the anti-aliasing needs it to let go of a
 		// trunk's or a crown's last picture): it is one more drawing of each, too dear for every tuft. And the shrubs, for they
 		// bow out of a player's sight and smeared.
-		Component->bWorldPositionOffsetWritesVelocity = Key.Cull != EMapCull::Prop && Key.Cull != EMapCull::Small && Key.Cull != EMapCull::Grass
+		Component->bWorldPositionOffsetWritesVelocity = (Key.Cull != EMapCull::Prop && Key.Cull != EMapCull::Small && Key.Cull != EMapCull::Grass && !IsFarSteel(Key))
 			|| Art.Bowing.Contains(Key.Mesh);
 		Component->SetupAttachment(Actor->GetRootComponent());
 		Actor->AddInstanceComponent(Component);
@@ -1177,6 +1222,7 @@ void FIronveilMapKit::Place(UWorld& World) const
 			Caster->SetRenderInMainPass(false);
 			Caster->SetRenderInDepthPass(false);
 			Caster->SetCullDistances(0, FMath::RoundToInt(CullDistance(Key.Cull)));
+			Caster->ComponentTags = Component->ComponentTags;
 			Caster->SetupAttachment(Actor->GetRootComponent());
 			Actor->AddInstanceComponent(Caster);
 			Caster->RegisterComponent();
@@ -1193,6 +1239,7 @@ void FIronveilMapKit::Place(UWorld& World) const
 		Component->SetStaticMesh(Merged.Mesh);
 		Component->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
 		Component->LDMaxDrawDistance = CullDistance(EMapCull::Building);
+		Component->ComponentTags.Add(AIronveilDepartureScene::LeftOutTag);
 		if (Merged.Shadow)
 		{
 			// Its shadow is cast by a plain mesh of its own, which no view draws: one call a cascade instead of one a finish.
@@ -1200,6 +1247,7 @@ void FIronveilMapKit::Place(UWorld& World) const
 			UStaticMeshComponent* Caster = NewObject<UStaticMeshComponent>(Actor, TEXT("Shadow"), RF_Transactional);
 			Caster->SetMobility(EComponentMobility::Static);
 			Caster->SetStaticMesh(Merged.Shadow);
+			Caster->ComponentTags = Component->ComponentTags;
 			Caster->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
 			Caster->SetRenderInMainPass(false);
 			Caster->SetRenderInDepthPass(false);

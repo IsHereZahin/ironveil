@@ -42,6 +42,15 @@ namespace IronveilMapFittingsDetail
 			EMapCollision::None, EMapCull::Prop);
 	}
 
+	/**
+	 * Keeps the shoulder camera out of what stands Out off a face: between a reel's two sides or in a cabinet's door it had
+	 * a quarter of the picture full of them (movement review 6). Players and shots pass as before.
+	 */
+	void KeepCameraOff(FIronveilMapKit& Kit, const FFace& Face, float X, float Z, float SizeX, float Out, float SizeZ)
+	{
+		Kit.CameraSolid(Face.In, FVector(X, Face.FaceY + Face.Outward * Out * 0.5f, Z), FVector(SizeX, Out, SizeZ));
+	}
+
 	/** Finds room for something Half to either side and from Z0 to Z1, nearest to Want; takes it. */
 	bool Take(FFace& Face, float Want, float Half, float Z0, float Z1, float& OutX)
 	{
@@ -154,6 +163,7 @@ namespace IronveilMapFittingsDetail
 	/** A steel switch cabinet with its doors, hinges, handle and the conduits in and out. */
 	void SwitchCabinet(FIronveilMapKit& Kit, const FFace& Face, float X, float Z)
 	{
+		KeepCameraOff(Kit, Face, X, Z, 64.f, 27.f, 88.f);
 		OnFace(Kit, Face, EMapSurface::Metal, X, 11.f, Z, 62.f, 22.f, 86.f);
 		for (const float Side : { -1.f, 1.f })
 		{
@@ -174,6 +184,7 @@ namespace IronveilMapFittingsDetail
 	/** A reel of hose in a steel cradle. */
 	void HoseReel(FIronveilMapKit& Kit, const FFace& Face, float X, float Z)
 	{
+		KeepCameraOff(Kit, Face, X, Z, 58.f, 25.f, 58.f);
 		OnFace(Kit, Face, EMapSurface::PaintRed, X, 1.5f, Z, 20.f, 3.f, 44.f);
 		Bar(Kit, Face, EMapSurface::PaintBlack, FVector(X, 5.f, Z), FVector(X, 19.f, Z), 46.f);
 		for (const float Off : { 4.f, 20.f })
@@ -189,6 +200,7 @@ namespace IronveilMapFittingsDetail
 	{
 		const EMapSurface Look = EMapSurface::Galvanised;
 		const float Top = Face.Eaves + 95.f;
+		KeepCameraOff(Kit, Face, X, (208.f + Top) * 0.5f, 42.f, 49.f, Top - 208.f);
 		OnFace(Kit, Face, Look, X, 6.f, 232.f, 48.f, 14.f, 48.f);
 		OnFace(Kit, Face, Look, X, 26.f, 232.f, 36.f, 40.f, 36.f);
 		OnFace(Kit, Face, Look, X, 28.f, (214.f + Top) * 0.5f, 36.f, 36.f, Top - 214.f);
@@ -1283,6 +1295,7 @@ void IronveilMapFittings::BlindWindow(FIronveilMapKit& Kit, const FMapFrame& In,
 void IronveilMapFittings::MeterBox(FIronveilMapKit& Kit, const FFace& Face, float X, float Z)
 {
 	using namespace IronveilMapFittingsDetail;
+	KeepCameraOff(Kit, Face, X, Z, 40.f, 20.f, 56.f);
 	OnFace(Kit, Face, EMapSurface::Metal, X, 8.f, Z, 38.f, 16.f, 52.f);
 	OnFace(Kit, Face, EMapSurface::Metal, X, 17.f, Z, 34.f, 2.f, 47.f);
 	OnFace(Kit, Face, EMapSurface::PaintBlack, X, 18.2f, Z + 9.f, 15.f, 0.6f, 11.f);

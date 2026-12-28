@@ -375,8 +375,10 @@ void AIronveilGroundCover::ScatterTile(int32 KindIndex, const FIntPoint& Tile, f
 			}
 			const float Amount = CoverAt(Point, Kind.Channel);
 			// Kept in proportion to the clump noise, scaled so that on average one candidate in Gather is kept.
+			// Kinds of one channel gather in the same places: with drifts of its own the tall grass stood out of the bare turf
+			// between the rough grass's, one pale tuft at a time (vegetation review, round 7, 2026-12-28).
 			const float Bunch = Gather > 1.f
-				? FMath::Min(FMath::SmoothStep(ClumpLow, ClumpHigh, GroundNoise(Point, ClumpCell, KindIndex * 7919 + 29)) / (Gather * ClumpMean), 1.f)
+				? FMath::Min(FMath::SmoothStep(ClumpLow, ClumpHigh, GroundNoise(Point, ClumpCell, Kind.Channel * 7919 + 29)) / (Gather * ClumpMean), 1.f)
 				: 1.f;
 			if (Amount < MinCover || Keep > Amount * Bunch || Thin >= DensityScale)
 			{

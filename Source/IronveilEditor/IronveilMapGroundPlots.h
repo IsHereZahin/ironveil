@@ -35,7 +35,7 @@ namespace IronveilMapPlots
 		double Plot = 0.0;
 		/** Inside the High Field's wet ditch, bed and sides (0 to 1): a green hollow half a metre deep, where nothing is set down. */
 		double Wet = 0.0;
-		/** 1 inside a plot that is mown, dug or grazed, where the turf never grows rank; inside the hay meadows, where bales lie; and on the dug ground and the young corn. */
+		/** 1 inside a plot that is mown, dug or grazed, where the turf never grows rank; inside the hay meadows, where bales lie; and on the dug ground. */
 		double Kept = 0.0;
 		double Hay = 0.0;
 		double Dug = 0.0;
@@ -50,7 +50,7 @@ namespace IronveilMapPlots
 	/** The land at a map point; the last point asked for is remembered on each thread, as the callers ask for its parts one by one. */
 	const FLand& At(const FVector2D& P);
 
-	/** What a man can crouch behind (map metres), the muck heap by the plough's track, and the old pit in the corn he can crouch in: earth, so no mesh stands there, but cover like any other. */
+	/** What a man can crouch behind (map metres), the muck heap by the plough's track: earth, so no mesh stands there, but cover like any other. */
 	const TArray<FBox2D>& Heaps();
 
 	/** Every lane and path as it lies on the ground, a point every 8 m or so (map metres): the lanes first, then the paths. */

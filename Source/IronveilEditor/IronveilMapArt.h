@@ -663,7 +663,7 @@ namespace IronveilMapArt
 
 	/**
 	 * An instance of TerrainDetail saved as Package, laying Detail (IronveilMapTerrain::BuildGroundDetail) over Area
-	 * (map metres, its larger side), for a small map's terrain tiles.
+	 * (map metres, its larger side), for a small map's terrain tiles, and Wide, coarser, over WideArea round it.
 	 */
-	UMaterialInterface* MakeGroundDetailInstance(UMaterialInterface* TerrainDetail, UTexture2D* Detail, const FBox2D& Area, const FString& Package);
+	UMaterialInterface* MakeGroundDetailInstance(UMaterialInterface* TerrainDetail, UTexture2D* Detail, const FBox2D& Area, UTexture2D* Wide, const FBox2D& WideArea, const FString& Package);
 }
