@@ -46,12 +46,12 @@ namespace IronveilDropAnimationsDetail
 
 	FName Sided(const TCHAR* Bone, bool bLeft) { return FName(FString(Bone) + (bLeft ? TEXT("_l") : TEXT("_r"))); }
 
-	TArray<FTransform> MakePose(const FReferenceSkeleton& Bones, const FPose& Hands, const FAirPose& Air)
+	/** Loose: the body at rest with loose hands. */
+	TArray<FTransform> MakePose(const FReferenceSkeleton& Bones, const FPose& Loose, const FAirPose& Air)
 	{
 		FPose Pose(Bones);
-		// Loose fingers, from the free-handed stance.
-		Pose.CopyBelow(TEXT("hand_l"), Hands);
-		Pose.CopyBelow(TEXT("hand_r"), Hands);
+		Pose.CopyBelow(TEXT("hand_l"), Loose);
+		Pose.CopyBelow(TEXT("hand_r"), Loose);
 		for (const TCHAR* Bone : { TEXT("spine_01"), TEXT("spine_03"), TEXT("spine_05") })
 		{
 			Pose.Turn(Bone, Lift(Air.Arch / 3.f));
@@ -359,7 +359,7 @@ namespace IronveilDropAnimationsDetail
 	}
 
 	/** Once over forward, tucked in the middle, and up through one knee into the run. */
-	bool BuildRoll(USkeleton* Skeleton, const FPose& Standing)
+	bool BuildRoll(USkeleton* Skeleton, const FPose& Loose)
 	{
 		constexpr float Seconds = 0.7f;
 		/** Over by this share of it; the rest is getting up. */
@@ -385,8 +385,8 @@ namespace IronveilDropAnimationsDetail
 			Air.Bank = -27.f * Tuck;
 			Air.Spin = 22.f * Tuck;
 			// On the ground all the way, whatever of the body comes round to it.
-			Air.Lift = -GetLowest(Bones, MakePose(Bones, Standing, Air));
-			Keys.Add({ static_cast<float>(Frame) / FramesPerSecond, MakePose(Bones, Standing, Air) });
+			Air.Lift = -GetLowest(Bones, MakePose(Bones, Loose, Air));
+			Keys.Add({ static_cast<float>(Frame) / FramesPerSecond, MakePose(Bones, Loose, Air) });
 		}
 		UAnimSequence* const Clip = WriteClip(TEXT("AM_Drop_Roll_Clip"), Skeleton, Keys);
 		return MakeSectionedMontage(TEXT("AM_Drop_Roll"), Clip, Skeleton, { { TEXT("Roll"), 0.f, NAME_None } }, UIronveilAnimInstance::WholeBodySlot, 0.06f, 0.18f) != nullptr;
@@ -397,15 +397,15 @@ bool IronveilDropAnimations::Build(USkeleton* Skeleton)
 {
 	using namespace IronveilDropAnimationsDetail;
 
-	const UAnimSequence* const FreeHanded = LoadClip(MannequinAnims / TEXT("Unarmed/MM_Idle"));
-	if (!Skeleton || !FreeHanded)
+	if (!Skeleton)
 	{
 		return false;
 	}
 	const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
-	FPose Standing(Bones);
-	Standing.TakeFrom(*FreeHanded, 0.0);
-	auto Key = [&](float Time, const FAirPose& Air) { return FKeyPose{ Time, MakePose(Bones, Standing, Air) }; };
+	FPose Loose(Bones);
+	LoosenHand(Loose, true);
+	LoosenHand(Loose, false);
+	auto Key = [&](float Time, const FAirPose& Air) { return FKeyPose{ Time, MakePose(Bones, Loose, Air) }; };
 
 	// A pose for every frame: a shake of five times a second and a turn right over are lost between fewer.
 	constexpr float LeaveSeconds = 0.9f;
@@ -452,7 +452,7 @@ bool IronveilDropAnimations::Build(USkeleton* Skeleton)
 		Key(2.1f, Hanging(1.f)),
 		Key(3.2f, Hanging(-1.f)) }, 1.f, 0.2f);
 	bOk &= WriteLoop(TEXT("AM_Drop_Brake"), Skeleton, { Key(0.f, Braking(-1.f)), Key(0.8f, Braking(1.f)), Key(1.6f, Braking(-1.f)) }, 0.f, 0.3f);
-	bOk &= BuildRoll(Skeleton, Standing);
+	bOk &= BuildRoll(Skeleton, Loose);
 	bOk &= IronveilBoardAnimations::Build(Skeleton);
 	return bOk;
 }

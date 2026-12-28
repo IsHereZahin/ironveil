@@ -2,6 +2,7 @@
 
 #include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropPoses.h"
+#include "Drop/IronveilWayAboard.h"
 #include "Math/RandomStream.h"
 
 namespace
@@ -35,11 +36,31 @@ namespace
 
 	// -- What they do.
 
-	/** The nod and the harness wait until the clip has them sitting still. */
-	constexpr double SitsStill = 1.6;
+	/** The lap belt: both hands go down for it as soon as the clip has let go of the seat with them, so long after they begin to sit down by each way of sitting, and some a little later. */
+	const double BucklesAfter[] = { 0.80, 1.14, 0.84, 0.82 };
+	static_assert(UE_ARRAY_COUNT(BucklesAfter) == IronveilSitting::Ways);
+	constexpr double BucklesWithin = 0.18;
+	/** They bring it across, stay for the click and go back; the belt comes with them. */
+	constexpr double BuckleReach = 0.34;
+	constexpr double BuckleLetsGo = 0.62;
+	constexpr double BuckleSeconds = BuckleLetsGo + BuckleReach;
+	const FVector2D BeltComes(0.08, 0.36);
+	/** The wrist over the lap, the fingers at the buckle, and how the hand goes there: over the thigh. For the left hand, in the seat's space. */
+	const FVector AtBuckle(11.0, 10.0, 73.2);
+	const FVector RoundToBuckle(3.0, 3.0, 6.0);
+	const FVector BuckleElbow(20.0, -30.0, -34.0);
+	const FVector BuckleFingers(-0.70, -0.46, -0.55);
+	const FVector BuckleThumb(-0.40, 0.45, 0.80);
+	constexpr double BuckleGrip = 0.5;
+	/** The eyes go down to it for as long as the hands are there (degrees), and the back bends a little after them; who sits bent forward comes up instead, or the hands would have no room before the belly. */
+	constexpr double FaceToBuckle = 44.0;
+	const double ChestToBuckle[] = { 5.0, 5.0, -15.0, 5.0 };
+	static_assert(UE_ARRAY_COUNT(ChestToBuckle) == IronveilSitting::Ways);
+	constexpr double EyesToBuckle = 0.26;
+
 	/** Neighbours do the same things too, but one this much after the other. */
 	const FVector2D FollowsAfter(0.36, 0.62);
-	/** Everybody takes a moment before the hands go to the harness. */
+	/** Everybody takes a moment before the hands go on to the harness. */
 	constexpr double PausesWithin = 0.7;
 	/** The chest turns this much after the face (seconds), and the head tilts a little with it (degrees). */
 	constexpr double ChestLater = 0.09;
@@ -71,7 +92,7 @@ namespace
 	const FVector2D BendsToSee(7.0, 12.0);
 	constexpr double ComesUpToSee = -4.0;
 
-	/** The harness: the hands go to it, pull twice and go back. */
+	/** The harness: the hands go to its straps (IronveilSitting::StrapWrist), pull twice and go back. */
 	constexpr float StrapShare = 0.75f;
 	constexpr double StrapReach = 0.50;
 	constexpr double StrapFirst = 0.62;
@@ -79,15 +100,10 @@ namespace
 	constexpr double StrapOnce = 0.34;
 	constexpr double StrapLetsGo = 1.62;
 	constexpr double StrapSeconds = StrapLetsGo + StrapReach;
-	/** The wrist at the strap, on the body at rest, and how it goes there; the pull takes it so far. For the left hand. */
-	const FVector AtStrap(17.5, 16.0, 118.0);
+	/** How the left hand goes there, and how far a pull takes it: the strap itself gives no more. */
 	const FVector RoundToStrap(2.0, 6.0, 0.0);
-	const FVector StrapComes(1.5, 1.5, -8.0);
-	const FVector StrapElbow(5.0, -22.0, -40.0);
-	const FVector StrapFingers(-0.88, 0.02, 0.46);
-	const FVector StrapThumb(0.44, 0.10, 0.88);
-	/** The fingers close round it, and tighter for the pull. */
-	constexpr double StrapGrip = 0.72;
+	const FVector StrapComes(0.0, 0.8, -2.4);
+	/** Tighter for the pull. */
 	constexpr double PullGrip = 0.12;
 	/** The chest gives a little against the hand, and the eyes go down to it (degrees), so soon after it sets off and over so long (seconds). */
 	const FVector ChestPulls(0.0, -1.5, 2.0);
@@ -111,6 +127,12 @@ namespace
 		return FMath::SmoothStep(0.0, Within, Since - Comes) * (1.0 - FMath::SmoothStep(0.0, Within, Since - Goes));
 	}
 
+	/** When the hands go down for the belt of a seat, after the one who has it began to sit down. */
+	double GetBuckleAt(int32 Seat)
+	{
+		return BucklesAfter[IronveilSitting::GetWay(Seat)] + BucklesWithin * GetSpread(Seat / 2, Seat % 2);
+	}
+
 	/** Once there and back, without a jerk at either end. */
 	double GetOnce(double Since, double Takes)
 	{
@@ -130,13 +152,20 @@ int32 FIronveilSeated::GetNeighbour(int32 OfSeat)
 	return Beside < IronveilDeparture::SeatCount ? Beside : INDEX_NONE;
 }
 
-void FIronveilSeated::Plan(const FIronveilBoarder& Boarder, const FIronveilBoarder* Neighbour)
+float FIronveilSeated::GetBelt(int32 OfSeat, double Since)
 {
-	auto GetSitsAt = [](const FIronveilBoarder& Who) { return IronveilDeparture::BoardingFrom + IronveilDeparture::BoarderAt(Who, IronveilDeparture::BoardingFrom).SitsIn; };
+	return static_cast<float>(FMath::SmoothStep(BeltComes.X, BeltComes.Y, Since - GetBuckleAt(OfSeat)));
+}
+
+void FIronveilSeated::Plan(const FIronveilDeparture& Departure, const FIronveilBoarder& Boarder, const FIronveilBoarder* Neighbour)
+{
+	auto GetSitsAt = [&Departure](const FIronveilBoarder& Who) { return FIronveilWayAboard(Departure, Who).GetSitsAt(); };
+	auto GetBeltedAt = [&GetSitsAt](const FIronveilBoarder& Who) { return GetSitsAt(Who) + GetBuckleAt(Who.Seat) + BuckleSeconds; };
 	Seat = Boarder.Seat;
 	Way = IronveilSitting::GetWay(Seat);
 	Tail = Seat % 2 == 0 ? 1.0 : -1.0;
 	SitsAt = GetSitsAt(Boarder);
+	const double BeltedAt = GetBeltedAt(Boarder);
 
 	// Squared: the draws of seeds in a row are in a row as well.
 	FRandomStream Random((Seat + 3) * (Seat + 3) * 4639);
@@ -155,21 +184,20 @@ void FIronveilSeated::Plan(const FIronveilBoarder& Boarder, const FIronveilBoard
 		const int32 First = FMath::Min(Seat, GetNeighbour(Seat));
 		FRandomStream Both((First + 3) * (First + 3) * 911);
 		Both.GetUnsignedInt();
-		const double NeighbourSitsAt = GetSitsAt(*Neighbour);
 		ToNeighbour = GetNeighbour(Seat) > Seat ? Tail : -Tail;
 		const bool bGreets = Both.FRand() < GreetShare;
 		const double Behind = FromRange(FollowsAfter, Both.FRand());
-		Follows = SitsAt > NeighbourSitsAt ? 0.0 : Behind;
+		Follows = SitsAt > GetSitsAt(*Neighbour) ? 0.0 : Behind;
 		if (bGreets)
 		{
-			GreetsAt = FMath::Max(SitsAt, NeighbourSitsAt) + SitsStill + GreetWithin * GetSpread(Seat / 4, Seat % 2) + Follows;
+			GreetsAt = FMath::Max(BeltedAt, GetBeltedAt(*Neighbour)) + GreetWithin * GetSpread(Seat / 4, Seat % 2) + Follows;
 		}
 	}
 
-	LooksOutAt = FMath::Max(IronveilDeparture::RampCloses, SitsAt + LookOutAfter) + 0.4 * Own;
-	LooksBackAt = IronveilDeparture::RampShut + 0.7 * Own;
+	LooksOutAt = FMath::Max<double>(Departure.RampCloses, SitsAt + LookOutAfter) + 0.4 * Own;
+	LooksBackAt = Departure.GetRampShut() + 0.7 * Own;
 	const bool bGreetsMeanwhile = GreetsAt < LooksBackAt + LookOutTurns && GreetsAt + GreetSeconds > LooksOutAt;
-	if (!bLooksOut || bGreetsMeanwhile || LooksOutAt > IronveilDeparture::RampShut - WorthALook)
+	if (!bLooksOut || bGreetsMeanwhile || LooksOutAt > Departure.GetRampShut() - WorthALook)
 	{
 		LooksOutAt = NotAtAll;
 		LooksBackAt = NotAtAll;
@@ -177,7 +205,7 @@ void FIronveilSeated::Plan(const FIronveilBoarder& Boarder, const FIronveilBoard
 
 	// One thing after the other: the hands take the first gap.
 	const double Pauses = PausesWithin * GetSpread(Seat / 4, Seat % 2) + Follows;
-	double Free = SitsAt + SitsStill + Pauses;
+	double Free = BeltedAt + Pauses;
 	auto WaitFor = [&Free, Pauses](double From, double Until) { Free = Free < Until && Free + StrapSeconds > From ? Until + Pauses : Free; };
 	const FVector2D Greets(GreetsAt, GreetsAt + GreetSeconds);
 	const FVector2D LooksOut(LooksOutAt, LooksBackAt + LookOutTurns);
@@ -186,13 +214,13 @@ void FIronveilSeated::Plan(const FIronveilBoarder& Boarder, const FIronveilBoard
 	PullsAt = bPulls && Way != IronveilSitting::BentForward ? Free : NotAtAll;
 }
 
-FVector FIronveilSeated::GetThrow(double Seconds) const
+FVector FIronveilSeated::GetThrow(const FIronveilDeparture& Departure, double Seconds) const
 {
 	FVector Thrown = FVector::ZeroVector;
-	if (Seconds - FeltOver > IronveilDeparture::RampShut)
+	if (Seconds - FeltOver > Departure.GetRampShut())
 	{
 		const FTransform InAircraft = IronveilDeparture::SeatInAircraft(Seat);
-		auto PlaceAt = [&InAircraft](double Time) { return InAircraft * IronveilDeparture::AircraftAt(Time).Place; };
+		auto PlaceAt = [&Departure, &InAircraft](double Time) { return InAircraft * IronveilDeparture::AircraftAt(Departure, Time).Place; };
 		const FTransform Now = PlaceAt(Seconds);
 		const FVector Gains = (PlaceAt(Seconds - FeltOver).GetLocation() + PlaceAt(Seconds + FeltOver).GetLocation() - Now.GetLocation() * 2.0) / FMath::Square(FeltOver);
 		// What the seat holds the body up with, and takes it along; the body hangs back.
@@ -202,9 +230,9 @@ FVector FIronveilSeated::GetThrow(double Seconds) const
 	return Thrown;
 }
 
-void FIronveilSeated::GiveWay(double Seconds)
+void FIronveilSeated::GiveWay(const FIronveilDeparture& Departure, double Seconds)
 {
-	const FVector Thrown = GetThrow(Seconds);
+	const FVector Thrown = GetThrow(Departure, Seconds);
 	const double Gone = Seconds - LastSeconds;
 	if (!bSettled || Gone < 0.0 || Gone > LostAfter)
 	{
@@ -226,9 +254,9 @@ void FIronveilSeated::GiveWay(double Seconds)
 	LastSeconds = Seconds;
 }
 
-FIronveilBodyTouch FIronveilSeated::Update(double Seconds)
+FIronveilBodyTouch FIronveilSeated::Update(const FIronveilDeparture& Departure, double Seconds)
 {
-	GiveWay(Seconds);
+	GiveWay(Departure, Seconds);
 	auto GetTurnOf = [this](const FSpring& Part, const FVector& Gives) { return FVector(0.0, Part.Value.X * Gives.X + Part.Value.Z * Gives.Z, Part.Value.Y * Gives.Y) * Weight; };
 	FIronveilBodyTouch Touch;
 	Touch.bOff = false;
@@ -241,6 +269,7 @@ FIronveilBodyTouch FIronveilSeated::Update(double Seconds)
 	Touch.Head = GetTurnOf(Head, HeadGives);
 
 	KeepHands(Touch, Seconds - SitsAt);
+	Buckle(Touch, Seconds - SitsAt);
 	Greet(Touch, Seconds);
 	LookOut(Touch, Seconds);
 	PullStraps(Touch, Seconds);
@@ -249,12 +278,44 @@ FIronveilBodyTouch FIronveilSeated::Update(double Seconds)
 
 void FIronveilSeated::KeepHands(FIronveilBodyTouch& Touch, double Since) const
 {
-	// Some go on to the straps, where they move with the chest.
-	constexpr double LeavesSeat = 0.75;
-	constexpr double AtStraps = 1.3;
-	const float Stays = Way == IronveilSitting::AtTheStraps ? static_cast<float>(1.0 - FMath::SmoothStep(LeavesSeat, AtStraps, Since)) : 1.f;
-	Touch.LeftHand.Stays = Stays;
-	Touch.RightHand.Stays = Stays;
+	Touch.LeftHand.Stays = 1.f;
+	Touch.RightHand.Stays = 1.f;
+	if (Way == IronveilSitting::AtTheStrap)
+	{
+		// The one toward the tail goes on to the strap, where it moves with the chest.
+		constexpr double LeavesSeat = 0.75;
+		constexpr double IsAtStrap = 1.3;
+		(Tail > 0.0 ? Touch.RightHand : Touch.LeftHand).Stays = static_cast<float>(1.0 - FMath::SmoothStep(LeavesSeat, IsAtStrap, Since));
+	}
+}
+
+void FIronveilSeated::Buckle(FIronveilBodyTouch& Touch, double Since) const
+{
+	const double Reaching = Since - GetBuckleAt(Seat);
+	const double Reached = GetThereAndBack(Reaching, 0.0, BuckleLetsGo, BuckleReach);
+	if (Reached <= 0.0)
+	{
+		return;
+	}
+	for (const bool bLeft : { true, false })
+	{
+		const FVector Out(bLeft ? 1.0 : -1.0, 1.0, 1.0);
+		FIronveilBodyTouch::FHand& Hand = bLeft ? Touch.LeftHand : Touch.RightHand;
+		Hand.Share = static_cast<float>(Reached);
+		Hand.Wrist = AtBuckle * Out;
+		Hand.Arc = RoundToBuckle * Out;
+		Hand.Elbow = BuckleElbow * Out;
+		Hand.Fingers = BuckleFingers * Out;
+		Hand.Thumb = BuckleThumb * Out;
+		Hand.Grip = static_cast<float>(BuckleGrip);
+	}
+	Touch.Chest += FVector(0.0, ChestToBuckle[Way], 0.0) * Reached;
+	// Whoever looks out of the ramp meanwhile does it by touch.
+	if (LooksOutAt > SitsAt + GetBuckleAt(Seat) + BuckleSeconds)
+	{
+		Touch.Looks = static_cast<float>(GetThereAndBack(Reaching, 0.0, BuckleLetsGo - EyesToBuckle, EyesToBuckle));
+		Touch.LooksAt = FVector(0.0, FaceToBuckle, 0.0);
+	}
 }
 
 void FIronveilSeated::Greet(FIronveilBodyTouch& Touch, double Seconds) const
@@ -292,9 +353,10 @@ void FIronveilSeated::PullStraps(FIronveilBodyTouch& Touch, double Seconds) cons
 	{
 		return;
 	}
-	// One hand after the other; if the one toward the tail has the seat's frame, the other twice.
-	const bool bOneHand = Way == IronveilSitting::HoldingOn;
-	const bool bNoseFirst = bOneHand || Own < 0.5f;
+	// One hand after the other; the same one twice if it has the strap already, or the other has the seat's frame.
+	const bool bHasStrap = Way == IronveilSitting::AtTheStrap;
+	const bool bOneHand = bHasStrap || Way == IronveilSitting::HoldingOn;
+	const bool bNoseFirst = bOneHand ? !bHasStrap : Own < 0.5f;
 	const double First = GetOnce(Since - StrapFirst, StrapOnce);
 	const double Second = GetOnce(Since - StrapSecond, StrapOnce);
 	auto Pull = [&](bool bLeft, double Pulled)
@@ -303,20 +365,19 @@ void FIronveilSeated::PullStraps(FIronveilBodyTouch& Touch, double Seconds) cons
 		FIronveilBodyTouch::FHand& Hand = bLeft ? Touch.LeftHand : Touch.RightHand;
 		Hand.Share = static_cast<float>(Reached);
 		Hand.bOnChest = true;
-		Hand.Wrist = (AtStrap + StrapComes * Pulled) * Out;
-		Hand.Arc = RoundToStrap * Out;
-		Hand.Elbow = StrapElbow * Out;
-		Hand.Fingers = StrapFingers * Out;
-		Hand.Thumb = StrapThumb * Out;
-		// Some have it in their hands already.
-		Hand.Grip = static_cast<float>((Way == IronveilSitting::AtTheStraps ? 0.0 : StrapGrip) + PullGrip * Pulled);
+		Hand.Wrist = (IronveilSitting::StrapWrist + StrapComes * Pulled) * Out;
+		Hand.Arc = bHasStrap ? FVector::ZeroVector : RoundToStrap * Out;
+		Hand.Elbow = IronveilSitting::StrapElbow * Out;
+		Hand.Fingers = IronveilSitting::StrapFingers * Out;
+		Hand.Thumb = IronveilSitting::StrapThumb * Out;
+		Hand.Grip = static_cast<float>((bHasStrap ? 0.0 : IronveilSitting::StrapGrip) + PullGrip * Pulled);
 		Touch.Chest += ChestPulls * FVector(1.0, 1.0, Out.X) * Pulled;
 	};
-	const bool bNoseIsLeft = Tail > 0.0;
-	Pull(bNoseIsLeft, bOneHand ? First + Second : bNoseFirst ? First : Second);
+	const bool bFirstIsLeft = bNoseFirst == (Tail > 0.0);
+	Pull(bFirstIsLeft, bOneHand ? First + Second : First);
 	if (!bOneHand)
 	{
-		Pull(!bNoseIsLeft, bNoseFirst ? Second : First);
+		Pull(!bFirstIsLeft, Second);
 	}
 	Touch.Looks = static_cast<float>(GetThereAndBack(Since, EyesAfter, StrapSecond, EyesWithin));
 	Touch.LooksAt = FVector((bNoseFirst ? -FaceToHand : FaceToHand) * Tail, FromRange(FaceDown, Own), 0.0);

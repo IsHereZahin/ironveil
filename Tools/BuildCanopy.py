@@ -15,10 +15,10 @@ What a vertex carries besides its place:
                 the plain livery (0.5), nothing on a line (0.25) or anywhere else (0)
     uv0         where it is on the sheets
     uv1         on the wing: how far out (-1 to 1) and how far back (0 to 1); on a line: the same of its lower end's node
-    uv2         what it is (0 wing, 1 line, 2 line for near by only, 2.3 for up to 40 m, 3 pilot chute); a line's riser: 0 front
+    uv2         what it is (0 wing, 1 line, 1.4 line for up to 57 m, 2 for near by only, 2.3 for up to 42 m, 3 pilot chute); a line's riser: 0 front
                 left, 1 front right, 2 rear left, 3 rear right
     uv3         a line: out and back of its upper end's node
-    uv4         a line: how far up from the riser to the wing each node is (-1 the shoulder, -2 the hand, -3 the other side's riser,
+    uv4         a line: how far up from the riser to the wing each node is (-1 the shoulder, -2 and -2.2 the hand, -3 the other side's riser,
                 -4 the bundle's top, -5 the pilot chute)
     uv5         a line: how far along it, and half its width to one side
 """
@@ -38,9 +38,14 @@ CELLS = 15
 ARC, LINES, CHORD, THICK = np.radians(49.5), 420.0, 225.0, 38.0
 BACK = np.array([0.0, 0.025, 0.08, 0.18, 0.33, 0.52, 0.74, 1.0])
 RISE = np.array([0.52, 0.74, 0.92, 1.0, 0.96, 0.72, 0.38, 0.06]) * THICK
-#: Where the lower lip of the mouths is, and the rows of lines.
+#: Where the lower lip of the mouths is.
 LIP = 0.03
-ROWS = (0.14, 0.62)
+#: How far back the line of each seam is sewn on, from the middle out; they go to the front and the rear riser by turns. Every seam
+#: has one line and each its own depth: with a front and a rear line at every seam, a few pixels apart from behind, the phone's
+#: smoothing left dots between them, and from the side sixteen lines that all ended at one depth stood there as a black plank.
+ROWS = (0.07, 0.46, 0.16, 0.56, 0.24, 0.66, 0.33, 0.80)
+#: The tapes sewn across all cells.
+TAPES = (0.14, 0.62)
 #: The risers' upper ends: front left, front right, rear left, rear right.
 RISERS = np.array([[10, -17, 60], [10, 17, 60], [-12, -17, 58], [-12, 17, 58]], float)
 #: How far up from the riser four lines become one.
@@ -62,28 +67,37 @@ GLOW, SKY_GLOW = 0.9, 0.3
 SHINE = 0.06
 
 #: Lines, webbing, links and the brakes' handles, as they look in daylight.
-CORD = np.array([0.020, 0.022, 0.024])
+CORD = np.array([0.050, 0.056, 0.062])
 WEB = np.array([0.050, 0.056, 0.062])
 LINK = np.array([0.080, 0.086, 0.092])
 AMBER = np.array([0.62, 0.24, 0.03])
 #: A line is this many pixels wide along every row it passes (along every column, if it lies flatter), whatever its slant: with
 #: less the phone's smoothing over time leaves dots and ladders of it as soon as the view turns. Between the second pair of
-#: numbers it comes down to LEAST to each side of its middle (pixels): far off many of them stand side by side.
-ACROSS, LEAST = 2.5, 0.55
+#: numbers it comes down to LEAST to each side of its middle (pixels): far off many of them stand side by side. While all but the
+#: last two of a side go (FAR_THIN) it comes up again to so much more: those stand alone, and before a bright cloud a line a
+#: pixel wide was as good as gone.
+ACROSS, LEAST = 2.0, 0.55
 FINER_FROM, FINER_TO = 1800.0, 4500.0
-#: A cord finer than this (half its width, cm) is drawn finer too, down to a share of the rest: it tapers into its knot.
-SOLID, THINNEST = 0.7, 0.9
+ALONE = 0.2
+#: Looked at along the wing, between these two shares of the look that go along it (30 and 20 degrees from it), the lines of its
+#: far side come down to this share of that: they stand beside those of the near side, and both together were black bars.
+ASIDE_FROM, ASIDE_FULL, ASIDE = 0.866, 0.94, 0.75
 #: It keeps almost all of its dark colour: paled by as much as it is drawn too wide it was light blue over the sky, the woods
 #: and the grass alike. Near by and far off, and between which distances (cm, by the usual view's measure).
 DARK, DIM, DARK_TO, DIM_FROM = 0.93, 0.75, 2000.0, 9000.0
-#: Seen along the wing all its lines stand one behind another and grow into a bar: between these shares of the look that go along
-#: it every second one goes. Quickly: half as wide as the others it would be a row of dots.
-ASIDE_THIN, ASIDE_GONE = 0.88, 0.93
-#: Under others it is seen as far as their wing means anything: thinner from the first of these on, gone at the second.
+#: Under others it is seen as far as their wing means anything: from the first of these on it pales, at the second it is gone.
 LINES_THIN, LINES_GONE = 11000.0, 16000.0
-#: Half of the lines, the upper brake lines and the bar are for near by, and grow thin between the first two of these; half of
-#: the rest between the other two. All of them together were a net, and seen from the side a black wedge.
+#: The outer brake lines and the bar are for near by, and go between the first two of these; every second line between the next
+#: two; and between the last two the brakes and all but two lines a side. All of them together were a net. Each is over before
+#: the model without them takes its turn (IronveilCanopyModel, ScreenSizes): whatever that lacks and still showed went in one picture. Seen along the wing, between these two shares of the look that go along it, the lines
+#: of its far side go with the first ones: right behind those of the near side they made two black bars of all of them.
 NEAR_THIN, NEAR_GONE, SOME_THIN, SOME_GONE = 1500.0, 2300.0, 2700.0, 4200.0
+FAR_THIN, FAR_GONE = 4500.0, 5700.0
+BEHIND_THIN, BEHIND_GONE = 0.90, 0.97
+#: They go one after another from the middle out, each over this share of the way, whole and as wide as before: it pales down to
+#: the second share of its colour and is not drawn any more. All of them growing thin together went to pieces and dots. A line
+#: with others tied to its upper end goes after the outermost of those, which is so much farther out.
+EACH, PALEST, CARRIES = 0.25, 0.35, 0.27
 #: What is taken to lie behind a line: the sky, and under the horizon the woods and fields.
 SKY, LAND = np.array([0.27, 0.36, 0.46]), np.array([0.090, 0.090, 0.060])
 #: A pixel's width at 1 cm in the usual view on a phone, 1600 to 720: what the distances above are measured by, so that a view
@@ -117,7 +131,7 @@ BELLY, PUFF = 9.0, 7.0
 #: The tail's edge is held down by its lines at the seams, and the air pushes it up between them, so far at the underside and
 #: at the top; and it runs so far back at a seam (cm). Level behind the wing, where the view is at every landing, that edge is
 #: the whole of its upper outline: flat from seam to seam it made a ribbon of the wing. Deeper than this it was a saw from the side.
-TAIL_UP, TAIL_THICK, TAIL_BACK = 6.0, 1.0, 3.0
+TAIL_UP, TAIL_THICK, TAIL_BACK = 8.5, 1.0, 4.5
 #: From here on back (share of the depth) the cells' bulge goes over into the tail's.
 TAIL_FROM = 0.45
 
@@ -198,6 +212,11 @@ def skin(mesh, shape, rows, split, region, side):
         n /= np.linalg.norm(n, axis=-1, keepdims=True)
         aq = np.stack([out(s_), q_], -1)
         mesh.grid(p, n, sheet_uv(out(s_), q_, region), aq, (1, 1, 1), 1.0, 1)
+
+
+def sewn_on(k):
+    """How far back the line at the k-th seam from the left end is sewn on."""
+    return ROWS[(abs(2 * k - CELLS) - 1) // 2]
 
 
 #: A plain spot on the sheets for whatever has only its own colour.
@@ -304,6 +323,10 @@ def ribbon(mesh, riser, lower, upper, stops, colours, u=None, v=(0.0, 0.0), what
 
 
 HANDS = np.array([[14.0, -28, 57], [14.0, 28, 57]])
+#: The handle's loop, along its line from the middle of the fist (metres): where it begins, where its halves turn to each other and
+#: where they meet; and how far each stands off the middle before that (cm). A fist hides 4 to 5 cm of it to either side: as one
+#: strip of 20 cm it was an orange stick as long as the forearm.
+LOOP_FROM, LOOP_OPEN, LOOP_TO, LOOP_HALF = -0.03, 0.045, 0.09, 1.6
 #: Hands lower than this pull the brakes.
 PULLS = 52.0
 SHOULDERS = np.array([[3.0, -15, 4], [3.0, 15, 4]])
@@ -314,11 +337,17 @@ PILOT_HOME = np.array([-8.0, 0.0, 458.0])
 PILOT = ((20.0, 0.0), (15.0, 9.0), (0.0, 14.0), -3.0)
 
 
+#: How far down the flap the outermost line is sewn on, a little over its hem there, which moves on its own as the brakes are
+#: pulled. The material has this same number. A line that ends under the hem ends in the empty air for everyone to see.
+SEWN_UP = 1.5
+HEM = round(float(np.interp(ROWS[-1], FLAP_AT, FLAP_DEEP)) - SEWN_UP, 1)
+
+
 def sewn(a, q):
-    """Where a line ends at the wing: at a seam of the underside, or at its two ends on the hem of the flap there."""
+    """Where a line ends at the wing: at a seam of the underside, or at its two ends just over the hem of the flap there."""
     a, q = np.asarray(a, float), np.asarray(q, float)
     end = np.abs(a) > 0.99
-    turn, deep = a * ARC, 20.0 + 13.5 * q
+    turn, deep = a * ARC, HEM
     hem = np.stack([0 * a, -deep * np.sin(turn) + 0.276 * deep * np.sign(a) * np.cos(turn), -deep * np.cos(turn) - 0.276 * deep * np.sign(a) * np.sin(turn)], -1)
     return low(a, q) + np.where(end[..., None], hem, 0.0)
 
@@ -351,8 +380,8 @@ def pilot_chute(mesh):
     mesh.add(p, n, colour, 0.0, PLAIN, tris, (0.0, 0.33), (3, 0))
 
 
-#: Kinds of line, by how far off they are seen. The brakes go as far as those for near by, but have no neighbour to stand for them.
-LINE, LINE_NEAR, LINE_BRAKE, LINE_SOME = 1.0, 2.0, 2.1, 2.3
+#: Kinds of line, by how far off they are seen: always, as far as the second model is, near by only, and half way.
+LINE, LINE_FAR, LINE_NEAR, LINE_SOME = 1.0, 1.4, 2.0, 2.3
 
 
 def rigging(mesh, detail):
@@ -360,41 +389,44 @@ def rigging(mesh, detail):
     for right in (0, 1):
         mine = seams[seams > 0] if right else seams[seams < 0]
         mine = mine[np.argsort(np.abs(mine))]
-        for rear, q in enumerate(ROWS):
+        for rear in (0, 1):
             riser = rear * 2 + right
-            for outer, group in enumerate((mine[:4], mine[4:])):
-                if detail == 2:
-                    # From 60 m on two lines a side run all the way up: the outer one in front, the inner one behind.
-                    if outer != rear:
-                        ribbon(mesh, riser, (0.0, 0.0, 0.0), (1.0, float(group[2]), q), [(0, 0.7), (1, 0.7)], CORD)
+            for outer in (0, 1):
+                first = 4 * outer + rear
+                pair, rows = mine[[first, first + 2]], ROWS[first:first + 3:2]
+                # From 57 m on two lines a side are left: the outer one in front, the inner one behind.
+                stays = LINE if outer != rear else LINE_FAR
+                if detail == 2 and stays != LINE:
                     continue
-                middle = float(group.mean())
-                ribbon(mesh, riser, (0.0, 0.0, 0.0), (KNOT, middle, q), [(0, 0.9), (1, 0.7)], CORD)
-                for k, a in enumerate(group):
-                    # Every second one stays, front and rear by turns, and of these the one nearest the middle for longest.
-                    what = LINE_NEAR if k % 2 != rear else LINE if k in (1, 2) else LINE_SOME
-                    if detail == 0:
-                        # Sewn on with a patch, but not to the hem of the flap: there it stood out as a black tab.
-                        patch = [(0.956, 1.7), (1, 2.2)] if abs(a) < 0.99 else []
-                        ribbon(mesh, riser, (KNOT, middle, q), (1.0, float(a), q), [(0, 0.45), (0.955 if patch else 1, 0.6), *patch], CORD, what=what)
-                    elif what != LINE_NEAR:
-                        ribbon(mesh, riser, (KNOT, middle, q), (1.0, float(a), q), [(0, 0.45), (1, 0.6)], CORD, what=what)
-            # The riser: flat webbing, a link of steel at its upper end. Far off too, plain: they came up out of nothing at 60 m.
+                # Two lines come together in one, which goes on to the riser.
+                knot = (KNOT, float(pair.mean()), sum(rows) / 2)
+                ribbon(mesh, riser, (0.0, 0.0, 0.0), knot, [(0, 0.9), (1, 0.7)], CORD, what=stays)
+                for k, (a, q) in enumerate(zip(pair, rows)):
+                    # Of each two the one nearer the middle of its four stays for longer.
+                    what = stays if k != rear else LINE_SOME
+                    if detail == 2 and what != LINE:
+                        continue
+                    # Sewn on with a patch, but not to the hem of the flap: there it stood out as a black tab.
+                    patch = [(0.956, 1.7), (1, 2.2)] if detail == 0 and abs(a) < 0.99 else []
+                    ribbon(mesh, riser, knot, (1.0, float(a), q), [(0, 0.45), (0.955 if patch else 1, 0.6), *patch], CORD, what=what)
+            # The riser: flat webbing, a link of steel at its upper end. Far off too, plain: they came up out of nothing there.
             stops, colours = ([(0, 2.5), (0.90, 2.5), (0.901, 1.5), (1, 1.5)], [WEB, WEB, LINK, LINK]) if detail < 2 else ([(0, 2.5), (1, 2.5)], [WEB, WEB])
             u = (np.array([along for along, _ in stops]) * 380 + 6) / WIDE
             ribbon(mesh, riser, (-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), stops, colours, u, ((PARTS + 5) / HIGH, (PARTS + 43) / HIGH))
         riser = 2 + right
         if detail < 2:
-            # The brake: a handle in the hand, its line through a ring on the rear riser and on to the rear edge. The hand holds it
-            # for everybody to see: without it others flew with an arm stretched out toward nothing. It stands out of the fist at
-            # both ends, and is so long (in metres, not a share of the way) however far down the hand has pulled it.
-            ribbon(mesh, riser, (-2.0, 0.0, 0.0), (0.0, 0.0, 0.0), [(-0.08, 1.9), (0.12, 1.9), (0.121, 0.5), (1, 0.5)], [AMBER, AMBER, CORD, CORD])
+            # The brake: from the fist straight up to the rear edge, where the front riser's lines are and not the rear one's,
+            # which would be right beside them. The hand holds it for everybody to see: without it others flew with an arm
+            # stretched out toward nothing. Through a ring on the riser, as it was, it stood level above the head from the side.
+            pulls = mine[2:7:2]
+            up = (0.62 if detail == 0 else 1.0, float(pulls[1]), 0.985)
+            # The handle: a narrow loop of tape through the fist, its other half a strip of its own.
+            loop = [(LOOP_FROM, 0.5), (LOOP_OPEN, 0.5), (LOOP_TO, 0.5)]
+            ribbon(mesh, riser, (-2.0, 0.0, 0.0), up, [*loop, (LOOP_TO + 0.001, 0.5), (1, 0.45)], [AMBER, AMBER, AMBER, CORD, CORD], what=LINE_FAR)
+            ribbon(mesh, riser, (-2.2, 0.0, 0.0), up, loop, AMBER, what=LINE_FAR)
         if detail == 0:
-            pulls = mine[2:7]
-            middle = float(pulls.mean())
-            ribbon(mesh, riser, (0.0, 0.0, 0.0), (0.62, middle, 0.985), [(0, 0.5), (1, 0.45)], CORD, what=LINE_BRAKE)
-            for a in pulls:
-                ribbon(mesh, riser, (0.62, middle, 0.985), (1.0, float(a), 0.985), [(0, 0.4), (1, 0.4)], CORD, what=LINE_BRAKE)
+            for k, a in enumerate(pulls):
+                ribbon(mesh, riser, up, (1.0, float(a), 0.985), [(0, 0.4), (1, 0.4)], CORD, what=LINE_FAR if k == 1 else LINE_NEAR)
     if detail == 0:
         # One slim bar over the head holds the rear risers apart, a socket at either end.
         ribbon(mesh, 2, (0.0, 0.0, 0.0), (-3.0, 0.0, 0.0), [(-0.02, 1.4), (0.07, 1.4), (0.071, 0.7), (0.929, 0.7), (0.93, 1.4), (1.02, 1.4)], WEB * 0.8, what=LINE_NEAR)
@@ -446,7 +478,7 @@ def paint():
         shade += 0.10 * (full(s) ** 2 - 0.45) - 0.24 * np.exp(-(seam / 3.4) ** 2)
         # The pull of every line runs out into the cells as long unequal folds.
         for k in range(CELLS + 1):
-            for row in (0.02, *ROWS, 0.985) if not under else (*ROWS, 0.985):
+            for row in (0.02, *TAPES, 0.985) if not under else (sewn_on(k), 0.985):
                 for way in (-1, 1):
                     if not 0 <= k + (way - 1) // 2 < CELLS:
                         continue
@@ -463,15 +495,15 @@ def paint():
         shade += each[np.clip(((x + span) / cell).astype(int), 0, CELLS - 1)]
         # Two rows of stitches at each seam, and tapes along the span where the lines are sewn on.
         shade -= 0.10 * soft(np.abs(seam - 2.0) - 0.25, px) * (np.sin(y * 2.6) > -0.3)
-        for row in ROWS:
+        for row in TAPES:
             shade -= (0.13 if under else 0.07) * soft(np.abs(y - row * CHORD) - 1.1, py)
         # The nose is a panel of its own, doubled.
         shade -= 0.08 * soft(y - 0.085 * CHORD, py) + 0.10 * soft(np.abs(y - 0.085 * CHORD) - 0.3, py)
         if under:
             # Up into the seams less light comes from below.
-            shade = shade * (1 - 0.30 * np.exp(-(seam / 6.5) ** 2))
+            shade = shade * (1 - 0.36 * np.exp(-(seam / 8.0) ** 2))
             for k in range(CELLS + 1):
-                for row in (*ROWS, 0.985):
+                for row in (sewn_on(k), 0.985):
                     d = np.maximum(np.abs(x - (k * cell - span)) - (3.4 - 0.25 * np.abs(y - row * CHORD)), np.abs(y - row * CHORD) - 6)
                     shade = shade * (1 - 0.55 * soft(d, 1.0))
         band, block, pale = drawing(x, y, cell, px, py, under)
@@ -517,6 +549,11 @@ def fold(shade, tall, x0, y0, ax, ay, long, wide, much, px, py, bend):
     tall[r0:r1, c0:c1] += much * strong * ridge * broad * 1.4
 
 
+#: Our mark is drawn so much longer from nose to tail than it is wide: under the wing and behind it, where its wearer and the view
+#: are, its depth is seen at a slant, and round on the cloth it looked like the back of an envelope.
+MARK_LONGER = 1.5
+
+
 def drawing(x, y, cell, px, py, under):
     """The print: one great slanting band, a block over the far end, thin lines beside them, our mark and the wing's number."""
     soft_ = max(px, py) * 1.2
@@ -536,12 +573,12 @@ def drawing(x, y, cell, px, py, under):
     turn = -1.0 if under else 1.0
 
     def octagon(cx, cy, r):
-        dx, dy = np.abs(x - cx), np.abs(y - cy)
+        dx, dy = np.abs(x - cx), np.abs(y - cy) / MARK_LONGER
         return np.maximum(np.maximum(dx, dy) - r, (dx + dy) * 0.7071 - r * 1.082 * 0.9659)
     cx, cy = 96.0, CHORD * 0.42
     d = octagon(cx, cy, 25)
     pale = np.maximum(pale, soft(np.abs(d + 2.6) - 2.6, soft_))
-    up = (y - cy) * turn
+    up = (y - cy) * turn / MARK_LONGER
     wedge = np.maximum(np.abs(x - cx) * 0.62 + up * 0.8 - 3.0, -(np.abs(x - cx) * 0.62 + up * 0.8 + 6.5))
     wedge = np.maximum(wedge, np.abs(x - cx) - 15)
     pale = np.maximum(pale, soft(wedge, soft_))
@@ -578,9 +615,13 @@ def pilot(packed, out):
     return top + (PILOT_HOME - top) * gone + np.array([0, 0, 95 * ahead * left]), min(2.5 * ahead, 1) * left
 
 
+#: The place the cloth crumples toward once it is let go: the middle of the wing.
+CRUMPLES = np.array([-20.0, 0.0, 370.0])
+
+
 def deform(p, a, q, packed=0.0, out=1.0, flutter=1.0, time=0.0, hands=HANDS, going=0.0, line=False):
     """Where the cloth at rest at p is now, or a line sewn on there. The same sum is in M_DropCloth (IronveilCanopyModel.cpp)."""
-    dive, limp = np.clip(flutter - 1, 0, 1), step(0.0, 0.8, going)
+    dive, limp = np.clip(flutter - 1, 0, 1), step(0.0, 0.75, going)
     far = np.abs(a)
     fill = step(far * 0.5, far * 0.5 + 0.5, 1 - packed)
     fall = np.maximum(PULLS - hands[(a > 0).astype(int), 2], 0) / 45
@@ -591,13 +632,18 @@ def deform(p, a, q, packed=0.0, out=1.0, flutter=1.0, time=0.0, hands=HANDS, goi
     s = ((a + 1) * CELLS / 2) % 1.0
     lifted = 4 * s * (1 - s) * step(0.7, 1.0, q) * dive
     open_ = p.copy()
-    open_[..., 0] = 66 + (open_[..., 0] - 66) * (1 - 0.08 * dive) * (1 - 0.25 * limp) + 7 * lifted + 12 * limp * np.sin(7 * a)
-    open_[..., 1] *= 1 - 0.28 * limp
+    open_[..., 0] = 66 + (open_[..., 0] - 66) * (1 - 0.08 * dive) * (1 - 0.55 * limp) + 7 * lifted + 14 * limp * np.sin(7 * a + 2 * q)
+    open_[..., 1] *= 1 - 0.58 * limp
     lift = 1.3 * (0.25 + 0.75 * q) * (1 + 0.8 * far ** 3) * flutter * np.sin(2 * np.pi * 2.2 * time - 7 * q + 11 * a) - 16 * pull
+    # The rear edge is never still, not even in the calmest glide.
+    lift += 2.4 * step(0.7, 1.0, q) * (0.7 + 0.3 * np.sin(2 * np.pi * 0.37 * time + 4 * a)) * np.sin(2 * np.pi * 3.1 * time + 15 * a)
     lift += lifted * (6 + 2.2 * np.sin(2 * np.pi * 6 * time + 19 * a))
-    # Let go, the cells empty and the cloth hangs in great loose folds.
-    lift += limp * (17 * np.sin(9 * a + 2.5 * q + 1.3) + 9 * np.sin(21 * a - 5 * q) - 0.8 * over)
+    # Let go, the cells empty and the cloth hangs in great loose folds; its nose falls and its tips are blown up,
+    # so that from behind it shows its underside and never its edge; and all of it crumples small before it dissolves.
+    lift += limp * (15 * np.sin(8 * a + 2.5 * q + 1.3) + 9 * np.sin(19 * a - 5 * q) - 0.8 * over)
     open_ += radial * lift[..., None]
+    open_[..., 2] += limp * (105 * far * far - (1 - q) * (115 - 45 * far) * (1 + 0.18 * np.sin(6 * a + 0.8)))
+    open_ = CRUMPLES + (open_ - CRUMPLES) * (1 - 0.5 * step(0.3, 1.0, going))
     # Packed it is one long folded bundle, closed at both ends. Its lines come out of its mouth all together, and run to where
     # they are sewn on as the cloth there comes loose.
     loose = step(0.0, 0.25, fill) if line else 1.0
@@ -606,6 +652,23 @@ def deform(p, a, q, packed=0.0, out=1.0, flutter=1.0, time=0.0, hands=HANDS, goi
     girth = 1.5 + (girth - 1.5) * loose
     bag = middle + (girth * grown)[..., None] * np.stack([np.cos(np.pi * a), np.sin(np.pi * a), 0 * a], -1)
     return bag + (open_ - bag) * fill[..., None]
+
+
+def holds(a, q, going):
+    """Where the cloth that was let go still is: it goes from its tips and hems inward, its rim ragged by patches a hand wide."""
+    def grain(x, y):
+        three = np.stack([x, y, x]) * 0.1031 % 1.0
+        three = three + (three * (three[[1, 2, 0]] + 33.33)).sum(0)
+        return (three[0] + three[1]) * three[2] % 1.0
+
+    def patch(x, y):
+        i, j = np.floor(x), np.floor(y)
+        u, v = [f * f * (3 - 2 * f) for f in (x - i, y - j)]
+        return (grain(i, j) * (1 - u) + grain(i + 1, j) * u) * (1 - v) + (grain(i, j + 1) * (1 - u) + grain(i + 1, j + 1) * u) * v
+    x, y = a * 363.0 + 500, q * 225.0 + 500
+    rag = 0.6 * patch(x / 26, y / 26) + 0.4 * patch(x / 12, y / 12 + 7)
+    inside = np.clip(1 - np.sqrt(0.75 * a * a + 0.45 * (2 * q - 1) ** 2), 0, 1)
+    return 0.8 * inside + 0.2 * np.clip((rag - 0.2) / 0.6, 0, 1) >= 0.95 * step(0.75, 1.0, going)
 
 
 def placed(v, eye, ahead, pixel, **now):
@@ -637,23 +700,30 @@ def placed(v, eye, ahead, pixel, **now):
     share, held = v[:, ALONG].astype(float), (np.abs(v[:, LOWER_AT] + 2) < 0.5) & (v[:, ALONG] < 0.5)
     share = np.where(held, share * 100 / np.maximum(np.linalg.norm(two - one, axis=1), 1.0), share)
     middle = one + (two - one) * share[:, None]
+    middle[:, 1] += np.where(held, np.where(v[:, LOWER_AT] < -2.1, LOOP_HALF, -LOOP_HALF) * np.clip((LOOP_TO - v[:, ALONG]) / (LOOP_TO - LOOP_OPEN), 0, 1), 0)
     look = np.asarray(eye, float) - middle
     side = np.cross(two - one, look)
     side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-6)
     right = np.cross([0, 0, 1.0], ahead)
     right /= np.linalg.norm(right)
-    far = np.linalg.norm(look, axis=1) * pixel / USUAL_PIXEL
+    # How far off and from which side is asked of the wing as a whole, so that all of a line goes at once.
+    home = np.asarray(eye, float)
+    far = np.linalg.norm(home) * pixel / USUAL_PIXEL
+    outer = v[:, UPPER][:, 0]
+    behind = -home[1] * np.sign(outer) / max(np.linalg.norm(home), 1.0)
     real = np.abs(v[:, HALF])
     whole = np.maximum(np.abs(side @ right), np.abs(side @ np.cross(ahead, right)))
-    whole = whole * ACROSS / 2
-    least = (whole + (LEAST - whole) * step(FINER_FROM, FINER_TO, far)) * np.clip(real / SOLID, THINNEST, 1)
+    whole = whole * ACROSS / 2 * (1 - (1 - ASIDE) * step(ASIDE_FROM, ASIDE_FULL, behind))
+    ramp = lambda a, b, x: np.clip((x - a) / (b - a), 0, 1)
+    least = whole + (LEAST - whole) * step(FINER_FROM, FINER_TO, far) + ALONE * ramp(FAR_THIN, FAR_GONE, far) ** 2
     wide = np.maximum(real, np.maximum(-look @ ahead, 1.0) * pixel * least)
-    keep[line] = DARK + (DIM - DARK) * step(DARK_TO, DIM_FROM, far)
-    wide *= (1 - step(LINES_THIN, LINES_GONE, far)) * (1 - slack)
     kind = v[:, KIND]
-    wide *= np.where(kind > 2.15, 1 - step(SOME_THIN, SOME_GONE, far), np.where(kind > 1.5, 1 - step(NEAR_THIN, NEAR_GONE, far), 1.0))
-    aside = np.abs(look[:, 1]) / np.maximum(np.linalg.norm(look, axis=1), 1.0)
-    wide *= np.where((kind > 1.5) & (kind < 2.05), 1 - step(ASIDE_THIN, ASIDE_GONE, aside), 1.0)
+    gone = np.where(kind > 2.15, ramp(SOME_THIN, SOME_GONE, far), np.where(kind > 1.5, ramp(NEAR_THIN, NEAR_GONE, far), np.where(kind > 1.2, ramp(FAR_THIN, FAR_GONE, far), 0.0)))
+    gone = np.maximum(gone, ramp(BEHIND_THIN, BEHIND_GONE, behind) * ramp(NEAR_THIN, NEAR_GONE, far))
+    own = np.minimum(np.abs(outer) + np.where(v[:, UPPER_AT] < 0.99, CARRIES, 0.0), 1)
+    left = np.clip(1 - (gone - (1 - EACH) * own) / EACH, 0, 1) * (1 - ramp(LINES_THIN, LINES_GONE, far))
+    keep[line] = (DARK + (DIM - DARK) * step(DARK_TO, DIM_FROM, far)) * (PALEST + (1 - PALEST) * left)
+    wide = np.where(left > 0, wide, 0.0) * (1 - slack)
     p[line] = middle + side * (np.sign(v[:, HALF]) * wide)[:, None]
     return p, keep
 
@@ -748,7 +818,9 @@ def picture(built, mask, normal, eye, target, livery=0, layout=0, size=(1200, 70
     lit += (mirrored(rough, np.clip(-(n * ray).sum(1), 0, 1), SHINE)[:, None]) * (up * SKY_LIGHT + (1 - up) * LAND_LIGHT)
     behind = SKY + (LAND - SKY) * step(0.0, 0.05, -ray[:, 2])[:, None]
     left = (keep[t[at]] * share).sum(1)[:, None]
-    image[rows, columns] = np.where(((kind > 0.5) & (kind < 2.5))[:, None], behind + (base - behind) * left, lit)
+    line = (kind > 0.5) & (kind < 2.5)
+    there = line | holds(aq[:, 0], aq[:, 1], now.get('going', 0.0))
+    image[rows[there], columns[there]] = np.where(line[:, None], behind + (base - behind) * left, lit)[there]
     # Smoothed over time as on the phone: each pixel is what lies in it, before the film.
     image = film(image.reshape(size[1], fine, size[0], fine, 3).mean((1, 3)))
     return Image.fromarray((image * 255 + 0.5).astype(np.uint8))

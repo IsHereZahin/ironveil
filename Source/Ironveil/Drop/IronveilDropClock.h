@@ -3,9 +3,9 @@
 #include "CoreMinimal.h"
 
 /**
- * When the transport does what: seconds on the departure's clock, 0 as everybody stands on the apron. The names are those of
- * the start from the bunker (Core_Plan.md). The aircraft's own files take every time of the start from here and from nowhere
- * else: when the clock changes, only this changes.
+ * When everything of a match's start happens: seconds on the departure's clock (FIronveilDeparture::StartTime), 0 as everybody
+ * stands on the apron. Every part of it takes its times from here and from nowhere else. The horn, the gate and the engines'
+ * starts are sounds made from these times (IronveilOpeningSounds.h): whoever changes one makes them anew.
  */
 namespace IronveilDropClock
 {
@@ -27,11 +27,28 @@ namespace IronveilDropClock
 	inline constexpr double RampDown = 36.5;
 	/** Everybody sets off for the ramp. */
 	inline constexpr double BoardingFrom = 37.0;
-	/** As a rule: a match may have its ramp shut later, and FIronveilDropSite says when. */
+	/** The last five seconds, counted on the screen, are the run: the first foot is on the ramp as they end. */
+	inline constexpr double CountEnds = BoardingFrom + 5.0;
+	/** The ramp begins to rise behind the last of them: as a rule here, in some matches later (FIronveilDeparture::RampCloses). */
 	inline constexpr double RampCloses = 48.9;
-	inline constexpr double RampShut = 51.2;
+	/** So long it takes. */
+	inline constexpr double RampShuts = 2.3;
 
 	/** Full power, straight ahead; its wheels leave the strip. */
 	inline constexpr double RunBegins = 52.5;
 	inline constexpr double LiftsOff = 63.3;
+
+	/** The view leaves the hold for a place beside the strip, and later flies along. */
+	inline constexpr double SeenFromStrip = RunBegins + 3.1;
+	inline constexpr double SeenFromAir = LiftsOff + 1.6;
+	/** The cloud closes over the view; the flight over the land begins under it. */
+	inline constexpr double CloudFrom = SeenFromAir + 3.4;
+	inline constexpr double Ends = CloudFrom + 0.9;
+	/** So long after Ends the cloud is still whole, and so long it then takes to be gone. */
+	inline constexpr double CloudStays = 0.1;
+	inline constexpr double CloudOpens = 1.7;
+
+	/** Under the cloud the gate shuts again, and then the small doors in it open for good. */
+	inline constexpr double GateShutsAgain = Ends + 1.5;
+	inline constexpr double GateShutAgain = GateShutsAgain + 8.6;
 }

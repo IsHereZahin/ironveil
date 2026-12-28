@@ -19,12 +19,17 @@ namespace IronveilDust
 		/** How wide it has grown at the end (cm), and how long it lasts. */
 		float Size = 150.f;
 		float Seconds = 0.5f;
-		/** The ground's own colour, or a burnt tyre's white-grey. */
+		/** The way the one who throws it up faces: a heap comes up to the left and one to the right of it. Nothing: any way. */
+		FVector Facing = FVector::ZeroVector;
+		/** Its colour off open ground, off whatever is built, where there is no earth, and off tarmac and concrete, which are as pale as that themselves. */
 		FLinearColor Color = FLinearColor(0.32f, 0.27f, 0.2f);
-		/** How far its colour leans to the hue of what it is thrown up from, 0 to 1: off a red roof comes no field's dust. */
+		FLinearColor HardColor = FLinearColor(0.43f, 0.38f, 0.32f);
+		FLinearColor PavedColor = FLinearColor(0.62f, 0.58f, 0.52f);
+		/** How far the second leans to the hue of what it is thrown up from, 0 to 1: a red roof's dust is not a wall's. */
 		float GroundHue = 0.f;
-		/** How much of what lies behind it hides at its thickest, 0 to 1. */
+		/** How much of what lies behind it hides at its thickest, 0 to 1; and off tarmac and concrete. */
 		float Thickness = 0.5f;
+		float PavedThickness = 0.5f;
 	};
 
 	/** Shown on this machine only; nothing on a dedicated server. */

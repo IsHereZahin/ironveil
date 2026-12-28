@@ -1,11 +1,16 @@
 #include "GameModes/IronveilGameState.h"
 
+#include "Characters/IronveilCharacter.h"
+#include "Core/IronveilMapPreloader.h"
 #include "Drop/IronveilDepartureScene.h"
 #include "Drop/IronveilDropPlane.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/GameMode.h"
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/IronveilPlayerState.h"
+#include "World/IronveilAircraftBunker.h"
 
 namespace
 {
@@ -13,6 +18,8 @@ namespace
 	constexpr double ClockOff = 0.25;
 	/** Behind it so many times in a row (they come ten times a second), it was not the packets that were late. */
 	constexpr int32 LateClocksBelieved = 10;
+	/** So long after the last landing nothing of the opening is left to see or hear: the packs have sunk into the grass (s). */
+	constexpr int32 OpeningKeptFor = 10;
 }
 
 bool IronveilTeamMode::TryParse(const FString& Text, EIronveilTeamMode& OutMode)
@@ -64,19 +71,45 @@ void AIronveilGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 	DOREPLIFETIME(AIronveilGameState, AboardCount);
 }
 
-void AIronveilGameState::BeginPlay()
+void AIronveilGameState::DefaultTimer()
 {
-	Super::BeginPlay();
-	if (GetNetMode() != NM_DedicatedServer)
+	// Once a second, on every machine.
+	Super::DefaultTimer();
+	if (GetNetMode() == NM_DedicatedServer)
 	{
-		MatchAssets.Hold();
+		return;
+	}
+	SecondsDown = IsEverybodyDown() ? SecondsDown + 1 : 0;
+	if (SecondsDown != OpeningKeptFor)
+	{
+		return;
+	}
+	// The aircraft would keep all it is made of for the rest of the match.
+	if (DropPlane)
+	{
+		DropPlane->Destroy();
+		DropPlane = nullptr;
+	}
+	if (UIronveilMapPreloader* const Preloader = UIronveilMapPreloader::Get(this))
+	{
+		Preloader->ReleaseOpening();
 	}
 }
 
-void AIronveilGameState::EndPlay(const EEndPlayReason::Type Reason)
+bool AIronveilGameState::IsEverybodyDown() const
 {
-	MatchAssets.Release();
-	Super::EndPlay(Reason);
+	if (!IsMatchInProgress() || IsBeforeFlight() || (DropPlane && DropPlane->IsActorTickEnabled()))
+	{
+		return false;
+	}
+	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->IsAlive() && It->GetDropStage() != EIronveilDropStage::None)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 void AIronveilGameState::OnRep_MatchState()
@@ -84,6 +117,12 @@ void AIronveilGameState::OnRep_MatchState()
 	// AGameState also calls this on the server when the state is set, so listeners fire on every machine.
 	Super::OnRep_MatchState();
 	OnMatchStateChanged.Broadcast(MatchState);
+	UIronveilMapPreloader* const Preloader = UIronveilMapPreloader::Get(this);
+	if (Preloader && Flight.IsSet() && GetMatchState() == MatchState::WaitingPostMatch)
+	{
+		// The next match opens the same way: while the result is looked at, what the opening needs is read again.
+		Preloader->HoldMatchAssets();
+	}
 }
 
 void AIronveilGameState::OnRep_ReplicatedWorldTimeSecondsDouble()
@@ -266,20 +305,20 @@ void AIronveilGameState::OnRep_Flight()
 
 void AIronveilGameState::OnRep_Departure()
 {
+	// Whoever comes after the flight has begun still sees the gate shut again; one that was called off leaves it at rest.
+	if (AIronveilAircraftBunker* const Bunker = AIronveilAircraftBunker::FindAt(*GetWorld(), Departure.Site))
+	{
+		Bunker->Follow(Departure);
+	}
 	if (!IsBeforeFlight())
 	{
 		return;
 	}
-	if (!DepartureScene.IsValid())
+	if (!DepartureScene.IsValid() && GetNetMode() != NM_DedicatedServer)
 	{
 		FActorSpawnParameters Parameters;
 		Parameters.ObjectFlags |= RF_Transient;
 		DepartureScene = GetWorld()->SpawnActor<AIronveilDepartureScene>(Parameters);
-		DepartureScene->BringIn();
-	}
-	if (Departure.IsSet())
-	{
-		DepartureScene->BeThere();
 	}
 	if (AIronveilDropPlane* const Plane = GetDropPlane())
 	{

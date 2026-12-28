@@ -13,17 +13,22 @@ struct FIronveilDropGround
 	double Slope = 0.0;
 };
 
-/**
- * All that the aircraft's own files ask about the start they are in: when its ramp shuts, where it is at a time, the ground
- * under it. Here are the answers for flat ground; those of the bunker belong in this struct, and nothing else of the
- * aircraft has to change for them.
- */
+/** All that the aircraft's own files ask about the start they are in: when its ramp shuts, where it is at a time, the ground under it. */
 struct FIronveilDropSite
 {
-	/** When the ramp has shut behind the last of them (seconds on the departure's clock): in some matches later than usual. */
-	double RampShut = IronveilDropClock::RampShut;
+	/** Whose start it is, in the plane's own keeping. */
+	const FIronveilDeparture& Departure;
 
-	FIronveilAirPose AircraftAt(double Seconds) const { return IronveilDeparture::AircraftAt(Seconds); }
-	/** Heading: the way the aircraft's nose points, level, one long. */
-	FIronveilDropGround GroundUnder(const FVector& Spot, const FVector& Heading) const { return { IronveilDeparture::Origin.Z + IronveilDeparture::GroundHeight, 0.0 }; }
+	/** When the ramp has shut behind the last of them (seconds on the departure's clock): in some matches later than usual. */
+	double GetRampShut() const { return Departure.GetRampShut(); }
+
+	FIronveilAirPose AircraftAt(double Seconds) const { return IronveilDeparture::AircraftAt(Departure, Seconds); }
+
+	/** Everything it rolls over lies along its own way: heading is that of its nose, level, one long. */
+	FIronveilDropGround GroundUnder(const FVector& Spot, const FVector& Heading) const
+	{
+		const FTransform World = Departure.Site.GetWorld();
+		const double Out = World.InverseTransformPositionNoScale(Spot).X;
+		return { World.GetLocation().Z + Departure.Site.GroundAt(Out), Departure.Site.SlopeAt(Out) * World.InverseTransformVectorNoScale(Heading).X };
+	}
 };

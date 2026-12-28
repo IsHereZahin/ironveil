@@ -16,9 +16,9 @@ namespace IronveilDustModelDetail
 	/** One card of a puff that is 100 cm wide when it has grown to the full. */
 	struct FCard
 	{
-		/** Where it is thrown to: round the middle (a share of the turn), out from it and up (cm). */
-		float Round;
-		float Out;
+		/** Where it is thrown to from between the boots: ahead, aside (to the right) and up (cm). */
+		float Ahead;
+		float Aside;
 		float Up;
 		/** Half its width at the end (cm). */
 		float Half;
@@ -29,41 +29,41 @@ namespace IronveilDustModelDetail
 		float Turn;
 	};
 
-	/** Low and wide, the way dust leaves from under a boot: a ring of six and two in the middle, each well over its neighbours. */
+	/**
+	 * Two heaps, one beside each boot, four cards in each and well over one another: three along the ground and one that goes
+	 * up. A ring of flat ones about the feet lay under the body like a mat (drop gate 4).
+	 */
 	const FCard Cards[] = {
-		{ 0.02f, 10.f, 0.f, 30.f, 0.f, 0.f, 0.25f },
-		{ 0.16f, 27.f, 0.f, 26.f, 0.02f, 1.f, -0.35f },
-		{ 0.30f, 24.f, 0.f, 29.f, 0.f, 2.f, 0.15f },
-		{ 0.43f, 29.f, 0.f, 25.f, 0.03f, 3.f, -0.2f },
-		{ 0.57f, 26.f, 0.f, 28.f, 0.01f, 1.f, 0.4f },
-		{ 0.70f, 28.f, 0.f, 25.f, 0.03f, 0.f, -0.3f },
-		{ 0.84f, 25.f, 0.f, 27.f, 0.01f, 3.f, 0.1f },
-		{ 0.95f, 6.f, 5.f, 24.f, 0.05f, 2.f, -0.15f },
+		{ 2.f, 20.f, 0.f, 17.f, 0.f, 0.f, 0.2f },
+		{ -10.f, 27.f, 2.f, 15.f, 0.f, 2.f, -0.3f },
+		{ 5.f, 33.f, 0.f, 15.f, 0.03f, 1.f, 0.35f },
+		{ -3.f, 24.f, 14.f, 14.f, 0.04f, 3.f, -0.15f },
+		{ -2.f, -21.f, 0.f, 16.5f, 0.f, 2.f, -0.25f },
+		{ 10.f, -28.f, 2.f, 14.5f, 0.02f, 1.f, 0.25f },
+		{ -7.f, -33.f, 0.f, 15.5f, 0.f, 3.f, -0.3f },
+		{ 2.f, -23.f, 15.f, 13.5f, 0.05f, 0.f, 0.2f },
 	};
 	/**
-	 * A card stands with its middle this much of its half width over the place it is thrown to, and is only this much as high
-	 * as it is wide (CardCode has the same numbers): the puff stays under the knees.
+	 * A card stands with its middle this much of its half width over the place it is thrown to, and is this much as high as
+	 * it is wide (CardCode has the same numbers): the heaps come up to the knees and no higher.
 	 */
-	constexpr float Stands = 0.22f;
-	constexpr float Squat = 0.5f;
+	constexpr float Stands = 0.3f;
+	constexpr float Squat = 0.8f;
 
-	/** Channel 0: the card's corner, -1 to 1. 1: Round, Out. 2: Up, Half. 3: Begins, Picture. 4: Turn. */
+	/** Channel 0: the card's corner, -1 to 1. 1: Ahead, Aside. 2: Up, Half. 3: Begins, Picture. 4: Turn. */
 	bool SaveMesh(UMaterial* Material)
 	{
 		FIronveilMeshBuilder Mesh(1);
 		for (const FCard& Card : Cards)
 		{
-			float Aside = 0.f;
-			float Ahead = 0.f;
-			FMath::SinCos(&Aside, &Ahead, Card.Round * UE_TWO_PI);
-			// Standing where it ends, so that the box round the mesh is the grown puff's.
-			const FVector3f Middle(Ahead * Card.Out, Aside * Card.Out, Card.Up + Card.Half * Stands);
+			// Standing where it ends and across both ways, so that the box round the mesh is the grown puff's from every side.
+			const FVector3f Middle(Card.Ahead, Card.Aside, Card.Up + Card.Half * Stands);
 			int32 Corners[4];
 			for (int32 Corner = 0; Corner < 4; ++Corner)
 			{
 				const FVector2f At(Corner == 0 || Corner == 3 ? -1.f : 1.f, Corner < 2 ? -1.f : 1.f);
-				Corners[Corner] = Mesh.AddVertex(Middle + FVector3f(0.f, At.X * Card.Half, At.Y * Card.Half * Squat), FVector3f::UpVector, FLinearColor::White, At);
-				Mesh.SetData(Corners[Corner], FVector2f(Card.Round, Card.Out));
+				Corners[Corner] = Mesh.AddVertex(Middle + FVector3f(At.X * Card.Half, At.X * Card.Half, At.Y * Card.Half * Squat), FVector3f::UpVector, FLinearColor::White, At);
+				Mesh.SetData(Corners[Corner], FVector2f(Card.Ahead, Card.Aside));
 				Mesh.SetChannel(2, Corners[Corner], FVector2f(Card.Up, Card.Half));
 				Mesh.SetChannel(3, Corners[Corner], FVector2f(Card.Begins, Card.Picture));
 				Mesh.SetChannel(4, Corners[Corner], FVector2f(Card.Turn, 0.f));
@@ -77,7 +77,7 @@ namespace IronveilDustModelDetail
 	/**
 	 * Where a card's corner is, from the eye. It leaves the middle fast and the air holds it; it grows all the while, and
 	 * turns a little. Own is its own share of its life, Lift how high the corner is over the ground (in half widths), Shows
-	 * how much of it there is: up within a tenth of a second, whole for a third of its life, then thinner. Nearer than 3 m it
+	 * how much of it there is: up within a twentieth of a second, thickest at the start, then thinner and thinner. Nearer than 3 m it
 	 * thins out as well: a body runs on out of its dust, and what is left would stand between it and the eye behind it.
 	 */
 	const TCHAR* const CardCode = TEXT(R"(
@@ -88,15 +88,14 @@ float Scale = length(AxisZ);
 float3 Up = AxisZ / max(Scale, 0.0001);
 float Half = Size.y * Scale * (1.0 - 0.55 * Kept * Kept);
 float S, C;
-sincos(Way.x * 6.28318, S, C);
 float3 Pivot = Ray - Rest;
-float3 Middle = (AxisX * C + AxisY * S) * (Way.y * Spread) + AxisZ * (Size.x * Spread) + Up * (Half * 0.22)
+float3 Middle = (AxisX * Way.x + AxisY * Way.y + AxisZ * Size.x) * Spread + Up * (Half * 0.3)
 	+ Drift * (Seconds * (1.0 - exp(-2.5 * Own)) / 2.5);
 sincos(Turn * (1.0 + 0.6 * Own), S, C);
-float3 Corner = (ResolvedView.ViewRight * (At.x * C - At.y * S) + ResolvedView.ViewUp * (0.5 * (At.x * S + At.y * C))) * Half;
+float3 Corner = (ResolvedView.ViewRight * (At.x * C - At.y * S) + ResolvedView.ViewUp * (0.8 * (At.x * S + At.y * C))) * Half;
 Lift = dot(Middle + Corner, Up) / max(Half, 0.001);
 float3 Seen = Pivot + Middle;
-Shows = smoothstep(0.0, 0.18, Own) * (1.0 - smoothstep(0.3, 1.0, Own)) * saturate((dot(Seen, ResolvedView.ViewForward) - 170.0) / 150.0);
+Shows = smoothstep(0.0, 0.1, Own) * (1.0 - smoothstep(0.25, 1.0, Own)) * saturate((dot(Seen, ResolvedView.ViewForward) - 170.0) / 150.0);
 return Shows > 0.0 ? Seen + Corner : Seen;)");
 
 	/** M_DropDust: see the header. Unlit, since the billows' light and shade are drawn; its colour is that of dust in the sun. */
@@ -137,14 +136,14 @@ return Shows > 0.0 ? Seen + Corner : Seen;)");
 		const FPin Billow = Graph.TextureParameter(TEXT("Billows"), Billows, Graph.Custom(TEXT("return float2(floor(Shown.y + 0.5) + 0.5 + At.x * 0.31, 0.5 - At.y * 0.31) * float2(0.25, 0.5);"),
 			{ { TEXT("Shown"), Shown }, { TEXT("At"), At } }, 2));
 		const FPin Shade = FPin{ Billow.Expression, 1 };
-		// Lit through and through, dust this thin has hardly a dark side.
-		Graph.Output(Graph.Custom(TEXT("return Tint * (0.88 + 0.26 * Shade);"), { { TEXT("Tint"), Three(TEXT("Red"), TEXT("Green"), TEXT("Blue"), EDustData::Color) }, { TEXT("Shade"), Shade } }, 3), MP_EmissiveColor);
+		// Light on its billows' tops and shade between them: of one colour it was a stain on the ground, not a heap.
+		Graph.Output(Graph.Custom(TEXT("return Tint * (0.7 + 0.55 * Shade);"), { { TEXT("Tint"), Three(TEXT("Red"), TEXT("Green"), TEXT("Blue"), EDustData::Color) }, { TEXT("Shade"), Shade } }, 3), MP_EmissiveColor);
 		// A haze: thickest in the middle of a card and less all the way out to its edge, thinner in the billow's creases, it meets
 		// the ground without a line. Two or three cards lie over one another: each hides less than the puff is asked to.
 		Graph.Output(Graph.Custom(TEXT(R"(
-float Soft = 1.0 - smoothstep(0.1, 1.0, length(At));
-float Worn = smoothstep(0.12 + 0.25 * Life.x, 0.88, Soft * (0.55 + 0.75 * Shade));
-return Worn * smoothstep(-0.05, 0.3, Life.y) * Shown.x * (1.0 - pow(1.0 - min(Thickness, 0.95), 0.6));)"),
+float Soft = 1.0 - smoothstep(0.0, 1.0, length(At));
+float Worn = smoothstep(0.08 + 0.22 * Life.x, 0.8, Soft * (0.4 + Shade));
+return Worn * smoothstep(-0.04, 0.16, Life.y) * Shown.x * (1.0 - pow(1.0 - min(Thickness, 0.95), 0.6));)"),
 			{ { TEXT("At"), At }, { TEXT("Life"), Life }, { TEXT("Shown"), Shown }, { TEXT("Shade"), Shade }, { TEXT("Thickness"), Data(TEXT("Thickness"), EDustData::Thickness) } }, 1), MP_Opacity);
 		return IronveilMapMaterials::Finish(Material, Graph);
 	}

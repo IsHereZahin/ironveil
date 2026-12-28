@@ -1,9 +1,11 @@
 #include "Drop/IronveilDust.h"
 
+#include "Algo/AnyOf.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/IronveilPlaceholderArt.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "TimerManager.h"
 #include "UObject/SoftObjectPath.h"
@@ -30,48 +32,77 @@ namespace
 	/** Of the ground's hue no channel is taken as less or more than this share of its lightness. */
 	const FVector2f HueRange(0.35f, 2.4f);
 
+	/** The roads' tarmac (IronveilMapGround, IronveilMapArt), concrete and paving, by what their materials are called. */
+	const TCHAR* const PavedNames[] = { TEXT("M_SL_Road"), TEXT("M_BD_RoadPaved"), TEXT("M_BD_RoadLocal"), TEXT("Concrete"), TEXT("Paving"), TEXT("Pavers") };
+
+	/** The two heaps lie beside whoever threw them up, but not twice alike: turned this far either way at the most (degrees). */
+	constexpr float HeapsTurned = 14.f;
+
 	/** The unseen puff: how long it is drawn (seconds), and how small. */
 	constexpr float DustRehearsalSeconds = 1.f;
 	constexpr float DustRehearsalScale = 0.01f;
 
-	/**
-	 * Own, as light as it is, with Share of the hue of what lies under Where. The map's surfaces name their paint in the
-	 * parameter Tint (IronveilMapArt); what names none is bare ground or a road, and leaves it as it is.
-	 */
-	FLinearColor TakeGroundHue(const UWorld& World, const FVector& Where, const FLinearColor& Own, float Share)
+	bool IsPaved(const UMaterialInterface& Look)
 	{
+		const UMaterial* const Base = Look.GetMaterial();
+		return Algo::AnyOf(PavedNames, [Own = Look.GetName(), From = Base ? Base->GetName() : FString()](const TCHAR* Paved) { return Own.Contains(Paved) || From.Contains(Paved); });
+	}
+
+	/**
+	 * The puff's colour off what lies under it, and in A its thickness. What is built names its paint in the parameter Tint
+	 * (IronveilMapArt): its dust is grey, as light as HardColor, and leans to that paint. What names none is open ground. On
+	 * tarmac and concrete, as grey and nearly as light as that dust, it would be lost: theirs is PavedColor.
+	 */
+	FLinearColor TakeColor(const UWorld& World, const IronveilDust::FPuff& Puff)
+	{
+		const FLinearColor OnOpenGround = Puff.Color.CopyWithNewOpacity(Puff.Thickness);
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(DustHue), /*bTraceComplex*/ true);
 		Params.bReturnFaceIndex = true;
 		FHitResult Hit;
-		if (Share <= 0.f || !World.LineTraceSingleByObjectType(Hit, Where + FVector(0.0, 0.0, LookFromOver), Where - FVector(0.0, 0.0, LookToUnder), FCollisionObjectQueryParams(ECC_WorldStatic), Params) || !Hit.GetComponent())
+		if (!World.LineTraceSingleByObjectType(Hit, Puff.Where + FVector(0.0, 0.0, LookFromOver), Puff.Where - FVector(0.0, 0.0, LookToUnder), FCollisionObjectQueryParams(ECC_WorldStatic), Params) || !Hit.GetComponent())
 		{
-			return Own;
+			return OnOpenGround;
 		}
 		int32 Section = 0;
 		const UMaterialInterface* const Face = Hit.GetComponent()->GetMaterialFromCollisionFaceIndex(Hit.FaceIndex, Section);
 		const UMaterialInterface* const Look = Face ? Face : Hit.GetComponent()->GetMaterial(0);
-		FLinearColor Tint;
-		if (!Look || !Look->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Tint")), Tint, /*bOveriddenOnly*/ true))
+		if (!Look)
 		{
-			return Own;
+			return OnOpenGround;
 		}
+		if (IsPaved(*Look))
+		{
+			return Puff.PavedColor.CopyWithNewOpacity(Puff.PavedThickness);
+		}
+		FLinearColor Tint;
+		if (!Look->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Tint")), Tint, /*bOveriddenOnly*/ true))
+		{
+			return OnOpenGround;
+		}
+		const FLinearColor& Own = Puff.HardColor;
 		const float TintLight = FMath::Max(Tint.GetLuminance(), 0.02f);
 		const float OwnLight = Own.GetLuminance();
-		auto Lean = [&](float OwnPart, float TintPart) { return FMath::Lerp(OwnPart, OwnLight * FMath::Clamp(TintPart / TintLight, HueRange.X, HueRange.Y), Share); };
-		// It is earth, whatever grows on it: over grass it may turn paler or darker, but never greener than it is.
+		auto Lean = [&](float OwnPart, float TintPart) { return FMath::Lerp(OwnPart, OwnLight * FMath::Clamp(TintPart / TintLight, HueRange.X, HueRange.Y), Puff.GroundHue); };
+		// Dust all the same: off green paint it may turn paler or darker, but never greener than it is.
 		const float Red = Lean(Own.R, Tint.R);
-		return FLinearColor(Red, FMath::Min(Lean(Own.G, Tint.G), Red * Own.G / FMath::Max(Own.R, 0.01f)), Lean(Own.B, Tint.B));
+		return FLinearColor(Red, FMath::Min(Lean(Own.G, Tint.G), Red * Own.G / FMath::Max(Own.R, 0.01f)), Lean(Own.B, Tint.B), Puff.Thickness);
 	}
 
-	/** The ground under Where and the way it faces; Where itself and up if there is none to be found. */
-	FTransform FindDustGround(const UWorld& World, const FVector& Where)
+	/** Turned to lie on either side of a body that faces that way, the one heap on the left as often as on the right. */
+	double TurnHeaps(const FVector& Facing)
+	{
+		return Facing.IsNearlyZero() ? FMath::FRandRange(0.0, 360.0)
+			: FMath::RadiansToDegrees(FMath::Atan2(Facing.Y, Facing.X)) + (FMath::RandBool() ? 180.0 : 0.0) + FMath::FRandRange(-HeapsTurned, HeapsTurned);
+	}
+
+	/** The ground under Where, the way it faces and the heaps turned on it; Where itself and up if there is none to be found. */
+	FTransform FindDustGround(const UWorld& World, const FVector& Where, const FVector& Facing)
 	{
 		FHitResult Hit;
 		const bool bFound = World.LineTraceSingleByObjectType(Hit, Where + FVector(0.0, 0.0, LookFromOver), Where - FVector(0.0, 0.0, LookToUnder),
 			FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(DustGround), /*bTraceComplex*/ false));
 		const bool bGround = bFound && !Hit.bStartPenetrating && Hit.ImpactNormal.Z > LeastUpright;
-		// Turned at random about the way it stands, so that no two puffs show the same cards.
-		const FQuat Turned(FVector::UpVector, FMath::FRandRange(0.f, UE_TWO_PI));
+		const FQuat Turned(FVector::UpVector, FMath::DegreesToRadians(TurnHeaps(Facing)));
 		return FTransform((bGround ? FQuat::FindBetweenNormals(FVector::UpVector, Hit.ImpactNormal) : FQuat::Identity) * Turned, bGround ? Hit.ImpactPoint : Where);
 	}
 }
@@ -170,16 +201,16 @@ void UIronveilDustPool::Throw(const IronveilDust::FPuff& Puff)
 	const double Now = World.GetTimeSeconds();
 	Ends[Index] = Now + Puff.Seconds;
 
-	FTransform Place = FindDustGround(World, Puff.Where);
+	FTransform Place = FindDustGround(World, Puff.Where, Puff.Facing);
 	Place.SetScale3D(FVector(Puff.Size / CloudWidth));
 	Cloud.SetWorldTransform(Place);
 	Cloud.SetBoundsScale(CardsReach + 2.f * static_cast<float>(Puff.Drift.Size()) * Puff.Seconds * DriftShare / Puff.Size);
 	Cloud.SetCustomPrimitiveDataFloat(static_cast<int32>(EData::Start), static_cast<float>(Now));
 	Cloud.SetCustomPrimitiveDataFloat(static_cast<int32>(EData::Seconds), Puff.Seconds);
 	Cloud.SetCustomPrimitiveDataVector3(static_cast<int32>(EData::Drift), Puff.Drift);
-	const FLinearColor Color = TakeGroundHue(World, Puff.Where, Puff.Color, Puff.GroundHue);
+	const FLinearColor Color = TakeColor(World, Puff);
 	Cloud.SetCustomPrimitiveDataVector3(static_cast<int32>(EData::Color), FVector(Color.R, Color.G, Color.B));
-	Cloud.SetCustomPrimitiveDataFloat(static_cast<int32>(EData::Thickness), Puff.Thickness);
+	Cloud.SetCustomPrimitiveDataFloat(static_cast<int32>(EData::Thickness), Color.A);
 	Cloud.SetVisibility(true);
 	RestFinished();
 }

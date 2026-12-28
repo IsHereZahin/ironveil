@@ -13,6 +13,13 @@ SKY = (0.60, 0.68, 0.76)
 #: Lamps and daylight in the hold, as M_DropHold has them.
 LAMP_LIGHT = np.array((1.0, 0.94, 0.84))
 DAY_LIGHT = np.array((0.94, 1.0, 1.08))
+#: How much brighter than the light itself the picture is: outside, and in the hold, where the game's eye opens as far as it may
+#: (read out of a film's window panes and walls; SliceGrade in IronveilMapCommandlet.cpp).
+OUTSIDE_EXPOSURE, HOLD_EXPOSURE = 1.35, 2.5
+#: What a round window looks out on: how far along the aircraft is (a share of WOODS_EVERY), how high over the ground (m), its nose up (degrees).
+STANDING = (0.0, 2.9, 0.0)
+#: The trees and the grass come round again after so many metres.
+WOODS_EVERY = 64.0
 
 
 #: So many spots are coloured at a time: this machine's memory is shared with other work.
@@ -86,9 +93,11 @@ class Shade:
         return lit / 4
 
 
-def shoot(pieces, eye, target, path=None, width=1200, height=680, fov=55.0, sun=SUN_ON_STAND, fine=2, background=SKY, open_=1.0, shadows=True, roll=0.0, shade=None):
+def shoot(pieces, eye, target, path=None, width=1200, height=680, fov=55.0, sun=SUN_ON_STAND, fine=2, background=SKY, open_=1.0, shadows=True, roll=0.0, shade=None, lamps=1.0,
+          exposure=OUTSIDE_EXPOSURE, outside=STANDING):
     """
-    The pieces from one eye. `open_` is how far the ramp stands open, for the daylight in the hold.
+    The pieces from one eye. `open_` is how far the ramp stands open, for the daylight in the hold, `lamps` how bright its lamps look:
+    to an eye out in the day less, and the glass of its windows less still.
     """
     w, h = width * fine, height * fine
     eye, target = np.asarray(eye, float), np.asarray(target, float)
@@ -135,8 +144,8 @@ def shoot(pieces, eye, target, path=None, width=1200, height=680, fov=55.0, sun=
             at = number[r, c]
             share = weights(flat, at, c + 0.5, r + 0.5) / z[at]
             share /= share.sum(1, keepdims=True)
-            image[r, c] = coloured(piece, blend(values, at, share), eye, sun, shade, right, open_)
-    image = image * 1.35
+            image[r, c] = coloured(piece, blend(values, at, share), eye, sun, shade, right, open_, lamps, outside)
+    image = image * exposure
     image = np.clip((image * (2.51 * image + 0.03)) / (image * (2.43 * image + 0.59) + 0.14), 0, 1) ** (1 / 2.2)
     small = image.reshape(height, fine, width, fine, 3).mean((1, 3))
     picture = Image.fromarray((small * 255 + 0.5).astype(np.uint8))
@@ -149,7 +158,47 @@ def mixed_to(one, other, share):
     return one + (other - one) * share
 
 
-def coloured(piece, v, eye, sun, shade, right, open_):
+def smooth(low, high, x):
+    t = np.clip((x - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def through_window(sight, uv, outside):
+    """What M_DropHold shows in a round window's pane (IronveilDropAircraft.cpp has the same sums): by the way the eye looks through it."""
+    gone, high, nose = outside
+    up = np.radians(nose)
+    level = sight[:, 0] * np.cos(up) - sight[:, 2] * np.sin(up)
+    side = np.maximum(np.abs(sight[:, 1]), 0.05)
+    past, rise = level / side, (sight[:, 0] * np.sin(up) + sight[:, 2] * np.cos(up)) / side
+    turns = lambda metres: (gone + past * metres / WOODS_EVERY) * 2 * np.pi  # noqa: E731
+    seen = mixed_to(np.array((0.146, 0.150, 0.146)), np.array((0.062, 0.094, 0.138)), np.clip(rise * 2.2, 0, 1)[:, None])
+    # Two ranges of hills, the land up to them, and trees beside the strip.
+    ridge = 0.046 + 0.016 * np.sin(past * 3.1 + 0.6) + 0.009 * np.sin(past * 11.0) + 0.003 * np.sin(past * 29.0) - high / 2000
+    seen = mixed_to(seen, np.array((0.096, 0.112, 0.120)), smooth(0, 0.004, ridge - rise)[:, None])
+    ridge = 0.024 + 0.014 * np.sin(past * 4.3 + 2.4) + 0.006 * np.sin(past * 17.0) + 0.002 * np.sin(past * 47.0) - high / 1200
+    seen = mixed_to(seen, np.array((0.058, 0.070, 0.056)), smooth(0, 0.003, ridge - rise)[:, None])
+    far = high / np.maximum(-rise, high / 1200)
+    row = turns(far)
+    grass = mixed_to(np.array((0.064, 0.066, 0.030)), np.array((0.088, 0.092, 0.066)), np.clip(far / 400, 0, 1)[:, None])
+    tufts = (0.14 * np.sin(row * 3 + np.sin(far * 0.23) * 2) + 0.10 * np.sin(row * 7 + np.sin(far * 0.9))) * np.clip(1.2 - far / 90, 0, 1)
+    fields = 0.12 * np.sin(far * 0.021 + np.sin(past * 5) * 2) * np.clip(far / 60 - 1, 0, 1)
+    grass = grass * (1 + tufts + fields)[:, None]
+    seen = mixed_to(seen, grass, smooth(0, 0.003, -rise - high / 1200)[:, None])
+    wood = turns(90.0)
+    crowns = 0.35 + 0.65 * np.sqrt(np.abs(np.sin(wood * 3 + 0.5 * np.sin(wood * 2))))
+    tops = 1.3 + crowns * np.maximum(4.6 + 3.4 * np.sin(wood + 1.0) + 2.6 * np.sin(wood * 2 + 0.3), 0) + 0.5 * np.sin(wood * 19)
+    trees = smooth(0, 0.006, (tops - high) / 90 - rise) * smooth(-0.003, 0.003, rise + high / 90)
+    lit = np.clip((rise * 90 + high) / 9, 0, 1) * (0.6 + 0.4 * crowns)
+    seen = mixed_to(seen, mixed_to(np.array((0.016, 0.019, 0.011)), np.array((0.058, 0.052, 0.022)), lit[:, None]), trees[:, None])
+    # The glass: a little of the lit hold in it, more the flatter one looks along it, and two soft streaks that wander with the eye.
+    band = uv[:, 0] - 2.5 + (0.5 - uv[:, 1]) * 0.6 + past * 0.12
+    glass = 0.004 + 0.05 * (1 - np.minimum(side, 1)) ** 4 + 0.016 * np.exp(-60 * (band + 0.10) ** 2) + 0.010 * np.exp(-500 * (band - 0.12) ** 2)
+    far = np.hypot(uv[:, 0] - 2.5, uv[:, 1] - 0.5)[:, None]
+    seen = (seen * 0.94 + glass[:, None] * LAMP_LIGHT) * np.clip(1.15 - 1.6 * far ** 3, 0, 1)
+    return mixed_to(seen, np.array((0.014, 0.016, 0.016)), np.clip((far - 0.490) / 0.012, 0, 1))
+
+
+def coloured(piece, v, eye, sun, shade, right, open_, lamps, outside):
     spots, n, uv, plain, light, tangent, turn, sees = v[:, :3], v[:, 3:6], v[:, 6:8], v[:, 8:11], v[:, 11:14], v[:, 14:17], v[:, 17], v[:, 18]
     n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
     count = len(spots)
@@ -163,14 +212,18 @@ def coloured(piece, v, eye, sun, shade, right, open_):
         color, rough, metal, sky_share = plain ** 2.2, np.full(count, 0.7), np.zeros(count), np.ones(count)
     if piece.light is not None:
         # M_DropHold: lamps in red, the open ramp's day in green, the windows' in blue, all at half their strength.
-        glow = color * 2.0 * (light[:, :1] * LAMP_LIGHT + (light[:, 1:2] * open_ + light[:, 2:3]) * DAY_LIGHT)
-        # A window pane: the sky above the horizon and the land below it, by the way the eye looks through.
-        out = np.clip(-view[:, 2:3] * 9.0 + 0.5, 0, 1)
-        seen = np.array((0.20, 0.21, 0.15)) * (1 - out) + (np.array((0.72, 0.84, 0.98)) * 1.1) * out
-        # Its rubber seal, past the round of the pane.
-        far = np.hypot(uv[:, 0] - 2.5, uv[:, 1] - 0.5)[:, None]
-        seen = mixed_to(seen * np.clip(1.25 - 1.6 * far ** 3, 0, 1), np.array((0.014, 0.016, 0.016)), np.clip((far - 0.490) / 0.012, 0, 1))
-        return np.where(sees[:, None] > 0.5, seen, glow)
+        glow = color * 2.0 * (light[:, :1] * lamps * LAMP_LIGHT + (light[:, 1:2] * open_ + light[:, 2:3]) * DAY_LIGHT)
+        # A pane: nearer a round window's, farther the flight deck's.
+        seen = through_window(-view, uv, outside) * np.clip(1 - 1.35 * (1 - lamps), 0, 1)
+        # The flight deck's windscreen: grass, a ridge, the sky and a streak across the glass.
+        way = -view
+        ridge = 0.018 + 0.007 * np.sin(way[:, 0] * 23 + way[:, 1] * 19) + 0.0015 * np.sin(way[:, 0] * 131 - way[:, 1] * 117)
+        soft = lambda low, high, at: (lambda t: t * t * (3 - 2 * t))(np.clip((at - low) / (high - low), 0, 1))[:, None]  # noqa: E731
+        sky = mixed_to(np.array((0.060, 0.070, 0.075)), np.array((0.036, 0.054, 0.072)), np.clip(way[:, 2:3] * 8, 0, 1))
+        grass = mixed_to(np.array((0.036, 0.041, 0.021)), np.array((0.020, 0.025, 0.011)), np.clip(way[:, 2:3] * -16, 0, 1))
+        ahead = mixed_to(grass, mixed_to(np.array((0.026, 0.035, 0.038)), sky, soft(ridge - 0.002, ridge + 0.002, way[:, 2])), soft(-0.002, 0.002, way[:, 2]))
+        ahead = (ahead + 0.006 * (1 - soft(0.03, 0.09, np.abs(uv[:, 0] - 4.30 - uv[:, 1] * 0.22)))) * (1 - 0.6 * (1 - lamps))
+        return np.where(sees[:, None] > 0.5, np.where(uv[:, :1] > 3.5, ahead, seen), glow)
     if piece.sheet is not None:
         bump = piece.sheet.normal[y, x]
         down = np.cross(n, tangent) * turn[:, None]

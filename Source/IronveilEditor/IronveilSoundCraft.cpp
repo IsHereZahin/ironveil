@@ -126,6 +126,111 @@ namespace IronveilSoundCraft
 		}
 	}
 
+	void FSynth::Thin(float LowCut)
+	{
+		const float Alpha = OnePole(LowCut);
+		float Held = 0.f;
+		for (float& Sample : Samples)
+		{
+			Held += Alpha * (Sample - Held);
+			Sample -= Held;
+		}
+	}
+
+	void FSynth::Mix(const FSynth& Layer, float At, float Level)
+	{
+		const int32 First = StartIndex(At);
+		const int32 Count = FMath::Min(Layer.Samples.Num(), Samples.Num() - First);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			Samples[First + Index] += Level * Layer.Samples[Index];
+		}
+	}
+
+	void FSynth::Resonate(TConstArrayView<FNote> Notes, float Dry)
+	{
+		const TArray<float> In = Samples;
+		for (float& Sample : Samples)
+		{
+			Sample *= Dry;
+		}
+		for (const FNote& Note : Notes)
+		{
+			// Two poles, as loud at the note's own pitch as what goes in.
+			const double Turn = UE_DOUBLE_TWO_PI * Note.Pitch / SampleRate;
+			const double Keeps = FMath::Exp(-1.0 / (static_cast<double>(Note.Rings) * SampleRate));
+			const double Gain = Note.Level * (1.0 - Keeps) * FMath::Sqrt(1.0 - 2.0 * Keeps * FMath::Cos(2.0 * Turn) + Keeps * Keeps);
+			const double Feed = 2.0 * Keeps * FMath::Cos(Turn);
+			double Last = 0.0;
+			double Before = 0.0;
+			for (int32 Index = 0; Index < In.Num(); ++Index)
+			{
+				const double Now = Gain * In[Index] + Feed * Last - Keeps * Keeps * Before;
+				Before = Last;
+				Last = Now;
+				Samples[Index] += static_cast<float>(Now);
+			}
+		}
+	}
+
+	void FSynth::Echo(TConstArrayView<FEcho> Echoes)
+	{
+		const TArray<float> In = Samples;
+		for (const FEcho& Back : Echoes)
+		{
+			const float Alpha = OnePole(Back.HighCut);
+			float Held = 0.f;
+			for (int32 Index = StartIndex(Back.After), From = 0; Index < Samples.Num(); ++Index, ++From)
+			{
+				Held += Alpha * (In[From] - Held);
+				Samples[Index] += Back.Level * Held;
+			}
+		}
+	}
+
+	void FSynth::Room(float Seconds, float Level, float HighCut)
+	{
+		// The ways between its walls (seconds), side by side; none is a whole number of times another, or one would hear a note.
+		const float Ways[] = { 0.0583f, 0.0717f, 0.0839f, 0.0971f, 0.1123f, 0.1277f };
+		// What stands about in it scatters each answer until none is heard by itself.
+		const float Scatters[] = { 0.0231f, 0.0097f, 0.0041f };
+		constexpr float ScattersBy = 0.6f;
+
+		const float Alpha = OnePole(HighCut);
+		TArray<float> Wet;
+		Wet.SetNumZeroed(Samples.Num());
+		for (const float Way : Ways)
+		{
+			TArray<float> Line;
+			Line.SetNumZeroed(StartIndex(Way));
+			const float Keeps = FMath::Pow(10.f, -3.f * Way / Seconds);
+			float Held = 0.f;
+			for (int32 Index = 0; Index < Samples.Num(); ++Index)
+			{
+				float& Cell = Line[Index % Line.Num()];
+				Held += Alpha * (Cell - Held);
+				Wet[Index] += Held;
+				Cell = Samples[Index] + Keeps * Held;
+			}
+		}
+		for (const float Way : Scatters)
+		{
+			TArray<float> Line;
+			Line.SetNumZeroed(StartIndex(Way));
+			for (int32 Index = 0; Index < Wet.Num(); ++Index)
+			{
+				float& Cell = Line[Index % Line.Num()];
+				const float Back = Cell - ScattersBy * Wet[Index];
+				Cell = Wet[Index] + ScattersBy * Back;
+				Wet[Index] = Back;
+			}
+		}
+		for (int32 Index = 0; Index < Samples.Num(); ++Index)
+		{
+			Samples[Index] += Level * Wet[Index];
+		}
+	}
+
 	void FSynth::Saturate(float Drive)
 	{
 		const float Scale = 1.f / FMath::Tanh(Drive);

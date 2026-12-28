@@ -51,6 +51,8 @@ LAMP_GLASS = Stuff('airframe', (0.900, 0.915, 0.880), bright=1.0)
 REACH, WING = 1422.0, 112.0
 #: The propellers' hubs, the inner and the outer one on the right; half the side of the square their blur is drawn on, a little past the blades' tips.
 HUBS, SWEEP = ((422.0, 388.0, 68.0), (404.0, 730.0, 68.0)), 166.0
+#: How deep the slab is that the blades sweep.
+BLADE_BROAD = 26.0
 #: As the game's code has them (IronveilDeparture.h): the hold's floor, the ramp's hinge, length and lie when it is shut, and the ground.
 FLOOR, HINGE, RAMP, SHUT, GROUND = -142.0, -380.0, 440.0, -17.0, -236.0
 #: The opening the ramp closes: back to front, and half its breadth.
@@ -565,8 +567,9 @@ def engines(m):
     sides = 10
     turn = np.radians(90 - (np.arange(sides) + 0.5) * 360 / sides)
     power = 2 / 2.5
-    # From the flaps on its back lies in the wing's underside, so that behind the wing it comes out from under the edge.
-    stations = [(-7, 38, 38, 0), (-15, 47, 48, -1), (-64, 53, 60, -6), (-180, 54, 65, -10), (-335, 46, 54, 0), (-430, 42, 46, 0), (-505, 35, 37, 6), (-578, 24.5, 24, 10)]
+    # From the flaps on its back lies in the wing's underside, so that behind the wing it comes out from under the edge: no
+    # farther than its open end needs, or from above four dark stubs stand behind the wing.
+    stations = [(-7, 38, 38, 0), (-15, 47, 48, -1), (-64, 53, 60, -6), (-180, 54, 65, -10), (-335, 46, 54, 0), (-430, 42, 46, 0), (-485, 35, 37, 6), (-530, 21, 21, 18)]
     ring_ = lambda x, wide, tall, z: np.stack([np.full(sides, hub_x + x), reach + wide * np.sign(np.cos(turn)) * np.abs(np.cos(turn)) ** power, hub_z + z + tall * np.sign(np.sin(turn)) * np.abs(np.sin(turn)) ** power], 1)  # noqa: E731
     skin = m.loft([ring_(*station) for station in stations], SKIN, crease=40.0, caps=(False, False)).skin
     long = skin.high[1]
@@ -590,14 +593,14 @@ def engines(m):
     scoop = [np.array([(hub_x + x, reach + sy * wide, hub_z + z + sz * tall) for sy, sz in ((-0.6, 1), (-1, 0), (-0.6, -1), (0.6, -1), (1, 0), (0.6, 1))]) for x, wide, tall, z in ((0, 27, 15, -54), (-40, 30, 18, -57), (-250, 15, 8, -61))]
     mouth = m.loft(scoop, SKIN, crease=40.0, caps=(True, False)).start
     mouth.lay(lambda a, b: np.hypot(a / 21.0, b / 21.0) * 10 - 8.6, VOID)
-    # The housing's open end: a rim, and dark in it down to the pipe, which looks out a little.
+    # The housing's open end: a rim, heat-stained metal in it and dark only deep down, and the pipe, which looks out a little.
+    burnt = Stuff('airframe', (0.310, 0.285, 0.265), soiled=0.4)
     end, across, tall, z = stations[-1]
-    throat = np.array([np.concatenate([ring, ring[:1]]) for ring in (ring_(end, across, tall, z), ring_(end, across - 4, tall - 4, z), ring_(end + 26, 13, 13, z))])
+    throat = np.array([np.concatenate([ring, ring[:1]]) for ring in (ring_(end, across, tall, z), ring_(end, across - 4, tall - 4, z), ring_(end + 26, 11, 11, z))])
     back = np.array([hub_x + end - 20, reach, hub_z + z]) - (throat[:-1, :-1] + throat[1:, 1:]) / 2
-    m.skin(throat, SKIN, back).lay(rect(3.4, -5, 60, 400), VOID)
-    burnt = Stuff('airframe', (0.250, 0.215, 0.190), soiled=0.4)
-    pipe = m.lathe((hub_x + end + 24, reach, hub_z + z), (-1, 0, 0), [(0, 13.5), (32, 13.5), (32, 0)], 8, burnt, crease=50.0, scale=0.9)
-    pipe.runs[-1].lay(disc(0, 0, 11.5), VOID)
+    m.skin(throat, SKIN, back).lay(rect(3.4, -5, 60, 400), burnt).lay(rect(17.0, -5, 60, 400), VOID)
+    pipe = m.lathe((hub_x + end + 24, reach, hub_z + z), (-1, 0, 0), [(0, 11.5), (30, 11.5), (30, 0)], 8, burnt, crease=50.0, scale=0.9)
+    pipe.runs[-1].lay(disc(0, 0, 8.5), VOID)
     m.repeat(mark, shift=np.subtract(HUBS[1], HUBS[0]))
 
 
@@ -745,12 +748,14 @@ def transport():
 # What is clear: whole meshes of M_DropBlur, its squares in the first corner of their panes.
 
 def trails():
-    """The air the wing tips leave spinning: two crossed strips behind each, thin at the tip and gone 34 m on."""
+    """
+    The air the wing tips leave spinning: two crossed strips behind each, 25 m long and 1 m broad. They are only the room
+    for it: M_DropBlur works out in them how long and broad the trail is, and knows both sizes.
+    """
     m = Vehicle('SM_Drop_Trails')
     tip = wing_high(REACH)
-    start, end = 50.0, -3340.0
     for wide_y, wide_z in ((1.0, 0.0), (0.0, 1.0)):
-        rows = [[[x, REACH - 12 + way * half * wide_y, tip + way * half * wide_z] for way in (-1, 1)] for x, half in ((start, 7.0), (end, 34.0))]
+        rows = [[[x, REACH - 12 + way * 50.0 * wide_y, tip + way * 50.0 * wide_z] for way in (-1, 1)] for x in (50.0, -2450.0)]
         m.pane(rows, (2, 0), (1, 1), (0, wide_z, wide_y))
     m.reflect(0)
     return m
@@ -764,9 +769,12 @@ def all_hubs():
 def propellers():
     """
     What the eye makes of four times five blades that turn: a square at each hub, from left to right, the k-th from k to
-    k + 1 up the picture of M_DropBlur, which turns them.
+    k + 1 up the picture of M_DropBlur, which turns them. From beside a square is nothing at all, and the blades still sweep
+    a slab as deep as they are broad: two narrow strips along the shaft, one upright and one level, seen only from there.
     """
     m = Vehicle('SM_Drop_Propeller')
     for k, (x, y, z) in enumerate(all_hubs()):
         m.pane([[[x + 16, y - SWEEP, z - SWEEP], [x + 16, y + SWEEP, z - SWEEP]], [[x + 16, y - SWEEP, z + SWEEP], [x + 16, y + SWEEP, z + SWEEP]]], (0, k), (1, 1), (1, 0, 0))
+        for along, facing in (((0, 0, SWEEP), (0, 1, 0)), ((0, SWEEP, 0), (0, 0, 1))):
+            m.pane([[np.add((x + 16 + deep, y, z), np.multiply(along, way)).tolist() for way in (-1, 1)] for deep in (-BLADE_BROAD / 2, BLADE_BROAD / 2)], (4, k), (1, 1), facing)
     return m

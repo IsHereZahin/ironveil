@@ -10,8 +10,8 @@ class AIronveilCharacter;
 /**
  * The elimination match begun from a plane (URL option ?game=BattleRoyale; the other modes are as they were): every
  * participant starts aboard a transport in the air and jumps from it over the map where they like, with a pistol and
- * one magazine and the rest to be found (?Airfield=1 begins on the small airfield, with the way aboard; the start from
- * the aircraft bunker takes its place). The match state stays InProgress all the while, so the damage rules, the count of the living and
+ * one magazine and the rest to be found. Where the map has an aircraft bunker the match opens before its gate, with the way
+ * aboard and the take-off (?Bunker=0 begins in the air there too). The match state stays InProgress all the while, so the damage rules, the count of the living and
  * spectating work as in any match; only the time limit waits, until everyone is down.
  */
 UCLASS()
@@ -24,7 +24,7 @@ public:
 
 	/** Testing (ironveil.FlyAgain): everyone alive goes up in a new plane. */
 	void FlyAgain();
-	/** Testing (ironveil.DepartAt): puts the airfield's clock to this many seconds (IronveilDeparture's times). */
+	/** Testing (ironveil.DepartAt): puts the opening's clock to this many seconds (IronveilDropClock's times). */
 	void DepartAt(double Seconds);
 
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
@@ -36,19 +36,20 @@ protected:
 	virtual void HandleMatchHasStarted() override;
 	virtual void RestartPlayer(AController* NewPlayer) override;
 	virtual void StartTimeLimit() override;
-	/** As long as everybody is on the airfield or on the way over there is still a seat. */
+	/** As long as everybody waits or is on the way up there is still a seat. */
 	virtual bool IsLateJoin() const override;
-	/** Nobody stays at one: the match begins on the airfield, or in the plane. */
+	/** Nobody stays at one: the match begins before the bunker, or in the plane. */
 	virtual bool NeedsSpawnPoints() const override { return false; }
 
 private:
 	/** StartTime is the server time at which it comes over the land. */
 	void PlanFlight(double StartTime);
-	/** Server time now stands so many seconds into the opening on the airfield; the flight follows it. */
+	/** Server time now stands so many seconds into the opening; the flight follows it. */
 	void SetDepartureClock(double Seconds);
 	/** Twenty times a second until the flight: sends everybody aboard, and then into the air over the land. */
 	void StepDeparture();
-	void PutOnAirfield(AController& Participant, AIronveilCharacter& Character);
+	void SendAboard(TConstArrayView<AIronveilCharacter*> Players);
+	void PutBeforeGate(AController& Participant, AIronveilCharacter& Character);
 	/** For whoever comes after the others have been given theirs; IronveilDeparture::SeatCount when all are taken. */
 	int8 FindFreeSeat() const;
 	void Board(AController& Participant, AIronveilCharacter& Character);
@@ -66,8 +67,9 @@ private:
 	int32 NextBotLandingSpot = 0;
 	FTimerHandle EveryoneDownTimer;
 
-	bool bAirfield = true;
-	/** How many have been put on the airfield so far, and whether they have been sent aboard. */
+	/** Asked for by the URL; and whether the map has a bunker to open at. */
+	bool bFromBunker = true;
+	/** How many have been put before the gate so far, and whether they have been sent aboard. */
 	int32 WaitingCount = 0;
 	bool bSentAboard = false;
 	FTimerHandle DepartureTimer;

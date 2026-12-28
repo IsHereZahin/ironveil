@@ -7,12 +7,28 @@ class USoundConcurrency;
 struct FSoundAttenuationSettings;
 
 /**
- * What the sounds made in code are made with (IronveilWeaponSoundsContent, IronveilDropSoundsContent): a buffer to draw a
+ * What the sounds made in code are made with (IronveilWeaponSoundsContent, IronveilDropSoundsContent, IronveilBunkerSoundsContent): a buffer to draw a
  * sound into, and the assets it is saved as. Each sound is also written as a .wav to Saved/GeneratedSounds for listening.
  */
 namespace IronveilSoundCraft
 {
 	inline constexpr int32 SampleRate = 44100;
+
+	/** One of a body's own notes: its pitch (Hz), how long it rings (time constant, seconds) and how loud. */
+	struct FNote
+	{
+		float Pitch;
+		float Rings;
+		float Level;
+	};
+
+	/** Something far off that throws a sound back: after so many seconds, so loud, without what is over HighCut Hz. */
+	struct FEcho
+	{
+		float After;
+		float Level;
+		float HighCut;
+	};
 
 	/** A mono buffer and the means to draw a sound into it: filtered noise bursts, gliding tones, saturation. */
 	class FSynth
@@ -49,6 +65,21 @@ namespace IronveilSoundCraft
 
 		/** Takes the brightness off all that is in the buffer so far, from HighCut Hz up. A loop's end still runs into its start. */
 		void Dull(float HighCut);
+
+		/** Takes away what lies under LowCut Hz: no small speaker plays it, and it costs the rest its loudness. For sounds that begin in silence. */
+		void Thin(float LowCut);
+
+		/** Lays another sound over this one, from At seconds on. */
+		void Mix(const FSynth& Layer, float At = 0.f, float Level = 1.f);
+
+		/** Sends all that is in the buffer so far through a body with these notes, which makes their pitches ring; Dry of it goes past the body. */
+		void Resonate(TConstArrayView<FNote> Notes, float Dry);
+
+		/** Adds what comes back of all that is in the buffer so far. */
+		void Echo(TConstArrayView<FEcho> Echoes);
+
+		/** Puts all that is in the buffer so far into a large hard room, which goes on sounding for so many seconds (until 60 dB down), so loud, and dull over HighCut Hz. */
+		void Room(float Seconds, float Level, float HighCut);
 
 		/** Soft saturation: louder Drive squashes the peaks, as a gunshot does a microphone. */
 		void Saturate(float Drive);

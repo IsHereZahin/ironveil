@@ -24,16 +24,31 @@ namespace IronveilDropCloudModelDetail
 	/** The two in the player's own way (UIronveilDropClouds::StandInTheWay): half their width, and which picture. */
 	const FVector2f OwnHeaps[] = { FVector2f(1400.f, 1.f), FVector2f(1600.f, 3.f) };
 
-	/** The heaps a cloud is joined of, in shares of its largest: how far along the cloud each stands, and how wide it is. Alone, each was a ball of cotton (drop gate 3, 2026-12-27). */
-	const FVector2f CloudParts[] = { FVector2f(0.f, 1.f), FVector2f(0.95f, 0.62f), FVector2f(-0.85f, 0.5f) };
+	/**
+	 * The heaps a cloud is joined of, in shares of its largest: how far along the cloud each stands, and how wide it is. Alone,
+	 * each was a ball of cotton (drop gate 3, 2026-12-27); a heap's width apart, they were three in a row (the drop's world, round 3).
+	 */
+	const FVector2f CloudParts[] = { FVector2f(0.f, 1.f), FVector2f(0.74f, 0.62f), FVector2f(-0.66f, 0.5f) };
+	/** How far under a heap's middle its foot is, in halves of its width (FOOT in BuildDropClouds.py): a cloud's heaps stand on one level. */
+	constexpr float HeapFoot = 0.27f;
+	/** The layer reaches so far over and under its middle (cm): UIronveilDropClouds' share of the 250 m the plane flies at. */
+	constexpr float LayerHalf = 1125.f;
+
+	/** How far apart two places in the block are, across its edges as well (in blocks). */
+	float ApartInBlock(const FVector2f& A, const FVector2f& B)
+	{
+		const FVector2f Off(FMath::Abs(A.X - B.X), FMath::Abs(A.Y - B.Y));
+		return FVector2f(FMath::Min(Off.X, 1.f - Off.X), FMath::Min(Off.Y, 1.f - Off.Y)).Size();
+	}
 
 	/**
 	 * Evenly over the block and across its edges, 0 to 1 either way: each goes where it is farthest from those there are, the
-	 * best of a handful of tries. Thrown at random they stood in clumps with holes to fall through.
+	 * best of some tries. Thrown at random they stood in clumps with holes to fall through; of 24 tries some came within 74 m of
+	 * each other and made one row, of 60 none within 95 m.
 	 */
 	TArray<FVector2f> SpreadClouds(FRandomStream& Random)
 	{
-		constexpr int32 Tries = 24;
+		constexpr int32 Tries = 60;
 		TArray<FVector2f> Places;
 		while (Places.Num() < Clouds)
 		{
@@ -45,8 +60,7 @@ namespace IronveilDropCloudModelDetail
 				float Room = 2.f;
 				for (const FVector2f& Other : Places)
 				{
-					const FVector2f Off(FMath::Abs(At.X - Other.X), FMath::Abs(At.Y - Other.Y));
-					Room = FMath::Min(Room, FVector2f(FMath::Min(Off.X, 1.f - Off.X), FMath::Min(Off.Y, 1.f - Off.Y)).Size());
+					Room = FMath::Min(Room, ApartInBlock(At, Other));
 				}
 				if (Room > BestRoom)
 				{
@@ -57,6 +71,39 @@ namespace IronveilDropCloudModelDetail
 			Places.Add(Best);
 		}
 		return Places;
+	}
+
+	/** How high in the layer each cloud stands, -1 to 1: every one on a level of its own, neighbours as far apart in height as may be, or they make a row. */
+	TArray<float> SpreadLevels(const TArray<FVector2f>& Places)
+	{
+		constexpr float Near = 13000.f / Block;
+		TArray<float> Free;
+		for (int32 Level = 0; Level < Places.Num(); ++Level)
+		{
+			Free.Add((Level + 0.5f) / Places.Num() * 2.f - 1.f);
+		}
+		TArray<float> Levels;
+		for (int32 Index = 0; Index < Places.Num(); ++Index)
+		{
+			int32 Best = 0;
+			float BestApart = -1.f;
+			for (int32 Try = 0; Try < Free.Num(); ++Try)
+			{
+				float Apart = 2.f;
+				for (int32 Other = 0; Other < Index; ++Other)
+				{
+					Apart = ApartInBlock(Places[Index], Places[Other]) < Near ? FMath::Min(Apart, FMath::Abs(Free[Try] - Levels[Other])) : Apart;
+				}
+				if (Apart > BestApart + UE_KINDA_SMALL_NUMBER)
+				{
+					Best = Try;
+					BestApart = Apart;
+				}
+			}
+			Levels.Add(Free[Best]);
+			Free.RemoveAt(Best);
+		}
+		return Levels;
 	}
 
 	/** Channel 0: the corner, -1 to 1. 1: where in the block. 2: how high in the layer, -1 to 1, and half the width. 3: which picture, and 1 or 2 for the player's own two. */
@@ -81,15 +128,16 @@ namespace IronveilDropCloudModelDetail
 		FRandomStream Random(5);
 		FIronveilMeshBuilder Mesh(1);
 		const TArray<FVector2f> Places = SpreadClouds(Random);
+		const TArray<float> Levels = SpreadLevels(Places);
 		for (int32 Index = 0; Index < Places.Num(); ++Index)
 		{
-			// Neighbours in the row are far apart in height: the layer has depth everywhere.
-			const float Up = FMath::Frac(Index * 0.618f) * 2.f - 1.f;
 			const float Half = Random.FRandRange(Smallest, Largest);
 			const float Bearing = Random.FRandRange(0.f, UE_TWO_PI);
 			const FVector2f Way = FVector2f(FMath::Cos(Bearing), FMath::Sin(Bearing)) * (Half / Block);
 			for (int32 Part = 0; Part < static_cast<int32>(UE_ARRAY_COUNT(CloudParts)); ++Part)
 			{
+				// The smaller ones let down until their feet are level with the largest one's.
+				const float Up = Levels[Index] - HeapFoot * Half * (1.f - CloudParts[Part].Y) / LayerHalf;
 				AddHeap(Mesh, Places[Index] + Way * CloudParts[Part].X, Up, Half * CloudParts[Part].Y, Index + Part * 3, 0.f);
 			}
 		}

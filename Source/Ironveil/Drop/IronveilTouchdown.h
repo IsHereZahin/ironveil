@@ -108,4 +108,7 @@ private:
 	float RoundFor = 0.f;
 	float RoundSeconds = 1.f;
 	float TurnLeft = 0.f;
+	/** Where the body was as the inner foot came down on the new way, and what was left of the turn then; until then, where it is. */
+	FPlace OpenedAt;
+	float OpenedOff = 0.f;
 };

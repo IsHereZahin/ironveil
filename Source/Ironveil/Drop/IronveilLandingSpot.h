@@ -21,7 +21,7 @@ struct IRONVEIL_API FIronveilLandingSpot
 	FVector Up = FVector::UpVector;
 	/** The ring's width on the ground (cm). */
 	float Width = 0.f;
-	/** 1, fading to 0 just over the ground, where the ring would only be in the way. */
+	/** 1; 0 while the canopy still opens, and fading to that just over the ground, where the ring would only be in the way. */
 	float Strength = 0.f;
 	/** From the feet over the ground to the place (cm). */
 	float Distance = 0.f;
@@ -30,4 +30,7 @@ struct IRONVEIL_API FIronveilLandingSpot
 
 private:
 	bool bPlaced = false;
+	/** Seconds since it was first worked out, and since the ground says something else about the edge than bAtBorder. */
+	float Age = 0.f;
+	float BorderFor = 0.f;
 };

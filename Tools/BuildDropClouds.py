@@ -20,15 +20,18 @@ from ItemModeller import OUT  # noqa: E402
 SIDE, CELLS = 256, 128
 #: Of each: its seed, the lumps it is grown from (across, up, and how wide, in half blocks), and how far the air has eaten into them.
 PUFFS = (
-    (12, ((-0.45, -0.14, 0.44), (-0.10, 0.02, 0.60), (0.29, -0.09, 0.49), (0.57, -0.17, 0.31)), 1.0),
-    (24, ((-0.52, -0.17, 0.35), (-0.22, -0.07, 0.49), (0.17, 0.05, 0.57), (0.50, -0.10, 0.42)), 1.1),
-    (36, ((-0.53, -0.09, 0.39), (-0.17, 0.09, 0.47), (0.09, -0.12, 0.52), (0.45, 0.02, 0.47)), 1.15),
-    (47, ((-0.38, 0.03, 0.49), (0.02, -0.12, 0.44), (0.34, 0.07, 0.39), (0.60, -0.12, 0.29)), 1.25))
+    (212, ((-0.45, -0.14, 0.44), (-0.10, 0.02, 0.60), (0.29, -0.09, 0.49), (0.57, -0.17, 0.31)), 1.0),
+    (124, ((-0.52, -0.17, 0.35), (-0.22, -0.07, 0.49), (0.17, 0.05, 0.57), (0.50, -0.10, 0.42)), 1.1),
+    (236, ((-0.53, -0.09, 0.39), (-0.17, 0.09, 0.47), (0.09, -0.12, 0.52), (0.45, 0.02, 0.47)), 1.15),
+    (247, ((-0.38, 0.03, 0.49), (0.02, -0.12, 0.44), (0.34, 0.07, 0.39), (0.60, -0.12, 0.29)), 1.25))
 #: The game's card shows so much of the picture's height, above and below its middle (HeapHeight there): a heap taller than
 #: that ended in a ruled line.
 TALL = 0.64
 #: How quickly the light is lost on its way in, and the sight on its way through; how much light comes from all round.
 LOST, HIDES, ALL_ROUND = 5.0, 3.4, 0.16
+#: The level a heap stands on, in half blocks: under it the cloud ends within a few metres, as it does where the rising air
+#: turns to cloud. Left to the noise, one was two tufts with a tail hanging from it (drop's world, round 3, 2026-12-27).
+FOOT = -0.27
 
 
 def noise(seed, cells):
@@ -54,7 +57,9 @@ def heap(seed, lumps, eaten):
         grown += np.exp(-2.6 * out ** 2)
     # Nothing may reach the card's edge, or it is seen cut off there: the air thins toward it, so the lumps end by themselves.
     edge = np.clip(((np.abs(across) ** 2.6 + np.abs(up / TALL) ** 2.6) ** (1 / 2.6) - 0.62) / 0.36, 0, 1)
-    body = np.minimum(grown, 1.2) - 0.36 + noise(seed, CELLS) * 0.28 * eaten - 1.5 * edge ** 1.5
+    air = noise(seed, CELLS)
+    under = np.clip((FOOT + 0.09 * air - up) / 0.24, 0, 1)
+    body = np.minimum(grown, 1.2) - 0.36 + air * 0.28 * eaten - 1.5 * edge ** 1.5 - 1.5 * under
     return np.clip(body * 1.9, 0, 1)
 
 

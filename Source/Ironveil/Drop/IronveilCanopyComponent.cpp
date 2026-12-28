@@ -38,15 +38,20 @@ namespace
 	constexpr float IdleRollSeconds = 2.9f;
 	constexpr float IdlePitch = 1.6f;
 	constexpr float IdlePitchSeconds = 2.3f;
+	/** The wearer hangs under it like a weight on a string: over that they swing by so much of their own, a little behind it (of a whole swing). */
+	constexpr float WearerRoll = 3.5f;
+	constexpr float WearerPitch = 2.5f;
+	constexpr float WearerBehind = 0.2f;
 
 	/**
-	 * Let go, the cloth sinks away ahead of the player and to the side, over their head and never between them and the view: how
-	 * long, and how far (cm). On the last quarter of the way it dissolves, at its full size (M_DropCloth).
+	 * Let go, the cloth folds up over the player and is blown off to a side: how long, and how far (cm). It goes along with
+	 * them as they run on and hardly sinks. Left standing in the air and sinking, it came down across the middle of the picture
+	 * as the eye ran in under it. Crumpled small it dissolves in the last quarter of its way (M_DropCloth).
 	 */
-	constexpr float GoneSeconds = 0.85f;
-	constexpr float SinksAhead = 190.f;
-	constexpr float SinksAside = 260.f;
-	constexpr float SinksDown = 170.f;
+	constexpr float GoneSeconds = 0.6f;
+	constexpr float BlownAhead = 150.f;
+	constexpr float BlownAside = 330.f;
+	constexpr float SinksDown = 30.f;
 	/** By this share of it risers and lines have thinned away to nothing (the material's own number, LineCode in IronveilCanopyModel.cpp). */
 	constexpr float LinesGone = 1.f / 6.f;
 
@@ -55,9 +60,14 @@ namespace
 	constexpr float RehearsalScale = 0.01f;
 	const FName ChestBone = TEXT("spine_04");
 
-	/** Degrees of lean for each degree a second of turning. */
+	/** Degrees of lean for each degree a second its flight turns; slower over the ground than this (cm/s) it has no way of its own. */
 	constexpr float RollPerTurn = 0.46f;
 	constexpr float MaxRoll = 32.f;
+	constexpr float FliesFrom = 100.f;
+	/** Only a wing that carries leans into a turn: from the first of these on after the opening, by the second in full (seconds). */
+	const FVector2f LeansWithin(0.37f, 1.1f);
+	/** Its wearer comes round to the flight at the opening: faster than this (degrees a second) the first swing goes to the side they come from. */
+	constexpr float ComesRoundFrom = 20.f;
 	/** Over in a quarter of a second; its nose comes up and down slower. */
 	constexpr float RollRate = 9.f;
 	constexpr float PitchRate = 3.5f;
@@ -111,9 +121,11 @@ void UIronveilCanopyComponent::HangFrom(USceneComponent* InMiddle, USkeletalMesh
 	GoingCloth = Cast<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/Items/Sheets/MI_DropCloth_Going.MI_DropCloth_Going")).TryLoad());
 }
 
-void UIronveilCanopyComponent::SetPlace(EData What, const FVector& Place)
+void UIronveilCanopyComponent::SetPlace(FHeld& Held, const FVector& Place)
 {
-	SetCustomPrimitiveDataVector3(static_cast<int32>(What), Place);
+	SetCustomPrimitiveDataVector3(static_cast<int32>(Held.Before), Held.Place);
+	Held.Place = Place;
+	SetCustomPrimitiveDataVector3(static_cast<int32>(Held.Now), Place);
 }
 
 void UIronveilCanopyComponent::SetShape(float InPacked, float InOut, float InWide)
@@ -210,12 +222,16 @@ void UIronveilCanopyComponent::Open(float Yaw)
 	Pitch = 0.f;
 	Dive = 0.f;
 	LastYaw = Yaw;
+	LastFlight.Reset();
+	SwingSide = SwingStart < 0.5f ? 1.f : -1.f;
 	Packed = 1.f;
 	Out = BundleAtFirst;
 	Wide = 1.f;
 	Going = 0.f;
 	SetGoing(0.f);
 	Follow(0.f, Yaw, FVector::ZeroVector);
+	// Nothing has moved yet, whatever the last flight ended with.
+	HoldOn();
 	SetVisibility(true);
 }
 
@@ -235,7 +251,7 @@ void UIronveilCanopyComponent::Fold(float ViewYaw)
 	LetGo = GetComponentLocation();
 	// To the side it was flying across the view.
 	const float Off = FRotator::NormalizeAxis(LastYaw - ViewYaw);
-	Away = FRotator(0.f, ViewYaw, 0.f).RotateVector(FVector(SinksAhead, Off < 0.f ? -SinksAside : SinksAside, -SinksDown));
+	Away = FRotator(0.f, ViewYaw, 0.f).RotateVector(FVector(BlownAhead, Off < 0.f ? -BlownAside : BlownAside, -SinksDown));
 	SetComponentTickEnabled(true);
 }
 
@@ -245,6 +261,7 @@ void UIronveilCanopyComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	if (Phase == EPhase::Sinking)
 	{
 		Age += DeltaTime;
+		LetGo += Along * DeltaTime;
 		SinkAway();
 	}
 }
@@ -281,22 +298,23 @@ void UIronveilCanopyComponent::HoldOn()
 	{
 		return Local(FMath::Lerp(Body->GetSocketLocation(TEXT("neck_01")), Body->GetSocketLocation(Arm), StrapAlong)) + FVector(0.0, 0.0, StrapOver);
 	};
-	SetPlace(EData::ShoulderL, Strap(TEXT("upperarm_l")));
-	SetPlace(EData::ShoulderR, Strap(TEXT("upperarm_r")));
+	SetPlace(ShoulderL, Strap(TEXT("upperarm_l")));
+	SetPlace(ShoulderR, Strap(TEXT("upperarm_r")));
 	// With the hand itself, however the wrist is bent: pulled down to the hips the handle came out of the forearm.
-	SetPlace(EData::HandL, Local(Body->GetSocketTransform(TEXT("hand_l")).TransformPosition(FistInHand)));
-	SetPlace(EData::HandR, Local(Body->GetSocketTransform(TEXT("hand_r")).TransformPosition(-FistInHand)));
+	SetPlace(HandL, Local(Body->GetSocketTransform(TEXT("hand_l")).TransformPosition(FistInHand)));
+	SetPlace(HandR, Local(Body->GetSocketTransform(TEXT("hand_r")).TransformPosition(-FistInHand)));
 }
 
 void UIronveilCanopyComponent::Swing()
 {
 	const float Hanging = FMath::Max(Age - FillsFrom - FillSeconds * 0.5f, 0.f);
 	const float Settled = FMath::SmoothStep(0.f, 1.5f, Hanging);
-	const float Side = SwingStart < 0.5f ? 1.f : -1.f;
 	const float Caught = FMath::Sin(UE_TWO_PI * Hanging / OpeningSwingSeconds) * FMath::Exp(-Hanging / OpeningSwingFades);
-	SwingRoll = Side * OpeningSwing * Caught
+	SwingRoll = SwingSide * OpeningSwing * Caught
 		+ Settled * IdleRoll * FMath::Sin(UE_TWO_PI * (Hanging / IdleRollSeconds + SwingStart));
 	SwingPitch = OpeningNod * Caught + Settled * IdlePitch * FMath::Sin(UE_TWO_PI * (Hanging / IdlePitchSeconds + SwingStart * 2.f));
+	WearerSwing = FRotator(Settled * WearerPitch * FMath::Sin(UE_TWO_PI * (Hanging / IdlePitchSeconds + SwingStart * 2.f - WearerBehind)), 0.f,
+		Settled * WearerRoll * FMath::Sin(UE_TWO_PI * (Hanging / IdleRollSeconds + SwingStart - WearerBehind)));
 }
 
 void UIronveilCanopyComponent::Follow(float DeltaSeconds, float Yaw, const FVector& Velocity)
@@ -306,6 +324,7 @@ void UIronveilCanopyComponent::Follow(float DeltaSeconds, float Yaw, const FVect
 		Rehearse(DeltaSeconds);
 		return;
 	}
+	Along = FVector(Velocity.X, Velocity.Y, FMath::Min(Velocity.Z, 0.0));
 	if (Phase == EPhase::Sinking)
 	{
 		return;
@@ -321,8 +340,19 @@ void UIronveilCanopyComponent::Follow(float DeltaSeconds, float Yaw, const FVect
 		const float Level = Ahead < Tuning.CanopyIdle.Forward
 			? FMath::GetMappedRangeValueClamped(FVector2f(Tuning.CanopyBrake.Forward, Tuning.CanopyIdle.Forward), FVector2f(BrakeTilt, IdleTilt), Ahead)
 			: FMath::GetMappedRangeValueClamped(FVector2f(Tuning.CanopyIdle.Forward, Tuning.CanopyGlide.Forward), FVector2f(IdleTilt, GlideTilt), Ahead);
-		const float Turning = FRotator::NormalizeAxis(Yaw - LastYaw) / DeltaSeconds;
-		Roll = FMath::FInterpTo(Roll, FMath::Clamp(Turning * RollPerTurn, -MaxRoll, MaxRoll), DeltaSeconds, RollRate);
+		// It leans with its flight and not with its wearer, whom the opening brings round to that by up to half a turn in half a
+		// second: leaning by as much the wing stood on end across the picture, its wearer behind it (drop gate 6, 2026-12-28).
+		// For the same reason its first swing takes it out of the view and not into it.
+		const TOptional<float> Flight = Ahead > FliesFrom ? TOptional<float>(static_cast<float>(Velocity.ToOrientationRotator().Yaw)) : TOptional<float>();
+		const float Turning = Flight.IsSet() && LastFlight.IsSet() ? FRotator::NormalizeAxis(Flight.GetValue() - LastFlight.GetValue()) / DeltaSeconds : 0.f;
+		LastFlight = Flight;
+		const float ComesRound = FRotator::NormalizeAxis(Yaw - LastYaw) / DeltaSeconds;
+		if (Age < FillsFrom && FMath::Abs(ComesRound) > ComesRoundFrom)
+		{
+			SwingSide = ComesRound > 0.f ? -1.f : 1.f;
+		}
+		const float Leans = FMath::SmoothStep(LeansWithin.X, LeansWithin.Y, Age) * FMath::Min(Ahead / Tuning.CanopyIdle.Forward, 1.f);
+		Roll = FMath::FInterpTo(Roll, FMath::Clamp(Turning * RollPerTurn, -MaxRoll, MaxRoll) * Leans, DeltaSeconds, RollRate);
 		Pitch = FMath::FInterpTo(Pitch, FMath::Lerp(Level, DiveTilt, Dive), DeltaSeconds, PitchRate);
 	}
 	LastYaw = Yaw;

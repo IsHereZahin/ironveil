@@ -1,5 +1,6 @@
 #include "IronveilItemsCommandlet.h"
 
+#include "IronveilBunkerModel.h"
 #include "IronveilCanopyModel.h"
 #include "IronveilDustModel.h"
 #include "IronveilItemModels.h"
@@ -20,6 +21,11 @@ int32 UIronveilItemsCommandlet::Main(const FString& Params)
 	if (OnlySheet == TEXT("Canopy"))
 	{
 		return IronveilCanopyModel::Build() ? 0 : 1;
+	}
+	// Of its own: it uses the small map's art, which has to have been made once before.
+	if (OnlySheet == TEXT("Bunker"))
+	{
+		return IronveilBunkerModel::Build() ? 0 : 1;
 	}
 	if (OnlySheet == TEXT("Dust"))
 	{

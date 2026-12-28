@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Core/IronveilMatchAssets.h"
 #include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilFlight.h"
 #include "GameFramework/GameState.h"
@@ -114,13 +113,13 @@ public:
 	const FIronveilFlight& GetFlight() const { return Flight; }
 	/** How many are still in it. */
 	int32 GetAboardCount() const { return AboardCount; }
-	/** The airfield such a match opens on, before its flight; not planned in the others. */
+	/** How a match that begins at an aircraft bunker opens, before its flight; not planned in the others. */
 	const FIronveilDeparture& GetDeparture() const { return Departure; }
-	/** Seconds since the players stood on the airfield (IronveilDeparture's times). */
+	/** Seconds since the players stood before the bunker (IronveilDropClock's times). */
 	double GetDepartureSeconds() const { return Departure.GetSeconds(GetServerWorldTimeSeconds()); }
-	/** The match opens on the airfield and its flight is not over the land yet. */
-	bool IsBeforeFlight() const { return Departure.bPlanned && (!Departure.IsSet() || GetDepartureSeconds() < IronveilDeparture::Ends); }
-	/** Whole seconds of the match so far, without the wait on the airfield and the way over, where nobody can be hurt. */
+	/** The match opens at a bunker and its flight is not over the land yet. */
+	bool IsBeforeFlight() const { return Departure.bPlanned && (!Departure.IsSet() || GetDepartureSeconds() < IronveilDropClock::Ends); }
+	/** Whole seconds of the match so far, without the wait at the bunker and the way up, where nobody can be hurt. */
 	int32 GetSecondsPlayed() const;
 
 	/** True when the match lets teammates hurt each other (the server URL option ?FriendlyFire). */
@@ -154,9 +153,9 @@ public:
 	FMatchStateChangedEvent OnMatchStateChanged;
 	FEliminationReportedEvent OnEliminationReported;
 
+	virtual void DefaultTimer() override;
+
 protected:
-	virtual void BeginPlay() override;
-	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void OnRep_MatchState() override;
 	virtual void OnRep_ReplicatedWorldTimeSecondsDouble() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -170,12 +169,15 @@ private:
 	UFUNCTION()
 	void OnRep_Flight();
 
-	/** Every machine: the airfield, and on those that draw the plane that comes for the players. */
+	/** Every machine: the bunker, and on those that draw the plane that rolls out of it. It comes again as everybody sets off. */
 	UFUNCTION()
 	void OnRep_Departure();
 
 	/** Made when first asked for; null on a dedicated server, which draws nothing. */
 	AIronveilDropPlane* GetDropPlane();
+
+	/** On this machine: the match runs, the plane has left the land and nobody is in the air. */
+	bool IsEverybodyDown() const;
 
 	/** Seconds from now until a replicated server time (never below 0), or -1 when that time is unset (0). */
 	float GetSecondsUntil(double ServerTimeSeconds) const;
@@ -227,6 +229,6 @@ private:
 
 	TWeakObjectPtr<AIronveilDepartureScene> DepartureScene;
 
-	/** Every machine that draws. */
-	FIronveilMatchAssets MatchAssets;
+	/** For so long everybody has been down (whole seconds). */
+	int32 SecondsDown = 0;
 };

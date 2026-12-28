@@ -842,7 +842,9 @@ void AIronveilGameMode::DropLootBox(AController& Victim)
 	}
 	if (Contents.Num() > 0)
 	{
-		AIronveilLootBox::SpawnAt(GetWorld(), Body->GetActorLocation(), Body->GetActorRotation().Yaw, Contents, Victim.GetPlayerState<APlayerState>());
+		// Beside the way the body falls, which is the one it faced and not the one its player looked.
+		const float Faced = Character ? Character->GetBodyFacing().GetYaw() : Body->GetActorRotation().Yaw;
+		AIronveilLootBox::SpawnAt(GetWorld(), Body->GetActorLocation(), Faced, Contents, Victim.GetPlayerState<APlayerState>());
 		Inventory->Clear();
 	}
 }

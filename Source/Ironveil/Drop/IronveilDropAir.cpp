@@ -3,6 +3,7 @@
 #include "Components/AudioComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PostProcessComponent.h"
+#include "Drop/IronveilDropClock.h"
 #include "Drop/IronveilDropClouds.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/World.h"
@@ -27,6 +28,17 @@ namespace
 	constexpr float HighHazeShare = 0.62f;
 	const FLinearColor HighHaze(0.19f, 0.235f, 0.22f);
 	/**
+	 * Before the flight, the climb from the bunker goes up into cloud. The land close below lay nearer than the ground's haze
+	 * begins: deep green up to the cloud, and grey-blue on its other side, seen from four times as high (review of the opening,
+	 * round 1). So on the way up the haze thickens to so many times itself and comes in to just past the aircraft (cm), until
+	 * the land has the colour the flight will see. It takes no more than this share of anything: the far hills stay shapes in it.
+	 */
+	constexpr double ClimbHazeBegins = IronveilDropClock::SeenFromAir;
+	constexpr double ClimbHazeFull = IronveilDropClock::CloudFrom + 0.2;
+	constexpr float ClimbHazeShare = 2.6f;
+	constexpr float ClimbHazeFrom = 3500.f;
+	constexpr float ClimbHazeMost = 0.75f;
+	/**
 	 * On the ground shadows end some 200 m off, behind what stands between. From up here all the land lies open, and its
 	 * woods without shadows looked laid on it: between these heights they come to reach so many times farther, and casters
 	 * this small on the screen are kept. The whole drop costs the same with them (2026-12-25: 6.1 to 6.6 ms a frame either way).
@@ -43,14 +55,14 @@ namespace
 	}
 
 	/**
-	 * What the eye may take for the average brightness (EV100) up here, and between which heights over the ground (cm) it
-	 * comes to that. The map lets it go over more than two stops, for its woods and its roads; in the air a tilt of the
-	 * view brings the sky in or takes it out, and the same land swung by a whole stop with it (drop's world, round 2,
-	 * 2026-12-27). This is a quarter of a stop, about what it finds by itself on the road and by the shop: so the land lies
-	 * at an even middle grey, and nothing jumps where the ground's own limits come back.
+	 * What the eye may take for the average brightness (EV100) until the feet are down. The map lets it go over more than two
+	 * stops, for its woods and its roads; in the air a tilt of the view brings the sky in or takes it out, and the same land
+	 * swung by a whole stop with it (drop's world, round 2, 2026-12-27). This is a quarter of a stop, about what it finds by
+	 * itself on the road and by the shop: so the land lies at an even middle grey. Let go by height, from 30 m on, the eye went
+	 * with it: under a canopy it sees nothing but dark meadow, which it lit up by half as much again and took back on the
+	 * ground (round 3). Let go at the first step it moves by itself, a quarter of a stop in some seconds.
 	 */
 	const FVector2f HighBrightness(0.1f, 0.35f);
-	const FVector2f EyeHeights(500.f, 3000.f);
 	/** Above the map's own settings; what a camera asks for itself still comes after both. */
 	constexpr float EyePriority = 10.f;
 
@@ -92,14 +104,26 @@ void UIronveilDropAir::Update(float DeltaSeconds, EIronveilDropStage Stage, floa
 {
 	bStarted = true;
 	ShowClouds(DeltaSeconds, Stage, Plane, PlaneHeight, Velocity, View);
-	ShowHaze(Height);
+	ShowHaze(FMath::SmoothStep(HazeHeights.X, HazeHeights.Y, Height), 0.f);
 	ShowShadows(Height);
-	HoldEye(Height);
+	HoldEye();
 	Rush = Stage == EIronveilDropStage::FreeFall ? FVector3f(Velocity) : FVector3f::ZeroVector;
 	Gone += Rush * (DeltaSeconds / MoteBox);
 	// Whole boxes make no difference, and small numbers stay exact.
 	Gone = FVector3f(FMath::Frac(Gone.X), FMath::Frac(Gone.Y), FMath::Frac(Gone.Z));
 	PlayWind(DeltaSeconds, Stage, Velocity.Size());
+}
+
+void UIronveilDropAir::Climb(double Seconds)
+{
+	// Long before the lens beside the strip thins the same haze (FIronveilLensHaze): what is given back must be the map's.
+	FindFog();
+	const float Thick = static_cast<float>(FMath::SmoothStep(ClimbHazeBegins, ClimbHazeFull, Seconds));
+	if (Thick > 0.f)
+	{
+		bStarted = true;
+		ShowHaze(0.f, Thick);
+	}
 }
 
 void UIronveilDropAir::ShowClouds(float DeltaSeconds, EIronveilDropStage Stage, double Plane, float PlaneHeight, const FVector& Velocity, const FRotator& View)
@@ -164,30 +188,40 @@ FIronveilAirStreaks UIronveilDropAir::GetStreaks(const FRotator& View, float Fie
 	return Streaks;
 }
 
-void UIronveilDropAir::ShowHaze(float Height)
+void UIronveilDropAir::FindFog()
 {
-	if (!bLookedForFog)
+	if (bLookedForFog)
 	{
-		bLookedForFog = true;
-		for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It && !Fog; ++It)
-		{
-			Fog = It->GetComponent();
-			FogDensity = Fog->FogDensity;
-			FogColor = Fog->FogInscatteringLuminance;
-		}
+		return;
 	}
-	const float Thin = FMath::SmoothStep(HazeHeights.X, HazeHeights.Y, Height);
-	if (Fog && IsHighStep(Thin, ShownThin))
+	bLookedForFog = true;
+	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It && !Fog; ++It)
 	{
-		SetHaze(Thin);
+		Fog = It->GetComponent();
+		FogDensity = Fog->FogDensity;
+		FogColor = Fog->FogInscatteringLuminance;
+		FogFrom = Fog->StartDistance;
+		FogMost = Fog->FogMaxOpacity;
 	}
 }
 
-void UIronveilDropAir::SetHaze(float Thin)
+void UIronveilDropAir::ShowHaze(float Thin, float Thick)
+{
+	FindFog();
+	if (Fog && (IsHighStep(Thin, ShownThin) || IsHighStep(Thick, ShownThick)))
+	{
+		SetHaze(Thin, Thick);
+	}
+}
+
+void UIronveilDropAir::SetHaze(float Thin, float Thick)
 {
 	ShownThin = Thin;
-	Fog->SetFogDensity(FogDensity * FMath::Lerp(1.f, HighHazeShare, Thin));
-	Fog->SetFogInscatteringColor(FMath::Lerp(FogColor, HighHaze, Thin));
+	ShownThick = Thick;
+	Fog->SetFogDensity(FogDensity * FMath::Lerp(1.f, HighHazeShare, Thin) * FMath::Lerp(1.f, ClimbHazeShare, Thick));
+	Fog->SetFogInscatteringColor(FMath::Lerp(FogColor, HighHaze, FMath::Max(Thin, Thick)));
+	Fog->SetStartDistance(FMath::Lerp(FogFrom, FMath::Min(FogFrom, ClimbHazeFrom), Thick));
+	Fog->SetFogMaxOpacity(FMath::Lerp(FogMost, FMath::Min(FogMost, ClimbHazeMost), Thick));
 }
 
 void UIronveilDropAir::ShowShadows(float Height)
@@ -206,21 +240,20 @@ void UIronveilDropAir::SetShadows(float High)
 	SmallCasters.Show(TEXT("r.Shadow.RadiusThreshold"), High, [](float Own) { return FMath::Min(Own, SmallestCaster); });
 }
 
-void UIronveilDropAir::HoldEye(float Height)
+void UIronveilDropAir::HoldEye()
 {
-	if (!Eye)
+	if (Eye)
 	{
-		Eye = NewObject<UPostProcessComponent>(GetWorld(), NAME_None, RF_Transient);
-		Eye->bUnbound = true;
-		Eye->Priority = EyePriority;
-		Eye->Settings.bOverride_AutoExposureMinBrightness = true;
-		Eye->Settings.AutoExposureMinBrightness = HighBrightness.X;
-		Eye->Settings.bOverride_AutoExposureMaxBrightness = true;
-		Eye->Settings.AutoExposureMaxBrightness = HighBrightness.Y;
-		Eye->RegisterComponentWithWorld(GetWorld());
+		return;
 	}
-	// The limits open one by one with the height, slower than the eye itself goes: it is never seen to let go.
-	Eye->BlendWeight = FMath::SmoothStep(EyeHeights.X, EyeHeights.Y, Height);
+	Eye = NewObject<UPostProcessComponent>(GetWorld(), NAME_None, RF_Transient);
+	Eye->bUnbound = true;
+	Eye->Priority = EyePriority;
+	Eye->Settings.bOverride_AutoExposureMinBrightness = true;
+	Eye->Settings.AutoExposureMinBrightness = HighBrightness.X;
+	Eye->Settings.bOverride_AutoExposureMaxBrightness = true;
+	Eye->Settings.AutoExposureMaxBrightness = HighBrightness.Y;
+	Eye->RegisterComponentWithWorld(GetWorld());
 }
 
 void UIronveilDropAir::FHighSetting::Show(const TCHAR* Name, float High, TFunctionRef<float(float)> AtTop)
@@ -297,9 +330,9 @@ void UIronveilDropAir::End()
 		Eye->DestroyComponent();
 		Eye = nullptr;
 	}
-	if (Fog && ShownThin > 0.f)
+	if (Fog && (ShownThin > 0.f || ShownThick > 0.f))
 	{
-		SetHaze(0.f);
+		SetHaze(0.f, 0.f);
 	}
 	if (ShownHigh > 0.f)
 	{

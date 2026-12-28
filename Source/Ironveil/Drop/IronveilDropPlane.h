@@ -4,6 +4,7 @@
 #include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropSite.h"
 #include "Drop/IronveilFlight.h"
+#include "Drop/IronveilOpeningSounds.h"
 #include "GameFramework/Actor.h"
 #include "IronveilDropPlane.generated.h"
 
@@ -43,6 +44,10 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Hold;
 
+	/** The lap belts of whoever sits in it, all of them one draw. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> Belts;
+
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Ramp;
 
@@ -66,6 +71,10 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Wake;
 
+	/** The soft dark where its wheels stand and under its belly: nothing else in the picture keeps the light off the ground there. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> Shade;
+
 	/** The engines, heard over the whole land; on top of them their roar at full power; and the hold, for who sits in it. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UAudioComponent> Engines;
@@ -76,8 +85,22 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UAudioComponent> Cabin;
 
+	/** The engines as they start in the bunker's hall, until the loop above has them. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UAudioComponent> Starts;
+
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> RampWhine;
+
+	/** A wheel going over one of the gate's rails and over a joint between two slabs, and the brakes before it stands. */
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> WheelOnRail;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> WheelOnJoint;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> Brakes;
 
 	UStaticMeshComponent* AddPart(const TCHAR* Name);
 	UAudioComponent* AddLoop(const TCHAR* Name);
@@ -91,16 +114,25 @@ private:
 
 	/** Seconds on the departure's clock, over the land on the flight's. */
 	void Draw(const FIronveilAirPose& Pose, const FSight& Sight, double Seconds, bool bOverLand);
+	/** Each comes across with its owner's hands. Over the land nobody sits there. */
+	void CloseBelts(const FSight& Sight, bool bDeparting);
 	/** Seconds on the departure's clock. Over the land none are lit: nobody sees it from in front there, and it costs nothing. */
 	void LightLamps(const FIronveilAirPose& Pose, double Seconds, bool bSeen);
-	/** Running: how much of its engines turns already, 0 to 1. */
-	void PlayLoops(const FIronveilAirPose& Pose, const FSight& Sight, float Running, bool bDeparting);
+	/** On the ground under it, and gone as it leaves that. */
+	void LayShade(const FIronveilAirPose& Pose, bool bSeen);
+	/** How what sounds at the engines comes to the ear: through the bunker's gate, as long as it is behind it. */
+	FIronveilHallHearing HearEngines(const FIronveilAirPose& Pose, const FSight& Sight, double Seconds) const;
+	void PlayLoops(const FIronveilAirPose& Pose, const FSight& Sight, double Seconds, bool bDeparting);
 	/** What happens once, at its moment: passed since the last picture, or not at all. */
 	void PlayMoments(double From, double Until, bool bDeparting);
+	void PlayWheels(double From, double Until);
+	/** At a place in its own space (cm). */
+	void PlayOnce(USoundBase* Sound, const FVector& Place, float Loudness, float Pitch = 1.f);
 
 	FIronveilDeparture Departure;
-	FIronveilDropSite Site;
+	FIronveilDropSite Site{ Departure };
 	FIronveilFlight Flight;
+	FIronveilOpeningVoice StartsVoice;
 	bool bLoaded = false;
 	/** When the last picture was, on the clock it went by: the departure's or, after it, the flight's. */
 	TOptional<double> LastSeconds;

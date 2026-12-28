@@ -38,6 +38,66 @@ namespace IronveilDropWakeModelDetail
 	 */
 	const FBox3f Room(FVector3f(-8400.f, -2050.f, 0.f), FVector3f(2100.f, 2050.f, 640.f));
 
+	/** A soft dark spot on the ground under the aircraft, in its space (cm; IronveilDropWorks.cpp has the wheels'). */
+	struct FSpot
+	{
+		FVector2f Middle;
+		/** To where nothing is left of it; half as dark as in its middle at a bit over half the way. */
+		FVector2f Half;
+		float Darkest;
+		/** What it belongs to: the custom data of the same number says how much of it there is. */
+		int32 Under;
+	};
+
+	/** The main wheels stand one behind the other, the nose's side by side. The belly is under half a metre from the ground, the whole length to the ramp. */
+	const FSpot Spots[] = {
+		{ { 190.f, 0.f }, { 950.f, 300.f }, 0.34f, ShadeBelly },
+		{ { 72.f, -192.f }, { 95.f, 68.f }, 0.72f, ShadeMain },
+		{ { -72.f, -192.f }, { 95.f, 68.f }, 0.72f, ShadeMain },
+		{ { 72.f, 192.f }, { 95.f, 68.f }, 0.72f, ShadeMain },
+		{ { -72.f, 192.f }, { 95.f, 68.f }, 0.72f, ShadeMain },
+		{ { 812.f, 0.f }, { 74.f, 62.f }, 0.72f, ShadeNose },
+	};
+
+	/** Channel 0: the spot's corner, -1 to 1. 1: Darkest, Under. */
+	bool SaveShade(UMaterial* Material)
+	{
+		FIronveilMeshBuilder Mesh(1);
+		for (const FSpot& Spot : Spots)
+		{
+			int32 Corners[4];
+			for (int32 Corner = 0; Corner < 4; ++Corner)
+			{
+				const FVector2f At(Corner == 0 || Corner == 3 ? -1.f : 1.f, Corner < 2 ? -1.f : 1.f);
+				Corners[Corner] = Mesh.AddVertex(FVector3f(Spot.Middle + At * Spot.Half, 0.f), FVector3f::UpVector, FLinearColor::White, At);
+				Mesh.SetData(Corners[Corner], FVector2f(Spot.Darkest, Spot.Under));
+			}
+			Mesh.AddQuad(0, Corners[0], Corners[1], Corners[2], Corners[3], FVector3f::UpVector);
+		}
+		return IronveilMeshAssets::SaveStaticMesh(TEXT("/Game/Items/Models/SM_Drop_Shade"), { &Mesh }, { 1.f }, { Material }, EIronveilMeshCollision::None,
+			FIronveilMeshCollisionShapes(), -1, /*bFullPrecisionUVs*/ true, /*ShadowLODs*/ 0) != nullptr;
+	}
+
+	/** M_DropShade: as dark as the shade under a body's feet (M_ContactShade), and as soft. */
+	UMaterial* MakeShadeMaterial()
+	{
+		UMaterial* const Material = IronveilMapMaterials::New(TEXT("/Game/Items/Sheets"), TEXT("M_DropShade"));
+		if (!Material)
+		{
+			return nullptr;
+		}
+		Material->BlendMode = BLEND_Translucent;
+		Material->SetShadingModel(MSM_Unlit);
+		FIronveilMaterialGraph Graph(*Material);
+		Graph.Output(Graph.Color(FLinearColor(0.012f, 0.013f, 0.016f)), MP_EmissiveColor);
+		Graph.Output(Graph.Custom(TEXT(R"(
+float Near = saturate(1.0 - dot(At, At));
+return Near * sqrt(Near) * Spot.x * (Spot.y < 0.5 ? Main : Spot.y < 1.5 ? Nose : Belly);)"),
+			{ { TEXT("At"), Graph.TexCoord(0) }, { TEXT("Spot"), Graph.TexCoord(1) }, { TEXT("Main"), Graph.CustomData(TEXT("Main"), ShadeMain) },
+				{ TEXT("Nose"), Graph.CustomData(TEXT("Nose"), ShadeNose) }, { TEXT("Belly"), Graph.CustomData(TEXT("Belly"), ShadeBelly) } }, 1), MP_Opacity);
+		return IronveilMapMaterials::Finish(Material, Graph);
+	}
+
 	/** Channel 0: the card's corner, -1 to 1. 1: its puff, its picture. 2: Off. 3: Half. 4: Begins, Turn. */
 	bool SaveMesh(UMaterial* Material)
 	{
@@ -155,5 +215,6 @@ bool IronveilDropWakeModel::Build()
 		return false;
 	}
 	UMaterial* const Dust = MakeMaterial(Billows);
-	return Dust && SaveMesh(Dust);
+	UMaterial* const Shade = MakeShadeMaterial();
+	return Dust && Shade && SaveMesh(Dust) && SaveShade(Shade);
 }

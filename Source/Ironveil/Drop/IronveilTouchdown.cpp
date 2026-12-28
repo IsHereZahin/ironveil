@@ -85,13 +85,15 @@ namespace
 	/** Turned farther than this off the way it came down, it runs off with a step round, not in a roll (degrees); no later than so long after the feet (seconds). */
 	constexpr float StepsRoundFrom = 70.f;
 	constexpr float StepsRoundWithin = 0.12f;
-	/** The outer foot pushes from where it came down, on its ball, until it is left behind (seconds); its heel comes up by then (degrees). */
-	const FVector2f PushesUntil(0.1f, 0.2f);
-	constexpr float PushHeel = 55.f;
-	/** The inner foot comes down so far ahead on the new way, and so far to its own side; it is lifted so high (cm). */
+	/** The inner foot is down after this share of the turn, and stays there: later, the body has run farther than the outer leg is long. */
+	constexpr float OpensWithin = 0.7f;
+	/** So far ahead on the new way, and so far to its own side; on its way there it all but touches the ground (cm). */
 	constexpr float OpensAhead = 38.f;
 	constexpr float OpensAside = 9.f;
-	constexpr float OpensHigh = 15.f;
+	constexpr float OpensHigh = 4.f;
+	/** The outer foot pushes from where it came down, on its ball, until the inner one is down (shares of that time), so that one always stands; its heel comes up by then (degrees). */
+	const FVector2f PushesUntil(0.9f, 1.3f);
+	constexpr float PushHeel = 55.f;
 	/** Then both are the run's again (a second). */
 	constexpr float RoundLetGoRate = 12.f;
 	/** The eyes and the shoulders go before the hips: this share of what is left of the turn, no farther than so much (degrees). */
@@ -181,6 +183,11 @@ void FIronveilTouchdown::Stand(const FDoing& Doing, const FPlace& InPlace, const
 		RoundFor = 0.f;
 		RoundSeconds = Doing.TurnsIn;
 	}
+	if (RoundFor - DeltaSeconds < RoundSeconds * OpensWithin)
+	{
+		OpenedAt = Place;
+		OpenedOff = TurnLeft;
+	}
 	Rounds = Doing.TurnsIn > 0.f && !Doing.bFights ? Rounds : FMath::FInterpConstantTo(Rounds, 0.f, DeltaSeconds, RoundLetGoRate);
 	bRolls = bRolls && !Doing.bFights && !bStepsRound;
 	if (Doing.bMoves || Doing.bFights)
@@ -231,7 +238,7 @@ TOptional<FIronveilTouchdown::FStep> FIronveilTouchdown::GetStep() const
 {
 	if (bStepsRound && Rounds >= 1.f)
 	{
-		return FStep{ bOpensLeft, RoundSeconds - RoundFor };
+		return FStep{ bOpensLeft, RoundSeconds * OpensWithin - RoundFor };
 	}
 	// The foot in front is the first of the run.
 	return bRunsOn && bJustDown ? TOptional<FStep>(FStep{ !IsLeftBehind(), -Age - RunsUnderBody }) : TOptional<FStep>();
@@ -338,6 +345,7 @@ void FIronveilTouchdown::StepRound(FIronveilBodyTouch& Touch) const
 	{
 		return;
 	}
+	const float OpenFor = RoundFor / (RoundSeconds * OpensWithin);
 	for (const bool bLeft : { true, false })
 	{
 		const double Side = bLeft ? 1.0 : -1.0;
@@ -346,15 +354,16 @@ void FIronveilTouchdown::StepRound(FIronveilBodyTouch& Touch) const
 		FIronveilBodyTouch::FFoot& Foot = bLeft ? Touch.LeftFoot : Touch.RightFoot;
 		if (bLeft != bOpensLeft)
 		{
-			Foot.Share = Rounds * (1.f - FMath::SmoothStep(PushesUntil.X, PushesUntil.Y, RoundFor));
+			Foot.Share = Rounds * (1.f - FMath::SmoothStep(PushesUntil.X, PushesUntil.Y, OpenFor));
 			Foot.Ball = Stood;
-			Foot.Heel = PushHeel * FMath::SmoothStep(0.f, PushesUntil.Y, RoundFor);
+			Foot.Heel = PushHeel * FMath::SmoothStep(0.f, 1.f, OpenFor);
 			continue;
 		}
-		const float Opens = FMath::SmoothStep(0.f, RoundSeconds, RoundFor);
-		const float Way = FMath::DegreesToRadians(TurnLeft);
+		const float Opens = FMath::SmoothStep(0.f, 1.f, OpenFor);
+		const float Way = FMath::DegreesToRadians(OpenedOff);
+		const FVector OnNewWay(OpensAside * Side - OpensAhead * FMath::Sin(Way), OpensAhead * FMath::Cos(Way), 0.0);
 		Foot.Share = Rounds;
-		Foot.Ball = FMath::Lerp(Stood, FVector(OpensAside * Side - OpensAhead * FMath::Sin(Way), OpensAhead * FMath::Cos(Way), 0.0), static_cast<double>(Opens));
+		Foot.Ball = FMath::Lerp(Stood, MoveOver(OnNewWay, OpenedAt, Place), static_cast<double>(Opens));
 		Foot.Ball.Z += OpensHigh * 4.f * Opens * (1.f - Opens);
 		Foot.Heel = 0.f;
 	}

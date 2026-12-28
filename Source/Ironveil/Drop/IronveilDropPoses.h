@@ -25,12 +25,23 @@ namespace IronveilSitting
 	inline constexpr float BlendSeconds = 0.15f;
 	/** From here to a clip's end it sits, over and over. */
 	inline constexpr float LoopFrom = 2.6f + 16.f / 30.f;
-	/** The ways to sit, each made for both walls: both hands at the harness' straps, or on the thighs, bent forward with the hands together, one hand round the seat's frame. */
-	inline constexpr int32 AtTheStraps = 0;
+	/** The ways to sit, each made for both walls: one hand round the harness' strap, both on the thighs, bent forward with the hands together, one hand round the seat's frame. */
+	inline constexpr int32 AtTheStrap = 0;
 	inline constexpr int32 HandsOnThighs = 1;
 	inline constexpr int32 BentForward = 2;
 	inline constexpr int32 HoldingOn = 3;
 	inline constexpr int32 Ways = 4;
+
+	/**
+	 * A hand round a shoulder strap of the pack (Tools/BuildPack.py), where its webbing is bare under the pad: the wrist, and
+	 * the ways the elbow goes from the shoulder and the fingers and the thumb point; how far the fingers close. On the chest of
+	 * the body at rest, for the left hand: X out, Y ahead, Z up. The clips have it there, and FIronveilSeated puts it there.
+	 */
+	inline const FVector StrapWrist(16.8, 11.0, 123.8);
+	inline const FVector StrapElbow(5.0, -22.0, -40.0);
+	inline const FVector StrapFingers(-0.70, 0.62, 0.30);
+	inline const FVector StrapThumb(-0.05, -0.30, 0.95);
+	inline constexpr float StrapGrip = 0.85f;
 
 	/** Whose way it is: another than the neighbours' on both sides and the one across the hold. */
 	IRONVEIL_API int32 GetWay(int32 Seat);
@@ -50,7 +61,7 @@ struct FIronveilDropMotion
 	bool bRolls = false;
 	/** Anything of the body's own, so that no two flutter in step or leave alike. */
 	uint32 Seed = 0;
-	/** On the way aboard: the seat (INDEX_NONE until it is known), how far along the transport they are (IronveilBoardingSteps::GetAlong), and the seconds until they sit down; below 0 since then. */
+	/** On the way aboard: the seat (INDEX_NONE until it is known), how far along the transport they are (IronveilDeparture::GetAlong), and the seconds until they sit down; below 0 since then. */
 	int32 Seat = INDEX_NONE;
 	double Along = 0.0;
 	float SitsIn = 0.f;
@@ -70,7 +81,7 @@ struct FIronveilDropPoses
 	GENERATED_BODY()
 
 	void Update(UAnimInstance& Body, EIronveilDropStage Stage, const FIronveilDropMotion& Motion);
-	/** All of the moves, before the first is needed: nothing is read from the disk on the way aboard or down. */
+	/** All of the moves, before the first is needed. They are the opening's (FIronveilMatchAssets), and kept only until the last is over. */
 	void Load();
 
 private:
@@ -83,6 +94,8 @@ private:
 	/** Whether it has just begun. */
 	bool Show(UAnimInstance& Body, FName Name);
 	void Stop(UAnimInstance& Body, float BlendOut);
+	/** On the ground for good: the last one is let go, and all of them forgotten. */
+	void Finish(UAnimInstance& Body, float BlendOut);
 
 	UPROPERTY(Transient)
 	TMap<FName, TObjectPtr<UAnimMontage>> Moves;

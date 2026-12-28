@@ -50,6 +50,28 @@ namespace IronveilDropWakeDetail
 	/** How soon the still air stops what is blown (a share of its speed lost in a puff's life; M_DropDust has it alike). */
 	constexpr double Held = 2.5;
 
+	/**
+	 * In the bunker's space, half the room between its walls (cm; Tools/BunkerMeasures.py): between the hall's ribs, and between
+	 * the wing walls from the opening to their ends; beyond them there is nothing in the way.
+	 */
+	constexpr double HallHalf = 1705.0;
+	const FVector2D WingWalls(60.0, 1200.0);
+	constexpr double WingHalf = 1940.0;
+	/** So far a full-grown puff's cards reach to either side of its middle (cm; IronveilDropWakeModel.cpp), and how small it begins (M_DropWake). */
+	constexpr double PuffReach = 650.0;
+	constexpr double PuffBegins = 0.4;
+
+	/**
+	 * How far from the middle line a puff may lie so that it ends before the walls: its cards face the eye, and one that stands
+	 * in a wall ends on it in a straight upright line. Reading the depth behind each pixel would do as well, but costs a phone
+	 * the most of all. As a puff grows it backs off from the wall, the way dust rolls back from one.
+	 */
+	double RoomBeside(double Out, double Lived, double Size)
+	{
+		const double Half = FMath::GetMappedRangeValueClamped(WingWalls, FVector2D(HallHalf, WingHalf), Out) + FMath::Max(Out - WingWalls.Y, 0.0);
+		return Half - PuffReach * Size * FMath::Lerp(1.0, PuffBegins, FMath::Square(1.0 - Lived));
+	}
+
 	const FStir* StirAt(double Seconds)
 	{
 		return Algo::FindByPredicate(Stirs, [Seconds](const FStir& Stir) { return Stir.From <= Seconds && Seconds < Stir.Until; });
@@ -72,12 +94,16 @@ namespace IronveilDropWakeDetail
 		return FTransform(FRotator(0.0, Aircraft.Rotator().Yaw, 0.0), Aircraft.GetLocation());
 	}
 
-	/** A puff that left the ground at Born: its place on it Since seconds later. */
-	FVector PlaceOf(const FIronveilDropSite& Site, const FSource& Source, double Born, double Since, double Lasts)
+	/** A puff of this size that left the ground at Born: its place on it Since seconds later. */
+	FVector PlaceOf(const FIronveilDropSite& Site, const FSource& Source, double Born, double Since, double Lasts, double Size)
 	{
 		const FTransform Then = Level(Site.AircraftAt(Born).Place);
 		const double Gone = Lasts * (1.0 - FMath::Exp(-Held * Since / Lasts)) / Held;
-		FVector Spot = Then.TransformPositionNoScale(FVector(Source.From + Source.Blown * Gone, 0.0));
+		const FTransform Bunker = Site.Departure.Site.GetWorld();
+		FVector Spot = Bunker.InverseTransformPositionNoScale(Then.TransformPositionNoScale(FVector(Source.From + Source.Blown * Gone, 0.0)));
+		const double Room = RoomBeside(Spot.X, FMath::Clamp(Since / Lasts, 0.0, 1.0), Size);
+		Spot.Y = FMath::Clamp(Spot.Y, -Room, Room);
+		Spot = Bunker.TransformPositionNoScale(Spot);
 		Spot.Z = Site.GroundUnder(Spot, Then.GetUnitAxis(EAxis::X)).Height;
 		return Spot;
 	}
@@ -110,7 +136,7 @@ void IronveilDropWake::Show(UStaticMeshComponent& Wake, const FIronveilDropSite&
 		Puff[3] = 1.f;
 		if (const FStir* const Stir = StirAt(Born))
 		{
-			const FVector3f Where(Ground.InverseTransformPositionNoScale(PlaceOf(Site, Stir->Sources[Slot], Born, Seconds - Born, Lasts)));
+			const FVector3f Where(Ground.InverseTransformPositionNoScale(PlaceOf(Site, Stir->Sources[Slot], Born, Seconds - Born, Lasts, Now->Size)));
 			Puff[0] = Where.X;
 			Puff[1] = Where.Y;
 			Puff[2] = Where.Z;

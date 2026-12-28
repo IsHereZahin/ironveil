@@ -1,6 +1,8 @@
 #include "IronveilDropSoundsContent.h"
 
 #include "Drop/IronveilDepartureSteps.h"
+#include "Drop/IronveilOpeningSounds.h"
+#include "IronveilBunkerSoundsContent.h"
 #include "IronveilSoundCraft.h"
 
 #include "Sound/SoundAttenuation.h"
@@ -9,9 +11,11 @@ namespace
 {
 	using IronveilSoundCraft::FSynth;
 
-	/** How often a blade of the plane's two propellers goes by (Hz): a little out of step, so that their hum beats slowly. */
+	/** How often a blade of the plane's two outer propellers goes by (Hz): a little out of step, so that their hum beats slowly. */
 	constexpr float LeftBlades = 82.f;
 	constexpr float RightBlades = 83.25f;
+	/** The same of the two inner ones, nearly in step. */
+	constexpr float InnerBlades[] = { 82.4f, 82.9f };
 	/**
 	 * At full power the transport plays S_Drop_Plane so many times higher (EnginePitch of IronveilDropPlane.cpp). Its roar and
 	 * its hold are made at the pitch the engines have then: left at the propellers' own, they would be out of tune with them.
@@ -21,7 +25,7 @@ namespace
 	/** The transport is to be heard from 2.4 km on: its sounds are gone this far away (cm), well past that. */
 	constexpr float PlaneGoneAt = 320000.f;
 
-	/** The ramp comes down on the ground this long after it started: RampOpeningSeconds of IronveilDeparture.cpp. */
+	/** The ramp comes down on the ground this long after it started: RampWhineSeconds of IronveilDropPlane.cpp. */
 	constexpr float RampDownAt = 3.5f;
 
 	/** Weight coming down: a stub of a low note, gone before the ear can call it one. */
@@ -31,9 +35,8 @@ namespace
 	}
 
 	/**
-	 * One propeller at full power, for the ear on its side. It lies over S_Drop_Plane, which has the blades' own note and its
-	 * 2nd, 3rd, 4th and 6th overtone: these are the ones between and above, so that none is there twice and cancels itself. They
-	 * are also the ones a phone's small speaker can play.
+	 * One outer propeller at full power, for the ear on its side. It lies over S_Drop_Plane, which has these blades' own note and
+	 * its 2nd, 3rd, 4th and 6th overtone: these are the ones between and above, so that none is there twice and cancels itself.
 	 */
 	FSynth MakeRoar(float Blades, int32 Seed)
 	{
@@ -41,13 +44,13 @@ namespace
 		FSynth Roar(Seconds, Seed);
 		for (const float Overtone : { 5.f, 7.f, 8.f, 9.f, 10.f, 11.f, 12.f, 14.f, 16.f })
 		{
-			Roar.Hum(Blades * Overtone, 0.7f / Overtone);
+			Roar.Hum(Blades * Overtone, 0.6f / FMath::Pow(Overtone, 0.8f));
 		}
 		// The air they tear: every blade that goes by chops the rush, which is what tells a propeller from a jet.
 		const int32 Chops = FMath::RoundToInt(Blades * Seconds);
-		Roar.NoiseBed(60.f, 190.f, 6.f, 0.7f, Chops);
+		Roar.NoiseBed(60.f, 190.f, 5.f, 0.7f, Chops);
 		Roar.NoiseBed(180.f, 900.f, 1.7f, 0.85f, Chops);
-		Roar.NoiseBed(700.f, 2600.f, 1.1f, 0.7f, Chops);
+		Roar.NoiseBed(700.f, 2600.f, 1.4f, 0.7f, Chops);
 		Roar.NoiseBed(250.f, 1400.f, 0.5f, 0.35f, 3);
 		// The turbine and its gears, a thin whine behind it all.
 		for (const float Whine : { 30.f, 30.17f, 40.4f })
@@ -59,27 +62,191 @@ namespace
 		return Roar;
 	}
 
-	/** The main wheels take the runway, one side a breath before the other: two short yelps of rubber, each over its bump. */
-	FSynth MakeChirp()
+	/** The transport at idle plays S_Drop_Plane this much lower (EnginePitch of IronveilDropPlane.cpp), and an engine takes this long to get there (EngineSpinsUp). */
+	constexpr float IdlePitch = 0.75f;
+	constexpr float SpinsUp = 2.5f;
+	/** How high a turbine whines at idle (Hz), and how each of the four differs, from left to right. */
+	constexpr float TurbineAtIdle = 2160.f;
+	constexpr float EnginePitches[] = { 1.02f, 0.965f, 1.f, 1.045f };
+
+	/** What makes one engine's start another than its neighbour's: how high it turns, when it coughs (seconds) and how hard, when it catches. */
+	struct FStart
 	{
-		FSynth Chirp(0.7f, 53);
-		// The rubber's note (Hz) goes up as it grips and down as the wheel gets up to speed.
-		const FVector2f Squeal[] = { { 0.f, 1010.f }, { 0.03f, 1090.f }, { 0.13f, 900.f }, { 0.17f, 960.f }, { 0.2f, 1010.f }, { 0.33f, 790.f } };
-		for (const float Overtone : { 0.91f, 1.f, 1.05f, 1.94f, 2.07f, 2.22f, 3.05f })
+		float Pitch;
+		float Coughs[3];
+		float Hard;
+		float Catches;
+	};
+
+	/**
+	 * The transport's engines at any power, near and far, played lower at less of it (EnginePitch of IronveilDropPlane.cpp). The
+	 * outer propellers have the deep notes. A phone's speaker plays next to nothing of those, so what tells an aircraft there comes
+	 * from the inner ones: the buzz of their blades' overtones and the air they chop. The turbines whine on where S_Plane_Starts
+	 * leaves them.
+	 */
+	FSynth MakePlane()
+	{
+		constexpr float Seconds = 4.f;
+		FSynth Plane(Seconds, 41);
+		for (const float Beat : { LeftBlades, RightBlades })
 		{
-			Chirp.Glide(Squeal, Overtone, 0.36f / Overtone);
+			Plane.Hum(Beat, 0.42f);
+			Plane.Hum(Beat * 2.f, 0.32f);
+			Plane.Hum(Beat * 3.f, 0.24f);
+			Plane.Hum(Beat * 4.f, 0.15f);
+			Plane.Hum(Beat * 6.f, 0.09f);
 		}
-		Chirp.NoiseBed(600.f, 3000.f, 1.7f);
-		const FVector2f Loudness[] = { { 0.f, 0.f }, { 0.014f, 1.f }, { 0.05f, 0.75f }, { 0.13f, 0.05f }, { 0.168f, 0.02f }, { 0.184f, 0.85f }, { 0.23f, 0.6f }, { 0.35f, 0.f } };
-		Chirp.Shape(Loudness);
-		for (const float At : { 0.004f, 0.172f })
+		for (const float Beat : InnerBlades)
 		{
-			Chirp.NoiseBurst(At, 0.006f, 0.04f, 60.f, 320.f, 2.6f);
-			Chirp.NoiseBurst(At + 0.02f, 0.03f, 0.09f, 500.f, 2400.f, 0.35f);
+			for (int32 Overtone = 4; Overtone <= 24; ++Overtone)
+			{
+				Plane.Hum(Beat * Overtone, 0.56f / FMath::Pow(static_cast<float>(Overtone), 0.9f));
+			}
+			const int32 Chops = FMath::RoundToInt(Beat * Seconds);
+			Plane.NoiseBed(350.f, 1500.f, 0.55f, 0.75f, Chops);
+			Plane.NoiseBed(1200.f, 4200.f, 0.3f, 0.6f, Chops);
 		}
-		Chirp.Saturate(1.f);
-		Chirp.Dull(4200.f);
-		return Chirp;
+		Plane.NoiseBed(60.f, 420.f, 0.9f, 0.12f, 5);
+		for (const float Engine : EnginePitches)
+		{
+			Plane.Hum(TurbineAtIdle / IdlePitch * Engine, 0.05f);
+			Plane.Hum(TurbineAtIdle / IdlePitch * Engine * 0.5f, 0.03f);
+		}
+		Plane.Dull(5200.f);
+		Plane.Saturate(1.1f);
+		return Plane;
+	}
+
+	/**
+	 * One engine from its starter to idle: the starter's whine climbs, fuel lights with a cough or two, it catches with a dull
+	 * thump, and the blades gather speed until S_Drop_Plane goes on with them.
+	 */
+	FSynth MakeStart(const FStart& Start, int32 Seed)
+	{
+		constexpr float Seconds = 3.6f;
+		FSynth Whine(Seconds, Seed);
+		const FVector2f Turbine[] = { { 0.f, 90.f }, { 0.12f, 260.f }, { 0.5f, 760.f }, { Start.Catches, 1290.f }, { Start.Catches + 0.3f, 1620.f }, { 2.2f, 2050.f }, { 3.f, 2160.f } };
+		for (const FVector2f& Note : { FVector2f(0.25f, 0.3f), FVector2f(0.5f, 0.16f), FVector2f(1.f, 0.4f), FVector2f(1.012f, 0.24f), FVector2f(1.53f, 0.13f), FVector2f(2.02f, 0.1f) })
+		{
+			Whine.Glide(Turbine, Note.X * Start.Pitch, Note.Y);
+		}
+		Whine.NoiseBed(600.f, 2600.f, 0.45f);
+		const FVector2f WhineLoud[] = { { 0.f, 0.f }, { 0.1f, 0.2f }, { 0.5f, 0.42f }, { Start.Catches, 0.46f }, { Start.Catches + 0.25f, 0.24f }, { 2.f, 0.13f }, { 2.9f, 0.f } };
+		Whine.Shape(WhineLoud);
+
+		// The blades, as fast as they are seen turning (EngineSpeed of IronveilDropPlane.cpp).
+		FSynth Blades(Seconds, Seed + 1);
+		TArray<FVector2f> Turning;
+		for (float At = 0.f; At <= Seconds; At += 0.125f)
+		{
+			Turning.Add(FVector2f(At, LeftBlades * IdlePitch * Start.Pitch * FMath::Square(FMath::Min(At / SpinsUp, 1.f))));
+		}
+		for (int32 Overtone = 1; Overtone <= 14; ++Overtone)
+		{
+			Blades.Glide(Turning, static_cast<float>(Overtone), 0.42f / FMath::Pow(static_cast<float>(Overtone), 0.45f));
+		}
+		Blades.NoiseBed(70.f, 420.f, 1.1f);
+		Blades.NoiseBed(300.f, 1500.f, 0.35f);
+		const FVector2f BladesLoud[] = { { Start.Catches + 0.05f, 0.f }, { Start.Catches + 0.35f, 0.3f }, { 1.8f, 0.42f }, { 2.1f, 0.38f }, { SpinsUp, 0.24f }, { 3.5f, 0.f } };
+		Blades.Shape(BladesLoud);
+
+		FSynth Whole(Seconds, Seed + 2);
+		// The starter takes hold.
+		Whole.NoiseBurst(0.02f, 0.002f, 0.02f, 200.f, 1600.f, 0.9f);
+		Whole.Mix(Whine);
+		Whole.Mix(Blades);
+		for (const float Cough : Start.Coughs)
+		{
+			if (Cough > 0.f)
+			{
+				Thump(Whole, Cough, 82.f * Start.Pitch, 0.9f * Start.Hard);
+				Whole.NoiseBurst(Cough, 0.006f, 0.04f, 70.f, 520.f, 4.4f * Start.Hard);
+				Whole.NoiseBurst(Cough + 0.004f, 0.004f, 0.022f, 400.f, 1900.f, 1.9f * Start.Hard);
+			}
+		}
+		// Lit: all of the burner at once.
+		Whole.NoiseBurst(Start.Catches, 0.03f, 0.16f, 50.f, 380.f, 5.f);
+		Whole.NoiseBurst(Start.Catches, 0.02f, 0.09f, 300.f, 1300.f, 2.f);
+		return Whole;
+	}
+
+	/** All of them as they start in the hall, by the clock, in one sound: so they cost one voice, and the hall's answer is in it. */
+	FSynth MakeStarts()
+	{
+		// From left to right, as IronveilDropClock::EngineStarts has them.
+		const FStart Starts[] = { { EnginePitches[0], { 0.81f, 1.f, 0.f }, 0.8f, 1.17f }, { EnginePitches[1], { 0.72f, 0.f, 0.f }, 1.05f, 1.02f }, { EnginePitches[2], { 0.7f, 0.86f, 1.07f }, 1.f, 1.24f }, { EnginePitches[3], { 0.79f, 0.9f, 0.f }, 1.15f, 1.12f } };
+		FSynth All(static_cast<float>(IronveilOpeningSounds::EngineStarts.Lasts), 53);
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Starts); ++Index)
+		{
+			All.Mix(MakeStart(Starts[Index], 80 + 3 * Index), static_cast<float>(IronveilDropClock::EngineStarts[Index] - IronveilOpeningSounds::EngineStarts.From));
+		}
+		All.Thin(45.f);
+		All.Saturate(0.5f);
+		All.Dull(4000.f);
+		All.Room(2.1f, 0.13f, 1200.f);
+		const FVector2f DiesAway[] = { { 5.9f, 1.f }, { 6.58f, 0.f } };
+		All.Shape(DiesAway);
+		return All;
+	}
+
+	/** A heavy tyre goes over one of the gate's rails: the tyre gives, the rail answers dully in its bed of concrete. */
+	FSynth MakeRail()
+	{
+		FSynth Rail(0.42f, 57);
+		Thump(Rail, 0.f, 74.f, 0.9f);
+		Rail.NoiseBurst(0.f, 0.006f, 0.035f, 60.f, 420.f, 2.6f);
+		Rail.NoiseBurst(0.002f, 0.003f, 0.014f, 400.f, 1700.f, 0.8f);
+		for (const FVector2f& Note : { FVector2f(247.f, 0.2f), FVector2f(418.f, 0.2f), FVector2f(706.f, 0.13f), FVector2f(1122.f, 0.06f) })
+		{
+			Rail.Tone(0.004f, Note.X, Note.X * 0.995f, 0.02f, 0.055f, Note.Y);
+		}
+		Rail.Saturate(0.6f);
+		Rail.Dull(3200.f);
+		return Rail;
+	}
+
+	/** The same tyre over the joint between two slabs: a soft double pat, no more. */
+	FSynth MakeJoint()
+	{
+		FSynth Joint(0.24f, 58);
+		for (const FVector2f& Edge : { FVector2f(0.f, 0.7f), FVector2f(0.019f, 1.f) })
+		{
+			Thump(Joint, Edge.X, 88.f, 0.6f * Edge.Y);
+			Joint.NoiseBurst(Edge.X, 0.005f, 0.018f, 90.f, 700.f, 2.f * Edge.Y);
+			Joint.NoiseBurst(Edge.X, 0.004f, 0.01f, 500.f, 1800.f, 0.35f * Edge.Y);
+		}
+		Joint.Dull(2600.f);
+		return Joint;
+	}
+
+	/** The brakes from BrakesSeconds (IronveilDropPlane.cpp) before it stands: discs that rub, moan low as it gets slow, and let go with a breath of air. */
+	FSynth MakeBrakes()
+	{
+		constexpr float StandsThen = 3.f;
+		constexpr float Seconds = 4.1f;
+		FRandomStream Random(60);
+		// They only moan once it is slow, lower and lower, and never hold a note: discs grip and slip.
+		TArray<FVector2f> Moan;
+		for (float At = 1.f; At <= StandsThen; At += 0.06f)
+		{
+			Moan.Add(FVector2f(At, (300.f + 100.f * FMath::Square((StandsThen - At) / 2.f)) * Random.FRandRange(0.96f, 1.04f)));
+		}
+		FSynth Brakes(Seconds, 59);
+		for (const FVector2f& Note : { FVector2f(0.5f, 0.24f), FVector2f(1.f, 0.4f), FVector2f(1.017f, 0.3f), FVector2f(1.98f, 0.2f), FVector2f(2.03f, 0.14f), FVector2f(3.02f, 0.1f) })
+		{
+			Brakes.Glide(Moan, Note.X, 0.7f * Note.Y);
+		}
+		const FVector2f Moans[] = { { 1.2f, 0.f }, { 1.8f, 0.5f }, { 2.f, 0.35f }, { 2.4f, 0.9f }, { 2.75f, 1.f } };
+		Brakes.Shape(Moans);
+		Brakes.NoiseBed(350.f, 1800.f, 1.9f, 0.4f, 31);
+		const FVector2f Rub[] = { { 0.f, 0.f }, { 0.5f, 0.16f }, { 1.3f, 0.3f }, { 1.8f, 0.42f }, { 2.f, 0.36f }, { 2.4f, 0.66f }, { 2.75f, 0.8f }, { StandsThen - 0.03f, 0.5f }, { StandsThen + 0.04f, 0.f } };
+		Brakes.Shape(Rub);
+		// It stands: tons settle back on their legs, and the valve lets the pressure go.
+		Thump(Brakes, StandsThen, 66.f, 0.6f);
+		Brakes.NoiseBurst(StandsThen, 0.01f, 0.05f, 60.f, 400.f, 1.4f);
+		Brakes.NoiseBurst(StandsThen + 0.3f, 0.02f, 0.17f, 900.f, 3600.f, 0.75f);
+		Brakes.Dull(2200.f);
+		return Brakes;
 	}
 
 	/** One line of the pump's whine: how many times higher than its shaft turns, and how loud. */
@@ -134,16 +301,16 @@ namespace
 		return Ramp;
 	}
 
-	/** One side of the hold with the ramp shut: the propeller through the wall, a panel buzzing with it, air, and what rattles. */
+	/** One side of the hold with the ramp shut: the propeller through the wall, its buzz too, a panel that shakes with it, air, and what rattles. */
 	FSynth MakeCabin(float Blades, int32 Seed)
 	{
 		constexpr float Seconds = 6.f;
 		FSynth Cabin(Seconds, Seed);
-		for (int32 Overtone = 1; Overtone <= 5; ++Overtone)
+		for (int32 Overtone = 1; Overtone <= 14; ++Overtone)
 		{
 			Cabin.Hum(Blades * Overtone, 0.2f / FMath::Sqrt(static_cast<float>(Overtone)));
 		}
-		Cabin.NoiseBed(700.f, 1900.f, 0.5f, 0.95f, FMath::RoundToInt(Blades * Seconds));
+		Cabin.NoiseBed(700.f, 2400.f, 0.9f, 0.95f, FMath::RoundToInt(Blades * Seconds));
 		Cabin.NoiseBed(90.f, 420.f, 1.2f, 0.2f, 4);
 		Cabin.NoiseBed(350.f, 1500.f, 0.9f, 0.25f, 7);
 		// Four times a loop a jolt goes through the floor, and what is lashed down there chatters for a moment.
@@ -161,7 +328,7 @@ namespace
 			}
 		}
 		Cabin.Saturate(1.f);
-		Cabin.Dull(2600.f);
+		Cabin.Dull(3400.f);
 		return Cabin;
 	}
 
@@ -272,7 +439,7 @@ namespace
 		return Fade;
 	}
 
-	/** What the transport has beside S_Drop_Plane, for IronveilDropPlane: its engines at full power, its tyres, its ramp and its hold. */
+	/** What the transport has beside S_Drop_Plane, for IronveilDropPlane: its engines at full power and as they start, its wheels and brakes, its ramp and its hold. */
 	bool SaveTransportSounds(const FString& Root)
 	{
 		// Wide: a propeller in each ear on board, and as far apart as the wings are long for those who see it go by.
@@ -286,14 +453,15 @@ namespace
 		CabinFade.bSpatialize = false;
 
 		USoundAttenuation* const Roaring = IronveilSoundCraft::MakeAttenuation(Root / TEXT("SA_Plane_Roar"), RoarFade);
-		USoundAttenuation* const Chirping = IronveilSoundCraft::MakeAttenuation(Root / TEXT("SA_Plane_Chirp"), 6000.f, 120000.f, /*bMuffle*/ true);
+		// For those who stand before it, all over the apron.
+		USoundAttenuation* const Rolling = IronveilSoundCraft::MakeAttenuation(Root / TEXT("SA_Plane_Wheels"), 4000.f, 14000.f, /*bMuffle*/ false);
 		USoundAttenuation* const Whining = IronveilSoundCraft::MakeAttenuation(Root / TEXT("SA_Plane_Ramp"), 2000.f, 16000.f, /*bMuffle*/ true);
 		USoundAttenuation* const Inside = IronveilSoundCraft::MakeAttenuation(Root / TEXT("SA_Plane_Cabin"), CabinFade);
 		USoundConcurrency* const RoarVoices = IronveilSoundCraft::MakeConcurrency(Root / TEXT("SC_Plane_Roar"), 2, 0.2f);
-		USoundConcurrency* const ChirpVoices = IronveilSoundCraft::MakeConcurrency(Root / TEXT("SC_Plane_Chirp"), 2, 0.05f);
+		USoundConcurrency* const WheelVoices = IronveilSoundCraft::MakeConcurrency(Root / TEXT("SC_Plane_Wheels"), 3, 0.05f);
 		USoundConcurrency* const RampVoices = IronveilSoundCraft::MakeConcurrency(Root / TEXT("SC_Plane_Ramp"), 2, 0.2f);
 		USoundConcurrency* const CabinVoices = IronveilSoundCraft::MakeConcurrency(Root / TEXT("SC_Plane_Cabin"), 1, 0.2f);
-		if (!Roaring || !Chirping || !Whining || !Inside || !RoarVoices || !ChirpVoices || !RampVoices || !CabinVoices)
+		if (!Roaring || !Rolling || !Whining || !Inside || !RoarVoices || !WheelVoices || !RampVoices || !CabinVoices)
 		{
 			return false;
 		}
@@ -301,8 +469,14 @@ namespace
 		FSynth Roar = MakeRoar(LeftBlades * FullPowerPitch, 51);
 		Roar.PairWith(MakeRoar(RightBlades * FullPowerPitch, 52));
 		bool bOk = IronveilSoundCraft::SaveSound(Root / TEXT("S_Plane_Roar"), Roar, Roaring, RoarVoices, /*bLooping*/ true);
-		FSynth Chirp = MakeChirp();
-		bOk &= IronveilSoundCraft::SaveSound(Root / TEXT("S_Plane_Chirp"), Chirp, Chirping, ChirpVoices);
+		FSynth Starts = MakeStarts();
+		bOk &= IronveilSoundCraft::SaveSound(Root / IronveilOpeningSounds::EngineStarts.Name, Starts, Roaring, nullptr);
+		FSynth Rail = MakeRail();
+		bOk &= IronveilSoundCraft::SaveSound(Root / TEXT("S_Plane_Rail"), Rail, Rolling, WheelVoices);
+		FSynth Joint = MakeJoint();
+		bOk &= IronveilSoundCraft::SaveSound(Root / TEXT("S_Plane_Joint"), Joint, Rolling, WheelVoices);
+		FSynth Brakes = MakeBrakes();
+		bOk &= IronveilSoundCraft::SaveSound(Root / TEXT("S_Plane_Brakes"), Brakes, Rolling, WheelVoices);
 		FSynth Ramp = MakeRamp();
 		bOk &= IronveilSoundCraft::SaveSound(Root / TEXT("S_Plane_Ramp"), Ramp, Whining, RampVoices);
 		FSynth Cabin = MakeCabin(LeftBlades * FullPowerPitch, 55);
@@ -310,7 +484,7 @@ namespace
 		return IronveilSoundCraft::SaveSound(Root / TEXT("S_Plane_Cabin"), Cabin, Inside, CabinVoices, true) && bOk;
 	}
 
-	/** The boots of those who wait on the airfield and board: as many takes of each floor as FIronveilDepartureSteps plays. */
+	/** The boots of those who wait before the bunker and board: as many takes of each floor as FIronveilDepartureSteps plays. */
 	bool SaveBoardingSteps(const FString& Root)
 	{
 		// Quick to fade, so that the nearest stand out of a crowd, faint at 30 m, and cut off where nobody could tell one from another.
@@ -356,19 +530,7 @@ bool IronveilDropSoundsContent::Build()
 		return false;
 	}
 
-	// Two five-bladed propellers over the rush of their exhausts.
-	FSynth Plane(4.f, 41);
-	for (const float Beat : { LeftBlades, RightBlades })
-	{
-		Plane.Hum(Beat, 0.5f);
-		Plane.Hum(Beat * 2.f, 0.34f);
-		Plane.Hum(Beat * 3.f, 0.2f);
-		Plane.Hum(Beat * 4.f, 0.11f);
-		Plane.Hum(Beat * 6.f, 0.05f);
-	}
-	Plane.NoiseBed(60.f, 420.f, 0.9f, 0.12f, 5);
-	Plane.NoiseBed(500.f, 2600.f, 0.16f);
-	Plane.Saturate(1.1f);
+	FSynth Plane = MakePlane();
 	bool bOk = SaveSound(Root / TEXT("S_Drop_Plane"), Plane, Engines, nullptr, /*bLooping*/ true);
 
 	// Air past the ears: a low roar with a hiss over it, in gusts that never fall on the same beat.
@@ -411,5 +573,6 @@ bool IronveilDropSoundsContent::Build()
 	bOk &= SaveSound(Root / TEXT("S_Drop_Land"), Land, Feet, nullptr);
 
 	bOk &= SaveTransportSounds(Root);
+	bOk &= IronveilBunkerSoundsContent::Build();
 	return SaveBoardingSteps(Root) && bOk;
 }

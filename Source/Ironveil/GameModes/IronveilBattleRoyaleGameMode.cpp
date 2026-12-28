@@ -5,8 +5,8 @@
 #include "Characters/IronveilCharacterMovementComponent.h"
 #include "Core/IronveilLog.h"
 #include "Definitions/IronveilStarterDefinitions.h"
+#include "Drop/IronveilBoardingPlan.h"
 #include "Drop/IronveilDeparture.h"
-#include "Drop/IronveilDepartureScene.h"
 #include "Drop/IronveilFlight.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -14,6 +14,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "Weapons/EquipmentComponent.h"
+#include "World/IronveilAircraftBunker.h"
 #include "World/IronveilMapInfo.h"
 
 namespace
@@ -21,7 +22,7 @@ namespace
 	constexpr float EveryoneDownInterval = 0.5f;
 	constexpr float DepartureInterval = 0.05f;
 	/** On the way aboard or already seated: for whoever comes after the others have set off. */
-	constexpr float InTheSeatAlready = -1.f;
+	constexpr int16 InTheSeatAlready = -1;
 	/** One magazine in the pistol, and nothing to refill it with. */
 	constexpr int32 StartingPistolRounds = 12;
 	/** Bots do not look for ammunition: theirs lasts the match. */
@@ -39,7 +40,7 @@ AIronveilBattleRoyaleGameMode::AIronveilBattleRoyaleGameMode()
 void AIronveilBattleRoyaleGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
-	bAirfield = UGameplayStatics::GetIntOption(Options, TEXT("Airfield"), 0) != 0 && AIronveilDepartureScene::Exists();
+	bFromBunker = UGameplayStatics::GetIntOption(Options, TEXT("Bunker"), 1) != 0;
 }
 
 bool AIronveilBattleRoyaleGameMode::CanDamage(const FDamageSpec& Spec, const AActor* Target) const
@@ -57,18 +58,21 @@ bool AIronveilBattleRoyaleGameMode::IsLateJoin() const
 void AIronveilBattleRoyaleGameMode::HandleMatchIsWaitingToStart()
 {
 	Super::HandleMatchIsWaitingToStart();
-	if (AIronveilGameState* State = GetGameState<AIronveilGameState>(); State && bAirfield)
+	const AIronveilAircraftBunker* const Bunker = bFromBunker ? AIronveilAircraftBunker::Choose(*GetWorld()) : nullptr;
+	bFromBunker = Bunker != nullptr;
+	if (AIronveilGameState* State = GetGameState<AIronveilGameState>(); State && Bunker)
 	{
 		FIronveilDeparture Departure;
 		Departure.bPlanned = true;
+		Departure.Site = Bunker->GetSite();
 		State->SetDeparture(Departure);
 	}
 }
 
 void AIronveilBattleRoyaleGameMode::HandleMatchHasStarted()
 {
-	// Before anyone is spawned: they start on the airfield, or aboard the flight.
-	if (bAirfield)
+	// Before anyone is spawned: they start before the bunker, or aboard the flight.
+	if (bFromBunker)
 	{
 		SetDepartureClock(0.0);
 		GetWorldTimerManager().SetTimer(DepartureTimer, this, &ThisClass::StepDeparture, DepartureInterval, /*bLoop*/ true);
@@ -84,11 +88,10 @@ void AIronveilBattleRoyaleGameMode::SetDepartureClock(double Seconds)
 {
 	if (AIronveilGameState* State = GetGameState<AIronveilGameState>())
 	{
-		FIronveilDeparture Departure;
-		Departure.bPlanned = true;
+		FIronveilDeparture Departure = State->GetDeparture();
 		Departure.StartTime = State->GetServerWorldTimeSeconds() - Seconds;
 		State->SetDeparture(Departure);
-		PlanFlight(Departure.StartTime + IronveilDeparture::Ends);
+		PlanFlight(Departure.StartTime + IronveilDropClock::Ends);
 	}
 }
 
@@ -105,7 +108,7 @@ void AIronveilBattleRoyaleGameMode::StepDeparture()
 {
 	const AIronveilGameState* State = GetGameState<AIronveilGameState>();
 	const double Seconds = State ? State->GetDepartureSeconds() : 0.0;
-	if (!State || Seconds < IronveilDeparture::BoardingFrom)
+	if (!State || Seconds < IronveilDropClock::BoardingFrom)
 	{
 		return;
 	}
@@ -120,22 +123,9 @@ void AIronveilBattleRoyaleGameMode::StepDeparture()
 	if (!bSentAboard)
 	{
 		bSentAboard = true;
-		TArray<FIronveilBoarder> Ways;
-		for (const AIronveilCharacter* Player : Players)
-		{
-			FIronveilBoarder& Way = Ways.AddDefaulted_GetRef();
-			Way.From = Player->GetActorLocation() - FVector(0.f, 0.f, Player->GetSimpleCollisionHalfHeight());
-			Way.FromYaw = Player->GetBodyFacing().GetYaw();
-			Way.Speed = Player->GetVelocity();
-		}
-		IronveilDeparture::PlanBoarding(Ways);
-		for (int32 Index = 0; Index < Players.Num(); ++Index)
-		{
-			Players[Index]->GoAboard(Ways[Index]);
-		}
-		UE_LOG(LogIronveil, Log, TEXT("Departure: %d sent aboard."), Players.Num());
+		SendAboard(Players);
 	}
-	if (Seconds >= IronveilDeparture::Ends)
+	if (Seconds >= IronveilDropClock::Ends)
 	{
 		GetWorldTimerManager().ClearTimer(DepartureTimer);
 		for (AIronveilCharacter* Player : Players)
@@ -146,12 +136,34 @@ void AIronveilBattleRoyaleGameMode::StepDeparture()
 	}
 }
 
-void AIronveilBattleRoyaleGameMode::PutOnAirfield(AController& Participant, AIronveilCharacter& Character)
+void AIronveilBattleRoyaleGameMode::SendAboard(TConstArrayView<AIronveilCharacter*> Players)
+{
+	TArray<FIronveilBoarder> Ways;
+	for (const AIronveilCharacter* Player : Players)
+	{
+		FIronveilBoarder& Way = Ways.AddDefaulted_GetRef();
+		Way.From = Player->GetActorLocation() - FVector(0.f, 0.f, Player->GetSimpleCollisionHalfHeight());
+		Way.FromYaw = Player->GetBodyFacing().GetYaw();
+		Way.Speed = Player->GetVelocity();
+	}
+	AIronveilGameState& State = *GetGameState<AIronveilGameState>();
+	FIronveilDeparture Departure = State.GetDeparture();
+	IronveilBoardingPlan::Make(Departure, Ways);
+	// First how long the ramp waits for them: their ways are worked out with it.
+	State.SetDeparture(Departure);
+	for (int32 Index = 0; Index < Players.Num(); ++Index)
+	{
+		Players[Index]->GoAboard(Ways[Index]);
+	}
+	UE_LOG(LogIronveil, Log, TEXT("Departure: %d sent aboard, the ramp rises at %.1f s."), Players.Num(), Departure.RampCloses);
+}
+
+void AIronveilBattleRoyaleGameMode::PutBeforeGate(AController& Participant, AIronveilCharacter& Character)
 {
 	const AIronveilGameState& State = *GetGameState<AIronveilGameState>();
 	const int32 Index = WaitingCount++;
 	Character.GetEquipment()->HolsterActiveWeapon();
-	const FTransform Place = IronveilDeparture::WaitingPlace(Index, FMath::Max(State.CountHumanPlayers() + State.GetPlannedBotCount(), WaitingCount));
+	const FTransform Place = IronveilDeparture::WaitingPlace(State.GetDeparture().Site, Index, FMath::Max(State.CountHumanPlayers() + State.GetPlannedBotCount(), WaitingCount));
 	const FRotator Facing = Place.Rotator();
 	Character.TeleportTo(Place.GetLocation() + FVector(0.f, 0.f, Character.GetSimpleCollisionHalfHeight() + 2.f), Facing, /*bIsATest*/ false, /*bNoCheck*/ true);
 	Participant.SetControlRotation(Facing);
@@ -196,7 +208,7 @@ void AIronveilBattleRoyaleGameMode::PlanFlight(double StartTime)
 	FBox2D Land(FVector2D(-UnknownLandHalfSize), FVector2D(UnknownLandHalfSize));
 	if (const AIronveilMapInfo* Info = AIronveilMapInfo::Find(GetWorld()))
 	{
-		Land = FBox2D(Info->WorldMin, Info->WorldMin + FVector2D(Info->WorldSize));
+		Land = Info->GetPlayBox();
 	}
 	// The spawn points stand on the ground all over the map, so the lowest of them is near enough its lowest ground.
 	BotLandingSpots.Reset();
@@ -225,7 +237,7 @@ void AIronveilBattleRoyaleGameMode::RestartPlayer(AController* NewPlayer)
 	AIronveilCharacter* Character = NewPlayer ? NewPlayer->GetPawn<AIronveilCharacter>() : nullptr;
 	if (State && Character && State->GetDeparture().IsSet() && State->IsBeforeFlight())
 	{
-		PutOnAirfield(*NewPlayer, *Character);
+		PutBeforeGate(*NewPlayer, *Character);
 		return;
 	}
 	// Someone who joins after the plane has gone starts on the ground, as in the other modes.
@@ -253,7 +265,9 @@ void AIronveilBattleRoyaleGameMode::FlyAgain()
 		return;
 	}
 	GetWorldTimerManager().ClearTimer(DepartureTimer);
-	State->SetDeparture(FIronveilDeparture());
+	FIronveilDeparture CalledOff;
+	CalledOff.Site = State->GetDeparture().Site;
+	State->SetDeparture(CalledOff);
 	PlanFlight(State->GetServerWorldTimeSeconds());
 	for (TActorIterator<AIronveilCharacter> It(GetWorld()); It; ++It)
 	{

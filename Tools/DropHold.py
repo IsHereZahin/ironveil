@@ -4,8 +4,9 @@ Its ring frames stand between the seats, so a bay from frame to frame is as long
 once and finely (DropHoldPaint.py), and every part wears the piece of that small sheet it is made of, again and again.
 What light falls where is not painted but worked out for every corner and kept in its colour: red the lamps, green the day
 through the open ramp, blue the day through the windows, each at half its strength. The hold's own material (M_DropHold,
-IronveilDropAircraft.cpp) adds them up as the ramp opens and shuts; no light of the engine reaches in here. A window's pane
-lies past the sheet's square: it shows the sky and the land by the way the eye looks through it.
+IronveilDropAircraft.cpp) adds them up as the ramp opens and shuts; no light of the engine reaches in here. A pane lies
+past the sheet's square: the round windows' a little way, the flight deck's farther. Through these the eye sees the sky,
+hills, trees and grass that go by outside.
 
 Levels: hold(0) for whoever is in it or stands at its ramp, 1 from about 15 m, 2 for the flight over the land.
 """
@@ -33,6 +34,10 @@ STRIPS = (
     ((0, 3, 'low', 0, 148), (3, 5, 'quilt', 0, 58), (5, 7, 'high', 0, 48.8), (7, 10, 'quilt', 0, 58)))
 #: How many centimetres of a window its pane's picture spans: the glass fills it, the seal lies outside (DropLook.py, IronveilDropAircraft.cpp).
 PANE = 38.8
+#: Where the middle of a round window's pane lies beside the sheet's square. The windscreen's lie from 4 to 5: so M_DropHold tells them apart.
+WINDOW_PANE = (2.5, 0.5)
+#: How many sides a round window has, by level: with twelve it showed its corners from the seat across.
+WINDOW_SIDES = (24, 12)
 #: The lamps' channel along the ceiling's middle: half its breadth, its underside. Every third bay has a lamp, from the first window on.
 CHANNEL, CHANNEL_LOW = 13.0, 113.0
 LAMPS = (516.0, 342.0, 168.0, -6.0, -180.0, -352.5)
@@ -222,18 +227,18 @@ def windows(m):
 
         def flat(p):
             return SEAT_PITCH / 2 - (p[0] - x), 28.0 + (p[2] - WINDOW_HIGH)
-        turn = np.arange(13) * 2 * np.pi / 12
+        sides = WINDOW_SIDES[m.detail]
+        turn = np.arange(sides + 1) * 2 * np.pi / sides
         ring_ = np.array([[spot(t, 26.0, 0.3), spot(t, 20.3, 2.8)] for t in turn])
         middle = np.array([x, 100.0, WINDOW_HIGH])
         if m.detail == 0:
             m.panel(ring_, [[flat(p) for p in row] for row in ring_], m.pane, middle - (ring_[:-1, :-1] + ring_[1:, 1:]) / 2, crease=60.0)
         # The pane goes on under its ring: whoever looks past the ring's edge sees the dark seal, not the wall.
-        sides = 12 if m.detail == 0 else 8
         rim = np.array([spot(2 * np.pi * k / sides, 22.5, 1.0) for k in range(sides)])
         fan = np.array([[rim[0], rim[k], rim[k + 1]] for k in range(1, sides - 1)])
         m._put(fan, np.zeros(fan.shape[:2] + (2,)), m.plain, 60.0, m._group(), (0, -1, 0))
         part = m.parts[-1]
-        part.baked, part.pane = False, np.stack([2.5 + (part.points[..., 0] - x) / PANE, 0.5 - (part.points[..., 2] - WINDOW_HIGH) / PANE], -1)
+        part.baked, part.pane = False, np.stack([WINDOW_PANE[0] + (part.points[..., 0] - x) / PANE, WINDOW_PANE[1] - (part.points[..., 2] - WINDOW_HIGH) / PANE], -1)
 
 
 def channel(m):
@@ -394,10 +399,11 @@ def by_the_ramp(m):
 def bulkhead(m):
     """The right half of the wall the doorway is in, quilted between its uprights."""
     x, edge = FRONT, DOOR_HALF + 7.0
-    for y0, y1 in ((edge, 97.0), (97.0, 150.0)):
+    for y0, y1 in ((edge, 97.0), (97.0, 154.0)):
         for z0, z1 in ((-120, -62), (-62, -4), (-4, 54), (54, 112)) if m.detail < 2 else ((-120, 112),):
-            # Its lowest corner would stand out of the body, which is rounder there than the wall is.
-            m.quad((x, y0, z0), (0, (147.0 if z0 == -120 and y0 > edge else y1) - y0, 0), (0, 0, z1 - z0), m.quilt, (-1, 0, 0))
+            # On to behind the lining, or the day shows between the two; its lowest corner would stand out of the body, which is rounder there.
+            wide = y1 if y0 == edge else {-120: 147.0, 54: 151.0}.get(z0, 154.0)
+            m.quad((x, y0, z0), (0, wide - y0, 0), (0, 0, z1 - z0), m.quilt, (-1, 0, 0))
     m.quad((x, 0, FLOOR), (0, 125, 0), (0, 0, 22), m.low, (-1, 0, 0), (0, 0), (58, 23.4))
     m.quad((x, 0, -120), (0, edge, 0), (0, 0, DOOR_FOOT + 120), m.plain, (-1, 0, 0))
     m.quad((x, edge, 112), (0, 80, 0), (0, 0, 14), m.plain, (-1, 0, 0))
@@ -440,25 +446,29 @@ def on_the_bulkhead(m):
 
 
 def flight_deck(m):
-    """As far as it shows through the doorway: two seats' backs, the console, the lit instruments, the windscreen's sky."""
-    mark, foot, half = m.mark(), DOOR_FOOT, 92.0
+    """
+    As far as it shows through the doorway: two seats' backs, the console, the lit instruments, what lies ahead of the windscreen.
+    Its shell is shut all round: through a gap in it the day shows, white to an eye in the hold.
+    """
+    mark, foot, half, head = m.mark(), DOOR_FOOT, 92.0, DOOR_HEAD + 8
     shade, sky = (0.05, 0.0, 0.10), (0.10, 0.0, 0.22)
-    m.quad((FRONT + 8, -half, foot), (NOSE_END - FRONT - 8, 0, 0), (0, 2 * half, 0), m.dark, (0, 0, 1))
+    m.quad((FRONT, -half, foot), (NOSE_END - FRONT, 0, 0), (0, 2 * half, 0), m.dark, (0, 0, 1))
     for side in (-1, 1):
-        m.quad((FRONT + 8, side * half, foot), (NOSE_END - FRONT - 8, 0, 0), (0, 0, 106), m.dark, (0, -side, 0))
-        m.quad((FRONT + 8, side * DOOR_HALF, foot), (0, side * (half - DOOR_HALF), 0), (0, 0, 190), m.dark, (1, 0, 0))
-    m.quad((FRONT + 8, -half, DOOR_HEAD - 2), (NOSE_END - FRONT - 48, 0, -8), (0, 2 * half, 0), m.dark, (0, 0, -1))
+        m.quad((FRONT + 8, side * half, foot), (NOSE_END - FRONT - 8, 0, 0), (0, 0, head - foot), m.dark, (0, -side, 0))
+        m.quad((FRONT + 8, side * DOOR_HALF, foot), (0, side * (half - DOOR_HALF), 0), (0, 0, head - foot), m.dark, (1, 0, 0))
+    m.quad((FRONT + 8, -half, head), (NOSE_END - FRONT - 48, 0, 98 - head), (0, 2 * half, 0), m.dark, (0, 0, -1))
+    m.quad((NOSE_END - 1, -half, foot), (0, 2 * half, 0), (0, 0, 15 - foot), m.dark, (-1, 0, 0))
     m.own_light(mark, shade)
     # The glass ahead leans back; its posts are the wall's, seen dark against it.
     glass = m.mark()
     foot_x, head_x, low, high = NOSE_END, NOSE_END - 40, 15.0, 98.0
-    for y0, y1 in ((-88, -47), (-43, -2), (2, 43), (47, 88)):
+    for y0, y1 in ((-half, -47), (-43, -2), (2, 43), (47, half)):
         m.panel([[(foot_x, y, low), (head_x, y, high)] for y in (y0, y1)], np.zeros((2, 2, 2)), m.plain, (-1, 0, 0))
     for side in (-1, 1):
-        m.panel([[(x, side * (half - 0.5), z) for z in (24, 92)] for x in (740, 850)], np.zeros((2, 2, 2)), m.plain, (0, -side, 0))
+        m.panel([[(x, side * (half - 1), z) for z in (24, 92)] for x in (740, 850)], np.zeros((2, 2, 2)), m.plain, (0, -side, 0))
     for part in m.parts[glass:]:
-        # A pane's middle: no edge of it is rounded off.
-        part.pane = np.full(part.points.shape[:2] + (2,), (2.5, 0.5))
+        # A picture of its own in M_DropHold, one across the whole windscreen: 4 to 5 from left to right, 0 to 1 from its foot up.
+        part.pane = np.stack([4.5 + part.points[..., 1] / (2 * half), (part.points[..., 2] - low) / (high - low)], -1)
     posts = m.mark()
     for y in (-45, 0, 45):
         m.quad((foot_x - 1, y - 2.4, low), (0, 4.8, 0), (head_x - foot_x, 0, high - low), m.dark, (-1, 0, 0))
@@ -468,8 +478,8 @@ def flight_deck(m):
     m.quad((NOSE_END - 14, -46, -29), (0, 92, 0), (8, 0, 44), m.dash, (-1, 0, 0.1))
     m.own_light(dash, (0.42, 0.0, 0.16))
     inside = m.mark()
-    m.quad((NOSE_END - 26, -86, 15), (0, 172, 0), (26, 0, 1.5), m.dark, (0, 0, 1))
-    m.quad((NOSE_END - 26, -86, 12), (0, 172, 0), (0, 0, 3), m.dark, (-1, 0, 0))
+    m.quad((NOSE_END - 26, -half, 15), (0, 2 * half, 0), (26, 0, 1.5), m.dark, (0, 0, 1))
+    m.quad((NOSE_END - 26, -half, 12), (0, 2 * half, 0), (0, 0, 3), m.dark, (-1, 0, 0))
     m.quad((NOSE_END - 14, -90, foot), (0, 180, 0), (0, 0, 53), m.dark, (-1, 0, 0))
     m.own_light(inside, sky)
     console = m.mark()
@@ -525,6 +535,9 @@ LAMP_BRIGHT, DAY_BRIGHT, WINDOW_BRIGHT, BULB_BRIGHT = 40.0, 2.0, 4.0, 24.0
 LAMPS_ALL_ROUND, DAY_ALL_ROUND = 0.19, 0.16
 #: The lamps' covers gather their light downward (the power their cosine is raised to), which keeps the pools under them apart.
 POOL = 22.0
+#: What the lining and the seats keep of all this, and what is left of that at the floor, from a metre up on less and less: as
+#: bright as its floor and alike from top to bottom, the hold was a white tube that faces and shirts drowned in (gate of 2026-12-28).
+LINING_KEEPS, FOOT_KEEPS, FOOT_HIGH = 0.65, 0.55, 100.0
 RAMP_SPAN = 440.0
 
 
@@ -607,9 +620,12 @@ def light(points, normals):
     lamp += LAMPS_ALL_ROUND * (0.80 + 0.20 * normals[:, 2]) * free * corner
     day += DAY_ALL_ROUND * np.exp(-np.maximum(x - HINGE, 0) / 260.0) * free * corner
     window += 0.035 * free
+    lies = np.clip(normals[:, 2], 0, 1)
+    foot = FOOT_KEEPS + (1 - FOOT_KEEPS) * np.clip((z - FLOOR) / FOOT_HIGH, 0, 1)
+    keeps = lies + (1 - lies) * LINING_KEEPS * foot
     # No two bays are lit quite alike.
     uneven = 0.90 + 0.20 * noise(points, 120, 71, 2)
-    return np.stack([lamp, day, window], 1) * (uneven * corner ** 0.5)[:, None]
+    return np.stack([lamp, day, window], 1) * (uneven * corner ** 0.5 * keeps)[:, None]
 
 
 def lit(model, points, normals, part):

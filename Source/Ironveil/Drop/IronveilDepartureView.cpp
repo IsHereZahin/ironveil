@@ -3,8 +3,12 @@
 #include "Camera/CameraTypes.h"
 #include "Characters/IronveilCharacter.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Drop/IronveilDeparture.h"
+#include "Engine/AssetManager.h"
+#include "Engine/ExponentialHeightFog.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameModes/IronveilGameState.h"
@@ -17,8 +21,6 @@ namespace IronveilDepartureView
 {
 namespace
 {
-	using IronveilDeparture::BoardingFrom;
-
 	// -- The chase.
 
 	/** So far behind the body, farther at a run; beside it, on the side of the other file; over its feet. */
@@ -36,15 +38,19 @@ namespace
 	/** The run is felt in the hand that holds the camera: three steps a second, so many cm. */
 	constexpr double StepsPerSecond = 3.0;
 	constexpr double StepRise = 2.6;
-	/** What IronveilDeparture lets them run at, and how far from the ramp's middle their two files go up it. */
+	/** What they run at (IronveilWaysAboard), and how far from the ramp's middle their two files go up it. */
 	constexpr double ChaseFullRun = 760.0;
 	constexpr double ChaseFileAt = 55.0;
 
-	/** With people about to run into the lens or before it, it goes up over their heads. */
-	constexpr double LiftBy = 112.0;
-	constexpr double LiftLooksDown = 25.0;
+	/** With people about to run into the lens or before it, it goes up over their heads and closer to the own body, and looks down on it. */
+	constexpr double LiftBy = 135.0;
+	constexpr double LiftComesCloser = 40.0;
+	constexpr double LiftLooksDown = 70.0;
 	/** Closer than the first of these to the lens, or to the line from it to the body, somebody is in the way; from the second on not. */
 	const FVector2D RoomRound(45.0, 90.0);
+	/** The same for whoever is within the picture's sides, where a head fills a third of it: these sides, as the cosine of the angle from its middle. */
+	const FVector2D RoomBefore(110.0, 190.0);
+	constexpr double PictureSides = 0.62;
 	/** Whoever is this close to the own body does not hide it. */
 	constexpr double ChaseBesideBody = 70.0;
 
@@ -59,9 +65,11 @@ namespace
 	constexpr double InsideBehind = 36.0;
 	constexpr double InsideBehindPerSecond = 250.0;
 	const FVector2D InsideBehindWithin(76.0, 110.0);
+	/** As much as this when nobody does. */
+	constexpr double NobodyFollows = 1.0;
 	constexpr double InsideBehindStopped = 72.0;
 	constexpr double InsideStopsOver = 0.9;
-	/** Over the floor under the lens: heads end at 180, and the tail's edge is 228 over the tarmac. On the ramp first, then in the hold. */
+	/** Over the floor under the lens: heads end at 180, and the tail's edge is 228 over the paving. On the ramp first, then in the hold. */
 	const FVector2D InsideHeight(188.0, 200.0);
 	const FVector2D InsidePitch(-9.0, -13.0);
 	const FVector2D InsideWide(92.0, 88.0);
@@ -71,44 +79,55 @@ namespace
 	/** A step is felt in full from this speed on (cm/s). */
 	constexpr double FullStep = 400.0;
 
-	// -- In the seat. First of each pair as they sit down, second as the view leaves: it creeps closer.
+	// -- At the seat. The lens stands farther in, where nobody passes it any more, and looks back at the body and the ramp behind it.
 
-	/** Beside its seat the body turns for so long before it sits down (IronveilDeparture). */
+	/** Beside its seat the body turns for so long before it sits down (IronveilDeparture): from there on it is seen as it does. */
 	constexpr double TurnsBeforeSitting = 0.55;
-	/** The view turns to the body from so long before it stands there until so long after; from then on the lens goes round it. */
-	const FVector2D WatchTurns(-0.95, 0.05);
-	constexpr double WatchFrom = -0.2;
-	constexpr double WatchRoundOver = 2.5;
-	/** From the seat along the hold, across the middle, and over the floor; never into the front wall. */
-	const FVector2D WatchAlong(104.0, 90.0);
-	const FVector2D WatchAside(27.0, 33.0);
-	const FVector2D WatchHeight(147.0, 139.0);
-	const FVector2D WatchPitch(-10.0, -9.0);
+	/**
+	 * The whole of it at first: from the seat along the hold, across the middle, over the floor. They sit down from the front on,
+	 * two seats of a wall 0.3 s apart: this far in everybody is off the aisle by then, and their heads are clear of the lens.
+	 */
+	constexpr double SeeAlong = 200.0;
+	constexpr double SeeAside = 20.0;
+	constexpr double SeeHeight = 160.0;
+	constexpr double SeeWide = 90.0;
+	/** Once it sits the lens comes closer, in this time from its standing there (s). */
+	const FVector2D WatchComes(1.7, 4.2);
+	/**
+	 * Then it creeps on, from the first of each pair to the second as the view leaves: so close that whoever sits next to the body
+	 * farther in is beside the picture, not before it, and looking down enough for its hands and belt. Never into the front wall.
+	 */
+	const FVector2D WatchAlong(80.0, 68.0);
+	const FVector2D WatchAside(24.0, 32.0);
+	const FVector2D WatchHeight(145.0, 137.0);
+	const FVector2D WatchPitch(-16.0, -14.0);
 	const FVector2D WatchWide(76.0, 70.0);
 	constexpr double WatchFarthest = 585.0;
-	/** By then nobody walks along the hold any more. */
-	const FVector2D AisleClears(IronveilDeparture::RampCloses + 0.5, IronveilDeparture::RampShut + 0.5);
-	/** So many who sit nearer the ramp are worth looking back at; with fewer, the rows ahead and the cockpit's door are. */
-	constexpr int32 WatchThoseBehind = 2;
-	/** The body has one side of the picture, the hold the other (degrees). */
-	constexpr double WatchGives = 26.0;
-	/** The face over the feet, standing and seated, and how far behind the seat's edge it then is. */
-	constexpr double StandingFace = 150.0;
-	constexpr double SeatedFace = 112.0;
+	/** The body has one side of the picture, the hold the other: so far off the middle at first, and close by (degrees). */
+	const FVector2D WatchGives(7.0, 17.0);
+	/** A late comer sits by the ramp from the first, and everybody walks past: until the aisle is clear the lens is over their heads. */
+	constexpr double WatchOverHeads = 200.0;
+	/** So long after the ramp has begun to rise, and after it is shut, nobody walks along the hold any more. */
+	constexpr double AisleClearsAfter = 0.5;
+	/** The body's middle over its feet, and how far behind the seat's edge it is once seated. */
+	constexpr double BodyMiddle = 98.0;
 	constexpr double SeatedBack = 18.0;
 	/** As the aircraft pulls away the hand is left behind: so far toward the tail (cm), and looking down (degrees). */
 	constexpr double PullTakes = 10.0;
 	constexpr double PullDips = 1.2;
 	constexpr double FullPull = 485.0;
 
-	// -- Beside the runway.
+	// -- Beside the strip.
 
-	/** From the runway's middle: in the grass on its sunny side, a few steps before the place where the wheels leave the ground. */
-	const FVector2D OperatorAt(-2350.0, -6100.0);
-	constexpr double OperatorHeight = 95.0;
+	/**
+	 * In the bunker's space: on the strip's left, a few steps before the place where the wheels leave the ground. So close to
+	 * the paving that this and not the grass fills the foreground, and a few metres clear of the wing that goes by over it.
+	 */
+	const FVector2D OperatorAt(27000.0, -1850.0);
+	constexpr double OperatorHeight = 250.0;
 	/** The lens keeps so much round the aircraft's middle in the picture (cm to each side), within these fields of view. */
 	constexpr double OperatorFrames = 1900.0;
-	constexpr double OperatorWidest = 74.0;
+	constexpr double OperatorWidest = 84.0;
 	constexpr double OperatorLongest = 12.0;
 	/** At first it creeps closer, from here and for this long. */
 	constexpr double OperatorBegins = 16.0;
@@ -118,6 +137,10 @@ namespace
 	constexpr double OperatorLooksOver = 90.0;
 	/** The ground shakes within about this distance (cm). */
 	constexpr double GroundShakes = 2600.0;
+	/** The haze through it: this share of the map's at a lens so long, all of it at one so wide (degrees). Set again only for a change that can be seen. */
+	constexpr float LongLensHaze = 0.33f;
+	const FVector2f HazeLens(16.f, 50.f);
+	constexpr float HazeStep = 0.04f;
 
 	// -- In the climb. It ends exactly as the view of the flight over the land begins (AIronveilCharacter::UpdateDropView), so
 	// that the aircraft stands in the same place of the picture when the cloud opens.
@@ -160,8 +183,8 @@ namespace
 
 	/** It is used to the dark of the hold within a second or two: at its own pace the whole way in lay in the dark. */
 	constexpr float EyeOpens = 2.5f;
-	/** What it meets beside the runway, read out of the films of 2026-12-25. */
-	const FVector2f OutsideBrightness(0.9f, 1.f);
+	/** What it meets beside the strip, worked out from the first two pictures there in the film of 2026-12-28: 1.7 stops less than the airfield's. */
+	const FVector2f OutsideBrightness(-0.9f, -0.75f);
 
 	// -- The cloud.
 
@@ -171,21 +194,26 @@ namespace
 	/** In the viewport the interface's widgets lie from 10 on (UGameViewportSubsystem). */
 	constexpr int32 UnderTheHud = 0;
 	/**
-	 * Its first wisps come a moment before the climb is in it, and it is shut a quarter of a second before the airfield goes.
+	 * Its first wisps come at the picture's edges well before the climb is in it, and it is shut a quarter of a second before
+	 * the view goes over the land: closing within a few pictures it read as a flash (review of the opening, round 1).
 	 * The land's return holds up two pictures for about a tenth of a second each (measured on the PC, 2026-12-25): the
 	 * flight over it has CloudStays to begin unseen.
 	 */
-	constexpr double CloudBegins = IronveilDeparture::CloudFrom - 0.2;
-	constexpr double CloudShut = IronveilDeparture::Ends - 0.28;
-	constexpr double CloudGone = IronveilDeparture::Ends + IronveilDeparture::CloudStays + IronveilDeparture::CloudOpens;
+	constexpr double CloudBegins = IronveilDropClock::CloudFrom - 0.9;
+	constexpr double CloudShut = IronveilDropClock::Ends - 0.28;
+	/** It closes at an even pace but for this share of it, which starts and ends softly. */
+	constexpr double CloudSoftly = 0.35;
+	constexpr double CloudGone = IronveilDropClock::Ends + IronveilDropClock::CloudStays + IronveilDropClock::CloudOpens;
 	/** It moves by a time of its own, by no more than this from one picture to the next, and catches up at this pace: one that takes long does not make it jump. */
 	constexpr double CloudLongestStep = 0.05;
 	constexpr double CloudCatchesUp = 1.2;
 	/** So far from the clock it was not shown before, and begins with it. */
 	constexpr double CloudLetsGo = 1.0;
 	/** How far off it is at first, and what is left of that in the end. */
-	constexpr double CloudFarOff = 1.9;
-	constexpr double CloudNearer = 0.42;
+	constexpr double CloudFarOff = 3.2;
+	constexpr double CloudNearer = 0.16;
+	/** Before its time it is drawn this small in the picture's corner, and clear: the first drawing makes its shaders ready, which can take a second. */
+	constexpr float CloudUnseen = 0.005f;
 
 	/** An unsteady hand: never the same twice in the scene, -1 to 1. */
 	double Unrest(double Time, double Period, double Phase)
@@ -200,7 +228,7 @@ namespace
 	double ClockOf(const AIronveilCharacter& Watched)
 	{
 		const AIronveilGameState* const State = Watched.GetWorld()->GetGameState<AIronveilGameState>();
-		return FMath::Clamp(State->GetDepartureSeconds(), BoardingFrom, IronveilDeparture::Ends);
+		return FMath::Clamp(State->GetDepartureSeconds(), IronveilDropClock::BoardingFrom, IronveilDropClock::Ends);
 	}
 
 	/** By the capsule itself: aboard it collides with nothing, and a body without collision answers that it has no height. */
@@ -218,25 +246,23 @@ namespace
 	};
 
 	/** Where the ramp of the standing aircraft meets the ground on this body's side. */
-	FVector RampFootOf(const FIronveilBoarder& Boarder)
+	FVector RampFootOf(const FIronveilWayAboard& Way)
 	{
-		const FTransform Parked(FRotator(0.0, IronveilDeparture::StandYaw, 0.0), IronveilDeparture::ToWorld(IronveilDeparture::Stand, IronveilDeparture::StandsAt));
-		const double Foot = IronveilDeparture::RampHinge - IronveilDeparture::RampLength * FMath::Cos(FMath::DegreesToRadians(IronveilDeparture::RampGroundAngle));
-		return Parked.TransformPositionNoScale(FVector(Foot, ChaseFileAt * SideOf(Boarder), 0.0));
+		return IronveilDeparture::AircraftOnStand(Way.GetDeparture().Site).TransformPositionNoScale(FVector(IronveilDeparture::GetRampFoot(), ChaseFileAt * SideOf(Way.GetBoarder()), 0.0));
 	}
 
-	FChased Chase(const FIronveilBoarder& Boarder, double Seconds)
+	FChased Chase(const FIronveilWayAboard& Way, double Seconds)
 	{
 		constexpr double Step = 0.2;
 		// The way to the ramp counts as much as so many cm of their own: it leads before they set off.
 		constexpr double RampWeighs = 60.0;
 		// Where they turn to in the hold is no business of this shot.
-		const double Until = BoardingFrom + Boarder.RampAt + 1.0;
-		const auto FeetAt = [&Boarder, Until](double Time) { return IronveilDeparture::BoarderAt(Boarder, FMath::Min(Time, Until)).Feet; };
+		const double Until = Way.GetRampAt() + 1.0;
+		const auto FeetAt = [&Way, Until](double Time) { return Way.At(FMath::Min(Time, Until)).Feet; };
 		const FVector Feet = FeetAt(Seconds);
 		const FVector Behind = FeetAt(Seconds - Step);
 		const FVector Next = FeetAt(Seconds + Step);
-		const FVector ToRamp = (RampFootOf(Boarder) - Feet).GetSafeNormal2D(1.0, FRotator(0.0, IronveilDeparture::StandYaw, 0.0).Vector());
+		const FVector ToRamp = (RampFootOf(Way) - Feet).GetSafeNormal2D(1.0, FRotator(0.0, Way.GetDeparture().Site.Yaw, 0.0).Vector());
 
 		FChased Chased;
 		Chased.Base = FVector(Feet.X, Feet.Y, (Behind.Z + Feet.Z + Next.Z) / 3.0);
@@ -248,16 +274,16 @@ namespace
 
 	FVector ChaseFrom(const FChased& Chased, double Side, double Raised)
 	{
-		return Chased.Base - Chased.Ahead * (ChaseBehind + ChaseBehindRunning * Chased.Running) + Chased.Right * (Side * ChaseAside) + FVector(0.0, 0.0, ChaseHeight + Raised * LiftBy);
+		return Chased.Base - Chased.Ahead * (ChaseBehind + ChaseBehindRunning * Chased.Running - LiftComesCloser * Raised) + Chased.Right * (Side * ChaseAside) + FVector(0.0, 0.0, ChaseHeight + Raised * LiftBy);
 	}
 
 	/** Three steps a second come up through the hand (cm). */
 	double StepsAt(double Seconds, double Share) { return Share * StepRise * (FMath::Abs(FMath::Sin(UE_DOUBLE_PI * StepsPerSecond * Seconds)) - 0.5); }
 
-	FIronveilDepartureFrame FilmRun(const FIronveilBoarder& Boarder, double Seconds, const FRotator& Look, double Raised)
+	FIronveilDepartureFrame FilmRun(const FIronveilWayAboard& Way, double Seconds, const FRotator& Look, double Raised)
 	{
-		const FChased Chased = Chase(Boarder, Seconds);
-		const double Inner = -SideOf(Boarder);
+		const FChased Chased = Chase(Way, Seconds);
+		const double Inner = -SideOf(Way.GetBoarder());
 		FIronveilDepartureFrame Frame;
 		Frame.Location = ChaseFrom(Chased, Inner, Raised) + FVector(0.0, 0.0, StepsAt(Seconds, Chased.Running));
 		const FVector Aim = Chased.Base + Chased.Ahead * ChaseLooksAhead + Chased.Right * (Inner * ChaseAside * 0.9) + FVector(0.0, 0.0, ChaseLooksUp - LiftLooksDown * Raised);
@@ -270,7 +296,7 @@ namespace
 
 	double Within(const FVector2D& Range, double Share) { return FMath::Lerp(Range.X, Range.Y, Share); }
 
-	/** The floor under a place along the aircraft, in its own space: tarmac, ramp, hold, their bends evened out. */
+	/** The floor under a place along the aircraft, in its own space: paving, ramp, hold, their bends evened out. */
 	double FloorUnder(double Along, double RampDegrees)
 	{
 		const double Rise = FMath::Tan(FMath::DegreesToRadians(RampDegrees));
@@ -305,51 +331,37 @@ namespace
 		return View;
 	}
 
-	/** How far the lens is on its way round to the place it watches the seat from, 0 to 1. */
-	double RoundAt(double StoodFor) { return FMath::SmoothStep(WatchFrom, WatchFrom + WatchRoundOver, StoodFor); }
-
-	/** Then round the body as it sits down. */
-	FInsideView GoRound(const FInsideView& Before, const FIronveilBoarder& Boarder, const FIronveilDepartureCompany& Company, const FVector& Face, double StoodFor, double Seconds)
+	/** From farther in along the hold: how the body turns, bends and sits down, and then closer with all the others beside it. */
+	FInsideView WatchSeat(const FIronveilWayAboard& Seated, const FVector& Feet, double Sitting, double StoodFor, double Seconds)
 	{
-		const double Side = SideOf(Boarder);
-		const double Way = Company.After >= WatchThoseBehind ? 1.0 : -1.0;
-		const double Turned = FMath::SmoothStep(WatchTurns.X, WatchTurns.Y, StoodFor);
-		const double Round = RoundAt(StoodFor);
-		const double Settles = FMath::SmoothStep(WatchFrom + WatchRoundOver * 0.6, StoodFor + IronveilDeparture::SeenFromRunway + 1.0 - Seconds, StoodFor);
-		// Down, and off the middle line, only once it is past everybody who stands. A late comer sits by the ramp from the first: once they have all walked past.
-		const double Down = Boarder.RampAt < 0.f ? FMath::SmoothStep(AisleClears.X, AisleClears.Y, Seconds) : FMath::SmoothStep(0.2, 1.0, Round);
-		const FVector There(FMath::Min(IronveilDeparture::SeatInAircraft(Boarder.Seat).GetLocation().X + Way * Within(WatchAlong, Settles), WatchFarthest),
-			-Side * Within(WatchAside, Settles), IronveilDeparture::FloorHeight + Within(WatchHeight, Settles));
+		const FIronveilDeparture& Departure = Seated.GetDeparture();
+		const int32 Seat = Seated.GetBoarder().Seat;
+		const double Side = SideOf(Seated.GetBoarder());
+		const double Comes = FMath::SmoothStep(WatchComes.X, WatchComes.Y, StoodFor);
+		const double Creeps = FMath::SmoothStep(WatchComes.Y, StoodFor + IronveilDropClock::SeenFromStrip + 1.0 - Seconds, StoodFor);
+		const double Over = Seated.GetBoarder().IsLate() ? 1.0 - FMath::SmoothStep(Departure.RampCloses + AisleClearsAfter, Departure.GetRampShut() + AisleClearsAfter, Seconds) : 0.0;
+		const double Along = FMath::Lerp(SeeAlong, Within(WatchAlong, Creeps), Comes);
+		const double Height = FMath::Lerp(FMath::Lerp(SeeHeight, Within(WatchHeight, Creeps), Comes), WatchOverHeads, Over);
 
 		FInsideView View;
-		View.From = FVector(FMath::Lerp(Before.From.X, There.X, Round), FMath::Lerp(Before.From.Y, There.Y, Down), FMath::Lerp(Before.From.Z, There.Z, Down));
-		const FRotator ToFace = (Face - View.From).Rotation();
-		// Always round by the own side, never by the other: 0 ahead to 180 back.
-		const double OnOwnSide = ToFace.Yaw * Side + Way * WatchGives * FMath::SmoothStep(0.35, 1.0, Round);
-		View.Yaw = OnOwnSide * Side * Turned;
-		View.Pitch = FMath::Lerp(FMath::Lerp(Before.Pitch, 0.5 * (ToFace.Pitch + Before.Pitch), Turned), Within(WatchPitch, Settles), Down);
-		View.Wide = FMath::Lerp(Before.Wide, Within(WatchWide, Settles), Round);
+		View.From = FVector(FMath::Min(IronveilDeparture::SeatInAircraft(Seat).GetLocation().X + Along, WatchFarthest), -Side * FMath::Lerp(SeeAside, Within(WatchAside, Creeps), Comes) * (1.0 - Over),
+			IronveilDeparture::FloorHeight + Height);
+		const FRotator ToBody = (Feet + FVector(0.0, Side * SeatedBack * Sitting, BodyMiddle) - View.From).Rotation();
+		// On its own side of the picture, the rows and the ramp behind it on the other.
+		View.Yaw = ToBody.Yaw + Side * FMath::Lerp(WatchGives.X, WatchGives.Y, Comes);
+		View.Pitch = FMath::Lerp(ToBody.Pitch, Within(WatchPitch, Creeps), Comes * (1.0 - Over));
+		View.Wide = FMath::Lerp(SeeWide, Within(WatchWide, Creeps), Comes);
 		return View;
 	}
 
-	FIronveilDepartureFrame FilmInside(const FIronveilBoarder& Boarder, const FIronveilDepartureCompany& Company, double Seconds, const FRotator& Look)
+	/** A hand in the hold: it breathes, and the engines are in everything it holds on to; it is left behind as the aircraft pulls away. Ease: 0 to 1. */
+	FIronveilDepartureFrame FilmFrom(const FInsideView& View, const FIronveilDeparture& Departure, const FIronveilAirPose& Aircraft, double Seconds, double Steps, double Ease, const FRotator& Look)
 	{
 		constexpr double Step = 0.1;
-		const FIronveilAirPose Aircraft = IronveilDeparture::AircraftAt(Seconds);
-		const FIronveilBoarderPose Body = IronveilDeparture::BoarderAt(Boarder, Seconds);
-		const double Sitting = Body.Sitting;
-		const double StoodFor = TurnsBeforeSitting - Body.SitsIn;
-		const FVector Feet = Aircraft.Place.InverseTransformPositionNoScale(Body.Feet);
-		const FVector Face = Feet + FVector(0.0, SideOf(Boarder) * SeatedBack * Sitting, FMath::Lerp(StandingFace, SeatedFace, Sitting));
-		const FInsideView View = GoRound(FollowIn(Feet, Aircraft.Ramp, Company.Gap, StoodFor), Boarder, Company, Face, StoodFor, Seconds);
-
-		// A breathing hand, its steps, and the engines in everything it holds on to; left behind as the aircraft pulls away.
-		const double Gained = Seconds - Step > IronveilDeparture::RampShut ? (Aircraft.Speed - IronveilDeparture::AircraftAt(Seconds - Step).Speed) / Step : 0.0;
+		const double Gained = Seconds > IronveilDropClock::RunBegins ? (Aircraft.Speed - IronveilDeparture::AircraftAt(Departure, Seconds - Step).Speed) / Step : 0.0;
 		const double Pull = FMath::Clamp(Gained / FullPull, 0.0, 1.0);
-		const double Round = RoundAt(StoodFor);
 		const double Shaken = 0.10 + 0.50 * Aircraft.Throttle + 0.35 * FMath::Min(Aircraft.Speed / 3000.0, 1.0);
-		const double Steps = StepsAt(Seconds, FMath::Min(Body.Velocity.Size() / FullStep, 1.0) * (1.0 - Round));
-		const FVector From = View.From + FVector(1.4 * Unrest(Seconds, 3.1, 0.2), 1.6 * Unrest(Seconds, 2.6, 0.5), 1.2 * Unrest(Seconds, 2.2, 0.9)) * FMath::Lerp(0.4, 1.0, Round)
+		const FVector From = View.From + FVector(1.4 * Unrest(Seconds, 3.1, 0.2), 1.6 * Unrest(Seconds, 2.6, 0.5), 1.2 * Unrest(Seconds, 2.2, 0.9)) * Ease
 			+ FVector(Unrest(Seconds, 0.19, 0.1), Unrest(Seconds, 0.17, 0.6), Unrest(Seconds, 0.143, 0.3)) * (0.45 * Shaken) + FVector(-PullTakes * Pull, 0.0, Steps);
 		const FRotator Turn(View.Pitch + 0.6 * Unrest(Seconds, 2.9, 0.3) + 0.26 * Shaken * Unrest(Seconds, 0.157, 0.2) - PullDips * Pull + Look.Pitch,
 			View.Yaw + 0.8 * Unrest(Seconds, 3.7, 0.7) + 0.20 * Shaken * Unrest(Seconds, 0.183, 0.8) + Look.Yaw, 0.0);
@@ -361,18 +373,35 @@ namespace
 		return Frame;
 	}
 
-	/** Without a break from behind the running body up the ramp, in over their heads and round it as it sits down. */
-	FIronveilDepartureFrame FilmAboard(const FIronveilBoarder& Boarder, const FIronveilDepartureCompany& Company, double Seconds, const FRotator& Look, double Raised)
+	FIronveilDepartureFrame FilmWayIn(const FIronveilWayAboard& Way, double Gap, double Seconds, const FRotator& Look)
 	{
-		const double Enters = Boarder.RampAt < 0.f ? 1.0 : FMath::SmoothStep(EntersOver.X, EntersOver.Y, Seconds - BoardingFrom - Boarder.RampAt);
+		constexpr double Ease = 0.4;
+		const FIronveilAirPose Aircraft = IronveilDeparture::AircraftAt(Way.GetDeparture(), Seconds);
+		const FIronveilBoarderPose Body = Way.At(Seconds);
+		const FInsideView View = FollowIn(Aircraft.Place.InverseTransformPositionNoScale(Body.Feet), Aircraft.Ramp, Gap, TurnsBeforeSitting - Body.SitsIn);
+		return FilmFrom(View, Way.GetDeparture(), Aircraft, Seconds, StepsAt(Seconds, FMath::Min(Body.Velocity.Size() / FullStep, 1.0)), Ease, Look);
+	}
+
+	FIronveilDepartureFrame FilmSeat(const FIronveilWayAboard& Way, double Seconds, const FRotator& Look)
+	{
+		const FIronveilAirPose Aircraft = IronveilDeparture::AircraftAt(Way.GetDeparture(), Seconds);
+		const FIronveilBoarderPose Body = Way.At(Seconds);
+		const FInsideView View = WatchSeat(Way, Aircraft.Place.InverseTransformPositionNoScale(Body.Feet), Body.Sitting, TurnsBeforeSitting - Body.SitsIn, Seconds);
+		return FilmFrom(View, Way.GetDeparture(), Aircraft, Seconds, 0.0, 1.0, Look);
+	}
+
+	/** Without a break from behind the running body up the ramp, and in over their heads as far as its seat. */
+	FIronveilDepartureFrame FilmAboard(const FIronveilWayAboard& Way, double Gap, double Seconds, const FRotator& Look, double Raised)
+	{
+		const double Enters = FMath::SmoothStep(EntersOver.X, EntersOver.Y, Seconds - Way.GetRampAt());
 		if (Enters <= 0.0)
 		{
-			return FilmRun(Boarder, Seconds, Look, Raised);
+			return FilmRun(Way, Seconds, Look, Raised);
 		}
-		FIronveilDepartureFrame Frame = FilmInside(Boarder, Company, Seconds, Look);
+		FIronveilDepartureFrame Frame = FilmWayIn(Way, Gap, Seconds, Look);
 		if (Enters < 1.0)
 		{
-			const FIronveilDepartureFrame Run = FilmRun(Boarder, Seconds, Look, Raised);
+			const FIronveilDepartureFrame Run = FilmRun(Way, Seconds, Look, Raised);
 			Frame.Location = FMath::Lerp(Run.Location, Frame.Location, Enters);
 			Frame.Rotation = Run.Rotation + (Frame.Rotation - Run.Rotation).GetNormalized() * Enters;
 			Frame.FieldOfView = FMath::Lerp(Run.FieldOfView, Frame.FieldOfView, static_cast<float>(Enters));
@@ -380,16 +409,16 @@ namespace
 		return Frame;
 	}
 
-	FIronveilDepartureFrame FilmRunway(double Seconds)
+	FIronveilDepartureFrame FilmStrip(const FIronveilDeparture& Departure, double Seconds)
 	{
-		const FVector From = IronveilDeparture::ToWorld(FVector2D(IronveilDeparture::RunwayX, 0.0) + OperatorAt, OperatorHeight);
-		const auto MiddleAt = [](double Time) { return IronveilDeparture::AircraftAt(Time).Place.GetLocation(); };
+		const FVector From = Departure.Site.ToWorld(OperatorAt, OperatorHeight);
+		const auto MiddleAt = [&Departure](double Time) { return IronveilDeparture::AircraftAt(Departure, Time).Place.GetLocation(); };
 		const FVector Now = MiddleAt(Seconds);
 		const FVector Seen = (Now + MiddleAt(Seconds - OperatorLags) + MiddleAt(Seconds - 2.0 * OperatorLags)) / 3.0;
 		const double Distance = FVector::Dist(Now, From);
-		const double Longest = FMath::Lerp(OperatorBegins, OperatorLongest, FMath::SmoothStep(IronveilDeparture::SeenFromRunway, IronveilDeparture::SeenFromRunway + OperatorCreeps, Seconds));
+		const double Longest = FMath::Lerp(OperatorBegins, OperatorLongest, FMath::SmoothStep(IronveilDropClock::SeenFromStrip, IronveilDropClock::SeenFromStrip + OperatorCreeps, Seconds));
 		const double FieldOfView = FMath::Clamp(2.0 * FMath::RadiansToDegrees(FMath::Atan(OperatorFrames / Distance)), Longest, OperatorWidest);
-		const double Shaken = IronveilDeparture::AircraftAt(Seconds).Throttle / (1.0 + FMath::Square(Distance / GroundShakes));
+		const double Shaken = IronveilDeparture::AircraftAt(Departure, Seconds).Throttle / (1.0 + FMath::Square(Distance / GroundShakes));
 		// A long lens shows every tremble larger, so the hand is steadier with it.
 		const double Hand = FieldOfView / 60.0;
 
@@ -402,12 +431,12 @@ namespace
 		return Frame;
 	}
 
-	FIronveilDepartureFrame FilmClimb(double Seconds)
+	FIronveilDepartureFrame FilmClimb(const FIronveilDeparture& Departure, double Seconds)
 	{
-		const FTransform Aircraft = IronveilDeparture::AircraftAt(Seconds).Place;
-		constexpr double Settled = IronveilDeparture::CloudFrom + ClimbSettles;
-		const double Round = FMath::SmoothStep(IronveilDeparture::SeenFromAir - 0.9, Settled, Seconds);
-		const double Above = FMath::SmoothStep(IronveilDeparture::SeenFromAir + 0.5, Settled, Seconds);
+		const FTransform Aircraft = IronveilDeparture::AircraftAt(Departure, Seconds).Place;
+		constexpr double Settled = IronveilDropClock::CloudFrom + ClimbSettles;
+		const double Round = FMath::SmoothStep(IronveilDropClock::SeenFromAir - 0.9, Settled, Seconds);
+		const double Above = FMath::SmoothStep(IronveilDropClock::SeenFromAir + 0.5, Settled, Seconds);
 		const FRotator View(FMath::Lerp(ClimbLooksUp, ClimbLooksDown, Above), Aircraft.Rotator().Yaw - FMath::Lerp(ClimbFromSide, ClimbToTail, Round) + 180.0, 0.0);
 
 		FIronveilDepartureFrame Frame;
@@ -420,41 +449,48 @@ namespace
 }
 }
 
-EIronveilDepartureShot IronveilDepartureView::ShotAt(double Seconds)
+EIronveilDepartureShot IronveilDepartureView::ShotAt(const FIronveilWayAboard& Way, double Seconds)
 {
-	if (Seconds >= IronveilDeparture::SeenFromAir)
+	if (Seconds >= IronveilDropClock::SeenFromAir)
 	{
 		return EIronveilDepartureShot::Climb;
 	}
-	return Seconds >= IronveilDeparture::SeenFromRunway ? EIronveilDepartureShot::Runway : EIronveilDepartureShot::Aboard;
+	if (Seconds >= IronveilDropClock::SeenFromStrip)
+	{
+		return EIronveilDepartureShot::Strip;
+	}
+	return Seconds >= Way.GetSitsAt() - TurnsBeforeSitting ? EIronveilDepartureShot::Seat : EIronveilDepartureShot::Aboard;
 }
 
-bool IronveilDepartureView::IsOnApron(const FIronveilBoarder& Boarder, double Seconds)
+bool IronveilDepartureView::IsOnApron(const FIronveilWayAboard& Way, double Seconds)
 {
-	return Boarder.RampAt >= 0.f && Seconds < BoardingFrom + Boarder.RampAt + EntersOver.X;
+	return !Way.GetBoarder().IsLate() && Seconds < Way.GetRampAt() + EntersOver.X;
 }
 
-FIronveilDepartureFrame IronveilDepartureView::FrameAt(EIronveilDepartureShot Shot, const FIronveilBoarder& Boarder, const FIronveilDepartureCompany& Company, double Seconds, const FRotator& Look, double Raised)
+FIronveilDepartureFrame IronveilDepartureView::FrameAt(EIronveilDepartureShot Shot, const FIronveilWayAboard& Way, double Gap, double Seconds, const FRotator& Look, double Raised)
 {
 	switch (Shot)
 	{
-	case EIronveilDepartureShot::Aboard: return FilmAboard(Boarder, Company, Seconds, Look, Raised);
-	case EIronveilDepartureShot::Runway: return FilmRunway(Seconds);
-	default:                             return FilmClimb(Seconds);
+	case EIronveilDepartureShot::Aboard: return FilmAboard(Way, Gap, Seconds, Look, Raised);
+	case EIronveilDepartureShot::Seat:   return FilmSeat(Way, Seconds, Look);
+	case EIronveilDepartureShot::Strip:  return FilmStrip(Way.GetDeparture(), Seconds);
+	default:                             return FilmClimb(Way.GetDeparture(), Seconds);
 	}
 }
 
-double IronveilDepartureView::Crowding(const FIronveilBoarder& Boarder, double Seconds, TConstArrayView<FIronveilDepartureNeighbour> Others)
+double IronveilDepartureView::Crowding(const FIronveilWayAboard& Way, double Seconds, TConstArrayView<FIronveilDepartureNeighbour> Others)
 {
 	constexpr double Step = 0.05;
-	const double Inner = -SideOf(Boarder);
-	const FChased Chased = Chase(Boarder, Seconds);
+	const double Inner = -SideOf(Way.GetBoarder());
+	const FChased Chased = Chase(Way, Seconds);
 	const FVector2D Lens(ChaseFrom(Chased, Inner, 0.0));
-	const FVector2D Moves = (FVector2D(ChaseFrom(Chase(Boarder, Seconds + Step), Inner, 0.0)) - Lens) / Step;
+	const FVector2D Moves = (FVector2D(ChaseFrom(Chase(Way, Seconds + Step), Inner, 0.0)) - Lens) / Step;
 	const FVector2D ToBody = FVector2D(Chased.Base) - Lens;
 	const double Reach = FMath::Max(ToBody.Size(), 1.0);
 	const FVector2D Sight = ToBody / Reach;
+	const FVector2D Looks(Chased.Ahead);
 	double Nearest = RoomRound.Y;
+	double NearestBefore = RoomBefore.Y;
 	for (const FIronveilDepartureNeighbour& Other : Others)
 	{
 		for (const double Ahead : { 0.0, 0.2, 0.4 })
@@ -462,16 +498,18 @@ double IronveilDepartureView::Crowding(const FIronveilBoarder& Boarder, double S
 			const FVector2D At = FVector2D(Other.Feet) - Lens + (FVector2D(Other.Velocity) - Moves) * Ahead;
 			const double Along = FMath::Clamp(At | Sight, 0.0, FMath::Max(Reach - ChaseBesideBody, 0.0));
 			Nearest = FMath::Min(Nearest, FVector2D::Distance(At, Sight * Along));
+			const double Off = At.Size();
+			NearestBefore = (At | Looks) > Off * PictureSides ? FMath::Min(NearestBefore, Off) : NearestBefore;
 		}
 	}
-	return 1.0 - FMath::SmoothStep(RoomRound.X, RoomRound.Y, Nearest);
+	return 1.0 - FMath::Min(FMath::SmoothStep(RoomRound.X, RoomRound.Y, Nearest), FMath::SmoothStep(RoomBefore.X, RoomBefore.Y, NearestBefore));
 }
 
 float IronveilDepartureView::CloudAt(double Seconds)
 {
-	const double Closing = FMath::SmoothStep(CloudBegins, CloudShut, Seconds);
-	const double Opening = FMath::Clamp((Seconds - IronveilDeparture::Ends - IronveilDeparture::CloudStays) / IronveilDeparture::CloudOpens, 0.0, 1.0);
-	return static_cast<float>(FMath::Min(Closing, 1.0 - FMath::Pow(Opening, 1.15)));
+	const double Closing = FMath::Clamp((Seconds - CloudBegins) / (CloudShut - CloudBegins), 0.0, 1.0);
+	const double Opening = FMath::Clamp((Seconds - IronveilDropClock::Ends - IronveilDropClock::CloudStays) / IronveilDropClock::CloudOpens, 0.0, 1.0);
+	return static_cast<float>(FMath::Min(FMath::Lerp(Closing, FMath::SmoothStep(0.0, 1.0, Closing), CloudSoftly), 1.0 - Opening));
 }
 
 float IronveilDepartureView::CloudDistanceAt(double Seconds)
@@ -488,9 +526,13 @@ bool FIronveilDepartureCamera::CanFilm(const AIronveilCharacter& Watched)
 
 bool FIronveilDepartureCamera::Film(const AIronveilCharacter& Watched, const FRotator& Looking, float DeltaSeconds, const FIronveilDepartureFrame& Before, FIronveilDepartureFrame& Frame)
 {
-	const FIronveilBoarder& Boarder = Watched.GetBoarder();
+	const FIronveilDeparture& Departure = Watched.GetWorld()->GetGameState<AIronveilGameState>()->GetDeparture();
 	const FVector Feet = IronveilDepartureView::FeetOf(Watched);
 	const bool bJoins = Target.Get() != &Watched;
+	if (bJoins || Way->GetDeparture().RampCloses != Departure.RampCloses)
+	{
+		Way.Emplace(Departure, Watched.GetBoarder());
+	}
 	if (bJoins)
 	{
 		Join(Watched, Feet, Before);
@@ -499,8 +541,8 @@ bool FIronveilDepartureCamera::Film(const AIronveilCharacter& Watched, const FRo
 	const bool bCut = Advance(Watched, bJoins, DeltaSeconds);
 	TurnLook(Looking, DeltaSeconds, bJoins || Shot != Last);
 
-	const bool bOnApron = IronveilDepartureView::IsOnApron(Boarder, ShotSeconds);
-	bInside = Shot == EIronveilDepartureShot::Aboard && ShotSeconds >= IronveilDeparture::BoardingFrom + Boarder.RampAt;
+	const bool bOnApron = IronveilDepartureView::IsOnApron(*Way, ShotSeconds);
+	bInside = Shot == EIronveilDepartureShot::Seat || (Shot == EIronveilDepartureShot::Aboard && ShotSeconds >= Way->GetRampAt());
 	if (Shot == EIronveilDepartureShot::Aboard && !bInside)
 	{
 		FollowCrowd(Watched, DeltaSeconds);
@@ -508,9 +550,9 @@ bool FIronveilDepartureCamera::Film(const AIronveilCharacter& Watched, const FRo
 	if (bJoins || bOnApron)
 	{
 		// Not after that: somebody who leaves the match must not move the lens.
-		Company = CompanyOf(Watched);
+		Gap = GapBehind(Watched);
 	}
-	Frame = IronveilDepartureView::FrameAt(Shot, Boarder, Company, ShotSeconds, Look, Raised);
+	Frame = IronveilDepartureView::FrameAt(Shot, *Way, Gap, ShotSeconds, Look, Raised);
 	if (Shot == EIronveilDepartureShot::Aboard && JoinedFor < IronveilDepartureView::JoinSeconds)
 	{
 		BlendIn(Feet, Frame);
@@ -556,7 +598,7 @@ void FIronveilDepartureCamera::Join(const AIronveilCharacter& Watched, const FVe
 	JoinTurn = 0.0;
 	// Seen from the first only when they are up the ramp already, or coming from somewhere else, there is no way from there into the shot.
 	const bool bFromBeside = !bFromAnother && JoinedFrom.Location.SizeSquared() < FMath::Square(IronveilDepartureView::JoinWithin);
-	JoinedFor = bFromBeside && IronveilDepartureView::IsOnApron(Watched.GetBoarder(), IronveilDepartureView::ClockOf(Watched)) ? 0.0 : IronveilDepartureView::JoinSeconds;
+	JoinedFor = bFromBeside && IronveilDepartureView::IsOnApron(*Way, IronveilDepartureView::ClockOf(Watched)) ? 0.0 : IronveilDepartureView::JoinSeconds;
 }
 
 bool FIronveilDepartureCamera::Advance(const AIronveilCharacter& Watched, bool bJoins, float DeltaSeconds)
@@ -564,19 +606,17 @@ bool FIronveilDepartureCamera::Advance(const AIronveilCharacter& Watched, bool b
 	const double Clock = IronveilDepartureView::ClockOf(Watched);
 	const bool bSetBack = !bJoins && Clock < ShotSeconds && ShotSeconds - Clock < IronveilDepartureView::ClockSetsBack;
 	const double Seconds = bSetBack ? ShotSeconds : Clock;
-	EIronveilDepartureShot Now = IronveilDepartureView::ShotAt(Seconds);
-	// On phones a picture is drawn with the exposure the one before it measured: straight out of the dark hold the runway was
+	EIronveilDepartureShot Now = IronveilDepartureView::ShotAt(*Way, Seconds);
+	// On phones a picture is drawn with the exposure the one before it measured: straight out of the dark hold the strip was
 	// washed out for one. So the hold is left a picture late there, and its last one tells the eye what comes (AdaptEye).
 	const bool bEyeIsLate = Watched.GetWorld()->GetFeatureLevel() < ERHIFeatureLevel::SM5;
-	bLeavesHold = bEyeIsLate && !bJoins && !bLeavesHold && Shot == EIronveilDepartureShot::Aboard && Now == EIronveilDepartureShot::Runway;
+	bLeavesHold = bEyeIsLate && !bJoins && !bLeavesHold && Shot < EIronveilDepartureShot::Strip && Now == EIronveilDepartureShot::Strip;
 	Now = bLeavesHold ? Shot : Now;
 	const bool bNewShot = bJoins ? JoinedFor >= IronveilDepartureView::JoinSeconds : Now != Shot;
-	// The shut aircraft goes to the runway's end between two pictures, and all in it with it: that is a cut too.
-	const bool bMoved = !bJoins && ShotSeconds < IronveilDeparture::RampShut && Seconds >= IronveilDeparture::RampShut;
 	Shot = Now;
 	ShotSeconds = Seconds;
 	JoinedFor += DeltaSeconds;
-	return bNewShot || bMoved;
+	return bNewShot;
 }
 
 void FIronveilDepartureCamera::TurnLook(const FRotator& Looking, float DeltaSeconds, bool bAfresh)
@@ -590,10 +630,10 @@ void FIronveilDepartureCamera::TurnLook(const FRotator& Looking, float DeltaSeco
 	Look *= FMath::Pow(0.5f, DeltaSeconds * LetsGo / IronveilDepartureView::LookHalves);
 }
 
-FIronveilDepartureCompany FIronveilDepartureCamera::CompanyOf(const AIronveilCharacter& Watched)
+double FIronveilDepartureCamera::GapBehind(const AIronveilCharacter& Watched)
 {
 	const FIronveilBoarder& Own = Watched.GetBoarder();
-	FIronveilDepartureCompany Found;
+	double Gap = IronveilDepartureView::NobodyFollows;
 	for (TActorIterator<AIronveilCharacter> It(Watched.GetWorld()); It; ++It)
 	{
 		const FIronveilBoarder& Theirs = It->GetBoarder();
@@ -602,10 +642,9 @@ FIronveilDepartureCompany FIronveilDepartureCamera::CompanyOf(const AIronveilCha
 		{
 			continue;
 		}
-		Found.After += Theirs.Seat > Own.Seat ? 1 : 0;
-		Found.Gap = Theirs.RampAt > Own.RampAt ? FMath::Min<double>(Found.Gap, Theirs.RampAt - Own.RampAt) : Found.Gap;
+		Gap = Theirs.RampAt > Own.RampAt ? FMath::Min(Gap, Theirs.GetRampSeconds() - Own.GetRampSeconds()) : Gap;
 	}
-	return Found;
+	return Gap;
 }
 
 void FIronveilDepartureCamera::FollowCrowd(const AIronveilCharacter& Watched, float DeltaSeconds)
@@ -618,7 +657,7 @@ void FIronveilDepartureCamera::FollowCrowd(const AIronveilCharacter& Watched, fl
 			Others.Add({ IronveilDepartureView::FeetOf(**It), It->GetVelocity() });
 		}
 	}
-	const double Wanted = IronveilDepartureView::Crowding(Watched.GetBoarder(), ShotSeconds, Others);
+	const double Wanted = IronveilDepartureView::Crowding(*Way, ShotSeconds, Others);
 	FMath::CriticallyDampedSmoothing(Raised, RaisedRate, Wanted, 0.0, DeltaSeconds, Wanted > Raised ? IronveilDepartureView::LiftSeconds : IronveilDepartureView::LowerSeconds);
 }
 
@@ -644,17 +683,53 @@ void FIronveilDepartureCamera::BlendIn(const FVector& Feet, FIronveilDepartureFr
 	Frame.FieldOfView = FMath::Lerp(JoinedFrom.FieldOfView, Frame.FieldOfView, static_cast<float>(Share));
 }
 
+void FIronveilLensHaze::Thin(const UWorld& World, float FieldOfView)
+{
+	if (!Fog.IsValid())
+	{
+		const TActorIterator<AExponentialHeightFog> Found(&World);
+		if (!Found)
+		{
+			return;
+		}
+		Fog = Found->GetComponent();
+		Own = Fog->FogDensity;
+		Shown = 1.f;
+	}
+	const float Share = FMath::Lerp(IronveilDepartureView::LongLensHaze, 1.f, FMath::SmoothStep(IronveilDepartureView::HazeLens.X, IronveilDepartureView::HazeLens.Y, FieldOfView));
+	if (FMath::Abs(Share - Shown) > IronveilDepartureView::HazeStep || (Share >= 1.f && Shown < 1.f))
+	{
+		Show(Share);
+	}
+}
+
+void FIronveilLensHaze::GiveBack()
+{
+	if (Fog.IsValid() && Shown < 1.f)
+	{
+		Show(1.f);
+	}
+	Fog.Reset();
+}
+
+void FIronveilLensHaze::Show(float Share)
+{
+	Shown = Share;
+	Fog->SetFogDensity(Own * Share);
+}
+
 struct FIronveilDepartureCloud::FPicture
 {
-	explicit FPicture(UGameViewportClient& InWindow)
+	FPicture(UGameViewportClient& InWindow, UMaterialInterface* Material)
 		: Window(&InWindow)
 	{
-		if (UMaterialInterface* const Material = Cast<UMaterialInterface>(FSoftObjectPath(IronveilDepartureView::CloudLook).TryLoad()))
+		if (Material)
 		{
 			Look.Reset(UMaterialInstanceDynamic::Create(Material, nullptr));
 			Brush.SetResourceObject(Look.Get());
 		}
-		Layer = SNew(SImage).Image(&Brush).Visibility(EVisibility::Collapsed);
+		Layer = SNew(SImage).Image(&Brush).Visibility(EVisibility::HitTestInvisible);
+		Shrink(true);
 		InWindow.AddViewportWidgetContent(Layer.ToSharedRef(), IronveilDepartureView::UnderTheHud);
 	}
 
@@ -668,7 +743,10 @@ struct FIronveilDepartureCloud::FPicture
 
 	void Show(float Thick, float Distance)
 	{
-		Layer->SetVisibility(Thick > 0.f ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
+		if (bSmall != (Thick <= 0.f))
+		{
+			Shrink(!bSmall);
+		}
 		if (Look.IsValid())
 		{
 			Look->SetScalarParameterValue(TEXT("Cover"), Thick);
@@ -681,10 +759,17 @@ struct FIronveilDepartureCloud::FPicture
 	}
 
 private:
+	void Shrink(bool bInSmall)
+	{
+		bSmall = bInSmall;
+		Layer->SetRenderTransform(bSmall ? TOptional<FSlateRenderTransform>(FSlateRenderTransform(FScale2D(IronveilDepartureView::CloudUnseen))) : TOptional<FSlateRenderTransform>());
+	}
+
 	TWeakObjectPtr<UGameViewportClient> Window;
 	TStrongObjectPtr<UMaterialInstanceDynamic> Look;
 	FSlateBrush Brush;
 	TSharedPtr<SImage> Layer;
+	bool bSmall = false;
 };
 
 void FIronveilDepartureCloud::Update(const UWorld& World, bool bFilming)
@@ -694,13 +779,17 @@ void FIronveilDepartureCloud::Update(const UWorld& World, bool bFilming)
 	{
 		return;
 	}
+	if (!Look)
+	{
+		Look = UAssetManager::GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(IronveilDepartureView::CloudLook));
+	}
 	const AIronveilGameState* State = World.GetGameState<AIronveilGameState>();
 	const double Clock = State && State->GetDeparture().IsSet() ? State->GetDepartureSeconds() : IronveilDepartureView::CloudGone;
 	const double Step = FMath::Min<double>(World.GetDeltaSeconds(), IronveilDepartureView::CloudLongestStep) * IronveilDepartureView::CloudCatchesUp;
 	Seconds = FMath::Abs(Clock - Seconds) > IronveilDepartureView::CloudLetsGo ? Clock : FMath::Max(Seconds, FMath::Min(Seconds + Step, Clock));
-	if (Clock >= IronveilDeparture::Ends)
+	if (Clock >= IronveilDropClock::Ends)
 	{
-		// However slow the pictures were, it is shut when the airfield goes.
+		// However slow the pictures were, it is shut when the view goes over the land.
 		Seconds = FMath::Max(Seconds, IronveilDepartureView::CloudShut);
 	}
 	if (Seconds >= IronveilDepartureView::CloudGone)
@@ -708,11 +797,16 @@ void FIronveilDepartureCloud::Update(const UWorld& World, bool bFilming)
 		Clear();
 		return;
 	}
-	// Made in the hold: a moment's work is not felt there, and its shaders have time to be ready.
-	UGameViewportClient* const Window = !Picture && Seconds >= IronveilDeparture::RampCloses ? World.GetGameViewport() : nullptr;
+	// Made and drawn from the hold on: a moment's work is not felt there, and its shaders have time to be ready.
+	UGameViewportClient* const Window = !Picture && Seconds >= IronveilDropClock::RampCloses ? World.GetGameViewport() : nullptr;
 	if (Window)
 	{
-		Picture = MakeShared<FPicture>(*Window);
+		if (Look)
+		{
+			// Asked for as the boarding began: long there, but for whoever came in late.
+			Look->WaitUntilComplete();
+		}
+		Picture = MakeShared<FPicture>(*Window, Look ? Look->GetLoadedAsset<UMaterialInterface>() : nullptr);
 	}
 	if (Picture)
 	{
@@ -724,4 +818,5 @@ void FIronveilDepartureCloud::Clear()
 {
 	bAhead = false;
 	Picture.Reset();
+	Look.Reset();
 }

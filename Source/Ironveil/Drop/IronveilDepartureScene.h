@@ -6,14 +6,13 @@
 #include "IronveilDepartureScene.generated.h"
 
 class APlayerController;
-class ULevelStreamingDynamic;
 class UPrimitiveComponent;
 
 /**
- * The airfield a match opens on (/Game/Maps/L_Airfield), brought in on every machine, the server's too, far beyond the
- * land, and taken out again as the flight comes over it: the match itself never carries any of it. Nor does the airfield
- * carry the match: its land is left out of the picture until then. AIronveilGameState makes one when such a match is
- * planned; it goes by itself.
+ * What a match's opening needs of its map on a machine that draws, and only until its flight: the houses, props and
+ * undergrowth behind the bunker's hill are left out of the picture while everybody waits before it, and come back a part at a
+ * time while the view is in the aircraft's hold; the land under the start of the flight is sent for; the boots of everybody
+ * there are heard. AIronveilGameState makes one when such a match is planned; it goes by itself.
  */
 UCLASS(NotPlaceable, Transient)
 class IRONVEIL_API AIronveilDepartureScene : public AActor
@@ -23,32 +22,27 @@ class IRONVEIL_API AIronveilDepartureScene : public AActor
 public:
 	AIronveilDepartureScene();
 
-	/** Whether this build has the airfield at all. */
-	static bool Exists();
-
-	/** Starts loading it, without holding anything up. */
-	void BringIn();
-	/** Players are to stand on it now: waits for whatever is still missing. */
-	void BeThere();
+	/** What the map's generator marks as left out then, wherever it stands behind the hill (a component's tag). */
+	static const FName LeftOutTag;
 
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	/** Leaves the match's land out of this player's picture, or puts it back. */
-	void ShowLand(APlayerController& Viewer, bool bShow);
+	void FindLeftOut(const FTransform& Bunker);
+	/** So many of its parts are back in this player's picture. */
+	void ShowParts(APlayerController& Viewer, int32 Back);
 
-	UPROPERTY(Transient)
-	TObjectPtr<ULevelStreamingDynamic> Airfield;
-
-	/** All of the match's map but its sky. */
-	TArray<TWeakObjectPtr<UPrimitiveComponent>> Land;
-	/** Whose picture is without the land now. */
-	TWeakObjectPtr<APlayerController> LandHiddenFrom;
+	/** Nearest to the bunker first: that comes back first. */
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> LeftOut;
+	bool bFound = false;
+	/** Whose picture is without it now, and how many parts are back in it. */
+	TWeakObjectPtr<APlayerController> LeftOutFor;
+	int32 PartsBack = 0;
 	/** The land's sharp textures under the start of the flight have been asked for. */
 	bool bSentForLand = false;
 
-	/** The boots of whoever is on it. */
+	/** The boots of whoever is there. */
 	UPROPERTY(Transient)
 	FIronveilDepartureSteps Steps;
 };

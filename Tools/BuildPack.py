@@ -217,7 +217,8 @@ def container(m, opened):
             clasp(m, 112.0, y, height(112.0, y, lower, (103.5, 130.5), 1.1) + 1.0, 4.6, 3.4)
     # A grab loop at the top.
     if not plain:
-        m.strap([(147.6, -4.4, 20.2), (150.4, -3.2, 21.6), (151.4, 0.0, 22.2), (150.4, 3.2, 21.6), (147.6, 4.4, 20.2)], 2.4, 0.4, AMBER, up=(1, 0, 0.25))
+        half_grip = [(147.6, 4.4, 20.2), (149.4, 4.15, 21.1), (150.7, 3.25, 21.75), (151.4, 1.7, 22.1)]
+        m.strap([(x, -y, z) for x, y, z in half_grip] + [(151.6, 0.0, 22.2)] + half_grip[::-1], 2.4, 0.4, AMBER, up=(1, 0, 0.25))
     m.place(first, TO_BACK)
 
 
@@ -267,7 +268,7 @@ def harness(m, body):
     outward = np.stack([np.sin(turn), -np.cos(turn), np.zeros(len(turn))], 1)
     cores = np.stack([np.full(len(turn), 10.4), np.full(len(turn), 0.2), 82.5 + 7.5 * np.sin(turn)], 1)
     # On the trousers, under what hangs from the belt.
-    loop, facing = loop_round(legs, cores, outward, 0.7, np.where(np.sin(turn) > 0.6, 9.6, 12.95))
+    loop, facing = loop_round(legs, cores, outward, 0.95, np.where(np.sin(turn) > 0.6, 9.6, 12.95))
     whole, faces = np.concatenate([loop, loop[:1]]), np.concatenate([facing, facing[:1]])
     m.keep('loop', m.strap(whole, 4.2, 0.5, PADDED, up=faces, caps=(False, False)))
     if not plain:
@@ -298,7 +299,9 @@ def harness(m, body):
     along /= np.linalg.norm(along)
     side = np.cross(face[at], along)
     here = grip[at] + face[at] * 1.5
-    m.bar([here + side * a + along * b + face[at] * c for a, b, c in ((-2.4, 1.6, 0.0), (-2.9, -1.2, 0.9), (-1.6, -3.0, 1.2), (1.6, -3.0, 1.2), (2.9, -1.2, 0.9), (2.4, 1.6, 0.0))], 0.62, 6, AMBER, up=face[at])
+    half = [(2.4, 1.6, 0.0), (2.85, -0.6, 0.7), (2.7, -1.9, 1.05), (2.0, -2.8, 1.2), (0.8, -3.2, 1.3)]
+    round_it = [(-a, b, c) for a, b, c in half] + half[::-1]
+    m.bar([here + side * a + along * b + face[at] * c for a, b, c in round_it], 0.62, 8, AMBER, up=face[at])
 
 
 def buckle(m, at, along, face, length, width):

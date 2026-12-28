@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropSite.h"
 
 class UPoseableMeshComponent;
@@ -53,13 +54,23 @@ namespace IronveilDropWorks
 	void Apply(UPoseableMeshComponent& Mesh, const FIronveilDropWorksPose& Pose, int32 Level);
 }
 
-/** What the drop's materials read from each part (custom primitive data: IronveilItemModels.cpp, IronveilDropAircraft.cpp, IronveilDropLamps.cpp). */
+/** What the drop's materials read from each part (custom primitive data: IronveilItemModels.cpp, IronveilDropAircraft.cpp, IronveilDropLamps.cpp, IronveilDropBelts.cpp). */
 namespace IronveilDropData
 {
+	/** M_ItemSheet and M_DropWorks, the aircraft's outside: how much of the day is kept off it, 0 to 1. Nothing else sets it, so a gun or a crate has all of its light. */
+	inline constexpr int32 SheetInDark = 0;
 	/** M_DropHold: how far the ramp stands open, 0 to 1, and with it the day that falls in. */
 	inline constexpr int32 HoldOpen = 0;
+	/** M_DropHold: how much darker its lamps and the glass of its windows look than to whoever sits under them, 0 to 1: an eye out in the day sees the far end in the dark. */
+	inline constexpr int32 HoldDimmed = 1;
+	/** M_DropHold, for what goes by outside its round windows: how far it has gone along the ground, as a share of the way after which the trees come round again; and how high its middle is over it (metres). */
+	inline constexpr int32 HoldGone = 2;
+	inline constexpr int32 HoldHigh = 3;
+	inline constexpr double HoldGoneEvery = 6400.0;
 	/** M_DropBlur: how much there is to see of the wing tips' trails, or of the first propeller's disc and in the next numbers of the others', 0 to 1. */
 	inline constexpr int32 BlurStrength = 0;
+	/** M_DropBlur, for the trails: 0 for those of the climb, 1 for the longer, broader ones over the land. */
+	inline constexpr int32 BlurOverLand = BlurStrength + 1;
 	/** M_DropBlur: how far the first propeller has turned (turns, 0 to 1), and in the next numbers the others. */
 	inline constexpr int32 BlurTurn = BlurStrength + IronveilDropPropellers;
 	/** M_DropLamps: how bright the lamps in the noses of the wheel fairings, those on the nose leg's doors and the beacons are, 0 to 1. */
@@ -73,4 +84,11 @@ namespace IronveilDropData
 	/** M_DropWake: how large the puffs are. */
 	inline constexpr int32 WakeSize = WakePuffs + WakePuffSize * WakePuffCount;
 	inline constexpr int32 WakeCount = WakeSize + 1;
+	/** M_DropShade: how much is left of the dark under the main wheels, the nose wheels and the belly, 0 to 1. */
+	inline constexpr int32 ShadeMain = 0;
+	inline constexpr int32 ShadeNose = 1;
+	inline constexpr int32 ShadeBelly = 2;
+	/** M_DropBelts: how far the lap belt of each seat is across, 0 to 1, one after the other; and how far the ramp stands open. */
+	inline constexpr int32 Belts = 0;
+	inline constexpr int32 BeltsOpen = Belts + IronveilDeparture::SeatCount;
 }

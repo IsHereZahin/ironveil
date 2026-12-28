@@ -195,7 +195,7 @@ void FIronveilBodyLayer::TakeHand(FCompactPose& Pose, bool bLeft, const FIronvei
 	const double Side = bLeft ? 1.0 : -1.0;
 	Turn(Arm.Other, GetTurn(FVector(0.0, 0.0, Side * Hand.Shoulder * Hand.Share)));
 
-	const FTransform Chest = Hand.bOnChest ? ChestAtRest.Inverse() * Placed[Back[2]] : FTransform::Identity;
+	const FTransform Chest = Hand.bOnChest ? ChestAtRest.Inverse() * Placed[Back[1]] : FTransform::Identity;
 	const FVector Shoulder = Placed[Arm.Upper].GetLocation();
 	const FVector From = Placed[Arm.End].GetLocation();
 	const FVector Elbow = FMath::Lerp((Placed[Arm.Lower].GetLocation() - Shoulder).GetSafeNormal(), Chest.TransformVectorNoScale(Hand.Elbow).GetSafeNormal(), Hand.Share);
@@ -297,7 +297,8 @@ void FIronveilBodyLayer::CacheBones(const FCompactPose& Pose)
 		*Uses[Index] = Bones.IndexOfByKey(Found[Index]);
 	}
 	HipsAtRest = GetAtRest(Pose, Bones[Pelvis]);
-	ChestAtRest = GetAtRest(Pose, Bones[Back[2]]);
+	// The ribs, which the harness lies on: the collar over them turns farther.
+	ChestAtRest = GetAtRest(Pose, Bones[Back[1]]);
 	HeadAtRest = GetAtRest(Pose, Bones[Head]);
 	for (int32 Side = 0; Side < 2; ++Side)
 	{

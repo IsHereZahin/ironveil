@@ -1,20 +1,24 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Drop/IronveilWayAboard.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
 class AIronveilCharacter;
+class UExponentialHeightFogComponent;
 class UWorld;
-struct FIronveilBoarder;
 struct FMinimalViewInfo;
+struct FStreamableHandle;
 
 /** The shots between the call to board and the flight over the land. */
 enum class EIronveilDepartureShot : uint8
 {
-	/** Without a cut: close behind the own running body, up the ramp and in over the heads, and round it as it sits down. */
+	/** Without a cut: close behind the own running body, up the ramp and in over the heads, as far as its seat. */
 	Aboard,
-	/** Low beside the runway: the aircraft comes, passes and leaves the ground. */
-	Runway,
+	/** From farther in along the hold: the whole body beside its seat, as it turns and sits down; then closer, with the hold beside it. */
+	Seat,
+	/** Low beside the strip: the aircraft comes, passes and leaves the ground. */
+	Strip,
 	/** Along with it in the climb, from beside it round to behind it, into the cloud. */
 	Climb,
 };
@@ -28,38 +32,30 @@ struct FIronveilDepartureFrame
 	float FieldOfView = 90.f;
 };
 
-/** Somebody else on the apron, as the chasing lens has to mind them. */
+/** Somebody else before the bunker, as the chasing lens has to mind them. */
 struct FIronveilDepartureNeighbour
 {
 	FVector Feet = FVector::ZeroVector;
 	FVector Velocity = FVector::ZeroVector;
 };
 
-/** Who goes aboard after the own body. */
-struct FIronveilDepartureCompany
-{
-	/** So many of them have a seat nearer the ramp. */
-	int32 After = 0;
-	/** The next one's foot is on the ramp so long after the own (s); as much as this when nobody follows. */
-	double Gap = 1.0;
-};
-
-/** Where the camera stands from the call to board until the flight, by the clock alone (IronveilDeparture's seconds). */
+/** Where the camera stands from the call to board until the flight, by the clock alone (IronveilDropClock). */
 namespace IronveilDepartureView
 {
-	EIronveilDepartureShot ShotAt(double Seconds);
+	EIronveilDepartureShot ShotAt(const FIronveilWayAboard& Way, double Seconds);
 
-	/** Still out on the tarmac, before the lens goes up to the ramp behind the body. */
-	bool IsOnApron(const FIronveilBoarder& Boarder, double Seconds);
+	/** Still out on the paving, before the lens goes up to the ramp behind the body. */
+	bool IsOnApron(const FIronveilWayAboard& Way, double Seconds);
 
 	/**
-	 * The shot's picture at a time. Look: how far the viewer has turned their own view aside; Raised: how far the
-	 * chase has risen over the heads round it, 0 low behind the body to 1 (Crowding).
+	 * The shot's picture at a time. Gap: how long after the own foot the next one's is on the ramp (s); Look: how far the
+	 * viewer has turned their own view aside; Raised: how far the chase has risen over the heads round it, 0 low behind
+	 * the body to 1 (Crowding).
 	 */
-	FIronveilDepartureFrame FrameAt(EIronveilDepartureShot Shot, const FIronveilBoarder& Boarder, const FIronveilDepartureCompany& Company, double Seconds, const FRotator& Look, double Raised);
+	FIronveilDepartureFrame FrameAt(EIronveilDepartureShot Shot, const FIronveilWayAboard& Way, double Gap, double Seconds, const FRotator& Look, double Raised);
 
-	/** 0 with room round the low chasing lens and a free sight of the own body in the next moments, 1 with somebody in the way. */
-	double Crowding(const FIronveilBoarder& Boarder, double Seconds, TConstArrayView<FIronveilDepartureNeighbour> Others);
+	/** 0 with room round the low chasing lens and before it, and a free sight of the own body in the next moments; 1 with somebody in the way. */
+	double Crowding(const FIronveilWayAboard& Way, double Seconds, TConstArrayView<FIronveilDepartureNeighbour> Others);
 
 	/** How much of the picture is cloud, 0 to 1: it closes over the climb, and is torn open over the land after Ends. */
 	float CloudAt(double Seconds);
@@ -80,6 +76,9 @@ public:
 	 */
 	bool Film(const AIronveilCharacter& Watched, const FRotator& Looking, float DeltaSeconds, const FIronveilDepartureFrame& Before, FIronveilDepartureFrame& Frame);
 
+	/** The strip is being filmed. */
+	bool IsBesideStrip() const { return Target.IsValid() && Shot == EIronveilDepartureShot::Strip; }
+
 	/** How the eye follows from the sun into the hold and out again, for the picture just filmed. */
 	void AdaptEye(FMinimalViewInfo& View) const;
 
@@ -92,15 +91,18 @@ private:
 	bool Advance(const AIronveilCharacter& Watched, bool bJoins, float DeltaSeconds);
 	/** The viewer's own look round, within its limits; it comes back by itself. */
 	void TurnLook(const FRotator& Looking, float DeltaSeconds, bool bAfresh);
-	static FIronveilDepartureCompany CompanyOf(const AIronveilCharacter& Watched);
+	/** How long after them the next one is on the ramp. */
+	static double GapBehind(const AIronveilCharacter& Watched);
 	void FollowCrowd(const AIronveilCharacter& Watched, float DeltaSeconds);
 	/** The first moments of the chase: round the body from where the view was to where it is going. */
 	void BlendIn(const FVector& Feet, FIronveilDepartureFrame& Frame);
 
 	TWeakObjectPtr<const AIronveilCharacter> Target;
+	/** Theirs: worked out as the filming begins, and again when the match says how long the ramp waits. */
+	TOptional<FIronveilWayAboard> Way;
 	EIronveilDepartureShot Shot = EIronveilDepartureShot::Aboard;
 	double ShotSeconds = 0.0;
-	FIronveilDepartureCompany Company;
+	double Gap = 0.0;
 	/** The own foot is on the ramp or farther: in the aircraft's shade. */
 	bool bInside = false;
 	/** This is the last picture in the hold. */
@@ -120,6 +122,26 @@ private:
 	double RaisedRate = 0.0;
 };
 
+/**
+ * The haze as the lens beside the strip sees it. A long lens draws the far bunker close, and with it all the haze on the way:
+ * the hall's shade was milky blue. So it lies thinner on the land the longer the lens is, for this one shot.
+ */
+class FIronveilLensHaze
+{
+public:
+	/** Every frame of that shot. */
+	void Thin(const UWorld& World, float FieldOfView);
+	/** The map's own haze again, if it was thinned. */
+	void GiveBack();
+
+private:
+	void Show(float Share);
+
+	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
+	float Own = 0.f;
+	float Shown = 1.f;
+};
+
 /** The cloud over the end of the climb and the first moments over the land: the whole screen, under everything the HUD draws. */
 class FIronveilDepartureCloud
 {
@@ -131,6 +153,8 @@ public:
 private:
 	struct FPicture;
 	TSharedPtr<FPicture> Picture;
+	/** What it is drawn with, sent for as the filming begins. */
+	TSharedPtr<FStreamableHandle> Look;
 	bool bAhead = false;
 	/** The opening's time as the cloud shows it: the clock's, followed evenly. */
 	double Seconds = 0.0;

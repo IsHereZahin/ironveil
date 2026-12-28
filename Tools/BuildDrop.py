@@ -98,6 +98,20 @@ def write_parts(path, levels, bones):
                 out.write(values.tobytes())
 
 
+#: Where fin and tail plane stand on the body's end (cm in the aircraft's space, both sides alike), how softly that runs out, and how much of the shade there is left.
+TAIL_ROOT, ROOT_RUNS_OUT, ROOT_SHADE = np.array([(-1160, 0, 95), (-780, 150, 300)], float), 90.0, 0.5
+
+
+def open_root(points, seen):
+    """
+    Three surfaces meet at the tail's root and each takes the others' sky: in full, that shade lay there as two dark smudges
+    (review of the opening, round 1), in the paint and in the mask, and the game's own shadows come on top. Half of it is left.
+    """
+    at = np.abs(points * [0, 1, 0]) + points * [1, 0, 1]
+    off = np.linalg.norm(np.maximum(np.maximum(TAIL_ROOT[0] - at, at - TAIL_ROOT[1]), 0), axis=1)
+    return 1 - (1 - seen) * (1 - (1 - ROOT_SHADE) * (1 - step(0, ROOT_RUNS_OUT, off)))
+
+
 def soft_sky(model_points, points, normals, count=48):
     """
     The sky every spot sees, for something up to 30 m wide: from a finer picture of it than the items need, and then evened
@@ -119,7 +133,7 @@ def soft_sky(model_points, points, normals, count=48):
             mean = sum(np.bincount(i, facing * share * seen, count_) for i, (_, share) in zip(index, corners)) / np.maximum(held, 1e-9)
             out += facing * sum(mean[i] * share for i, (_, share) in zip(index, corners))
             whole += facing
-    return out / np.maximum(whole, 1e-9)
+    return open_root(points, out / np.maximum(whole, 1e-9))
 
 
 def baked(sheet, sky, *more):
@@ -172,7 +186,7 @@ class Aircraft:
         hull, ramp = (m.triangles() for m in self.solid)
         parts, lining = ([len(level.points) for level in levels] for levels in (self.works, self.holds))
         print('%.2f and %.2f pixels a cm; airframe %d, ramp %d, works %s, hold %s' % (self.sheet.density, self.lining.density, hull, ramp, parts, lining))
-        print('on the airfield %d triangles, over the land %d and the ramp' % (hull + ramp + parts[0] + lining[0] + 8, hull + parts[-1] + lining[-1] + 16), flush=True)
+        print('on the ground %d triangles, over the land %d and the ramp' % (hull + ramp + parts[0] + lining[0] + 8, hull + parts[-1] + lining[-1] + 16), flush=True)
 
     def save(self, folder=OUT):
         for model in self.clear:
@@ -211,6 +225,8 @@ def cloud(folder=None, size=256):
 
 #: The states the pictures show, and in each the views: from where, whereto, how wide; what else differs.
 GROUND, SHUT, CLIMB, LAND = {}, dict(ramp=-17.0), dict(ramp=-17.0, flap=0.5, ground=False), dict(ramp=9.0, gear=0.0, ground=False, level=2)
+#: How bright the hold's lamps look over the land to an eye out in the day (1 less HoldDimmedByDay, IronveilDropPlane.cpp).
+LAMPS_BY_DAY = 0.3
 #: From inside, as the phone's screen shows it: from the seats 5 and 16 (as the game counts them), from both ends, from the aisle.
 INSIDE = {
     'seat5_across': (GROUND, (284, 104, -18), (250, -150, -40), 80), 'seat5_along': (GROUND, (284, 100, -18), (-380, -40, -50), 80),
@@ -240,7 +256,8 @@ def pictures(aircraft, folder, names=None):
         # In flight the sun stands higher and off to the side.
         sun = DropLook.SUN_ON_STAND if state.get('ground', True) else (-0.55, 0.45, 0.70)
         DropLook.shoot(aircraft.pieces(**state, inside=inside), eye, target, os.path.join(folder, name + '.jpg'), 1600 if inside else 1200, 720 if inside else 680, fov, sun=sun,
-                       open_=0.0 if state.get('ramp') == SHUT['ramp'] else 1.0, shadows=not inside)
+                       open_=0.0 if state.get('ramp') == SHUT['ramp'] else 1.0, shadows=not inside, lamps=LAMPS_BY_DAY if state is LAND else 1.0,
+                       exposure=DropLook.HOLD_EXPOSURE if inside else DropLook.OUTSIDE_EXPOSURE)
 
 
 if __name__ == '__main__':

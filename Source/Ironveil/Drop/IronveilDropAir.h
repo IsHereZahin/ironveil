@@ -28,8 +28,8 @@ struct FIronveilAirStreaks
 /**
  * The air a jumping player falls through, on their own machine only: from high up the land lies under an even, faint haze,
  * a layer of broken cloud hangs under the plane, the air streaks by at the picture's sides, the wind roars with the speed,
- * and the eye keeps the land as bright as it is, look up or down. Nothing of it is in the map; all of it is gone by the
- * time the ground is near.
+ * and the eye keeps the land as bright as it is, look up or down, until the feet are on it. Nothing of it is in the map;
+ * the rest is gone by the time the ground is near.
  */
 UCLASS(Transient)
 class IRONVEIL_API UIronveilDropAir : public UActorComponent
@@ -39,6 +39,9 @@ class IRONVEIL_API UIronveilDropAir : public UActorComponent
 public:
 	/** Every frame from aboard the plane until the feet are down. Height: over what is straight below (cm); Plane: as high as it flies in the world, PlaneHeight: over the map's lowest ground. */
 	void Update(float DeltaSeconds, EIronveilDropStage Stage, float Height, double Plane, float PlaneHeight, const FVector& Velocity, const FRotator& View);
+
+	/** Every frame of the way aboard, by the opening's clock: the climb's haze, which Update takes back under the cloud. */
+	void Climb(double Seconds);
 
 	/** Down: the haze and the clouds are gone, the wind dies away. */
 	void End();
@@ -51,11 +54,13 @@ protected:
 
 private:
 	void ShowClouds(float DeltaSeconds, EIronveilDropStage Stage, double Plane, float PlaneHeight, const FVector& Velocity, const FRotator& View);
-	void ShowHaze(float Height);
-	void SetHaze(float Thin);
+	void FindFog();
+	/** Thin: how far the haze is the high air's; Thick: how far it is the climb's, up into the cloud. */
+	void ShowHaze(float Thin, float Thick);
+	void SetHaze(float Thin, float Thick);
 	void ShowShadows(float Height);
 	void SetShadows(float High);
-	void HoldEye(float Height);
+	void HoldEye();
 
 	/** A graphics setting that is another one high up, and the player's own again further down. */
 	struct FHighSetting
@@ -91,8 +96,11 @@ private:
 	/** The map's own fog, given back at the end. */
 	float FogDensity = 0.f;
 	FLinearColor FogColor = FLinearColor::Black;
-	/** How far the haze has thinned to the high air's, and how much of the farther shadows is on, 0 to 1. */
+	float FogFrom = 0.f;
+	float FogMost = 1.f;
+	/** How far the haze has thinned to the high air's, thickened to the climb's, and how much of the farther shadows is on, 0 to 1. */
 	float ShownThin = 0.f;
+	float ShownThick = 0.f;
 	float ShownHigh = 0.f;
 	bool bLookedForFog = false;
 	/** Asked for once each jump: without a sound device there is nothing to get. */

@@ -6,7 +6,7 @@
 enum class EIronveilDropStage : uint8
 {
 	None,
-	/** From the airfield's apron into the plane, and seated in it until it is over the land (IronveilDeparture). */
+	/** From the bunker's apron into the plane, and seated in it until it is over the land (IronveilDeparture). */
 	Boarding,
 	/** In the plane over the land, unseen, until they jump or the door shuts. */
 	Aboard,

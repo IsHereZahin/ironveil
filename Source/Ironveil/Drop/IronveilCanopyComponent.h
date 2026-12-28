@@ -45,7 +45,12 @@ public:
 		PackedBefore = ShoulderR + 3,
 		OutBefore,
 		WideBefore,
-		GoingBefore
+		GoingBefore,
+		/** The four places of a frame ago; the engine has room for one number more. */
+		HandLBefore,
+		HandRBefore = HandLBefore + 3,
+		ShoulderLBefore = HandRBefore + 3,
+		ShoulderRBefore = ShoulderLBefore + 3
 	};
 
 	UIronveilCanopyComponent();
@@ -56,16 +61,21 @@ public:
 	/** Its cells teal over the viewer's own side, and in one of a few other colours over every other. */
 	void Open(float Yaw);
 
-	/** Lets go of the player: the cloth sinks away on the far side of them, seen toward ViewYaw. Nothing if it is not open. */
+	/** Lets go of the player: the cloth folds up over them and is blown off to a side, seen toward ViewYaw. Nothing if it is not open. */
 	void Fold(float ViewYaw);
 
-	/** Every frame, open or not: the way its wearer faces and moves. Once let go it needs this no more. */
+	/** Every frame, open or not: the way its wearer faces and moves. Once let go it goes along with them; without word, as it last did. */
 	void Follow(float DeltaSeconds, float Yaw, const FVector& Velocity);
+
+	/** Not opened yet, or let go and out of sight. */
+	bool IsAway() const { return Phase == EPhase::Away; }
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
-	/** Swinging, into its turn (roll), and nose down with speed or up with the brakes (pitch); the wearer hangs in line with it. */
+	/** Swinging, into its turn (roll), and nose down with speed or up with the brakes (pitch). */
 	FRotator GetLean() const { return FRotator(Pitch + SwingPitch, 0.f, Roll + SwingRoll); }
+	/** How its wearer leans: in line with it, but for a little swing of their own. */
+	FRotator GetWearerLean() const { return GetLean() + WearerSwing; }
 
 	/** How fast it came down last: 0 gliding, 1 as fast as it can. It is kept after the landing. */
 	float GetHaste() const { return Dive; }
@@ -78,8 +88,17 @@ private:
 		Sinking
 	};
 
+	/** A place of its data as it was set last. */
+	struct FHeld
+	{
+		EData Now;
+		EData Before;
+		FVector Place = FVector::ZeroVector;
+	};
+
 	void Set(EData What, float Value) { SetCustomPrimitiveDataFloat(static_cast<int32>(What), Value); }
-	void SetPlace(EData What, const FVector& Place);
+	/** Once a frame while it shows, as SetShape. */
+	void SetPlace(FHeld& Held, const FVector& Place);
 	/** Once a frame while it shows: with the new shape goes the one before, for the motion vectors. */
 	void SetShape(float InPacked, float InOut, float InWide);
 	void SetGoing(float InGoing);
@@ -112,22 +131,32 @@ private:
 	float Wide = 1.f;
 	float Going = 0.f;
 
+	FHeld HandL{ EData::HandL, EData::HandLBefore };
+	FHeld HandR{ EData::HandR, EData::HandRBefore };
+	FHeld ShoulderL{ EData::ShoulderL, EData::ShoulderLBefore };
+	FHeld ShoulderR{ EData::ShoulderR, EData::ShoulderRBefore };
+
 	/** Seconds the rehearsal has really been drawn; over once it reaches its length. */
 	float Rehearsed = 0.f;
 	EPhase Phase = EPhase::Away;
 	/** Seconds in this phase. */
 	float Age = 0.f;
 	float LastYaw = 0.f;
-	/** Let go: where it hung, and the way it falls. */
+	/** Let go: where it would hang by now, how fast its wearer goes (not up), and where it is blown from there. */
 	FVector LetGo = FVector::ZeroVector;
+	FVector Along = FVector::ZeroVector;
 	FVector Away = FVector::ZeroVector;
 	/** Leaning into a turn, and nose down with speed or up with the brakes (degrees). */
 	float Roll = 0.f;
 	float Pitch = 0.f;
 	float SwingRoll = 0.f;
 	float SwingPitch = 0.f;
+	FRotator WearerSwing = FRotator::ZeroRotator;
 	/** 0 gliding, 1 going down as fast as it can. */
 	float Dive = 0.f;
-	/** Where in its slow swing this player is, so that no two hang alike. */
+	/** Where in its slow swing this player is, so that no two hang alike; and the side it swings to first, 1 the right one. */
 	float SwingStart = 0.f;
+	float SwingSide = 1.f;
+	/** Which way it flew in the last picture, if any (degrees). */
+	TOptional<float> LastFlight;
 };

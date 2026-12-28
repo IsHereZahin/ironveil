@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/WeakObjectPtr.h"
 
 class UMaterialParameterCollection;
 class UWorld;
@@ -42,7 +43,7 @@ struct IRONVEIL_API FIronveilDropView
 	/** The body shakes in the rushing air, and the eye with it: a hair, more the faster it falls (cm/s). */
 	static FRotator GetShake(double Seconds, float Speed);
 
-	/** The leaves between the eye and the body thin away, so much (0 to 1): no crown may stand before a player who lands. */
+	/** The leaves between the eye and the body and those round the eye thin away, so much (0 to 1): no crown may stand before a player who lands. */
 	void ClearLeaves(float Much) { LeavesClear = Much; }
 	/** Tells the leaves, once a frame, where the eye sees the body it follows, so that nothing green stands before it; bFollows false: nobody. */
 	void TellLeaves(UWorld& World, const FVector& Body, const FVector& Eye, const FRotator& View, bool bFollows);
@@ -65,10 +66,11 @@ private:
 	/** Which side it is getting out to: 1 past the wing's nose, -1 past its tail, 0 neither. */
 	int32 WingSide = 0;
 	float LeavesClear = 0.f;
-	/** The leaves were last told of somebody; and where the eye and the body were then. */
+	/** The leaves were last told of somebody; where the eye was then, the way from it to the body, and that way as the bowing plants have it. */
 	bool bLeavesTold = false;
 	FVector ToldEye = FVector::ZeroVector;
-	FVector ToldBody = FVector::ZeroVector;
+	FVector ToldWay = FVector::ZeroVector;
+	FVector BowedWay = FVector::ZeroVector;
 	/** Asked for once: a map made before there was one has none. */
 	TWeakObjectPtr<UMaterialParameterCollection> Sight;
 	bool bLookedForSight = false;
@@ -78,10 +80,14 @@ private:
 namespace IronveilSight
 {
 	inline const TCHAR* const Asset = TEXT("/Game/Maps/MPC_Sight.MPC_Sight");
-	/** The body as the eye sees it: to the right, up and ahead (cm; 0 when nobody is followed), and how much the leaves before it are thinned for a landing (0 to 1). */
+	/** The body as the eye sees it: to the right, up and ahead (cm; 0 when nobody is followed), and how much the leaves before it and round the eye are thinned for a landing (0 to 1). */
 	inline const TCHAR* const Player = TEXT("Player");
-	/** From the eye to the body as the world lies (cm), and 1 while somebody is followed; the same in the last picture; and how far the eye went since then. */
+	/**
+	 * From the eye to the body as the world lies (cm), and 1 while somebody is followed, coming a little after a turn of the view;
+	 * how far off the true way that is (cm); and both as they were in the last picture.
+	 */
 	inline const TCHAR* const Way = TEXT("Way");
 	inline const TCHAR* const WayWas = TEXT("WayWas");
-	inline const TCHAR* const Step = TEXT("Step");
+	inline const TCHAR* const Lag = TEXT("Lag");
+	inline const TCHAR* const LagWas = TEXT("LagWas");
 }

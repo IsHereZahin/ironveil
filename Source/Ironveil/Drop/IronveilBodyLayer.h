@@ -7,7 +7,7 @@ struct FBoneContainer;
 struct FCompactPose;
 
 /**
- * What is added to the clips of a body between the airfield and the ground, at one moment: worked out on the game thread
+ * What is added to the clips of a body between the bunker and the ground, at one moment: worked out on the game thread
  * (IronveilBoardingSteps, FIronveilSeated, FIronveilFalling, FIronveilTouchdown), put on the pose wherever that is made.
  * Places are in the body's space: X to its left, Y ahead, Z up (cm). A turn is three angles (degrees): to the right seen
  * from above, forward, the left side up.
@@ -68,7 +68,7 @@ struct FIronveilBodyTouch
 	/** They stand on the transport's floor, not on the level. */
 	bool bAboard = false;
 
-	/** Where the body is along the standing transport (IronveilBoardingSteps::GetAlong), and in its own space the ways to that nose and up. */
+	/** Where the body is along the standing transport (IronveilDeparture::GetAlong), and in its own space the ways to that nose and up. */
 	double Along = 0.0;
 	FVector Nose = FVector(0.0, 1.0, 0.0);
 	FVector Up = FVector::UpVector;

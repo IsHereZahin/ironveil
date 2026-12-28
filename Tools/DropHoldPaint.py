@@ -333,7 +333,8 @@ def hemmed(c, a0, b0, a1, b1, wide, thread):
 
 
 def paint_pan(c):
-    """A seat's canvas, unfolded: slung over the tube before and at both sides, plain, its hems sewn down, the lap belt laid across its back."""
+    """A seat's canvas, unfolded: slung over the tube before and at both sides, plain, its hems sewn down, and the two plates the lap belt goes
+    through beside the sitter's hips (HalfLap in IronveilDropBelts.cpp ends in them)."""
     wide, deep = 60.0, 49.7
     hemmed(c, 5.2, 5.0, wide - 5.2, deep + 8, 3.4, THREAD)
     # Worn pale where one sits, drawn into a few folds toward the front tube.
@@ -342,10 +343,8 @@ def paint_pan(c):
         c.cut(line([(a, 9.5), (a + lean, 21)], 0.4), 0.35, 3.2)
     # Darker only where it goes round the tubes and under the back.
     c.shade(rect(-6, -6, 70, 1.4), 0.35, 3.5).shade(rect(-6, -6, 1.4, 70), 0.30, 3.0).shade(rect(wide - 1.4, -6, 70, 70), 0.30, 3.0).shade(rect(-6, 47, 70, 60), 0.30, 7.0)
-    strap(c, [(3, 42.0), (28, 40.6)], 4.2, BELT, 0.8, 0.22)
-    strap(c, [(wide - 3, 42.4), (31, 40.6)], 4.2, BELT, 0.8, 0.22)
-    buckle = rect(26.4, 37.6, 33.6, 43.6, 1.0)
-    proud(c, buckle, METAL, 1.2, 0.6, 1.6, 0.25, 0.6).lay(rect(28.4, 39.3, 31.6, 41.9, 0.6), DULL)
+    for a in (13.4, wide - 13.4):
+        proud(c, rect(a - 3.2, 32.6, a + 3.2, 37.6, 0.9), DULL, 0.9, 0.5, 1.4, 0.25, 0.5).cut(line([(a - 2.3, 34.9), (a + 2.3, 34.9)], 0.5), 0.6, 0.9)
 
 
 def paint_net(c):

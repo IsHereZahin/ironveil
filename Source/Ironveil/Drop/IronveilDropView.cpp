@@ -195,10 +195,19 @@ void FIronveilDropView::TellLeaves(UWorld& World, const FVector& Body, const FVe
 	// A leap (a spectator's next player, a new match) is no motion.
 	constexpr double Leap = 300.0;
 	const bool bFollowed = bLeavesTold && bFollows && FVector::DistSquared(Eye, ToldEye) < FMath::Square(Leap);
-	const FVector LastEye = bFollowed ? ToldEye : Eye;
-	const FVector LastBody = bFollowed ? ToldBody : Body;
+	// The eye goes round the body on its arm, a metre and more to the side in a tenth of a second: a shrub that bowed by that
+	// to the picture dropped flat and sprang back (plant review 6). The plants follow it a breath later, and never so far behind
+	// that one would still stand before the body after a flick.
+	constexpr float BowsWithin = 0.12f;
+	constexpr double MostLag = 60.0;
+	const FVector Way = Body - Eye;
+	const FVector WayWas = bFollowed ? ToldWay : Way;
+	const FVector BowedWas = bFollowed ? BowedWay : Way;
+	const FVector Lag = ((BowedWas - Way) * FMath::Exp(-World.GetDeltaSeconds() / BowsWithin)).GetClampedToMaxSize(MostLag);
+	const FVector LagWas = BowedWas - WayWas;
 	ToldEye = Eye;
-	ToldBody = Body;
+	ToldWay = Way;
+	BowedWay = Way + Lag;
 	bLeavesTold = bFollows;
 	if (!bLookedForSight)
 	{
@@ -208,12 +217,13 @@ void FIronveilDropView::TellLeaves(UWorld& World, const FVector& Body, const FVe
 	UMaterialParameterCollectionInstance* const Shown = Sight.IsValid() ? World.GetParameterCollectionInstance(Sight.Get()) : nullptr;
 	if (Shown)
 	{
-		const FVector Seen = View.UnrotateVector(Body - Eye);
+		const FVector Seen = View.UnrotateVector(Way);
 		Shown->SetVectorParameterValue(IronveilSight::Player,
 			bFollows ? FLinearColor(static_cast<float>(Seen.Y), static_cast<float>(Seen.Z), static_cast<float>(FMath::Max(Seen.X, 1.0)), LeavesClear) : FLinearColor(0.f, 0.f, 0.f, 0.f));
 		const float Followed = bFollows ? 1.f : 0.f;
-		Shown->SetVectorParameterValue(IronveilSight::Way, FLinearColor(FVector4f(FVector3f(Body - Eye), Followed)));
-		Shown->SetVectorParameterValue(IronveilSight::WayWas, FLinearColor(FVector4f(FVector3f(LastBody - LastEye), Followed)));
-		Shown->SetVectorParameterValue(IronveilSight::Step, FLinearColor(FVector4f(FVector3f(Eye - LastEye), 0.f)));
+		Shown->SetVectorParameterValue(IronveilSight::Way, FLinearColor(FVector4f(FVector3f(BowedWay), Followed)));
+		Shown->SetVectorParameterValue(IronveilSight::WayWas, FLinearColor(FVector4f(FVector3f(BowedWas), Followed)));
+		Shown->SetVectorParameterValue(IronveilSight::Lag, FLinearColor(FVector4f(FVector3f(Lag), 0.f)));
+		Shown->SetVectorParameterValue(IronveilSight::LagWas, FLinearColor(FVector4f(FVector3f(LagWas), 0.f)));
 	}
 }

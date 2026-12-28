@@ -110,7 +110,7 @@ void FIronveilDropPoses::Update(UAnimInstance& Body, EIronveilDropStage Stage, c
 		{
 			TakeSeat(Body, Motion);
 		}
-		else if (Motion.Seat != INDEX_NONE && IronveilBoardingSteps::GetWalkShare(Motion.Along) > 0.f)
+		else if (Motion.Seat != INDEX_NONE && IronveilBoardingSteps::GetWalkShare(Motion.Seat, Motion.Along) > 0.f)
 		{
 			Walk(Body, Motion);
 		}
@@ -126,11 +126,11 @@ void FIronveilDropPoses::Update(UAnimInstance& Body, EIronveilDropStage Stage, c
 		}
 		else if (IsOverTheLand(Before))
 		{
-			Stop(Body, LandBlend);
+			Finish(Body, LandBlend);
 		}
 		else if (Showing == RollPose && !Motion.bRolls)
 		{
-			Stop(Body, RollBlend);
+			Finish(Body, RollBlend);
 		}
 		break;
 	}
@@ -218,4 +218,10 @@ void FIronveilDropPoses::Stop(UAnimInstance& Body, float BlendOut)
 		Body.Montage_Stop(BlendOut, Move);
 	}
 	Showing = NAME_None;
+}
+
+void FIronveilDropPoses::Finish(UAnimInstance& Body, float BlendOut)
+{
+	Stop(Body, BlendOut);
+	Moves.Reset();
 }

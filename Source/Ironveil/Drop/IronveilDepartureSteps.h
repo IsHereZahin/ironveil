@@ -8,7 +8,7 @@ class AIronveilGameState;
 class USoundBase;
 
 /**
- * The boots of everybody near the listener while they wait on the airfield and board the transport: on its tarmac, and on
+ * The boots of everybody near the listener while they wait before the bunker and board the transport: on its paving, and on
  * metal from the foot of the ramp on. Each is heard as that body's own foot comes down. AIronveilDepartureScene runs it on
  * every machine, from what that machine knows of the bodies anyway; the match itself has none of it.
  */
@@ -48,8 +48,8 @@ private:
 
 	/** All the takes, before the first is needed. */
 	void Load();
-	/** Follows one body for a frame, and says in OutBoots what comes down in it. */
-	static void Follow(FBoots& OutBoots, const AIronveilCharacter* Body, const FTransform& Transport, float DeltaSeconds);
+	/** Follows one body for a frame, and says in OutBoots what comes down in it. Ground: how high the paving they wait on lies. */
+	static void Follow(FBoots& OutBoots, const AIronveilCharacter* Body, const FTransform& Transport, double Ground, float DeltaSeconds);
 	/** Whether these boots are among the few nearest that step, or drowned out by the others. */
 	bool IsHeard(const FBoots& Boots) const;
 

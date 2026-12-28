@@ -3,12 +3,13 @@
 #include "Drop/IronveilBodyLayer.h"
 #include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropPoses.h"
+#include "Drop/IronveilWayAboard.h"
 #include "Math/RandomStream.h"
 
 namespace
 {
-	/** The run gives way to the walk from this far before the ramp's hinge on, over this much of the way (cm): as they come in under the roof and slow down. */
-	constexpr double WalkBefore = 30.0;
+	/** The run gives way to the walk from this far before they are as slow as a walk on, over this much of the way (cm). */
+	constexpr double WalkBefore = 80.0;
 	constexpr double WalkWithin = 60.0;
 	/** The run's foot is under the body this much of a cycle sooner after it came down than the walk's: then both stand on the same one. */
 	constexpr float RunAhead = 0.175f;
@@ -18,8 +19,9 @@ namespace
 	constexpr double LookStep = 0.05;
 	constexpr double LookAhead = 12.0;
 
-	/** Up the ramp a step is this share of one on level ground. */
+	/** Up the ramp a step is this share of one on level ground, until this far before its hinge (cm). */
 	constexpr double ClimbingStride = 0.86;
+	constexpr double ClimbedBefore = 30.0;
 	/** The hips come round the bends of the floor, at the ramp's foot and its hinge, over this far to each side of them (cm). */
 	constexpr double HipsRound = 50.0;
 	/** On the ramp they are this much lower (cm): the leg behind stands lower than the body. The body leans into it from the hips and from the back (degrees). */
@@ -35,7 +37,8 @@ namespace
 	const FVector2f DucksBack(8.f, 17.f);
 	constexpr double DucksHead = 0.55;
 
-	/** Some let a hand run along the cable under the hold's roof (Tools/DropHold.py, CABLE): from this far past the hinge on, up and down again within so far, down before they turn to their seat (cm). */
+	/** One lets a hand run along the cable under the hold's roof (Tools/DropHold.py, CABLE), and none of those in front, who run by under it: from this far past the hinge on, up and down again within so far, down before they turn to their seat (cm). */
+	constexpr int32 CableSeat = 10;
 	constexpr double CableFrom = 30.0;
 	constexpr double CableUpWithin = 85.0;
 	constexpr double CableUntil = 175.0;
@@ -56,20 +59,10 @@ namespace
 		return Rise;
 	}
 
-	double GetRampFoot()
-	{
-		static const double Foot = IronveilDeparture::RampHinge - IronveilDeparture::RampLength * FMath::Cos(FMath::DegreesToRadians(IronveilDeparture::RampGroundAngle));
-		return Foot;
-	}
+	using IronveilDeparture::GetRampFoot;
 
-	/** Where the walk begins. */
-	constexpr double WalkBegins = IronveilDeparture::RampHinge - WalkBefore;
-
-	const FTransform& GetOnStand()
-	{
-		static const FTransform Place(FRotator(0.0, IronveilDeparture::StandYaw, 0.0), IronveilDeparture::ToWorld(IronveilDeparture::Stand, IronveilDeparture::StandsAt));
-		return Place;
-	}
+	/** Where the walk begins for whoever goes to that seat. */
+	double GetWalkBegins(int32 Seat) { return IronveilWaysAboard::WalksFrom(Seat) - WalkBefore; }
 
 	double GetSeatAlong(int32 Seat) { return IronveilDeparture::SeatInAircraft(Seat).GetLocation().X; }
 
@@ -92,19 +85,14 @@ namespace
 	}
 }
 
-double IronveilBoardingSteps::GetAlong(const FVector& Place)
-{
-	return GetOnStand().InverseTransformPositionNoScale(Place).X;
-}
-
 double IronveilBoardingSteps::GetFloor(double Along)
 {
 	return -GetRampRise() * (FMath::Clamp(IronveilDeparture::RampHinge - Along, 0.0, IronveilDeparture::RampHinge - GetRampFoot()));
 }
 
-float IronveilBoardingSteps::GetWalkShare(double Along)
+float IronveilBoardingSteps::GetWalkShare(int32 Seat, double Along)
 {
-	return static_cast<float>(FMath::SmoothStep(0.0, WalkWithin, Along - WalkBegins));
+	return static_cast<float>(FMath::SmoothStep(0.0, WalkWithin, Along - GetWalkBegins(Seat)));
 }
 
 float IronveilBoardingSteps::GetWalkPhase(int32 Seat, double Along)
@@ -116,32 +104,32 @@ float IronveilBoardingSteps::GetWalkPhase(int32 Seat, double Along)
 
 float IronveilBoardingSteps::GetStride(double Along)
 {
-	// Whole again for the walk.
+	// Whole again before the floor is level.
 	const FVector2D Shortens(GetRampFoot() - 20.0, GetRampFoot() + 80.0);
-	const FVector2D Lengthens(WalkBegins - 100.0, WalkBegins);
+	const FVector2D Lengthens(IronveilDeparture::RampHinge - ClimbedBefore - 100.0, IronveilDeparture::RampHinge - ClimbedBefore);
 	return static_cast<float>(1.0 - (1.0 - ClimbingStride) * GetSpell(Along, Shortens, Lengthens));
 }
 
-IronveilBoardingSteps::FRun IronveilBoardingSteps::TimeRun(const FIronveilBoarder& Boarder, double Seconds, float Phase, bool bSetsOff, TFunctionRef<float(float)> GetCadence)
+IronveilBoardingSteps::FRun IronveilBoardingSteps::TimeRun(const FIronveilWayAboard& Way, int32 Seat, double Seconds, float Phase, bool bSetsOff, TFunctionRef<float(float)> GetCadence)
 {
-	FIronveilBoarderPose Pose = IronveilDeparture::BoarderAt(Boarder, Seconds);
-	double Along = GetAlong(Pose.Feet);
+	const double WalkBegins = GetWalkBegins(Seat);
+	FIronveilBoarderPose Pose = Way.At(Seconds);
+	double Along = Pose.Along;
 	// The cycles from now to where the walk begins.
 	double Cycles = 0.0;
 	for (double Ahead = LookStep; Along < WalkBegins && Ahead < LookAhead; Ahead += LookStep)
 	{
-		const FIronveilBoarderPose Next = IronveilDeparture::BoarderAt(Boarder, Seconds + Ahead);
-		const double NextAlong = GetAlong(Next.Feet);
-		const double Share = NextAlong > WalkBegins ? (WalkBegins - Along) / (NextAlong - Along) : 1.0;
-		Cycles += Share * LookStep * GetCadence(static_cast<float>((Pose.Velocity.Size2D() + Next.Velocity.Size2D()) * 0.5)) / GetStride((Along + NextAlong) * 0.5);
+		const FIronveilBoarderPose Next = Way.At(Seconds + Ahead);
+		const double Share = Next.Along > WalkBegins ? (WalkBegins - Along) / (Next.Along - Along) : 1.0;
+		Cycles += Share * LookStep * GetCadence(static_cast<float>((Pose.Velocity.Size2D() + Next.Velocity.Size2D()) * 0.5)) / GetStride((Along + Next.Along) * 0.5);
 		Pose = Next;
-		Along = NextAlong;
+		Along = Next.Along;
 	}
 	FRun Run;
 	Run.Phase = Phase;
 	if (Cycles > UE_KINDA_SMALL_NUMBER)
 	{
-		const float Meets = GetWalkPhase(Boarder.Seat, WalkBegins) - RunAhead;
+		const float Meets = GetWalkPhase(Seat, WalkBegins) - RunAhead;
 		float Off = FMath::Wrap(Meets - Phase - static_cast<float>(Cycles), -0.5f, 0.5f);
 		if (bSetsOff && FMath::Abs(Off) > 0.25f)
 		{
@@ -153,9 +141,9 @@ IronveilBoardingSteps::FRun IronveilBoardingSteps::TimeRun(const FIronveilBoarde
 	return Run;
 }
 
-FIronveilBodyTouch IronveilBoardingSteps::GetTouch(int32 Seat, const FTransform& Body)
+FIronveilBodyTouch IronveilBoardingSteps::GetTouch(const FTransform& Standing, int32 Seat, const FTransform& Body)
 {
-	const double Along = GetAlong(Body.GetLocation());
+	const double Along = IronveilDeparture::GetAlong(FVector2D(Standing.InverseTransformPositionNoScale(Body.GetLocation())));
 	const double Hinge = IronveilDeparture::RampHinge;
 	const double SeatAlong = GetSeatAlong(Seat);
 	FIronveilBodyTouch Touch;
@@ -166,7 +154,7 @@ FIronveilBodyTouch IronveilBoardingSteps::GetTouch(int32 Seat, const FTransform&
 	}
 	Touch.bAboard = true;
 	Touch.Along = Along;
-	Touch.Nose = Body.InverseTransformVectorNoScale(GetOnStand().GetUnitAxis(EAxis::X));
+	Touch.Nose = Body.InverseTransformVectorNoScale(Standing.GetUnitAxis(EAxis::X));
 	Touch.Up = Body.InverseTransformVectorNoScale(FVector::UpVector);
 	Touch.Stride = GetStride(Along);
 	const double Climbs = GetPast(Along - GetRampFoot()) - GetPast(Along - Hinge);
@@ -185,11 +173,10 @@ FIronveilBodyTouch IronveilBoardingSteps::GetTouch(int32 Seat, const FTransform&
 	Touch.Chest = FVector(0.15 * Aside * LooksNow, BackInto * Climbs + Ducks, 0.0);
 	Touch.Head = FVector(Aside * LooksNow, Ducks * DucksHead - Own.FRandRange(LooksUp.X, LooksUp.Y) * LooksNow, 0.0);
 
-	// One in three of those who go far in.
 	const FVector2D CableComes(Hinge + CableFrom, Hinge + CableFrom + CableUpWithin);
 	const double LetsGo = FMath::Min(SeatAlong - CableUntil - CableUpWithin, CableAtMost);
 	const FVector2D CableGoes(LetsGo, LetsGo + CableUpWithin);
-	if (Seat % 3 == 1 && CableComes.Y + CableUpWithin < CableGoes.X)
+	if (Seat == CableSeat)
 	{
 		// Their wall is to the left of those who sit along the left one.
 		const bool bLeft = Seat % 2 == 0;

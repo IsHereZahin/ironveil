@@ -5,7 +5,7 @@
 #include "Characters/IronveilAnimInstance.h"
 #include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilDropPoses.h"
-#include "Engine/SkeletalMesh.h"
+#include "Drop/IronveilWayAboard.h"
 #include "IronveilEditorAssets.h"
 #include "IronveilPoseCraft.h"
 
@@ -63,7 +63,7 @@ namespace IronveilBoardAnimationsDetail
 		Frame,
 		Thigh,
 		Knee,
-		/** Round the harness' strap on the chest. */
+		/** Round the strap of the harness on the chest (IronveilSitting::StrapWrist). */
 		Strap,
 		/** In the other hand, between the knees. */
 		Clasp,
@@ -71,11 +71,15 @@ namespace IronveilBoardAnimationsDetail
 		Watch,
 	};
 
+	/** A hand laid down on the thigh, or on the bend of the knee: loose fingers would go into the leg. */
+	constexpr float FlatOnThigh = -0.12f;
+	constexpr float FlatOnKnee = -0.08f;
+
 	struct FHandKey
 	{
 		float Time;
 		ESpot Spot;
-		/** The fingers: 0 loose, 1 a fist. */
+		/** The fingers: 0 loose, 1 a fist, under 0 flatter than loose. */
 		float Grip;
 		/** Off the spot: to the hand's own side, ahead and up, or along what it is at. */
 		FVector Off = FVector::ZeroVector;
@@ -110,14 +114,15 @@ namespace IronveilBoardAnimationsDetail
 	/** Where the game has a body's own place at a time of the keys, seen from its seat: it is moved there, the clip only holds the body about it. */
 	FTransform GetOwnPlace(int32 Seat, float Time)
 	{
+		const FIronveilDeparture Departure;
 		FIronveilBoarder Boarder;
-		Boarder.From = IronveilDeparture::ToWorld(IronveilDeparture::Waiting);
+		Boarder.From = Departure.Site.ToWorld(IronveilDeparture::Waiting);
 		Boarder.Seat = static_cast<int8>(Seat);
-		Boarder.RampAt = 3.f;
-		const double SitsAt = IronveilDeparture::BoardingFrom + IronveilDeparture::BoarderAt(Boarder, IronveilDeparture::BoardingFrom).SitsIn;
-		const double Seconds = SitsAt - GoesDown + Time;
-		const FIronveilBoarderPose Pose = IronveilDeparture::BoarderAt(Boarder, Seconds);
-		const FTransform Here = FTransform(Pose.Facing, Pose.Feet).GetRelativeTransform(IronveilDeparture::SeatInAircraft(Seat) * IronveilDeparture::AircraftAt(Seconds).Place);
+		Boarder.RampAt = 3000;
+		const FIronveilWayAboard Way(Departure, Boarder);
+		const double Seconds = Way.GetSitsAt() - GoesDown + Time;
+		const FIronveilBoarderPose Pose = Way.At(Seconds);
+		const FTransform Here = FTransform(Pose.Facing, Pose.Feet).GetRelativeTransform(IronveilDeparture::SeatInAircraft(Seat) * IronveilDeparture::AircraftAt(Departure, Seconds).Place);
 		// From an actor's space (X ahead, Y to the right) to a body's.
 		return FTransform(Here.GetRotation(), FVector(-Here.GetLocation().Y, Here.GetLocation().X, Here.GetLocation().Z));
 	}
@@ -271,8 +276,8 @@ namespace IronveilBoardAnimationsDetail
 		return Way;
 	}
 
-	/** Down on one hand, then both at the harness' straps. A look toward the tail, and a strap pulled tight, twice. */
-	FWay AtTheStraps()
+	/** Down on one hand, which then holds on to the harness; the other stays on the thigh. A look toward the tail, and the strap pulled tight, twice. */
+	FWay AtTheStrap()
 	{
 		const FTrunkKey Seated{ 0.f, { 0.0, -11.5, 59.6 }, { 0.0, -11.0, 0.0 }, { 0.0, 10.0, 0.0 } };
 		FWay Way = ComeDown(0.0, 1.5);
@@ -307,21 +312,21 @@ namespace IronveilBoardAnimationsDetail
 			{ Loop + 7.2f, { 0.0, 4.0, 0.0 } },
 		});
 		Way.NoseHand.Append({
-			{ 1.f, ESpot::Thigh, 0.1f, { 0.0, 2.0, 0.0 }, { 2.0, 0.0, 4.0 } },
-			{ 1.42f, ESpot::Thigh, 0.1f, { 0.0, -2.0, 0.0 } },
-			{ 1.95f, ESpot::Strap, 0.85f, FVector::ZeroVector, { 2.0, 6.0, 0.0 } },
-			{ Loop + 4.f, ESpot::Strap, 0.85f },
-			{ Loop + 4.22f, ESpot::Strap, 1.f, { 1.0, 1.0, -5.0 } },
-			{ Loop + 4.4f, ESpot::Strap, 0.9f, { 0.0, 0.0, -1.0 } },
-			{ Loop + 4.62f, ESpot::Strap, 1.f, { 1.0, 1.0, -6.0 } },
-			{ Loop + 5.1f, ESpot::Strap, 0.85f },
-			{ Loop + 7.2f, ESpot::Strap, 0.85f },
+			{ 1.f, ESpot::Thigh, FlatOnThigh, { 0.0, 2.0, 0.0 }, { 2.0, 0.0, 4.0 } },
+			{ 1.5f, ESpot::Thigh, FlatOnThigh },
+			{ 2.f, ESpot::Thigh, FlatOnThigh, { 0.0, 4.0, 0.0 }, { 0.0, 0.0, 1.5 } },
+			{ Loop + 7.2f, ESpot::Thigh, FlatOnThigh, { 0.0, 4.0, 0.0 } },
 		});
 		Way.TailHand.Append({
 			{ 1.08f, ESpot::Frame, 0.35f, FVector::ZeroVector, { 3.0, -3.0, 2.0 } },
 			{ 1.45f, ESpot::Frame, 0.4f },
-			{ 2.05f, ESpot::Strap, 0.85f, FVector::ZeroVector, { 3.0, 8.0, 0.0 } },
-			{ Loop + 7.2f, ESpot::Strap, 0.85f },
+			{ 2.05f, ESpot::Strap, IronveilSitting::StrapGrip, FVector::ZeroVector, { 3.0, 8.0, 0.0 } },
+			{ Loop + 4.f, ESpot::Strap, IronveilSitting::StrapGrip },
+			{ Loop + 4.22f, ESpot::Strap, 1.f, { 0.0, 0.5, -1.6 } },
+			{ Loop + 4.4f, ESpot::Strap, 0.9f, { 0.0, 0.0, -0.3 } },
+			{ Loop + 4.62f, ESpot::Strap, 1.f, { 0.0, 0.5, -2.0 } },
+			{ Loop + 5.1f, ESpot::Strap, IronveilSitting::StrapGrip },
+			{ Loop + 7.2f, ESpot::Strap, IronveilSitting::StrapGrip },
 		});
 		return Way;
 	}
@@ -362,17 +367,17 @@ namespace IronveilBoardAnimationsDetail
 		Way.NoseHand.Append({
 			{ 1.06f, ESpot::Frame, 0.35f, FVector::ZeroVector, { 3.0, -3.0, 2.0 } },
 			{ 1.8f, ESpot::Frame, 0.4f },
-			{ 2.28f, ESpot::Thigh, 0.12f, { 0.0, 3.0, 0.0 }, { 1.0, 2.0, 4.0 } },
-			{ Loop + 3.2f, ESpot::Thigh, 0.12f, { 0.0, 3.0, 0.0 } },
-			{ Loop + 3.8f, ESpot::Thigh, 0.12f, { 0.0, 9.0, 0.0 } },
-			{ Loop + 4.6f, ESpot::Thigh, 0.12f, { 0.0, 3.0, 0.0 } },
-			{ Loop + 6.4f, ESpot::Thigh, 0.12f, { 0.0, 3.0, 0.0 } },
+			{ 2.28f, ESpot::Thigh, FlatOnThigh, { 0.0, 3.0, 0.0 }, { 1.0, 2.0, 4.0 } },
+			{ Loop + 3.2f, ESpot::Thigh, FlatOnThigh, { 0.0, 3.0, 0.0 } },
+			{ Loop + 3.8f, ESpot::Thigh, FlatOnThigh, { 0.0, 7.0, -1.2 } },
+			{ Loop + 4.6f, ESpot::Thigh, FlatOnThigh, { 0.0, 3.0, 0.0 } },
+			{ Loop + 6.4f, ESpot::Thigh, FlatOnThigh, { 0.0, 3.0, 0.0 } },
 		});
 		Way.TailHand.Append({
 			{ 1.11f, ESpot::Frame, 0.35f, FVector::ZeroVector, { 3.0, -3.0, 2.0 } },
 			{ 1.86f, ESpot::Frame, 0.4f },
-			{ 2.42f, ESpot::Thigh, 0.15f, { 0.0, 6.0, 0.0 }, { 1.0, 2.0, 4.0 } },
-			{ Loop + 6.4f, ESpot::Thigh, 0.15f, { 0.0, 6.0, 0.0 } },
+			{ 2.42f, ESpot::Thigh, FlatOnThigh, { 0.0, 5.0, -0.4 }, { 1.0, 2.0, 4.0 } },
+			{ Loop + 6.4f, ESpot::Thigh, FlatOnThigh, { 0.0, 5.0, -0.4 } },
 		});
 		Way.TailFoot.Append({
 			{ 1.95f, { -14.0, 28.0, 0.0 }, { 0.0, 11.0, 7.0 } },
@@ -415,8 +420,8 @@ namespace IronveilBoardAnimationsDetail
 			{ Loop + 8.f, { 0.0, 30.0, 0.0 } },
 		});
 		Way.NoseHand.Append({
-			{ 1.f, ESpot::Knee, 0.15f, FVector::ZeroVector, { 2.0, 0.0, 4.0 } },
-			{ 1.5f, ESpot::Knee, 0.15f },
+			{ 1.f, ESpot::Knee, FlatOnKnee, FVector::ZeroVector, { 2.0, 0.0, 4.0 } },
+			{ 1.5f, ESpot::Knee, FlatOnKnee },
 			{ 2.f, ESpot::Clasp, 0.45f, FVector::ZeroVector, { 2.0, 3.0, 2.0 } },
 			{ Loop + 5.f, ESpot::Clasp, 0.45f },
 			{ Loop + 5.4f, ESpot::Clasp, 0.6f, { 0.0, -1.0, -1.5 } },
@@ -466,14 +471,14 @@ namespace IronveilBoardAnimationsDetail
 			{ Loop + 6.8f, { 10.0, 5.0, 0.0 } },
 		});
 		Way.NoseHand.Append({
-			{ 1.f, ESpot::Thigh, 0.1f, { 0.0, 2.0, 0.0 }, { 2.0, 0.0, 4.0 } },
-			{ 1.5f, ESpot::Thigh, 0.1f },
-			{ 2.f, ESpot::Thigh, 0.15f, { 0.0, 4.0, 0.0 }, { 0.0, 0.0, 1.5 } },
-			{ Loop + 1.5f, ESpot::Thigh, 0.15f, { 0.0, 4.0, 0.0 } },
+			{ 1.f, ESpot::Thigh, FlatOnThigh, { 0.0, 2.0, 0.0 }, { 2.0, 0.0, 4.0 } },
+			{ 1.5f, ESpot::Thigh, FlatOnThigh },
+			{ 2.f, ESpot::Thigh, FlatOnThigh, { 0.0, 4.0, 0.0 }, { 0.0, 0.0, 1.5 } },
+			{ Loop + 1.5f, ESpot::Thigh, FlatOnThigh, { 0.0, 4.0, 0.0 } },
 			{ Loop + 2.15f, ESpot::Watch, 0.4f, FVector::ZeroVector, { 2.0, 2.0, 0.0 } },
 			{ Loop + 3.5f, ESpot::Watch, 0.45f },
-			{ Loop + 4.2f, ESpot::Thigh, 0.15f, { 0.0, 4.0, 0.0 }, { 2.0, 0.0, 3.0 } },
-			{ Loop + 6.8f, ESpot::Thigh, 0.15f, { 0.0, 4.0, 0.0 } },
+			{ Loop + 4.2f, ESpot::Thigh, FlatOnThigh, { 0.0, 4.0, 0.0 }, { 2.0, 0.0, 3.0 } },
+			{ Loop + 6.8f, ESpot::Thigh, FlatOnThigh, { 0.0, 4.0, 0.0 } },
 		});
 		Way.TailHand.Append({
 			{ 1.08f, ESpot::Frame, 0.35f, FVector::ZeroVector, { 3.0, -3.0, 2.0 } },
@@ -587,7 +592,8 @@ namespace IronveilBoardAnimationsDetail
 		static float GetBreath(const FWay& Way, float Time)
 		{
 			constexpr float Deep = 1.3f;
-			return Deep * FMath::Sin(2.f * UE_PI * (Time - Loop) * Way.Breaths / Way.LoopSeconds) * FMath::SmoothStep(1.5f, 2.3f, Time);
+			// The walk has no loop of its own to breathe in.
+			return Way.Breaths == 0 ? 0.f : Deep * FMath::Sin(2.f * UE_PI * (Time - Loop) * Way.Breaths / Way.LoopSeconds) * FMath::SmoothStep(1.5f, 2.3f, Time);
 		}
 
 		/** The neck goes a part of the way, the head all of it. */
@@ -691,7 +697,7 @@ namespace IronveilBoardAnimationsDetail
 			}
 		}
 
-		/** The palm on top of the thigh, the fingers along it and a little over its inside. */
+		/** The palm on top of the thigh, the fingers along it and down on the knee pad, not in it. */
 		static FHeld FindOnLeg(const FPose& Pose, const FHandKey& Key, bool bLeft)
 		{
 			const FVector Hip = Pose.Position(Sided(TEXT("thigh"), bLeft));
@@ -700,26 +706,27 @@ namespace IronveilBoardAnimationsDetail
 			const FVector Out = Level * FMath::Sign(Level | Side(FVector(1.f, 0.f, 0.f), bLeft));
 			const FVector Over = (FVector::UpVector - Along * Along.Z).GetSafeNormal();
 			const bool bKnee = Key.Spot == ESpot::Knee;
-			const FVector From = bKnee ? FVector(1.0, 34.0, 12.0) : FVector(1.5, 24.0, 12.4);
+			const FVector From = bKnee ? FVector(1.0, 34.0, 13.2) : FVector(1.5, 26.0, 13.1);
 			const FVector Off = From + Key.Off;
 			FHeld Held;
 			Held.Wrist = Hip + Out * Off.X + Along * Off.Y + Over * Off.Z;
 			Held.Elbow = Side(bKnee ? FVector(16.0, -30.0, -36.0) : FVector(15.0, -34.0, -34.0), bLeft);
-			Held.Fingers = bKnee ? Along * 0.90 - Out * 0.30 - Over * 0.42 : Along * 0.93 - Out * 0.32 - Over * 0.20;
+			Held.Fingers = bKnee ? Along * 0.90 - Out * 0.08 - Over * 0.19 : Along * 0.93 - Out * 0.10 - Over * 0.08;
 			Held.Thumb = -Out * 0.95 - Along * 0.30;
 			return Held;
 		}
 
-		/** Places on the chest of the body at rest, gone along with it. */
+		/** Places on the chest of the body at rest, gone along with it: the strap with the ribs it lies on. */
 		FHeld FindOnChest(const FPose& Pose, const FHandKey& Key, bool bLeft) const
 		{
-			const FTransform& Chest = Pose.Transform(TEXT("spine_05"));
-			const FTransform& ChestAtRest = Rest.Transform(TEXT("spine_05"));
+			const FName Bone = Key.Spot == ESpot::Strap ? TEXT("spine_03") : TEXT("spine_05");
+			const FTransform& Chest = Pose.Transform(Bone);
+			const FTransform& ChestAtRest = Rest.Transform(Bone);
 			const FQuat Turn = Chest.GetRotation() * ChestAtRest.GetRotation().Inverse();
 			auto Way = [&](double Out, double Ahead, double Up) { return Turn.RotateVector(Side(FVector(Out, Ahead, Up), bLeft)); };
 			auto Place = [&](const FVector& There) { return Chest.GetLocation() + Turn.RotateVector(Side(There + Key.Off, bLeft) - ChestAtRest.GetLocation()); };
 			return Key.Spot == ESpot::Strap
-				? FHeld{ Place(FVector(17.5, 16.0, 118.0)), Way(5.0, -22.0, -40.0), Way(-0.88, 0.02, 0.46), Way(0.44, 0.10, 0.88) }
+				? FHeld{ Place(IronveilSitting::StrapWrist), Turn.RotateVector(Side(IronveilSitting::StrapElbow, bLeft)), Turn.RotateVector(Side(IronveilSitting::StrapFingers, bLeft)), Turn.RotateVector(Side(IronveilSitting::StrapThumb, bLeft)) }
 				: FHeld{ Place(FVector(3.0, 29.0, 124.0)), Way(34.0, 6.0, -26.0), Way(-0.95, 0.20, 0.12), Way(0.10, -0.75, -0.62) };
 		}
 
@@ -730,34 +737,6 @@ namespace IronveilBoardAnimationsDetail
 		/** -1 where all is the other way round. */
 		const double Mirror;
 	};
-
-	/**
-	 * The clips' bones as long as the player's own body has them. The game shows the turns of a clip on those: only posed
-	 * on them do hands and feet come to be where they are put.
-	 */
-	FReferenceSkeleton GetOwnBones(const USkeleton& Skeleton)
-	{
-		FReferenceSkeleton Bones = Skeleton.GetReferenceSkeleton();
-		const USkeletalMesh* const Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Rigger/SKM_Rigger.SKM_Rigger"));
-		if (!Body)
-		{
-			UE_LOG(LogIronveilContent, Warning, TEXT("Board|no SKM_Rigger yet: its hands and feet will be a little off the seat and the floor."));
-			return Bones;
-		}
-		const FReferenceSkeleton& Own = Body->GetRefSkeleton();
-		{
-			FReferenceSkeletonModifier Modifier(Bones, &Skeleton);
-			for (int32 Index = 0; Index < Bones.GetRawBoneNum(); ++Index)
-			{
-				const int32 OwnIndex = Own.FindBoneIndex(Bones.GetBoneName(Index));
-				if (OwnIndex != INDEX_NONE)
-				{
-					Modifier.UpdateRefPoseTransform(Index, Own.GetRefBonePose()[OwnIndex]);
-				}
-			}
-		}
-		return Bones;
-	}
 
 	/** The poses of a stretch of the keys, from From on, each about the body's own place then. */
 	TArray<FKeyPose> PoseKeys(const FSitter& Sitter, const FWay& Way, float From, float Seconds, TFunctionRef<FTransform(float)> GetPlace, const FString& Name)
@@ -814,24 +793,16 @@ bool IronveilBoardAnimations::Build(USkeleton* Skeleton)
 {
 	using namespace IronveilBoardAnimationsDetail;
 
-	const UAnimSequence* const FreeHanded = LoadClip(MannequinAnims / TEXT("Unarmed/MM_Idle"));
-	if (!Skeleton || !FreeHanded)
+	if (!Skeleton)
 	{
 		return false;
 	}
 	const FReferenceSkeleton Bones = GetOwnBones(*Skeleton);
-	// Loose fingers, from the free-handed stance: their turns, on the body's own bones.
-	FPose Standing(Skeleton->GetReferenceSkeleton());
-	Standing.TakeFrom(*FreeHanded, 0.0);
 	FPose LooseHands(Bones);
-	TArray<FTransform> Local = LooseHands.GetLocal();
-	for (int32 Index = 0; Index < Local.Num(); ++Index)
-	{
-		Local[Index].SetRotation(Standing.GetLocal()[Index].GetRotation());
-	}
-	LooseHands.TakeFrom(Local);
+	LoosenHand(LooseHands, true);
+	LoosenHand(LooseHands, false);
 
-	const FWay Ways[] = { AtTheStraps(), HandsOnThighs(), BentForward(), HoldingOn() };
+	const FWay Ways[] = { AtTheStrap(), HandsOnThighs(), BentForward(), HoldingOn() };
 	static_assert(UE_ARRAY_COUNT(Ways) == IronveilSitting::Ways);
 	CheckWay();
 	bool bOk = BuildWalk(Skeleton, FSitter(Bones, LooseHands, /*bLeftWall*/ true));

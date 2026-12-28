@@ -16,7 +16,8 @@
  *    the floor, length along X), at its real size;
  *  - SM_Gun_*: the SMG, shotgun, DMR and sniper rifle, held like the rifle (grip at the pivot, barrel along +Y).
  *
- * See IronveilItemModels.h for the sheets, the materials and the sockets.
+ * See IronveilItemModels.h for the sheets, the materials and the sockets. -Sheet=<name> brings in one sheet's models alone, and
+ * -Sheet=Bunker, only when asked for so, the aircraft bunker (IronveilBunkerModel.h).
  */
 UCLASS()
 class UIronveilItemsCommandlet : public UCommandlet

@@ -6,21 +6,33 @@
 #include "Drop/IronveilDeparture.h"
 #include "Drop/IronveilFlight.h"
 #include "Engine/Level.h"
-#include "Engine/LevelStreamingDynamic.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameModes/IronveilGameState.h"
-#include "Misc/PackageName.h"
 
 namespace
 {
-	const TCHAR* const AirfieldPath = TEXT("/Game/Maps/L_Airfield");
-	/** The same on every machine, so that what players stand on has one name for the server and its clients. */
-	const TCHAR* const AirfieldName = TEXT("L_Airfield_Departure");
+	/** The hill's back foot, in the bunker's space (cm): only what lies wholly behind it is left out. */
+	constexpr double BehindHill = -5800.0;
+	/** When a part of it comes back: every one while the view is in the hold. */
+	constexpr double ComesBack[] = { 46.0, 48.0, 50.0, 52.0 };
+	constexpr int32 PartCount = UE_ARRAY_COUNT(ComesBack);
+	static_assert(ComesBack[0] > IronveilDropClock::BoardingFrom && ComesBack[PartCount - 1] < IronveilDropClock::SeenFromStrip);
 	/** How long before the flight comes over the land its textures are asked for, and how long they are kept (seconds). */
 	constexpr double LandSentForBefore = 9.0;
 	constexpr float LandKeptFor = 12.f;
+
+	/**
+	 * Whether all of a part (its box in the bunker's space) is hidden by the hill from anywhere in the place they wait in: behind its
+	 * foot, and between the lines of sight past its two flanks.
+	 */
+	bool IsBehindHill(const FBox& Part)
+	{
+		return Part.Max.X < BehindHill && Part.Max.Y < 2000.0 + 0.3 * (Part.Min.X + 5000.0) && Part.Min.Y > 1.8 * (Part.Max.X + 1300.0) - 3800.0;
+	}
 }
+
+const FName AIronveilDepartureScene::LeftOutTag(TEXT("LeftOutBehindBunker"));
 
 AIronveilDepartureScene::AIronveilDepartureScene()
 {
@@ -28,68 +40,40 @@ AIronveilDepartureScene::AIronveilDepartureScene()
 	SetReplicates(false);
 }
 
-bool AIronveilDepartureScene::Exists()
+void AIronveilDepartureScene::FindLeftOut(const FTransform& Bunker)
 {
-	return FPackageName::DoesPackageExist(AirfieldPath);
-}
-
-void AIronveilDepartureScene::BringIn()
-{
-	if (Airfield)
+	bFound = true;
+	for (const AActor* Actor : GetWorld()->PersistentLevel->Actors)
 	{
-		return;
-	}
-	bool bFound = false;
-	Airfield = ULevelStreamingDynamic::LoadLevelInstance(GetWorld(), AirfieldPath, IronveilDeparture::Origin, FRotator::ZeroRotator, bFound, AirfieldName);
-	if (!bFound)
-	{
-		UE_LOG(LogIronveil, Warning, TEXT("No airfield: %s is missing."), AirfieldPath);
-	}
-}
-
-void AIronveilDepartureScene::BeThere()
-{
-	BringIn();
-	if (Airfield && !Airfield->IsLevelVisible())
-	{
-		const double Began = FPlatformTime::Seconds();
-		GetWorld()->FlushLevelStreaming();
-		UE_LOG(LogIronveil, Log, TEXT("Airfield: waited %.0f ms for it."), (FPlatformTime::Seconds() - Began) * 1000.0);
-	}
-}
-
-void AIronveilDepartureScene::ShowLand(APlayerController& Viewer, bool bShow)
-{
-	if (bShow)
-	{
-		const TSet<TWeakObjectPtr<UPrimitiveComponent>> Ours(Land);
-		Viewer.HiddenPrimitiveComponents.RemoveAll([&Ours](const TWeakObjectPtr<UPrimitiveComponent>& Hidden) { return Ours.Contains(Hidden); });
-		LandHiddenFrom.Reset();
-		return;
-	}
-	if (Land.IsEmpty())
-	{
-		for (const AActor* Actor : GetWorld()->PersistentLevel->Actors)
+		if (!Actor)
 		{
-			// The map's own things: whatever a match makes as it goes (players, the plane) is wanted here too.
-			if (!Actor || !Actor->IsNetStartupActor())
+			continue;
+		}
+		TInlineComponentArray<UPrimitiveComponent*> Parts(Actor);
+		for (UPrimitiveComponent* Part : Parts)
+		{
+			if (Part->ComponentHasTag(LeftOutTag) && IsBehindHill(Part->Bounds.GetBox().InverseTransformBy(Bunker)))
 			{
-				continue;
-			}
-			TInlineComponentArray<UPrimitiveComponent*> Parts(Actor);
-			for (UPrimitiveComponent* Part : Parts)
-			{
-				// Only the sky's domes are drawn at any distance.
-				if (!Part->bNeverDistanceCull)
-				{
-					Land.Add(Part);
-				}
+				LeftOut.Add(Part);
 			}
 		}
 	}
-	Viewer.HiddenPrimitiveComponents.Append(Land);
-	LandHiddenFrom = &Viewer;
-	UE_LOG(LogIronveil, Log, TEXT("Airfield: %d parts of the land left out of the picture."), Land.Num());
+	const FVector Middle = Bunker.GetLocation();
+	LeftOut.Sort([&Middle](const TWeakObjectPtr<UPrimitiveComponent>& A, const TWeakObjectPtr<UPrimitiveComponent>& B)
+	{
+		return FVector::DistSquared(A->Bounds.Origin, Middle) < FVector::DistSquared(B->Bounds.Origin, Middle);
+	});
+	UE_LOG(LogIronveil, Log, TEXT("Opening: %d parts behind the hill are left out of the picture."), LeftOut.Num());
+}
+
+void AIronveilDepartureScene::ShowParts(APlayerController& Viewer, int32 Back)
+{
+	LeftOutFor = &Viewer;
+	PartsBack = Back;
+	const TSet<TWeakObjectPtr<UPrimitiveComponent>> Ours(LeftOut);
+	Viewer.HiddenPrimitiveComponents.RemoveAll([&Ours](const TWeakObjectPtr<UPrimitiveComponent>& Hidden) { return Ours.Contains(Hidden); });
+	const int32 Shown = LeftOut.Num() * Back / PartCount;
+	Viewer.HiddenPrimitiveComponents.Append(LeftOut.GetData() + Shown, LeftOut.Num() - Shown);
 }
 
 void AIronveilDepartureScene::Tick(float DeltaSeconds)
@@ -102,11 +86,6 @@ void AIronveilDepartureScene::Tick(float DeltaSeconds)
 	}
 	if (!State->IsBeforeFlight())
 	{
-		if (Airfield)
-		{
-			Airfield->SetIsRequestingUnloadAndRemoval(true);
-		}
-		UE_LOG(LogIronveil, Log, TEXT("Airfield: gone."));
 		Destroy();
 		return;
 	}
@@ -116,14 +95,24 @@ void AIronveilDepartureScene::Tick(float DeltaSeconds)
 		return;
 	}
 	Steps.Update(*State, DeltaSeconds);
-	if (LandHiddenFrom != Viewer)
+	if (!bFound)
 	{
-		ShowLand(*Viewer, false);
+		FindLeftOut(State->GetDeparture().Site.GetWorld());
+	}
+	const double Seconds = State->GetDeparture().IsSet() ? State->GetDepartureSeconds() : 0.0;
+	int32 Back = 0;
+	for (const double When : ComesBack)
+	{
+		Back += Seconds >= When ? 1 : 0;
+	}
+	if (LeftOutFor != Viewer || Back != PartsBack)
+	{
+		ShowParts(*Viewer, Back);
 	}
 	const FIronveilFlight& Flight = State->GetFlight();
-	if (!bSentForLand && Flight.IsSet() && State->GetDepartureSeconds() > IronveilDeparture::Ends - LandSentForBefore)
+	if (!bSentForLand && Flight.IsSet() && Seconds > IronveilDropClock::Ends - LandSentForBefore)
 	{
-		// Three kilometres off, the land has only its smallest textures: without this it would sharpen under the players' eyes.
+		// From down here much of the land has only its smallest textures: without this it would sharpen under the players' eyes.
 		bSentForLand = true;
 		IStreamingManager::Get().AddViewLocation(Flight.Start, 1.f, /*bOverrideLocation*/ false, LandKeptFor);
 	}
@@ -131,9 +120,9 @@ void AIronveilDepartureScene::Tick(float DeltaSeconds)
 
 void AIronveilDepartureScene::EndPlay(const EEndPlayReason::Type Reason)
 {
-	if (APlayerController* Viewer = LandHiddenFrom.Get())
+	if (APlayerController* Viewer = LeftOutFor.Get())
 	{
-		ShowLand(*Viewer, true);
+		ShowParts(*Viewer, PartCount);
 	}
 	Super::EndPlay(Reason);
 }

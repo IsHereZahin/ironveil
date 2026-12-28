@@ -372,6 +372,8 @@ class Faces:
 class Part:
     def __init__(self, points, uv, chart, crease, glass, group, baked=True):
         self.points, self.uv, self.chart, self.crease, self.glass, self.group, self.baked = points, uv, chart, crease, glass, group, baked
+        # Only in the piece that comes off (Model.comes_off), never in the whole model.
+        self.apart = False
 
 
 class Model:
@@ -379,6 +381,7 @@ class Model:
         self.name, self.parts, self.charts, self.sockets, self.groups = name, [], [], {}, 0
         self.fineness = 1.0
         self.favours = ()
+        self.pieces = {}
 
     def chart(self, low, high, stuff, scale=1.0):
         out = Chart(low, high, stuff, scale * self.fineness)
@@ -756,6 +759,18 @@ class Model:
 
     def mark(self):
         return len(self.parts)
+
+    def comes_off(self, name, mark):
+        """
+        The parts made since the mark are saved once more by themselves as <model>_<name>, their pivot the model's, and the
+        model without them as <model>_Open: for a moment in which the two are seen apart. Both wear the model's own sheet.
+        """
+        self.pieces[name] = (mark, len(self.parts))
+
+    def only_apart(self, mark):
+        """The parts made since the mark show on the piece they belong to alone: in the whole model nobody could see them."""
+        for part in self.parts[mark:]:
+            part.apart, part.baked = True, False
 
     def warp(self, mark, move):
         for part in self.parts[mark:]:
@@ -1418,11 +1433,25 @@ class Sheet:
         write(self.normal * 0.5 + 0.5, 'normal')
         half = np.stack([self.shade, self.metal, np.zeros_like(self.metal)], -1).reshape(self.size // 2, 2, self.size // 2, 2, 3).mean((1, 3))
         write(half, 'mask')
+        names = []
+
+        def mesh(name, model, keep, sockets):
+            names.append(name)
+            write_mesh(os.path.join(folder, name + '.mesh'), *(values[keep] for values in self.meshes[model.name]), sockets)
         for model in self.models:
-            write_mesh(os.path.join(folder, model.name + '.mesh'), *self.meshes[model.name], model.sockets)
+            if not model.pieces:
+                mesh(model.name, model, slice(None), model.sockets)
+                continue
+            part = model.corners()[3]
+            whole = ~np.array([p.apart for p in model.parts])[part]
+            mesh(model.name, model, whole, model.sockets)
+            for name, (first, until) in model.pieces.items():
+                piece = (part >= first) & (part < until)
+                mesh(model.name + '_' + name, model, piece, {})
+                mesh(model.name + '_Open', model, whole & ~piece, model.sockets)
         # What the importer needs to know: the sheet's side in centimetres, and who wears it.
         with open(os.path.join(folder, self.name + '.txt'), 'w', encoding='utf-8', newline='\n') as out:
-            out.write('\n'.join(['%.3f' % (self.size / self.density)] + [model.name for model in self.models]) + '\n')
+            out.write('\n'.join(['%.3f' % (self.size / self.density)] + names) + '\n')
 
 
 def save_grain(folder=OUT, size=256):

@@ -43,8 +43,6 @@ namespace
 	constexpr float LoudnessDiffers = 0.1f;
 	/** Sent aboard in the middle of a hop, a body is still in the air this far (cm) over the ground. */
 	constexpr double StillInTheAir = 8.0;
-	/** Where the ramp's lip lies on the ground, in the aircraft's own space (x ahead, cm). */
-	const double RampLip = IronveilDeparture::RampHinge - IronveilDeparture::RampLength * FMath::Cos(FMath::DegreesToRadians(IronveilDeparture::RampGroundAngle));
 
 	/** What is under a body's boots. */
 	enum class EUnderfoot : uint8
@@ -54,7 +52,7 @@ namespace
 		Metal,
 	};
 
-	EUnderfoot FindUnderfoot(const UIronveilCharacterMovementComponent& Movement, const FTransform& Transport)
+	EUnderfoot FindUnderfoot(const UIronveilCharacterMovementComponent& Movement, const FTransform& Transport, double Ground)
 	{
 		const EIronveilDropStage Stage = Movement.GetDropStage();
 		if (Stage != EIronveilDropStage::Boarding)
@@ -74,11 +72,11 @@ namespace
 		// Placed by the clock: the physics know nothing of what they walk on. Where the body is, not where the clock wants it:
 		// in the moment they are sent aboard it has not put them anywhere yet.
 		const FVector Feet = Movement.GetActorFeetLocation();
-		if (Transport.InverseTransformPositionNoScale(Feet).X >= RampLip)
+		if (IronveilDeparture::GetAlong(FVector2D(Transport.InverseTransformPositionNoScale(Feet))) >= IronveilDeparture::GetRampFoot())
 		{
 			return EUnderfoot::Metal;
 		}
-		return Feet.Z > IronveilDeparture::ToWorld(FVector2D::ZeroVector).Z + StillInTheAir ? EUnderfoot::Nothing : EUnderfoot::Tarmac;
+		return Feet.Z > Ground + StillInTheAir ? EUnderfoot::Nothing : EUnderfoot::Tarmac;
 	}
 
 	void LoadTakes(const TCHAR* Name, int32 Count, TArray<TObjectPtr<USoundBase>>& OutTakes)
@@ -115,13 +113,13 @@ void FIronveilDepartureSteps::Update(const AIronveilGameState& Game, float Delta
 	FVector Ear, Front, Right;
 	Listener->GetAudioListenerPosition(Ear, Front, Right);
 	const APawn* const Own = Listener->GetPawn();
-	const FTransform Transport = IronveilDeparture::AircraftAt(Game.GetDepartureSeconds()).Place;
+	const FTransform Transport = IronveilDeparture::AircraftAt(Game.GetDeparture(), Game.GetDepartureSeconds()).Place;
 	Everybody.SetNum(Game.PlayerArray.Num(), EAllowShrinking::No);
 	for (int32 Index = 0; Index < Everybody.Num(); ++Index)
 	{
 		const APlayerState* const Player = Game.PlayerArray[Index];
 		const AIronveilCharacter* const Body = Player ? Player->GetPawn<AIronveilCharacter>() : nullptr;
-		Follow(Everybody[Index], Body, Transport, DeltaSeconds);
+		Follow(Everybody[Index], Body, Transport, Game.GetDeparture().Site.Place.Z, DeltaSeconds);
 		// One's own come first, whoever runs between them and the view behind them.
 		Everybody[Index].AwaySquared = Body && Body == Own ? 0.0 : FVector::DistSquared(Everybody[Index].At, Ear);
 	}
@@ -145,7 +143,7 @@ void FIronveilDepartureSteps::Load()
 	LoadTakes(TEXT("S_Step_Metal"), MetalTakes, Metal);
 }
 
-void FIronveilDepartureSteps::Follow(FBoots& OutBoots, const AIronveilCharacter* Body, const FTransform& Transport, float DeltaSeconds)
+void FIronveilDepartureSteps::Follow(FBoots& OutBoots, const AIronveilCharacter* Body, const FTransform& Transport, double Ground, float DeltaSeconds)
 {
 	const UIronveilCharacterMovementComponent* const Movement = Body ? Body->GetIronveilMovement() : nullptr;
 	const UIronveilAnimInstance* const Legs = Body ? Cast<UIronveilAnimInstance>(Body->GetMesh()->GetAnimInstance()) : nullptr;
@@ -160,7 +158,7 @@ void FIronveilDepartureSteps::Follow(FBoots& OutBoots, const AIronveilCharacter*
 	}
 
 	const FBoots Before = OutBoots;
-	const EUnderfoot Underfoot = FindUnderfoot(*Movement, Transport);
+	const EUnderfoot Underfoot = FindUnderfoot(*Movement, Transport, Ground);
 	const float Speed = Movement->Velocity.Size2D();
 	OutBoots.At = Movement->GetActorFeetLocation();
 	OutBoots.bOnMetal = Underfoot == EUnderfoot::Metal;
